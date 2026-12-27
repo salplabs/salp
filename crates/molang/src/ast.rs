@@ -273,6 +273,19 @@ impl MolangDocument {
     pub fn has_errors(&self) -> bool {
         !self.issues.is_empty()
     }
+    /// Reuse storage between expressions in the same host document.
+    pub(crate) fn reset_parse(&mut self, source: Arc<str>) {
+        self.source = source;
+        self.nodes.raw.clear();
+        self.edges.clear();
+        self.texts.raw.clear();
+        self.normalized.clear();
+        self.root = NodeId(0);
+        self.terminated = false;
+        self.issues.clear();
+        self.trivia.take();
+        self.execution = crate::execution::Cache::default();
+    }
     pub(crate) fn reserve_parse(&mut self, tokens: usize, texts: usize, separators: usize) {
         self.nodes.raw.reserve(tokens / 2 + 1);
         self.texts.raw.reserve(texts);

@@ -296,6 +296,62 @@ fn needs_case_fold(source: &str) -> bool {
     rest.iter().any(u8::is_ascii_uppercase)
 }
 
+/// Scratch owned by one formatting pass. Only changed expressions need
+/// syntax validation. Reuse their token buffer and arena across literals.
+#[derive(Default)]
+pub struct ExpressionFormatter {
+    tokens: Vec<SpannedToken>,
+    diagnostics: Vec<ParseDiagnostic>,
+    arena: Option<MolangDocument>,
+}
+
+impl ExpressionFormatter {
+    /// Return true only when `out` contains a valid replacement.
+    pub fn rewrite(&mut self, source: &str, out: &mut String) -> bool {
+        if source.len() > u32::MAX as usize {
+            return false;
+        }
+        self.tokens.clear();
+        self.diagnostics.clear();
+        lexer::lex_into(
+            source,
+            lexer::PARSER_MODE,
+            &mut self.diagnostics,
+            &mut self.tokens,
+            |t| t,
+        );
+        out.clear();
+        if !self.diagnostics.is_empty()
+            || !crate::format::write_tokens(source, &self.tokens, out)
+            || out == source
+        {
+            return false;
+        }
+        let owner = std::sync::Arc::from(source);
+        let ast = match self.arena.take() {
+            Some(mut ast) => {
+                ast.reset_parse(owner);
+                ast
+            }
+            None => MolangDocument::new(owner),
+        };
+        let eof = *self.tokens.last().expect("lexer emits Eof");
+        let parser = Parser::<false>::from_parts(
+            source,
+            std::mem::take(&mut self.tokens),
+            eof,
+            Vec::new(),
+            std::mem::take(&mut self.diagnostics),
+            ast,
+        );
+        let (mut ast, tokens, _) = parser.parse_document_with_tokens();
+        self.tokens = tokens;
+        self.diagnostics = std::mem::take(&mut ast.issues);
+        self.arena = Some(ast);
+        self.diagnostics.is_empty()
+    }
+}
+
 struct Parser<'a, const STREAM: bool> {
     fold: bool,
     redirect_scopes: smallvec::SmallVec<[Span; 1]>,
@@ -345,6 +401,17 @@ impl<'a, const STREAM: bool> Parser<'a, STREAM> {
         } else {
             ast.reserve_parse(tokens.len(), text_count, separators);
         }
+        Self::from_parts(source, tokens, lookahead, lexical, diagnostics, ast)
+    }
+
+    fn from_parts(
+        source: &'a str,
+        tokens: Vec<SpannedToken>,
+        lookahead: SpannedToken,
+        lexical: Vec<ParseDiagnostic>,
+        diagnostics: Vec<ParseDiagnostic>,
+        ast: MolangDocument,
+    ) -> Self {
         Self {
             source,
             fold: source.len() > 16384 || needs_case_fold(source),

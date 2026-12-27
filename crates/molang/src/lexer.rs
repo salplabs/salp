@@ -509,11 +509,24 @@ pub(crate) fn lex_with<T>(
     source: &str,
     mode: LexerMode,
     diagnostics: &mut Vec<crate::ParseDiagnostic>,
-    mut emit: impl FnMut(SpannedToken) -> T,
+    emit: impl FnMut(SpannedToken) -> T,
 ) -> Vec<T> {
+    let mut out = Vec::with_capacity((source.len() / 3 + 1).min(256));
+    lex_into(source, mode, diagnostics, &mut out, emit);
+    out
+}
+
+/// Append tokens to caller-owned storage, including the final Eof.
+#[inline]
+pub(crate) fn lex_into<T>(
+    source: &str,
+    mode: LexerMode,
+    diagnostics: &mut Vec<crate::ParseDiagnostic>,
+    out: &mut Vec<T>,
+    mut emit: impl FnMut(SpannedToken) -> T,
+) {
     let bytes = source.as_bytes();
     let mut i = 0;
-    let mut out = Vec::with_capacity((source.len() / 3 + 1).min(256));
     while i < bytes.len() {
         let (token, next_i) = lex_one(bytes, source, mode, i, diagnostics);
         i = next_i;
@@ -538,7 +551,6 @@ pub(crate) fn lex_with<T>(
         kind: TokenKind::Eof,
         span: salp_syntax::Span::empty(bytes.len() as u32),
     }));
-    out
 }
 
 /// Public iterator-style lexer for IDE tooling.

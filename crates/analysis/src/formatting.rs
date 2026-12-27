@@ -50,7 +50,7 @@ pub(crate) fn format_json(
         let strings = embedded::Strings::collect(document, &rules);
         if !strings.is_empty() {
             return salp_json::format_jsonc_with_strings(
-                document.source(),
+                document,
                 &tokens,
                 tab_size,
                 insert_spaces,
@@ -58,7 +58,7 @@ pub(crate) fn format_json(
             );
         }
     }
-    salp_json::format_jsonc_with_tokens(document.source(), &tokens, tab_size, insert_spaces)
+    salp_json::format_jsonc_with_strings(document, &tokens, tab_size, insert_spaces, |_| None)
 }
 
 #[cfg(test)]

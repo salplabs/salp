@@ -107,8 +107,8 @@ pub(crate) fn validate_query(pattern: &ScriptMatch, select: &str) -> Result<(), 
 }
 
 #[derive(Debug, Clone)]
-pub struct ScriptQueryHit {
-    pub value: String,
+pub struct ScriptQueryHit<T = String> {
+    pub value: T,
     pub range: Range<usize>,
 }
 
@@ -301,33 +301,35 @@ pub enum ScriptLanguage {
     Command,
 }
 
-pub fn script_format_literals(path: &str, source: &str) -> Vec<(ScriptLanguage, ScriptQueryHit)> {
+/// Visit selected literals in source order while their decoded text is
+/// still borrowed from the Oxc arena. Nested calls can arrive out of order.
+pub fn script_format_literals(
+    path: &str,
+    source: &str,
+    mut emit: impl FnMut(ScriptLanguage, &str, Range<usize>),
+) {
     let Some(embedding) = bundled_script_command_embedding() else {
-        return Vec::new();
+        return;
     };
     let queries = &embedding.formatting;
-    // A missing literal property rules out a call without constructing
-    // an AST. Escaped identifiers and non-literal patterns need the parser.
     if !source.contains("\\u") && queries.queries.iter().all(|query| {
         let callee = queries.calls.callee[query.root.index()];
         !callee.is_none() && matches!(&queries.properties[callee.index()], NameTest::Exact(name) if !source.contains(name.as_ref()))
-    }) { return Vec::new(); }
+    }) { return; }
+    let allocator = Allocator::default();
     let mut literals = Vec::new();
-    for (index, hits) in queries.execute(path, source).into_iter().enumerate() {
-        let command = queries.instruction_index(index) == COMMAND_QUERY as usize;
-        literals.extend(hits.into_iter().map(|hit| {
-            (
-                if command {
-                    ScriptLanguage::Command
-                } else {
-                    ScriptLanguage::Molang
-                },
-                hit,
-            )
-        }));
-    }
+    queries.visit(&allocator, path, source, |index, hit| {
+        let language = if queries.instruction_index(index) == COMMAND_QUERY as usize {
+            ScriptLanguage::Command
+        } else {
+            ScriptLanguage::Molang
+        };
+        literals.push((language, hit));
+    });
     literals.sort_unstable_by_key(|(_, hit)| hit.range.start);
-    literals
+    for (language, hit) in literals {
+        emit(language, hit.value, hit.range);
+    }
 }
 
 /// Every command literal of the script `source`, in source order.
@@ -573,17 +575,28 @@ impl CompiledScriptQueries {
     /// Parse `source` once and run every query against that AST.
     pub(crate) fn execute(&self, file_path: &str, source: &str) -> Vec<Vec<ScriptQueryHit>> {
         let mut hits = vec![Vec::new(); self.queries.len()];
-        if self.queries.is_empty() || source.is_empty() {
-            return hits;
-        }
         let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, source, source_type(file_path)).parse();
-        let mut collector = QueryCollector {
-            program: self,
-            hits: &mut hits,
-        };
-        collector.visit_program(&parsed.program);
+        self.visit(&allocator, file_path, source, |index, hit| {
+            hits[index].push(ScriptQueryHit {
+                value: hit.value.to_owned(),
+                range: hit.range,
+            });
+        });
         hits
+    }
+
+    fn visit<'a>(
+        &self,
+        allocator: &'a Allocator,
+        file_path: &str,
+        source: &'a str,
+        hit: impl FnMut(usize, ScriptQueryHit<&'a str>),
+    ) {
+        if self.queries.is_empty() || source.is_empty() {
+            return;
+        }
+        let parsed = Parser::new(allocator, source, source_type(file_path)).parse();
+        QueryCollector { program: self, hit }.visit_program(&parsed.program);
     }
 
     fn bucket(&mut self, query_index: u16, root: PatternRef) {
@@ -993,12 +1006,12 @@ fn compile_name(constraint: Option<&NameConstraint>) -> NameTest {
     }
 }
 
-struct QueryCollector<'a> {
+struct QueryCollector<'a, F> {
     program: &'a CompiledScriptQueries,
-    hits: &'a mut [Vec<ScriptQueryHit>],
+    hit: F,
 }
 
-impl<'a> Visit<'a> for QueryCollector<'a> {
+impl<'a, F: FnMut(usize, ScriptQueryHit<&'a str>)> Visit<'a> for QueryCollector<'_, F> {
     fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
         let len = self.program.call_queries.len();
         for offset in 0..len {
@@ -1007,7 +1020,7 @@ impl<'a> Visit<'a> for QueryCollector<'a> {
             let select = &self.program.queries[query_index as usize].select;
             if self.program.match_call(root, node) {
                 if let Some(hit) = select_call(node, select) {
-                    self.hits[query_index as usize].push(hit);
+                    (self.hit)(query_index as usize, hit);
                 }
             }
         }
@@ -1044,7 +1057,7 @@ impl<'a> Visit<'a> for QueryCollector<'a> {
             let select = &self.program.queries[query_index as usize].select;
             if self.program.match_import_expression(root, node) {
                 if let Some(hit) = select_expression(&node.source, select) {
-                    self.hits[query_index as usize].push(hit);
+                    (self.hit)(query_index as usize, hit);
                 }
             }
         }
@@ -1058,8 +1071,11 @@ enum ModuleList {
     ExportAll,
 }
 
-impl QueryCollector<'_> {
-    fn collect_module(&mut self, list: ModuleList, source: &StringLiteral<'_>) {
+impl<F> QueryCollector<'_, F> {
+    fn collect_module<'a>(&mut self, list: ModuleList, source: &StringLiteral<'a>)
+    where
+        F: FnMut(usize, ScriptQueryHit<&'a str>),
+    {
         let len = match list {
             ModuleList::Import => self.program.import_queries.len(),
             ModuleList::ExportFrom => self.program.export_from_queries.len(),
@@ -1075,7 +1091,7 @@ impl QueryCollector<'_> {
             let select = &self.program.queries[query_index as usize].select;
             if self.program.match_import_source(root, source) {
                 if let Some(hit) = select_module(source, select) {
-                    self.hits[query_index as usize].push(hit);
+                    (self.hit)(query_index as usize, hit);
                 }
             }
         }
@@ -1110,7 +1126,7 @@ fn export_from_is_type_only(node: &ExportFromDeclaration<'_>) -> bool {
             .all(|specifier| specifier.export_kind == ImportOrExportKind::Type)
 }
 
-fn select_call(node: &CallExpression<'_>, select: &Select) -> Option<ScriptQueryHit> {
+fn select_call<'a>(node: &CallExpression<'a>, select: &Select) -> Option<ScriptQueryHit<&'a str>> {
     match select {
         Select::Argument(index) => string_argument_hit(node.arguments.get(*index as usize)?),
         Select::ArgumentProperty(index, name) => {
@@ -1145,14 +1161,20 @@ fn select_call(node: &CallExpression<'_>, select: &Select) -> Option<ScriptQuery
     }
 }
 
-fn select_module(literal: &StringLiteral<'_>, select: &Select) -> Option<ScriptQueryHit> {
+fn select_module<'a>(
+    literal: &StringLiteral<'a>,
+    select: &Select,
+) -> Option<ScriptQueryHit<&'a str>> {
     if !matches!(select, Select::Source) {
         return None;
     }
     string_literal_hit(literal)
 }
 
-fn select_expression(expression: &Expression<'_>, select: &Select) -> Option<ScriptQueryHit> {
+fn select_expression<'a>(
+    expression: &Expression<'a>,
+    select: &Select,
+) -> Option<ScriptQueryHit<&'a str>> {
     if !matches!(select, Select::Source) {
         return None;
     }
@@ -1162,7 +1184,7 @@ fn select_expression(expression: &Expression<'_>, select: &Select) -> Option<Scr
     }
 }
 
-fn string_argument_hit(argument: &Argument<'_>) -> Option<ScriptQueryHit> {
+fn string_argument_hit<'a>(argument: &Argument<'a>) -> Option<ScriptQueryHit<&'a str>> {
     match argument {
         Argument::StringLiteral(literal) => string_literal_hit(literal),
         _ => argument.as_expression().and_then(|expression| {
@@ -1174,8 +1196,8 @@ fn string_argument_hit(argument: &Argument<'_>) -> Option<ScriptQueryHit> {
     }
 }
 
-fn string_literal_hit(literal: &StringLiteral<'_>) -> Option<ScriptQueryHit> {
-    let value = literal.value.as_str()?.to_owned();
+fn string_literal_hit<'a>(literal: &StringLiteral<'a>) -> Option<ScriptQueryHit<&'a str>> {
+    let value = literal.value.as_str()?;
     Some(ScriptQueryHit {
         value,
         range: literal_content_range(literal),

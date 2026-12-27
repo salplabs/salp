@@ -16,6 +16,7 @@ impl Strings {
     pub fn collect(doc: &JsonDocument, rules: &EmbeddedLanguages) -> Self {
         let mut strings = Self::default();
         let mut scratch = String::new();
+        let mut molang = salp_molang::parser::ExpressionFormatter::default();
         rules.walk(doc, |hit, rule| {
             let language = match rule {
                 EmbeddedRule::Molang { .. } => ScriptLanguage::Molang,
@@ -24,7 +25,7 @@ impl Strings {
             let Some(value) = hit.node.as_str() else {
                 return;
             };
-            if rewrite(language, value, &mut scratch) {
+            if rewrite(&mut molang, language, value, &mut scratch) {
                 let start = strings.bytes.len();
                 serde_json::to_writer(&mut strings.bytes, &scratch).expect("writing to a Vec");
                 strings
@@ -47,30 +48,36 @@ impl Strings {
 
 pub(crate) fn script(path: &str, source: &str) -> String {
     let mut scratch = String::new();
+    let mut molang = salp_molang::parser::ExpressionFormatter::default();
     let mut out = String::with_capacity(source.len());
     let mut copied = 0;
-    for (language, hit) in script_format_literals(path, source) {
-        if hit.range.start <= copied || !rewrite(language, &hit.value, &mut scratch) {
-            continue;
+    script_format_literals(path, source, |language, value, range| {
+        if range.start <= copied || !rewrite(&mut molang, language, value, &mut scratch) {
+            return;
         }
-        let quote = source.as_bytes()[hit.range.start - 1];
-        if !matches!(quote, b'\'' | b'"') || source.as_bytes().get(hit.range.end) != Some(&quote) {
-            continue;
+        let quote = source.as_bytes()[range.start - 1];
+        if !matches!(quote, b'\'' | b'"') || source.as_bytes().get(range.end) != Some(&quote) {
+            return;
         }
-        out.push_str(&source[copied..hit.range.start]);
-        if source[hit.range.clone()] == hit.value {
+        out.push_str(&source[copied..range.start]);
+        if &source[range.clone()] == value {
             // Whitespace changes cannot introduce a quote or backslash.
             out.push_str(&scratch);
         } else {
             out.push_str(&crate::documents::escaped_script_string(&scratch, quote));
         }
-        copied = hit.range.end;
-    }
+        copied = range.end;
+    });
     out.push_str(&source[copied..]);
     out
 }
 
-fn rewrite(language: ScriptLanguage, value: &str, out: &mut String) -> bool {
+fn rewrite(
+    molang: &mut salp_molang::parser::ExpressionFormatter,
+    language: ScriptLanguage,
+    value: &str,
+    out: &mut String,
+) -> bool {
     out.clear();
     match language {
         ScriptLanguage::Molang => {
@@ -81,15 +88,10 @@ fn rewrite(language: ScriptLanguage, value: &str, out: &mut String) -> bool {
             {
                 return false;
             }
-            if !salp_molang::parse(value).write_expression(out) {
-                return false;
-            }
+            molang.rewrite(value, out)
         }
-        ScriptLanguage::Command => {
-            return salp_language_analysis::format_embedded_command(value, out);
-        }
+        ScriptLanguage::Command => salp_language_analysis::format_embedded_command(value, out),
     }
-    !out.is_empty() && out != value
 }
 
 #[cfg(test)]

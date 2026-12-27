@@ -407,15 +407,27 @@ impl BedrockCatalog {
         root: salp_json::JsonNode<'_>,
     ) -> Option<&str> {
         let extension = if jsonc { "jsonc" } else { "json" };
+        // A miss in an arena object scans all its members. One pass over
+        // wide roots rules out most detection paths before any such scan.
+        // Collisions only cost an ordinary lookup. Wildcards always pass.
+        let mut keys = u64::MAX;
+        if salp_json::JsonRead::object_len(root).is_some_and(|len| len >= 16) {
+            keys = salp_json::JsonRead::keys(root).fold(0, |bits, key| bits | key_bit(key));
+        }
         self.classification_candidates
             .get(pack_type, extension)
             .iter()
             .map(|&index| &self.definitions[index])
             .find(|definition| {
-                definition
-                    .content_paths
-                    .iter()
-                    .any(|pattern| has_content_path(root, pattern))
+                definition.content_paths.iter().any(|pattern| {
+                    if keys != u64::MAX {
+                        let first = pattern.split('/').next().unwrap_or_default();
+                        if first != "*" && keys & key_bit(first) == 0 {
+                            return false;
+                        }
+                    }
+                    has_content_path(root, pattern)
+                })
             })
             .map(|definition| definition.id.as_str())
     }
@@ -790,6 +802,11 @@ impl BedrockCatalog {
             .insert(root_schema.to_owned(), Arc::clone(&reachable));
         Ok(reachable)
     }
+}
+
+fn key_bit(key: &str) -> u64 {
+    let first = key.as_bytes().first().copied().unwrap_or_default();
+    1 << ((usize::from(first) ^ key.len()) & 63)
 }
 
 /// File-definition paths use `/` segments and `*` for any object key or array item.
