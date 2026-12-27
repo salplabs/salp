@@ -572,6 +572,15 @@ pub fn function_name_from_path(path: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+fn message_after(name: &str) -> usize {
+    match name {
+        "say" | "me" => 0,
+        "tell" | "msg" | "w" | "scriptevent" => 1,
+        "title" => 2,
+        _ => usize::MAX,
+    }
+}
+
 /// Normalize argument separators inside a single embedded command.
 /// The caller lends a reusable buffer. Returns whether the text changed.
 pub fn format_embedded_command(value: &str, out: &mut String) -> bool {
@@ -584,6 +593,26 @@ pub fn format_embedded_command(value: &str, out: &mut String) -> bool {
             || value.contains("  "))
     {
         return false;
+    }
+    // Plain words have no quoting, structured arguments or coordinate
+    // boundaries. Keep nested commands and message tails on the parser.
+    if value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/@:_-.+ \t".contains(&b))
+    {
+        let mut words = value.split_ascii_whitespace();
+        let Some(first) = words.next() else {
+            return false;
+        };
+        let name = command_name(first);
+        if name != "execute" && message_after(name) == usize::MAX {
+            out.push_str(first);
+            for word in words {
+                out.push(' ');
+                out.push_str(word);
+            }
+            return out != value;
+        }
     }
     let syntax = CommandSyntax::parse(value);
     if !syntax.issues().is_empty() {
@@ -608,12 +637,7 @@ pub fn format_embedded_command(value: &str, out: &mut String) -> bool {
             out.push(' ');
         }
         if node.kind == SyntaxKind::CommandName {
-            remaining = match command_name(word) {
-                "say" | "me" => 0,
-                "tell" | "msg" | "w" | "scriptevent" => 1,
-                "title" => 2,
-                _ => usize::MAX,
-            };
+            remaining = message_after(command_name(word));
         } else if remaining == 0 {
             out.push_str(value[node.range().start..].trim_end_matches([' ', '\t']));
             break;

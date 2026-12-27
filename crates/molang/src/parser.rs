@@ -321,10 +321,7 @@ impl ExpressionFormatter {
             |t| t,
         );
         out.clear();
-        if !self.diagnostics.is_empty()
-            || !crate::format::write_tokens(source, &self.tokens, out)
-            || out == source
-        {
+        if !self.diagnostics.is_empty() || !crate::format::write_tokens(source, &self.tokens, out) {
             return false;
         }
         let owner = std::sync::Arc::from(source);

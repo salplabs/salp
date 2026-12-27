@@ -4,25 +4,12 @@ use crate::lexer::TokenKind::{
     Bang, Comma, Dot, Eof, Ident, LBracket, LParen, Minus, MinusMinus, Number, Plus, PlusPlus,
     Question, RBrace, RBracket, RParen, Semi, String as Literal,
 };
-use crate::Parsed;
-
-impl Parsed {
-    /// Append the expression, retaining quoted strings and significant gaps.
-    /// Invalid or incomplete input is left to the host.
-    pub fn write_expression(&self, out: &mut String) -> bool {
-        if self.has_errors() {
-            return false;
-        }
-        write_tokens(self.expression.source(), &self.tokens, out)
-    }
-}
-
 pub(crate) fn write_tokens(
     source: &str,
     tokens: &[crate::lexer::SpannedToken],
     out: &mut String,
 ) -> bool {
-    let initial = out.len();
+    let mut copied = 0;
     let mut end = 0;
     let mut previous = Eof;
     let mut prefix = false;
@@ -33,12 +20,6 @@ pub(crate) fn write_tokens(
             break;
         }
         let range = token.span.range();
-        // Never drop trivia the parser did not expose as whitespace.
-        if !source[end..range.start].trim().is_empty() {
-            out.truncate(initial);
-            return false;
-        }
-        let text = &source[range.clone()];
         let operand = matches!(
             previous,
             Ident | Number | Literal | RParen | RBracket | RBrace | PlusPlus | MinusMinus
@@ -56,60 +37,55 @@ pub(crate) fn write_tokens(
             )
             && !prefix
             && !(operand && matches!(kind, LParen | LBracket));
-        if separated || space {
-            out.push(' ');
+        let gap = if separated || space { " " } else { "" };
+        let original = &source[end..range.start];
+        if original != gap {
+            if !original.bytes().all(|b| b.is_ascii_whitespace()) {
+                return false;
+            }
+            out.push_str(&source[copied..end]);
+            out.push_str(gap);
+            copied = range.start;
         }
-        out.push_str(text);
-        keyword = kind == Ident && previous != Dot && text.eq_ignore_ascii_case("return");
+        keyword = kind == Ident
+            && previous != Dot
+            && source[range.clone()].eq_ignore_ascii_case("return");
         previous = kind;
         prefix = unary;
         end = range.end;
     }
-    if !source[end..].trim().is_empty() || out.len() == initial {
-        out.truncate(initial);
+    if end == 0
+        || (copied == 0 && end == source.len())
+        || !source[end..].bytes().all(|b| b.is_ascii_whitespace())
+    {
         return false;
     }
+    out.push_str(&source[copied..end]);
     true
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn scratch_survives_invalid_and_unchanged_expressions() {
+    fn spacing_preserves_names_strings_and_signs_across_reused_inputs() {
         let mut formatter = crate::parser::ExpressionFormatter::default();
         let mut out = String::new();
-        for input in [
-            "v.x=1;",
-            "v.x +",
-            "q.a > 0",
-            "v.x='open",
-            "return math.sin(q.Y*2);",
-            "v.a=0;v.b=1;",
-        ] {
-            let mut expected = String::new();
-            let changed = crate::parse(input).write_expression(&mut expected) && expected != input;
-            assert_eq!(formatter.rewrite(input, &mut out), changed, "{input}");
-            if changed {
-                assert_eq!(out, expected);
-            }
-        }
-    }
-
-    #[test]
-    fn spacing_preserves_names_strings_and_signs() {
         for (source, expected) in [
             (
                 "v.foo=math.sin(-q.life_time*2);return v.foo - -1;",
                 "v.foo = math.sin(-q.life_time * 2); return v.foo - -1;",
             ),
+            ("v.x +", "v.x +"),
+            ("v.x='open", "v.x='open"),
             ("q.property('a  b')?1:0", "q.property('a  b') ? 1 : 0"),
+            ("   v.x  ", "v.x"),
+            ("v.a=0;v.b=1;", "v.a = 0; v.b = 1;"),
         ] {
-            for input in [source, expected] {
-                let mut out = String::new();
-                assert!(crate::parse(input).write_expression(&mut out), "{input}");
+            if source != expected {
+                assert!(formatter.rewrite(source, &mut out), "{source}");
                 assert_eq!(out, expected);
             }
+            assert!(!formatter.rewrite(expected, &mut out), "{expected}");
         }
-        assert!(!crate::parse("v.foo +").write_expression(&mut String::new()));
     }
 }
