@@ -12,7 +12,7 @@ const STATES = 8
 /** Text that leaves every state as it was. */
 export const UNCHANGED: Flow = packFlow([0, 1, 2, 3, 4, 5, 6, 7])
 
-export function packFlow(ends: readonly number[]): Flow {
+export function packFlow(ends: ArrayLike<number>): Flow {
   let flow = 0
   for (let state = 0; state < STATES; state++) flow |= (ends[state] ?? state) << (state * 3)
   return flow

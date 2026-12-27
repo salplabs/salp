@@ -23,7 +23,7 @@ export interface Edit {
 }
 
 interface HistoryStep {
-  /** Changes that revert the step, last edit first. */
+  /** Changes that revert the step, one entry per edit, in the order of the edits. */
   readonly inverse: Changes[]
   readonly selection: Selection
   readonly group?: string
@@ -88,7 +88,21 @@ export class EditorModel {
     const inverse = invertChanges(this.currentText, changes)
     const last = this.undoSteps.at(-1)
     if (last && group && last.group === group && time - last.time < UNDO_GROUP_MS) {
-      last.inverse.unshift(inverse)
+      const previous = last.inverse.at(-1)!
+      const [typed] = inverse
+      const [earlier] = previous
+      // Text typed in a row reverts as one deletion, however long it gets.
+      if (
+        inverse.length === 1 &&
+        previous.length === 1 &&
+        !typed!.insert.length &&
+        !earlier!.insert.length &&
+        typed!.from === earlier!.to
+      )
+        last.inverse[last.inverse.length - 1] = [
+          { from: earlier!.from, to: typed!.to, insert: typed!.insert }
+        ]
+      else last.inverse.push(inverse)
       last.time = time
     } else
       this.undoSteps.push({ inverse: [inverse], selection: this.currentSelection, group, time })
@@ -99,10 +113,11 @@ export class EditorModel {
     if (!step) return false
     const selection = this.currentSelection
     const inverse: Changes[] = []
-    step.inverse.forEach((changes, index) => {
-      inverse.unshift(invertChanges(this.currentText, changes))
-      this.commit(changes, index === step.inverse.length - 1 ? step.selection : undefined)
-    })
+    for (let index = step.inverse.length - 1; index >= 0; index--) {
+      const changes = step.inverse[index]!
+      inverse.push(invertChanges(this.currentText, changes))
+      this.commit(changes, index === 0 ? step.selection : undefined)
+    }
     to.push({ inverse, selection, time: -Infinity })
     return true
   }

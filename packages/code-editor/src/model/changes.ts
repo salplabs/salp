@@ -13,6 +13,7 @@ export interface Change {
 export type Changes = readonly Change[]
 
 export function sortChanges(changes: Changes): Changes {
+  if (changes.length < 2) return changes
   const sorted = changes.toSorted((a, b) => a.from - b.from || a.to - b.to)
   for (let index = 1; index < sorted.length; index++)
     if (sorted[index]!.from < sorted[index - 1]!.to) throw new RangeError('Changes overlap')

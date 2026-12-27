@@ -158,6 +158,53 @@ function joinMerging(left: MaybeTree, right: MaybeTree, scan: FlowScanner): Mayb
   return join(join(before, merged), after)
 }
 
+/** Reads characters without intermediate objects. Most reads stay inside one leaf. */
+function sliceTree(tree: Tree, from: number, to: number): string {
+  while (!isLeaf(tree)) {
+    const { length } = tree.left
+    if (to <= length) tree = tree.left
+    else if (from >= length) {
+      from -= length
+      to -= length
+      tree = tree.right
+    } else return sliceTree(tree.left, from, length) + sliceTree(tree.right, 0, to - length)
+  }
+  return tree.chunk.text.slice(tree.from + from, tree.from + to)
+}
+
+/**
+ * Edits inside one small leaf by copying only the path to it. This is what typing does after its
+ * first character. Returns null when the edit needs the tree to change shape.
+ */
+function editLeaf(
+  tree: Tree,
+  from: number,
+  to: number,
+  insert: string,
+  scan: FlowScanner
+): Tree | null {
+  if (isLeaf(tree)) {
+    const length = tree.length - (to - from) + insert.length
+    if (tree.length > MERGE_SIZE || length > MERGE_SIZE || length === 0) return null
+    const { text } = tree.chunk
+    const edited =
+      text.slice(tree.from, tree.from + from) +
+      insert +
+      text.slice(tree.from + to, tree.from + tree.length)
+    return cutLeaf(createChunk(edited), 0, length, scan)
+  }
+  const { left, right } = tree
+  if (to <= left.length) {
+    const edited = editLeaf(left, from, to, insert, scan)
+    if (edited) return branch(edited, right)
+    // At a boundary, the leaf on the other side can take the text as well.
+    if (from < left.length) return null
+  }
+  if (from < left.length) return null
+  const edited = editLeaf(right, from - left.length, to - left.length, insert, scan)
+  return edited && branch(left, edited)
+}
+
 function buildTree(leaves: readonly Tree[], from: number, to: number): MaybeTree {
   if (from === to) return null
   if (to - from === 1) return leaves[from]!
@@ -188,13 +235,19 @@ export interface Line {
  * returns. Lines end with `\n`.
  */
 export class Text {
+  private readonly empty: Text
+
   private constructor(
     private readonly root: MaybeTree,
-    private readonly scan: FlowScanner
-  ) {}
+    private readonly scan: FlowScanner,
+    empty?: Text
+  ) {
+    this.empty = empty ?? this
+  }
 
   static of(text: string, scan: FlowScanner = scanNothing): Text {
-    return new Text(treeOf(text, scan), scan)
+    const empty = new Text(null, scan)
+    return text ? new Text(treeOf(text, scan), scan, empty) : empty
   }
 
   get length(): number {
@@ -208,18 +261,24 @@ export class Text {
 
   /** A text that this one can take in cheaply, because the same scanner built it. */
   create(text: string): Text {
-    return new Text(treeOf(text, this.scan), this.scan)
+    return text ? new Text(treeOf(text, this.scan), this.scan, this.empty) : this.empty
   }
 
   replace(from: number, to: number, insert: Text): Text {
     this.checkRange(from, to)
     if (insert.scan !== this.scan && insert.length)
       throw new Error('Inserted text belongs to another language')
+    if (this.root && insert.length < MERGE_SIZE) {
+      const text = insert.root ? sliceTree(insert.root, 0, insert.length) : ''
+      const edited = editLeaf(this.root, from, to, text, this.scan)
+      if (edited) return new Text(edited, this.scan, this.empty)
+    }
     const [before, rest] = split(this.root, from, this.scan)
     const [, after] = split(rest, to - from, this.scan)
     return new Text(
       joinMerging(joinMerging(before, insert.root, this.scan), after, this.scan),
-      this.scan
+      this.scan,
+      this.empty
     )
   }
 
@@ -230,14 +289,15 @@ export class Text {
   /** The text between two positions, sharing its chunks. */
   cut(from: number, to: number): Text {
     this.checkRange(from, to)
+    // Copying a few characters is cheaper than cutting the tree.
+    if (to - from <= MERGE_SIZE) return this.create(this.slice(from, to))
     const [, rest] = split(this.root, from, this.scan)
-    return new Text(split(rest, to - from, this.scan)[0], this.scan)
+    return new Text(split(rest, to - from, this.scan)[0], this.scan, this.empty)
   }
 
   slice(from: number, to: number): string {
-    let result = ''
-    for (const part of this.chunks(from, to)) result += part
-    return result
+    this.checkRange(from, to)
+    return this.root && from < to ? sliceTree(this.root, from, to) : ''
   }
 
   /** The characters between two positions, in pieces of at most {@link CHUNK_SIZE}. */
@@ -300,10 +360,13 @@ export class Text {
     return start + chunk.breaks[breaksBefore(chunk, from) + index]! - from + 1
   }
 
+  /** End of a line, before its newline. */
+  lineEnd(number: number): number {
+    return number + 1 < this.lines ? this.lineStart(number + 1) - 1 : this.length
+  }
+
   line(number: number): Line {
-    const from = this.lineStart(number)
-    const to = number + 1 < this.lines ? this.lineStart(number + 1) - 1 : this.length
-    return { number, from, to }
+    return { number, from: this.lineStart(number), to: this.lineEnd(number) }
   }
 
   /** The state of the language's lexer at `position`, starting the text in state 0. */

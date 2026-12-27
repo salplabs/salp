@@ -1,11 +1,19 @@
 import { expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from './json'
+import { runEnd, runRole, TOKEN_ROLES, TokenRuns } from './tokens'
 
 const tokens = (text: string, before = '') => {
   const found: string[] = []
-  json.tokenize(text, jsonStateAfter(before), (from, to, role) =>
-    found.push(`${role} ${text.slice(from, to)}`)
-  )
+  const runs = new TokenRuns()
+  json.tokenize(text, jsonStateAfter(before), runs)
+  runs.finish(text.length)
+  let from = 0
+  for (const run of runs.data.subarray(0, runs.length)) {
+    const role = TOKEN_ROLES[runRole(run)]!
+    if (role !== 'plain') found.push(`${role} ${text.slice(from, runEnd(run))}`)
+    from = runEnd(run)
+  }
+  expect(from).toBe(text.length)
   return found
 }
 
