@@ -29,8 +29,12 @@ pub struct DecodedBlockLayer {
 pub(crate) enum RowMasks {
     /// Every column has these masks.
     Uniform([u16; 3]),
-    /// Indexed by `x * 16 + z`.
-    Columns(Box<[[u16; 3]]>),
+    /// Indexed by `x * 16 + z`, with `present` bit `k` set when any column has
+    /// a non-zero mask for property `k`.
+    Columns {
+        columns: Box<[[u16; 3]]>,
+        present: u8,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +117,7 @@ impl DecodedBlockLayer {
                 entries.resize(256, 0);
                 let entries: &[u8; 256] = entries[..256].try_into().unwrap();
                 let mut columns = vec![[0u16; 3]; 256].into_boxed_slice();
+                let mut present = 0u8;
                 for (masks, rows) in columns.iter_mut().zip(indices.as_chunks::<16>().0) {
                     let mut row_bits = [0u8; 16];
                     for (slot, &index) in row_bits.iter_mut().zip(rows) {
@@ -126,9 +131,23 @@ impl DecodedBlockLayer {
                         ((word >> k) & 0x0101_0101_0101_0101).wrapping_mul(0x0102_0408_1020_4080)
                             >> 56
                     };
-                    *masks = [0, 1, 2].map(|k| (gather(low, k) | gather(high, k) << 8) as u16);
+                    let m = [0, 1, 2].map(|k| (gather(low, k) | gather(high, k) << 8) as u16);
+                    if m[0] != 0 {
+                        present |= 1;
+                    }
+                    if m[1] != 0 {
+                        present |= 2;
+                    }
+                    if m[2] != 0 {
+                        present |= 4;
+                    }
+                    *masks = m;
                 }
-                RowMasks::Columns(columns)
+                if present == 0 {
+                    RowMasks::Uniform([0; 3])
+                } else {
+                    RowMasks::Columns { columns, present }
+                }
             }
         }
     }
@@ -378,7 +397,20 @@ impl RowMasks {
     pub(crate) fn at(&self, x: usize, z: usize) -> [u16; 3] {
         match self {
             Self::Uniform(masks) => *masks,
-            Self::Columns(columns) => columns[x * 16 + z],
+            Self::Columns { columns, .. } => columns[x * 16 + z],
+        }
+    }
+
+    /// Bitmask of properties `0..3` that appear in at least one column.
+    #[inline]
+    pub(crate) fn present(&self) -> u8 {
+        match self {
+            Self::Uniform(masks) => {
+                u8::from(masks[0] != 0)
+                    | (u8::from(masks[1] != 0) << 1)
+                    | (u8::from(masks[2] != 0) << 2)
+            }
+            Self::Columns { present, .. } => *present,
         }
     }
 
