@@ -11,6 +11,7 @@ import {
   type LineEnding,
   type PaintMode
 } from '../src/index'
+import { GpuSurface } from '../src/gpu'
 import { runBenchmark } from './benchmark'
 import { loadSample, SAMPLES } from './samples'
 
@@ -27,8 +28,8 @@ for (const [value, { name }] of Object.entries(SAMPLES)) samplePicker.add(new Op
 samplePicker.value = parameters.get('sample') ?? 'small'
 paintPicker.value = parameters.get('paint') ?? defaultPaintMode()
 if (!supportsHighlights()) {
-  paintPicker.value = 'spans'
-  paintPicker.disabled = true
+  paintPicker.options[0]!.disabled = true
+  if (paintPicker.value === 'highlights') paintPicker.value = 'spans'
 }
 
 let model = new EditorModel()
@@ -39,11 +40,22 @@ let loading = new AbortController()
 let loadingNote = ''
 const renderTimes: number[] = []
 
-function show(next: EditorModel): void {
+let shown = 0
+async function show(next: EditorModel): Promise<void> {
   model = next
+  const turn = ++shown
+  const paint = paintPicker.value
+  let surface: GpuSurface | null = null
+  if (paint === 'gpu') {
+    surface = await GpuSurface.create(() => void show(model))
+    if (!surface) loadingNote = 'WebGPU is not available here, so the page renders'
+    // Another document or renderer was chosen in the meantime.
+    if (turn !== shown) return surface?.dispose()
+  }
   view?.dispose()
   view = new EditorView(get('editor'), model, {
-    paint: paintPicker.value as PaintMode,
+    paint: paint === 'gpu' ? undefined : (paint as PaintMode),
+    surface: surface ?? undefined,
     onRender: duration => {
       renderTimes.push(duration)
       if (renderTimes.length > 240) renderTimes.shift()
@@ -54,7 +66,7 @@ function show(next: EditorModel): void {
 async function open(load: (signal: AbortSignal) => Promise<LineEnding | void>, next: EditorModel) {
   loading.abort()
   const { signal } = (loading = new AbortController())
-  show(next)
+  await show(next)
   try {
     ending = (await load(signal)) ?? '\n'
     loadingNote = ''
@@ -73,7 +85,7 @@ const openSample = () => {
 }
 
 samplePicker.addEventListener('change', openSample)
-paintPicker.addEventListener('change', () => show(model))
+paintPicker.addEventListener('change', () => void show(model))
 filePicker.addEventListener('change', () => {
   const file = filePicker.files?.[0]
   if (!file) return

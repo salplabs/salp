@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./gpu": "./src/gpu/index.ts"
   },
   "scripts": {
     "dev": "vp dev --config demo/vite.config.mjs",

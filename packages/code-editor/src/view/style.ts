@@ -42,6 +42,10 @@ const CSS_TEXT = `
 .salp-code-native .salp-code-content{caret-color:var(--salp-code-caret)}
 .salp-code-native .salp-code-content ::selection{background:var(--salp-code-selection)}
 .salp-code-native .salp-code-selected,.salp-code-native .salp-code-caret{display:none!important}
+/* A surface shows everything, and the page only holds the text that the IME edits. */
+.salp-code-surface{position:sticky;left:0;top:0;display:block;pointer-events:none}
+.salp-code-drawn .salp-code-gutter,.salp-code-drawn .salp-code-layer{display:none}
+.salp-code-drawn .salp-code-row{color:transparent}
 ${TOKEN_CSS}`
 
 const styled = new WeakSet<Document>()

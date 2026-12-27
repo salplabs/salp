@@ -6,6 +6,8 @@ import type { Row } from './rows'
 export interface Painter {
   /** Whether a row stays one text node that an IME can edit while the row is painted. */
   readonly keepsNodes: boolean
+  /** Whether the page shows the rows. Otherwise, only those that hold the selection are in it. */
+  readonly inPage: boolean
   /** While `composing`, the browser's changes to the row's nodes are left as they are. */
   paint(row: Row, language: Language, composing: boolean): void
   /** Forgets what a row shows, so the next paint writes it again. */
@@ -28,12 +30,30 @@ export const TOKEN_CSS = ROLE_CLASSES.slice(1)
   .map(name => `.${name}{color:var(--${name})}::highlight(${name}){color:var(--${name})}`)
   .join('')
 
+/** Makes a row a single text node, without touching nodes that already show the text. */
+function writeText({ element, text }: Row, composing: boolean): globalThis.Text {
+  const { firstChild, childNodes } = element
+  if (firstChild instanceof Text) {
+    // An empty row needs a line break to hold the caret.
+    const isIntact = childNodes.length === (text ? 1 : 2)
+    if (firstChild.data === text && (isIntact || composing)) return firstChild
+    if (isIntact) {
+      firstChild.data = text
+      return firstChild
+    }
+  }
+  const node = document.createTextNode(text)
+  element.replaceChildren(node, ...(text ? [] : [document.createElement('br')]))
+  return node
+}
+
 /**
  * Colors ranges of text without adding elements, so a row stays a single text node.
  * All editors of a page share one highlight per role.
  */
 class HighlightPainter implements Painter {
   readonly keepsNodes = true
+  readonly inPage = true
   /** By role. */
   private readonly highlights = ROLE_CLASSES.map((name, role) => {
     const highlight = new Highlight()
@@ -42,7 +62,7 @@ class HighlightPainter implements Painter {
   })
 
   paint(row: Row, language: Language, composing: boolean): void {
-    const node = this.write(row, composing)
+    const node = writeText(row, composing)
     tokenize(row, language)
     const { ranges, painted } = row
     const isSameNode = row.nodes[0] === node
@@ -86,22 +106,6 @@ class HighlightPainter implements Painter {
     if (range) this.highlights[runRole(run)]!.delete(range)
     ranges[index] = null
   }
-
-  private write({ element, text }: Row, composing: boolean): globalThis.Text {
-    const { firstChild, childNodes } = element
-    if (firstChild instanceof Text) {
-      // An empty row needs a line break to hold the caret.
-      const isIntact = childNodes.length === (text ? 1 : 2)
-      if (firstChild.data === text && (isIntact || composing)) return firstChild
-      if (isIntact) {
-        firstChild.data = text
-        return firstChild
-      }
-    }
-    const node = document.createTextNode(text)
-    element.replaceChildren(node, ...(text ? [] : [document.createElement('br')]))
-    return node
-  }
 }
 
 /**
@@ -110,6 +114,7 @@ class HighlightPainter implements Painter {
  */
 class SpanPainter implements Painter {
   readonly keepsNodes = false
+  readonly inPage = true
 
   paint(row: Row, language: Language): void {
     const { element, nodes, painted, paintedText, text } = row
@@ -181,6 +186,24 @@ class SpanPainter implements Painter {
     span.className = ROLE_CLASSES[role]!
     span.append(node)
     return span
+  }
+}
+
+/** Keeps the tokens for a surface that draws them. The page only gets the text, for the IME. */
+export class SurfacePainter implements Painter {
+  readonly keepsNodes = true
+  readonly inPage = false
+
+  paint(row: Row, language: Language, composing: boolean): void {
+    if (row.element.parentNode) row.nodes[0] = writeText(row, composing)
+    tokenize(row, language)
+    row.painted.copy(runs)
+  }
+
+  clear({ painted, nodes, element }: Row): void {
+    painted.reset()
+    nodes.length = 0
+    element.textContent = ''
   }
 }
 

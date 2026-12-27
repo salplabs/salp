@@ -1,12 +1,13 @@
 import { characterAt, columnAt, offsetAt } from '../model/commands'
 import type { EditorModel, Update } from '../model/editorModel'
-import { runEnd } from '../language/tokens'
+import { PLAIN, runEnd } from '../language/tokens'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import { attachInput, type InputHandler } from './input'
-import { createPainter, type Painter, type PaintMode } from './painter'
+import { createPainter, SurfacePainter, type Painter, type PaintMode } from './painter'
 import { LONGEST_WHOLE_LINE, Rows, type Row, type RowWindow } from './rows'
 import { ScrollAxis } from './scrollAxis'
 import { installStyle } from './style'
+import { ACTIVE_LINE, BACKGROUND, CARET, GUTTER_TEXT, SELECTION, type Surface } from './surface'
 
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
 const ROWS_AHEAD = 24
@@ -17,6 +18,7 @@ const COLUMN_MARGIN = 4
 /** The canvas grows in steps, so typing at the end of the longest line does not resize it. */
 const COLUMN_STEP = 32
 const CARET_WIDTH = 2
+const CARET_BLINK_MS = 550
 
 export interface EditorViewOptions {
   readonly tabSize?: number
@@ -25,6 +27,8 @@ export interface EditorViewOptions {
   readonly label?: string
   /** For comparing renderers; by default the fastest one the browser supports. */
   readonly paint?: PaintMode
+  /** Draws the editor instead of the page. The view disposes of it. Not used on touch devices. */
+  readonly surface?: Surface
   /** Called with the time spent rendering, in milliseconds. */
   onRender?(duration: number): void
 }
@@ -63,19 +67,24 @@ export class EditorView {
   private numberTops = new Float64Array(0)
   private readonly resizeObserver = new ResizeObserver(() => this.measure())
   private readonly unsubscribe: () => void
+  private readonly colorScheme = matchMedia('(prefers-color-scheme: dark)')
+  private readonly schemeChanged = () => this.measure()
 
-  private charWidth = 8
-  private lineHeight = 20
-  private width = 0
-  private height = 0
+  charWidth = 8
+  lineHeight = 20
+  width = 0
+  height = 0
   private gutterWidth = 0
   private scrollDirection: -1 | 1 = 1
   private activeLine = -1
   private canvasWidth = 0
   private canvasHeight = 0
   private lineCount = 0
-  private readonly shapes: Shapes
-  private readonly carets: Shapes
+  private readonly shapes: Boxes
+  private readonly carets: Boxes
+  private readonly surface: Surface | undefined
+  private blinkTimer = 0
+  private isCaretShown = true
   private readonly window: RowWindow = {
     firstLine: 0,
     lastLine: 0,
@@ -105,9 +114,21 @@ export class EditorView {
     this.gutter.setAttribute('aria-hidden', 'true')
     this.content = element('salp-code-content', this.canvas)
     this.caretLayer = element('salp-code-layer', this.canvas)
-    this.shapes = new Shapes(this.selectionLayer)
-    this.carets = new Shapes(this.caretLayer)
-    this.painter = createPainter(options.paint)
+    // Touch devices select text in the page, so it has to be there.
+    if (this.nativeSelection) options.surface?.dispose()
+    else this.surface = options.surface
+    if (this.surface) {
+      this.dom.classList.add('salp-code-drawn')
+      this.canvas.prepend(this.surface.element)
+      this.shapes = new BoxList()
+      this.carets = new BoxList()
+      this.painter = new SurfacePainter()
+      this.colorScheme.addEventListener('change', this.schemeChanged)
+    } else {
+      this.shapes = new Shapes(this.selectionLayer)
+      this.carets = new Shapes(this.caretLayer)
+      this.painter = createPainter(options.paint)
+    }
     this.rows = new Rows(this.content, this.painter, model.language, this.tabSize)
     parent.append(this.dom)
     this.content.setAttribute('aria-label', options.label ?? 'Code editor')
@@ -133,10 +154,13 @@ export class EditorView {
     this.resizeObserver.disconnect()
     this.input.dispose()
     this.rows.dispose()
+    clearInterval(this.blinkTimer)
+    this.colorScheme.removeEventListener('change', this.schemeChanged)
+    this.surface?.dispose()
     this.dom.remove()
   }
 
-  /** Reads the font and viewport size again, for example after the font changed. */
+  /** Reads the font and viewport size again, for example after the font or, with a surface, the colors changed. */
   measure(): void {
     const probe = element('salp-code-row', this.content)
     probe.style.visibility = 'hidden'
@@ -150,7 +174,10 @@ export class EditorView {
     this.height = this.dom.clientHeight
     for (const row of this.rows.all) row.top = row.left = NaN
     this.numberTops.fill(NaN)
-    this.requestRender()
+    if (!this.surface) return this.requestRender()
+    this.surface.configure(this.dom, this)
+    // Resizing cleared the surface, so waiting for the next frame would flicker.
+    this.render()
   }
 
   /** Scrolls the main caret into view with the next frame. */
@@ -241,6 +268,7 @@ export class EditorView {
 
   /** Whether a range covers every rendered row, as the browser's own Select All does. */
   coversRendered(from: number, to: number): boolean {
+    if (!this.painter.inPage) return false
     const first = this.rows.containing(this.content.firstElementChild)
     const last = this.rows.containing(this.content.lastElementChild)
     const { text } = this.model
@@ -251,7 +279,9 @@ export class EditorView {
   repairRows(edited?: Row): void {
     const { all } = this.rows
     for (const row of edited ? [edited] : all) this.rows.repair(row)
-    if (this.content.childNodes.length !== all.length)
+    if (!this.painter.inPage) {
+      if (!edited) this.content.replaceChildren()
+    } else if (this.content.childNodes.length !== all.length)
       this.content.replaceChildren(...all.map(row => row.element))
     this.textChanged = true
     this.caretMoved = true
@@ -287,8 +317,9 @@ export class EditorView {
     const { window, model, scrollDirection } = this
     const { offset } = this.vertical
     const lastLine = model.text.lines - 1
-    const before = scrollDirection < 0 ? ROWS_AHEAD : ROWS_BEHIND
-    const after = scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND
+    // A surface only shows what is drawn for the current position, so rows ahead are no use.
+    const before = this.surface ? 0 : scrollDirection < 0 ? ROWS_AHEAD : ROWS_BEHIND
+    const after = this.surface ? 0 : scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND
     const first = Math.floor(offset / this.lineHeight) - before
     const last = Math.ceil((offset + this.height) / this.lineHeight) + after
     window.firstLine = Math.max(0, Math.min(first, lastLine))
@@ -309,6 +340,7 @@ export class EditorView {
     cancelAnimationFrame(this.frame)
     this.frame = 0
     if (!this.height) return
+    if (this.surface && this.surface.scale !== devicePixelRatio) return this.measure()
     const { text } = this.model
     this.resizeCanvas()
     if (this.revealCaret) this.scrollToCaret()
@@ -321,8 +353,9 @@ export class EditorView {
     this.textChanged = false
     for (const row of this.rows.all) this.placeRow(row)
     if (this.rows.widestColumn > widestColumn) this.resizeCanvas()
-    this.renderNumbers(window)
     this.renderSelection(window)
+    if (this.surface) this.draw(this.surface, window)
+    else this.renderNumbers(window)
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
     this.options.onRender?.(performance.now() - start)
@@ -402,6 +435,7 @@ export class EditorView {
   }
 
   private placeRow(row: Row): void {
+    if (!row.element.parentNode) return
     const top = this.topOf(row.line)
     const left = Math.round((row.start * this.charWidth - this.horizontal.base) * 64) / 64
     if (top !== row.top) row.element.style.top = `${(row.top = top)}px`
@@ -460,7 +494,7 @@ export class EditorView {
       const line = text.lineAt(ranges[0]!.head)
       if (line >= firstLine && line <= lastLine)
         shapes.place(
-          'salp-code-active-line',
+          ACTIVE_LINE,
           -this.gutterWidth,
           this.topOf(line),
           Math.max(this.canvasWidth, this.width),
@@ -489,14 +523,14 @@ export class EditorView {
           let x2 = this.xOf(line, Math.min(to, lineTo) - lineFrom)
           // Shows that the line break is selected too.
           if (end > lineTo) x2 += this.charWidth / 2
-          if (x2 > x1) shapes.place('salp-code-selected', x1, this.topOf(line), x2 - x1, lineHeight)
+          if (x2 > x1) shapes.place(SELECTION, x1, this.topOf(line), x2 - x1, lineHeight)
         }
       }
       const { head } = range
       if (head >= visibleFrom && head <= visibleTo) {
         const line = text.lineAt(head)
         const x = this.xOf(line, head - text.lineStart(line))
-        carets.place('salp-code-caret', x - 1, this.topOf(line), CARET_WIDTH, lineHeight)
+        carets.place(CARET, x - 1, this.topOf(line), CARET_WIDTH, lineHeight)
       }
     }
     shapes.finish()
@@ -505,10 +539,54 @@ export class EditorView {
     if (this.caretMoved) this.caretLayer.classList.toggle('salp-code-blink')
   }
 
+  private draw(surface: Surface, { firstLine, lastLine }: RowWindow): void {
+    const { gutterWidth, lineHeight, charWidth, vertical, horizontal } = this
+    if (this.caretMoved || !this.input.focused) this.blink()
+    // Rows, selections and carets are placed on the scrolled canvas.
+    const top = vertical.base - vertical.offset
+    const left = gutterWidth + horizontal.base - horizontal.offset
+    surface.begin()
+    surface.box(BACKGROUND, 0, 0, this.width, this.height)
+    ;(this.shapes as BoxList).draw(surface, left, top)
+    for (const row of this.rows.all)
+      if (row.line >= firstLine && row.line <= lastLine)
+        surface.row(
+          row,
+          gutterWidth + row.start * charWidth - horizontal.offset,
+          row.line * lineHeight - vertical.offset
+        )
+    if (this.input.focused && this.isCaretShown) (this.carets as BoxList).draw(surface, left, top)
+    surface.box(BACKGROUND, 0, 0, gutterWidth, this.height)
+    const active = this.model.text.lineAt(mainRange(this.model.selection).head)
+    for (let line = firstLine; line <= lastLine; line++)
+      surface.number(
+        line + 1,
+        gutterWidth - GUTTER_PADDING / 2,
+        line * lineHeight - vertical.offset,
+        line === active ? PLAIN : GUTTER_TEXT
+      )
+    surface.end()
+    if (surface.incomplete) this.requestRender()
+  }
+
+  /** Shows the caret and starts blinking anew, or stops without focus. */
+  private blink(): void {
+    clearInterval(this.blinkTimer)
+    this.isCaretShown = true
+    this.blinkTimer = this.input.focused
+      ? window.setInterval(() => {
+          this.isCaretShown = !this.isCaretShown
+          this.requestRender()
+        }, CARET_BLINK_MS)
+      : 0
+  }
+
   /** Horizontal place of an offset in a rendered line. */
   private xOf(line: number, offset: number): number {
     const row = this.rows.get(line)
     const inRow = row ? Math.max(0, Math.min(offset - row.start, row.text.length)) : 0
+    if (row && !row.measurable && this.surface)
+      return row.start * this.charWidth + this.surface.xOf(row, inRow) - this.horizontal.base
     if (row && !row.measurable && inRow) {
       const range = document.createRange()
       const node = this.nodeAt(row, inRow)
@@ -541,6 +619,52 @@ export class EditorView {
 const numberClass = (isActive: boolean) =>
   `salp-code-line-number${isActive ? ' salp-code-line-number-active' : ''}`
 
+interface Boxes {
+  start(): void
+  /** `kind` is a color of the surface palette. */
+  place(kind: number, left: number, top: number, width: number, height: number): void
+  finish(): void
+}
+
+const BOX_CLASSES: Record<number, string> = {
+  [ACTIVE_LINE]: 'salp-code-active-line',
+  [SELECTION]: 'salp-code-selected',
+  [CARET]: 'salp-code-caret'
+}
+
+/** Collects boxes for a surface, five numbers each. */
+class BoxList implements Boxes {
+  private readonly values: number[] = []
+  private length = 0
+
+  start(): void {
+    this.length = 0
+  }
+
+  place(kind: number, left: number, top: number, width: number, height: number): void {
+    const { values } = this
+    values[this.length++] = kind
+    values[this.length++] = left
+    values[this.length++] = top
+    values[this.length++] = width
+    values[this.length++] = height
+  }
+
+  finish(): void {}
+
+  draw(surface: Surface, left: number, top: number): void {
+    const { values, length } = this
+    for (let at = 0; at < length; at += 5)
+      surface.box(
+        values[at]!,
+        values[at + 1]! + left,
+        values[at + 2]! + top,
+        values[at + 3]!,
+        values[at + 4]!
+      )
+  }
+}
+
 /** Numbers that describe where a shape is: left, top, width and height. */
 const BOX = 4
 
@@ -548,7 +672,7 @@ const BOX = 4
  * The boxes of a layer. Elements are reused from one frame to the next, and their last boxes are
  * kept in one array, so a box that did not move costs four comparisons.
  */
-class Shapes {
+class Shapes implements Boxes {
   private readonly elements: HTMLElement[] = []
   private boxes = new Float64Array(64 * BOX).fill(NaN)
   private count = 0
@@ -559,7 +683,8 @@ class Shapes {
     this.count = 0
   }
 
-  place(className: string, left: number, top: number, width: number, height: number): void {
+  place(kind: number, left: number, top: number, width: number, height: number): void {
+    const className = BOX_CLASSES[kind]!
     const index = this.count++
     const { elements } = this
     const shape = (elements[index] ??= element(className, this.layer))

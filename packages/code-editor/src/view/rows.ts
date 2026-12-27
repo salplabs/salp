@@ -162,15 +162,23 @@ export class Rows {
               ? lastPinned
               : firstPinned
       let row = kept > 0 ? old[kept - 1]! : undefined
+      let isPlaced = true
       if (row?.line === line) kept--
       else {
         row = spare.pop() ?? new Row()
         row.line = line
         row.stale = true
-        this.container.insertBefore(row.element, next)
+        isPlaced = false
       }
       live[index] = row
-      next = row.element
+      const { element } = row
+      if (this.painter.inPage || line === firstPinned || line === lastPinned) {
+        if (!isPlaced || !element.parentNode) {
+          this.container.insertBefore(element, next)
+          row.stale = true
+        }
+        next = element
+      } else if (element.parentNode) element.remove()
     }
     old.length = 0
     this.live = live
@@ -191,10 +199,11 @@ export class Rows {
     }
     // Rows that were not needed again leave the page. Those from earlier frames already have.
     for (let index = spare.length - 1; index >= 0; index--) {
-      const { element } = spare[index]!
-      if (!element.parentNode) break
-      element.remove()
-      this.painter.clear(spare[index]!)
+      const row = spare[index]!
+      if (row.line < 0) break
+      row.line = -1
+      row.element.remove()
+      this.painter.clear(row)
     }
   }
 
