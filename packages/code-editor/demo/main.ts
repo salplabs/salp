@@ -1,0 +1,138 @@
+import {
+  defaultPaintMode,
+  EditorModel,
+  EditorView,
+  json,
+  loadFile,
+  plainText,
+  singleSelection,
+  supportsHighlights,
+  toBlob,
+  type LineEnding,
+  type PaintMode
+} from '../src/index'
+import { runBenchmark } from './benchmark'
+import { loadSample, SAMPLES } from './samples'
+
+const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const samplePicker = get<HTMLSelectElement>('sample')
+const paintPicker = get<HTMLSelectElement>('paint')
+const filePicker = get<HTMLInputElement>('file')
+const lineField = get<HTMLInputElement>('line')
+const report = get('report')
+const status = get('status')
+const parameters = new URLSearchParams(location.search)
+
+for (const [value, { name }] of Object.entries(SAMPLES)) samplePicker.add(new Option(name, value))
+samplePicker.value = parameters.get('sample') ?? 'small'
+paintPicker.value = parameters.get('paint') ?? defaultPaintMode()
+if (!supportsHighlights()) {
+  paintPicker.value = 'spans'
+  paintPicker.disabled = true
+}
+
+let model = new EditorModel()
+let view: EditorView | undefined
+let ending: LineEnding = '\n'
+let fileName = 'sample.json'
+let loading = new AbortController()
+let loadingNote = ''
+const renderTimes: number[] = []
+
+function show(next: EditorModel): void {
+  model = next
+  view?.dispose()
+  view = new EditorView(get('editor'), model, {
+    paint: paintPicker.value as PaintMode,
+    onRender: duration => {
+      renderTimes.push(duration)
+      if (renderTimes.length > 240) renderTimes.shift()
+    }
+  })
+}
+
+async function open(load: (signal: AbortSignal) => Promise<LineEnding | void>, next: EditorModel) {
+  loading.abort()
+  const { signal } = (loading = new AbortController())
+  show(next)
+  try {
+    ending = (await load(signal)) ?? '\n'
+    loadingNote = ''
+  } catch (error) {
+    if (!signal.aborted) loadingNote = String(error)
+  }
+}
+const onProgress = (loaded: number, total: number) => {
+  loadingNote = loaded < total ? `loading ${Math.floor((loaded / total) * 100)}%` : ''
+}
+
+const openSample = () => {
+  fileName = 'sample.json'
+  const next = new EditorModel('', json)
+  return open(signal => loadSample(SAMPLES[samplePicker.value]!, next, signal, onProgress), next)
+}
+
+samplePicker.addEventListener('change', openSample)
+paintPicker.addEventListener('change', () => show(model))
+filePicker.addEventListener('change', () => {
+  const file = filePicker.files?.[0]
+  if (!file) return
+  fileName = file.name
+  const language = /\.(json|jsonc|material)$/i.test(file.name) ? json : plainText
+  const next = new EditorModel('', language)
+  void open(signal => loadFile(file, next, { signal, onProgress }), next)
+})
+lineField.addEventListener('change', () => {
+  const line = Math.max(1, Math.min(lineField.valueAsNumber || 1, model.text.lines))
+  model.select(singleSelection(model.text.lineStart(line - 1)))
+  view?.focus()
+  view?.reveal()
+})
+get('save').addEventListener('click', () => {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(toBlob(model.text, ending))
+  link.download = fileName
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+})
+
+async function benchmark() {
+  if (!view) return
+  report.hidden = false
+  report.textContent = 'Running for about 12 seconds…'
+  const { refreshRate, results } = await runBenchmark(view, model)
+  const ms = (value: number) => value.toFixed(2).padStart(8)
+  report.textContent = [
+    `${Math.round(refreshRate)} Hz, ${paintPicker.value}, ${model.text.length.toLocaleString('en')} characters`,
+    'Script and layout in ms    mean     p99   late frames',
+    ...results.map(
+      ({ name, work, late, frames }) =>
+        `${name.padEnd(21)}${ms(work.mean)}${ms(work.p99)}   ${late} of ${frames}`
+    )
+  ].join('\n')
+  return { refreshRate, results }
+}
+get('benchmark').addEventListener('click', benchmark)
+
+setInterval(() => {
+  const { text, selection } = model
+  const { head } = selection.ranges[selection.main]!
+  const line = text.lineAt(head)
+  const sorted = renderTimes.toSorted((a, b) => a - b)
+  const slow = sorted[Math.floor(sorted.length * 0.99)]
+  status.textContent = [
+    `Line ${(line + 1).toLocaleString('en')} of ${text.lines.toLocaleString('en')}`,
+    `column ${(head - text.lineStart(line) + 1).toLocaleString('en')}`,
+    ...(selection.ranges.length > 1 ? [`${selection.ranges.length} carets`] : []),
+    ...(slow === undefined ? [] : [`rendering p99 ${slow.toFixed(1)} ms`]),
+    ...(loadingNote ? [loadingNote] : [])
+  ].join(' · ')
+}, 250)
+
+declare global {
+  interface Window {
+    salpEditor: { open: typeof openSample; benchmark: typeof benchmark; view(): EditorView }
+  }
+}
+window.salpEditor = { open: openSample, benchmark, view: () => view! }
+void openSample()

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+    />
+    <title>Salp code editor prototype</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        background: light-dark(#fafaf9, #161412);
+        color: light-dark(#292524, #e7e5e4);
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 8px;
+        align-items: center;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        min-height: 28px;
+      }
+      input[type='number'] {
+        width: 8em;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+      }
+      footer {
+        padding: 6px 8px;
+        font-variant-numeric: tabular-nums;
+      }
+      pre {
+        margin: 0;
+        padding: 8px;
+        overflow-x: auto;
+        user-select: text;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <select id="sample" aria-label="Sample"></select>
+      <input id="file" type="file" aria-label="Open file" />
+      <button id="save">Download</button>
+      <input id="line" type="number" min="1" placeholder="Go to line" aria-label="Go to line" />
+      <select id="paint" aria-label="Syntax colors">
+        <option value="highlights">Custom highlights</option>
+        <option value="spans">Spans</option>
+      </select>
+      <button id="benchmark">Run benchmark</button>
+    </header>
+    <pre id="report" hidden></pre>
+    <main id="editor"></main>
+    <footer id="status"></footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
