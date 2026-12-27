@@ -1,0 +1,131 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"definitions": {
+		"legacy_burn_odds": {
+			"doNotSuggest": true,
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.20", "includeBeta": true } }
+			},
+			"then": {
+				"x-salp-removed": true,
+				"deprecationMessage": "Deprecated in favor of 'destroy_chance_modifier' (format_version: v1.19.10)."
+			},
+			"else": {
+				"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.19.10" } } },
+				"then": {
+					"deprecationMessage": "Deprecated in favor of 'destroy_chance_modifier' (format_version: v1.19.10)."
+				}
+			}
+		},
+		"legacy_flame_odds": {
+			"doNotSuggest": true,
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.20", "includeBeta": true } }
+			},
+			"then": {
+				"x-salp-removed": true,
+				"deprecationMessage": "Deprecated in favor of 'catch_chance_modifier' (format_version: v1.19.10)."
+			},
+			"else": {
+				"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.19.10" } } },
+				"then": {
+					"deprecationMessage": "Deprecated in favor of 'catch_chance_modifier' (format_version: v1.19.10)."
+				}
+			}
+		}
+	},
+	"anyOf": [
+		{
+			"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.18.10" } },
+			"additionalProperties": false,
+			"type": "object",
+			"title": "Flammable",
+			"description": "Describes the flammable properties for this block.",
+			"properties": {
+				"burn_odds": {
+					"title": "Burn Odds",
+					"description": "How likely the block will be destroyed by flames when on fire. Value must be greater than or equal to 0.",
+					"type": "integer",
+					"default": 0,
+					"minimum": 0
+				},
+				"flame_odds": {
+					"title": "Flame Odds",
+					"description": "How likely the block will catch flame when next to a fire. Value must be greater than or equal to 0.",
+					"type": "integer",
+					"default": 0,
+					"minimum": 0
+				}
+			}
+		},
+		{
+			"x-salp-requires": {
+				"formatVersion": { "minimum": "1.18.10", "exclusiveMaximum": "1.26.30" }
+			},
+			"title": "Flammable",
+			"description": "Describes the flammable properties for this block. If set to true, default values are used. If set to false, or if this component is omitted, the block will not be able to catch on fire naturally from neighbors, but it can still be directly ignited.",
+			"oneOf": [
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"destroy_chance_modifier": {
+							"title": "Destroy Chance Modifier",
+							"description": "A modifier affecting the chance that this block will be destroyed by flames when on fire. Values are greater than or equal to 0, with a higher number meaning more likely to be destroyed by fire. For a 'destroy_chance_modifier' of 0, the block will never be destroyed by fire, and the fire will burn forever if the 'catch_chance_modifier' is greater than 0. The default value of 20 is the same as that of Planks.",
+							"type": "integer",
+							"default": 20,
+							"minimum": 0
+						},
+						"catch_chance_modifier": {
+							"title": "Catch Chance Modifier",
+							"description": "A modifier affecting the chance that this block will catch flame when next to a fire. Values are greater than or equal to 0, with a higher number meaning more likely to catch on fire. For a 'catch_chance_modifier' greater than 0, the fire will continue to burn until the block is destroyed (or it will burn forever if the 'destroy_chance_modifier' is 0). If the 'catch_chance_modifier' is 0, and the block is directly ignited, the fire will eventually burn out without destroying the block (or it will have a chance to be destroyed if 'destroy_chance_modifier' is greater than 0). The default value of 5 is the same as that of Planks.",
+							"type": "integer",
+							"default": 5,
+							"minimum": 0
+						},
+						"burn_odds": { "$ref": "#/definitions/legacy_burn_odds" },
+						"flame_odds": { "$ref": "#/definitions/legacy_flame_odds" }
+					}
+				},
+				{ "type": "boolean" }
+			]
+		},
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.30", "includeBeta": true } },
+			"title": "Flammable",
+			"description": "Describes the flammable properties for this block. If set to true, default values are used. If set to false, or if this component is omitted, the block will not be able to catch on fire naturally from neighbors, but it can still be directly ignited.",
+			"oneOf": [
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"destroy_chance_modifier": {
+							"title": "Destroy Chance Modifier",
+							"description": "A modifier affecting the chance that this block will be destroyed by flames when on fire. Values are greater than or equal to 0, with a higher number meaning more likely to be destroyed by fire. For a 'destroy_chance_modifier' of 0, the block will never be destroyed by fire, and the fire will burn forever if the 'catch_chance_modifier' is greater than 0. The default value of 20 is the same as that of Planks.",
+							"type": "integer",
+							"default": 20,
+							"minimum": 0
+						},
+						"catch_chance_modifier": {
+							"title": "Catch Chance Modifier",
+							"description": "A modifier affecting the chance that this block will catch flame when next to a fire. Values are greater than or equal to 0, with a higher number meaning more likely to catch on fire. For a 'catch_chance_modifier' greater than 0, the fire will continue to burn until the block is destroyed (or it will burn forever if the 'destroy_chance_modifier' is 0). If the 'catch_chance_modifier' is 0, and the block is directly ignited, the fire will eventually burn out without destroying the block (or it will have a chance to be destroyed if 'destroy_chance_modifier' is greater than 0). The default value of 5 is the same as that of Planks.",
+							"type": "integer",
+							"default": 5,
+							"minimum": 0
+						},
+						"lava_flammable": {
+							"title": "Lava Flammable",
+							"description": "Controls whether lava considers this block when spreading fire. Available in block format version 1.26.30 and later.",
+							"type": "string",
+							"enum": ["always", "never"],
+							"default": "never"
+						},
+						"burn_odds": { "$ref": "#/definitions/legacy_burn_odds" },
+						"flame_odds": { "$ref": "#/definitions/legacy_flame_odds" }
+					}
+				},
+				{ "type": "boolean" }
+			]
+		}
+	]
+}

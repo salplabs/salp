@@ -1,0 +1,193 @@
+//! One port, several Salp processes: the one that holds it lets the others, such
+//! as `salp dev` beside the app, reload through it. A file that only this user
+//! can read says where it listens for them and the token they must present.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+use super::{lock, Ask, MinecraftLink, Snapshot};
+use crate::debugger::connection::{read_frame, write_frame};
+
+/// The other process runs on this computer and answers at once, or is gone.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+#[derive(Serialize, Deserialize)]
+struct Address {
+    port: u16,
+    token: String,
+}
+
+/// Where other processes find this one. Its file goes when it closes.
+pub(super) struct Door {
+    listener: TcpListener,
+    pub(super) token: String,
+    file: PathBuf,
+}
+
+impl Door {
+    pub(super) async fn open(file: Option<&Path>) -> Option<Self> {
+        let file = file?.to_path_buf();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.ok()?;
+        let token = uuid::Uuid::new_v4().to_string();
+        let address = Address {
+            port: listener.local_addr().ok()?.port(),
+            token: token.clone(),
+        };
+        std::fs::create_dir_all(file.parent()?).ok()?;
+        write_private(&file, &serde_json::to_vec(&address).ok()?).ok()?;
+        Some(Self {
+            listener,
+            token,
+            file,
+        })
+    }
+}
+
+impl Drop for Door {
+    fn drop(&mut self) {
+        // Another process may have opened its own meanwhile.
+        if read_address(&self.file).is_some_and(|address| address.token == self.token) {
+            let _ = std::fs::remove_file(&self.file);
+        }
+    }
+}
+
+fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    // A new file, so an old one's permissions never apply.
+    let temporary = file.with_extension(uuid::Uuid::new_v4().to_string());
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&temporary)?.write_all(bytes)?;
+    std::fs::rename(&temporary, file).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
+fn read_address(file: &Path) -> Option<Address> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+/// The next process that connects; never without a door.
+pub(super) async fn accept(door: Option<&Door>) -> TcpStream {
+    if let Some(door) = door {
+        loop {
+            match door.listener.accept().await {
+                Ok((socket, _)) => return socket,
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+    std::future::pending().await
+}
+
+/// Tell another process about the games here and do what it asks, until it
+/// leaves or this one gives up the port.
+pub(super) async fn serve(link: Arc<MinecraftLink>, socket: TcpStream, token: String) {
+    let (mut reader, mut writer) = socket.into_split();
+    let hello = tokio::time::timeout(ANSWER_LIMIT, read_frame(&mut reader)).await;
+    if !matches!(hello, Ok(Ok(hello)) if hello["token"] == token.as_str()) {
+        return;
+    }
+    let mut yields = link.yields.subscribe();
+    let mut snapshots = link.snapshot.subscribe();
+    lock(&link.state).followers += 1;
+    link.update_need();
+    let asks = async {
+        while let Ok(ask) = read_frame(&mut reader).await {
+            let Ok(ask) = serde_json::from_value(ask) else {
+                return;
+            };
+            link.answer(ask).await;
+        }
+    };
+    let tell = async {
+        loop {
+            let snapshot = json!(*snapshots.borrow_and_update());
+            if write_frame(&mut writer, &snapshot).await.is_err()
+                || snapshots.changed().await.is_err()
+            {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        () = asks => {}
+        () = tell => {}
+        _ = yields.changed() => {}
+    }
+    lock(&link.state).followers -= 1;
+    link.update_need();
+}
+
+/// This process's side of [`serve`].
+pub(super) struct Connection {
+    reader: OwnedReadHalf,
+    writer: OwnedWriteHalf,
+    first: Snapshot,
+}
+
+/// Reach the process that holds the port, if a Salp one does.
+pub(super) async fn connect(file: Option<&Path>) -> Option<Connection> {
+    let address = read_address(file?)?;
+    tokio::time::timeout(ANSWER_LIMIT, async {
+        let socket = TcpStream::connect(("127.0.0.1", address.port)).await.ok()?;
+        let (mut reader, mut writer) = socket.into_split();
+        write_frame(&mut writer, &json!({"token":address.token}))
+            .await
+            .ok()?;
+        let first = serde_json::from_value(read_frame(&mut reader).await.ok()?).ok()?;
+        Some(Connection {
+            reader,
+            writer,
+            first,
+        })
+    })
+    .await
+    .ok()?
+}
+
+impl Connection {
+    /// Pass `asks` on and every snapshot to `told`, until the other side ends.
+    pub(super) async fn follow(
+        self,
+        mut asks: mpsc::UnboundedReceiver<Ask>,
+        told: impl Fn(Snapshot),
+    ) {
+        let Self {
+            mut reader,
+            mut writer,
+            first,
+        } = self;
+        told(first);
+        let listen = async {
+            while let Ok(snapshot) = read_frame(&mut reader).await {
+                let Ok(snapshot) = serde_json::from_value(snapshot) else {
+                    return;
+                };
+                told(snapshot);
+            }
+        };
+        let pass_on = async {
+            while let Some(ask) = asks.recv().await {
+                if write_frame(&mut writer, &json!(ask)).await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = listen => {}
+            () = pass_on => {}
+        }
+    }
+}

@@ -1,0 +1,93 @@
+import { Accessor, Signal, createMemo, createSignal } from '@solidjs/signals'
+
+import type { FsEntryKind } from '@salpland/ide-runtime/protocol'
+import { entryName, joinProjectPath, parentProjectPath } from '@salpland/ide-runtime/browser'
+
+type ExplorerClipboardOperation = 'copy' | 'cut'
+
+export type ExplorerClipboardItem = {
+  path: string
+  kind: FsEntryKind
+}
+
+type ExplorerClipboardPayload = {
+  projectKey: string
+  items: ExplorerClipboardItem[]
+  operation: ExplorerClipboardOperation
+}
+
+export type ExplorerClipboardStore = {
+  current: Signal<ExplorerClipboardPayload | null>
+  clear(): void
+  forProject(projectKey: () => string): {
+    current: Accessor<ExplorerClipboardPayload | null>
+    set(items: ExplorerClipboardItem[], operation: ExplorerClipboardOperation): void
+    clear(): void
+  }
+}
+
+/** Activation-owned clipboard store (no module singleton). */
+export function createExplorerClipboardStore(): ExplorerClipboardStore {
+  const clipboard = createSignal<ExplorerClipboardPayload | null>(null)
+  return {
+    current: clipboard,
+    clear() {
+      clipboard[1](() => null)
+    },
+    forProject(projectKey) {
+      const current = createMemo(() => {
+        const value = clipboard[0]()
+        return value?.projectKey === projectKey() ? value : null
+      })
+      return {
+        current,
+        set(items, operation) {
+          clipboard[1](() =>
+            items.length > 0 ? { projectKey: projectKey(), items: [...items], operation } : null
+          )
+        },
+        clear() {
+          clipboard[1](() => null)
+        }
+      }
+    }
+  }
+}
+
+const defaultExplorerClipboard = createExplorerClipboardStore()
+
+/** Prefer activation-owned {@link createExplorerClipboardStore} when available. */
+export function useExplorerClipboard(projectKey: () => string, store?: ExplorerClipboardStore) {
+  return (store ?? defaultExplorerClipboard).forProject(projectKey)
+}
+
+export function copyName(path: string, kind: FsEntryKind, index: number): string {
+  const name = entryName(path)
+  if (kind === 'directory') {
+    return `${name} copy${index > 1 ? ` ${index}` : ''}`
+  }
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const extension = dot > 0 ? name.slice(dot) : ''
+  return `${stem} copy${index > 1 ? ` ${index}` : ''}${extension}`
+}
+
+export async function nextAvailableCopyPath(
+  sourcePath: string,
+  targetDirectory: string,
+  kind: FsEntryKind,
+  exists: (path: string) => Promise<boolean>
+): Promise<string> {
+  const original = joinProjectPath(targetDirectory, entryName(sourcePath))
+  if (!(await exists(original))) return original
+
+  for (let index = 1; index < 10_000; index += 1) {
+    const candidate = joinProjectPath(targetDirectory, copyName(sourcePath, kind, index))
+    if (!(await exists(candidate))) return candidate
+  }
+  throw new Error(`Could not find an available name for ${entryName(sourcePath)}`)
+}
+
+export function targetDirectoryFor(path: string, kind: FsEntryKind): string {
+  return kind === 'directory' ? path : parentProjectPath(path)
+}

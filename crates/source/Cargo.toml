@@ -1,0 +1,11 @@
+[package]
+name = "salp_source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared source inputs for Salp query engines"
+
+[dependencies]
+salp_json.workspace = true
+salsa.workspace = true

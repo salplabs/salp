@@ -1,0 +1,47 @@
+---
+import Container from '../../components/Container.astro'
+import Footer from '../../components/Footer.astro'
+import Header from '../../components/Header.astro'
+import PostCard from '../../components/blog/PostCard.astro'
+import BaseLayout from '../../layouts/BaseLayout.astro'
+import { BLOG_PAGE, getPosts } from '../../lib/blog'
+import { breadcrumbData, pageTitle } from '../../lib/seo'
+import { SITE_LINKS } from '../../lib/siteLinks'
+import '../../styles/blog.css'
+
+const [latest, ...earlier] = await getPosts()
+const { headline, description } = BLOG_PAGE
+const data = breadcrumbData([{ label: 'Blog', href: SITE_LINKS.blog }], Astro.site!)
+---
+<BaseLayout title={pageTitle(headline)} description={description} data={data}>
+  <div class="flex min-h-svh flex-col">
+    <Header />
+    <main class="flex-1">
+      <Container width="wide" class="py-10 lg:py-14">
+        <header class="blog-header">
+          <h1>{headline}</h1>
+          <p class="post-dek">{description}</p>
+        </header>
+        {latest ? (
+          <PostCard post={latest} featured />
+        ) : (
+          <div class="blog-empty">
+            <h2>Nothing has surfaced yet.</h2>
+            <p>The first post is on its way. Until then, there is plenty to make.</p>
+            <div>
+              <a class="button main" href={SITE_LINKS.guides}>Follow a guide</a>
+              <a class="button" href={SITE_LINKS.webApp}>Open Salp</a>
+            </div>
+          </div>
+        )}
+        {earlier.length > 0 && (
+          <section class="blog-earlier">
+            <h2>More posts</h2>
+            {earlier.map(post => <PostCard post={post} />)}
+          </section>
+        )}
+      </Container>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

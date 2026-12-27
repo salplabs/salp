@@ -1,0 +1,222 @@
+22:05:38[Scripting][verbose]-Plugin Discovered [Example Pack] PackId [example-id_0.0.1] ModuleId [example-id]
+
+22:05:38[Components][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | example:table | components | To use component 'minecraft:geometry', use json format version 1.19.40 or higher
+
+22:05:38[Blocks][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | Unexpected version for the loaded data
+
+22:05:38[Components][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | example:grinder | components | To use component 'minecraft:collision_box', use json format version 1.19.50 or higher
+
+22:05:38[Blocks][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | Unexpected version for the loaded data
+
+22:05:40[Recipes][error]-recipes/blocks/table.json | example:table | The Item: example:table is missing or invalid, can't make the recipe
+
+
+22:05:40[Recipes][error]-recipes/blocks/table.json | example:table | Recipe result malformed
+
+
+22:05:40[Recipes][error]-recipes/blocks/grinder.json | example:grinder | The Item: example:grinder is missing or invalid, can't make the recipe
+
+
+22:05:40[Recipes][error]-recipes/blocks/grinder.json | example:grinder | Recipe result malformed
+
+
+22:05:40[Json][error]- -> components -> minecraft:material_instances -> down -> texture:  Missing referenced asset wither_bone_block_top
+
+22:05:40[Json][error]- -> components -> minecraft:placement_filter -> conditions[0] -> block_filter[0]:  Missing referenced asset grass
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:05:40[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:05:40[Scripting][warning]-Item custom component 'example:prevent_damage' is not being used by an item
+
+22:10:55[Scripting][verbose]-Plugin Discovered [Example Pack] PackId [example-id_0.0.1] ModuleId [example-id]
+
+22:10:55[Components][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | example:table | components | To use component 'minecraft:geometry', use json format version 1.19.40 or higher
+
+22:10:55[Blocks][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | Unexpected version for the loaded data
+
+22:10:55[Components][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | example:grinder | components | To use component 'minecraft:collision_box', use json format version 1.19.50 or higher
+
+22:10:55[Blocks][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | Unexpected version for the loaded data
+
+22:10:57[Recipes][error]-recipes/blocks/table.json | example:table | The Item: example:table is missing or invalid, can't make the recipe
+
+
+22:10:57[Recipes][error]-recipes/blocks/table.json | example:table | Recipe result malformed
+
+
+22:10:57[Recipes][error]-recipes/blocks/grinder.json | example:grinder | The Item: example:grinder is missing or invalid, can't make the recipe
+
+
+22:10:57[Recipes][error]-recipes/blocks/grinder.json | example:grinder | Recipe result malformed
+
+
+22:10:57[Json][error]- -> components -> minecraft:material_instances -> down -> texture:  Missing referenced asset wither_bone_block_top
+
+22:10:57[Json][error]- -> components -> minecraft:placement_filter -> conditions[0] -> block_filter[0]:  Missing referenced asset grass
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:10:57[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:10:58[Scripting][warning]-Item custom component 'example:prevent_damage' is not being used by an item
+
+22:17:20[Scripting][verbose]-Plugin Discovered [Example Pack] PackId [example-id_0.0.1] ModuleId [example-id]
+
+22:17:20[Components][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | example:table | components | To use component 'minecraft:geometry', use json format version 1.19.40 or higher
+
+22:17:20[Blocks][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/table.jsonc | Unexpected version for the loaded data
+
+22:17:20[Components][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | example:grinder | components | To use component 'minecraft:collision_box', use json format version 1.19.50 or higher
+
+22:17:20[Blocks][error]-block_definitions | /var/mobile/Example/games/com.mojang/development_behavior_packs/BP | blocks/grinder.jsonc | Unexpected version for the loaded data
+
+22:17:21[Recipes][error]-recipes/blocks/table.json | example:table | The Item: example:table is missing or invalid, can't make the recipe
+
+
+22:17:21[Recipes][error]-recipes/blocks/table.json | example:table | Recipe result malformed
+
+
+22:17:21[Recipes][error]-recipes/blocks/grinder.json | example:grinder | The Item: example:grinder is missing or invalid, can't make the recipe
+
+
+22:17:21[Recipes][error]-recipes/blocks/grinder.json | example:grinder | Recipe result malformed
+
+
+22:17:22[Json][error]- -> components -> minecraft:material_instances -> down -> texture:  Missing referenced asset wither_bone_block_top
+
+22:17:22[Json][error]- -> components -> minecraft:placement_filter -> conditions[0] -> block_filter[0]:  Missing referenced asset grass
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:netherite
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:copper
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:iron
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:gold
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset example:emerald
+
+22:17:22[Json][error]- -> components -> minecraft:repairable -> repair_items[0] -> items[0]:  Missing referenced asset minecraft:wooden
+
+22:17:22[Scripting][warning]-Item custom component 'example:prevent_damage' is not being used by an item
+
+22:17:42[Scripting][inform]-true true false
+
+22:17:47[Scripting][inform]-true true false
+
+22:17:59[Scripting][inform]-true true false
+
+22:18:01[Scripting][inform]-true true false
+
+22:18:02[Scripting][inform]-true true false
+
+22:18:29[Scripting][inform]-true true false
+
+22:19:22[Scripting][verbose]-Plugin Discovered [Example Pack] PackId [example-id_0.0.1] ModuleId [example-id]
+
+22:19:22[Scripting][warning]-Item custom component 'example:prevent_damage' is not being used by an item
+
+22:19:25[Scripting][inform]-true true false
+
+22:19:25[Scripting][error]-ArgumentOutOfBoundsError: Unsupported or out of bounds value passed to function argument [0]: amount, Value: 0, Argument bounds: [1, 255]    at onPlayerInteract (salp/blocks.js:31)
+
+
+22:19:56[Scripting][inform]-true true false
+
+22:19:56[Scripting][error]-

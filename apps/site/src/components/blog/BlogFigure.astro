@@ -1,0 +1,20 @@
+---
+import { Image } from 'astro:assets'
+import { blogImage } from '../../lib/blog'
+
+/** A framed screenshot in a post. A caption with links or emphasis goes between the tags instead. */
+interface Props {
+  /** A file from the post's folder, or from `src/assets/blog`. */
+  src: string
+  alt: string
+  caption?: string
+}
+const { src, alt, caption } = Astro.props
+const { image } = blogImage(Astro.params.slug!, src)
+const widths = [960, 1600, 2200, 2880].filter(width => width < image.width)
+const hasCaption = caption || Astro.slots.has('default')
+---
+<figure class="blog-figure">
+  <Image src={image} alt={alt} widths={[...widths, image.width]} sizes="(min-width: 72rem) 68rem, 100vw" quality={95} />
+  {hasCaption && <figcaption><slot>{caption}</slot></figcaption>}
+</figure>

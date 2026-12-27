@@ -1,0 +1,21 @@
+{
+  "format_version": "1.21.100",
+  "minecraft:structure_set": {
+    "description": {
+      "identifier": "depths:lost_outpost"
+    },
+    "placement": {
+      "type": "minecraft:random_spread",
+      "salt": 1362650789,
+      "spacing": 34,
+      "separation": 8,
+      "spread_type": "linear"
+    },
+    "structures": [
+      {
+        "structure": "depths:lost_outpost",
+        "weight": 1
+      }
+    ]
+  }
+}

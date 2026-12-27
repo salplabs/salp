@@ -1,0 +1,21 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Server Sound Definitions",
+	"type": "object",
+	"properties": {
+		"format_version": { "x-salp-version": { "target": true } },
+		"minecraft:server_sound_definitions": { "type": "array" }
+	},
+	"additionalProperties": false,
+	"required": ["format_version", "minecraft:server_sound_definitions"],
+	"allOf": [
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.40" } },
+			"properties": {
+				"minecraft:server_sound_definitions": {
+					"items": { "$ref": "./definition.json" }
+				}
+			}
+		}
+	]
+}

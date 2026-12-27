@@ -1,0 +1,16 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"anyOf": [
+		{
+			"type": "string",
+			"contentMediaType": "text/x-molang"
+		},
+		{
+			"type": [
+				"number",
+				"boolean"
+			]
+		},
+		{ "$ref": "./versioned.json" }
+	]
+}

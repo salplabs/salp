@@ -1,0 +1,23 @@
+{
+  "name": "@salpland/editor-texture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./sprite": "./src/sprite/index.ts",
+    "./flipbook-file": "./src/flipbookFile.ts"
+  },
+  "scripts": {
+    "bench": "vp test bench --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest --run --reporter=verbose",
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@salpland/asset-source": "workspace:*"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

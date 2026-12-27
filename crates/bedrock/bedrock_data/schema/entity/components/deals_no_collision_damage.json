@@ -1,0 +1,21 @@
+{
+	"if": {
+		"x-salp-requires": {
+			"targetVersion": [
+				">=",
+				"1.27.0"
+			]
+		}
+	},
+	"then": {
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"filters": {
+				"$ref": "../general/filter.json"
+			}
+		},
+		"description": "Prevents collision damage to qualifying entities. Requires minecraft:is_collidable."
+	},
+	"else": false
+}

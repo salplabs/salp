@@ -1,0 +1,389 @@
+import { describe, expect, it } from 'vite-plus/test'
+import type { JsonEditorModel } from '@salpland/protocol'
+import type { LanguageQueryConnection } from './languageQueries'
+import {
+  requestJsonEditorCompletionPage,
+  requestJsonEditorModel,
+  requestJsonEditorModels
+} from './jsonEditor'
+import type { LspRequestConnection } from './lspRequests'
+import { dynamicEntryStarter } from './jsonDynamicProperties'
+
+function modelQuery(model: unknown): LanguageQueryConnection {
+  return {
+    ready: Promise.resolve(),
+    query: async () => ({ type: 'jsonEditorModels', models: [model as JsonEditorModel] })
+  }
+}
+
+describe('requestJsonEditorModel', () => {
+  it('returns the typed model from a batched language query', async () => {
+    const connection = modelQuery({
+      fileType: 'block',
+      pointer: '',
+      allowsDynamicProperties: false,
+      valid: true,
+      properties: [
+        { name: 'format_version', values: [] },
+        {
+          name: 'event',
+          reference: { kind: 'entity', key: 'event', scope: 'document' }
+        }
+      ]
+    })
+    await expect(
+      requestJsonEditorModel(connection, 'file:///workspace/BP/blocks/a.json')
+    ).resolves.toMatchObject({
+      fileType: 'block',
+      allowsDynamicProperties: false,
+      valid: true,
+      properties: [
+        { name: 'format_version' },
+        { name: 'event', reference: { kind: 'entity', key: 'event', scope: 'document' } }
+      ]
+    })
+  })
+
+  it('preserves typed option values and per-value descriptions', async () => {
+    const connection = modelQuery({
+      fileType: 'animation',
+      pointer: '/loop',
+      allowsDynamicProperties: false,
+      valid: true,
+      properties: [
+        {
+          name: 'loop',
+          values: ['hold_on_last_frame'],
+          value_descriptions: { hold_on_last_frame: 'Keep the final frame visible.' },
+          value_options: [
+            { value: false, description: 'Do not loop.' },
+            { value: 2, description: 'Repeat twice.' },
+            {
+              value: 'hold_on_last_frame',
+              description: 'Keep the final frame visible.'
+            }
+          ]
+        }
+      ]
+    })
+    await expect(
+      requestJsonEditorModel(connection, 'file:///workspace/RP/animations/a.json', '/loop')
+    ).resolves.toMatchObject({
+      properties: [
+        {
+          value_options: [
+            { value: false, description: 'Do not loop.' },
+            { value: 2, description: 'Repeat twice.' },
+            { value: 'hold_on_last_frame', description: 'Keep the final frame visible.' }
+          ]
+        }
+      ]
+    })
+  })
+
+  it('preserves recursive properties, required flags, and array item schemas', async () => {
+    const connection = modelQuery({
+      fileType: 'entity',
+      pointer: '/minecraft:entity/components/minecraft:demo',
+      allowsDynamicProperties: false,
+      valid: true,
+      properties: [
+        {
+          name: 'steps',
+          types: ['array'],
+          required: true,
+          properties: [],
+          items: {
+            name: '[]',
+            types: ['object'],
+            required: false,
+            properties: [{ name: 'command', types: ['string'], required: true, properties: [] }]
+          }
+        }
+      ]
+    })
+    await expect(
+      requestJsonEditorModel(connection, 'file:///workspace/BP/entities/demo.json')
+    ).resolves.toMatchObject({
+      properties: [
+        {
+          name: 'steps',
+          required: true,
+          items: { properties: [{ name: 'command', required: true }] }
+        }
+      ]
+    })
+  })
+
+  it('preserves embedded language rules on nested properties', async () => {
+    const connection = modelQuery({
+      fileType: 'entity',
+      pointer: '/component',
+      allowsDynamicProperties: false,
+      valid: true,
+      properties: [
+        {
+          name: 'command',
+          types: ['string'],
+          embedded_languages: [
+            {
+              language: 'mcfunction',
+              starts_with: ['/'],
+              not_starts_with: [],
+              leading_slash: 'required'
+            }
+          ]
+        }
+      ]
+    })
+    await expect(
+      requestJsonEditorModel(connection, 'file:///workspace/BP/entities/demo.json', '/component')
+    ).resolves.toMatchObject({
+      properties: [
+        {
+          name: 'command',
+          embedded_languages: [
+            { language: 'mcfunction', starts_with: ['/'], leading_slash: 'required' }
+          ]
+        }
+      ]
+    })
+  })
+})
+
+function completionConnection(
+  result: unknown,
+  checkTrigger?: (kind: number) => void
+): LspRequestConnection {
+  const handlers = new Set<(value: string) => boolean>()
+  return {
+    ready: Promise.resolve(),
+    send(message: string) {
+      const request = JSON.parse(message) as {
+        id: string
+        params: { context: { triggerKind: number } }
+      }
+      checkTrigger?.(request.params.context.triggerKind)
+      queueMicrotask(() => {
+        for (const handler of handlers)
+          handler(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
+      })
+    },
+    subscribeRequest(handler: (value: string) => boolean) {
+      handlers.add(handler)
+    },
+    unsubscribeRequest(handler: (value: string) => boolean) {
+      handlers.delete(handler)
+    },
+    subscribe() {},
+    unsubscribe() {}
+  }
+}
+describe('requestJsonEditorCompletionPage', () => {
+  it('requests an incomplete-completion page and normalizes typed values', async () => {
+    const connection = completionConnection(
+      {
+        isIncomplete: true,
+        items: [
+          { label: 'minecraft:stone', textEdit: { newText: '"minecraft:stone"' } },
+          { label: '1', insertText: '1' },
+          { label: 'cost$10', textEdit: { newText: '"cost$10"' } },
+          { label: 'snippet', insertTextFormat: 2, insertText: '"${1:value}"$0' }
+        ]
+      },
+      kind => expect(kind).toBe(3)
+    )
+    await expect(
+      requestJsonEditorCompletionPage(connection, 'file:///workspace/BP/entities/demo.json', {
+        line: 1,
+        character: 4
+      })
+    ).resolves.toEqual({
+      isIncomplete: true,
+      items: [
+        { value: 'minecraft:stone', description: null },
+        { value: 1, description: null },
+        { value: 'cost$10', description: null },
+        { value: 'value', description: null }
+      ]
+    })
+  })
+
+  it('handles open strings, list snippet defaults and plain text overrides', async () => {
+    const connection = completionConnection({
+      itemDefaults: { insertTextFormat: 2 },
+      items: [
+        {
+          label: 'baby',
+          detail: 'Block or entity to target',
+          textEdit: { newText: 'baby"' }
+        },
+        { label: 'block', insertText: '"block' },
+        { label: 'escaped', insertText: 'say \\"hi\\""' },
+        { label: 'raw', insertText: 'not json' },
+        { label: 'snippet', insertText: '"${1:value}"$0' },
+        { label: 'plain', insertTextFormat: 1, insertText: '"cost$10"' }
+      ]
+    })
+    const page = await requestJsonEditorCompletionPage(
+      connection,
+      'file:///workspace/BP/entities/demo.json',
+      { line: 1, character: 4 }
+    )
+    expect(page.items.map(item => item.value)).toEqual([
+      'baby',
+      'block',
+      'say "hi"',
+      'not json',
+      'value',
+      'cost$10'
+    ])
+    expect(page.items[0]!.description).toBe('Block or entity to target')
+  })
+})
+
+describe('dynamic JSON properties', () => {
+  it('uses only unambiguous schema starters', () => {
+    expect(
+      dynamicEntryStarter({
+        key_patterns: [],
+        key_pattern_required: false,
+        property_name_patterns: [],
+        property_name_values: [],
+        value_types: ['object'],
+        values: [],
+        default_snippets: []
+      })
+    ).toEqual({})
+    expect(
+      dynamicEntryStarter({
+        key_patterns: [],
+        key_pattern_required: false,
+        property_name_patterns: [],
+        property_name_values: [],
+        value_types: ['string'],
+        values: [],
+        default_snippets: []
+      })
+    ).toBeUndefined()
+    expect(
+      dynamicEntryStarter({
+        key_patterns: [],
+        key_pattern_required: false,
+        property_name_patterns: [],
+        property_name_values: [],
+        value_types: ['string'],
+        values: ['ready'],
+        default_snippets: []
+      })
+    ).toBe('ready')
+    expect(
+      dynamicEntryStarter({
+        key_patterns: [],
+        key_pattern_required: false,
+        property_name_patterns: [],
+        property_name_values: [],
+        value_types: [],
+        values: [],
+        value_literals: [true],
+        default_snippets: []
+      })
+    ).toBe(true)
+  })
+})
+
+describe('schema-only editor models', () => {
+  it.each([true, false])(
+    'does not dispatch canceled queries (beforeIndexed: %s)',
+    async beforeIndexed => {
+      const controller = new AbortController()
+      const queries: unknown[] = []
+      const connection: LanguageQueryConnection = {
+        ready: Promise.resolve(),
+        query: async query => {
+          queries.push(query)
+          return { type: 'jsonEditorModels', models: [] }
+        }
+      }
+      if (beforeIndexed) controller.abort()
+      const result = requestJsonEditorModels(
+        connection,
+        'file:///a.json',
+        [''],
+        controller.signal,
+        { beforeIndexed }
+      )
+      if (!beforeIndexed) queueMicrotask(() => controller.abort())
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+      expect(queries).toEqual([])
+    }
+  )
+
+  it.each([false, true])(
+    'only skips validation when explicitly requested: %s',
+    async skipValidation => {
+      const queries: unknown[] = []
+      const connection: LanguageQueryConnection = {
+        ready: Promise.resolve(),
+        query: async query => {
+          queries.push(query)
+          return { type: 'jsonEditorModels', models: [null] }
+        }
+      }
+      await requestJsonEditorModels(connection, 'file:///a.json', [''], undefined, {
+        skipValidation
+      })
+      expect(queries).toEqual([
+        {
+          type: 'jsonEditorModels',
+          uri: 'file:///a.json',
+          pointers: [''],
+          recursive: false,
+          ...(skipValidation ? { skipValidation: true } : {})
+        }
+      ])
+    }
+  )
+})
+
+describe('bounded editor-model responses', () => {
+  it('retains explicit truncation for consumers', async () => {
+    const connection: LanguageQueryConnection = {
+      ready: Promise.resolve(),
+      query: async () => ({
+        type: 'jsonEditorModels',
+        models: [
+          {
+            fileType: 'entity',
+            pointer: '',
+            properties: [],
+            allowsDynamicProperties: false,
+            dynamicProperties: null,
+            valid: true,
+            diagnostics: [],
+            truncated: true
+          }
+        ]
+      })
+    }
+    const models = await requestJsonEditorModels(connection, 'file:///a.json', [''])
+    expect(models[0]?.truncated).toBe(true)
+  })
+  it('propagates budget failures without amplifying them into single queries', async () => {
+    const requests: unknown[] = []
+    const error = new Error(
+      'editor model exceeds its response byte budget; request fewer or narrower pointers'
+    )
+    const connection: LanguageQueryConnection = {
+      ready: Promise.resolve(),
+      query: async query => {
+        requests.push(query)
+        throw error
+      }
+    }
+    await expect(
+      requestJsonEditorModels(connection, 'file:///a.json', ['', '/components'])
+    ).rejects.toBe(error)
+    expect(requests).toHaveLength(1)
+  })
+})

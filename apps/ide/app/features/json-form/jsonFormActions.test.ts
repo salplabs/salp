@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from 'vitest'
+import { resolveActionValue, flattenActionGroups } from '~/utils/actions'
+import { ideActionMetadata } from '~/workbench/editor/ideComposition'
+import { createJsonFormActionGroups } from './jsonFormActions'
+
+describe('Visual Editor local actions', () => {
+  it('provides keyboard metadata to Settings without a mounted editor', () => {
+    const actions = flattenActionGroups(ideActionMetadata()).filter(
+      action => action.category === 'Visual Editor'
+    )
+    const commands = actions.filter(action => action.defaultKeybind)
+    expect(commands).toHaveLength(12)
+    expect(commands.map(action => action.id)).toEqual(
+      expect.arrayContaining([
+        'jsonForm.nextRow',
+        'jsonForm.expand',
+        'jsonForm.moveDown',
+        'jsonForm.duplicate',
+        'jsonForm.deleteBackward'
+      ])
+    )
+  })
+
+  it('routes local actions through the mounted form and checks availability', () => {
+    const runRowCommand = vi.fn()
+    const canRunRowCommand = vi.fn(() => false)
+    const actions = flattenActionGroups(
+      createJsonFormActionGroups({ runRowCommand, canRunRowCommand })
+    )
+    const duplicate = actions.find(action => action.id === 'jsonForm.duplicate')!
+    expect((duplicate.disabled as () => boolean)()).toBe(true)
+    expect(canRunRowCommand).toHaveBeenCalledWith('duplicate')
+    duplicate.run?.()
+    expect(runRowCommand).toHaveBeenCalledWith('duplicate')
+    expect(duplicate.requiresEditorFocus).toBe(true)
+    expect(duplicate.surfaces?.tabBar).toBe(false)
+  })
+})
+
+it('retains live view toggles and diagnostics badge metadata', () => {
+  let showKeys = false
+  let count = 2
+  const toggleShowKeys = vi.fn(() => {
+    showKeys = !showKeys
+  })
+  const actions = flattenActionGroups(
+    createJsonFormActionGroups({
+      showKeys: () => showKeys,
+      toggleShowKeys,
+      problemCount: () => count
+    })
+  )
+  const keys = actions.find(action => action.id === 'jsonForm.showKeys')!
+  const diagnostics = actions.find(action => action.id === 'jsonForm.nextProblem')!
+  expect(keys.control).toBe('toggle')
+  expect(resolveActionValue(keys.pressed, true)).toBe(false)
+  keys.run?.()
+  expect(toggleShowKeys).toHaveBeenCalledOnce()
+  expect(resolveActionValue(keys.pressed, false)).toBe(true)
+  expect(resolveActionValue(diagnostics.badge, null)).toBe(2)
+  expect(resolveActionValue(diagnostics.disabled, true)).toBe(false)
+  count = 0
+  expect(resolveActionValue(diagnostics.badge, null)).toBe(0)
+  expect(resolveActionValue(diagnostics.disabled, false)).toBe(true)
+})

@@ -1,0 +1,17 @@
+{
+  "geometry": "pack/RP/models/entity/overbite.geo.json",
+  "texture": "pack/RP/textures/entity/overbite.png",
+  "animation": {
+    "file": "pack/RP/animations/overbite.animation.json",
+    "clip": "animation.overbite.bite"
+  },
+  "anchor": 15,
+  "size": 52,
+  "tracks": {
+    "built": [{ "at": 0, "value": 0 }, { "at": 0.8, "value": 1 }],
+    "painted": [{ "at": 1, "value": 0 }, { "at": 1.8, "value": 1 }],
+    "alive": [{ "at": 1.95, "value": 0 }, { "at": 2.1, "value": 1 }],
+    "turn": [{ "at": 0, "value": 2.1 }, { "at": 3, "value": 2.6 }, { "at": 3.5, "value": 3.14 }],
+    "tilt": [{ "at": 0, "value": 0.2 }, { "at": 3.5, "value": 0.08 }]
+  }
+}

@@ -1,0 +1,16 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "An event of any block. The block that has it is not named by the reference itself.",
+	"type": "string",
+	"anyOf": [
+		{
+			"x-salp-reference": {
+				"kind": "block",
+				"key": "event"
+			}
+		},
+		{
+			"$ref": "../vanilla/blockEvent.json"
+		}
+	]
+}

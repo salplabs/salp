@@ -1,0 +1,15 @@
+---
+import { Image } from 'astro:assets'
+import { guideImage } from '../lib/guides'
+
+interface Props {
+  /** The picture for readers without the live scene, as `<guide>/<file>`. A terminal needs none: the text has its commands. */
+  still?: string
+  alt?: string
+}
+const { still, alt = '' } = Astro.props
+---
+<div class="scene-step" data-step>
+  {still && <Image class="scene-still" src={guideImage(still)} alt={alt} width={900} />}
+  <slot />
+</div>

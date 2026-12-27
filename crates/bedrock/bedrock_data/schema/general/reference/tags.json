@@ -1,0 +1,33 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"definitions": {
+		"item_tags": {
+			"type": "string",
+			"anyOf": [
+				{
+					"x-salp-reference": {
+						"kind": "item",
+						"key": "tag"
+					}
+				},
+				{
+					"$ref": "../vanilla/itemTagEnum.json"
+				}
+			]
+		},
+		"block_tags": {
+			"type": "string",
+			"anyOf": [
+				{
+					"x-salp-reference": {
+						"kind": "block",
+						"key": "tag"
+					}
+				},
+				{
+					"$ref": "../vanilla/blockTagEnum.json"
+				}
+			]
+		}
+	}
+}

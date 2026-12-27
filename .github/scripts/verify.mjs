@@ -1,0 +1,352 @@
+#!/usr/bin/env node
+/** Run the same quick, full or release verification locally and in CI. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { isMain, ROOT, run } from './commands.mjs'
+
+export const AREAS = ['tools', 'architecture', 'rust', 'ide', 'desktop', 'vscode']
+const MODES = ['quick', 'full', 'release']
+const node = process.execPath
+
+// Feature-isolated engines whose own tests must pass without the rest of the workspace.
+const ISOLATED_QUERY_OWNERS = [
+  ['salp_project', 'native,build'],
+  ['salp_analysis', 'native']
+]
+
+// Runtime tests load this checkout's Bedrock bundle, independent of executable
+// placement or a target directory shared with another checkout. Packaged CLI
+// and WASM smoke tests separately verify their staged bundles.
+export function bundlePath(root = ROOT) {
+  const version = readFileSync(join(root, 'Cargo.toml'), 'utf8').match(
+    /\[workspace\.package\][^[]*?\nversion = "([^"]+)"/
+  )[1]
+  return join(root, 'target/bedrock-data', `salp-bedrock-${version}.bin`)
+}
+
+export function commandEnvironment(command, args, env = process.env, root = ROOT) {
+  // Package scripts regenerate the embedded Molang compiler; verify what ships.
+  if (command === 'pnpm') return { ...env, SALP_MOLANG_COMPILER_PROFILE: 'release' }
+  if (command !== 'cargo' || !['test', 'bench'].includes(args[0])) return env
+  return { ...env, SALP_BEDROCK_DATA: env.SALP_BEDROCK_DATA ?? bundlePath(root) }
+}
+
+/** Write the checkout's Bedrock bundle before the first Rust test or benchmark needs it. */
+function withBundle(plan, flags) {
+  const first = plan.findIndex(
+    ([command, operation]) => command === 'cargo' && ['test', 'bench'].includes(operation)
+  )
+  const packaged = plan
+    .slice(0, Math.max(first, 0))
+    .some(command => command.includes('apps/desktop/scripts/prepare-resources.mjs'))
+  if (first < 0 || packaged) return plan
+  return [
+    ...plan.slice(0, first),
+    ['cargo', 'run', '-q', ...flags, '-p', 'salp_bedrock_bundle', '--bin', 'package_bedrock_data'],
+    ...plan.slice(first)
+  ]
+}
+
+export function commands(mode, area, offline = false) {
+  const flags = ['--locked', ...(offline ? ['--offline'] : [])]
+  return area === 'all'
+    ? areaCommands(mode, area, offline)
+    : withBundle(areaCommands(mode, area, offline), flags)
+}
+
+function areaCommands(mode, area, offline) {
+  if (!MODES.includes(mode)) throw new Error(`Unknown verification mode: ${mode}`)
+  if (area === 'all')
+    return [
+      ...new Map(
+        AREAS.flatMap(selected => commands(mode, selected, offline)).map(command => [
+          JSON.stringify(command),
+          command
+        ])
+      ).values()
+    ]
+  const flags = ['--locked', ...(offline ? ['--offline'] : [])]
+  const protocol = [
+    'cargo',
+    'run',
+    '-p',
+    'salp_protocol',
+    '--features',
+    'typescript',
+    '--bin',
+    'export_protocol',
+    ...flags,
+    '--',
+    '--check'
+  ]
+  switch (area) {
+    case 'tools':
+      // Repository tooling lives with its owners; each owner runs its own tests.
+      return [
+        ['cargo', 'fetch', ...flags],
+        ['pnpm', 'exec', 'vp', 'test', '--root', '.github/scripts'],
+        ['pnpm', '-C', 'apps/ide', 'exec', 'vp', 'test', '--project', 'tooling'],
+        ['pnpm', '-C', 'apps/desktop', 'test'],
+        ['pnpm', '-C', 'packages/salp-wasm', 'test'],
+        ['cargo', 'test', '-p', 'salp_bedrock_catalog', '--test', 'schema_references', ...flags],
+        ['cargo', 'test', '-p', 'salp_bedrock_bundle', ...flags],
+        ['bash', '-n', 'scripts/install.sh']
+      ]
+    case 'architecture': {
+      const checks = [
+        // Ownership, feature, license and tooling policy (crates/architecture).
+        ['cargo', 'test', '-p', 'salp_architecture', ...flags],
+        // Presentation catalogs are cheap Node projections; keep them fresh in quick too.
+        [
+          'pnpm',
+          '-C',
+          'packages/ide-runtime',
+          'exec',
+          'vp',
+          'test',
+          '--config',
+          '../../vite.config.ts',
+          'scripts'
+        ]
+      ]
+      if (mode === 'quick') return checks
+      const plan = [['cargo', 'fetch', ...flags], ...checks]
+      plan.push(
+        [
+          'cargo',
+          'clippy',
+          '-p',
+          'salp_bedrock_formats',
+          '--no-default-features',
+          '--all-targets',
+          ...flags,
+          '--',
+          '-D',
+          'warnings'
+        ],
+        ['cargo', 'test', '-p', 'salp_bedrock_formats', '--no-default-features', ...flags],
+        [
+          'cargo',
+          'check',
+          '-p',
+          'salp_bedrock_formats',
+          '--target',
+          'wasm32-unknown-unknown',
+          '--no-default-features',
+          ...flags
+        ]
+      )
+      for (const [packageName, feature] of ISOLATED_QUERY_OWNERS) {
+        const selection = [
+          '-p',
+          packageName,
+          '--no-default-features',
+          '--features',
+          feature,
+          ...flags
+        ]
+        plan.push(
+          ['cargo', 'clippy', ...selection, '--all-targets', '--', '-D', 'warnings'],
+          ['cargo', 'test', ...selection, '--lib']
+        )
+      }
+      plan.push(
+        [
+          'cargo',
+          'test',
+          '-p',
+          'salp_project',
+          '--no-default-features',
+          '--features',
+          'native',
+          '--lib',
+          '--test',
+          'utility_resources',
+          ...flags
+        ],
+        ['cargo', 'check', '-p', 'salp_lint', '--no-default-features', ...flags],
+        [
+          'cargo',
+          'test',
+          '-p',
+          'salp_service',
+          '--no-default-features',
+          '--features',
+          'native',
+          '--lib',
+          ...flags
+        ],
+        [
+          'cargo',
+          'check',
+          '-p',
+          'salp_service',
+          '--no-default-features',
+          '--features',
+          'native,build',
+          ...flags
+        ],
+        [
+          'cargo',
+          'check',
+          '-p',
+          'salp_service',
+          '--target',
+          'wasm32-unknown-unknown',
+          '--no-default-features',
+          '--features',
+          'wasm',
+          ...flags
+        ],
+        [
+          'cargo',
+          'check',
+          '-p',
+          'salp_service',
+          '--no-default-features',
+          '--features',
+          'native,language',
+          ...flags
+        ]
+      )
+      for (const features of ['build,language', 'world']) {
+        plan.push([
+          'cargo',
+          'check',
+          '-p',
+          'salp_wasm',
+          '--target',
+          'wasm32-unknown-unknown',
+          '--no-default-features',
+          '--features',
+          features,
+          ...flags
+        ])
+      }
+      plan.push(protocol)
+      return plan
+    }
+    case 'rust': {
+      const result = [['cargo', 'fmt', '--all', '--', '--check'], protocol]
+      if (mode === 'quick') return [...result, ['cargo', 'check', '-p', 'salp_cli', ...flags]]
+      result.push(
+        [
+          'cargo',
+          'clippy',
+          '--workspace',
+          '--exclude',
+          'salp_desktop',
+          '--all-targets',
+          ...flags,
+          '--',
+          '-D',
+          'warnings'
+        ],
+        ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', ...flags]
+      )
+      if (mode === 'release')
+        for (const crate of ['salp_json', 'salp_bedrock'])
+          result.push(['cargo', 'bench', '-p', crate, ...flags])
+      return result
+    }
+    case 'ide':
+      return mode === 'quick'
+        ? [['pnpm', 'check']]
+        : [
+            ['pnpm', 'check'],
+            [
+              'pnpm',
+              '-C',
+              'packages/salp-wasm',
+              mode === 'release' ? 'package' : 'verify',
+              '--release',
+              ...(offline ? ['--offline'] : [])
+            ],
+            // The engines and Bedrock bundle are prepared above; run checks/build directly
+            // so root preparation does not rebuild them or replace release bindings.
+            ...['test', 'typecheck'].map(task => [
+              'pnpm',
+              'exec',
+              'vp',
+              'run',
+              '--filter',
+              'ide',
+              '--filter',
+              'site',
+              '--filter',
+              './packages/**',
+              task
+            ]),
+            ['pnpm', '-C', 'apps/ide', 'exec', 'vp', 'build'],
+            ['pnpm', '-C', 'apps/site', 'build'],
+            [node, 'apps/ide/build/checkWebBuild.mjs'],
+            ['pnpm', 'package:agent']
+          ]
+    case 'desktop':
+      return mode === 'quick'
+        ? []
+        : [
+            [node, 'apps/desktop/scripts/prepare-resources.mjs'],
+            [
+              'cargo',
+              'clippy',
+              '-p',
+              'salp_desktop',
+              '--all-targets',
+              ...flags,
+              '--',
+              '-D',
+              'warnings'
+            ],
+            ['cargo', 'check', '-p', 'salp_desktop', ...flags],
+            ['cargo', 'test', '-p', 'salp_desktop', '--lib', ...flags]
+          ]
+    case 'vscode':
+      return mode === 'quick'
+        ? []
+        : ['typecheck', 'test', 'package'].map(script => ['pnpm', '-C', 'apps/vscode', script])
+    default:
+      throw new Error(`Unknown verification area: ${area}`)
+  }
+}
+
+export function main(args = process.argv.slice(2), runner = run) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      area: { type: 'string', default: 'all' },
+      offline: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' }
+    }
+  })
+  if (values.help) {
+    console.log(
+      `Usage: node .github/scripts/verify.mjs [quick|full|release] [--area all|${AREAS.join('|')}] [--offline] [--dry-run]`
+    )
+    return
+  }
+  if (positionals.length > 1)
+    throw new Error('Expected one verification mode: quick, full or release')
+  const mode = positionals[0] ?? 'quick'
+  for (const [command, ...argv] of commands(mode, values.area, values.offline)) {
+    console.log(
+      `+ ${[command, ...argv].map(arg => (/\s/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`
+    )
+    if (!values['dry-run']) runner(command, argv, { env: commandEnvironment(command, argv) })
+  }
+  console.log(
+    `Verification ${mode}/${values.area} ${values['dry-run'] ? 'plan printed' : 'passed'}.`
+  )
+}
+
+if (isMain(import.meta.url)) {
+  try {
+    main()
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = error.exitCode ?? 1
+  }
+}

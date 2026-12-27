@@ -1,0 +1,26 @@
+[
+	{
+		"cacheKey": "texture",
+		"path": "*/atlas_tile"
+	},
+	{
+		"cacheKey": "texturePath",
+		"path": "*/flipbook_texture",
+		"transform": [
+			{
+				"op": "resolvePackPath",
+				"pack": "resourcePack"
+			},
+			{
+				"op": "withExtension",
+				"extensions": [
+					".tga",
+					".png",
+					".jpg",
+					".jpeg"
+				],
+				"fallback": ".png"
+			}
+		]
+	}
+]

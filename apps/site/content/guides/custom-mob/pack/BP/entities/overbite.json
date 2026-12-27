@@ -1,0 +1,65 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "depths:overbite",
+      "is_spawnable": true,
+      "is_summonable": true
+    },
+    "component_groups": {
+      "calm": {
+        "minecraft:movement": { "value": 0.12 },
+        "minecraft:behavior.random_stroll": { "priority": 5, "speed_multiplier": 0.8 }
+      },
+      "threatening": {
+        "minecraft:movement": { "value": 0 },
+        "minecraft:timer": { "time": 2, "time_down_event": { "event": "depths:bite" } }
+      },
+      "biting": {
+        "minecraft:movement": { "value": 0.3 },
+        "minecraft:attack": { "damage": 7 },
+        "minecraft:behavior.melee_attack": { "priority": 2 },
+        "minecraft:behavior.nearest_attackable_target": {
+          "priority": 1,
+          "entity_types": [
+            {
+              "filters": { "test": "is_family", "subject": "other", "value": "player" },
+              "max_dist": 16
+            }
+          ]
+        }
+      }
+    },
+    "components": {
+      "minecraft:type_family": { "family": ["overbite", "mob"] },
+      "minecraft:health": { "value": 40, "max": 40 },
+      "minecraft:collision_box": { "width": 1.6, "height": 1.6 },
+      "minecraft:physics": {},
+      "minecraft:movement.basic": {},
+      "minecraft:jump.static": {},
+      "minecraft:navigation.walk": { "avoid_water": true },
+      "minecraft:behavior.look_at_player": { "priority": 6, "look_distance": 8 },
+      "minecraft:damage_sensor": {
+        "triggers": {
+          "on_damage": {
+            "filters": { "test": "is_family", "subject": "other", "value": "player" },
+            "event": "depths:threaten"
+          }
+        }
+      }
+    },
+    "events": {
+      "minecraft:entity_spawned": {
+        "add": { "component_groups": ["calm"] }
+      },
+      "depths:threaten": {
+        "remove": { "component_groups": ["calm"] },
+        "add": { "component_groups": ["threatening"] }
+      },
+      "depths:bite": {
+        "remove": { "component_groups": ["threatening"] },
+        "add": { "component_groups": ["biting"] }
+      }
+    }
+  }
+}

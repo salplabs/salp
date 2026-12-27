@@ -1,0 +1,58 @@
+[package]
+name = "salp_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Built-in Salp loaders, transformers, and lint rules (Rust)"
+
+[features]
+default = ["native-quickjs"]
+native = ["native-quickjs"]
+native-quickjs = [
+    "salp_fs/native",
+    "salp_workspace/native",
+    "salp_script/native-quickjs",
+]
+wasm = ["salp_script/wasm", "salp_workspace/wasm"]
+
+[dependencies]
+salp_bedrock_catalog.workspace = true
+salp_editor_types.workspace = true
+salp_bundled_extensions = { workspace = true, features = ["languages"] }
+salp_extension_host.workspace = true
+futures-util = { workspace = true }
+globset = { workspace = true }
+salp_bundler = { workspace = true }
+salp_workspace = { workspace = true }
+salp_cache = { workspace = true }
+salp_pipeline = { workspace = true }
+salp_project_config = { workspace = true }
+salp_json = { workspace = true }
+salp_script = { workspace = true, default-features = false }
+salp_fs = { workspace = true }
+camino = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+oxc = { version = "0.164.0", features = ["full"] }
+sha2 = { workspace = true }
+web-time = { workspace = true }
+
+[dev-dependencies]
+salp_extension_host = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+salp_fs = { workspace = true, features = ["native"] }
+salp_project = { workspace = true, features = ["build"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "hot_paths"
+harness = false
+
+[[bench]]
+name = "script_build"
+harness = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["sync"] }

@@ -1,0 +1,59 @@
+[package]
+name = "salp_lsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Salp Language Server Protocol implementation"
+
+[features]
+default = ["native"]
+native = ["salp_analysis/native", "salp_fs/native", "salp_workspace/native"]
+wasm = ["salp_analysis/wasm", "salp_fs/wasm", "salp_workspace/wasm"]
+
+[dependencies]
+salp_analysis.workspace = true
+salp_fs.workspace = true
+salp_workspace.workspace = true
+salp_project_config.workspace = true
+camino.workspace = true
+futures-util.workspace = true
+lsp-types.workspace = true
+lsp-server.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+salp_extension_host = { workspace = true, features = ["testing"] }
+salp_bedrock_catalog.workspace = true
+salp_bedrock_data.workspace = true
+salp_json.workspace = true
+criterion = { workspace = true }
+salp_fs = { workspace = true, features = ["native"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[bench]]
+name = "lsp_latency"
+harness = false
+
+[[bench]]
+name = "lsp_seed"
+harness = false
+
+[[bench]]
+name = "lsp_worker_throughput"
+harness = false
+
+[[bench]]
+name = "lsp_diag_fingerprint"
+harness = false
+
+[[bench]]
+name = "lsp_encode_responses"
+harness = false
+
+[[bench]]
+name = "lsp_watch_parallel"
+harness = false

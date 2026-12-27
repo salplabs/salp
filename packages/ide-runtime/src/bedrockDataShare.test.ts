@@ -1,0 +1,195 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import { installLockQueue, installMemoryCaches } from './test/cacheStorage'
+import bedrockDataUrl from '@salpland/salp-wasm/bedrock-data'
+import {
+  BEDROCK_CACHE_NAME,
+  BEDROCK_DATA_MESSAGE,
+  cloneBedrockBufferForTransfer,
+  deliverBedrockDataToWorker,
+  invalidateSharedBedrockBytes,
+  loadSharedBedrockBytes,
+  provideSharedBedrockBytes,
+  resetBedrockDataShare
+} from './bedrockDataShare'
+
+/** Arbitrary payload size; the share logic never inspects the bytes. */
+const BEDROCK_BYTES = 4096
+
+function mockBedrockFetch(bytes = BEDROCK_BYTES, latencyMs = 0) {
+  const payload = new Uint8Array(bytes)
+  payload[0] = 0x53 // S
+  payload[1] = 0x41 // A
+  const fetchMock = vi.fn(async () => {
+    if (latencyMs) await new Promise(resolve => setTimeout(resolve, latencyMs))
+    return new Response(payload, { status: 200 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { fetchMock, payload }
+}
+
+describe('bedrockDataShare', () => {
+  beforeEach(async () => {
+    installMemoryCaches('basic')
+    installLockQueue()
+    await resetBedrockDataShare({ clearCache: true })
+  })
+  afterEach(async () => {
+    await resetBedrockDataShare({ clearCache: true })
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it('fetches the catalog once and serves later workers from Cache Storage', async () => {
+    const { fetchMock } = mockBedrockFetch()
+    const first = await loadSharedBedrockBytes()
+    expect(first.byteLength).toBe(BEDROCK_BYTES)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Simulate a second dedicated worker heap: drop in-memory memo, keep Cache Storage.
+    await resetBedrockDataShare()
+
+    const second = await loadSharedBedrockBytes()
+    expect(second.byteLength).toBe(BEDROCK_BYTES)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('bypasses an old catalog at a stable Vite development URL without deleting production cache entries', async () => {
+    const cache = await caches.open(BEDROCK_CACHE_NAME)
+    const stale = new Uint8Array([1, 2])
+    await cache.put(bedrockDataUrl, new Response(stale))
+    const open = vi.spyOn(caches, 'open')
+    const { fetchMock, payload } = mockBedrockFetch()
+    vi.stubEnv('VITEST', '')
+    vi.stubEnv('NODE_ENV', 'development')
+    vi.stubEnv('DEV', true)
+
+    expect(await loadSharedBedrockBytes()).toEqual(payload)
+    await resetBedrockDataShare()
+    expect(await loadSharedBedrockBytes()).toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(open).not.toHaveBeenCalled()
+    expect(new Uint8Array(await (await cache.match(bedrockDataUrl))!.arrayBuffer())).toEqual(stale)
+  })
+
+  it('keeps the versioned catalog cache authoritative in production across worker heaps', async () => {
+    const cache = await caches.open(BEDROCK_CACHE_NAME)
+    const cached = new Uint8Array([3, 4, 5])
+    await cache.put(bedrockDataUrl, new Response(cached))
+    const { fetchMock } = mockBedrockFetch()
+    vi.stubEnv('VITEST', '')
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('DEV', false)
+
+    expect(await loadSharedBedrockBytes()).toEqual(cached)
+    await resetBedrockDataShare()
+    expect(await loadSharedBedrockBytes()).toEqual(cached)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('coordinates concurrent build+language loads under one network fetch', async () => {
+    const { fetchMock } = mockBedrockFetch(BEDROCK_BYTES, 25)
+    const a = loadSharedBedrockBytes()
+    const sameHeap = loadSharedBedrockBytes()
+    expect(sameHeap).toBe(a)
+    await a
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts transferable main-thread delivery without a worker fetch', async () => {
+    const { fetchMock } = mockBedrockFetch()
+    const buffer = await cloneBedrockBufferForTransfer()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await resetBedrockDataShare({ clearCache: true })
+    provideSharedBedrockBytes(new Uint8Array(buffer))
+    const bytes = await loadSharedBedrockBytes()
+    expect(bytes.byteLength).toBe(BEDROCK_BYTES)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers a transferable copy to a newly spawned worker', async () => {
+    mockBedrockFetch()
+    const posts: Array<{ message: unknown; transfer?: Transferable[] }> = []
+    const worker = {
+      postMessage(message: unknown, transfer?: Transferable[]) {
+        posts.push({ message, transfer })
+      }
+    } as unknown as Worker
+    deliverBedrockDataToWorker(worker)
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]!.message).toMatchObject({ type: BEDROCK_DATA_MESSAGE })
+    expect(posts[0]!.transfer).toHaveLength(1)
+    expect(posts[0]!.transfer![0]).toBeInstanceOf(ArrayBuffer)
+    expect((posts[0]!.transfer![0] as ArrayBuffer).byteLength).toBe(BEDROCK_BYTES)
+  })
+
+  it('transfers only the shared byte range while preserving bytes for later workers', async () => {
+    const backing = new Uint8Array([99, 1, 2, 3, 88])
+    const shared = backing.subarray(1, 4)
+    provideSharedBedrockBytes(shared)
+
+    const buffer = await cloneBedrockBufferForTransfer()
+    const received = structuredClone(buffer, { transfer: [buffer] })
+    expect(buffer.byteLength).toBe(0)
+    expect(new Uint8Array(received)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(await loadSharedBedrockBytes()).toBe(shared)
+    expect(backing).toEqual(new Uint8Array([99, 1, 2, 3, 88]))
+
+    const nextWorker = await cloneBedrockBufferForTransfer()
+    expect(new Uint8Array(nextWorker)).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  it('invalidates cached bytes after a rejected catalog so the next load refetches', async () => {
+    const { fetchMock } = mockBedrockFetch()
+    await loadSharedBedrockBytes()
+    await invalidateSharedBedrockBytes()
+    await loadSharedBedrockBytes()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not let a late in-flight fetch overwrite provideSharedBedrockBytes', async () => {
+    const { fetchMock } = mockBedrockFetch(BEDROCK_BYTES, 40)
+    const provided = new Uint8Array(64)
+    provided[0] = 0x50 // P — distinct from network payload marker
+    provided[1] = 0x52 // R
+
+    const inflight = loadSharedBedrockBytes()
+    // provide wins while the network attempt is still pending
+    provideSharedBedrockBytes(provided)
+    const fromProvide = await loadSharedBedrockBytes()
+    expect(fromProvide).toBe(provided)
+    expect(fromProvide[0]).toBe(0x50)
+
+    const late = await inflight
+    expect(late).toBe(provided)
+    expect(late.byteLength).toBe(64)
+    // Network may still complete, but memory must stay on the provided copy.
+    expect(fetchMock).toHaveBeenCalled()
+    expect((await loadSharedBedrockBytes()).byteLength).toBe(64)
+  })
+
+  it('does not clear provided bytes when a superseded load attempt rejects', async () => {
+    let rejectFetch!: (error: Error) => void
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          rejectFetch = reject
+        })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const inflight = loadSharedBedrockBytes()
+    // Let the attempt pass the empty-cache read and park on fetch.
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    const provided = new Uint8Array([9, 8, 7])
+    provideSharedBedrockBytes(provided)
+    expect(await loadSharedBedrockBytes()).toBe(provided)
+
+    rejectFetch(new Error('network blew up'))
+    // Superseded attempt resolves to provided bytes instead of rejecting.
+    await expect(inflight).resolves.toBe(provided)
+
+    // Stale .catch must not wipe the provide'd memo.
+    expect(await loadSharedBedrockBytes()).toBe(provided)
+  })
+})

@@ -1,0 +1,24 @@
+{
+	"id": "clientItem",
+	"icon": "mdi-sword",
+	"detect": {
+		"packType": "resourcePack",
+		"scope": "items/",
+		"matcher": ["items/**/*", "items/*"],
+		"fileExtensions": [".json"]
+	},
+
+	"schema": "file:///data/packages/minecraftBedrock/schema/clientItem/main.json",
+	"lightningCache": "clientItem.json",
+
+	"packSpiderSeed": false,
+	"feature": {
+		"parts": ["itemTexture"],
+		"sameAs": ["item"]
+	},
+	"featureView": {
+		"category": "Client Items",
+		"label": "Client Item",
+		"folderLabel": "Client Items"
+	}
+}

@@ -1,0 +1,62 @@
+{
+	"id": "entity",
+	"duplicate": {
+		"label": "Entity",
+		"owns": ["entity", "clientEntity", "spawnRule"],
+		"nameKey": "entity.{identifier}.name",
+		"relatedNameKeys": ["item.spawn_egg.entity.{identifier}.name"],
+		"skip": ["function", "script"]
+	},
+	"molangContext": "molang/contexts.json#/definitions/entity",
+	"icon": "mdi-minecraft",
+	"detect": {
+		"packType": "behaviorPack",
+		"scope": "entities/",
+		"matcher": [
+			"entities/**/*",
+			"entities/*"
+		],
+		"fileContent": [
+			"minecraft:entity"
+		],
+		"fileExtensions": [
+			".json"
+		]
+	},
+	"schema": "file:///data/packages/minecraftBedrock/schema/entity/main.json",
+	"lightningCache": "entity.json",
+	"documentation": {
+		"baseUrl": "https://bedrock.dev/docs/stable/Entities"
+	},
+	"highlighterConfiguration": {
+		"variables": [
+			"description",
+			"component_groups",
+			"permutations",
+			"components",
+			"events"
+		],
+		"typeIdentifiers": [
+			"format_version",
+			"event"
+		],
+		"definitions": [
+			"animations",
+			"scripts",
+			"filters",
+			"add",
+			"remove",
+			"queue_command"
+		]
+	},
+	"packSpiderSeed": true,
+	"packSpiderSeedPriority": 10,
+	"feature": {
+		"parts": ["animation", "animationController", "function", "lootTable", "particle", "tradeTable"]
+	},
+	"featureView": {
+		"category": "Entities",
+		"label": "Behavior",
+		"folderLabel": "Behaviors"
+	}
+}

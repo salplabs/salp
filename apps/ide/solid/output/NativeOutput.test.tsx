@@ -1,0 +1,635 @@
+import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal, flush, OBSERVE } from 'solid-js'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { debuggerShortcuts } from '../../app/workbench/debugger/debuggerActions'
+import { createScriptDebugger } from '../../app/workbench/debugger/scriptDebugger'
+import { initialBuildState } from '~/utils/buildState'
+import { NativeOutput, preloadNativeOutputs } from './NativeOutput'
+import type { NativeOutputCommands, NativeOutputSnapshot } from './contracts'
+import type { DebuggerSnapshot } from './debuggerContracts'
+import { LogViewport } from '@salpland/ui'
+import { parseContentLog } from '~/utils/contentLog'
+import { groupProblems, problemRows } from '~/utils/problems'
+import { problemMenu } from './problemMenus'
+import { pickBrowserFile } from '~/utils/pickBrowserFile'
+
+vi.mock('~/utils/pickBrowserFile', () => ({ pickBrowserFile: vi.fn(async () => null) }))
+beforeAll(preloadNativeOutputs)
+
+function fixture() {
+  const debug = createScriptDebugger(vi.fn(), vi.fn(), {
+    project: () => null,
+    build: async () => {}
+  })
+  const values: DebuggerSnapshot = {
+    ...debug.snapshot(),
+    statusLabel: debug.statusLabel(),
+    connected: debug.connected(),
+    commandToCopy: debug.commandToCopy(),
+    inspection: 0,
+    shortcuts: debuggerShortcuts()
+  }
+  const state: NativeOutputSnapshot = {
+    revision: 1,
+    build: {
+      state: { ...initialBuildState(), stats: null, diagnostics: [], overwrite: null },
+      busy: false,
+      dirtyCount: 2,
+      elapsedMs: 0,
+      available: true,
+      profile: 'dev',
+      profiles: [
+        { name: 'dev', description: 'Debug to Minecraft' },
+        { name: 'release', description: 'Production to target/release' }
+      ]
+    },
+    problems: {
+      entries: [
+        [
+          'BP/a.json',
+          [
+            {
+              provider: 'build',
+              severity: 1,
+              message: 'Build failure',
+              range: { start: { line: 4, character: 2 }, end: { line: 4, character: 3 } }
+            }
+          ]
+        ],
+        ['', [{ provider: 'minecraft', severity: 2, message: 'Runtime failure', occurrences: 3 }]]
+      ],
+      contentLog: {
+        rawText: '',
+        paths: [],
+        path: null,
+        selectedPath: null,
+        error: null,
+        truncated: false,
+        following: false,
+        native: false
+      }
+    },
+    language: { status: 'error', error: 'Offline', log: [], indexing: null },
+    terminal: {
+      available: true,
+      sessions: [
+        {
+          id: 'one',
+          label: 'Terminal 1',
+          shell: 'zsh',
+          cwd: '/project',
+          output: '\u001b[31mred output\u001b[0m',
+          outputStart: 0,
+          state: 'running',
+          error: null
+        }
+      ],
+      activeSessionId: 'one',
+      creating: false,
+      error: null
+    },
+    debugger: { ...values, inspection: 0 },
+    server: {
+      available: true,
+      status: {
+        state: 'running',
+        runtime: 'virtual-machine',
+        eulaAccepted: true,
+        localNetworkBlocked: false,
+        needsRestart: false,
+        installedVersion: '1.26.61.1',
+        edition: 'stable',
+        world: 'Salp Test World',
+        addresses: ['192.168.1.20:19132'],
+        logCursor: 2
+      },
+      settings: null,
+      versions: null,
+      log: [
+        { seq: 0, text: '[INFO] Server started.', level: 'info' },
+        { seq: 1, text: '[ERROR] Pack failed', level: 'error' }
+      ],
+      pending: null,
+      error: null
+    },
+    fileIcons: {}
+  }
+  const commands: NativeOutputCommands = {
+    build: { run: vi.fn(), clear: vi.fn(), cancel: vi.fn(), openDiagnostic: vi.fn() },
+    problems: {
+      open: vi.fn(),
+      fix: vi.fn(),
+      selectLog: vi.fn(),
+      importLog: vi.fn(),
+      clearLog: vi.fn(),
+      toggleFollowing: vi.fn()
+    },
+    language: { restart: vi.fn(), copyReport: vi.fn(), clear: vi.fn() },
+    terminal: {
+      create: vi.fn(),
+      select: vi.fn(),
+      rename: vi.fn(),
+      close: vi.fn(),
+      clear: vi.fn(),
+      send: vi.fn(),
+      write: vi.fn(),
+      interrupt: vi.fn()
+    },
+    debugger: {
+      settings: vi.fn(),
+      configure: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+      finishConfiguration: vi.fn(),
+      control: vi.fn(),
+      reload: vi.fn(),
+      selectFrame: vi.fn(),
+      loadChildren: vi.fn(),
+      addWatch: vi.fn(),
+      removeWatch: vi.fn(),
+      removeBreakpoint: vi.fn(),
+      clearBreakpoints: vi.fn(),
+      clearConsole: vi.fn(),
+      submit: vi.fn(),
+      openLocation: vi.fn(),
+      revealOutput: vi.fn(),
+      dismissError: vi.fn()
+    },
+    server: {
+      start: vi.fn(),
+      stop: vi.fn(),
+      restart: vi.fn(),
+      acceptEula: vi.fn(),
+      openEula: vi.fn(),
+      openLocalNetworkSettings: vi.fn(),
+      openSettings: vi.fn(),
+      manageWorlds: vi.fn(),
+      command: vi.fn(),
+      clearLog: vi.fn()
+    },
+    requestIcon: vi.fn(),
+    openFile: vi.fn(),
+    reveal: vi.fn(),
+    copy: vi.fn(async () => true)
+  }
+  return { state, commands }
+}
+const captures: ReturnType<NonNullable<typeof OBSERVE>['diagnostics']['capture']>[] = []
+afterEach(() => {
+  for (const capture of captures.splice(0)) {
+    expect(
+      capture.events.filter(event =>
+        [
+          'STRICT_READ_UNTRACKED',
+          'NO_OWNER_EFFECT',
+          'REACTIVE_WRITE_IN_OWNED_SCOPE',
+          'PRIMITIVE_IN_EFFECT_CALLBACK'
+        ].includes(event.code)
+      )
+    ).toEqual([])
+    capture.stop()
+  }
+})
+function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, initialTab: string) {
+  const actions = document.createElement('div')
+  document.body.append(actions)
+  let tab!: (id: string) => unknown, publish!: (value: NativeOutputSnapshot) => unknown
+  captures.push(OBSERVE!.diagnostics.capture())
+  const view = render(() => {
+    const [selected, setSelected] = createSignal(initialTab)
+    const [state, setState] = createSignal(initial)
+    tab = setSelected
+    publish = setState
+    return (
+      <NativeOutput
+        state={state()}
+        commands={commands}
+        activeTab={selected()}
+        visible
+        actionsTarget={actions}
+      />
+    )
+  })
+  flush()
+  return { ...view, tab, publish, actions }
+}
+describe('native output presentation', () => {
+  it('preserves Problems filters across tab switches and opens real one-based locations', () => {
+    const { state, commands } = fixture(),
+      view = mount(state, commands, 'problems')
+    const problems = view.getByRole('tree', { name: 'Problems' })
+    expect(problems.textContent).toContain('Build failure')
+    expect(problems.textContent).toContain('Runtime failure')
+    fireEvent.click(
+      [...problems.querySelectorAll('[role="treeitem"]')].find(row =>
+        row.textContent?.includes('Build failure')
+      )!
+    )
+    expect(commands.problems.open).toHaveBeenCalledWith(
+      1,
+      'BP/a.json',
+      expect.objectContaining({ line: 5, column: 3 })
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Build 1' }))
+    flush()
+    expect(problems.textContent).not.toContain('Build failure')
+    view.tab('compiler')
+    flush()
+    view.tab('problems')
+    flush()
+    expect(problems.textContent).not.toContain('Build failure')
+    expect(problems.textContent).toContain('Runtime failure')
+    expect(view.actions.querySelector('[aria-label="Import Content Log…"]')).toBeTruthy()
+    view.unmount()
+    view.actions.remove()
+  })
+  it('updates native content-log choices and returns to following the latest log', async () => {
+    const { state, commands } = fixture()
+    state.problems.contentLog.native = true
+    const view = mount(state, commands, 'problems')
+    const selector = view.getByRole('combobox', { name: 'Minecraft content log' })
+    expect(selector.textContent).toContain('Follow latest content log')
+    const path = '/logs/ContentLog-first.txt'
+    const withPath = {
+      ...state,
+      problems: { ...state.problems, contentLog: { ...state.problems.contentLog, paths: [path] } }
+    }
+    view.publish(withPath)
+    flush()
+    fireEvent.keyDown(selector, { key: 'ArrowDown' })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'ContentLog-first.txt' }))
+    await vi.waitFor(() => expect(commands.problems.selectLog).toHaveBeenLastCalledWith(1, path))
+    view.publish({
+      ...withPath,
+      problems: {
+        ...withPath.problems,
+        contentLog: { ...withPath.problems.contentLog, selectedPath: path }
+      }
+    })
+    flush()
+    fireEvent.keyDown(selector, { key: 'ArrowDown' })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'Follow latest content log' }))
+    await vi.waitFor(() => expect(commands.problems.selectLog).toHaveBeenLastCalledWith(1, null))
+    view.unmount()
+    view.actions.remove()
+  })
+  it('preserves full script stacks when copying concise Problems rows and filters information', async () => {
+    const { state, commands } = fixture()
+    const message =
+      'TypeError: failed\n    at interact (main.ts:12:3)\n\nCaused by: Error: nested\n    at tick (main.ts:20:1)'
+    const raw = `22:00:00[Scripting][error]-${message}\n22:00:01[Scripting][inform]-Game loaded\n`
+    state.problems.entries = [...parseContentLog(raw, ['BP/scripts/main.ts'], '', true)]
+    state.problems.contentLog.rawText = raw
+    const view = mount(state, commands, 'problems')
+    expect(view.getByText('TypeError: failed')).toBeDefined()
+    expect(
+      view.getByText('Game loaded', { ignore: '[role=tooltip], [role=tooltip] *' })
+    ).toBeDefined()
+    expect(view.queryByText(message)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Information and verbose logs' }))
+    flush()
+    expect(view.queryByText('Game loaded')).toBeNull()
+    expect(view.getByText('TypeError: failed')).toBeDefined()
+    fireEvent.click(view.getByText('TypeError: failed').closest('[role="treeitem"]')!)
+    expect(commands.problems.open).toHaveBeenCalledWith(
+      1,
+      'BP/scripts/main.ts',
+      expect.objectContaining({ line: 12, column: 3, message })
+    )
+    const row = problemRows(groupProblems(new Map(state.problems.entries)), new Set()).find(
+      row => row.kind === 'item' && row.item.summary === 'TypeError: failed'
+    )!
+    const copy = vi.fn()
+    const menu = problemMenu(row, 1, () => commands, copy).flat()
+    for (const label of [
+      'Copy Message',
+      'Copy Details',
+      'Copy With Location',
+      'Copy Raw Log Entry'
+    ]) {
+      menu.find(item => item.label === label)!.onSelect?.()
+      expect(copy.mock.calls.at(-1)![0]).toContain(message)
+    }
+    fireEvent.click(view.actions.querySelector('[aria-label="Copy Loaded Log"]')!)
+    await vi.waitFor(() => expect(commands.copy).toHaveBeenCalledWith(1, raw))
+    flush()
+    expect(view.getByText('Copied to clipboard.')).toBeDefined()
+    view.unmount()
+    view.actions.remove()
+  })
+  it('imports a content log from the empty state picker or the toolbar, ignoring a cancelled pick', async () => {
+    const { state, commands } = fixture()
+    const view = mount(
+      { ...state, problems: { ...state.problems, entries: [] } },
+      commands,
+      'problems'
+    )
+    const log = new File(['[Scripting][error]-TypeError'], 'ContentLog.txt')
+    expect(view.getByRole('button', { name: 'Import Minecraft content log' })).toBeDefined()
+    // FilePicker's own input; the toolbar adds none.
+    const inputs = view.container.querySelectorAll<HTMLInputElement>('input[type="file"]')
+    expect(inputs).toHaveLength(1)
+    const input = inputs[0]
+    expect(input!.accept).toBe('.txt,.log')
+    Object.defineProperty(input!, 'files', { configurable: true, value: [log] })
+    fireEvent.change(input!)
+    flush()
+    expect(commands.problems.importLog).toHaveBeenLastCalledWith(1, log)
+    const toolbar = view.actions.querySelector<HTMLElement>('[aria-label="Import Content Log…"]')!
+    fireEvent.click(toolbar)
+    await vi.waitFor(() => expect(pickBrowserFile).toHaveBeenLastCalledWith('.txt,.log'))
+    expect(commands.problems.importLog).toHaveBeenCalledOnce()
+    vi.mocked(pickBrowserFile).mockResolvedValueOnce(log)
+    fireEvent.click(toolbar)
+    await vi.waitFor(() => expect(commands.problems.importLog).toHaveBeenCalledTimes(2))
+    view.unmount()
+    view.actions.remove()
+  })
+  it('offers safe lint fixes inline and all suggested fixes in the context menu', () => {
+    const { state, commands } = fixture()
+    const lint = {
+      rule: 'todo/no-todo',
+      category: 'plugin' as const,
+      severity: 'warning' as const,
+      path: 'BP/a.txt',
+      message: 'Remove TODO',
+      fixes: [
+        { title: 'Replace with DONE', safe: true, edits: [] },
+        { title: 'Delete the line', safe: false, edits: [] }
+      ]
+    }
+    state.problems.entries = [
+      ['BP/a.txt', [{ provider: 'lint', severity: 2, message: lint.message, lint }]]
+    ]
+    const view = mount(state, commands, 'problems')
+    fireEvent.click(view.getByRole('button', { name: 'Fix: Replace with DONE' }))
+    expect(commands.problems.fix).toHaveBeenCalledWith(
+      1,
+      'BP/a.txt',
+      expect.objectContaining({ lint }),
+      'Replace with DONE'
+    )
+    expect(commands.problems.open).not.toHaveBeenCalled()
+    const row = problemRows(groupProblems(new Map(state.problems.entries)), new Set()).find(
+      row => row.kind === 'item'
+    )!
+    const menu = problemMenu(row, 1, () => commands, vi.fn())
+    expect(menu[0]!.map(item => item.label)).toEqual([
+      'Fix: Replace with DONE',
+      'Suggested fix: Delete the line'
+    ])
+    menu[0]![1]!.onSelect?.()
+    expect(commands.problems.fix).toHaveBeenLastCalledWith(
+      1,
+      'BP/a.txt',
+      expect.objectContaining({ lint }),
+      'Delete the line'
+    )
+    view.unmount()
+    view.actions.remove()
+  })
+  it('hosts the interactive xterm surface for the selected session', () => {
+    const { state, commands } = fixture(),
+      view = mount(state, commands, 'terminal')
+    expect(view.getByRole('group', { name: 'Native terminal' })).toBeTruthy()
+    expect(view.queryByRole('textbox', { name: 'Terminal command' })).toBeNull()
+    view.unmount()
+    view.actions.remove()
+  })
+  it('submits the accepted debugger text before reactive publication', () => {
+    const { state, commands } = fixture()
+    state.debugger = {
+      ...state.debugger,
+      status: 'paused',
+      connected: true,
+      sessionId: 'debug-one'
+    }
+    const view = mount(state, commands, 'terminal')
+    view.tab('debugger')
+    flush()
+    const console = view.getByRole('textbox', { name: 'Console input' }) as HTMLInputElement
+    fireEvent.input(console, { target: { value: 'count + 1' } })
+    fireEvent.submit(console.closest('form')!)
+    expect(commands.debugger.submit).toHaveBeenCalledExactlyOnceWith(1, 'debug-one', 'count + 1')
+    flush()
+    expect(console.value).toBe('')
+    view.publish({ ...state, debugger: { ...state.debugger, history: ['first', 'count + 1'] } })
+    flush()
+    fireEvent.keyDown(console, { key: 'ArrowUp' })
+    fireEvent.keyDown(console, { key: 'ArrowUp' })
+    flush()
+    expect(console.value).toBe('first')
+    fireEvent.keyDown(console, { key: 'ArrowDown' })
+    fireEvent.keyDown(console, { key: 'ArrowDown' })
+    flush()
+    expect(console.value).toBe('')
+    view.unmount()
+    view.actions.remove()
+  })
+  it('requires remote debugger passcode confirmation and renders inspection/actions natively', () => {
+    const { state, commands } = fixture()
+    state.debugger = {
+      ...state.debugger,
+      status: 'configuring',
+      connected: false,
+      sessionId: 'debug-one',
+      plugins: [{ name: 'Pack', moduleUuid: 'script' }],
+      target: 'script',
+      peerAddress: '192.0.2.20',
+      requiresPasscode: true
+    }
+    const view = mount(state, commands, 'debugger')
+    const submit = view.getByRole('button', { name: 'Start debugging' }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    fireEvent.submit(submit.closest('form')!)
+    expect(commands.debugger.finishConfiguration).not.toHaveBeenCalled()
+    const passcode = view.getByLabelText('Debugger passcode')
+    fireEvent.input(passcode, { target: { value: 'secret' } })
+    expect(commands.debugger.configure).toHaveBeenCalledWith(1, 'debug-one', { passcode: 'secret' })
+    view.publish({ ...state, debugger: { ...state.debugger, passcode: 'secret' } })
+    flush()
+    expect(submit.disabled).toBe(true)
+    fireEvent.submit(submit.closest('form')!)
+    expect(commands.debugger.finishConfiguration).not.toHaveBeenCalled()
+    view.publish({
+      ...state,
+      debugger: { ...state.debugger, passcode: 'secret', peerConfirmed: true }
+    })
+    flush()
+    expect(submit.disabled).toBe(false)
+    fireEvent.submit(submit.closest('form')!)
+    expect(commands.debugger.finishConfiguration).toHaveBeenCalledWith(1, 'debug-one')
+    view.publish({
+      ...state,
+      debugger: {
+        ...state.debugger,
+        status: 'paused',
+        statusLabel: 'Paused on breakpoint',
+        connected: true,
+        frames: [{ id: 1, name: 'tick', filename: 'BP/main.ts', line: 7, column: 1 }],
+        scopes: [{ name: 'Local', reference: 3 }],
+        children: { 3: [{ name: 'count', value: '12', type: 'number' }] },
+        watches: ['count * 2'],
+        watchResults: { 'count * 2': { value: '24' } }
+      }
+    })
+    flush()
+    expect(view.getByRole('tree', { name: 'Variables' }).textContent).toMatch(/count:\s*12/)
+    expect(view.getByRole('tree', { name: 'Watch expressions' }).textContent).toContain('24')
+    fireEvent.click(view.actions.querySelector('[aria-label="Step Over"]')!)
+    expect(commands.debugger.control).toHaveBeenCalledWith(1, 'debug-one', 'next')
+    view.unmount()
+    view.actions.remove()
+  })
+  it('follows streams only near the viewport bottom and disconnects listeners/observers on disposal', async () => {
+    let append!: (value: string) => unknown
+    const view = render(() => {
+      const [text, setText] = createSignal('first')
+      append = setText
+      return <LogViewport ariaLabel="Test log">{text()}</LogViewport>
+    })
+    const node = view.getByRole('log')
+    Object.defineProperties(node, {
+      scrollHeight: { configurable: true, value: 500 },
+      clientHeight: { configurable: true, value: 100 }
+    })
+    node.scrollTop = 400
+    fireEvent.scroll(node)
+    append('second')
+    flush()
+    await Promise.resolve()
+    expect(node.scrollTop).toBe(500)
+    node.scrollTop = 100
+    fireEvent.scroll(node)
+    append('third')
+    flush()
+    await Promise.resolve()
+    expect(node.scrollTop).toBe(100)
+    const remove = vi.spyOn(node, 'removeEventListener')
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+    view.unmount()
+    expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function))
+    expect(disconnect).toHaveBeenCalled()
+  })
+})
+
+describe('paused debugger', () => {
+  const paused = (state: NativeOutputSnapshot): NativeOutputSnapshot['debugger'] => ({
+    ...state.debugger,
+    status: 'paused',
+    connected: true,
+    sessionId: 'debug-one',
+    frames: [{ id: 1, name: 'tick', filename: 'BP/main.ts', line: 7, column: 1 }],
+    scopes: [{ name: 'Local', reference: 3 }]
+  })
+
+  it('shows variables that could not be read and asks again when reopened', () => {
+    const { state, commands } = fixture()
+    state.debugger = paused(state)
+    const view = mount(state, commands, 'debugger')
+    expect(commands.debugger.loadChildren).toHaveBeenCalledTimes(1)
+    view.publish({
+      ...state,
+      debugger: { ...state.debugger, childErrors: { 3: 'Minecraft did not answer' } }
+    })
+    flush()
+    const tree = view.getByRole('tree', { name: 'Variables' })
+    expect(tree.textContent).toContain('Could not load: Minecraft did not answer')
+    expect(commands.debugger.loadChildren).toHaveBeenCalledTimes(1)
+    const scope = () => view.getByRole('treeitem', { name: /Local/ })
+    fireEvent.click(scope())
+    flush()
+    expect(tree.textContent).not.toContain('Could not load')
+    fireEvent.click(scope())
+    flush()
+    expect(commands.debugger.loadChildren).toHaveBeenCalledTimes(2)
+    view.unmount()
+    view.actions.remove()
+  })
+})
+
+describe('dedicated server output', () => {
+  it('shows the join address, server console and sends commands to the running server', () => {
+    const { state, commands } = fixture(),
+      view = mount(state, commands, 'server')
+    expect(view.getByRole('status').textContent).toContain('Running')
+    expect(view.getByText('192.168.1.20:19132')).toBeTruthy()
+    expect(view.getByRole('log', { name: 'Server console' }).textContent).toContain(
+      '[ERROR] Pack failed'
+    )
+    const input = view.getByRole('textbox', { name: 'Server command' }) as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'give @a diamond' } })
+    fireEvent.submit(input.closest('form')!)
+    expect(commands.server.command).toHaveBeenCalledWith(1, 'give @a diamond')
+    flush()
+    // ArrowUp brings back the sent command; ArrowDown past it restores the unsent draft.
+    fireEvent.input(input, { target: { value: 'say hi' } })
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(input.value).toBe('give @a diamond')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    flush()
+    expect(input.value).toBe('say hi')
+    fireEvent.click(view.getByText('192.168.1.20:19132'))
+    expect(commands.copy).toHaveBeenCalledWith(1, '192.168.1.20:19132')
+    fireEvent.click(view.actions.querySelector('[aria-label="Manage Worlds"]')!)
+    expect(commands.server.manageWorlds).toHaveBeenCalledWith(1)
+  })
+
+  it('shows the version a switching server is preparing before its download finishes', () => {
+    const { state, commands } = fixture()
+    const status = {
+      ...state.server.status!,
+      state: 'installing' as const,
+      edition: 'preview' as const,
+      version: '1.26.70.22',
+      message: 'Bedrock Dedicated Server 1.26.70.22: 40 MiB (31%)'
+    }
+    const view = mount({ ...state, server: { ...state.server, status } }, commands, 'server')
+    expect(view.getByText('1.26.70.22 · Preview')).toBeTruthy()
+    expect(view.queryByText(/1\.26\.61\.1/)).toBeNull()
+    expect(
+      view.getByText(/40 MiB \(31%\)/, { ignore: '[role=tooltip], [role=tooltip] *' })
+    ).toBeTruthy()
+  })
+
+  it('asks for the Minecraft EULA before the server can start', () => {
+    const { state, commands } = fixture()
+    const view = mount(
+      {
+        ...state,
+        server: {
+          ...state.server,
+          status: { ...state.server.status!, state: 'stopped', eulaAccepted: false, addresses: [] },
+          log: []
+        }
+      },
+      commands,
+      'server'
+    )
+    fireEvent.click(view.getByRole('button', { name: 'Read EULA' }))
+    expect(commands.server.openEula).toHaveBeenCalledWith(1)
+    fireEvent.click(view.getByRole('button', { name: 'Accept' }))
+    expect(commands.server.acceptEula).toHaveBeenCalledWith(1)
+    expect((view.getByRole('button', { name: 'Start Server' }) as HTMLButtonElement).disabled).toBe(
+      true
+    )
+  })
+
+  it('guides users to the macOS Local Network setting when the relay is blocked', () => {
+    const { state, commands } = fixture()
+    const view = mount(
+      {
+        ...state,
+        server: { ...state.server, status: { ...state.server.status!, localNetworkBlocked: true } }
+      },
+      commands,
+      'server'
+    )
+    expect(view.getByText(/blocking Salp from your local network/)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Open Settings' }))
+    expect(commands.server.openLocalNetworkSettings).toHaveBeenCalledWith(1)
+  })
+})

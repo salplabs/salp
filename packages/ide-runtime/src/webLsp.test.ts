@@ -1,0 +1,633 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+
+import { isBedrockDataMessage } from './bedrockDataShare'
+import {
+  decodeFrame,
+  encodeFrame,
+  PROTOCOL_VERSION,
+  STORAGE_AREAS,
+  type Request
+} from '@salpland/protocol'
+import { runLanguageQuery } from './languageQueries'
+import {
+  removeStorage,
+  requestVanillaFile,
+  requestVanillaInstallArchive,
+  type VanillaVersion
+} from './vanilla'
+import { openWebLanguageServer } from './webLsp'
+
+// Fake workers answer every message; the share has its own tests.
+vi.mock('./wasmModuleShare', () => ({ shareWorkspaceWasmWithWorker: vi.fn() }))
+
+class CloneFailingWorker {
+  static instances: CloneFailingWorker[] = []
+  onerror: ((event: ErrorEvent) => void) | null = null
+  onmessage: ((event: MessageEvent) => void) | null = null
+  onmessageerror: ((event: MessageEvent) => void) | null = null
+  terminated = false
+
+  constructor() {
+    CloneFailingWorker.instances.push(this)
+  }
+
+  postMessage(message: unknown): void {
+    if (isBedrockDataMessage(message)) return
+    if ((message as { handle?: unknown }).handle) {
+      const error = new Error('The object can not be cloned.')
+      Object.defineProperty(error, 'name', { value: 'DataCloneError' })
+      throw error
+    }
+  }
+
+  terminate(): void {
+    this.terminated = true
+  }
+}
+
+type WorkerRequest =
+  | { id: number; kind: 'registerRoot'; rootPath: string }
+  | { id: number; kind: 'frame'; domain: string; type: string; frame: ArrayBuffer }
+
+/** Fake language worker answering the forwarder protocol with a scripted service. */
+class ServiceWorker {
+  static instances: ServiceWorker[] = []
+  /** Request types the fake never answers. */
+  static silent = new Set<string>()
+  /** Responses handed out by successive `awaitMessages` requests. */
+  static backgroundMessages: string[][] = []
+  onerror: ((event: ErrorEvent) => void) | null = null
+  onmessageerror: ((event: MessageEvent) => void) | null = null
+  onmessage: ((event: MessageEvent) => void) | null = null
+  requests: string[] = []
+  terminated = false
+
+  constructor() {
+    ServiceWorker.instances.push(this)
+  }
+
+  postMessage(message: unknown): void {
+    if (isBedrockDataMessage(message)) return
+    const request = (message as { request: WorkerRequest }).request
+    const type = request.kind === 'frame' ? request.type : request.kind
+    this.requests.push(type)
+    if (ServiceWorker.silent.has(type)) return
+    queueMicrotask(() => {
+      const response = this.respond(type)
+      // The worker transfers WASM reply frames unparsed.
+      const result = request.kind === 'frame' ? encodeFrame(response).buffer : response
+      this.onmessage?.({ data: { id: request.id, ok: true, result } } as MessageEvent)
+    })
+  }
+
+  respond(type: string): unknown {
+    const language = (response: Record<string, unknown>) => ({ domain: 'language', response })
+    switch (type) {
+      case 'registerRoot':
+        return null
+      case 'protocolInfo':
+        return {
+          domain: 'project',
+          response: {
+            type: 'protocolInfo',
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: ['language']
+          }
+        }
+      case 'openSession':
+        return language({
+          type: 'sessionOpened',
+          sessionId: 'web-1',
+          rootUri: 'file:///salp/workspace/worker-test'
+        })
+      case 'sendMessages':
+        return language({
+          type: 'messages',
+          messages: [],
+          pending: ServiceWorker.backgroundMessages.length > 0
+        })
+      case 'awaitMessages': {
+        const messages = ServiceWorker.backgroundMessages.shift() ?? []
+        return language({
+          type: 'messages',
+          messages: messages.map(message => new TextEncoder().encode(message)),
+          pending: ServiceWorker.backgroundMessages.length > 0
+        })
+      }
+      case 'applyWorkspaceFileChange':
+      case 'applyWorkspaceFileChanges':
+        return language({ type: 'messages', messages: [], pending: false })
+      default:
+        return language({ type: 'empty' })
+    }
+  }
+
+  terminate(): void {
+    this.terminated = true
+  }
+}
+
+const open = (projectId: string, onConnectionError?: (error: Error) => void) =>
+  openWebLanguageServer({
+    projectId,
+    directoryHandle: {} as FileSystemDirectoryHandle,
+    onConnectionError
+  })
+
+beforeEach(() => {
+  CloneFailingWorker.instances = []
+  ServiceWorker.instances = []
+  ServiceWorker.silent = new Set()
+  ServiceWorker.backgroundMessages = []
+  vi.clearAllMocks()
+  vi.stubGlobal('Worker', ServiceWorker)
+})
+
+describe('web language server', () => {
+  it('reports decoding failure even when termination fails, without throwing from the event', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const onConnectionError = vi.fn()
+    try {
+      const connection = await open('decode-failure', onConnectionError)
+      await connection.ready
+      const worker = ServiceWorker.instances[0]!
+      const terminate = vi.spyOn(worker, 'terminate').mockImplementation(() => {
+        throw new Error('termination failed')
+      })
+      expect(() => worker.onmessageerror?.({} as MessageEvent)).not.toThrow()
+      expect(onConnectionError).toHaveBeenCalledOnce()
+      expect(onConnectionError.mock.calls[0]![0]).toBeInstanceOf(AggregateError)
+      await expect(
+        connection.applyWorkspaceFileChange({ path: 'a', source: '{}' })
+      ).rejects.toBeInstanceOf(AggregateError)
+      await expect(connection.dispose()).rejects.toThrow('termination failed')
+      expect(terminate).toHaveBeenCalledOnce()
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it('returns one awaitable close promise and releases once after acknowledgement', async () => {
+    const connection = await open('await-close')
+    await connection.ready
+    const worker = ServiceWorker.instances[0]!
+    const terminate = vi.spyOn(worker, 'terminate')
+    const close = connection.dispose()
+    expect(connection.dispose()).toBe(close)
+    expect(terminate).not.toHaveBeenCalled()
+    await close
+    expect(terminate).toHaveBeenCalledOnce()
+    expect(worker.requests).toEqual([
+      'registerRoot',
+      'protocolInfo',
+      'openSession',
+      'awaitWorkspaceSeed',
+      'awaitMessages',
+      'disposeSession'
+    ])
+  })
+
+  it('rejects when the worker cannot clone a directory handle instead of loading main-thread WASM', async () => {
+    vi.stubGlobal('Worker', CloneFailingWorker)
+    await expect(open('opfs-test')).rejects.toThrow(/Worker-cloneable|banned/)
+    expect(CloneFailingWorker.instances[0]?.terminated).toBe(true)
+  })
+
+  it('delivers background diagnostics through awaited messages, then stops waiting', async () => {
+    const diagnostics = '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics"}'
+    const connection = await open('deferred-worker-test')
+    await connection.ready
+    const received = vi.fn()
+    connection.subscribe(received)
+    ServiceWorker.backgroundMessages = [[], [diagnostics]]
+    connection.send('{"jsonrpc":"2.0","method":"textDocument/didChange"}')
+    await vi.waitFor(() => expect(received).toHaveBeenCalledWith(diagnostics))
+    const worker = ServiceWorker.instances[0]!
+    const waits = worker.requests.filter(type => type === 'awaitMessages').length
+    await connection.dispose()
+    await new Promise(resolve => setTimeout(resolve, 5))
+    expect(worker.requests.filter(type => type === 'awaitMessages')).toHaveLength(waits)
+  })
+
+  it('pulls background messages without an idle turn while foreground changes and disposal keep running', async () => {
+    const connection = await open('outstanding-background')
+    await connection.waitForDiagnostics()
+    const request = vi.fn(() => 42)
+    vi.stubGlobal('requestIdleCallback', request)
+    try {
+      const worker = ServiceWorker.instances[0]!
+      const pulls = () => worker.requests.filter(type => type === 'awaitMessages').length
+      const initialPulls = pulls()
+      // The host holds this pull until it has messages.
+      ServiceWorker.silent = new Set(['awaitMessages'])
+      ServiceWorker.backgroundMessages = [
+        ['{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics"}']
+      ]
+      connection.send('{"jsonrpc":"2.0","method":"textDocument/didChange"}')
+      await vi.waitFor(() => expect(pulls()).toBe(initialPulls + 1))
+      expect(request).not.toHaveBeenCalled()
+      await connection.applyWorkspaceFileChange({ path: 'BP/new.json', source: '{}' })
+      expect(worker.requests).toContain('applyWorkspaceFileChange')
+      await connection.applyWorkspaceFileChanges!([{ path: 'BP/bulk.json', source: '{}' }])
+      expect(worker.requests.filter(type => type === 'applyWorkspaceFileChanges')).toHaveLength(1)
+      await connection.dispose()
+      expect(worker.terminated).toBe(true)
+      expect(pulls()).toBe(initialPulls + 1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  const version: VanillaVersion = {
+    edition: 'stable',
+    version: '1.26.60.5',
+    revision: 'a'.repeat(40)
+  }
+
+  it.each(['timeout', 'dispose'])('releases waiting reads on archive install %s', async mode => {
+    vi.useFakeTimers()
+    try {
+      ServiceWorker.silent.add('installArchive')
+      const connection = await open('stalled-archive')
+      await connection.ready
+      const install = requestVanillaInstallArchive('samples.zip', new Uint8Array())
+      await vi.advanceTimersByTimeAsync(0)
+      const file = requestVanillaFile(version, 'behavior_pack/test.json')
+      const settled = Promise.allSettled([install, file])
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(17_000)
+      expect(ServiceWorker.instances[0]!.terminated).toBe(false)
+      expect(ServiceWorker.instances[0]!.requests).not.toContain('file')
+      if (mode === 'dispose') await connection.dispose()
+      else await vi.advanceTimersByTimeAsync(360_000)
+      expect(ServiceWorker.instances[0]!.terminated).toBe(true)
+      expect(await settled).toMatchObject([{ status: 'rejected' }, { status: 'rejected' }])
+      await connection.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps progress and edits responsive during a slow archive install', async () => {
+    vi.useFakeTimers()
+    const worker = new ServiceWorker()
+    const scope = {
+      onmessage: null as ((event: MessageEvent) => void) | null,
+      postMessage: (data: unknown) => worker.onmessage?.({ data } as MessageEvent)
+    }
+    vi.stubGlobal('self', scope)
+    vi.stubGlobal(
+      'Worker',
+      class {
+        constructor() {
+          return worker
+        }
+      }
+    )
+    worker.postMessage = data => scope.onmessage!({ data } as MessageEvent)
+    // Keep the real worker queue. Only the WASM dispatch is simulated.
+    const started = Promise.withResolvers<void>()
+    let installing = false
+    const dispatched: string[] = []
+    let finish = Promise.withResolvers<void>()
+    vi.doMock('./wasmArtifacts', () => ({
+      loadWorkspaceWasm: async () => ({
+        registerProjectRoot: vi.fn(),
+        async dispatch(bytes: Uint8Array) {
+          const { request } = decodeFrame<Request>(bytes)
+          dispatched.push(request.type)
+          if (request.type === 'installArchive') {
+            installing = true
+            started.resolve()
+            try {
+              await finish.promise
+            } finally {
+              installing = false
+            }
+            return encodeFrame({ domain: 'vanilla', response: { type: 'catalog' } })
+          }
+          if (request.type === 'query') {
+            if ('vanilla' in request.query && request.query.vanilla && installing)
+              await finish.promise
+            return encodeFrame({
+              domain: 'language',
+              response: { type: 'queryResult', result: { type: request.query.type, materials: [] } }
+            })
+          }
+          if (request.type === 'remove') {
+            if (installing) await finish.promise
+            return encodeFrame({ domain: 'storage', response: { type: 'empty' } })
+          }
+          if (request.type === 'file') {
+            // A cold read waits for the service's download lock.
+            if (installing) await finish.promise
+            return encodeFrame({
+              domain: 'vanilla',
+              response: { type: 'file', bytes: new Uint8Array([42]) }
+            })
+          }
+          if (request.type === 'progress')
+            return encodeFrame({
+              domain: 'vanilla',
+              response: { type: 'progress', progress: { phase: 'unpack' } }
+            })
+          return encodeFrame(worker.respond(request.type))
+        }
+      })
+    }))
+    try {
+      await import('./lspWorker')
+      const onConnectionError = vi.fn()
+      const connection = await open('slow-archive', onConnectionError)
+      await connection.ready
+      const progress = vi.fn()
+      const install = requestVanillaInstallArchive('samples.zip', new Uint8Array(), progress)
+      await started.promise
+      const waiting = connection.query(
+        { type: 'worldBlocks', vanilla: version },
+        new AbortController().signal
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      const removal = removeStorage(`${STORAGE_AREAS.vanilla.path}:stable_1.26.60`)
+      const file = requestVanillaFile(version, 'behavior_pack/test.json')
+      const controller = new AbortController()
+      const cancelled = expect(
+        runLanguageQuery(
+          connection,
+          { type: 'worldBlocks', vanilla: version },
+          'worldBlocks',
+          controller.signal
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      await cancelled
+      const materials = vi.fn()
+      const query = connection.query({ type: 'materials' }).then(materials)
+      const edited = vi.fn()
+      const edit = connection
+        .applyWorkspaceFileChange({ path: 'BP/edit.json', source: '{}' })
+        .then(edited)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(edited).toHaveBeenCalledOnce()
+      expect(materials).toHaveBeenCalledOnce()
+      expect(dispatched).not.toContain('file')
+      expect(dispatched).not.toContain('remove')
+      await vi.advanceTimersByTimeAsync(16_800)
+      finish.resolve()
+      await Promise.all([install, edit, query, waiting, removal])
+      expect(dispatched).toContain('remove')
+      expect(await file).toEqual(new Uint8Array([42]))
+      expect(dispatched.filter(type => type === 'query' || type === 'remove')).toEqual([
+        'query',
+        'query',
+        'remove'
+      ])
+
+      finish = Promise.withResolvers<void>()
+      const failed = expect(
+        requestVanillaInstallArchive('bad.zip', new Uint8Array())
+      ).rejects.toThrow('bad archive')
+      await vi.advanceTimersByTimeAsync(0)
+      const retry = requestVanillaFile(version, 'behavior_pack/test.json')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dispatched.filter(type => type === 'file')).toHaveLength(1)
+      finish.reject(new Error('bad archive'))
+      await failed
+      expect(await retry).toEqual(new Uint8Array([42]))
+      expect(progress).toHaveBeenCalledWith({ phase: 'unpack' })
+      expect(worker.terminated).toBe(false)
+      expect(onConnectionError).not.toHaveBeenCalled()
+      await connection.dispose()
+    } finally {
+      vi.doUnmock('./wasmArtifacts')
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it('finishes a stalled shutdown by terminating the old worker before its replacement opens', async () => {
+    vi.useFakeTimers()
+    try {
+      ServiceWorker.silent = new Set([
+        'disposeSession',
+        'awaitMessages',
+        'applyWorkspaceFileChange'
+      ])
+      const onConnectionError = vi.fn()
+      const connection = await open('worker-timeout-test', onConnectionError)
+      await connection.ready
+      const change = connection.applyWorkspaceFileChange({ path: 'BP/old.json', source: '{}' })
+      const changed = expect(change).rejects.toMatchObject({ code: 'closed' })
+      const replacement = connection.dispose().then(() => {
+        ServiceWorker.silent.clear()
+        return open('worker-replacement-test', onConnectionError)
+      })
+      await vi.advanceTimersByTimeAsync(999)
+      expect(ServiceWorker.instances).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      const next = await replacement
+      await next.ready
+      await changed
+      expect(ServiceWorker.instances[0]?.terminated).toBe(true)
+      expect(ServiceWorker.instances[1]?.terminated).toBe(false)
+      // Old waits and mutation deadlines must be cleared by termination.
+      await vi.advanceTimersByTimeAsync(16_000)
+      expect(onConnectionError).not.toHaveBeenCalled()
+      await next.applyWorkspaceFileChange({ path: 'BP/new.json', source: '{}' })
+      await next.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('settles a pending workspace scan when its dedicated worker is released', async () => {
+    ServiceWorker.silent = new Set(['awaitWorkspaceSeed'])
+    const onConnectionError = vi.fn()
+    const connection = await open('pending-scan-test', onConnectionError)
+    const ready = expect(connection.ready).rejects.toMatchObject({ code: 'closed' })
+    await connection.dispose()
+    await ready
+    expect(ServiceWorker.instances[0]?.terminated).toBe(true)
+    expect(onConnectionError).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'settles disposal when an older request times out during shutdown (termination fails: %s)',
+    async terminationFails => {
+      vi.useFakeTimers()
+      try {
+        ServiceWorker.silent = new Set(['applyWorkspaceFileChange', 'disposeSession'])
+        const onConnectionError = vi.fn()
+        const connection = await open('older-request-deadline', onConnectionError)
+        await connection.ready
+        const change = connection
+          .applyWorkspaceFileChange({ path: 'BP/old.json', source: '{}' })
+          .then(
+            () => null,
+            error => error
+          )
+        await vi.advanceTimersByTimeAsync(15_500)
+        const worker = ServiceWorker.instances[0]!
+        const terminate = vi.spyOn(worker, 'terminate')
+        if (terminationFails)
+          terminate.mockImplementation(() => {
+            throw new Error('worker termination failed')
+          })
+        const disposed = connection.dispose().then(
+          () => null,
+          error => error
+        )
+
+        // The existing request expires before the shutdown acknowledgement does.
+        await vi.advanceTimersByTimeAsync(500)
+        expect(await change).toBeInstanceOf(Error)
+        expect(terminate).toHaveBeenCalledOnce()
+        expect(onConnectionError).not.toHaveBeenCalled()
+        if (terminationFails) {
+          expect(await disposed).toMatchObject({ message: 'worker termination failed' })
+        } else {
+          expect(await change).toMatchObject({
+            message: 'LSP transport stalled for 16000ms (applyWorkspaceFileChange)'
+          })
+          expect(await disposed).toBeNull()
+          expect(worker.terminated).toBe(true)
+          ServiceWorker.silent.clear()
+          const replacement = await open('after-older-request-deadline', onConnectionError)
+          await replacement.ready
+          await replacement.applyWorkspaceFileChange({ path: 'BP/new.json', source: '{}' })
+          await replacement.dispose()
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('reports physical termination failure after a stalled shutdown', async () => {
+    vi.useFakeTimers()
+    try {
+      ServiceWorker.silent = new Set(['disposeSession'])
+      const connection = await open('failed-termination-test')
+      await connection.ready
+      const terminate = vi
+        .spyOn(ServiceWorker.instances[0]!, 'terminate')
+        .mockImplementation(() => {
+          throw new Error('worker termination failed')
+        })
+      const closed = expect(connection.dispose()).rejects.toThrow('worker termination failed')
+      await vi.advanceTimersByTimeAsync(1_000)
+      await closed
+      expect(terminate).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a stalled worker batch so the app can reconnect', async () => {
+    vi.useFakeTimers()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      ServiceWorker.silent = new Set(['sendMessages'])
+      const onConnectionError = vi.fn()
+      const connection = await open('worker-stall-test', onConnectionError)
+      await connection.ready
+      connection.send('{"jsonrpc":"2.0","id":1,"method":"textDocument/foldingRange"}')
+      await vi.advanceTimersByTimeAsync(16_000)
+      expect(onConnectionError).toHaveBeenCalledOnce()
+      expect(onConnectionError.mock.calls[0]?.[0]).toMatchObject({
+        message: expect.stringContaining('transport stalled')
+      })
+      expect(ServiceWorker.instances[0]?.terminated).toBe(true)
+      void connection.dispose()
+      await vi.runAllTimersAsync()
+    } finally {
+      consoleError.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a stalled background wait even when the editor sends no more requests', async () => {
+    vi.useFakeTimers()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      ServiceWorker.silent = new Set(['awaitMessages'])
+      const onConnectionError = vi.fn()
+      const connection = await open('wait-stall-test', onConnectionError)
+      await connection.ready
+      await vi.advanceTimersByTimeAsync(16_000)
+      expect(onConnectionError).toHaveBeenCalledOnce()
+      expect(onConnectionError.mock.calls[0]?.[0].message).toContain('awaitMessages')
+      expect(ServiceWorker.instances[0]?.terminated).toBe(true)
+      void connection.dispose()
+      await vi.runAllTimersAsync()
+    } finally {
+      consoleError.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports an idle worker crash immediately and only once', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const onConnectionError = vi.fn()
+      const connection = await open('idle-crash-test', onConnectionError)
+      await connection.ready
+      const worker = ServiceWorker.instances[0]!
+      worker.onerror?.({ message: 'worker crashed while idle' } as ErrorEvent)
+      worker.onerror?.({ message: 'duplicate crash event' } as ErrorEvent)
+      expect(onConnectionError).toHaveBeenCalledOnce()
+      expect(onConnectionError.mock.calls[0]?.[0].message).toBe('worker crashed while idle')
+      expect(worker.terminated).toBe(true)
+      await expect(
+        connection.applyWorkspaceFileChange({ path: 'BP/a.json', source: '{}' })
+      ).rejects.toThrow('worker crashed while idle')
+      await connection.dispose()
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it('fails with the panic message before the trap reaches the worker', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const onConnectionError = vi.fn()
+      const connection = await open('panic-test', onConnectionError)
+      await connection.ready
+      const worker = ServiceWorker.instances[0]!
+      worker.onmessage?.({
+        data: { type: 'salp:panic', message: 'panicked at src/lib.rs:1:1:\nboom' }
+      } as MessageEvent)
+      worker.onerror?.({ message: 'Uncaught RuntimeError: unreachable' } as ErrorEvent)
+      expect(onConnectionError).toHaveBeenCalledOnce()
+      expect(onConnectionError.mock.calls[0]?.[0].message).toBe(
+        'LSP worker panicked: panicked at src/lib.rs:1:1:\nboom'
+      )
+      expect(worker.terminated).toBe(true)
+      await connection.dispose()
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it('ignores empty worker messages', async () => {
+    const onConnectionError = vi.fn()
+    const connection = await open('empty-message-test', onConnectionError)
+    await connection.ready
+    const worker = ServiceWorker.instances[0]!
+    expect(() => worker.onmessage?.({ data: null } as MessageEvent)).not.toThrow()
+    expect(() => worker.onmessage?.({ data: undefined } as MessageEvent)).not.toThrow()
+    expect(onConnectionError).not.toHaveBeenCalled()
+    await connection.dispose()
+  })
+})
+
+it('classifies calls after browser LSP disposal as closed', async () => {
+  const connection = await open('closed-lsp-test')
+  await connection.ready
+  await connection.dispose()
+  await expect(
+    connection.applyWorkspaceFileChange({ path: 'a', source: null })
+  ).rejects.toMatchObject({ code: 'closed' })
+})

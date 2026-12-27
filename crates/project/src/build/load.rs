@@ -1,0 +1,1279 @@
+//! Discovery, parallel load, and virtual-file insertion.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use salp_fs::{normalize_slashes, FileId, PathKey, PathMapExt, ProjectFs};
+
+use crate::queries::SourceCapture;
+
+use super::fingerprint::source_state_from_bytes;
+use super::session::BuildHost;
+use super::transaction::RebuildTransaction;
+use super::types::{
+    BuildError, BuildOptions, BuildPipeline, BuildStats, FingerprintLookup, LoadOutput,
+    PrepareContext,
+};
+use crate::graph::{resolve_relative, ModuleContent, ModuleGraph, ModuleNode};
+use salp_project_config::builtins::BuiltinLoader;
+use salp_project_config::{parse_project_config, BuildMode, LoaderConfig, ProjectConfig};
+use salp_workspace::{compile_globs, discover_pack_files_with_ignore};
+
+mod inner;
+
+#[derive(Debug, Clone)]
+pub(crate) struct InputFile {
+    owned: Vec<u8>,
+    /// A source the filesystem shares with other readers; `owned` is then
+    /// empty.
+    shared: Option<salp_fs::SharedSource>,
+    pub(crate) modified_ns: Option<u128>,
+}
+
+impl InputFile {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match &self.shared {
+            Some(salp_fs::SharedSource::Text(text)) => text.as_bytes(),
+            Some(salp_fs::SharedSource::Binary(bytes)) => bytes,
+            None => &self.owned,
+        }
+    }
+
+    pub(crate) fn into_content(self) -> salp_workspace::SourceContent {
+        match self.shared {
+            Some(source) => source.into(),
+            None => salp_workspace::SourceContent::from(self.owned),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PreparedLoader {
+    pub(crate) config: LoaderConfig,
+    pub(crate) include: globset::GlobSet,
+    pub(crate) exclude: Option<globset::GlobSet>,
+}
+
+pub(crate) struct LoadInput<'a> {
+    pub(crate) id: FileId,
+    pub(crate) path: Utf8PathBuf,
+    pub(crate) loader: Option<&'a LoaderConfig>,
+    pub(crate) bytes: &'a [u8],
+    pub(crate) prepared: salp_pipeline::PreparedLoad,
+}
+
+pub(crate) struct VirtualWork {
+    pub(crate) producer: Utf8PathBuf,
+    pub(crate) root: Utf8PathBuf,
+    pub(crate) path: String,
+    pub(crate) bytes: Vec<u8>,
+}
+
+pub async fn build_project(
+    source_fs: Arc<dyn ProjectFs>,
+    output_fs: Arc<dyn ProjectFs>,
+    config_source: &str,
+    options: BuildOptions,
+    pipeline: &dyn BuildPipeline,
+) -> Result<BuildStats, BuildError> {
+    let config = parse_project_config(config_source)?;
+    build_with_config(source_fs, output_fs, &config, options, pipeline).await
+}
+
+pub async fn build_with_config(
+    source_fs: Arc<dyn ProjectFs>,
+    output_fs: Arc<dyn ProjectFs>,
+    config: &ProjectConfig,
+    options: BuildOptions,
+    pipeline: &dyn BuildPipeline,
+) -> Result<BuildStats, BuildError> {
+    let disk = inner::read_one_shot(source_fs.clone(), config, options.profile, pipeline).await?;
+    let stamped = super::stamp::applies(&options, pipeline);
+    let targets = if stamped {
+        Some(
+            options
+                .targets
+                .resolve(config, |path| disk.bytes(path))
+                .for_output(output_fs.as_ref())
+                .await?,
+        )
+    } else {
+        None
+    };
+    let stamp_key = targets.as_ref().and_then(|targets| {
+        super::stamp::key_of(
+            config,
+            targets,
+            &options,
+            pipeline,
+            disk.files
+                .iter()
+                .zip(&disk.states)
+                .map(|(path, state)| (path.as_str(), state.fingerprint.as_str())),
+        )
+    });
+    if let (Some(key), Some(targets)) = (&stamp_key, &targets) {
+        if let Some(stats) = super::stamp::reuse(
+            source_fs.as_ref(),
+            output_fs.as_ref(),
+            config,
+            targets,
+            &options,
+            key,
+            disk.files.len(),
+            disk.revision(),
+        )
+        .await?
+        {
+            return Ok(stats);
+        }
+    }
+    if stamped {
+        // A build that fails partway may have written outputs; the old stamp
+        // must not describe them.
+        super::stamp::clear(source_fs.as_ref(), &options).await;
+    }
+    let (mut capture, captured) = disk.materialize();
+    let (stats, host) = build_captured(
+        source_fs,
+        output_fs,
+        config,
+        options,
+        pipeline,
+        &mut capture,
+        "local".into(),
+        captured,
+        inner::BuildScope::OneShot,
+    )
+    .await?;
+    if super::stamp::applies(&host.options, pipeline) {
+        super::stamp::record(&host, pipeline, &stats, stamp_key.as_deref()).await;
+    }
+    Ok(stats)
+}
+
+/// Discover authored pack paths, apply disk observations into `sources`, then
+/// capture an immutable [`salp_workspace::SourceSnapshot`] for prepare/encode.
+///
+/// Overlays already in `sources` participate in the snapshot; filesystem reads
+/// never bypass the workspace owner.
+pub(crate) async fn capture_build_snapshot(
+    source_fs: Arc<dyn ProjectFs>,
+    config: &ProjectConfig,
+    sources: &mut SourceCapture,
+    ignore: &salp_workspace::ProjectIgnore,
+    scope: Option<&super::partial::ColdScope>,
+    unread: impl Fn(&Utf8Path) -> bool,
+) -> Result<
+    (
+        salp_workspace::SourceSnapshot,
+        Vec<Utf8PathBuf>,
+        web_time::Instant,
+    ),
+    BuildError,
+> {
+    // Admitted overlays join discovery; most builds have none.
+    let overlays = sources.overlays();
+    let overlay_paths = overlays
+        .keys()
+        .filter(|path| ignore.is_pack_source_path(path))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut files = discover_pack_files_with_ignore(source_fs.as_ref(), config, ignore).await?;
+    if let Some(scope) = scope {
+        files.retain(|path| salp_fs::PathSetExt::contains_path(&scope.load, path));
+    }
+    if !overlay_paths.is_empty() {
+        files.extend(overlay_paths.iter().map(|path| path.to_path_buf()));
+        files.sort_by(|left, right| {
+            salp_fs::PathStr::new(left.as_str()).cmp(salp_fs::PathStr::new(right.as_str()))
+        });
+        files.dedup();
+    }
+
+    // `overlaid` files are not read from disk here; `unread` ones never are.
+    // Everything below is aligned with `files` or merges sorted sequences;
+    // no per-file map is built and no path is looked up.
+    let any_overlays = !overlays.is_empty();
+    let overlaid = files
+        .iter()
+        .map(|path| (any_overlays && overlays.contains_path(path)) || unread(path))
+        .collect::<Vec<_>>();
+    let disk_files = if !overlaid.contains(&true) {
+        std::borrow::Cow::Borrowed(&files)
+    } else {
+        std::borrow::Cow::Owned(
+            files
+                .iter()
+                .zip(&overlaid)
+                .filter(|(_, overlaid)| !**overlaid)
+                .map(|(path, _)| path.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let read_started = web_time::Instant::now();
+    let reads = read_inputs(source_fs.clone(), &disk_files).await?;
+    let mut modified = Vec::with_capacity(files.len());
+    let mut disk_sources = Vec::with_capacity(files.len());
+    let mut reads = reads.into_iter();
+    for (path, &overlaid) in files.iter().zip(&overlaid) {
+        if overlaid {
+            modified.push(None);
+            continue;
+        }
+        let input = reads.next().expect("one read per disk file");
+        modified.push(input.modified_ns);
+        disk_sources.push((PathKey::from(path), input.into_content()));
+    }
+    // Capture on-disk bytes under overlays concurrently so the store keeps both lanes.
+    if !overlay_paths.is_empty() {
+        let overlay_reads = futures_util::future::try_join_all(overlay_paths.iter().map(|path| {
+            let source_fs = source_fs.clone();
+            async move {
+                match source_fs.read(path).await {
+                    Ok(bytes) => Ok::<_, BuildError>(Some((
+                        path.clone(),
+                        salp_workspace::SourceContent::from(bytes),
+                    ))),
+                    Err(salp_fs::FsError::NotFound { .. }) => Ok(None),
+                    Err(error) => Err(error.into()),
+                }
+            }
+        }))
+        .await?;
+        disk_sources.extend(overlay_reads.into_iter().flatten());
+    }
+    // Sorted input builds the map in one pass.
+    sources.set_disk_sources(disk_sources.into_iter().collect());
+
+    let snapshot = sources.snapshot();
+    let mut kept = files
+        .iter()
+        .map(PathKey::from)
+        .zip(modified)
+        .collect::<Vec<_>>();
+    if !kept.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        kept.sort_by(|left, right| left.0.cmp(&right.0));
+        kept.dedup_by(|right, left| left.0 == right.0);
+    }
+    let inventory = sources.shared_file_states();
+    let inventory = inventory.as_map();
+    let mut previous = inventory.iter().peekable();
+    let mut effective = snapshot.sources().iter().peekable();
+    let mut states = Vec::with_capacity(kept.len());
+    for (path, modified_ns) in &kept {
+        let Some(content) = advance_to(&mut effective, path) else {
+            // A discovered path without content keeps whatever state it had.
+            if let Some(file_state) = advance_to(&mut previous, path) {
+                states.push((path.clone(), file_state.clone()));
+            }
+            continue;
+        };
+        // The source owner just fingerprinted every changed effective source.
+        // Only attach filesystem metadata here; do not hash the same bytes twice.
+        let mut file_state = advance_to(&mut previous, path)
+            .cloned()
+            .unwrap_or_else(|| source_state_from_bytes(content.bytes(), *modified_ns, None));
+        file_state.modified_ns = *modified_ns;
+        states.push((path.clone(), file_state));
+    }
+    // Overlay entries outside the build keep their state; other stale
+    // entries drop out.
+    for path in overlays.keys() {
+        if kept.binary_search_by(|(kept, _)| kept.cmp(path)).is_err() {
+            if let Some(file_state) = inventory.get(path) {
+                states.push((path.clone(), file_state.clone()));
+            }
+        }
+    }
+    let states = states.into_iter().collect();
+    sources.replace_file_states(states);
+    // Inventory metadata does not change authored contents or source revision.
+    Ok((snapshot, files, read_started))
+}
+
+/// Value of `key` in a sorted map iterator advanced in key order.
+fn advance_to<'a, V>(
+    entries: &mut std::iter::Peekable<impl Iterator<Item = (&'a PathKey, &'a V)>>,
+    key: &PathKey,
+) -> Option<&'a V> {
+    while entries.next_if(|(entry, _)| *entry < key).is_some() {}
+    entries
+        .next_if(|(entry, _)| *entry == key)
+        .map(|(_, value)| value)
+}
+
+pub(crate) use inner::prepare_with_config_state;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn build_with_config_state(
+    source_fs: Arc<dyn ProjectFs>,
+    output_fs: Arc<dyn ProjectFs>,
+    config: &ProjectConfig,
+    options: BuildOptions,
+    pipeline: &dyn BuildPipeline,
+    capture: &mut SourceCapture,
+    output_session_id: String,
+) -> Result<(BuildStats, BuildHost), BuildError> {
+    let cache_fs = source_fs.clone();
+    let mode = options.mode;
+    let (captured, cache) = futures_util::future::join(
+        inner::capture_sources(source_fs.clone(), config, &options, pipeline, capture, None),
+        crate::cache::BuildCache::load(cache_fs.as_ref(), mode),
+    )
+    .await;
+    let captured = captured?;
+    build_captured(
+        source_fs,
+        output_fs,
+        config,
+        options,
+        pipeline,
+        capture,
+        output_session_id,
+        captured,
+        inner::BuildScope::Retained(cache),
+    )
+    .await
+}
+
+/// Load, transform and publish captured sources, then save the cache: the
+/// one-shot build shared by CLI builds and session starts.
+#[allow(clippy::too_many_arguments)]
+async fn build_captured(
+    source_fs: Arc<dyn ProjectFs>,
+    output_fs: Arc<dyn ProjectFs>,
+    config: &ProjectConfig,
+    options: BuildOptions,
+    pipeline: &dyn BuildPipeline,
+    capture: &mut SourceCapture,
+    output_session_id: String,
+    captured: inner::CapturedSources,
+    build_scope: inner::BuildScope,
+) -> Result<(BuildStats, BuildHost), BuildError> {
+    let (_, mut host) = inner::prepare_captured(
+        source_fs,
+        output_fs,
+        config,
+        options,
+        pipeline,
+        capture,
+        output_session_id,
+        captured,
+        build_scope,
+        None,
+    )
+    .await?;
+    let mut stats = host.publish_prepared(pipeline).await?;
+    host.flush_profiled_cache(&mut stats).await;
+    Ok((stats, host))
+}
+
+/// Load and finish each input in parallel; `files` are the project files
+/// reading transformers get as arguments.
+pub(crate) fn load_inputs_parallel(
+    inputs: &[LoadInput<'_>],
+    mode: BuildMode,
+    pipeline: &dyn BuildPipeline,
+    files: &salp_pipeline::TransformerReads<'_>,
+) -> Vec<Result<Option<LoadOutput>, BuildError>> {
+    #[cfg(feature = "native")]
+    use rayon::prelude::*;
+    #[cfg(feature = "native")]
+    let inputs = inputs.par_iter();
+    #[cfg(not(feature = "native"))]
+    let inputs = inputs.iter();
+    inputs
+        .map(|input| {
+            input
+                .loader
+                .as_ref()
+                .map(|loader| {
+                    let mut loaded = input
+                        .prepared
+                        .finish(
+                            pipeline.registry(),
+                            &loader.name,
+                            &input.path,
+                            input.bytes,
+                            mode,
+                            &loader.options.clone().unwrap_or_default(),
+                        )
+                        .map_err(BuildError::from)?;
+                    finish_load(
+                        pipeline.registry(),
+                        loader,
+                        &input.path,
+                        input.bytes,
+                        files,
+                        &mut loaded,
+                    )?;
+                    Ok(loaded)
+                })
+                .transpose()
+        })
+        .collect()
+}
+
+/// Provenance is checked before selecting a pure query, including builtin-name overrides.
+pub(crate) fn query_load(
+    capture: &SourceCapture,
+    registry: &salp_pipeline::PluginRegistry,
+    loader: Option<&LoaderConfig>,
+    path: &Utf8Path,
+    mode: BuildMode,
+    files: &salp_pipeline::TransformerReads<'_>,
+) -> Result<Option<LoadOutput>, BuildError> {
+    match capture.file(path.as_str()) {
+        Some(file) => query_load_file(capture, registry, loader, path, file, mode, files),
+        // A binary source is no query input; its loader runs on the host.
+        None => Ok(None),
+    }
+}
+
+/// The pure builtin that loads files of `loader`, when it is one.
+pub(crate) fn query_builtin(
+    registry: &salp_pipeline::PluginRegistry,
+    loader: Option<&LoaderConfig>,
+) -> Option<salp_project_config::builtins::BuiltinLoader> {
+    match loader {
+        Some(loader) => registry.builtin_loader(&loader.name),
+        None => Some(salp_project_config::builtins::BuiltinLoader::Passthrough),
+    }
+    .filter(|builtin| builtin.capabilities().query_owned)
+}
+
+/// Load `file`, authored or generated, through the memoized query of its
+/// pure builtin loader; `None` for a loader that runs on the host. `files` are
+/// the project files reading transformers get as arguments.
+pub(crate) fn query_load_file(
+    capture: &SourceCapture,
+    registry: &salp_pipeline::PluginRegistry,
+    loader: Option<&LoaderConfig>,
+    path: &Utf8Path,
+    file: salp_source::SourceFile,
+    mode: BuildMode,
+    files: &salp_pipeline::TransformerReads<'_>,
+) -> Result<Option<LoadOutput>, BuildError> {
+    let Some(builtin) = query_builtin(registry, loader) else {
+        return Ok(None);
+    };
+    let options = capture.loader_options(loader);
+    let mut output = super::salsa_slice::query_file(capture, file, builtin, mode, options)?;
+    if let Some(loader) = loader {
+        finish_load(
+            registry,
+            loader,
+            path,
+            file.content(capture.db()).as_bytes(),
+            files,
+            &mut output,
+        )?;
+    }
+    Ok(Some(output))
+}
+
+/// Apply the manifest rules of the transformers a file was asked to run
+/// (`contains`, `reads`) and check that each accepts the module's format: the
+/// loader's `format`, or else its name.
+pub(crate) fn finish_load(
+    registry: &salp_pipeline::PluginRegistry,
+    loader: &LoaderConfig,
+    path: &Utf8Path,
+    source: &[u8],
+    files: &salp_pipeline::TransformerReads<'_>,
+    output: &mut LoadOutput,
+) -> Result<(), BuildError> {
+    files.resolve_requested(&mut output.transformers, path.as_str(), source);
+    // A document a transformer changes is written from its content, not
+    // copied as authored.
+    if !output.transformers.is_empty() {
+        if let salp_pipeline::ModuleContent::Document { passthrough, .. } = &mut output.content {
+            *passthrough = false;
+            output.passthrough = false;
+        }
+    }
+    let format = output.format.as_deref().unwrap_or(&loader.name);
+    // A language loader's document is JSON whatever its source format, so
+    // a JSON transformer reads it too, as a header in a YAML file asks.
+    let json = output.content.kind() == salp_pipeline::ContentKind::Json;
+    for transformer in &mut output.transformers {
+        if !registry.has_transformer(&transformer.name) {
+            return Err(BuildError::from(salp_pipeline::PipelineError::other(
+                format!(
+                    "{path}: {}",
+                    salp_pipeline::unknown_transformer(&transformer.name)
+                ),
+            )));
+        }
+        registry
+            .check_format(&transformer.name, format)
+            .or_else(|error| {
+                if json && registry.check_format(&transformer.name, "json").is_ok() {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| {
+                BuildError::from(salp_pipeline::PipelineError::other(format!(
+                    "{path}: {error}"
+                )))
+            })?;
+        registry.resolve_arguments(path, transformer)?;
+    }
+    Ok(())
+}
+
+/// Read `paths` with bounded concurrency; results are aligned with `paths`.
+pub(crate) async fn read_inputs(
+    fs: Arc<dyn ProjectFs>,
+    paths: &[Utf8PathBuf],
+) -> Result<Vec<InputFile>, BuildError> {
+    // One batch: a native filesystem reads it on a few blocking threads
+    // instead of a task per file.
+    // Sources the workspace owner already holds are shared, not copied.
+    if let Some(reads) = fs.read_shared_sources(paths).await? {
+        return reads
+            .into_iter()
+            .map(|read| {
+                let (source, meta) = read?;
+                Ok(InputFile {
+                    owned: Vec::new(),
+                    shared: Some(source),
+                    modified_ns: meta.modified_ns,
+                })
+            })
+            .collect();
+    }
+    // One open file answers both; a separate stat would also spend the
+    // browser walk's handle for this path before the read.
+    fs.read_batch_with_metadata(paths)
+        .await?
+        .into_iter()
+        .map(|read| {
+            let (bytes, meta) = read?;
+            Ok(InputFile {
+                owned: bytes,
+                shared: None,
+                modified_ns: meta.modified_ns,
+            })
+        })
+        .collect()
+}
+
+#[cfg(feature = "native")]
+pub(crate) fn input_parallelism() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(16)
+}
+
+#[cfg(not(feature = "native"))]
+pub(crate) fn input_parallelism() -> usize {
+    1
+}
+
+pub(crate) fn is_builtin_loader(name: &str, registry: &salp_pipeline::PluginRegistry) -> bool {
+    registry
+        .builtin_loader(name)
+        .is_some_and(|id| id.capabilities().incremental)
+}
+
+pub(crate) fn is_builtin_transformer(name: &str, registry: &salp_pipeline::PluginRegistry) -> bool {
+    registry.builtin_transformer(name).is_some()
+}
+
+pub(crate) fn insert_loaded(
+    graph: &mut ModuleGraph,
+    path: Utf8PathBuf,
+    loader_name: &str,
+    loaded: LoadOutput,
+) -> FileId {
+    insert_loaded_owned(graph, path, loader_name, loaded, None)
+}
+
+/// [`insert_loaded`] for a source whose id the graph already has.
+pub(crate) fn insert_loaded_at(
+    graph: &mut ModuleGraph,
+    id: FileId,
+    path: Utf8PathBuf,
+    loader_name: &str,
+    loaded: LoadOutput,
+) {
+    insert_loaded_node(graph, Some(id), path, loader_name, loaded, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn process_virtual_inputs(
+    queue: &mut VecDeque<VirtualWork>,
+    capture: &mut SourceCapture,
+    source_fs: &dyn ProjectFs,
+    config: &ProjectConfig,
+    loaders: &[PreparedLoader],
+    pipeline: &dyn BuildPipeline,
+    mode: BuildMode,
+    fingerprints: &dyn FingerprintLookup,
+    files: &salp_pipeline::TransformerReads<'_>,
+    graph: &mut ModuleGraph,
+    virtual_backups: &mut BTreeMap<PathKey, ModuleNode>,
+    virtual_writers: &mut BTreeMap<PathKey, BTreeSet<PathKey>>,
+    warnings: &mut Vec<String>,
+    mut txn: Option<&mut RebuildTransaction>,
+) -> Result<(), BuildError> {
+    let mut seen = BTreeSet::new();
+    let mut bundled_sources = BTreeSet::new();
+    let mut left_out = BTreeMap::<_, Vec<_>>::new();
+    // How many writes of each `(producer, path)` are queued, so the last one
+    // wins without scanning the queue for every file.
+    let mut pending: HashMap<(Utf8PathBuf, Utf8PathBuf), usize> = HashMap::new();
+    for work in queue.iter() {
+        *pending
+            .entry((
+                work.producer.clone(),
+                resolve_virtual_path(&work.producer, &work.path),
+            ))
+            .or_default() += 1;
+    }
+    while let Some(work) = queue.pop_front() {
+        let path = resolve_virtual_path(&work.producer, &work.path);
+        let later = pending
+            .get_mut(&(work.producer.clone(), path.clone()))
+            .map(|count| {
+                *count -= 1;
+                *count
+            })
+            .unwrap_or_default();
+        let (loader, overlap) = match_loader(&path, loaders)?;
+        if let Some(message) = overlap {
+            warnings.push(message);
+        }
+
+        let Some(loader) = loader else {
+            insert_virtual_node(
+                graph,
+                path.clone(),
+                "passthrough",
+                LoadOutput {
+                    content: ModuleContent::bytes(work.bytes),
+                    transformers: vec![],
+                    output_path: path.clone(),
+                    passthrough: true,
+                    omit: false,
+                    children: vec![],
+                    virtual_files: vec![],
+                    format: None,
+                    generator_profile: None,
+                },
+                &work.root,
+                virtual_backups,
+                virtual_writers,
+                warnings,
+                &mut txn,
+            );
+            continue;
+        };
+
+        // Multiple files created by one hook use last-writer-wins semantics.
+        // Discard superseded writes before cycle registration so duplicate
+        // Collection aliases cannot report a false generation cycle.
+        if later > 0 {
+            continue;
+        }
+
+        let key = (
+            work.root.clone(),
+            work.producer.clone(),
+            path.clone(),
+            loader.name.clone(),
+        );
+        if !seen.insert(key) {
+            return Err(BuildError::Other(format!(
+                "virtual file generation cycle at `{path}` through loader `{}`",
+                loader.name
+            )));
+        }
+
+        // Generated text loads like authored text: through the memoized
+        // query of a pure builtin, from an input that keeps its identity,
+        // so an unchanged file reuses its parse and loaded result.
+        let text = std::str::from_utf8(&work.bytes)
+            .ok()
+            .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
+        if let Some(text) = text {
+            let file = capture.generated_source(path.as_str(), text);
+            let loaded = query_load_file(
+                capture,
+                pipeline.registry(),
+                Some(loader),
+                &path,
+                file,
+                mode,
+                files,
+            )?
+            .expect("a pure builtin loads every input");
+            insert_virtual_node(
+                graph,
+                path,
+                &loader.name,
+                loaded,
+                &work.root,
+                virtual_backups,
+                virtual_writers,
+                warnings,
+                &mut txn,
+            );
+            continue;
+        }
+
+        let prepared = pipeline
+            .prepare_load(
+                source_fs,
+                &loader.name,
+                &path,
+                &work.bytes,
+                &PrepareContext::new(fingerprints).with_load(mode, loader.options.as_ref(), None),
+            )
+            .await?;
+        bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
+        if let Some(manifest) = prepared.no_script_module.clone() {
+            left_out.entry(manifest).or_default().push(path.clone());
+        }
+        let mut loaded = prepared.finish(
+            pipeline.registry(),
+            &loader.name,
+            &path,
+            &work.bytes,
+            mode,
+            &loader.options.clone().unwrap_or_default(),
+        )?;
+        finish_load(
+            pipeline.registry(),
+            loader,
+            &path,
+            &work.bytes,
+            files,
+            &mut loaded,
+        )?;
+        let virtual_files = loaded.virtual_files.clone();
+        insert_virtual_node(
+            graph,
+            path.clone(),
+            &loader.name,
+            loaded,
+            &work.root,
+            virtual_backups,
+            virtual_writers,
+            warnings,
+            &mut txn,
+        );
+        if matches!(loader.name.as_str(), "generator" | "script") {
+            let id = graph.file_id(&path).expect("inserted virtual module");
+            record_script_imports(
+                graph,
+                id,
+                &prepared.imports,
+                source_fs,
+                capture,
+                txn.as_deref_mut(),
+            )
+            .await?;
+        }
+        for file in virtual_files {
+            let work = VirtualWork {
+                producer: path.clone(),
+                root: work.root.clone(),
+                path: file.path.to_string(),
+                bytes: file.bytes,
+            };
+            *pending
+                .entry((path.clone(), resolve_virtual_path(&path, &work.path)))
+                .or_default() += 1;
+            queue.push_back(work);
+        }
+    }
+    warnings.extend(left_out_scripts(config, left_out, &bundled_sources));
+    omit_bundled_sources(graph, &bundled_sources, config);
+    // An input whose path no generator emits any more is free for the next
+    // generated path, so the inputs stay bounded by the files generated per
+    // pass (about twice that when every path changes), not by every path
+    // ever generated.
+    capture.release_generated(|path| {
+        graph
+            .get(Utf8Path::new(path))
+            .is_some_and(|node| node.generated_by.is_some())
+    });
+    Ok(())
+}
+
+/// Record the imports of the generator or script at `id`: its import edges,
+/// and for an import no loader builds, a dependency-only node whose source
+/// enters the store, so a change to it reruns the importer. The one step for
+/// authored and generated scripts, in a build (`txn` unset) and a rebuild,
+/// where the transaction can roll the observation back.
+pub(crate) async fn record_script_imports(
+    graph: &mut ModuleGraph,
+    id: FileId,
+    imports: &BTreeSet<Utf8PathBuf>,
+    source_fs: &dyn ProjectFs,
+    capture: &mut SourceCapture,
+    mut txn: Option<&mut RebuildTransaction>,
+) -> Result<(), BuildError> {
+    graph.set_imports_at(id, imports.iter().map(PathKey::from).collect());
+    for dependency in imports {
+        if graph.get(dependency).is_some() || !source_fs.exists(dependency).await? {
+            continue;
+        }
+        let bytes = source_fs.read(dependency).await?;
+        let change = salp_workspace::ProjectChange::Upsert {
+            path: dependency.clone(),
+            source: salp_workspace::SourceContent::from(bytes.clone()),
+        };
+        match txn.as_deref_mut() {
+            // The source owner hashes the effective source, overlay
+            // included; rollback restores it and the prior disk source.
+            Some(txn) => txn.apply_sources(capture, [change]),
+            // A captured source whose own turn comes later. Adding it again
+            // would start a revision that outdates this build's outputs.
+            None if capture.has_effective_source(dependency) => {}
+            // Mid-build discoveries enter the store for later captures.
+            None => {
+                let state = super::fingerprint::source_state_from_bytes(
+                    &bytes,
+                    None,
+                    capture.file_states().get(dependency),
+                );
+                capture.apply_source_changes([change]);
+                capture.set_file_state(dependency.clone(), state);
+            }
+        }
+        graph.insert(ModuleNode::script_dependency(dependency.clone(), &bytes));
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_virtual_path(producer: &Utf8Path, path: &str) -> Utf8PathBuf {
+    let path = normalize_slashes(path);
+    let path = path.trim_start_matches('/');
+    resolve_relative(producer, path).unwrap_or_else(|| Utf8PathBuf::from(path))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn insert_virtual_node(
+    graph: &mut ModuleGraph,
+    path: Utf8PathBuf,
+    loader_name: &str,
+    loaded: LoadOutput,
+    root: &Utf8Path,
+    virtual_backups: &mut BTreeMap<PathKey, ModuleNode>,
+    virtual_writers: &mut BTreeMap<PathKey, BTreeSet<PathKey>>,
+    warnings: &mut Vec<String>,
+    txn: &mut Option<&mut RebuildTransaction>,
+) {
+    if let Some(existing) = graph.get(&path).cloned() {
+        if existing.generated_by.is_none() {
+            RebuildTransaction::backups(txn.as_deref_mut(), virtual_backups)
+                .entry(path.clone())
+                .or_insert(existing);
+        }
+    }
+    RebuildTransaction::writers(txn.as_deref_mut(), virtual_writers)
+        .entry(path.clone())
+        .or_default()
+        .insert(PathKey::from(root.to_owned()));
+    // Collisions are diagnosed, not silent: strict mode makes them errors.
+    let writers = virtual_writers
+        .get(&PathKey::from(path.clone()))
+        .cloned()
+        .unwrap_or_default();
+    if writers.len() > 1 {
+        let producers = writers
+            .iter()
+            .map(|writer| format!("`{writer}`"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        warnings.push(format!(
+            "`{path}` is generated by {producers}; the last one to run wins"
+        ));
+    }
+    if virtual_backups.contains_key(&PathKey::from(path.clone())) {
+        warnings.push(format!(
+            "`{path}` generated by `{root}` replaces the authored file at that path"
+        ));
+    }
+    // A rerun generator emits mostly what it emitted before. Its previous
+    // node, transformed content and all, stays when the file loads the same,
+    // so the rebuild neither transforms nor encodes it again.
+    if let Some(prior) = graph
+        .rebuild_prior(&path)
+        .filter(|prior| emits_same(prior, root, loader_name, &loaded))
+        .cloned()
+    {
+        graph.insert(prior);
+        return;
+    }
+    insert_loaded_owned(graph, path, loader_name, loaded, Some(root));
+}
+
+/// Whether `loaded` is what `prior` was loaded from, by `root` and `loader`.
+fn emits_same(prior: &ModuleNode, root: &Utf8Path, loader: &str, loaded: &LoadOutput) -> bool {
+    let same_content = match (&prior.source_content, &loaded.content) {
+        // A memoized load hands back the same document.
+        (
+            ModuleContent::Document { document: a, .. },
+            ModuleContent::Document { document: b, .. },
+        ) if Arc::ptr_eq(a, b) => true,
+        (a, b) => a.kind() == b.kind() && a.transformed_bytes() == b.transformed_bytes(),
+    };
+    same_content
+        && prior.generated_by.as_deref() == Some(root)
+        && prior.loader == loader
+        && prior.output_path == loaded.output_path
+        && prior.transformers == loaded.transformers
+        && prior.source_omitted == loaded.omit
+        && loaded.children.is_empty()
+        && loaded.virtual_files.is_empty()
+        && (!prior.transformers.is_empty() || prior.passthrough == loaded.passthrough)
+}
+
+pub(crate) fn insert_loaded_owned(
+    graph: &mut ModuleGraph,
+    path: Utf8PathBuf,
+    loader_name: &str,
+    loaded: LoadOutput,
+    generated_by: Option<&Utf8Path>,
+) -> FileId {
+    insert_loaded_node(graph, None, path, loader_name, loaded, generated_by)
+}
+
+fn insert_loaded_node(
+    graph: &mut ModuleGraph,
+    id: Option<FileId>,
+    path: Utf8PathBuf,
+    loader_name: &str,
+    loaded: LoadOutput,
+    generated_by: Option<&Utf8Path>,
+) -> FileId {
+    let mut node = ModuleNode::new(
+        path.clone(),
+        loaded.output_path,
+        loader_name.into(),
+        loaded.content,
+        loaded.transformers,
+        loaded.passthrough,
+    );
+    node.generated_by = generated_by.map(ToOwned::to_owned);
+    if loaded.omit {
+        node.omitted = true;
+        node.source_omitted = true;
+    }
+    let id = match id {
+        Some(id) => {
+            graph.insert_at(id, node);
+            id
+        }
+        None => graph.insert(node),
+    };
+    for (child_path, child) in loaded.children {
+        insert_loaded_owned(
+            graph,
+            child_path,
+            loader_name,
+            child,
+            generated_by.or(Some(&path)),
+        );
+    }
+    id
+}
+
+pub(crate) fn prepare_loaders(
+    config: &ProjectConfig,
+    registry: &salp_pipeline::PluginRegistry,
+) -> Result<Vec<PreparedLoader>, BuildError> {
+    config
+        .loaders(registry.extension_loaders())
+        .into_iter()
+        .map(|mut config| {
+            if config.include.is_empty() {
+                registry.require_loader(&config.name)?;
+                return Err(BuildError::Other(format!(
+                    "the loader `{}` in salp.build.loaders needs an `include` list: its extension doesn't say which files it reads",
+                    config.name
+                )));
+            }
+            if !config.bundles() {
+                config.name = BuiltinLoader::UnbundledScript.name().into();
+            }
+            Ok(PreparedLoader {
+                include: compile_globs(&config.include)?,
+                exclude: config.exclude.as_deref().map(compile_globs).transpose()?,
+                config,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn select_loader<'a>(
+    path: &Utf8Path,
+    loaders: &'a [PreparedLoader],
+) -> (Option<&'a LoaderConfig>, Option<String>) {
+    let matches = |loader: &&PreparedLoader| {
+        loader.include.is_match(path.as_str())
+            && !loader
+                .exclude
+                .as_ref()
+                .is_some_and(|exclude| exclude.is_match(path.as_str()))
+    };
+    // Loaders that yield read what the others leave, so sharing a file with
+    // them is no overlap.
+    let mut matched = loaders
+        .iter()
+        .filter(matches)
+        .enumerate()
+        .filter(|(index, loader)| *index == 0 || !loader.config.yields)
+        .map(|(_, loader)| loader);
+    let Some(first) = matched.next() else {
+        return (None, None);
+    };
+    // Only an overlap needs the names; one match allocates nothing.
+    let warning = matched.next().map(|second| {
+        let names = [first, second]
+            .into_iter()
+            .chain(matched)
+            .map(|loader| loader.config.name.as_str())
+            .collect::<Vec<_>>();
+        format!(
+            "Multiple loaders match `{path}` ({}). Using `{}`.",
+            names.join(", "),
+            first.config.name
+        )
+    });
+    (Some(&first.config), warning)
+}
+
+pub(crate) fn match_loader<'a>(
+    path: &Utf8Path,
+    loaders: &'a [PreparedLoader],
+) -> Result<(Option<&'a LoaderConfig>, Option<String>), BuildError> {
+    Ok(select_loader(path, loaders))
+}
+
+/// One warning per manifest that left scripts out of its pack. A script some
+/// other entry bundled is in the build after all.
+pub(crate) fn left_out_scripts(
+    config: &ProjectConfig,
+    mut left_out: BTreeMap<Utf8PathBuf, Vec<Utf8PathBuf>>,
+    bundled: &BTreeSet<PathKey>,
+) -> Vec<String> {
+    let mut without_manifest = BTreeMap::<&str, Vec<Utf8PathBuf>>::new();
+    for script in left_out.remove(Utf8Path::new("")).unwrap_or_default() {
+        let root = salp_project_config::output::find_pack_id(config, &script)
+            .and_then(|pack| config.packs.get(pack));
+        let root = root.map_or(".", |root| root.trim_start_matches("./"));
+        without_manifest.entry(root).or_default().push(script);
+    }
+    let without_manifest = without_manifest.into_iter().map(|(root, scripts)| {
+        let why =
+            format!("`{root}` has no manifest.json. Add one whose script module has an `entry`");
+        (why, scripts)
+    });
+    let without_module = left_out.into_iter().map(|(manifest, scripts)| {
+        let why = format!("`{manifest}` has no script module. Add one with an `entry`");
+        (why, scripts)
+    });
+    without_manifest
+        .chain(without_module)
+        .filter_map(|(why, mut scripts)| {
+            scripts.retain(|script| !bundled.contains(&PathKey::from(script)));
+            let first = scripts.first()?;
+            let what = match scripts.len() {
+                1 => format!("`{first}` is"),
+                2 => format!("`{first}` and 1 other script are"),
+                count => format!("`{first}` and {} other scripts are", count - 1),
+            };
+            Some(format!(
+                "{what} not in the build: {why}, or set `\"bundle\": false` in the `script` loader's options."
+            ))
+        })
+        .collect()
+}
+
+/// Bundle dependency ownership includes any source-map children generated by an
+/// unbundled script. Independently bundled entrypoints retain their outputs.
+pub(crate) fn omit_bundled_sources(
+    graph: &mut ModuleGraph,
+    sources: &BTreeSet<PathKey>,
+    config: &ProjectConfig,
+) {
+    let mut omitted = BTreeSet::new();
+    let manifests = config
+        .packs
+        .values()
+        .map(|root| PathKey::from(Utf8Path::new(root).join("manifest.json")))
+        .collect::<BTreeSet<_>>();
+    for path in sources {
+        // Script imports can read pack metadata, but Minecraft still needs its
+        // independently loaded and transformed manifest in the emitted pack.
+        if manifests.contains(path) {
+            continue;
+        }
+        if graph
+            .get(path)
+            .is_some_and(|node| node.loader == "script" && !node.source_omitted)
+        {
+            continue;
+        }
+        omitted.insert(path.clone());
+        omitted.extend(graph.generated_children(path));
+    }
+    for path in omitted {
+        if let Some(node) = graph.get_mut(&path) {
+            node.omitted = true;
+            node.source_omitted = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use salp_fs::{FsFuture, FsMetadata, MemFs};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts combined snapshots apart from separate stats and reads.
+    struct SnapshotFs {
+        inner: MemFs,
+        combined: AtomicUsize,
+        separate: AtomicUsize,
+    }
+
+    impl ProjectFs for SnapshotFs {
+        salp_fs::delegate_project_fs!(inner; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+        fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
+            self.separate.fetch_add(1, Ordering::SeqCst);
+            self.inner.read(path)
+        }
+
+        fn metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
+            self.separate.fetch_add(1, Ordering::SeqCst);
+            self.inner.metadata(path)
+        }
+
+        fn read_with_metadata<'a>(
+            &'a self,
+            path: &'a Utf8Path,
+        ) -> FsFuture<'a, (Vec<u8>, FsMetadata)> {
+            Box::pin(async move {
+                self.combined.fetch_add(1, Ordering::SeqCst);
+                let bytes = self.inner.read(path).await?;
+                let metadata = FsMetadata {
+                    is_dir: false,
+                    len: bytes.len() as u64,
+                    modified_ns: Some(7),
+                };
+                Ok((bytes, metadata))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn one_shot_capture_matches_a_fresh_retained_store() {
+        let config =
+            parse_project_config(r#"{"name":"capture","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let large = vec![0xfe; 256 * 1024];
+        let larger = vec![0xff; 512 * 1024];
+        for files in [
+            vec![],
+            vec![
+                ("BP/textures/z.bin", larger.as_slice()),
+                ("BP/textures/a.bin", large.as_slice()),
+                ("BP/manifest.json", b"{}"),
+            ],
+            vec![
+                ("BP/a.json", b"{}" as &[u8]),
+                ("BP/a/b.json", b"null"),
+                ("BP/raw.bin", b"\xff\x00"),
+            ],
+        ] {
+            let fs = Arc::new(SnapshotFs {
+                inner: MemFs::with_files(files),
+                combined: AtomicUsize::new(0),
+                separate: AtomicUsize::new(0),
+            });
+            let disk = inner::read_one_shot(fs.clone(), &config, false, &pipeline)
+                .await
+                .unwrap();
+            let mut retained = SourceCapture::new();
+            let expected = inner::capture_sources(
+                fs,
+                &config,
+                &BuildOptions::default(),
+                &pipeline,
+                &mut retained,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(disk.revision(), expected.snapshot.revision);
+            for path in &disk.files {
+                assert_eq!(disk.bytes(path), expected.snapshot.bytes(path));
+            }
+            let manifest = Utf8Path::new("./BP/manifest.json");
+            assert_eq!(disk.bytes(manifest), expected.snapshot.bytes(manifest));
+            assert!(disk
+                .files
+                .iter()
+                .map(|path| path.as_str())
+                .zip(&disk.states)
+                .eq(retained
+                    .file_states()
+                    .as_map()
+                    .iter()
+                    .map(|(path, state)| (path.as_str(), state))));
+            let (capture, actual) = disk.materialize();
+            assert_eq!(actual.snapshot.sources(), expected.snapshot.sources());
+            assert_eq!(
+                capture.file_states().as_map(),
+                retained.file_states().as_map()
+            );
+            assert_eq!(
+                capture.inventory().is_some(),
+                retained.inventory().is_some()
+            );
+            assert!(capture
+                .files()
+                .map(|(path, _)| path)
+                .eq(retained.files().map(|(path, _)| path)));
+        }
+    }
+
+    #[tokio::test]
+    async fn inputs_take_bytes_and_metadata_from_one_snapshot() {
+        let fs = Arc::new(SnapshotFs {
+            inner: MemFs::with_files([
+                ("BP/a.json", b"a" as &[u8]),
+                ("BP/b.json", b"bb"),
+                ("RP/c.lang", b"ccc"),
+            ]),
+            combined: AtomicUsize::new(0),
+            separate: AtomicUsize::new(0),
+        });
+        let paths = ["BP/a.json", "BP/b.json", "RP/c.lang"].map(Utf8PathBuf::from);
+        let inputs = read_inputs(fs.clone(), &paths).await.unwrap();
+        assert_eq!(inputs.len(), 3);
+        for (input, bytes) in inputs.iter().zip(["a", "bb", "ccc"]) {
+            assert_eq!(input.bytes(), bytes.as_bytes());
+            assert_eq!(input.modified_ns, Some(7));
+        }
+        assert_eq!(fs.combined.load(Ordering::SeqCst), 3);
+        assert_eq!(fs.separate.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            read_inputs(fs, &["BP/missing.json".into()]).await,
+            Err(BuildError::Fs(salp_fs::FsError::NotFound { .. }))
+        ));
+    }
+}

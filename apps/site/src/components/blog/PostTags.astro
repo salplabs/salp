@@ -1,0 +1,14 @@
+---
+import type { BlogPost } from '../../lib/blog'
+
+interface Props {
+  post: BlogPost
+}
+const { eyebrow, tags } = Astro.props.post.data
+---
+{(eyebrow || tags.length > 0) && (
+  <p class="post-tags">
+    {eyebrow && <strong>{eyebrow}</strong>}
+    {tags.map(tag => <span>{tag}</span>)}
+  </p>
+)}

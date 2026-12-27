@@ -1,0 +1,55 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "A structure file, or one a command or script saves in the world.",
+	"type": "string",
+	"anyOf": [
+		{
+			"x-salp-reference": {
+				"path": {
+					"pack": "behaviorPack",
+					"directory": "structures",
+					"extensions": [".mcstructure"],
+					"fallback": ".mcstructure",
+					"stripExtension": true,
+					"output": "structureIdentifier"
+				}
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "function",
+				"key": "structure"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "entity",
+				"key": "structure"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "script",
+				"key": "structure"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "animation",
+				"key": "structure"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "animationController",
+				"key": "structure"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "dialogue",
+				"key": "structure"
+			}
+		}
+	]
+}

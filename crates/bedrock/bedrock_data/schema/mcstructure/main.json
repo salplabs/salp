@@ -1,0 +1,51 @@
+{
+	"additionalProperties": true,
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Structure",
+	"description": "The NBT of a `.mcstructure` file, as `nbt.values` reads it: compound members are properties and list elements are items. Only the fields the index reads are described.",
+	"type": "object",
+	"properties": {
+		"structure": {
+			"additionalProperties": true,
+			"type": "object",
+			"properties": {
+				"palette": {
+					"additionalProperties": true,
+					"type": "object",
+					"properties": {
+						"default": {
+							"additionalProperties": true,
+							"type": "object",
+							"properties": {
+								"block_position_data": {
+									"type": "object",
+									"additionalProperties": {
+										"additionalProperties": true,
+										"type": "object",
+										"properties": {
+											"block_entity_data": { "$ref": "#/definitions/jigsaw_block_entity" }
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	},
+	"definitions": {
+		"jigsaw_block_entity": {
+			"additionalProperties": true,
+			"type": "object",
+			"properties": {
+				"target_pool": {
+					"$ref": "../general/reference/identifiers.json#/definitions/template_pool_identifiers"
+				},
+				"pool": {
+					"$ref": "../general/reference/identifiers.json#/definitions/template_pool_identifiers"
+				}
+			}
+		}
+	}
+}

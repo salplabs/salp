@@ -1,0 +1,1134 @@
+// @vitest-environment jsdom
+import { AssetChangeBus } from '@salpland/asset-source'
+import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createSignal, createStore as createShallowMutable } from '@solidjs/signals'
+import { whenSettled as settledTick } from '~/runtime/settled'
+import { flushPromises, mountOwner } from '../../../test/owner'
+import { PreviewAssetStore } from '~/shared/preview/assetStore'
+import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
+import { createPreviewResource } from '~/workbench/resources/editorResources'
+import { resolveBuiltinBlockPreviewAssets, resolveGroupedPreviewAssets } from './previewAssets'
+import {
+  useModelPreviewPanel,
+  type ModelPreviewPanelInput,
+  type ViewerHandle
+} from './runtime/useModelPreviewPanel'
+import { modelStateRuntime } from './modelStateRuntime.fixture'
+
+let viewerReady: Promise<void> = Promise.resolve()
+const viewers: Array<{
+  texture: string
+  options: { materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> } }
+  setTexture: ReturnType<typeof vi.fn>
+  setModel: ReturnType<typeof vi.fn>
+  dispose: ReturnType<typeof vi.fn>
+}> = []
+vi.mock('./loadModelViewer', () => ({
+  loadModelViewer: async () => ({
+    ModelEditorViewport: class {
+      loadedModel = viewerReady
+      dispose = vi.fn()
+      setTexture = vi.fn(async (url: string) => {
+        this.texture = url
+      })
+      setModel = vi.fn(async (_geometry: unknown, url: string, _materials?: unknown) => {
+        this.texture = url
+      })
+      constructor(
+        _canvas: unknown,
+        _geometry: unknown,
+        public texture: string,
+        public options: {
+          materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> }
+        }
+      ) {
+        viewers.push(this)
+      }
+      positionCamera() {}
+      requestRendering() {}
+      setSize() {}
+      setEditing() {}
+      setTransformEndListener() {}
+    }
+  })
+}))
+vi.mock('./previewAssets', () => ({
+  resolveBuiltinBlockPreviewAssets: vi.fn(),
+  resolveGroupedPreviewAssets: vi.fn()
+}))
+vi.mock('~/utils/bedrockFileTypes', () => ({
+  resolveBedrockFileType: async () => 'geometry',
+  bedrockFileType: (path: string) =>
+    path.startsWith('RP/entity/')
+      ? 'clientEntity'
+      : path.startsWith('BP/blocks/')
+        ? 'block'
+        : 'geometry'
+}))
+const cleanups: Array<() => void> = []
+beforeEach(() => {
+  viewers.length = 0
+  vi.mocked(resolveBuiltinBlockPreviewAssets).mockReset().mockResolvedValue(null)
+  vi.mocked(resolveGroupedPreviewAssets).mockReset().mockResolvedValue(null)
+  viewerReady = Promise.resolve()
+  let sequence = 0
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = vi.fn(() => `blob:texture-${++sequence}`)
+      static revokeObjectURL = vi.fn()
+    }
+  )
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 16
+      naturalHeight = 16
+      onload?: () => void
+      onerror?: () => void
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.())
+      }
+    }
+  )
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    setTimeout(() => callback(0), 0)
+  )
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+})
+afterEach(() => {
+  cleanups
+    .splice(0)
+    .reverse()
+    .forEach(cleanup => cleanup())
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+function fixture(
+  grouped = false,
+  options: {
+    path?: string
+    geometryIds?: string[]
+    textureOverride?: string
+    files?: ModelPreviewPanelInput['files']
+    context?: Partial<ModelPreviewPanelInput['context']>
+  } = {}
+) {
+  const geometry = {
+    description: { identifier: 'geometry.test', texture_width: 16, texture_height: 16 },
+    bones: [{ name: 'root', cubes: [{ origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0] }] }]
+  }
+  const geometrySource = JSON.stringify({
+    format_version: '1.12.0',
+    'minecraft:geometry': options.geometryIds?.map(identifier => ({
+      ...geometry,
+      description: { ...geometry.description, identifier }
+    })) ?? [geometry]
+  })
+  const reads = new Map<string, ReturnType<typeof Promise.withResolvers<Uint8Array>>>()
+  const readBytes = vi.fn((path: string) => {
+    const read = Promise.withResolvers<Uint8Array>()
+    reads.set(path, read)
+    return read.promise
+  })
+  const changes = new AssetChangeBus()
+  const store = new PreviewAssetStore({
+    subscribeAssetChanges: listener => changes.subscribe(listener),
+    sources: new WorkspaceSources(),
+    readBytes,
+    readText: async () => geometrySource,
+    parseJsonc: async source => JSON.parse(source)
+  })
+  const preview = createPreviewResource<ViewerHandle>('preview:test', viewer => viewer.dispose())
+  const [props, setProps] = createShallowMutable<ModelPreviewPanelInput>({
+    path: options.path ?? 'RP/models/test.geo.json',
+    previewResource: preview,
+    files: options.files,
+    context: {
+      assetStore: store,
+      parseJsonc: async source => JSON.parse(source),
+      ...options.context
+    } as ModelPreviewPanelInput['context'],
+    textureOverride: options.textureOverride ?? null,
+    geometryOverride: grouped ? undefined : (geometry as ModelPreviewPanelInput['geometryOverride'])
+  })
+  let api!: ReturnType<typeof useModelPreviewPanel>
+  const emit = vi.fn()
+  const wrapper = mountOwner(() => {
+    api = useModelPreviewPanel(props, emit, modelStateRuntime())
+  })
+  api.canvasHostRef[1](document.createElement('div'))
+  cleanups.push(() => {
+    wrapper.unmount()
+    preview.dispose()
+    store.dispose()
+  })
+  return { props, setProps, preview, api, readBytes, reads, emit, wrapper, changes }
+}
+
+async function renameFixture() {
+  const path = 'RP/entity/test.json'
+  const controller = 'RP/animation_controllers/test.json'
+  const id = 'controller.animation.test.move'
+  const entity = JSON.stringify({
+    'minecraft:client_entity': {
+      description: {
+        identifier: 'demo:test',
+        animations: { walk: 'animation.test.walk', move: id },
+        particle_effects: { smoke: 'demo:smoke' },
+        scripts: { animate: ['move'] }
+      }
+    }
+  })
+  const movement = JSON.stringify({
+    animation_controllers: {
+      [id]: {
+        states: { default: { animations: ['walk'], particle_effects: [{ effect: 'smoke' }] } }
+      }
+    }
+  })
+  const project = linkedFilesFixture({ [path]: entity, [controller]: movement })
+  cleanups.push(project.release)
+  let ready = true
+  let failed = false
+  let revision = 1
+  let reconnect = false
+  const { api } = fixture(false, {
+    path,
+    files: project.files,
+    context: {
+      readText: project.live,
+      writeText: vi.fn(),
+      indexReady: () => ready,
+      revision: () => revision,
+      requestModelAssets: async () => ({ seedIdentifiers: [], owners: [] }),
+      requestLightningFind: async ({ matches }) => {
+        if (reconnect && matches.includes(id)) {
+          revision++
+          return []
+        }
+        if (failed && matches.includes(id)) throw new Error('Controller lookup failed')
+        return ready && matches.includes(id) ? [controller] : []
+      },
+      requestLightningFindMultiple: async () => (ready ? [path] : []),
+      requestRenamePlan: async () => {
+        throw new Error(
+          ready
+            ? 'Rename was rejected by language semantics.'
+            : 'Project language analysis is not ready'
+        )
+      }
+    }
+  })
+  await vi.waitFor(() => expect(api.exposed.entity()?.definition?.controllers[id]).toBeDefined())
+  return {
+    api,
+    project,
+    path,
+    controller,
+    entity,
+    movement,
+    reconnectDuringLookup: () => {
+      reconnect = true
+    },
+    failLookup: () => {
+      failed = true
+    },
+    disconnect: () => {
+      ready = false
+    }
+  }
+}
+
+it('refuses to rename only the entity when the project index disconnects after loading its controller', async () => {
+  const { api, project, path, controller, entity, movement, disconnect } = await renameFixture()
+  disconnect()
+  const reason = await api.exposed.renameShortName('animation', 'walk', 'stroll')
+  expect([await project.live(path), await project.live(controller)]).toEqual([entity, movement])
+  expect(reason).toBeTruthy()
+})
+
+it('refuses effect renames when controller lookups lose the project index', async () => {
+  const { api, project, path, controller, entity, movement, disconnect } = await renameFixture()
+  disconnect()
+  const reason = await api.exposed.renameShortName('particle', 'smoke', 'puff')
+  expect([await project.live(path), await project.live(controller)]).toEqual([entity, movement])
+  expect(reason).toBeTruthy()
+})
+
+it('leaves both files alone if a controller lookup fails during a rename', async () => {
+  const { api, project, path, controller, entity, movement, failLookup } = await renameFixture()
+  failLookup()
+  const reason = await api.exposed.renameShortName('particle', 'smoke', 'puff')
+  expect([await project.live(path), await project.live(controller)]).toEqual([entity, movement])
+  expect(reason).toBeTruthy()
+})
+
+it.each([
+  ['particle', 'smoke', 'puff'],
+  ['animation', 'walk', 'move.arms']
+] as const)(
+  'rejects a %s rename if the index reconnects during the controller lookup',
+  async (kind, from, to) => {
+    const { api, project, path, controller, entity, movement, reconnectDuringLookup } =
+      await renameFixture()
+    reconnectDuringLookup()
+    const reason = await api.exposed.renameShortName(kind, from, to)
+    expect([await project.live(path), await project.live(controller)]).toEqual([entity, movement])
+    expect(reason).toBeTruthy()
+  }
+)
+
+it('renames an unshared animation to a dotted name with the index available', async () => {
+  const { api, project, path, controller } = await renameFixture()
+  expect(await api.exposed.renameShortName('animation', 'walk', 'move.arms')).toBeNull()
+  expect(await project.live(path)).toContain('"move.arms"')
+  expect(await project.live(controller)).toContain('"move.arms"')
+})
+
+describe('model texture lifecycle', () => {
+  it('retires the stale viewer when a refresh no longer finds geometry', async () => {
+    const [revision, setRevision] = createSignal(0)
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+      geometries: [
+        { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+      ]
+    } as never)
+    const f = fixture(true, { context: { revision } })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    setRevision(1)
+    await vi.waitFor(() => expect(f.api.error[0]()).toMatch(/No geometry/))
+    expect(f.api.exposed.isReady()).toBe(false)
+    expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('retires the stale viewer when setModel rejects a refresh', async () => {
+    const [revision, setRevision] = createSignal(0)
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+      geometries: [
+        { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+      ]
+    } as never)
+    const f = fixture(true, { context: { revision } })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    viewers[0]!.setModel.mockRejectedValueOnce(new Error('Invalid model'))
+    setRevision(1)
+    await vi.waitFor(() => expect(f.api.error[0]()).toBe('Invalid model'))
+    expect(f.api.exposed.isReady()).toBe(false)
+    expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps an explicit geometry choice while its index lookup is pending', async () => {
+    const [revision, setRevision] = createSignal(0)
+    const geometryIds = ['geometry.a', 'geometry.b']
+    const grouped = {
+      geometries: geometryIds.map(geometryId => ({
+        geometryId,
+        geometryPath: 'RP/models/test.geo.json',
+        texturePaths: []
+      }))
+    } as never
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof resolveGroupedPreviewAssets>>>()
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(grouped)
+    const f = fixture(true, { geometryIds, context: { revision } })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    vi.mocked(resolveGroupedPreviewAssets).mockReturnValueOnce(pending.promise)
+    const choosing = f.api.exposed.selectGeometry('geometry.b')
+    await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
+    setRevision(1)
+    await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(3))
+    pending.resolve(grouped)
+    await choosing
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    expect(viewers[0]!.setModel.mock.calls.at(-1)?.[0]).toMatchObject({
+      description: { identifier: 'geometry.b' }
+    })
+  })
+
+  it('does not let the previous texture subscription supersede the new geometry', async () => {
+    const geometryIds = ['geometry.a', 'geometry.b']
+    const paths = ['RP/textures/entity/a.png', 'RP/textures/entity/b.png']
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+      geometries: geometryIds.map((geometryId, i) => ({
+        geometryId,
+        geometryPath: 'RP/models/test.geo.json',
+        texturePaths: [paths[i]]
+      }))
+    } as never)
+    const f = fixture(true, { geometryIds })
+    await vi.waitFor(() => expect(f.reads.has(paths[0]!)).toBe(true))
+    f.reads.get(paths[0]!)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    const choosing = f.api.exposed.selectGeometry('geometry.b')
+    await vi.waitFor(() => expect(f.reads.has(paths[1]!)).toBe(true))
+    f.readBytes.mockImplementation(async () => new Uint8Array([3]))
+    f.changes.emit({ path: paths[0]!, kind: 'texture', revision: 2 })
+    f.reads.get(paths[1]!)!.resolve(new Uint8Array([2]))
+    await choosing
+    await flushPromises()
+    expect(viewers[0]!.setModel.mock.calls.at(-1)?.[0]).toMatchObject({
+      description: { identifier: 'geometry.b' }
+    })
+    expect(
+      f.emit.mock.calls.filter(call => call[0] === 'texture-loaded').at(-1)?.[1]
+    ).toMatchObject({ path: paths[1] })
+  })
+
+  it('keeps a texture chosen while the index query is still running', async () => {
+    const [revision, setRevision] = createSignal(0)
+    const paths = ['RP/textures/entity/a.png', 'RP/textures/entity/b.png']
+    const grouped = {
+      geometries: [
+        {
+          geometryId: 'geometry.test',
+          geometryPath: 'RP/models/test.geo.json',
+          texturePaths: paths
+        }
+      ]
+    } as never
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof resolveGroupedPreviewAssets>>>()
+    vi.mocked(resolveGroupedPreviewAssets)
+      .mockResolvedValueOnce(grouped)
+      .mockReturnValueOnce(pending.promise)
+    const f = fixture(true, { context: { revision } })
+    f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    setRevision(1)
+    await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
+    f.api.exposed.selectTexture(paths[1]!)
+    await settledTick()
+    pending.resolve(grouped)
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(
+      f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
+    ).toMatchObject({ selectedTexture: paths[1] })
+  })
+
+  it('keeps the alternate texture of a built-in block on refresh', async () => {
+    const [revision, setRevision] = createSignal(0)
+    const paths = ['RP/textures/blocks/a.png', 'RP/textures/blocks/b.png']
+    vi.mocked(resolveBuiltinBlockPreviewAssets).mockResolvedValue({
+      geometry: { description: { identifier: 'minecraft:geometry.full_block' }, bones: [] },
+      texturePaths: paths
+    })
+    const f = fixture(true, {
+      path: 'BP/blocks/lamp.json',
+      context: { revision, readText: async () => '{}' }
+    })
+    f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    f.api.exposed.selectTexture(paths[1]!)
+    await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
+    f.emit.mockClear()
+    setRevision(1)
+    await vi.waitFor(() => expect(resolveBuiltinBlockPreviewAssets).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(
+      f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
+    ).toMatchObject({ selectedTexture: paths[1] })
+  })
+
+  it('keeps the live texture, geometry and viewer when the project index refreshes', async () => {
+    const [revision, setRevision] = createSignal(0)
+    const paths = ['RP/textures/entity/first.png', 'RP/textures/entity/second.png']
+    const entry = {
+      geometryId: 'geometry.test',
+      geometryPath: 'RP/models/test.geo.json',
+      texturePaths: paths
+    }
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({ geometries: [entry] } as never)
+    const f = fixture(true, {
+      geometryIds: ['geometry.test', 'geometry.new'],
+      context: { revision }
+    })
+    await vi.waitFor(() => expect(f.reads.has(paths[0]!)).toBe(true))
+    f.reads.get(paths[0]!)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    f.api.exposed.selectTexture(paths[1]!)
+    await vi.waitFor(() => expect(f.reads.has(paths[1]!)).toBe(true))
+    f.reads.get(paths[1]!)!.resolve(new Uint8Array([2]))
+    await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+      geometries: [{ ...entry, geometryId: 'geometry.new' }, entry]
+    } as never)
+    f.readBytes.mockImplementation(async () => new Uint8Array([3]))
+    f.emit.mockClear()
+    setRevision(1)
+    await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(
+      f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
+    ).toMatchObject({ selectedGeometry: 'geometry.test', selectedTexture: paths[1] })
+    expect(viewers).toHaveLength(1)
+    expect(viewers[0]!.dispose).not.toHaveBeenCalled()
+  })
+
+  it('loads the newly chosen linked texture into an initially untextured grouped preview', async () => {
+    const path = 'RP/textures/entity/test.png'
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+      geometries: [
+        {
+          geometryId: 'geometry.test',
+          geometryPath: 'RP/models/test.geo.json',
+          texturePaths: [path]
+        }
+      ]
+    } as never)
+    const f = fixture(true)
+    await vi.waitFor(() => expect(f.reads.has(path)).toBe(true))
+    f.reads.get(path)!.resolve(new Uint8Array([1, 2, 3]))
+    await vi.waitFor(() => expect(viewers[0]?.texture).toBe('blob:texture-1'))
+    await settledTick()
+    expect(f.emit).toHaveBeenCalledWith(
+      'selection-change',
+      expect.objectContaining({ textures: [path], selectedTexture: path })
+    )
+    expect(f.emit).toHaveBeenCalledWith('texture-loaded', { path, url: 'blob:texture-1' })
+  })
+
+  it('applies a linked texture discovered while the initial viewer is still loading', async () => {
+    const ready = Promise.withResolvers<undefined>()
+    viewerReady = ready.promise
+    const f = fixture()
+    await vi.waitFor(() => expect(viewers).toHaveLength(1))
+    expect(f.preview.current.value).toBeNull()
+    f.setProps(draft => {
+      draft.textureOverride = 'RP/textures/entity/test.png'
+    })
+    await settledTick()
+    ready.resolve(undefined)
+    await vi.waitFor(() => expect(f.readBytes).toHaveBeenCalledWith('RP/textures/entity/test.png'))
+    f.reads.get('RP/textures/entity/test.png')!.resolve(new Uint8Array([1, 2, 3]))
+    await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-1'))
+    expect(viewers).toHaveLength(1)
+    expect(f.emit).toHaveBeenCalledWith('texture-loaded', {
+      path: 'RP/textures/entity/test.png',
+      url: 'blob:texture-1'
+    })
+  })
+
+  it('rebinds material textures that arrive while the initial model is loading', async () => {
+    const ready = Promise.withResolvers<undefined>()
+    viewerReady = ready.promise
+    const f = fixture()
+    await vi.waitFor(() => expect(viewers).toHaveLength(1))
+    f.setProps(draft => {
+      draft.attachableContext = {
+        identifier: 'demo:test',
+        materials: { default: 'entity_alphatest' },
+        materialTexturePaths: { default: 'RP/textures/entity/test.png' }
+      }
+    })
+    await settledTick()
+    ready.resolve(undefined)
+    await vi.waitFor(() => expect(f.readBytes).toHaveBeenCalledWith('RP/textures/entity/test.png'))
+    f.reads.get('RP/textures/entity/test.png')!.resolve(new Uint8Array([1, 2, 3]))
+    await vi.waitFor(() =>
+      expect(viewers[0]!.setModel).toHaveBeenCalledWith(expect.anything(), expect.any(String), {
+        materials: { default: 'entity_alphatest' },
+        textures: { default: 'blob:texture-1' }
+      })
+    )
+    expect(viewers).toHaveLength(1)
+  })
+
+  it('keeps the newest selected texture when an older byte read finishes late', async () => {
+    const f = fixture()
+    await vi.waitFor(() => expect(f.preview.current.value).not.toBeNull())
+    f.setProps(draft => {
+      draft.textureOverride = 'RP/textures/entity/old.png'
+    })
+    await vi.waitFor(() => expect(f.reads.has('RP/textures/entity/old.png')).toBe(true))
+    f.setProps(draft => {
+      draft.textureOverride = 'RP/textures/entity/new.png'
+    })
+    await vi.waitFor(() => expect(f.reads.has('RP/textures/entity/new.png')).toBe(true))
+    f.reads.get('RP/textures/entity/new.png')!.resolve(new Uint8Array([2]))
+    await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-1'))
+    f.reads.get('RP/textures/entity/old.png')!.resolve(new Uint8Array([1]))
+    await flushPromises()
+    expect(viewers[0]!.texture).toBe('blob:texture-1')
+    const applications = [
+      ...viewers[0]!.setTexture.mock.calls.map(call => call[0]),
+      ...viewers[0]!.setModel.mock.calls.map(call => call[1])
+    ]
+    expect(applications.filter(url => url === 'blob:texture-1')).toHaveLength(1)
+    expect(applications).not.toContain('blob:texture-2')
+    expect(f.emit.mock.calls.filter(call => call[0] === 'texture-loaded')).toEqual([
+      ['texture-loaded', { path: 'RP/textures/entity/new.png', url: 'blob:texture-1' }]
+    ])
+  })
+
+  it('keeps an explicitly cleared selection when its previous texture finishes loading', async () => {
+    const f = fixture()
+    await vi.waitFor(() => expect(f.preview.current.value).not.toBeNull())
+    const fallback = viewers[0]!.texture
+    f.setProps(draft => {
+      draft.textureOverride = 'RP/textures/entity/cleared.png'
+    })
+    await vi.waitFor(() => expect(f.reads.has('RP/textures/entity/cleared.png')).toBe(true))
+    f.setProps(draft => {
+      draft.textureOverride = null
+    })
+    await settledTick()
+    f.reads.get('RP/textures/entity/cleared.png')!.resolve(new Uint8Array([4]))
+    await flushPromises()
+    expect(viewers[0]!.texture).toBe(fallback)
+    expect(f.emit).toHaveBeenCalledWith(
+      'selection-change',
+      expect.objectContaining({ textures: [], selectedTexture: null })
+    )
+    expect(f.emit.mock.calls.filter(call => call[0] === 'texture-loaded')).toEqual([])
+  })
+
+  it('rejects late texture publication after the pane is disposed', async () => {
+    const f = fixture()
+    await vi.waitFor(() => expect(f.preview.current.value).not.toBeNull())
+    f.setProps(draft => {
+      draft.textureOverride = 'RP/textures/entity/late.png'
+    })
+    await vi.waitFor(() => expect(f.reads.has('RP/textures/entity/late.png')).toBe(true))
+    f.wrapper.unmount()
+    f.reads.get('RP/textures/entity/late.png')!.resolve(new Uint8Array([3]))
+    await flushPromises()
+    expect(viewers).toHaveLength(1)
+    expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
+    expect(viewers[0]!.setTexture).not.toHaveBeenCalled()
+    expect(f.emit.mock.calls.filter(call => call[0] === 'texture-loaded')).toEqual([])
+  })
+
+  async function lampFixture() {
+    const block = {
+      components: {
+        'minecraft:geometry': 'geometry.test',
+        'minecraft:material_instances': {
+          '*': { texture: 'lamp' },
+          glow: { texture: 'lamp', face_dimming: false }
+        }
+      }
+    }
+    const f = fixture(false, {
+      path: 'BP/blocks/lamp.json',
+      context: {
+        readText: async () =>
+          JSON.stringify({
+            'minecraft:block': { description: { identifier: 'demo:lamp' }, ...block }
+          }),
+        requestWorldBlocks: async () => ({
+          library: {
+            blocks: {},
+            textures: { lamp: 'textures/blocks/lamp' },
+            diagnostics: [],
+            blockModels: { 'demo:lamp': block },
+            geometries: {
+              'geometry.test': {
+                'minecraft:geometry': [{ description: { identifier: 'geometry.test' }, bones: [] }]
+              }
+            }
+          },
+          files: { blocks: {}, terrain: {}, geometries: {} }
+        }),
+        requestTextureFiles: async references => references.map(path => `RP/${path}.png`)
+      }
+    })
+    const file = 'RP/textures/blocks/lamp.png'
+    await vi.waitFor(() => expect(f.reads.has(file)).toBe(true))
+    f.reads.get(file)!.resolve(new Uint8Array([1, 2, 3]))
+    await vi.waitFor(() =>
+      expect(viewers[0]!.setModel).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.any(String),
+        expect.objectContaining({
+          textures: { default: 'blob:texture-1', glow: 'blob:texture-1' },
+          unshaded: ['glow']
+        })
+      )
+    )
+    return { f, file }
+  }
+
+  it('redraws neighbours after opening the biome picker', async () => {
+    const { f, file } = await lampFixture()
+    f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+    f.setProps(draft => {
+      draft.textureOverride = file
+    })
+    await vi.waitFor(() => expect(f.api.showBiomeTintControls()).toBe(true))
+    await f.api.exposed.setBlockStateValues({})
+    const viewer = viewers[0]!
+    let passes: unknown[] = []
+    Object.assign(viewer, {
+      setGeometryPasses: (next: unknown[]) => {
+        passes = next
+      }
+    })
+    viewer.setModel.mockImplementation(async () => {
+      passes = []
+    })
+    await f.api.exposed.setNeighbourhood('stone')
+    expect(passes).toHaveLength(26)
+    viewer.setModel.mockClear()
+    f.api.biomeTintOpen[1](true)
+    await vi.waitFor(() => expect(viewer.setModel).toHaveBeenCalled())
+    await flushPromises()
+    expect(passes).toHaveLength(26)
+  })
+
+  it('draws a block with its own materials from the moment it opens', async () => {
+    const { f, file } = await lampFixture()
+    expect(f.api.exposed.drawnMaterialInstances()).toEqual(['default', 'glow'])
+    // The library names a pack reference; the UV map needs the project file.
+    expect(f.api.exposed.terrainTextures()).toEqual({ lamp: 'textures/blocks/lamp' })
+    expect(f.api.exposed.terrainTextureFile('lamp')).toBe(file)
+    expect(f.api.exposed.terrainTextureFile('textures/lamp')).toBe(file)
+    // Another file does not keep the block's materials.
+    f.setProps(draft => {
+      draft.path = 'RP/models/test.geo.json'
+    })
+    await settledTick()
+    expect(f.api.exposed.drawnMaterialInstances()).toEqual([])
+    expect(f.api.exposed.blockDocument()).toBeNull()
+  })
+
+  it('names the block that shows an opened geometry for as long as it does', async () => {
+    const [revision, setRevision] = createSignal(0)
+    let owners = [{ kind: 'block', path: 'BP/blocks/lamp.json' }]
+    const f = fixture(false, {
+      context: {
+        revision,
+        requestModelAssets: (async () => ({ owners })) as never,
+        readText: async () => '{"minecraft:block":{"description":{"identifier":"demo:lamp"}}}'
+      }
+    })
+    await vi.waitFor(() =>
+      expect(f.api.exposed.geometryBlock()).toEqual({
+        path: 'BP/blocks/lamp.json',
+        identifier: 'demo:lamp'
+      })
+    )
+    owners = []
+    setRevision(1)
+    await vi.waitFor(() => expect(f.api.exposed.geometryBlock()).toBeNull())
+  })
+})
+
+it.each([true, false])(
+  'never commits a stroke to another project with identical pixels and path (first dab hit %s)',
+  async hit => {
+    const path = 'RP/textures/entity/test.png'
+    function project() {
+      const texture = {
+        ensureLoaded: vi.fn(async () => true),
+        snapshot: () => ({
+          value: { imageData: { width: 16, height: 16, data: new Uint8ClampedArray(1024) } }
+        }),
+        transactionEntries: () => [],
+        commit: vi.fn(async () => true)
+      }
+      const files = {
+        opened: () => [],
+        link: () => texture
+      } as unknown as ModelPreviewPanelInput['files']
+      return { files, texture }
+    }
+    const a = project()
+    const b = project()
+    const f = fixture(false, { files: a.files, context: { writeText: async () => {} } })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    f.setProps(draft => {
+      draft.textureOverride = path
+    })
+    await vi.waitFor(() => expect(f.reads.has(path)).toBe(true))
+    f.reads.get(path)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.canPaint()).toBe(true))
+    const show = vi.fn()
+    Object.assign(viewers[0]!, {
+      texelAt: vi
+        .fn(() => ({ texel: [0, 0] }) as unknown)
+        .mockReturnValueOnce(hit ? { texel: [0, 0] } : null),
+      getModel: () => ({ setTextureImage: show })
+    })
+    f.api.exposed.setBrush({ color: [255, 0, 0, 255], size: 1 })
+    await settledTick()
+    const canvas = f.api.canvasHostRef[0]()!.querySelector('canvas')!
+    f.api.onViewportPointerDown({
+      button: 0,
+      target: canvas,
+      preventDefault() {},
+      stopPropagation() {}
+    } as unknown as PointerEvent)
+    if (hit) await vi.waitFor(() => expect(show).toHaveBeenCalledOnce())
+    f.setProps(draft => {
+      draft.files = b.files
+      if (hit) draft.context = { ...draft.context! }
+    })
+    await settledTick()
+    window.dispatchEvent(new Event('pointermove'))
+    window.dispatchEvent(new Event('pointerup'))
+    await flushPromises()
+    expect(b.texture.commit).not.toHaveBeenCalled()
+  }
+)
+
+it.each(['explicit', 'fallback'])(
+  'retires the viewer when a textured %s geometry switch fails',
+  async mode => {
+    const [revision, setRevision] = createSignal(0)
+    const geometryIds = ['geometry.a', 'geometry.b']
+    const paths = ['RP/textures/entity/a.png', 'RP/textures/entity/b.png']
+    const geometries = geometryIds.map((geometryId, i) => ({
+      geometryId,
+      geometryPath: 'RP/models/test.geo.json',
+      texturePaths: [paths[i]]
+    }))
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({ geometries } as never)
+    const f = fixture(true, { geometryIds, context: { revision } })
+    await vi.waitFor(() => expect(f.reads.has(paths[0]!)).toBe(true))
+    f.reads.get(paths[0]!)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    viewers[0]!.setModel.mockRejectedValue(new Error('Invalid model'))
+    if (mode === 'explicit') void f.api.exposed.selectGeometry('geometry.b')
+    else {
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+        geometries: geometries.slice(1)
+      } as never)
+      setRevision(1)
+    }
+    await vi.waitFor(() => expect(f.reads.has(paths[1]!)).toBe(true))
+    f.reads.get(paths[1]!)!.resolve(new Uint8Array([2]))
+    await vi.waitFor(() => expect(viewers[0]!.setModel).toHaveBeenCalled())
+    await flushPromises()
+    expect(f.api.error[0]()).toBe('Invalid model')
+    expect(f.api.exposed.isReady()).toBe(false)
+    expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
+  }
+)
+
+it.each([false, true])(
+  'builds the water material with the discovered tint method (refresh %s)',
+  async refresh => {
+    const [revision, setRevision] = createSignal(0)
+    const water = 'RP/textures/blocks/water_still.png'
+    const first = refresh ? 'RP/textures/blocks/grass.png' : water
+    const group = (path: string) =>
+      ({
+        geometries: [
+          {
+            geometryId: 'geometry.test',
+            geometryPath: 'RP/models/test.geo.json',
+            texturePaths: [path]
+          }
+        ]
+      }) as never
+    vi.mocked(resolveGroupedPreviewAssets)
+      .mockResolvedValueOnce(group(first))
+      .mockResolvedValue(group(water))
+    const f = fixture(true, { context: { revision } })
+    await vi.waitFor(() => expect(f.reads.has(first)).toBe(true))
+    f.reads.get(first)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    if (refresh) {
+      setRevision(1)
+      await vi.waitFor(() => expect(f.reads.has(water)).toBe(true))
+      f.reads.get(water)!.resolve(new Uint8Array([2]))
+      await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    }
+    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+    const viewer = viewers[0]!
+    const material = viewer.setModel.mock.calls.at(-1)?.[2] ?? viewer.options.materialContext
+    expect(material?.defaultTintMethod).toBe('water')
+  }
+)
+
+it.each(['water_still', 'custom'])(
+  'refreshes initial %s tints after the index changes during load',
+  async name => {
+    const [revision, setRevision] = createSignal(0)
+    const textureOverride = 'RP/textures/blocks/' + name + '.png'
+    const first = Promise.withResolvers<{
+      atlasKeys: { key: string; texture: string }[]
+      usages: []
+    }>()
+    const requestBiomeTints = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ atlasKeys: [{ key: 'water', texture: textureOverride }], usages: [] })
+    const f = fixture(false, { textureOverride, context: { revision, requestBiomeTints } })
+    await vi.waitFor(() => expect(requestBiomeTints).toHaveBeenCalledWith(textureOverride))
+    setRevision(1)
+    await settledTick()
+    first.resolve({ atlasKeys: [{ key: 'grass', texture: textureOverride }], usages: [] })
+    f.reads.get(textureOverride)!.resolve(new Uint8Array([1]))
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+    expect(f.api.biomeTintLoading[0]()).toBe(false)
+  }
+)
+
+it('keeps the selected project color in an open picker after a grouped index refresh', async () => {
+  const [revision, setRevision] = createSignal(0)
+  const water = 'RP/textures/blocks/water_still.png'
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      {
+        geometryId: 'geometry.test',
+        geometryPath: 'RP/models/test.geo.json',
+        texturePaths: [water]
+      }
+    ]
+  } as never)
+  const f = fixture(true, {
+    context: {
+      revision,
+      listFiles: async () => ['RP/biomes_client.json'],
+      readText: async () => JSON.stringify({ biomes: { demo: { water_surface_color: '#123456' } } })
+    }
+  })
+  await vi.waitFor(() => expect(f.reads.has(water)).toBe(true))
+  f.reads.get(water)!.resolve(new Uint8Array([1]))
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  f.api.biomeTintOpen[1](true)
+  const projectTint = () => f.api.visibleBiomeTints().find(tint => tint.biomeId === 'demo')
+  await vi.waitFor(() => expect(projectTint()).toBeDefined())
+  const id = projectTint()!.id
+  f.api.selectedBiomeTintId[1](id)
+  f.api.biomeTintEnabled[1](true)
+  await settledTick()
+  setRevision(1)
+  await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  expect(f.api.selectedBiomeTintId[0]()).toBe(id)
+  expect(f.api.biomeTintEnabled[0]()).toBe(true)
+})
+
+it('uses the current tint if the index changes after discovery but before the texture loads', async () => {
+  const [revision, setRevision] = createSignal(0)
+  const textureOverride = 'RP/textures/blocks/custom.png'
+  const f = fixture(false, {
+    textureOverride,
+    context: {
+      revision,
+      requestBiomeTints: async texture => ({
+        atlasKeys: [{ key: revision() ? 'water' : 'grass', texture }],
+        usages: []
+      })
+    }
+  })
+  await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('grass'))
+  setRevision(1)
+  await settledTick()
+  f.reads.get(textureOverride)!.resolve(new Uint8Array([1]))
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+})
+
+it('observes changed pixels while the initial tint request is pending', async () => {
+  const textureOverride = 'RP/textures/blocks/custom.png'
+  const first = Promise.withResolvers<{ atlasKeys: []; usages: [] }>()
+  const f = fixture(false, { textureOverride, context: { requestBiomeTints: () => first.promise } })
+  await vi.waitFor(() => expect(f.reads.has(textureOverride)).toBe(true))
+  f.reads.get(textureOverride)!.resolve(new Uint8Array([1]))
+  await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledOnce())
+  await flushPromises()
+  f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+  f.changes.emit({ path: textureOverride, kind: 'texture', revision: 2 })
+  first.resolve({ atlasKeys: [], usages: [] })
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
+})
+
+it.each(['tint', 'pixels'])('keeps the latest %s during a pending material lookup', async kind => {
+  const [revision, setRevision] = createSignal(0)
+  const textureOverride = 'RP/textures/blocks/custom.png'
+  const catalog = Promise.withResolvers<[]>()
+  const requestMaterials = vi.fn(() => catalog.promise)
+  const f = fixture(false, {
+    textureOverride,
+    context: {
+      revision,
+      requestMaterials,
+      requestBiomeTints: async texture => ({
+        atlasKeys: [{ key: revision() ? 'water' : 'grass', texture }],
+        usages: []
+      })
+    }
+  })
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(requestMaterials).toHaveBeenCalledOnce())
+  if (kind === 'tint') {
+    setRevision(1)
+    await settledTick()
+  } else {
+    f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+    f.changes.emit({ path: textureOverride, kind: 'texture', revision: 2 })
+  }
+  catalog.resolve([])
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  if (kind === 'tint')
+    await vi.waitFor(() => expect(f.api.inferredBiomeTintCategory[0]()).toBe('water'))
+  else await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
+})
+
+it('keeps a texture chosen during first viewer setup when the index refreshes', async () => {
+  const ready = Promise.withResolvers<undefined>()
+  viewerReady = ready.promise
+  const [revision, setRevision] = createSignal(0)
+  const paths = ['RP/textures/entity/a.png', 'RP/textures/entity/b.png']
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: paths }
+    ]
+  } as never)
+  const f = fixture(true, { context: { revision } })
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(viewers).toHaveLength(1))
+  f.api.exposed.selectTexture(paths[1]!)
+  await settledTick()
+  setRevision(1)
+  await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalledTimes(2))
+  ready.resolve(undefined)
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  expect(
+    f.emit.mock.calls.filter(call => call[0] === 'selection-change').at(-1)?.[1]
+  ).toMatchObject({ selectedTexture: paths[1] })
+})
+
+it('ignores a previous texture change during a texture selection', async () => {
+  const paths = ['RP/textures/entity/a.png', 'RP/textures/entity/b.png']
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: paths }
+    ]
+  } as never)
+  const f = fixture(true)
+  await vi.waitFor(() => expect(f.reads.has(paths[0]!)).toBe(true))
+  f.reads.get(paths[0]!)!.resolve(new Uint8Array([1]))
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  f.api.exposed.selectTexture(paths[1]!)
+  await vi.waitFor(() => expect(f.reads.has(paths[1]!)).toBe(true))
+  f.readBytes.mockImplementation(async () => new Uint8Array([3]))
+  f.changes.emit({ path: paths[0]!, kind: 'texture', revision: 2 })
+  await flushPromises()
+  f.reads.get(paths[1]!)!.resolve(new Uint8Array([2]))
+  await flushPromises()
+  await settledTick()
+  await vi.waitFor(() =>
+    expect(
+      f.emit.mock.calls.filter(call => call[0] === 'texture-loaded').at(-1)?.[1]
+    ).toMatchObject({ path: paths[1] })
+  )
+})
+
+it('refreshes a material and base texture together during catalog loading', async () => {
+  const path = 'RP/textures/blocks/lamp.png'
+  const catalog = Promise.withResolvers<[]>()
+  const requestMaterials = vi.fn(() => catalog.promise)
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      {
+        geometryId: 'geometry.test',
+        geometryPath: 'RP/models/test.geo.json',
+        texturePaths: [path],
+        attachableContext: {
+          materials: { default: 'entity_alphatest' },
+          materialTexturePaths: { default: path }
+        }
+      }
+    ]
+  } as never)
+  const f = fixture(true, { context: { requestMaterials } })
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(requestMaterials).toHaveBeenCalledOnce())
+  f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+  f.changes.emit({ path, kind: 'texture', revision: 2 })
+  catalog.resolve([])
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  const viewer = viewers[0]!
+  expect(viewer.texture).toBe('blob:texture-2')
+  expect(viewer.options.materialContext).toMatchObject({ textures: { default: viewer.texture } })
+})
+
+it('keeps new pixels when the picker opens during a grouped material refresh', async () => {
+  const [revision, setRevision] = createSignal(0)
+  const path = 'RP/textures/blocks/water.png'
+  const catalog = Promise.withResolvers<[]>()
+  const requestMaterials = vi.fn().mockResolvedValueOnce([]).mockReturnValue(catalog.promise)
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [path] }
+    ]
+  } as never)
+  const f = fixture(true, { context: { revision, requestMaterials } })
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  setRevision(1)
+  await vi.waitFor(() => expect(requestMaterials).toHaveBeenCalledTimes(2))
+  f.api.biomeTintOpen[1](true)
+  await settledTick()
+  await flushPromises()
+  f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+  f.changes.emit({ path, kind: 'texture', revision: 2 })
+  catalog.resolve([])
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  await vi.waitFor(() => expect(viewers[0]!.texture).toBe('blob:texture-2'))
+})
+
+it('refreshes separate material textures after initial publication', async () => {
+  const path = 'RP/textures/entity/base.png'
+  const glow = 'RP/textures/entity/glow.png'
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      {
+        geometryId: 'geometry.test',
+        geometryPath: 'RP/models/test.geo.json',
+        texturePaths: [path],
+        attachableContext: {
+          materials: { default: 'entity_alphatest' },
+          materialTexturePaths: { glow }
+        }
+      }
+    ]
+  } as never)
+  const f = fixture(true)
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+  const viewer = viewers[0]!
+  viewer.setModel.mockClear()
+  f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+  f.changes.emit({ path: glow, kind: 'texture', revision: 2 })
+  await vi.waitFor(() => expect(viewer.setModel).toHaveBeenCalled())
+  const updated = viewer.setModel.mock.calls.at(-1)?.[2]?.textures?.glow
+  expect(updated).toBeTruthy()
+  expect(updated).not.toBe(viewer.options.materialContext?.textures?.glow)
+})
+
+it('retires a new viewer when reapplying changed pixels fails during startup', async () => {
+  const path = 'RP/textures/entity/base.png'
+  const ready = Promise.withResolvers<undefined>()
+  viewerReady = ready.promise
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [path] }
+    ]
+  } as never)
+  const f = fixture(true)
+  f.readBytes.mockImplementation(async () => new Uint8Array([1]))
+  await vi.waitFor(() => expect(viewers).toHaveLength(1))
+  const viewer = viewers[0]!
+  viewer.setModel.mockRejectedValueOnce(new Error('Invalid model'))
+  f.readBytes.mockImplementation(async () => new Uint8Array([2]))
+  f.changes.emit({ path, kind: 'texture', revision: 2 })
+  ready.resolve(undefined)
+  await vi.waitFor(() => expect(f.api.error[0]()).toBe('Invalid model'))
+  expect(f.api.exposed.isReady()).toBe(false)
+  expect(viewer.dispose).toHaveBeenCalledOnce()
+})

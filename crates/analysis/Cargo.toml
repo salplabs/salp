@@ -1,0 +1,91 @@
+[package]
+name = "salp_analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared language analysis for Salp editor features and lint"
+
+[features]
+script-benchmark = []
+default = ["native"]
+native = ["salp_fs/native", "salp_workspace/native"]
+wasm = ["salp_fs/wasm", "salp_workspace/wasm"]
+
+[dependencies]
+salp_bundled_extensions = { workspace = true, features = ["languages"] }
+salp_extension_host.workspace = true
+salp_editor_types.workspace = true
+salp_bedrock_catalog.workspace = true
+lsp-types = { workspace = true }
+salp_text = { workspace = true }
+salp_typescript.workspace = true
+salp_fs = { workspace = true, default-features = false }
+salp_json = { workspace = true }
+salp_source = { workspace = true }
+salp_bedrock = { workspace = true, features = ["molang"] }
+salp_language_analysis = { workspace = true }
+salp_syntax = { workspace = true }
+salp_molang = { workspace = true }
+salp_mcfunction = { workspace = true }
+salp_workspace = { workspace = true }
+salp_project_config = { workspace = true }
+salp_bedrock_data.workspace = true
+salsa = { workspace = true }
+camino = { workspace = true }
+memchr = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+web-time = { workspace = true }
+
+
+[dev-dependencies]
+criterion.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+salp_fs = { workspace = true, features = ["native"] }
+
+[[bench]]
+name = "json_queries"
+harness = false
+
+[[bench]]
+name = "molang_queries"
+harness = false
+
+[[bench]]
+name = "semantic_token_merge"
+harness = false
+
+[[bench]]
+name = "embedded_json_semantic_range"
+harness = false
+
+[[bench]]
+name = "embedded_positions"
+harness = false
+
+[[bench]]
+name = "completion_object_keys"
+harness = false
+
+[[bench]]
+name = "publish_diagnostics"
+harness = false
+
+[[bench]]
+name = "related_positions"
+harness = false
+
+[[bench]]
+name = "mcfunction_first_completion"
+harness = false
+
+[[bench]]
+name = "molang_arguments"
+harness = false
+
+[[bench]]
+name = "json_completion_after_edit"
+harness = false

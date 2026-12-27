@@ -1,0 +1,24 @@
+import { setContext } from '@solidjs/signals'
+import type { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/featureTabProject'
+
+export function installFeatureTabProject(
+  documents: ReturnType<typeof useIdeWorkspace>,
+  owner: () => object | null
+) {
+  setContext(
+    FeatureTabProjectKey,
+    useFeatureTabProject({
+      owner,
+      revision: () => '1',
+      ready: () => true,
+      indexError: () => null,
+      files: () => documents.files().map(file => ({ path: file.path })),
+      importsState: () => 'ready',
+      packRoots: () => ({}),
+      isDirty: path => documents.hasDirtyResource(path),
+      listGroups: async () => [],
+      openFile: async path => documents.open({ path, content: '{}', preview: false }).tab.id
+    })
+  )
+}

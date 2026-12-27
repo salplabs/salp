@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+/** Package a platform-targeted VSIX containing the CLI and Bedrock data. */
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+const EXTENSION = join(ROOT, 'apps/vscode')
+
+// pnpm is a .cmd launcher on Windows; every argument here is fixed.
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: ROOT,
+    stdio: 'inherit',
+    shell: process.platform === 'win32' && command !== 'cargo',
+    ...options
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited ${result.status}`)
+  return result
+}
+
+if (process.argv.length > 2) {
+  console.log('Usage: pnpm package:platform (from apps/vscode)')
+  process.exit(process.argv.includes('--help') ? 0 : 1)
+}
+run('pnpm', ['install', '--frozen-lockfile', '--filter', 'salp-vscode'])
+const { host: target } = await import('./artifact.mjs')
+if (process.env.SALP_VSIX_TARGET && process.env.SALP_VSIX_TARGET !== target) {
+  throw new Error(`Expected ${process.env.SALP_VSIX_TARGET}, got ${target}`)
+}
+const binary = process.platform === 'win32' ? 'salp.exe' : 'salp'
+run('cargo', ['build', '-p', 'salp_cli', '--release', '--locked'])
+const metadata = JSON.parse(
+  run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8'
+  }).stdout
+)
+const { version } = JSON.parse(readFileSync(join(EXTENSION, 'package.json'), 'utf8'))
+const cli = metadata.packages.find(pkg => pkg.name === 'salp_cli')
+if (cli?.version !== version) throw new Error(`CLI ${cli?.version} must match extension ${version}`)
+mkdirSync(join(EXTENSION, 'bin'), { recursive: true })
+cpSync(join(metadata.target_directory, 'release', binary), join(EXTENSION, 'bin', binary))
+run('cargo', ['bedrock-data', '--out-dir', join(EXTENSION, 'bin'), '--no-stamp'])
+// Only include this release's native files, even after packaging another version.
+const ignore = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8')
+const files = [
+  binary,
+  `salp-bedrock-${version}.bin`,
+  'bedrock-LICENSE.bridge-core',
+  'bedrock-README.md'
+]
+writeFileSync(
+  join(EXTENSION, 'bin', '.vscodeignore'),
+  [ignore, ...files.map(file => `!bin/${file}`), ''].join('\n')
+)
+for (const [command, args] of [
+  ['pnpm', ['test']],
+  ['pnpm', ['build']],
+  [
+    'pnpm',
+    [
+      'exec',
+      'vsce',
+      'package',
+      '--no-dependencies',
+      '--pre-release',
+      '--target',
+      target,
+      '--ignoreFile',
+      'bin/.vscodeignore'
+    ]
+  ],
+  ['node', ['scripts/release.mjs', '--host']]
+])
+  run(command, args, { cwd: EXTENSION })
+console.log(`Packaged VSIX under ${EXTENSION} (binary: bin/${binary})`)

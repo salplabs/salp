@@ -1,0 +1,13 @@
+---
+import { formatDate, type BlogPost } from '../../lib/blog'
+import { readingMinutes } from '../../lib/readingTime'
+
+interface Props {
+  post: BlogPost
+}
+const { data, body = '' } = Astro.props.post
+---
+<p class="post-meta">
+  <time datetime={data.publishedAt.toISOString().slice(0, 10)}>{formatDate(data.publishedAt)}</time>
+  <span>{readingMinutes(body)} min read</span>
+</p>

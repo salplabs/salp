@@ -1,0 +1,25 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Overbite behavior",
+    "description": "What the Overbite does",
+    "uuid": "7fbe05a4-6864-4d53-8f93-ff9037dab0d2",
+    "version": [1, 0, 1],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "e4d72145-470e-4cfc-92d1-0cc70f7aa58a",
+      "version": [1, 0, 1]
+    }
+  ],
+  "dependencies": [
+    { "uuid": "b0078e91-e009-4de5-8922-e6f0547c3484", "version": [1, 0, 1] }
+  ],
+  "metadata": {
+    "authors": ["Salp contributors"],
+    "license": "MIT",
+    "url": "https://salp.app/guides/pull-request-previews"
+  }
+}

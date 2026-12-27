@@ -1,0 +1,81 @@
+name: Publish Salp preview
+description: Keep a comment on each pull request with its playable Minecraft build, from a trusted workflow_run job.
+author: Salp
+branding:
+  icon: message-square
+  color: green
+
+inputs:
+  release:
+    description: Also publish same-repository previews as a pre-release with direct download links (needs contents write). Removed when the pull request closes.
+    default: 'false'
+  token:
+    description: Token with pull-requests write (and contents write for release).
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Find the latest build
+      id: resolve
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/preview.mjs"
+      env:
+        INPUT_PHASE: resolve
+        INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_STATE: ${{ runner.temp }}/salp-preview-state.json
+    - name: Download its files
+      if: ${{ steps.resolve.outputs.download != '' }}
+      # Without them the comment still links the artifacts.
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ steps.resolve.outputs.download }}
+        run-id: ${{ steps.resolve.outputs.run }}
+        github-token: ${{ inputs.token }}
+        path: ${{ runner.temp }}/salp-previews
+    - name: Prepare the preview
+      id: prepare
+      if: ${{ steps.resolve.outputs.found == 'true' }}
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/preview.mjs"
+      env:
+        INPUT_PHASE: prepare
+        INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_STATE: ${{ runner.temp }}/salp-preview-state.json
+        INPUT_DIRECTORY: ${{ runner.temp }}/salp-previews
+        INPUT_PAGE: ${{ runner.temp }}/install-on-phone.html
+        INPUT_VISUALS: ${{ runner.temp }}/before-and-after.html
+    - name: Upload the page for phones
+      id: page
+      if: ${{ steps.prepare.outputs.page != '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.prepare.outputs.page }}
+        archive: false
+        overwrite: true
+        retention-days: ${{ steps.prepare.outputs.days }}
+    - name: Upload the page of before and after
+      id: visuals
+      if: ${{ steps.prepare.outputs.visuals != '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.prepare.outputs.visuals }}
+        archive: false
+        overwrite: true
+        retention-days: ${{ steps.prepare.outputs.days }}
+    - name: Comment
+      if: ${{ steps.resolve.outputs.found == 'true' }}
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/preview.mjs"
+      env:
+        INPUT_PHASE: publish
+        INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_STATE: ${{ runner.temp }}/salp-preview-state.json
+        INPUT_PAGE_URL: ${{ steps.page.outputs.artifact-url }}
+        INPUT_VISUALS_URL: ${{ steps.visuals.outputs.artifact-url }}

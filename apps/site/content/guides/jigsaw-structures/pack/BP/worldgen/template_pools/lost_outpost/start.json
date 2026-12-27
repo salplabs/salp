@@ -1,0 +1,18 @@
+{
+  "format_version": "1.21.100",
+  "minecraft:template_pool": {
+    "description": {
+      "identifier": "depths:lost_outpost/start"
+    },
+    "elements": [
+      {
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "outpost/hub",
+          "projection": "rigid"
+        },
+        "weight": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,110 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"description": "Defines an entity's teleporting behavior.",
+	"type": "object",
+	"title": "Teleport",
+	"properties": {
+		"random_teleports": {
+			"title": "Random Teleports",
+			"description": "If true, the entity will teleport randomly.",
+			"type": "boolean",
+			"default": true
+		},
+		"max_random_teleport_time": {
+			"title": "Maximum Random Teleport Time",
+			"description": "Maximum amount of time in seconds between random teleports.",
+			"type": "number",
+			"default": 20.0
+		},
+		"min_random_teleport_time": {
+			"title": "Minimum Random Teleport Time",
+			"description": "Minimum amount of time in seconds between random teleports.",
+			"type": "number",
+			"default": 0.0
+		},
+		"random_teleport_cube": {
+			"title": "Random Teleport Cube",
+			"description": "Entity will teleport to a random position within the area defined by this cube.",
+			"type": "array",
+			"minItems": 3,
+			"maxItems": 3,
+			"items": [
+				{ "type": "integer", "default": 32 },
+				{ "type": "integer", "default": 16 },
+				{ "type": "integer", "default": 32 }
+			]
+		},
+		"target_distance": {
+			"title": "Target Distance",
+			"description": "Maximum distance the entity will teleport when chasing a target.",
+			"type": "number",
+			"default": 16.0
+		},
+		"target_teleport_chance": {
+			"title": "Target Teleport Chance",
+			"description": "The chance that the entity will teleport between 0.0 and 1.0. 1.0 means 100%.",
+			"type": "number",
+			"default": 1.0
+		},
+		"light_teleport_chance": {
+			"title": "Light Teleport Chance",
+			"description": "Modifies the chance that the entity will teleport if the entity is in daylight.",
+			"type": "number",
+			"default": 0.01
+		},
+		"dark_teleport_chance": {
+			"title": "Dark Teleport Chance",
+			"description": "Modifies the chance that the entity will teleport if the entity is in darkness.",
+			"type": "number",
+			"default": 0.01
+		},
+		"teleports_on_projectile_hit": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.50", "includeBeta": true } },
+			"title": "Teleports on Projectile Hit",
+			"description": "If true, the entity attempts to teleport away from an incoming projectile.",
+			"type": "boolean",
+			"default": false
+		},
+		"projectile_filter": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.50", "includeBeta": true } },
+			"title": "Projectile Filter",
+			"description": "Conditions an incoming projectile must meet to trigger a teleport attempt.",
+			"$ref": "../general/filter.json"
+		},
+		"target_teleport_distance": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } },
+			"title": "Target Teleport Distance",
+			"description": "The minimum and maximum distance the entity can teleport toward the target. Negative values teleport away from the target.",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"min": { "type": "number", "minimum": -32, "maximum": 32 },
+				"max": { "type": "number", "minimum": -32, "maximum": 32 }
+			},
+			"required": ["min", "max"],
+			"default": { "min": 16, "max": 16 }
+		},
+		"target_teleport_offset": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } },
+			"title": "Target Teleport Offset",
+			"description": "The maximum random offset, on each axis and in either direction, added to the teleport direction. The y offset is rounded down to whole blocks.",
+			"type": "array",
+			"items": { "type": "number", "minimum": 0, "maximum": 32 },
+			"minItems": 3,
+			"maxItems": 3,
+			"default": [4, 8, 4]
+		},
+		"on_teleport_sound": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } },
+			"$ref": "../../general/reference/soundEvent.json"
+		},
+		"can_teleport_into_liquid": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } },
+			"title": "Can Teleport Into Liquid",
+			"description": "If true, the entity can teleport into blocks that contain liquids, such as water.",
+			"type": "boolean",
+			"default": false
+		}
+	}
+}

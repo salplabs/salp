@@ -1,0 +1,11 @@
+# Snapshot fixtures include byte-for-byte passthrough output. Keep their source
+# bytes identical on Windows checkouts with core.autocrlf enabled.
+crates/cli/tests/testdata/** text=auto eol=lf
+
+# Unified diffs prefix source tabs with a context space.
+patches/*.patch whitespace=-space-before-tab
+
+# The generated Dash module and its bundled sources are compared byte for byte.
+crates/dash/js/**/*.ts text eol=lf
+crates/dash/js/**/*.js text eol=lf
+crates/dash/dash.js text eol=lf linguist-generated=true

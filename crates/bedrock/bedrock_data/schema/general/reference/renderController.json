@@ -1,0 +1,16 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"anyOf": [
+		{
+			"$ref": "../vanilla/renderController.json"
+		},
+		{
+			"x-salp-reference": {
+				"kind": "renderController",
+				"key": "identifier",
+				"symbolKey": "renderControllerIdentifier"
+			}
+		}
+	]
+}

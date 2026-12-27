@@ -1,0 +1,46 @@
+name: Feature request
+description: Suggest a new capability or an improvement.
+labels: ["type: feature"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Salp would this improve?
+      options:
+        - Not sure
+        - IDE and workspace
+        - Visual editors
+        - Desktop app
+        - Command-line tools
+        - Build pipeline
+        - Language support
+        - Minecraft formats and catalogs
+        - Worlds and structures
+        - VS Code extension
+        - Website and documentation
+        - CI and releases
+      default: 0
+    validations:
+      required: false
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Describe the behavior you would like. Examples or mockups are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or other approaches you have considered.
+    validations:
+      required: false

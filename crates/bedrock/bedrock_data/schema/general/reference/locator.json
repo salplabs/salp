@@ -1,0 +1,82 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"definitions": {
+		"own": {
+			"description": "Locators of the client entities and attachables that run this animation or controller, and of their geometries. Any locator passes when Salp doesn't know all of them.",
+			"anyOf": [
+				{
+					"x-salp-reference": {
+						"kind": "clientEntity",
+						"key": "locator",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"x-salp-reference": {
+						"kind": "attachable",
+						"key": "locator",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"x-salp-reference": {
+						"kind": "geometry",
+						"key": "locator",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier",
+							"through": "geometryIdentifier"
+						}
+					}
+				}
+			]
+		}
+	},
+	"if": {
+		"$ref": "#/definitions/own"
+	},
+	"then": {
+		"anyOf": [
+			{
+				"x-salp-reference": {
+					"kind": "geometry",
+					"key": "locator"
+				}
+			},
+			{
+				"x-salp-reference": {
+					"kind": "clientEntity",
+					"key": "locator"
+				}
+			},
+			{
+				"x-salp-reference": {
+					"kind": "attachable",
+					"key": "locator"
+				}
+			},
+			{
+				"$ref": "../vanilla/locator.json"
+			}
+		]
+	},
+	"else": {
+		"$ref": "#/definitions/own"
+	}
+}

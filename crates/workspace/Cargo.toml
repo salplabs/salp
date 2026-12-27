@@ -1,0 +1,41 @@
+[package]
+name = "salp_workspace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Project source state and nonexecuting indexes"
+
+[features]
+default = ["native"]
+native = ["salp_fs/native", "dep:rayon"]
+wasm = ["salp_fs/wasm"]
+
+[dependencies]
+salp_bundled_extensions.workspace = true
+salp_protocol = { workspace = true }
+regex = { workspace = true }
+rayon = { workspace = true, optional = true }
+miette = { workspace = true }
+salp_project_config = { workspace = true }
+salp_fs = { workspace = true }
+globset = { workspace = true }
+ignore = { workspace = true }
+thiserror = { workspace = true }
+salp_cache = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+futures-util = { workspace = true }
+web-time = { workspace = true }
+similar = { version = "3.3.0", default-features = false, features = ["text"] }
+camino = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+salp_fs = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "snapshot"
+harness = false

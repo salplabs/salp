@@ -1,0 +1,37 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": [
+			"materials",
+			"$"
+		],
+		"filter": [
+			"version",
+			"materials"
+		],
+		"transform": [
+			{
+				"op": "truncateAt",
+				"value": ":"
+			}
+		]
+	},
+	{
+		"cacheKey": "parentIdentifier",
+		"path": [
+			"materials",
+			"$"
+		],
+		"transform": [
+			{
+				"op": "textAfter",
+				"value": ":"
+			}
+		]
+	},
+	{
+		"cacheKey": "definitions",
+		"path": "$",
+		"select": "json"
+	}
+]

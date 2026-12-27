@@ -1,0 +1,104 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "Places a vein of blocks to simulate ore deposits. Despite the name, any block can be placed by this feature. During placement, existing world blocks are checked to see if they can be replaced by the new ore block based on the list provided in the 'may_replace' field. If no 'may_replace' field is specified, the ore block can replace any existing block.",
+	"type": "object",
+	"properties": {
+		"description": {
+			"additionalProperties": false,
+			"type": "object",
+			"properties": {
+				"identifier": {
+					"x-salp-completion": {
+						"source": "template",
+						"parts": [
+							{ "context": "project.namespace" },
+							":",
+							{ "context": "file.stem" }
+						]
+					}
+				}
+			}
+		},
+		"count": { "description": "The number of blocks to be placed.", "type": "number" },
+		"discard_chance_on_air_exposure": {
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } } },
+			"then": {
+				"description": "Chance of discarding placement if neighboring block is air.",
+				"type": "number"
+			}
+		},
+		"may_replace": {
+			"title": "May Replace",
+			"description": "A list of blocks that may be replaced during placement. Omit this field to allow any block to be replaced.",
+			"allOf": [
+				{
+					"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.16.220" } } },
+					"then": { "doNotSuggest": true }
+				},
+				{
+					"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.16.220" } } },
+					"then": {
+						"deprecationMessage": "Deprecated in favor of 'replace_rules' (format_version: v1.16.220)."
+					}
+				},
+				{
+					"if": {
+						"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.16.220" } }
+					},
+					"then": { "type": "array" }
+				},
+				{
+					"if": {
+						"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.16.220" } }
+					},
+					"then": { "items": { "$ref": "../general.json#/definitions/block_reference" } }
+				}
+			]
+		},
+		"places_block": {
+			"title": "Places Block",
+			"description": "Reference to the block to be placed.",
+			"allOf": [
+				{
+					"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.16.220" } } },
+					"then": { "doNotSuggest": true }
+				},
+				{
+					"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.16.220" } } },
+					"then": {
+						"deprecationMessage": "Deprecated in favor of 'replace_rules' (format_version: v1.16.220)."
+					}
+				},
+				{
+					"if": {
+						"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.16.220" } }
+					},
+					"then": { "$ref": "../general.json#/definitions/block_reference" }
+				}
+			]
+		},
+		"replace_rules": {
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.16.220" } } },
+			"then": {
+				"description": "Collection of replace rules that will be checked in order of definition. If a rule is resolved, the rest will not be resolved for that block position.",
+				"type": "array",
+				"items": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"places_block": {
+							"description": "Reference to the block to be placed.",
+							"$ref": "../general.json#/definitions/block_reference"
+						},
+						"may_replace": {
+							"description": "A list of blocks that may be replaced during placement. Omit this field to allow any block to be replaced.",
+							"type": "array",
+							"items": { "$ref": "../general.json#/definitions/block_reference" }
+						}
+					}
+				}
+			}
+		}
+	},
+	"title": "Ore Feature"
+}

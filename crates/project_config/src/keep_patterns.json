@@ -1,0 +1,33 @@
+{
+  "$comment": "Paths and the `salp.check.usedElsewhere` pattern that keeps exactly each, shared by the Rust and extension tests.",
+  "cases": [
+    {
+      "path": "RP/textures/entity/cow.png",
+      "pattern": "RP/textures/entity/cow.png"
+    },
+    {
+      "path": "!RP/a#2*.png",
+      "pattern": "\\!RP/a\\#2\\*.png"
+    },
+    {
+      "path": "RP/a\\b.png",
+      "pattern": "RP/a\\\\b.png"
+    },
+    {
+      "path": "RP/phase?.png",
+      "pattern": "RP/phase\\?.png"
+    },
+    {
+      "path": "RP/cow.png ",
+      "pattern": "RP/cow.png "
+    },
+    {
+      "path": " RP/cow.png",
+      "pattern": " RP/cow.png"
+    },
+    {
+      "path": "RP/café.png",
+      "pattern": "RP/café.png"
+    }
+  ]
+}

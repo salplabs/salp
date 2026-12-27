@@ -1,0 +1,204 @@
+name: Build with Salp
+description: Check a Salp project and upload its Minecraft exports (.mcaddon, .mcworld) for every pull request and push.
+author: Salp
+branding:
+  icon: package
+  color: green
+
+inputs:
+  version:
+    description: Salp version, such as 0.15.0. Pin one for repeatable checks.
+    default: latest
+  working-directory:
+    description: Folder that contains the project's config.json.
+    default: .
+  config:
+    description: Project config file, relative to working-directory.
+    default: config.json
+  check:
+    description: Run salp check and annotate findings.
+    default: 'true'
+  exports:
+    description: Make and upload the exports of the profile.
+    default: 'true'
+  profile:
+    description: Build profile whose exports to make. The built-in ci profile follows release.
+    default: ci
+  deny-warnings:
+    description: Fail when the check finds warnings.
+    default: 'false'
+  retention-days:
+    description: Days to keep the downloads (1–90). 0 uses the repository default.
+    default: '14'
+  cli-path:
+    description: Use this salp binary instead of installing a release (for testing Salp itself).
+    default: ''
+  token:
+    description: Token for reading Salp releases. Avoids anonymous API rate limits.
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Installed Salp CLI version.
+    value: ${{ steps.setup.outputs.version }}
+  report:
+    description: Path to salp-ci.json, with the check's findings and every export's version and SHA-256.
+    value: ${{ steps.report.outputs.report }}
+  exports:
+    description: JSON list of the uploaded exports, each with its file, url and artifact id.
+    value: ${{ steps.report.outputs.exports }}
+  check-passed:
+    description: Whether salp check passed.
+    value: ${{ steps.report.outputs.check-passed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Salp
+      id: setup
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/setup.mjs"
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_CLI_PATH: ${{ inputs.cli-path }}
+        INPUT_TOKEN: ${{ inputs.token }}
+    # The merge commit's parent, for the summary of changes. It only reads, with
+    # the checkout's own access, and the build goes on without it.
+    - name: Fetch the base commit
+      if: ${{ github.event_name == 'pull_request' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        git rev-parse --verify --quiet 'HEAD^2^{commit}' > /dev/null ||
+          git fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA" ||
+          echo "The base commit is not available, so the preview has no comparison with it."
+      env:
+        GIT_TERMINAL_PROMPT: '0'
+    - name: Check and export
+      id: ci
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        args=(ci --config "$SALP_CONFIG" --profile "$SALP_PROFILE")
+        [ "$SALP_CHECK" = true ] || args+=(--no-check)
+        [ "$SALP_EXPORTS" = true ] || args+=(--no-exports)
+        [ "$SALP_DENY_WARNINGS" != true ] || args+=(--deny-warnings)
+        set +e
+        "$SALP_BIN" "${args[@]}"
+        echo "exit=$?" >> "$GITHUB_OUTPUT"
+      env:
+        SALP_BIN: ${{ steps.setup.outputs.path }}
+        SALP_CONFIG: ${{ inputs.config }}
+        SALP_CHECK: ${{ inputs.check }}
+        SALP_PROFILE: ${{ inputs.profile }}
+        SALP_EXPORTS: ${{ inputs.exports }}
+        SALP_DENY_WARNINGS: ${{ inputs.deny-warnings }}
+    - name: Upload file 1
+      id: upload-1
+      if: ${{ steps.ci.outputs.file-1 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.ci.outputs.file-1 }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
+    - name: Upload file 2
+      id: upload-2
+      if: ${{ steps.ci.outputs.file-2 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.ci.outputs.file-2 }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
+    - name: Upload file 3
+      id: upload-3
+      if: ${{ steps.ci.outputs.file-3 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.ci.outputs.file-3 }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
+    - name: Upload file 4
+      id: upload-4
+      if: ${{ steps.ci.outputs.file-4 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.ci.outputs.file-4 }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
+    - name: Upload file 5
+      id: upload-5
+      if: ${{ steps.ci.outputs.file-5 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.ci.outputs.file-5 }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
+    - name: Upload file 6
+      id: upload-6
+      if: ${{ steps.ci.outputs.file-6 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.ci.outputs.file-6 }}
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}
+    - name: Report
+      id: report
+      if: ${{ always() && steps.ci.outcome == 'success' }}
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/report.mjs"
+      env:
+        SALP_CI_EXIT: ${{ steps.ci.outputs.exit }}
+        SALP_CI_REPORT: ${{ steps.ci.outputs.report }}
+        SALP_CI_VISUALS: ${{ steps.ci.outputs.visuals }}
+        SALP_CI_COUNT: ${{ steps.ci.outputs.count }}
+        SALP_RETENTION: ${{ inputs.retention-days }}
+        FILE_1_PATH: ${{ steps.ci.outputs.file-1 }}
+        FILE_1_URL: ${{ steps.upload-1.outputs.artifact-url }}
+        FILE_1_ID: ${{ steps.upload-1.outputs.artifact-id }}
+        FILE_2_PATH: ${{ steps.ci.outputs.file-2 }}
+        FILE_2_URL: ${{ steps.upload-2.outputs.artifact-url }}
+        FILE_2_ID: ${{ steps.upload-2.outputs.artifact-id }}
+        FILE_3_PATH: ${{ steps.ci.outputs.file-3 }}
+        FILE_3_URL: ${{ steps.upload-3.outputs.artifact-url }}
+        FILE_3_ID: ${{ steps.upload-3.outputs.artifact-id }}
+        FILE_4_PATH: ${{ steps.ci.outputs.file-4 }}
+        FILE_4_URL: ${{ steps.upload-4.outputs.artifact-url }}
+        FILE_4_ID: ${{ steps.upload-4.outputs.artifact-id }}
+        FILE_5_PATH: ${{ steps.ci.outputs.file-5 }}
+        FILE_5_URL: ${{ steps.upload-5.outputs.artifact-url }}
+        FILE_5_ID: ${{ steps.upload-5.outputs.artifact-id }}
+        FILE_6_PATH: ${{ steps.ci.outputs.file-6 }}
+        FILE_6_URL: ${{ steps.upload-6.outputs.artifact-url }}
+        FILE_6_ID: ${{ steps.upload-6.outputs.artifact-id }}
+    - name: Upload the preview's details
+      if: ${{ always() && steps.report.outputs.details != '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.report.outputs.details }}
+        archive: false
+        overwrite: true
+        retention-days: ${{ inputs.retention-days }}
+    - name: Upload what changed visually
+      if: ${{ always() && steps.report.outputs.visuals != '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.report.outputs.visuals }}
+        archive: false
+        overwrite: true
+        retention-days: ${{ inputs.retention-days }}

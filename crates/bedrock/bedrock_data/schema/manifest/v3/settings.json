@@ -1,0 +1,235 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Pack Setting",
+	"oneOf": [
+		{
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Label Setting",
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "label"
+				},
+				"text": {
+					"title": "Text",
+					"type": "string",
+					"$ref": "../../general/reference/translationKey.json"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"type",
+				"text"
+			]
+		},
+		{
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Toggle Setting",
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "toggle"
+				},
+				"name": {
+					"title": "Name",
+					"type": "string",
+					"pattern": "^(?!minecraft:)[^\\s:]+:[^\\s:]+$",
+					"patternErrorMessage": "Use `namespace:name` without spaces and with your own namespace, such as `example:my_setting`; `minecraft` is reserved."
+				},
+				"text": {
+					"title": "Text",
+					"type": "string",
+					"$ref": "../../general/reference/translationKey.json"
+				},
+				"default": {
+					"title": "Default",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"type",
+				"name",
+				"text",
+				"default"
+			]
+		},
+		{
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Slider Setting",
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "slider"
+				},
+				"name": {
+					"title": "Name",
+					"type": "string",
+					"pattern": "^(?!minecraft:)[^\\s:]+:[^\\s:]+$",
+					"patternErrorMessage": "Use `namespace:name` without spaces and with your own namespace, such as `example:my_setting`; `minecraft` is reserved."
+				},
+				"text": {
+					"title": "Text",
+					"type": "string",
+					"$ref": "../../general/reference/translationKey.json"
+				},
+				"default": {
+					"title": "Default",
+					"type": "number"
+				},
+				"min": {
+					"title": "Minimum",
+					"type": "number"
+				},
+				"max": {
+					"title": "Maximum",
+					"type": "number"
+				},
+				"step": {
+					"title": "Step",
+					"type": "number",
+					"exclusiveMinimum": 0
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"type",
+				"name",
+				"text",
+				"default",
+				"min",
+				"max",
+				"step"
+			]
+		},
+		{
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Dropdown Setting",
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "dropdown"
+				},
+				"name": {
+					"title": "Name",
+					"type": "string",
+					"pattern": "^(?!minecraft:)[^\\s:]+:[^\\s:]+$",
+					"patternErrorMessage": "Use `namespace:name` without spaces and with your own namespace, such as `example:my_setting`; `minecraft` is reserved."
+				},
+				"text": {
+					"title": "Text",
+					"type": "string",
+					"$ref": "../../general/reference/translationKey.json"
+				},
+				"default": {
+					"title": "Default",
+					"type": "string",
+					"minLength": 1
+				},
+				"options": {
+					"type": "array",
+					"items": {
+						"$ref": "#/definitions/option"
+					},
+					"minItems": 2,
+					"maxItems": 20
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"type",
+				"name",
+				"text",
+				"default",
+				"options"
+			]
+		},
+		{
+			"x-salp-requires": {
+				"targetVersion": [
+					">=",
+					"1.26.50"
+				]
+			},
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Multiselect Setting",
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "multiselect"
+				},
+				"name": {
+					"title": "Name",
+					"type": "string",
+					"pattern": "^(?!minecraft:)[^\\s:]+:[^\\s:]+$",
+					"patternErrorMessage": "Use `namespace:name` without spaces and with your own namespace, such as `example:my_setting`; `minecraft` is reserved."
+				},
+				"text": {
+					"title": "Text",
+					"type": "string",
+					"$ref": "../../general/reference/translationKey.json"
+				},
+				"defaults": {
+					"title": "Defaults",
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"maxItems": 20
+				},
+				"options": {
+					"type": "array",
+					"items": {
+						"$ref": "#/definitions/option"
+					},
+					"minItems": 2,
+					"maxItems": 20
+				},
+				"selection_text": {
+					"x-salp-requires": {
+						"targetVersion": [
+							">=",
+							"1.26.60"
+						]
+					},
+					"title": "Selection Text",
+					"type": "string",
+					"description": "Optional text shown in the selection dropdown instead of the selected items."
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"type",
+				"name",
+				"text",
+				"defaults",
+				"options"
+			]
+		}
+	],
+	"definitions": {
+		"option": {
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Option",
+			"type": "object",
+			"properties": {
+				"name": {
+					"title": "Name",
+					"type": "string",
+					"minLength": 1
+				},
+				"text": {
+					"title": "Text",
+					"type": "string",
+					"minLength": 1,
+					"$ref": "../../general/reference/translationKey.json"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"name",
+				"text"
+			]
+		}
+	}
+}

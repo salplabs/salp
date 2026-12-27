@@ -1,0 +1,156 @@
+import { createSignal, runWithOwner, untrack } from '@solidjs/signals'
+
+import type { EditorServices } from './editorDefinitions'
+
+/** One authored activation may replace its build session without replacing its resources. */
+export function bindProjectEditorServices(
+  initialPorts: EditorServices,
+  initialOwnsProject: () => boolean
+) {
+  type Binding = { ports: EditorServices; ownsProject: () => boolean }
+  type Subscription = { attach(binding: Binding): () => void; release?: () => void }
+  let active = true
+  let binding: Binding | null = { ports: initialPorts, ownsProject: initialOwnsProject }
+  const revision = createSignal(0)
+  const subscriptions = new Set<Subscription>()
+  const isCurrent = (owner: Binding | null): owner is Binding =>
+    active && owner !== null && binding === owner && owner.ownsProject()
+  const current = () => {
+    void revision[0]()
+    return isCurrent(binding) ? binding : null
+  }
+  const assertCurrent = (owner: Binding | null): Binding => {
+    if (!isCurrent(owner)) throw new Error('Editor project activation is closed.')
+    return owner
+  }
+  const call =
+    <Args extends unknown[], Result>(
+      select: (ports: EditorServices) => ((...args: Args) => Result) | undefined,
+      disposeStale?: (result: Awaited<Result>) => void | Promise<void>
+    ) =>
+    async (...args: Args): Promise<Awaited<Result>> => {
+      const owner = assertCurrent(untrack(current))
+      const operation = select(owner.ports)
+      if (!operation) throw new Error('Editor project service is not available.')
+      const result = await operation(...args)
+      if (!isCurrent(owner)) {
+        await disposeStale?.(result)
+        assertCurrent(owner)
+      }
+      return result
+    }
+  function subscribe<Args extends unknown[]>(
+    register: (ports: EditorServices, listener: (...args: Args) => void) => () => void,
+    listener: (...args: Args) => void
+  ) {
+    if (!active) return () => undefined
+    const subscription: Subscription = {
+      attach: owner =>
+        register(owner.ports, (...args) => {
+          if (isCurrent(owner)) listener(...args)
+        })
+    }
+    subscriptions.add(subscription)
+    const owner = untrack(current)
+    if (owner) subscription.release = subscription.attach(owner)
+    return () => {
+      if (!subscriptions.delete(subscription)) return
+      const release = subscription.release
+      subscription.release = undefined
+      release?.()
+    }
+  }
+  function install(next: Binding | null, retiring = false) {
+    binding = next
+    if (retiring) active = false
+    const errors: unknown[] = []
+    for (const subscription of subscriptions) {
+      const release = subscription.release
+      subscription.release = undefined
+      try {
+        release?.()
+      } catch (error) {
+        errors.push(error)
+      }
+      if (!retiring && isCurrent(next)) {
+        try {
+          subscription.release = subscription.attach(next)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+    if (retiring) subscriptions.clear()
+    runWithOwner(null, () => revision[1](previous => previous + 1))
+    if (errors.length)
+      throw new AggregateError(errors, 'Failed to rebind editor project subscriptions.')
+  }
+  const services: EditorServices = {
+    importExternalFile: initialPorts.importExternalFile && call(ports => ports.importExternalFile),
+    get authoredProject() {
+      return current()?.ports.authoredProject
+    },
+    get lspWorkspace() {
+      return current()?.ports.lspWorkspace
+    },
+    set lspWorkspace(workspace) {
+      if (binding) binding.ports.lspWorkspace = workspace
+    },
+    getContext: key => current()?.ports.getContext?.(key) ?? null,
+    readText: initialPorts.readText && call(ports => ports.readText),
+    readBytes: initialPorts.readBytes && call(ports => ports.readBytes),
+    readExternalText: initialPorts.readExternalText && call(ports => ports.readExternalText),
+    readExternalBytes: initialPorts.readExternalBytes && call(ports => ports.readExternalBytes),
+    saveText: initialPorts.saveText && call(ports => ports.saveText),
+    saveBytes: initialPorts.saveBytes && call(ports => ports.saveBytes),
+    createText: initialPorts.createText && call(ports => ports.createText),
+    createBytes: initialPorts.createBytes && call(ports => ports.createBytes),
+    formatText: initialPorts.formatText && call(ports => ports.formatText),
+    deleteFile: initialPorts.deleteFile && call(ports => ports.deleteFile),
+    publishOverlay: initialPorts.publishOverlay && call(ports => ports.publishOverlay),
+    publishBinaryOverlay:
+      initialPorts.publishBinaryOverlay && call(ports => ports.publishBinaryOverlay),
+    parseJsonc: initialPorts.parseJsonc && call(ports => ports.parseJsonc),
+    parseTextureSet: initialPorts.parseTextureSet && call(ports => ports.parseTextureSet),
+    parseMcstructure: initialPorts.parseMcstructure && call(ports => ports.parseMcstructure),
+    assembleJigsawPreview:
+      initialPorts.assembleJigsawPreview && call(ports => ports.assembleJigsawPreview),
+    openMcstructureSession:
+      initialPorts.openMcstructureSession &&
+      call(
+        ports => ports.openMcstructureSession,
+        session => session.close()
+      ),
+    listFiles: initialPorts.listFiles && call(ports => ports.listFiles),
+    webProjectRoot: initialPorts.webProjectRoot && call(ports => ports.webProjectRoot),
+    subscribeBytes:
+      initialPorts.subscribeBytes &&
+      ((path, listener) =>
+        subscribe(
+          (ports, deliver) => ports.subscribeBytes?.(path, deliver) ?? (() => undefined),
+          listener
+        )),
+    subscribeProjectChanges:
+      initialPorts.subscribeProjectChanges &&
+      (listener =>
+        subscribe(
+          (ports, deliver) => ports.subscribeProjectChanges?.(deliver) ?? (() => undefined),
+          listener
+        )),
+    get assetStore() {
+      return current()?.ports.assetStore
+    }
+  }
+  return {
+    services,
+    /** Suspend during the null interval, then bind new requests to the replacement session. */
+    rebind(ports: EditorServices | null, ownsProject: () => boolean = initialOwnsProject) {
+      if (!active) throw new Error('Editor project activation is closed.')
+      install(ports ? { ports, ownsProject } : null)
+    },
+    revoke() {
+      if (!active) return
+      install(null, true)
+    }
+  }
+}

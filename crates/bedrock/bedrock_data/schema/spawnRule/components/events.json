@@ -1,0 +1,124 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "Whose events a spawn rule's condition runs.",
+	"definitions": {
+		"own": {
+			"description": "Those of the entity the rule spawns, or of any entity when Salp doesn't know it.",
+			"properties": {
+				"minecraft:spawn_event": {
+					"properties": {
+						"event": {
+							"$ref": "#/definitions/ownEvent"
+						}
+					}
+				},
+				"minecraft:herd": {
+					"if": {
+						"type": "array"
+					},
+					"then": {
+						"items": {
+							"properties": {
+								"event": {
+									"$ref": "#/definitions/ownEventInList"
+								},
+								"initial_event": {
+									"$ref": "#/definitions/ownEventInList"
+								}
+							}
+						}
+					},
+					"else": {
+						"properties": {
+							"event": {
+								"$ref": "#/definitions/ownEvent"
+							},
+							"initial_event": {
+								"$ref": "#/definitions/ownEvent"
+							}
+						}
+					}
+				}
+			}
+		},
+		"any": {
+			"description": "`minecraft:permute_type` may spawn another entity.",
+			"properties": {
+				"minecraft:spawn_event": {
+					"properties": {
+						"event": {
+							"$ref": "../../general/reference/entityEvent.json"
+						}
+					}
+				},
+				"minecraft:herd": {
+					"if": {
+						"type": "array"
+					},
+					"then": {
+						"items": {
+							"properties": {
+								"event": {
+									"$ref": "../../general/reference/entityEvent.json"
+								},
+								"initial_event": {
+									"$ref": "../../general/reference/entityEvent.json"
+								}
+							}
+						}
+					},
+					"else": {
+						"properties": {
+							"event": {
+								"$ref": "../../general/reference/entityEvent.json"
+							},
+							"initial_event": {
+								"$ref": "../../general/reference/entityEvent.json"
+							}
+						}
+					}
+				}
+			}
+		},
+		"ownEvent": {
+			"type": "string",
+			"if": {
+				"x-salp-reference": {
+					"kind": "entity",
+					"key": "event",
+					"owner": "4/description/identifier"
+				}
+			},
+			"then": {
+				"$ref": "../../general/reference/entityEvent.json"
+			},
+			"else": {
+				"x-salp-reference": {
+					"kind": "entity",
+					"key": "event",
+					"owner": "4/description/identifier"
+				}
+			}
+		},
+		"ownEventInList": {
+			"type": "string",
+			"if": {
+				"x-salp-reference": {
+					"kind": "entity",
+					"key": "event",
+					"owner": "5/description/identifier"
+				}
+			},
+			"then": {
+				"$ref": "../../general/reference/entityEvent.json"
+			},
+			"else": {
+				"x-salp-reference": {
+					"kind": "entity",
+					"key": "event",
+					"owner": "5/description/identifier"
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,110 @@
+[package]
+name = "salp_service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Typed Salp service API shared by CLI, desktop, and WASM hosts"
+
+[features]
+default = ["native", "build", "language", "world", "lint", "bds", "debugger", "vanilla", "device"]
+# Platform dependency features. Threading, Send bounds and world storage
+# backends follow `target_arch`; these only select dependency backends.
+native = [
+    "salp_fs/native",
+    "salp_project/native",
+    "salp_workspace/native",
+    "salp_std?/native",
+    "salp_dash?/native",
+    "salp_lsp?/native",
+    "salp_lint?/native",
+]
+wasm = [
+    "salp_fs/wasm",
+    "salp_project/wasm",
+    "salp_workspace/wasm",
+    "salp_std?/wasm",
+    "salp_dash?/wasm",
+    "salp_lsp?/wasm",
+    "salp_lint?/wasm",
+]
+# Request domains. A disabled domain answers with an unsupported error so
+# split WASM artifacts only link the engines they serve.
+build = ["salp_project/build", "dep:salp_dash", "dep:salp_std", "dep:salp_source", "salp_lint?/plugins"]
+language = ["dep:salp_analysis", "dep:salp_bedrock", "dep:salp_bedrock_formats", "dep:salp_lsp", "dep:salp_source", "dep:salp_typescript", "salp_lint?/language"]
+world = ["dep:salp_world", "dep:salp_bedrock_formats"]
+# Project lint. Language and plugin rules follow the `language` and `build`
+# features, so each browser artifact lints with the engines it links.
+lint = ["dep:salp_lint", "dep:sha2"]
+# Bedrock Dedicated Server test runtime (native hosts only).
+# Its reloads follow the policy of live reload, which `device` owns.
+bds = ["dep:salp_bds", "world", "device"]
+# Minecraft script debugger (native TCP; WASM builds leave this off).
+debugger = ["dep:oxc_sourcemap", "dep:serde"]
+# Send to Device, a LAN page, and Minecraft live reload, which runs its
+# commands over the debugger connection (native hosts only).
+device = ["dep:qrcodegen", "dep:salp_world", "debugger"]
+# Revision-pinned vanilla packs with persistent caches and feature groups.
+vanilla = ["dep:salp_bedrock", "dep:salp_bedrock_formats", "dep:zip", "dep:sha2", "dep:serde"]
+
+[dependencies]
+salp_source = { workspace = true, optional = true }
+salp_host.workspace = true
+salp_bedrock_catalog.workspace = true
+salp_bedrock_data.workspace = true
+salp_protocol = { workspace = true }
+salp_export = { workspace = true }
+salp_fs = { workspace = true, default-features = false }
+salp_project = { workspace = true, default-features = false }
+salp_project_config = { workspace = true }
+salp_dash = { workspace = true, default-features = false, optional = true }
+salp_std = { workspace = true, default-features = false, optional = true }
+salp_analysis = { workspace = true, optional = true }
+salp_typescript = { workspace = true, optional = true }
+salp_lsp = { workspace = true, default-features = false, optional = true }
+salp_lint = { workspace = true, default-features = false, optional = true }
+salp_world = { workspace = true, optional = true }
+salp_bedrock_formats = { workspace = true, optional = true }
+salp_workspace = { workspace = true, default-features = false }
+salp_bedrock = { workspace = true, optional = true }
+salp_knowledge = { workspace = true }
+salp_json = { workspace = true }
+zip = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+miette = { workspace = true }
+camino = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+qrcodegen = { version = "1.8.0", optional = true }
+uuid = { workspace = true }
+futures-channel = "0.3.34"
+futures-util = { workspace = true }
+web-time = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+salp_bds = { workspace = true, optional = true }
+notify = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util"] }
+rayon = { workspace = true }
+same-file = "1.0.6"
+oxc_sourcemap = { version = "11.0.0", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4.81"
+wasm-bindgen = "0.2.131"
+js-sys = "0.3.108"
+
+[dev-dependencies]
+png.workspace = true
+salp_bundler = { workspace = true }
+salsa = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+salp_fs = { workspace = true, features = ["native", "test-support"] }
+tempfile = "3.27.0"
+lsp-types = { workspace = true }
+
+[[bench]]
+name = "generated_adoption"
+harness = false
+required-features = ["build", "language", "native"]

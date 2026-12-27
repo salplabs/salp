@@ -1,0 +1,86 @@
+import { createLifetime } from '~/runtime/owner'
+import { createSignal, onCleanup } from '@solidjs/signals'
+import { mountOwner, flushPromises } from '../../test/owner'
+
+import { expect, it, vi } from 'vitest'
+import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import { createIdeDocuments } from './useIdeDocuments'
+import { useWorkspaceRecovery } from './useWorkspaceRecovery'
+import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
+import type { WorkspaceRecoverySnapshot } from '~/workbench/editor/workspaceRecovery'
+
+it('preserves the last durable drafts when child teardown races a queued checkpoint', async () => {
+  const documents = createIdeDocuments()
+  const registration = configureIdeFeatureEditors(documents.tabHost)
+  const readText = async () => 'original project source'
+  documents.configureDocuments({ readExternalText: readText })
+  documents.tabHost.configureServices({ readText, readExternalText: readText })
+  const project = createSignal({
+    id: 'project',
+    origin: 'native',
+    locationKey: '/project',
+    fs: { readText }
+  } as unknown as OpenedProject)
+  let snapshot: WorkspaceRecoverySnapshot | null = null
+  const save = vi.fn(async (value: WorkspaceRecoverySnapshot) => {
+    snapshot = structuredClone(value)
+  })
+  let blockFlush = false
+  let finishFlush!: () => void
+  let startFlush!: () => void
+  const started = new Promise<void>(resolve => {
+    startFlush = resolve
+  })
+  const gate = new Promise<void>(resolve => {
+    finishFlush = resolve
+  })
+  let recovery!: ReturnType<typeof useWorkspaceRecovery>
+  const wrapper = mountOwner(() => {
+    recovery = useWorkspaceRecovery({
+      documents,
+      project: project[0],
+      publishBinary: vi.fn(),
+      report: vi.fn(),
+      store: { load: async () => null, save },
+      flushEditors: async () => {
+        if (blockFlush) {
+          startFlush()
+          await gate
+        }
+      }
+    })
+    const child = createLifetime()
+    child.run(() => onCleanup(() => documents.resources.clear()))
+  })
+  try {
+    await recovery.open(project[0]())
+    documents.open({ path: 'source.ts', content: await readText(), preview: false })
+    const resource = documents.getResource('source.ts')!
+    await resource.commitSource('durable unsaved draft')
+    await recovery.checkpoint()
+    expect(save).toHaveBeenCalledOnce()
+    await resource.commitSource('new edit awaiting checkpoint')
+    blockFlush = true
+    const pending = recovery.checkpoint()
+    await started
+    wrapper.unmount()
+    expect(documents.resources.list()).toEqual([])
+    finishFlush()
+    await pending
+    await flushPromises()
+    expect(save).toHaveBeenCalledOnce()
+    expect((snapshot as WorkspaceRecoverySnapshot | null)?.drafts).toEqual([
+      {
+        kind: 'text',
+        path: 'source.ts',
+        source: 'durable unsaved draft',
+        baseline: 'original project source'
+      }
+    ])
+  } finally {
+    finishFlush()
+    wrapper.unmount()
+    await registration.close()
+    await documents.dispose()
+  }
+})

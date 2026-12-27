@@ -1,0 +1,33 @@
+[package]
+name = "salp_language_analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared command and translation syntax analysis"
+
+[dependencies]
+salp_syntax.workspace = true
+memchr.workspace = true
+salp_fs.workspace = true
+smallvec.workspace = true
+oxc = { version = "0.164.0", default-features = false }
+
+[dev-dependencies]
+# The command AST probe example reports its measurements as JSON.
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "command_ast"
+harness = false
+
+[[bench]]
+name = "ignores"
+harness = false
+
+[[bench]]
+name = "lang"
+harness = false

@@ -1,0 +1,78 @@
+[package]
+name = "salp_world"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Minecraft Bedrock world discovery and push/pull sync for Salp projects"
+
+[dependencies]
+salp_bedrock_formats.workspace = true
+salp_json = { workspace = true }
+salp_fs = { workspace = true }
+camino = { workspace = true }
+sha2 = { workspace = true }
+salp_protocol = { workspace = true }
+salp_project_config = { workspace = true }
+salp_bedrock = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+indexmap = { workspace = true }
+thiserror = { workspace = true }
+miette = { workspace = true }
+rayon = { workspace = true }
+base64 = { workspace = true }
+crc32c = "0.6"
+
+# Read-only access to Bedrock world LevelDB databases. The Bedrock fork of
+# LevelDB stores table blocks with zlib/raw-deflate instead of snappy, so the
+# compressor list mirrors Mojang's IDs (0 none / 2 zlib / 4 raw deflate).
+# Native builds use the posix env; browser builds compile without the "fs"
+# feature (fs2 does not build for wasm32) and run on MemEnv snapshots.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+salp_host = { workspace = true }
+rusty-leveldb = { version = "4.0.2", default-features = true }
+# zlib-rs inflates table blocks about twice as fast as miniz_oxide; opening a
+# world inflates every block to build the sub-chunk index.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+tempfile = "3.27.0"
+reflink-copy = "0.1.35"
+
+# Exclusive world installs on macOS and Linux, plus LevelDB locking on Linux.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["fs"] }
+
+# Keeps the window in front while Minecraft follows a link.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rusty-leveldb = { version = "4.0.2", default-features = false, features = [] }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+# Enable rand 0.8 (via rusty-leveldb) in browsers; newer getrandom cannot unify this feature.
+getrandom = { version = "0.2.17", features = ["js"] }
+# Browser world sessions snapshot the db directory through a ProjectFs.
+
+[dev-dependencies]
+salp_fs = { workspace = true, features = ["test-support"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "world"
+harness = false
+
+[[bench]]
+name = "column_cache"
+harness = false
+
+[[bench]]
+name = "lod"
+harness = false
+
+[package.metadata.cargo-machete]
+ignored = ["getrandom"]

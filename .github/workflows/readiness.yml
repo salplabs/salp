@@ -1,0 +1,59 @@
+name: Readiness
+
+# Dry-run packaging rehearsal. Uploads CI artifacts only — does not
+# create tags, GitHub Releases, npm publishes, or marketplace uploads.
+
+on:
+  # Temporarily disabled for pull request events.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: ${{ !github.event.repository.private }}
+    name: Verify readiness gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: node .github/scripts/verify.mjs full --area tools
+      - run: node .github/scripts/verify.mjs full --area architecture
+
+  native-package:
+    if: ${{ !github.event.repository.private }}
+    uses: ./.github/workflows/cli.yml
+
+  vscode:
+    if: ${{ !github.event.repository.private }}
+    needs: verify
+    uses: ./.github/workflows/vscode.yml
+
+  wasm:
+    if: ${{ !github.event.repository.private }}
+    needs: verify
+    name: Package WASM npm tarball
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: pnpm -C packages/salp-wasm package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: readiness-salp-wasm
+          path: salp-wasm-npm.tar.gz

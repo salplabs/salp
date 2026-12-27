@@ -1,0 +1,11 @@
+{
+  "resource_pack_name": "lost-outpost",
+  "texture_name": "atlas.terrain",
+  "padding": 8,
+  "num_mip_levels": 4,
+  "texture_data": {
+    "outpost_bricks": { "textures": "textures/blocks/outpost_bricks" },
+    "outpost_floor": { "textures": "textures/blocks/outpost_floor" },
+    "outpost_lamp": { "textures": "textures/blocks/outpost_lamp" }
+  }
+}

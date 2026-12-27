@@ -1,0 +1,15 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"required": ["particle_effect", "format_version"],
+	"title": "Particle",
+	"description": "A Minecraft Bedrock particle effect definition.",
+	"allOf": [
+		{
+			"properties": {
+				"format_version": { "type": "string", "x-salp-version": { "target": true } }
+			}
+		},
+		{ "$ref": "./definition.json" }
+	]
+}

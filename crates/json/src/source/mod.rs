@@ -1,0 +1,87 @@
+//! Lightweight source-level JSONC analysis used by editor integrations.
+//!
+//! Unlike [`JsonDocument`](crate::JsonDocument)'s tree, this token stream keeps
+//! comments and source ranges. It is tolerant of incomplete documents so an
+//! editor can still offer outline, folding, highlighting, and formatting while
+//! a document is being typed.
+//!
+//! Recovery contract: the token stream is the one the document parser's
+//! lexer produces (see [`JsonDocument::parse_with_tokens`](crate::JsonDocument::parse_with_tokens)),
+//! for valid and malformed input alike. Tokens are sorted, do not overlap,
+//! and cover every byte that is not whitespace; an unterminated string ends
+//! at its line break, as the parser reads it.
+
+use std::ops::Range;
+
+mod document;
+mod format;
+mod index;
+mod path;
+
+#[cfg(test)]
+mod tests;
+
+pub use crate::document::for_each_token;
+pub use document::{json_path_at, JsonSource};
+pub use format::{format_jsonc, format_jsonc_with_tokens, minify_json, Indent};
+pub use index::JsonSourceIndex;
+pub use path::{json_pointer_at, json_pointer_at_with_tokens, JsonPathSegment};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonSourceTokenKind {
+    String,
+    Number,
+    Keyword,
+    Comment,
+    OpenObject,
+    CloseObject,
+    OpenArray,
+    CloseArray,
+    Colon,
+    Comma,
+    /// Content that is not JSON: a bare word, a stray character, a lone
+    /// `-`. Adjacent invalid content is one token.
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonSourceToken {
+    pub kind: JsonSourceTokenKind,
+    pub range: Range<usize>,
+}
+
+impl JsonSourceToken {
+    /// For a string token of `source`: the range between its quotes, and
+    /// whether a closing quote ends it. A string still being typed (a lone
+    /// `"`, or one the line ends) has no closing quote; its contents run to
+    /// the token's end.
+    pub fn string_contents(&self, source: &str) -> (Range<usize>, bool) {
+        let Range { start, end } = self.range.clone();
+        let bytes = source.as_bytes();
+        // The opening quote is never the closing one, and an odd run of
+        // backslashes before a final quote escapes it.
+        let closed = end >= start + 2
+            && bytes.get(end - 1) == Some(&b'"')
+            && bytes[start + 1..end - 1]
+                .iter()
+                .rev()
+                .take_while(|byte| **byte == b'\\')
+                .count()
+                % 2
+                == 0;
+        let contents_end = if closed { end - 1 } else { end };
+        ((start + 1).min(contents_end)..contents_end, closed)
+    }
+}
+
+/// Every token of `source`. The parser's lexer defines the token stream for
+/// all input, so editor views and the document agree on where strings,
+/// numbers and delimiters are, also in malformed input.
+pub(crate) fn scan_tokens(source: &str) -> Vec<JsonSourceToken> {
+    scan_tokens_before(source, source.len())
+}
+
+/// The tokens that start before `offset`.
+pub(crate) fn scan_tokens_before(source: &str, offset: usize) -> Vec<JsonSourceToken> {
+    crate::document::lex_tokens(source, offset)
+}

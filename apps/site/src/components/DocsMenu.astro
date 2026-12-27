@@ -1,0 +1,28 @@
+---
+import { Icon } from 'astro-icon/components'
+import DocsNav from './DocsNav.astro'
+import { findDocsBreadcrumb, type DocsNavItem } from '../lib/docs'
+import { publicPath } from '../lib/seo'
+
+/** A bar under the header that names the open docs page and lists the others, where the sidebar has no room. */
+interface Props {
+  navigation: DocsNavItem[]
+}
+const { navigation } = Astro.props
+const [section, page] = findDocsBreadcrumb(navigation, publicPath(Astro.url)).slice(1)
+---
+<details class="docs-menu lg:hidden" data-menu>
+  <summary aria-label={`Documentation pages, now on ${page?.label ?? 'Docs'}`}>
+    <span class="truncate">{section?.label ?? 'Docs'}</span>
+    {page && <Icon name="lucide:chevron-right" class="size-4 text-[var(--faint)]" aria-hidden="true" />}
+    {page && <span class="truncate font-medium text-[var(--ink)]">{page.label}</span>}
+    <Icon name="lucide:chevron-down" class="docs-menu-arrow ml-auto size-5" aria-hidden="true" />
+  </summary>
+  <nav class="docs-menu-panel" aria-label="Documentation" data-menu-list>
+    <DocsNav navigation={navigation} />
+  </nav>
+</details>
+
+<script>
+  import '../lib/menus'
+</script>

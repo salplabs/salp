@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Ship's Biscuit behavior",
+    "description": "What the Ship's Biscuit does",
+    "uuid": "6a06cdf5-3476-4f0c-9847-77334ac6f1de",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "072697de-4ca5-425d-9dba-85919651d0fa",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "839b9988-93f1-477a-ac60-edd1276e3833",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/salp-app"
+  }
+}

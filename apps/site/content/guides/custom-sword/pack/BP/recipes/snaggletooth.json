@@ -1,0 +1,14 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:recipe_shaped": {
+    "description": { "identifier": "depths:snaggletooth" },
+    "tags": ["crafting_table"],
+    "pattern": ["B", "B", "S"],
+    "key": {
+      "B": { "item": "minecraft:bone_block" },
+      "S": { "item": "minecraft:stick" }
+    },
+    "unlock": [{ "item": "minecraft:bone_block" }],
+    "result": { "item": "depths:snaggletooth" }
+  }
+}

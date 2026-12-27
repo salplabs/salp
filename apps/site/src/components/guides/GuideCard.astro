@@ -1,0 +1,22 @@
+---
+import type { CollectionEntry } from 'astro:content'
+import { guideImage, guidePath } from '../../lib/guides'
+
+interface Props {
+  guide: CollectionEntry<'guides'>
+}
+const { id, data } = Astro.props.guide
+// Image processing would keep only the first frame, so both pictures are served as they are.
+const preview = guideImage(`${id}/preview.webp`)
+const still = guideImage(`${id}/preview-still.webp`)
+---
+<a class="guide-card" href={guidePath(id)}>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset={still.src} />
+    <img src={preview.src} width={preview.width} height={preview.height} alt="" />
+  </picture>
+  <div>
+    <h3>{data.title}</h3>
+    <p>{data.description}</p>
+  </div>
+</a>

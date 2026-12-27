@@ -1,0 +1,21 @@
+---
+import { Code } from 'astro:components'
+import { excerpt } from '../../lib/excerpt'
+import { guideFile } from '../../lib/guides'
+import { shikiColors } from '../../lib/shiki.mjs'
+
+interface Props {
+  /** A file of a guide's pack, as `<guide>/pack/<file>`. */
+  file: string
+  /** Text in the first and last line to show. Without `to` it is one line or block, and without both the whole file. */
+  from?: string
+  to?: string
+}
+const { file, from, to } = Astro.props
+const code = excerpt(guideFile(file), from, to)
+const lang = file.endsWith('.json') ? 'json' : file.endsWith('.js') ? 'js' : 'ini'
+---
+<figure class="pack-file">
+  <figcaption>{file.slice(file.indexOf('/pack/') + 6)}{from && <span>excerpt</span>}</figcaption>
+  <Code code={code} lang={lang} themes={shikiColors.themes} defaultColor={false} />
+</figure>

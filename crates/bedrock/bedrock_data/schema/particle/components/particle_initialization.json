@@ -1,0 +1,19 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Particle Initialize",
+	"description": "Expressions evaluated during particle updates and rendering.",
+	"additionalProperties": false,
+	"type": "object",
+	"properties": {
+		"per_update_expression": {
+			"title": "Per Update Expression",
+			"description": "Runs once for every particle update.",
+			"$ref": "../../molang/embedded.json"
+		},
+		"per_render_expression": {
+			"title": "Per Render Expression",
+			"description": "Runs once for every particle render update.",
+			"$ref": "../../molang/embedded.json"
+		}
+	}
+}

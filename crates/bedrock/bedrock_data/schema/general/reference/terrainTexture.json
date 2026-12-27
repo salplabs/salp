@@ -1,0 +1,23 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"anyOf": [
+		{
+			"x-salp-reference": {
+				"kind": "terrainTexture",
+				"key": "texture",
+				"symbolKey": "texture"
+			}
+		},
+		{
+			"$ref": "../vanilla/terrainTexture.json"
+		},
+		{
+			"x-salp-reference": {
+				"kind": "flipbookTexture",
+				"key": "texture",
+				"symbolKey": "texture"
+			}
+		}
+	]
+}

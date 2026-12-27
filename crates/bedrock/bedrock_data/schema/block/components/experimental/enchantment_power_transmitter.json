@@ -1,0 +1,6 @@
+{
+	"title": "Enchantment Power Transmitter",
+	"type": "boolean",
+	"description": "Allows enchanting power to pass through the block.",
+	"default": false
+}

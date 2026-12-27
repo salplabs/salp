@@ -1,0 +1,16 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"minecraft:on_actor_enter": {
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.17.30" } } },
+			"then": { "$ref": "./on_actor_enter.json" }
+		},
+		"minecraft:on_actor_leave": {
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.17.30" } } },
+			"then": { "$ref": "./on_actor_leave.json" }
+		},
+		"minecraft:fog": { "$ref": "./fog.json" },
+		"minecraft:bounds": { "$ref": "./bounds.json" }
+	}
+}

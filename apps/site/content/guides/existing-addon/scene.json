@@ -1,0 +1,21 @@
+{
+  "geometry": "model.geo.json",
+  "texture": "model.png",
+  "animation": { "file": "model.animation.json", "clip": "animation.sea_chest.unpack" },
+  "anchor": 14.5,
+  "size": 38,
+  "tracks": {
+    "built": [{ "at": 0, "value": 1 }],
+    "painted": [{ "at": 0, "value": 1 }],
+    "time": [
+      { "at": 0, "value": 0 },
+      { "at": 1, "value": 1 },
+      { "at": 2, "value": 2 },
+      { "at": 3, "value": 3 },
+      { "at": 4, "value": 4 },
+      { "at": 5, "value": 5 }
+    ],
+    "turn": [{ "at": 0, "value": 3.55 }, { "at": 5, "value": 2.8 }],
+    "tilt": [{ "at": 0, "value": 0.32 }]
+  }
+}

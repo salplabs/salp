@@ -1,0 +1,64 @@
+name: Bug report
+description: Report something that is not working as expected.
+labels: ["type: bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where does the problem occur?
+      options:
+        - Not sure
+        - IDE and workspace
+        - Visual editors
+        - Desktop app
+        - Command-line tools
+        - Build pipeline
+        - Language support
+        - Minecraft formats and catalogs
+        - Worlds and structures
+        - VS Code extension
+        - Website and documentation
+        - CI and releases
+      default: 0
+    validations:
+      required: false
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Describe the problem. Include screenshots or relevant error messages if useful.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a small example or sample project if possible.
+      placeholder: |
+        1. Open ...
+        2. Change ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Salp version, commit, or URL you are using, if known.
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, browser or editor version, and Minecraft version if relevant.
+    validations:
+      required: false

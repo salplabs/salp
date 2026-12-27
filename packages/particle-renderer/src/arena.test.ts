@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vite-plus/test'
+import { Quaternion, Vector3 } from 'three'
+import { ParticleArena } from './arena'
+
+describe('ParticleArena', () => {
+  it('grows, swap-removes, reuses slots, and keeps the inspection array stable', () => {
+    const arena = new ParticleArena(4, 2)
+    const inspection = arena.activeParticles
+    const first = arena.acquire()!
+    const second = arena.acquire()!
+    const third = arena.acquire()!
+
+    expect(arena.activeParticles).toBe(inspection)
+    expect(arena.activeCount).toBe(3)
+    expect(arena.capacity).toBe(4)
+    expect(arena.stats.growths).toBe(1)
+    expect(arena.stats.poolMisses).toBe(1)
+
+    arena.release(first)
+    expect(arena.activeParticles).toBe(inspection)
+    expect(arena.activeCount).toBe(2)
+    expect(third.activeIndex).toBe(0)
+    expect(second.activeIndex).toBe(1)
+
+    const reused = arena.acquire()!
+    expect(reused.slot).toBe(first.slot)
+    expect(arena.activeCount).toBe(3)
+    expect(third.activeIndex).toBe(0)
+  })
+
+  it('gives every slot its own spawn rotation', () => {
+    const arena = new ParticleArena(4, 2)
+    const first = arena.acquire()!
+    const second = arena.acquire()!
+    const grown = arena.acquire()!
+
+    first.spawnRotation.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2)
+    second.spawnRotation.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 3)
+
+    expect(first.spawnRotation).not.toBe(second.spawnRotation)
+    expect(first.spawnRotation.equals(second.spawnRotation)).toBe(false)
+    expect(grown.spawnRotation.equals(new Quaternion())).toBe(true)
+  })
+
+  it('has no growth or pool misses after a warmed burst', () => {
+    const arena = new ParticleArena(8, 4)
+    const firstBurst = Array.from({ length: 8 }, () => arena.acquire()!)
+    firstBurst.forEach(particle => arena.release(particle))
+    arena.resetStats()
+    Array.from({ length: 8 }, () => arena.acquire()!)
+
+    expect(arena.stats).toEqual({ capacity: 8, growths: 0, poolMisses: 0 })
+  })
+
+  it('keeps pooled state and inspection views valid across growth', () => {
+    const arena = new ParticleArena(4, 1)
+    const first = arena.acquire()!
+    first.worldPosition.set(1, 2, 3)
+    first.age = 0.25
+    const inspection = arena.activeInspections
+
+    arena.acquire()
+
+    expect(first.worldPosition.toArray()).toEqual([1, 2, 3])
+    expect(first.age).toBeCloseTo(0.25)
+    expect(arena.activeInspections).toBe(inspection)
+    expect(inspection[0]!.worldPosition).toBe(first.worldPosition)
+  })
+})

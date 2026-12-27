@@ -1,0 +1,8 @@
+{
+  "$schema": "https://salp.app/schemas/extension-manifest.v1.schema.json",
+  "id": "example-ui-extension",
+  "name": "Example Notes",
+  "version": "1.0.0",
+  "description": "A sidebar, window, commands, and scoped storage.",
+  "contributes": { "ui": { "path": "src/index.tsx" } }
+}

@@ -1,0 +1,765 @@
+import { createContext, createSignal, runWithOwner } from '@solidjs/signals'
+
+import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salpland/ui'
+import { isMacPlatform, normalizeKeyboardShortcut } from './keyboard'
+import { browserStorage, readStored, removeStored, writeStored } from './persistentStorage'
+
+/** One key combination, pressed at once. */
+export type KeybindStroke = {
+  key: string
+  /** Primary application modifier: Command on macOS, Control elsewhere. */
+  primary?: boolean
+  shift?: boolean
+  alt?: boolean
+}
+
+/** A shortcut: one stroke, or a VS Code-style chord such as `Mod+K S` when `second` is set. */
+export type ActionKeybind = KeybindStroke & { second?: KeybindStroke }
+
+/** Something shortcuts can trigger, as the chord tracker sees it. */
+export type KeybindTarget = {
+  keybinds: readonly ActionKeybind[]
+  /** The user chose these shortcuts, so they win over defaults that need the same first stroke. */
+  customized: boolean
+  /** Omitted when the focused surface runs the command from the marked key event itself. */
+  run?: () => void
+}
+
+export type ActionContext<Target = unknown> = {
+  hasProject: boolean
+  dirtyCount: number
+  actionRevision?: number
+  /** True when the keyboard/native invocation originated in the focused editor group. */
+  editorFocused?: boolean
+  /** A form or generic rich-text input owns standard native Edit commands. */
+  nativeInputFocused?: boolean
+  /** Selected form/UI text owns Copy independently of editor focus. */
+  nativeCopyAvailable?: boolean
+  /** The focused text editor pastes through the native paste event. */
+  nativePasteAvailable?: boolean
+  /** Optional target supplied by contextual surfaces such as tabs or explorer rows. */
+  target?: Target
+  editorGroupId?: string
+}
+
+/** Context is supplied by the owning editor group, never the last focused pane. */
+export const actionContextKey = createContext<(() => ActionContext) | null>(null, 'action-context')
+
+export type ActionValue<T> = T | (() => T)
+
+export type IdeActionColor =
+  | 'error'
+  | 'primary'
+  | 'secondary'
+  | 'success'
+  | 'info'
+  | 'warning'
+  | 'neutral'
+
+export type IdeActionSurface = 'tabBar' | 'menu' | 'command' | 'contextMenu'
+
+type IdeActionCommon = {
+  id: string
+  title: ActionValue<string>
+  category?: string
+  icon?: ActionValue<string>
+  color?: IdeActionColor
+  tooltip?: ActionValue<string>
+  keywords?: string[]
+  /** Stable preference identity for commands whose internal IDs were migrated. */
+  keybindId?: string
+  defaultKeybind?: ActionKeybind
+  surfaces?: Partial<Record<IdeActionSurface, boolean>>
+  /** Explicit top-level application menu group. Categories stay command-only. */
+  menuGroup?: string | false
+  menuSection?: string
+  /** Visual emphasis only; it does not make an action a toggle. */
+  active?: ActionValue<boolean>
+  /**
+   * A count or short label on the action's toolbar button, e.g. the number of
+   * problems. Hidden when empty, zero or undefined.
+   */
+  badge?: ActionValue<string | number | null | undefined>
+  /** Badge color; defaults to the action's color. */
+  badgeColor?: ActionValue<IdeActionColor>
+  submenu?: IdeActionGroup[] | (() => IdeActionGroup[])
+  /** Keep a submenu visible, disabled, when it has no entries instead of dropping it. */
+  keepWhenEmpty?: boolean
+  /** Secondary text shown under the title in menus that support it. */
+  description?: ActionValue<string | undefined>
+  /** An everyday action context menus show in their icon bar. */
+  quick?: boolean
+  /** Keyboard/native invocations require focus in the owning editor group. */
+  requiresEditorFocus?: boolean
+  when?: (ctx: ActionContext) => boolean
+  disabled?: ActionValue<boolean>
+  run?: (ctx?: ActionContext) => void | Promise<void>
+}
+
+/** Toggle semantics are explicit and do not conflict with structural entry `type`. */
+type IdeActionControl =
+  | { control?: 'button'; pressed?: never }
+  | { control: 'toggle'; pressed: ActionValue<boolean> }
+export type IdeAction = IdeActionCommon & IdeActionControl
+
+export type IdeActionDivider = { type: 'divider' }
+/**
+ * A search field in an editor's action bar (e.g. "Find a setting"). It is a
+ * toolbar control only: menus and the command palette skip it.
+ */
+export type IdeActionSearch = {
+  type: 'search'
+  id: string
+  label: string
+  placeholder?: string
+  value: ActionValue<string>
+  onInput: (value: string) => void
+  /** Escape or Enter inside the field. */
+  onKeydown?: (event: KeyboardEvent) => void
+}
+export type IdeActionEntry = IdeAction | IdeActionDivider | IdeActionSearch
+
+export type IdeActionGroup = {
+  id: string
+  label?: string
+  /** How actions in this group are presented in compact editor toolbars. */
+  displayMode?: 'compact' | 'expanded'
+  /** Toolbar placement for editor-local actions. */
+  placement?: 'start' | 'end'
+  actions: IdeAction[]
+  /** Explicitly ordered actions and dividers. `actions` remains a compatibility shorthand. */
+  entries?: IdeActionEntry[]
+}
+
+type IdeActionSource = {
+  actions?: () => IdeAction[]
+  groups?: () => IdeActionGroup[]
+}
+
+export type MenuEntry =
+  | { type: 'action'; action: IdeAction }
+  | { type: 'separator' }
+  | {
+      type: 'submenu'
+      /** The action that opens this submenu. */
+      actionId?: string
+      label: string
+      icon?: string
+      color?: IdeActionColor
+      badge?: string
+      badgeColor?: IdeActionColor
+      description?: string
+      disabled?: boolean
+      entries: MenuEntry[]
+    }
+
+export type IdeMenuGroup = {
+  id: string
+  label?: string
+  /** Normalized recursive entries shared by browser and native menu renderers. */
+  entries: MenuEntry[]
+}
+
+type ActionMatch = { action: IdeAction; score: number }
+
+const IDE_MENU_GROUP_ORDER = ['File', 'Edit', 'View', 'Run', 'Build', 'Help'] as const
+const IDE_MENU_GROUP_INDEX = new Map<string, number>(
+  IDE_MENU_GROUP_ORDER.map((label, index) => [label, index])
+)
+
+const KEYBIND_CHANGE_EVENT = 'salp:keybind-change'
+
+function keybindStorageKey(actionId: string) {
+  return `salp-ide-keybind:${actionId}`
+}
+
+type KeybindOwner = Pick<IdeAction, 'id' | 'keybindId' | 'defaultKeybind'>
+
+/** The user's shortcuts for an action; an empty list unbinds it, undefined keeps the defaults. */
+function readKeybindOverride(storageId: string): ActionKeybind[] | undefined {
+  try {
+    const raw = readStored(browserStorage(), keybindStorageKey(storageId))
+    if (!raw) return undefined
+    const parsed: unknown = JSON.parse(raw)
+    // Overrides stored a single shortcut before an action could have several.
+    const values = Array.isArray(parsed) ? parsed : [parsed]
+    const keybinds = values.map(normalizeKeybind)
+    if (keybinds.every(bind => bind)) return keybinds as ActionKeybind[]
+  } catch {
+    // Ignore corrupt overrides.
+  }
+  return undefined
+}
+
+/** Every shortcut that triggers an action, in the order the user arranged them. */
+export function resolveKeybinds(
+  action: KeybindOwner,
+  defaults: readonly ActionKeybind[] = action.defaultKeybind ? [action.defaultKeybind] : []
+): readonly ActionKeybind[] {
+  return readKeybindOverride(action.keybindId ?? action.id) ?? defaults
+}
+
+/** The first shortcut, for menus and hints that show only one. */
+export function resolveKeybind(action: KeybindOwner): ActionKeybind | undefined {
+  return resolveKeybinds(action)[0]
+}
+
+export function hasKeybindOverride(storageId: string): boolean {
+  return readKeybindOverride(storageId) !== undefined
+}
+
+/** Replaces an action's shortcuts; `[]` unbinds it and null restores its defaults. */
+export function setKeybindOverride(actionId: string, keybinds: readonly ActionKeybind[] | null) {
+  const key = keybindStorageKey(actionId)
+  const storage = browserStorage()
+  const normalized = keybinds?.map(normalizeKeybind).filter((bind): bind is ActionKeybind => !!bind)
+  if (!normalized) removeStored(storage, key)
+  else
+    writeStored(
+      storage,
+      key,
+      JSON.stringify(
+        normalized.filter(
+          (bind, index) => normalized.findIndex(other => sameKeybind(other, bind)) === index
+        )
+      )
+    )
+  window.dispatchEvent(new Event(KEYBIND_CHANGE_EVENT))
+}
+
+export function actionKeybindFromEvent(
+  event: KeyboardEvent,
+  mac = isMacPlatform()
+): KeybindStroke | undefined {
+  if (
+    event.isComposing ||
+    event.repeat ||
+    !event.key ||
+    /^(Meta|OS|Control|Shift|Alt|AltGraph|Fn|FnLock|Hyper|Super|Symbol|SymbolLock|Dead|Unidentified|Process)$/.test(
+      event.key
+    )
+  )
+    return undefined
+  const secondaryCommand = mac ? event.ctrlKey : event.metaKey
+  if (secondaryCommand) return undefined
+  const normalized = normalizeKeyboardShortcut(event, mac)
+  return {
+    key: normalized.key.length === 1 ? normalized.key.toLowerCase() : normalized.key,
+    primary: mac ? event.metaKey : event.ctrlKey,
+    shift: event.shiftKey || undefined,
+    alt: normalized.alt || undefined
+  }
+}
+
+/** Modifiers held during a key event, as display parts, while a recording waits for its key. */
+export function heldModifierParts(
+  event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>,
+  mac = isMacPlatform()
+): string[] {
+  const parts = displayKeybindParts(
+    {
+      key: '',
+      primary: mac ? event.metaKey : event.ctrlKey,
+      alt: event.altKey,
+      shift: event.shiftKey
+    },
+    mac
+  )
+  return parts.filter(Boolean)
+}
+
+/**
+ * What a key event adds to a shortcut being recorded. `first` is the stroke recorded so far:
+ * the next one turns it into a chord, and until then it can be saved on its own.
+ */
+export function recordKeybind(
+  event: KeyboardEvent,
+  first?: KeybindStroke,
+  mac = isMacPlatform()
+): { keys: string[]; complete: boolean; bind?: ActionKeybind } {
+  const stroke = event.type === 'keydown' ? actionKeybindFromEvent(event, mac) : undefined
+  const held = heldModifierParts(event, mac)
+  const bind = first && stroke ? { ...first, second: stroke } : (stroke ?? first)
+  if (bind && (stroke || !held.length))
+    return { keys: displayKeybindParts(bind, mac), complete: true, bind }
+  const lead = first ? [...displayKeybindParts(first, mac), CHORD_SEPARATOR] : []
+  return { keys: [...lead, ...held], complete: false, bind }
+}
+
+function sameStroke(a: KeybindStroke, b: KeybindStroke): boolean {
+  return (
+    a.key.toLowerCase() === b.key.toLowerCase() &&
+    !!a.primary === !!b.primary &&
+    !!a.shift === !!b.shift &&
+    !!a.alt === !!b.alt
+  )
+}
+
+export function sameKeybind(a: ActionKeybind, b: ActionKeybind): boolean {
+  if (!sameStroke(a, b)) return false
+  return a.second && b.second ? sameStroke(a.second, b.second) : !a.second && !b.second
+}
+
+/** Whether both cannot work together: the same keys, or one is the first stroke of the other. */
+export function keybindsConflict(a: ActionKeybind, b: ActionKeybind): boolean {
+  return sameKeybind(a, b) || (!a.second !== !b.second && sameStroke(a, b))
+}
+
+/** Normalize stored keybinds; a chord with an unreadable second stroke is not a shortcut. */
+function normalizeKeybind(value: unknown): ActionKeybind | undefined {
+  const bind: ActionKeybind | undefined = normalizeStroke(value)
+  const stored = (value as { second?: unknown } | null)?.second
+  if (!bind || stored === undefined) return bind
+  const second = normalizeStroke(stored)
+  return second && { ...bind, second }
+}
+
+/** Includes the pre-`primary` `meta` field. */
+function normalizeStroke(value: unknown): KeybindStroke | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.key !== 'string') return undefined
+
+  const bind: KeybindStroke = { key: record.key }
+  const primary =
+    typeof record.primary === 'boolean'
+      ? record.primary
+      : typeof record.meta === 'boolean'
+        ? record.meta
+        : undefined
+  if (primary !== undefined) bind.primary = primary
+  if (typeof record.shift === 'boolean') bind.shift = record.shift
+  if (typeof record.alt === 'boolean') bind.alt = record.alt
+  return bind
+}
+
+export function onKeybindChange(listener: () => void) {
+  if (typeof window === 'undefined') return () => {}
+  window.addEventListener(KEYBIND_CHANGE_EVENT, listener)
+  return () => window.removeEventListener(KEYBIND_CHANGE_EVENT, listener)
+}
+
+export function keybindParts(bind: ActionKeybind, mac = isMacPlatform()): string[] {
+  const parts: string[] = []
+  if (bind.primary) parts.push(mac ? 'meta' : 'ctrl')
+  if (bind.alt) parts.push('alt')
+  if (bind.shift) parts.push('shift')
+  parts.push(bind.key.length === 1 ? bind.key.toUpperCase() : bind.key)
+  if (bind.second) parts.push(CHORD_SEPARATOR, ...keybindParts(bind.second, mac))
+  return parts
+}
+
+/** Each key as menus, tooltips and the palette show it, through the shared Kbd labels. */
+export function displayKeybindParts(bind: ActionKeybind, mac = isMacPlatform()): string[] {
+  return keybindParts(bind, mac).map(part => keyboardKey(part, mac ? 'mac' : 'linux').label)
+}
+
+/** The shortcut the way menus print it: `⌘K S`, or `Ctrl+K S` off macOS. */
+export function compactKeybind(bind: ActionKeybind, mac = isMacPlatform()): string {
+  return keyboardCombo(keybindParts(bind, mac), mac ? 'mac' : 'linux').label
+}
+
+export function resolveActionValue<T>(value: ActionValue<T> | undefined, fallback: T): T {
+  return typeof value === 'function' ? (value as () => T)() : (value ?? fallback)
+}
+
+export function resolveActionGroups(action: IdeAction): IdeActionGroup[] {
+  const submenu = action.submenu
+  if (!submenu) return []
+  const groups = typeof submenu === 'function' ? submenu() : submenu
+  return groups
+    .map(group => {
+      const entries = group.entries ?? group.actions
+      const filtered = entries.filter(entry => {
+        if ('type' in entry) return true
+        return entry.id !== action.id || !!action.run
+      })
+      const actions = filtered.filter((entry): entry is IdeAction => !('type' in entry))
+      return { ...group, actions, entries: filtered }
+    })
+    .filter(group => group.actions.length > 0)
+}
+
+function groupEntries(group: IdeActionGroup): IdeActionEntry[] {
+  return group.entries ?? group.actions
+}
+
+/**
+ * Depth-first walk of an action and its submenu tree with cycle protection.
+ * Leaf actions (no submenu) avoid allocating a `Set` or intermediate arrays;
+ * returning `true` from `visit` stops traversal early.
+ */
+function walkActionTree(
+  action: IdeAction,
+  ancestors: Set<IdeAction> | null,
+  visit: (action: IdeAction) => boolean | void
+): boolean {
+  if (ancestors?.has(action)) return false
+  if (visit(action) === true) return true
+  const submenu = action.submenu
+  if (!submenu) return false
+  const groups = typeof submenu === 'function' ? submenu() : submenu
+  if (groups.length === 0) return false
+  const seen = ancestors ?? new Set<IdeAction>()
+  seen.add(action)
+  try {
+    for (const group of groups) {
+      const entries = groupEntries(group)
+      for (const entry of entries) {
+        if ('type' in entry) continue
+        if (entry.id === action.id && !action.run) continue
+        if (walkActionTree(entry, seen, visit)) return true
+      }
+    }
+  } finally {
+    seen.delete(action)
+  }
+  return false
+}
+
+function isCommandLeaf(action: IdeAction): boolean {
+  return !!action.run || !action.submenu
+}
+
+export function flattenActionGroups(groups: readonly IdeActionGroup[]): IdeAction[] {
+  const out: IdeAction[] = []
+  const collect = (action: IdeAction) => {
+    out.push(action)
+  }
+  for (const group of groups) {
+    for (const entry of groupEntries(group)) {
+      if (!('type' in entry)) walkActionTree(entry, null, collect)
+    }
+  }
+  return out
+}
+
+export function actionIsAvailable(action: IdeAction, ctx: ActionContext): boolean {
+  return (
+    (!action.requiresEditorFocus || ctx.editorFocused !== false) &&
+    (!action.when || action.when(ctx)) &&
+    !resolveActionValue(action.disabled, false)
+  )
+}
+
+/** Numeric zero is an empty count; a string such as '0' remains an intentional label. */
+export function resolveActionBadge(action: Pick<IdeActionCommon, 'badge'>): string | undefined {
+  const value = resolveActionValue(action.badge, null)
+  return value == null || value === 0 || value === '' ? undefined : String(value)
+}
+
+/** Resolve the same presentation for every UI surface. */
+export function resolveAction(action: IdeAction, ctx: ActionContext) {
+  return {
+    title: resolveActionValue(action.title, ''),
+    icon: resolveActionValue(action.icon, undefined),
+    tooltip: resolveActionValue(action.tooltip, resolveActionValue(action.title, '')),
+    disabled: !actionIsAvailable(action, ctx),
+    active: action.active === undefined ? undefined : resolveActionValue(action.active, false),
+    control: action.control ?? 'button',
+    pressed: action.control === 'toggle' ? resolveActionValue(action.pressed, false) : undefined,
+    badge: resolveActionBadge(action),
+    badgeColor: resolveActionValue(action.badgeColor, action.color),
+    keybind: resolveKeybind(action)
+  }
+}
+
+/** All invocation paths recheck current state, including previously opened menus. */
+export async function invokeAction(action: IdeAction, ctx: ActionContext): Promise<boolean> {
+  if (!action.run || !actionIsAvailable(action, ctx)) return false
+  await action.run(ctx)
+  return true
+}
+
+function menuEntryForAction(
+  action: IdeAction,
+  ctx: ActionContext,
+  surface: IdeActionSurface = 'menu'
+): MenuEntry | null {
+  if (action.surfaces?.[surface] === false) return null
+  const disabled = !actionIsAvailable(action, ctx)
+  const submenuGroups = resolveActionGroups(action)
+  if (action.submenu) {
+    const entries = menuEntriesForGroups(submenuGroups, ctx, surface)
+    // An opted-in submenu with nothing to offer stays visible as a disabled entry.
+    const keptEmpty = entries.length === 0 && !action.run && !!action.keepWhenEmpty
+    if (entries.length > 0 || keptEmpty) {
+      // A submenu parent may also have a dedicated action (for example, the
+      // default Perspective view). Keep that action reachable as the first
+      // item in every menu surface instead of silently dropping its handler.
+      const parentEntries = action.run
+        ? [{ type: 'action' as const, action }, { type: 'separator' as const }]
+        : []
+      return {
+        type: 'submenu',
+        actionId: action.id,
+        label: resolveActionValue(action.title, ''),
+        icon: resolveActionValue(action.icon, undefined),
+        description: resolveActionValue(action.description, undefined),
+        disabled: disabled || keptEmpty,
+        color: action.color,
+        badge: resolveActionBadge(action),
+        badgeColor: resolveActionValue(action.badgeColor, action.color),
+        entries: [...parentEntries, ...entries]
+      }
+    }
+  }
+  return action.run ? { type: 'action', action } : null
+}
+
+function menuEntriesForGroups(
+  groups: IdeActionGroup[],
+  ctx: ActionContext,
+  surface: IdeActionSurface = 'menu'
+): MenuEntry[] {
+  const result: MenuEntry[] = []
+  for (const group of groups) {
+    const entries: MenuEntry[] = []
+    for (const entry of groupEntries(group)) {
+      if ('type' in entry) {
+        if (entry.type === 'search') continue
+        if (entries.length > 0 && entries[entries.length - 1]?.type !== 'separator')
+          entries.push({ type: 'separator' })
+        continue
+      }
+      const menuEntry = menuEntryForAction(entry, ctx, surface)
+      if (menuEntry) entries.push(menuEntry)
+    }
+    while (entries.at(-1)?.type === 'separator') entries.pop()
+    if (entries.length === 0) continue
+    if (result.length > 0 && result.at(-1)?.type !== 'separator') result.push({ type: 'separator' })
+    result.push(...entries)
+  }
+  return result
+}
+
+export function actionMenuEntries(
+  groups: IdeActionGroup[],
+  ctx: ActionContext,
+  surface: IdeActionSurface = 'menu'
+): MenuEntry[] {
+  return menuEntriesForGroups(groups, ctx, surface)
+}
+
+/** Set on the keydown that completes a chord; a symbol property also reads through event proxies. */
+const CHORD_START = Symbol('chord-start')
+type ChordEvent = KeyboardEvent & { [CHORD_START]?: KeybindStroke }
+
+/** Marks `event` as the second stroke after `first`, so only that chord's shortcuts match it. */
+export function markChordEvent(event: KeyboardEvent, first: KeybindStroke) {
+  ;(event as ChordEvent)[CHORD_START] = first
+}
+
+/** Matches single strokes, and chords once the tracker marked the event as their second stroke. */
+export function eventMatchesKeybind(
+  event: KeyboardEvent,
+  bind: ActionKeybind,
+  mac = isMacPlatform()
+): boolean {
+  const first = (event as ChordEvent)[CHORD_START]
+  if (!first || !bind.second) return !first && !bind.second && eventMatchesStroke(event, bind, mac)
+  return sameStroke(first, bind) && eventMatchesStroke(event, bind.second, mac)
+}
+
+export function eventMatchesStroke(
+  event: KeyboardEvent,
+  bind: KeybindStroke,
+  mac = isMacPlatform()
+): boolean {
+  // `primary` is the cross-platform application modifier: Command on Apple
+  // platforms, Control elsewhere. The other modifier must remain distinct;
+  // otherwise Ctrl+S would trigger a Cmd+S action on macOS.
+  const primary = mac ? event.metaKey : event.ctrlKey
+  const secondary = mac ? event.ctrlKey : event.metaKey
+  const normalized = normalizeKeyboardShortcut(event, mac)
+  return (
+    !!bind.primary === primary &&
+    !secondary &&
+    !!bind.shift === event.shiftKey &&
+    !!bind.alt === normalized.alt &&
+    normalized.key.toLowerCase() === bind.key.toLowerCase()
+  )
+}
+
+export function createActionRegistry() {
+  const sources = new Map<string, IdeActionSource>()
+  const revision = createSignal(0)
+  const publishRevision = () => runWithOwner(null, () => revision[1](previous => previous + 1))
+
+  function registerSource(id: string, source: IdeActionSource) {
+    if (sources.has(id)) throw new Error(`Action source already registered: ${id}`)
+    sources.set(id, source)
+    publishRevision()
+    return () => {
+      if (sources.get(id) === source) unregisterSource(id)
+    }
+  }
+
+  function unregisterSource(id: string) {
+    if (sources.delete(id)) publishRevision()
+  }
+
+  function visitCommandLeaves(visit: (action: IdeAction) => boolean | void): void {
+    const visitLeaf = (action: IdeAction) => (isCommandLeaf(action) ? visit(action) : false)
+    for (const source of sources.values()) {
+      if (source.actions) {
+        for (const action of source.actions()) {
+          if (walkActionTree(action, null, visitLeaf)) return
+        }
+      }
+      if (source.groups) {
+        for (const group of source.groups()) {
+          for (const entry of groupEntries(group)) {
+            if (!('type' in entry) && walkActionTree(entry, null, visitLeaf)) return
+          }
+        }
+      }
+    }
+  }
+
+  function get(id: string): IdeAction | undefined {
+    void revision[0]()
+    let found: IdeAction | undefined
+    visitCommandLeaves(action => {
+      if (action.id === id) {
+        found = action
+        return true
+      }
+      return false
+    })
+    return found
+  }
+
+  function list(): IdeAction[] {
+    void revision[0]()
+    const unique = new Map<string, IdeAction>()
+    visitCommandLeaves(action => {
+      if (action.surfaces?.command !== false && !unique.has(action.id)) {
+        unique.set(action.id, action)
+      }
+    })
+    return [...unique.values()].sort((a, b) =>
+      resolveActionValue(a.title, '').localeCompare(resolveActionValue(b.title, ''))
+    )
+  }
+
+  function enabled(ctx: ActionContext): IdeAction[] {
+    return list().filter(action => actionIsAvailable(action, ctx))
+  }
+
+  function menuGroups(ctx: ActionContext): IdeMenuGroup[] {
+    void revision[0]()
+    const result: IdeMenuGroup[] = []
+    const byLabel = new Map<string, IdeMenuGroup>()
+    const lastSections = new Map<string, string | undefined>()
+    const ensureGroup = (label: string) => {
+      let group = byLabel.get(label)
+      if (!group) {
+        group = { id: label, label, entries: [] }
+        byLabel.set(label, group)
+        result.push(group)
+      }
+      return group
+    }
+    const addActions = (label: string, sourceActions: IdeAction[]) => {
+      const entries = sourceActions
+        .map(action => menuEntryForAction(action, ctx, 'menu'))
+        .filter((entry): entry is MenuEntry => !!entry)
+      if (entries.length === 0) return
+      const group = ensureGroup(label)
+      const section = sourceActions[0]?.menuSection
+      if (
+        group.entries.length > 0 &&
+        section !== undefined &&
+        lastSections.get(label) !== section
+      ) {
+        group.entries.push({ type: 'separator' })
+      }
+      group.entries.push(...entries)
+      lastSections.set(label, section)
+    }
+    for (const source of sources.values()) {
+      for (const action of source.actions?.() ?? []) {
+        if (action.menuGroup) addActions(action.menuGroup, [action])
+      }
+    }
+    return result
+      .filter(group => group.entries.length > 0)
+      .sort(
+        (a, b) =>
+          (IDE_MENU_GROUP_INDEX.get(a.id) ?? IDE_MENU_GROUP_ORDER.length) -
+          (IDE_MENU_GROUP_INDEX.get(b.id) ?? IDE_MENU_GROUP_ORDER.length)
+      )
+  }
+
+  function match(query: string, ctx: ActionContext): ActionMatch[] {
+    const q = query.trim().toLowerCase()
+    return enabled(ctx)
+      .filter(action =>
+        [
+          resolveActionValue(action.title, ''),
+          action.id,
+          action.category ?? '',
+          ...(action.keywords ?? [])
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      )
+      .map(action => ({
+        action,
+        score: resolveActionValue(action.title, '').toLowerCase().startsWith(q) ? 2 : 0
+      }))
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          resolveActionValue(a.action.title, '').localeCompare(
+            resolveActionValue(b.action.title, '')
+          )
+      )
+  }
+
+  async function run(id: string, ctx: ActionContext): Promise<boolean> {
+    const action = get(id)
+    return action ? invokeAction(action, ctx) : false
+  }
+
+  /** Every available action with its shortcuts, for the chord tracker. */
+  function keybindTargets(ctx: ActionContext): KeybindTarget[] {
+    return enabled(ctx)
+      .filter(action => action.run)
+      .map(action => ({
+        keybinds: resolveKeybinds(action),
+        customized: hasKeybindOverride(action.keybindId ?? action.id),
+        run: () => void invokeAction(action, ctx)
+      }))
+  }
+
+  async function handleKeydown(event: KeyboardEvent, ctx: ActionContext): Promise<boolean> {
+    const mac = isMacPlatform()
+    for (const action of enabled(ctx)) {
+      if (
+        !action.run ||
+        !resolveKeybinds(action).some(bind => eventMatchesKeybind(event, bind, mac))
+      )
+        continue
+      event.preventDefault()
+      return invokeAction(action, ctx)
+    }
+    return false
+  }
+
+  return {
+    registerSource,
+    get,
+    list,
+    enabled,
+    menuGroups,
+    match,
+    run,
+    keybindTargets,
+    handleKeydown
+  }
+}
+
+export type ActionRegistry = ReturnType<typeof createActionRegistry>

@@ -1,0 +1,24 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"anyOf": [
+		{
+			"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.19.20" } },
+			"additionalProperties": false,
+			"type": "number",
+			"title": "Friction",
+			"description": "Property describing the friction for this block in a range of [0.1, 1.0]. Friction affects an entity's movement speed when it travels on the block. Greater value results in less friction.",
+			"minimum": 0,
+			"maximum": 1,
+			"default": 0.6
+		},
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.19.20", "includeBeta": true } },
+			"title": "Friction",
+			"description": "Describes the friction for this block in a range of (0.0-0.9). Friction affects an entity's movement speed when it travels on the block. Greater value results in more friction.",
+			"type": "number",
+			"minimum": 0.0,
+			"maximum": 0.9,
+			"default": 0.4
+		}
+	]
+}

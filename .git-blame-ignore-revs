@@ -1,0 +1,6 @@
+# Bulk formatting commits; enable with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# chore: unify repo commands on Cargo for Rust and Vite+ for web (#789)
+# Squash of the cargo fmt and Vite+ reformat, with a few small fixes.
+11f8d1dc44b7e7bd85de245c0ad0c02e5625c9cb

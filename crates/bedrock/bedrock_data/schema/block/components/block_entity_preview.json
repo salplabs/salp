@@ -1,0 +1,43 @@
+{
+	"if": {
+		"x-salp-requires": {
+			"targetVersion": [
+				">=",
+				"1.26.70"
+			]
+		}
+	},
+	"then": {
+		"$ref": "./block_entity.json"
+	},
+	"else": {
+		"$schema": "http://json-schema.org/draft-07/schema",
+		"title": "Block Entity",
+		"type": "object",
+		"properties": {
+			"dynamic_properties": {
+				"title": "Dynamic Properties",
+				"type": "boolean",
+				"default": false
+			},
+			"container": {
+				"$schema": "http://json-schema.org/draft-07/schema",
+				"title": "Container",
+				"type": "object",
+				"properties": {
+					"slot_count": {
+						"title": "Slot Count",
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 54
+					}
+				},
+				"additionalProperties": false,
+				"required": [
+					"slot_count"
+				]
+			}
+		},
+		"additionalProperties": false
+	}
+}

@@ -1,0 +1,1089 @@
+//! Host-provided workspace snapshots for portable (WASM / embedded) LSP hosts.
+//!
+//! Native CLI stdio continues to discover projects from disk. Browser and Tauri
+//! hosts load a [`WorkspaceSnapshot`] through [`ProjectFs`] and seed the server
+//! so definition / references / rename stay project-aware without `std::fs`.
+
+use std::sync::Arc;
+
+use camino::Utf8Path;
+use futures_util::{future, stream, StreamExt};
+use salp_bedrock::BedrockProjectFile;
+use salp_fs::{normalize_slashes, ProjectFs};
+use salp_project_config::parse_project_config;
+pub use salp_workspace::{classify_workspace_path, WorkspacePathKind};
+use salp_workspace::{
+    discover_source_files, ExtensionManifests, ProjectLoaders, SourceContent, SourceSnapshot,
+    WorkspaceSources,
+};
+use thiserror::Error;
+
+/// How many pack files to read concurrently while building a snapshot.
+const SNAPSHOT_READ_CONCURRENCY: usize = 32;
+
+/// One authored file in a native analysis input. Clones share immutable text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceFileEntry {
+    pub path: String,
+    pub source: Arc<str>,
+    /// Bytes of a binary file the index reads (see
+    /// [`salp_bedrock::indexes_binary_contents`]); its `source` is empty.
+    pub bytes: Option<Arc<[u8]>>,
+}
+
+/// A captured workspace revision owned by analysis, independent of wire DTOs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSnapshot {
+    pub root_uri: String,
+    pub config_source: String,
+    pub files: Vec<WorkspaceFileEntry>,
+    pub revision: u64,
+}
+
+#[derive(Debug, Error)]
+pub enum WorkspaceError {
+    #[error("workspace filesystem error: {0}")]
+    Fs(String),
+    #[error("workspace config error: {0}")]
+    Config(String),
+    #[error("workspace discovery error: {0}")]
+    Discover(String),
+    #[error("failed to read workspace file `{path}`: {message}")]
+    File { path: String, message: String },
+}
+
+impl WorkspaceSnapshot {
+    /// Normalize `root_uri` (trim trailing `/`) and sort files by path.
+    pub fn normalized(mut self) -> Self {
+        self.root_uri = normalize_root_uri(&self.root_uri);
+        self.files.sort_by(|left, right| left.path.cmp(&right.path));
+        self
+    }
+
+    /// Build a language-service snapshot from a captured workspace revision.
+    pub fn from_source_snapshot(
+        root_uri: &str,
+        config_source: &str,
+        snapshot: &SourceSnapshot,
+    ) -> Self {
+        let mut files = Vec::with_capacity(snapshot.sources().len());
+        for (path, content) in snapshot.sources() {
+            match classify_workspace_path(path) {
+                WorkspacePathKind::Text => files.push(WorkspaceFileEntry {
+                    bytes: None,
+                    path: path.to_string(),
+                    source: match content {
+                        SourceContent::Text(source) => Arc::clone(source),
+                        SourceContent::Binary(_) => Arc::from(""),
+                    },
+                }),
+                WorkspacePathKind::Asset => files.push(WorkspaceFileEntry {
+                    bytes: salp_bedrock::indexes_binary_contents(path.as_str())
+                        .then(|| content.shared_bytes()),
+                    path: path.to_string(),
+                    source: Arc::from(""),
+                }),
+                WorkspacePathKind::Skip => {}
+            }
+        }
+        Self {
+            root_uri: root_uri.to_owned(),
+            config_source: config_source.to_owned(),
+            files,
+            revision: snapshot.revision,
+        }
+        .normalized()
+    }
+
+    /// Convert snapshot files into Bedrock project file entries, consuming `self`.
+    pub fn into_bedrock_files(self) -> Vec<BedrockProjectFile> {
+        self.files
+            .into_iter()
+            .map(|file| BedrockProjectFile {
+                path: file.path,
+                source: file.source,
+            })
+            .collect()
+    }
+
+    /// Convert snapshot files into Bedrock project file entries.
+    pub fn bedrock_files(&self) -> Vec<BedrockProjectFile> {
+        self.files
+            .iter()
+            .map(|file| BedrockProjectFile {
+                path: file.path.clone(),
+                source: Arc::clone(&file.source),
+            })
+            .collect()
+    }
+}
+
+/// How much of the workspace [`WorkspaceSources::capture`] should load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureScope {
+    /// Config only — no pack or script file I/O. Embedded hosts open an LSP
+    /// session immediately, then replace it with a full capture once indexing
+    /// finishes.
+    ConfigOnly,
+    /// Discover and read pack sources (and TypeScript inputs).
+    Packs,
+}
+
+/// Policy for [`WorkspaceSources::capture`].
+#[derive(Debug, Clone, Copy)]
+pub struct CapturePolicy<'a> {
+    pub config_path: &'a Utf8Path,
+    pub best_effort: bool,
+    pub scope: CaptureScope,
+    manifests: Option<&'a ExtensionManifests>,
+}
+
+impl<'a> CapturePolicy<'a> {
+    pub fn config_only() -> Self {
+        Self {
+            config_path: Utf8Path::new("config.json"),
+            best_effort: false,
+            scope: CaptureScope::ConfigOnly,
+            manifests: None,
+        }
+    }
+
+    pub fn packs(config_path: &'a Utf8Path, best_effort: bool) -> Self {
+        Self {
+            config_path,
+            best_effort,
+            scope: CaptureScope::Packs,
+            manifests: None,
+        }
+    }
+
+    /// Use the same declarations as the language registry being configured.
+    pub fn with_manifests(mut self, manifests: &'a ExtensionManifests) -> Self {
+        self.manifests = Some(manifests);
+        self
+    }
+}
+
+/// Capture only project config — no pack or script file I/O and no
+/// [`WorkspaceSources`] owner required.
+pub async fn capture_config_only(
+    fs: &(impl ProjectFs + ?Sized),
+    root_uri: &str,
+    config_path: &Utf8Path,
+) -> Result<WorkspaceSnapshot, WorkspaceError> {
+    let config_bytes = fs
+        .read(config_path)
+        .await
+        .map_err(|error| WorkspaceError::Fs(error.to_string()))?;
+    let config_source =
+        String::from_utf8(config_bytes).map_err(|error| WorkspaceError::Fs(error.to_string()))?;
+    parse_project_config(&config_source)
+        .map_err(|error| WorkspaceError::Config(error.to_string()))?;
+    Ok(WorkspaceSnapshot {
+        root_uri: root_uri.to_owned(),
+        config_source,
+        files: Vec::new(),
+        revision: 0,
+    }
+    .normalized())
+}
+
+/// Capture a workspace revision through [`WorkspaceSources`].
+///
+/// This is the public chooser API that replaces the former named loaders
+/// (`load_workspace_snapshot`, `load_workspace_config_snapshot`, …). Pass
+/// [`CapturePolicy::config_only`] for config-only seeds or
+/// [`CapturePolicy::packs`] for full discovery. Config-only callers can use
+/// [`capture_config_only`] directly when they have no sources owner.
+pub async fn capture(
+    sources: &WorkspaceSources,
+    fs: &(impl ProjectFs + ?Sized),
+    root_uri: &str,
+    policy: CapturePolicy<'_>,
+    progress: impl Fn(usize, usize),
+) -> Result<WorkspaceSnapshot, WorkspaceError> {
+    if matches!(policy.scope, CaptureScope::ConfigOnly) {
+        return capture_config_only(fs, root_uri, policy.config_path).await;
+    }
+
+    let config_path = policy.config_path;
+    let best_effort = policy.best_effort;
+    let config_text = match sources.read_shared(fs, config_path).await {
+        Ok(SourceContent::Text(config)) => Some(config),
+        Ok(SourceContent::Binary(_)) => {
+            return Err(WorkspaceError::Fs("config is not valid UTF-8".into()))
+        }
+        Err(salp_fs::FsError::NotFound { .. }) if best_effort => None,
+        Err(error) => return Err(WorkspaceError::Fs(error.to_string())),
+    };
+    let config_source = config_text.as_deref().unwrap_or("{}").to_owned();
+    let parsed = parse_project_config(&config_source);
+    if let Ok(config) = &parsed {
+        sources.set_config_from_source(config_path, &config_source, config.clone());
+    }
+    if let Err(error) = &parsed {
+        if !best_effort {
+            return Err(WorkspaceError::Config(error.to_string()));
+        }
+    }
+    // Pack discovery and extension manifests are independent reads; overlap
+    // them instead of awaiting each in turn.
+    let discover = async {
+        match &parsed {
+            Ok(config) => discover_source_files(fs, config)
+                .await
+                .map_err(|error| WorkspaceError::Discover(error.to_string())),
+            Err(_) => {
+                let ignore = salp_workspace::ProjectIgnore::load(fs, None).await;
+                let pruned = ignore.prune(salp_workspace::IGNORED_ROOT_NAMES);
+                let walked = future::try_join_all(
+                    salp_bedrock_data::default_pack_folders()
+                        .into_iter()
+                        .map(|pack_path| {
+                            let pruned = &pruned;
+                            async move {
+                                fs.walk_files_filtered(Utf8Path::new(&pack_path), pruned)
+                                    .await
+                                    .map_err(|error| WorkspaceError::Discover(error.to_string()))
+                            }
+                        }),
+                )
+                .await?;
+                Ok(walked
+                    .into_iter()
+                    .flatten()
+                    .filter(|path| !ignore.excludes(path))
+                    .collect::<Vec<_>>())
+            }
+        }
+    };
+    let capture_manifests = async {
+        match policy.manifests {
+            Some(_) => None,
+            None => Some(ExtensionManifests::capture(fs, Some(sources)).await),
+        }
+    };
+    let (paths, loaded) = future::join(discover, capture_manifests).await;
+    let paths = paths?;
+    let manifests = match (policy.manifests, &loaded) {
+        (Some(manifests), _) => manifests,
+        (None, Some(loaded)) => loaded,
+        (None, None) => unreachable!("manifests are captured when none are supplied"),
+    };
+    let mut files = std::collections::BTreeMap::new();
+    // Manifests also supply transformer metadata. Use the captured text so
+    // indexing and guest selection agree even if the files change mid-scan.
+    for entry in &manifests.entries {
+        match &entry.source {
+            Ok(source) => {
+                files.insert(entry.path.to_string(), Arc::clone(source));
+            }
+            Err(_) if best_effort => {}
+            Err(error) => {
+                return Err(WorkspaceError::File {
+                    path: entry.path.to_string(),
+                    message: error.to_string(),
+                });
+            }
+        }
+    }
+    let loaders = parsed
+        .as_ref()
+        .map(|config| ProjectLoaders::new(config, &manifests.files))
+        .unwrap_or_default();
+    let mut text_paths = Vec::new();
+    let mut binary_paths = Vec::new();
+    for path in paths {
+        match salp_workspace::classify_workspace_path_in(&path, &manifests.files) {
+            WorkspacePathKind::Text => text_paths.push(path),
+            WorkspacePathKind::Asset => {
+                if salp_bedrock::indexes_binary_contents(path.as_str()) {
+                    binary_paths.push(path.clone());
+                }
+                files.insert(path.to_string(), Arc::from(""));
+            }
+            // What the project's own loaders read, so that an edit or a
+            // deletion shows that the last build is out of date.
+            WorkspacePathKind::Skip if loaders.reads(&path) => text_paths.push(path),
+            WorkspacePathKind::Skip => {}
+        }
+    }
+    let total = text_paths.len();
+    progress(0, total);
+    // Keep the bounded read window full as ordered results arrive, instead
+    // of waiting for the slowest read at each fixed batch boundary.
+    let mut reads = stream::iter(text_paths.iter())
+        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
+        .buffered(SNAPSHOT_READ_CONCURRENCY);
+    let mut completed = 0;
+    while let Some((path, result)) = reads.next().await {
+        match result {
+            Ok(SourceContent::Text(source)) => {
+                files.insert(path.to_string(), source);
+            }
+            Ok(SourceContent::Binary(_)) if loaders.reads(path) => {
+                files.insert(path.to_string(), Arc::from(""));
+            }
+            Ok(SourceContent::Binary(_)) if best_effort => {}
+            Ok(SourceContent::Binary(_)) => {
+                return Err(WorkspaceError::File {
+                    path: path.to_string(),
+                    message: "source is not valid UTF-8".into(),
+                })
+            }
+            // Deleted since it was listed.
+            Err(salp_fs::FsError::NotFound { .. }) => {}
+            Err(_) if best_effort => {}
+            Err(error) => {
+                return Err(WorkspaceError::File {
+                    path: path.to_string(),
+                    message: error.to_string(),
+                })
+            }
+        }
+        completed += 1;
+        if completed % SNAPSHOT_READ_CONCURRENCY == 0 || completed == total {
+            progress(completed, total);
+        }
+    }
+    // Binary files the index reads keep their bytes; one that cannot be
+    // read stays a path stub, as every other asset is.
+    let mut binaries = std::collections::BTreeMap::new();
+    let mut reads = stream::iter(binary_paths.iter())
+        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
+        .buffered(SNAPSHOT_READ_CONCURRENCY);
+    while let Some((path, result)) = reads.next().await {
+        if let Ok(content) = result {
+            binaries.insert(path.to_string(), content.shared_bytes());
+        }
+    }
+    // Captured config text governs both pack and dependency exclusions, even
+    // when a native project uses a nonstandard config filename.
+    let scripts = salp_typescript::load_sources_with_captured(
+        fs,
+        None,
+        Some(&config_source),
+        best_effort,
+        &files,
+    )
+    .await;
+    let mut scripts = match scripts {
+        Ok(scripts) => scripts,
+        Err(_) if best_effort => salp_typescript::Sources {
+            files: std::collections::BTreeMap::new(),
+            config: None,
+        },
+        Err(error) => return Err(WorkspaceError::Fs(error.to_string())),
+    };
+    salp_typescript::acquire_project_sources(&mut scripts, &config_source).await;
+    files.extend(scripts.files);
+    // Script capture reads JSON on demand, so it no longer adds the config.
+    if let Some(config) = config_text {
+        files.entry(config_path.to_string()).or_insert(config);
+    }
+    Ok(WorkspaceSnapshot {
+        root_uri: root_uri.to_owned(),
+        config_source,
+        files: files
+            .into_iter()
+            .map(|(path, source)| WorkspaceFileEntry {
+                bytes: binaries.remove(&path),
+                path,
+                source,
+            })
+            .collect(),
+        revision: sources.snapshot(None).revision,
+    }
+    .normalized())
+}
+
+/// Join a project-relative path onto a workspace root URI.
+pub fn join_workspace_uri(root_uri: &str, relative_path: &str) -> String {
+    let root = normalize_root_uri(root_uri);
+    let root = if root == "file:" { "file://" } else { &root };
+    let relative = normalize_slashes(relative_path.trim_start_matches('/'));
+    if relative.is_empty() {
+        return root.to_owned();
+    }
+    let encoded = relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(encode_path_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("{root}/{encoded}")
+}
+
+/// Return the project-relative path when `file_uri` lives under `root_uri`.
+pub fn relative_path_from_workspace_uri(root_uri: &str, file_uri: &str) -> Option<String> {
+    relative_path_in(root_uri, file_uri, false)
+}
+
+/// [`relative_path_from_workspace_uri`]; with `fold_case`, every segment
+/// compares without ASCII case (a case-insensitive filesystem), and the
+/// path keeps the URI's spelling.
+pub(crate) fn relative_path_in(root_uri: &str, file_uri: &str, fold_case: bool) -> Option<String> {
+    let root = normalize_root_uri(root_uri);
+    let file = file_uri.to_owned();
+    if file == root || (fold_case && file.eq_ignore_ascii_case(&root)) {
+        return Some("".into());
+    }
+
+    let (root_unc, root_segs) = uri_path_segments(&root);
+    let (file_unc, file_segs) = uri_path_segments(&file);
+    if root_unc != file_unc || file_segs.len() < root_segs.len() {
+        return None;
+    }
+    if root_segs
+        .iter()
+        .zip(file_segs.iter())
+        .enumerate()
+        .any(|(index, (a, b))| {
+            !(same_segment(index, a, b) || fold_case && a.eq_ignore_ascii_case(b))
+        })
+    {
+        return None;
+    }
+    Some(file_segs[root_segs.len()..].join("/"))
+}
+
+/// Editors spell a Windows drive letter in either case (`C:` and `c%3A`), so
+/// the drive segment compares without case; every other segment is exact.
+fn same_segment(index: usize, a: &str, b: &str) -> bool {
+    let drive = |segment: &str| {
+        let bytes = segment.as_bytes();
+        bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    };
+    if index == 0 && drive(a) && drive(b) {
+        return a.eq_ignore_ascii_case(b);
+    }
+    a == b
+}
+
+pub(crate) fn normalize_root_uri(root_uri: &str) -> String {
+    root_uri.trim_end_matches('/').to_owned()
+}
+
+fn uri_path_segments(uri: &str) -> (bool, Vec<String>) {
+    let (unc, path) = match uri.strip_prefix("file://") {
+        Some(path) => crate::documents::file_uri_components(path),
+        None => (false, uri.strip_prefix("file:").unwrap_or(uri)),
+    };
+    (
+        unc,
+        path.split('/')
+            .filter(|part| !part.is_empty())
+            .map(crate::documents::percent_decode)
+            .collect(),
+    )
+}
+
+fn encode_path_segment(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' | ':' => out.push(ch),
+            _ => {
+                for byte in ch.to_string().into_bytes() {
+                    out.push('%');
+                    out.push_str(&format!("{byte:02X}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use salp_fs::MemFs;
+
+    /// Holds one read back until the next one starts, and no longer finds the
+    /// files in `gone`, although it lists them.
+    struct GatedFs {
+        inner: MemFs,
+        gone: &'static [&'static str],
+        last_started: tokio::sync::Notify,
+    }
+    impl ProjectFs for GatedFs {
+        fn read<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, Vec<u8>> {
+            Box::pin(async move {
+                if path.as_str() == "BP/entities/e031.json" {
+                    self.last_started.notified().await;
+                } else if path.as_str() == "BP/entities/e032.json" {
+                    self.last_started.notify_one();
+                }
+                if self.gone.contains(&path.as_str()) {
+                    return Err(salp_fs::FsError::NotFound {
+                        path: path.to_owned(),
+                    });
+                }
+                self.inner.read(path).await
+            })
+        }
+        fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> salp_fs::FsFuture<'a, ()> {
+            self.inner.write(path, bytes)
+        }
+        fn metadata<'a>(
+            &'a self,
+            path: &'a Utf8Path,
+        ) -> salp_fs::FsFuture<'a, salp_fs::FsMetadata> {
+            self.inner.metadata(path)
+        }
+        fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
+            self.inner.remove_file(path)
+        }
+        fn create_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
+            self.inner.create_dir_all(path)
+        }
+        fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
+            self.inner.remove_dir_all(path)
+        }
+        fn exists<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
+            self.inner.exists(path)
+        }
+        fn is_dir<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
+            self.inner.is_dir(path)
+        }
+        fn read_dir<'a>(
+            &'a self,
+            path: &'a Utf8Path,
+        ) -> salp_fs::FsFuture<'a, Vec<salp_fs::DirEntry>> {
+            self.inner.read_dir(path)
+        }
+    }
+
+    #[tokio::test]
+    async fn capture_refills_reads_before_the_previous_batch_finishes() {
+        let files = std::iter::once((
+            "config.json".to_owned(),
+            br#"{"name":"probe","packs":{"behaviorPack":"BP"}}"#.to_vec(),
+        ))
+        .chain((0..33).map(|index| (format!("BP/entities/e{index:03}.json"), b"{}".to_vec())));
+        let fs = GatedFs {
+            inner: MemFs::with_files(files),
+            gone: &[],
+            last_started: tokio::sync::Notify::new(),
+        };
+        let sources = WorkspaceSources::default();
+        let progress = std::sync::Mutex::new(Vec::new());
+        let snapshot = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            capture(
+                &sources,
+                &fs,
+                "file:///workspace",
+                CapturePolicy::packs(Utf8Path::new("config.json"), false),
+                |read, total| progress.lock().unwrap().push((read, total)),
+            ),
+        )
+        .await
+        .expect("a slow read must not prevent the next read from starting")
+        .unwrap();
+        assert_eq!(snapshot.files.len(), 34);
+        assert!(snapshot
+            .files
+            .windows(2)
+            .all(|files| files[0].path < files[1].path));
+        assert_eq!(*progress.lock().unwrap(), vec![(0, 33), (32, 33), (33, 33)]);
+    }
+
+    #[tokio::test]
+    async fn files_deleted_after_they_were_listed_are_left_out() {
+        let gone = &[
+            "BP/items/gone.json",
+            "scripts/gone.ts",
+            "salp/extensions/gone/manifest.json",
+        ];
+        let kept = ["BP/items/kept.json", "config.json", "scripts/kept.ts"];
+        let config = br#"{"name":"probe","packs":{"behaviorPack":"BP"}}"#;
+        let files = gone.iter().chain(&kept).map(|path| match *path {
+            "config.json" => (*path, config.to_vec()),
+            _ => (*path, b"{}".to_vec()),
+        });
+        let fs = GatedFs {
+            inner: MemFs::with_files(files),
+            gone,
+            last_started: tokio::sync::Notify::new(),
+        };
+        let snapshot = capture(
+            &WorkspaceSources::default(),
+            &fs,
+            "file:///workspace",
+            CapturePolicy::packs(Utf8Path::new("config.json"), false),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let paths = snapshot.files.iter().map(|file| file.path.as_str());
+        assert_eq!(paths.collect::<Vec<_>>(), kept);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shared_capture_keeps_custom_config_linked_declarations_and_cycle_policy() {
+        use std::fs;
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "salp-native-script-snapshot-{}-{unique}",
+            std::process::id()
+        ));
+        let write = |path: &str, source: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        };
+        write(
+            "custom.json",
+            r#"{"name":"native","packs":{"behaviorPack":"BP"},"salp":{"profiles":{"release":{"target":"compiled"},"dev":{"target":{"behaviorPack":"BP/generated"}}}}}"#,
+        );
+        write(
+            "BP/scripts/main.ts",
+            "import { world } from '@minecraft/server';",
+        );
+        write("tsconfig.json", r#"{"extends":"./configs/base.json"}"#);
+        write(
+            "configs/base.json",
+            r#"{"compilerOptions":{"strict":true}}"#,
+        );
+        write("libs/helpers.ts", "export const helper = 2;");
+        write("compiled/main.js", "const output = 'skip';");
+        write("BP/generated/main.js", "const output = 'skip';");
+        write("salp/.local/cache/memo.json", "{}");
+        write("salp/.local/cache.ts", "const cache = 'skip';");
+        write(
+            "node_modules/.pnpm/server/package.json",
+            r#"{"types":"index.d.ts"}"#,
+        );
+        write(
+            "node_modules/.pnpm/server/index.d.ts",
+            "export const world: unknown;",
+        );
+        write(
+            "node_modules/.pnpm/server/implementation.js",
+            "const implementation = 'skip';",
+        );
+        fs::create_dir_all(root.join("node_modules/@minecraft")).unwrap();
+        std::os::unix::fs::symlink(
+            root.join("node_modules/.pnpm/server"),
+            root.join("node_modules/@minecraft/server"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join("BP/scripts"), root.join("BP/scripts/cycle")).unwrap();
+        let fs = salp_fs::NativeFs::new(&root);
+        let sources = Arc::new(WorkspaceSources::default());
+        let fs = sources.filesystem(Arc::new(fs));
+        let snapshot = capture(
+            &sources,
+            fs.as_ref(),
+            &crate::file_uri(&root),
+            CapturePolicy::packs(Utf8Path::new("custom.json"), true),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let paths = snapshot
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>();
+        assert!(paths.contains(&"BP/scripts/main.ts"));
+        assert!(paths.contains(&"configs/base.json"));
+        assert!(paths.contains(&"libs/helpers.ts"));
+        assert!(paths.contains(&"node_modules/@minecraft/server/index.d.ts"));
+        assert!(
+            paths.iter().all(|path| !path.starts_with("compiled/")
+                && !path.starts_with("BP/generated/")
+                && !path.starts_with("salp/.local/")
+                && !path.contains("/cycle/")
+                && !path.ends_with("implementation.js")),
+            "{paths:?}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_best_effort_missing_config_keeps_conventional_packs_and_skips_unreadable_text()
+    {
+        let fs = salp_fs::MemFs::with_files([
+            ("BP/entities/a.json", b"{}".as_slice()),
+            ("BP/entities/bad.json", b"\xff".as_slice()),
+        ]);
+        let snapshot = capture(
+            &WorkspaceSources::default(),
+            &fs,
+            "file:///workspace",
+            CapturePolicy::packs(Utf8Path::new("config.json"), true),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(snapshot.config_source, "{}");
+        assert!(snapshot
+            .files
+            .iter()
+            .any(|file| file.path == "BP/entities/a.json"));
+        assert!(!snapshot
+            .files
+            .iter()
+            .any(|file| file.path == "BP/entities/bad.json"));
+        assert!(capture(
+            &WorkspaceSources::default(),
+            &fs,
+            "file:///workspace",
+            CapturePolicy::packs(Utf8Path::new("config.json"), false),
+            |_, _| {},
+        )
+        .await
+        .is_err());
+    }
+
+    #[test]
+    fn uri_helpers_round_trip_virtual_roots() {
+        let root = "file:///salp/workspace/demo";
+        let uri = join_workspace_uri(root, "BP/entities/cow.json");
+        assert_eq!(uri, "file:///salp/workspace/demo/BP/entities/cow.json");
+        assert_eq!(
+            relative_path_from_workspace_uri(root, &uri).as_deref(),
+            Some("BP/entities/cow.json")
+        );
+        assert_eq!(
+            relative_path_from_workspace_uri(&format!("{root}/"), &uri).as_deref(),
+            Some("BP/entities/cow.json")
+        );
+    }
+
+    #[test]
+    fn uri_helpers_reject_sibling_prefixes() {
+        let root = "file:///Users/demo/project";
+        assert_eq!(
+            relative_path_from_workspace_uri(root, "file:///Users/demo/project-other/BP/a.json"),
+            None
+        );
+    }
+
+    #[test]
+    fn uri_helpers_encode_query_like_names() {
+        let root = "file:///salp/workspace/demo";
+        let uri = join_workspace_uri(root, "BP/weird?name.json");
+        assert!(uri.contains("weird%3Fname.json"));
+        assert_eq!(
+            relative_path_from_workspace_uri(root, &uri).as_deref(),
+            Some("BP/weird?name.json")
+        );
+    }
+
+    #[test]
+    fn uri_aliases_of_one_file_resolve_to_one_relative_path() {
+        let roots = [
+            "file:///C:/projects/addon",
+            "file:///c%3A/projects/addon/",
+            "file:///c:/projects/addon",
+        ];
+        let files = [
+            "file:///C:/projects/addon/BP/a.json",
+            "file:///c%3A/projects/addon/BP/a.json",
+            "file:///c:/projects/addon/BP/a.json",
+            "file:///C%3A/projects/addon//BP/a.json",
+        ];
+        for root in roots {
+            for file in files {
+                assert_eq!(
+                    relative_path_from_workspace_uri(root, file).as_deref(),
+                    Some("BP/a.json"),
+                    "{root} {file}"
+                );
+            }
+        }
+        // Only the drive letter folds; path segments keep their case.
+        assert_eq!(
+            relative_path_from_workspace_uri(
+                "file:///C:/projects/addon",
+                "file:///C:/Projects/addon/BP/a.json"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn native_snapshot_keeps_source_allocations() {
+        let text: Arc<str> = Arc::from("{\"minecraft:entity\":{}}");
+        let captured = salp_workspace::SourceSnapshot::new(
+            1,
+            [(
+                salp_fs::PathKey::from("BP/entities/example.json"),
+                SourceContent::Text(Arc::clone(&text)),
+            )]
+            .into(),
+        );
+        let seeded = WorkspaceSnapshot::from_source_snapshot("file:///project", "{}", &captured);
+        assert_eq!(seeded.revision, captured.revision);
+        assert!(Arc::ptr_eq(&seeded.files[0].source, &text));
+        assert!(Arc::ptr_eq(&seeded.bedrock_files()[0].source, &text));
+        assert!(Arc::ptr_eq(&seeded.into_bedrock_files()[0].source, &text));
+    }
+
+    #[test]
+    fn normalization_keeps_revision_and_shared_sources() {
+        let text: Arc<str> = Arc::from("{\r\n  \"é🦀\": true\r\n}");
+        let snapshot = WorkspaceSnapshot {
+            root_uri: "file:///workspace///".into(),
+            config_source: "{\r\n  \"name\": \"é🦀\"\r\n}".into(),
+            files: vec![
+                WorkspaceFileEntry {
+                    bytes: None,
+                    path: "BP/z.json".into(),
+                    source: Arc::clone(&text),
+                },
+                WorkspaceFileEntry {
+                    bytes: None,
+                    path: "BP/a.json".into(),
+                    source: Arc::clone(&text),
+                },
+            ],
+            revision: 41,
+        };
+        let normalized = snapshot.clone().normalized();
+        assert_eq!(normalized.root_uri, "file:///workspace");
+        assert_eq!(normalized.config_source, snapshot.config_source);
+        assert_eq!(normalized.revision, 41);
+        assert_eq!(normalized.files[0].path, "BP/a.json");
+        assert!(normalized
+            .files
+            .iter()
+            .all(|file| Arc::ptr_eq(&file.source, &text)));
+        assert!(normalized
+            .into_bedrock_files()
+            .iter()
+            .all(|file| Arc::ptr_eq(&file.source, &text)));
+    }
+
+    #[tokio::test]
+    async fn loads_snapshot_from_memfs() {
+        let fs = MemFs::new();
+        fs.write(
+            Utf8Path::new("config.json"),
+            br#"{
+              "name": "Demo",
+              "namespace": "demo",
+              "targetVersion": "1.21.0",
+              "packs": { "behavior": "BP", "resource": "RP" }
+            }"#,
+        )
+        .await
+        .unwrap();
+        fs.write(
+            Utf8Path::new("BP/entities/cow.json"),
+            br#"{ "format_version": "1.21.0", "minecraft:entity": { "description": { "identifier": "demo:cow" } } }"#,
+        )
+        .await
+        .unwrap();
+        fs.write(
+            Utf8Path::new("BP/scripts/main.ts"),
+            b"export const value = 1;\n",
+        )
+        .await
+        .unwrap();
+        fs.write(Utf8Path::new("tsconfig.json"), b"{}")
+            .await
+            .unwrap();
+        fs.write(Utf8Path::new("RP/textures/entity/cow.png"), b"\x89PNG\r\n")
+            .await
+            .unwrap();
+        fs.write(
+            Utf8Path::new("BP/structures/demo/house.mcstructure"),
+            b"\x0a\x00\x00\x00",
+        )
+        .await
+        .unwrap();
+        let material = br#"{"materials":{"version":"1.0.0","ghost:entity_alphatest":{}}}"#;
+        fs.write(Utf8Path::new("RP/materials/ghost.material"), material)
+            .await
+            .unwrap();
+        fs.create_dir_all(Utf8Path::new("RP")).await.unwrap();
+
+        let manifest = Utf8Path::new("salp/extensions/example/manifest.json");
+        fs.write(manifest, b"{}").await.unwrap();
+        let sources = WorkspaceSources::default();
+        let snapshot = capture(
+            &sources,
+            &fs,
+            "file:///salp/workspace/demo",
+            CapturePolicy::packs(Utf8Path::new("config.json"), false),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(snapshot.root_uri, "file:///salp/workspace/demo");
+        let entry = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == manifest.as_str())
+            .unwrap();
+        let saved = sources.snapshot(None);
+        assert!(Arc::ptr_eq(
+            &entry.source,
+            &saved.sources()[&salp_fs::PathKey::from(manifest)]
+                .shared_text()
+                .unwrap()
+        ));
+        let script = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == "BP/scripts/main.ts")
+            .expect("pack script captured");
+        assert!(
+            Arc::ptr_eq(
+                &script.source,
+                &saved.sources()[&salp_fs::PathKey::from("BP/scripts/main.ts")]
+                    .shared_text()
+                    .unwrap()
+            ),
+            "parallel script capture must preserve WorkspaceSources allocations for pack files"
+        );
+        assert!(snapshot
+            .files
+            .iter()
+            .any(|file| file.path == "tsconfig.json"));
+        assert!(
+            snapshot.revision > 0,
+            "session-backed seeds should carry a shared source revision"
+        );
+        assert!(snapshot
+            .files
+            .iter()
+            .any(|file| file.path == "BP/entities/cow.json"));
+        let texture = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == "RP/textures/entity/cow.png")
+            .expect("texture path stub");
+        assert!(
+            texture.source.is_empty() && texture.bytes.is_none(),
+            "binary assets should be path-only stubs"
+        );
+        // Materials are JSON the index reads their names from.
+        let ghost = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == "RP/materials/ghost.material")
+            .expect("material entry");
+        assert_eq!(ghost.source.as_bytes(), material);
+        // Structures keep their bytes: the index reads their jigsaw blocks.
+        let structure = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == "BP/structures/demo/house.mcstructure")
+            .expect("structure entry");
+        assert!(structure.source.is_empty());
+        assert_eq!(structure.bytes.as_deref(), Some(&b"\x0a\x00\x00\x00"[..]));
+        assert!(
+            parse_project_config(&snapshot.config_source)
+                .unwrap()
+                .target_version
+                .as_deref()
+                == Some("1.21.0")
+        );
+    }
+
+    #[test]
+    fn a_network_share_is_not_the_local_path_of_the_same_name() {
+        let file = "BP/a.json";
+        for (root, uri, expected) in [
+            ("file://server/pack", "file:///server/pack/BP/a.json", None),
+            ("file:///server/pack", "file://server/pack/BP/a.json", None),
+            (
+                "file:///server/pack",
+                "file://localhost//server/pack/BP/a.json",
+                None,
+            ),
+            (
+                "file://server/pack",
+                "file://localhost//server/pack/BP/a.json",
+                Some(file),
+            ),
+            (
+                "file://server/pack",
+                "file:////server/pack/BP/a.json",
+                Some(file),
+            ),
+            (
+                "file:///server/pack",
+                "file://localhost/server/pack/BP/a.json",
+                Some(file),
+            ),
+            ("file://C:/pack", "file://c%3A/pack/BP/a.json", Some(file)),
+            ("file://C:/pack", "file:///c%3A/pack/BP/a.json", Some(file)),
+        ] {
+            assert_eq!(
+                relative_path_from_workspace_uri(root, uri).as_deref(),
+                expected,
+                "{uri} in {root}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_local_document_does_not_replace_the_file_on_a_network_share() {
+        let entity = |id: &str| {
+            format!(
+                r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"{id}"}}}}}}"#
+            )
+        };
+        let mut analysis = crate::Analysis::try_new().unwrap();
+        analysis
+            .install_project(WorkspaceSnapshot {
+                root_uri: "file://server/pack".into(),
+                config_source: r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#.into(),
+                files: vec![WorkspaceFileEntry {
+                    path: "BP/entities/a.json".into(),
+                    source: entity("demo:remote").as_str().into(),
+                    bytes: None,
+                }],
+                revision: 0,
+            })
+            .unwrap();
+        analysis.open_document(
+            "file:///server/pack/BP/entities/a.json".into(),
+            "json".into(),
+            1,
+            entity("demo:local"),
+            false,
+        );
+        let mut identifiers = Vec::new();
+        analysis
+            .project_index()
+            .unwrap()
+            .for_each_declared_identifier(|_, _, id| identifiers.push(id.to_owned()));
+        assert_eq!(identifiers, ["demo:remote"]);
+    }
+
+    #[tokio::test]
+    async fn config_snapshot_skips_pack_io() {
+        let fs = MemFs::new();
+        fs.write(
+            Utf8Path::new("config.json"),
+            br#"{
+              "name": "Demo",
+              "namespace": "demo",
+              "targetVersion": "1.21.0",
+              "packs": { "behavior": "BP", "resource": "RP" }
+            }"#,
+        )
+        .await
+        .unwrap();
+        let snapshot = capture_config_only(
+            &fs,
+            "file:///salp/workspace/demo",
+            Utf8Path::new("config.json"),
+        )
+        .await
+        .unwrap();
+        assert!(snapshot.files.is_empty());
+        assert!(!snapshot.config_source.is_empty());
+    }
+}

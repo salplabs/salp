@@ -1,0 +1,108 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"description": "Allows the mob to float around like the Ghast.",
+	"type": "object",
+	"title": "Float Wander",
+	"properties": {
+		"surface_y_dist": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.80", "includeBeta": true } },
+			"title": "Surface Y Dist",
+			"type": "integer",
+			"default": 8
+		},
+		"surface_xz_dist": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.80", "includeBeta": true } },
+			"title": "Surface Xz Dist",
+			"type": "integer",
+			"default": 8
+		},
+		"allow_navigating_through_liquids": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.80", "includeBeta": true } },
+			"title": "Allow Navigating Through Liquids",
+			"type": "boolean",
+			"default": false
+		},
+		"additional_collision_buffer": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.80", "includeBeta": true } },
+			"title": "Additional Collision Buffer",
+			"type": "boolean",
+			"default": false
+		},
+		"navigate_around_surface": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.80", "includeBeta": true } },
+			"title": "Navigate Around Surface",
+			"type": "boolean",
+			"default": false
+		},
+		"priority": { "$ref": "../general/behaviorPriority.json" },
+		"float_duration": {
+			"anyOf": [
+				{
+					"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.40" } },
+					"title": "Float Duration",
+					"description": "Range of time in seconds the mob will float around before landing and choosing to do something else.",
+					"type": "array",
+					"minItems": 2,
+					"maxItems": 2,
+					"items": { "type": "number", "default": 0.0 }
+				},
+				{
+					"x-salp-requires": {
+						"formatVersion": { "minimum": "1.26.40", "includeBeta": true }
+					},
+					"title": "Float Duration",
+					"type": "object",
+					"properties": { "min": { "type": "number" }, "max": { "type": "number" } },
+					"required": ["min", "max"],
+					"additionalProperties": false
+				}
+			]
+		},
+		"random_reselect": {
+			"title": "Random Reselect",
+			"description": "If true, the mob will randomly pick a new point while moving to the previously selected one.",
+			"type": "boolean",
+			"default": false
+		},
+		"must_reach": {
+			"title": "Must Reach",
+			"description": "If true, the point has to be reachable to be a valid target.",
+			"type": "boolean",
+			"default": false
+		},
+		"xz_dist": {
+			"title": "XZ Distance",
+			"description": "Distance in blocks on ground that the mob will look for a new spot to move to. Must be at least 1.",
+			"type": "integer",
+			"default": 10
+		},
+		"y_dist": {
+			"title": "Y Distance",
+			"description": "Distance in blocks that the mob will look up or down for a new spot to move to. Must be at least 1.",
+			"type": "integer",
+			"default": 7
+		},
+		"y_offset": {
+			"title": "Y Offset",
+			"description": "Height in blocks to add to the selected target position.",
+			"type": "number",
+			"default": 0.0
+		},
+		"float_wander_has_move_control": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.70", "includeBeta": true } },
+			"title": "Float Wander Has Move Control",
+			"default": true,
+			"description": "If true, the MoveControl flag will be added to the behavior which means that it can no longer be active at the same time as other behaviors with MoveControl.",
+			"type": "boolean"
+		},
+		"use_home_position_restriction": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.70", "includeBeta": true } },
+			"title": "Use Home Position Restriction",
+			"default": true,
+			"description": "If true, the mob will respect home position restrictions when choosing new target positions. If false, it will choose target position without considering home restrictions",
+			"type": "boolean"
+		},
+		"control_flags": { "$ref": "../general/controlFlag.json" }
+	}
+}

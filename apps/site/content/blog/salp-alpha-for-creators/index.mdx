@@ -1,0 +1,113 @@
+---
+title: Salp for creators
+headline: 'Introducing Salp: one app for making Bedrock add-ons'
+description: 'Model, paint, animate and code custom mobs, items and blocks, and build them straight into Minecraft. Salp is a free desktop app, and its first alpha is out today.'
+publishedAt: 2026-12-26
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Alpha launch
+tags:
+  - Creators
+  - Studios
+  - Getting Started
+cover: launch-alpha-creators.webp
+coverAlt: 'Salp Alpha cover reading "Go make something strange." with the Lull floating on a lily pad in teal water, the Overbite mob, a custom sword, a ship biscuit and floating studio panels.'
+---
+
+Today we're releasing the first alpha of Salp, a free desktop app for making Minecraft Bedrock add-ons.
+
+You can model a mob, paint it, animate it, decide how it behaves and play it in Minecraft without switching programs. If you like to code, Salp is also a full code editor that knows Minecraft. You don't need an account, and your projects stay on your computer.
+
+<div class="post-actions">
+  <a class="button main" href="https://github.com/salpland/salp/releases/latest">Get the desktop app</a>
+  <a class="button" href="https://edit.salp.app">Try it in your browser</a>
+</div>
+
+<BlogFigure
+  src="desktop-app.webp"
+  alt="The Salp desktop app with the Overbite, a boxy red mob with long teeth, in Model Studio. Its parts are on the left and the keyframes of its bite animation on a timeline below."
+  caption="The Overbite, a mob from our guides, in the Salp desktop app."
+/>
+
+## Save, and it's in Minecraft
+
+The desktop app is connected to the game. Tell it once that you play on this computer, and every time you save, it builds your add-on straight into Minecraft. There are no folders to find and no files to copy.
+
+It works on your other devices too:
+
+- **On phones and tablets,** scan a QR code to download the add-on.
+- **On consoles,** join a [server that Salp runs on your computer](/docs/app/dedicated-server) over your home network. Your friends at home can join it too.
+
+When you're done, export an `.mcaddon` file and send it to anyone.
+
+## Model and animate mobs
+
+Model Studio lets you build a mob from boxes, paint directly on it in 3D and animate it on a timeline. Press Play to see how it moves in the game when it stands, walks or runs.
+
+You don't have to start from nothing. [Copy a vanilla mob](/docs/app/create-feature) and change it, or follow the [custom mob guide](/guides/custom-mob) to build the Overbite yourself.
+
+## Paint items and blocks
+
+Texture Studio has layers, palettes and symmetry, and a preview that shows your item the way players will see it.
+
+<BlogFigure
+  src="texture-studio-sword.webp"
+  alt="Texture Studio with a 16 by 16 sword: a cream blade cut from a fang, a dark plum outline and a teal guard and grip, with its eight colors in the palette."
+  caption="A 16 by 16 sword in Texture Studio."
+/>
+
+Damage, durability and other settings can be filled in like a form in the Visual Editor. The [sword guide](/guides/custom-sword) and the [block guide](/guides/custom-block) each take you from an empty project to something you can use in the game.
+
+## Add particles
+
+In Particle Studio, the effect keeps playing while you change it. Try different colors, speeds and shapes until it looks right. The [particle guide](/guides/custom-particles) starts with a simple one.
+
+<BlogFigure
+  src="particle-studio.webp"
+  alt="Particle Studio with yellow and pink spores drifting over a grid. A list on the right describes how they appear, move and look, and a timeline below shows how one of them changes color."
+  caption="Drifting spores in Particle Studio."
+/>
+
+## Decide how it behaves, with or without code
+
+Flow Studio shows a mob's behavior as connected boxes. You can make it calm until someone hits it, then have it attack, by drawing the connections.
+
+The same behavior is also a text file, and you can switch between the two at any time. The code editor completes Minecraft's names and your own, and checks JSON, commands and scripts while you type. You can even [pause a running script](/docs/app/debugger) to see what it is doing.
+
+<BlogFigure
+  src="app-code.webp"
+  alt="The Overbite's behavior file as text in Salp's code editor, with the calm, threatening and biting moods as blocks of JSON. Buttons above it switch to the Visual Editor, Flow Studio or a preview."
+  caption="The Overbite's behavior as code. The buttons at the top open the visual editors."
+/>
+
+## Find mistakes before you start the game
+
+Minecraft often doesn't say why an add-on isn't working. Salp underlines problems as you type and suggests a fix when it can. It finds misspelled names, missing textures, wrong values and more.
+
+<BlogFigure
+  src="problems-sword.webp"
+  alt="A sword's file open in Salp with line 14 underlined. The Problems panel below says: Unknown property minecraft:hand_equiped. Did you mean minecraft:hand_equipped?"
+  caption="One missing letter, and Salp knows which one."
+/>
+
+## Ask for help
+
+[Salp Agent](/docs/app/agent) can build a first version for you. Describe what you want, such as a firefly that glows at night, and look at the draft before you keep any of it. It is a preview and uses your own Claude Code or Codex.
+
+## What alpha means
+
+Salp is new, and you will run into bugs. Updates may also change how things work. Until it settles down:
+
+- Test in a world you don't mind losing.
+- Make a copy of your project now and then.
+
+Salp makes normal add-ons, so what you build keeps working without it.
+
+## Make your first add-on
+
+[Install the desktop app](/docs/getting-started/installation) and start with something small. The [first guide](/guides/salp-app) goes from drawing an item to playing with it.
+
+Not ready to install anything? Most of Salp also runs [in your browser](https://edit.salp.app), including the studios and the code editor. Building straight into Minecraft, the server, the script debugger and Salp Agent need the desktop app.
+
+Found a bug, or got stuck? [Tell us on GitHub](https://github.com/salpland/salp/issues). We would also love to see what you make.

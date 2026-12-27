@@ -1,0 +1,10 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": "$"
+	},
+	{
+		"cacheKey": "soundIdentifier",
+		"path": "*/event_name"
+	}
+]

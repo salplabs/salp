@@ -1,0 +1,781 @@
+import { fireEvent, render } from '@solidjs/testing-library'
+import { highlightOption } from '../test/highlight'
+import { settled } from '../test/settled'
+import { screen, waitFor } from '@testing-library/dom'
+import { createSignal, flush } from 'solid-js'
+import { describe, expect, it, vi } from 'vite-plus/test'
+import { Combobox, Select } from './controls'
+import { IconButton } from './primitives'
+import { Collapsible, ContextMenu, Dialog, Menu, Popover, Tabs, Tooltip } from './overlays'
+
+describe('overlay semantics', () => {
+  it('names a controlled dialog and closes it with Escape', async () => {
+    const changed = vi.fn()
+    render(() => {
+      const [open, setOpen] = createSignal(true)
+      return (
+        <Dialog
+          open={open()}
+          onOpenChange={open => {
+            changed(open)
+            setOpen(open)
+          }}
+          title="Save changes"
+          description="Review unsaved files"
+        >
+          <button>Save</button>
+        </Dialog>
+      )
+    })
+    flush()
+    const dialog = await screen.findByRole('dialog', { name: 'Save changes' })
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    flush()
+    expect(changed).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('releases popover focus before its after-close action creates a new input', async () => {
+    const afterClose = vi.fn()
+    render(() => {
+      const [open, setOpen] = createSignal(false)
+      const [editing, setEditing] = createSignal(false)
+      return (
+        <>
+          <Popover
+            open={open()}
+            onOpenChange={setOpen}
+            ariaLabel="Group picker"
+            trigger="Groups"
+            onAfterClose={() => {
+              afterClose(document.activeElement)
+              setEditing(true)
+            }}
+          >
+            <button onClick={() => setOpen(false)}>Rename group</button>
+          </Popover>
+          {editing() && (
+            <input
+              aria-label="Group name"
+              ref={element => {
+                queueMicrotask(() => element.focus())
+              }}
+            />
+          )}
+        </>
+      )
+    })
+    flush()
+    const trigger = screen.getByRole('button', { name: 'Group picker' })
+    fireEvent.click(trigger)
+    flush()
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename group' }))
+    flush()
+    const input = await screen.findByRole('textbox', { name: 'Group name' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(afterClose).toHaveBeenCalledExactlyOnceWith(trigger)
+  })
+
+  it('runs a menu command after trigger focus returns so the command keeps the focus it moves', async () => {
+    const focusedAtRun = vi.fn()
+    render(() => {
+      const [editing, setEditing] = createSignal(false)
+      return (
+        <>
+          <Menu
+            label="Group actions"
+            groups={[
+              [
+                {
+                  id: 'rename',
+                  label: 'Rename group',
+                  onSelect: () => {
+                    focusedAtRun(document.activeElement)
+                    setEditing(true)
+                  }
+                }
+              ]
+            ]}
+          />
+          {editing() && (
+            <input
+              aria-label="Group name"
+              ref={element => {
+                queueMicrotask(() => element.focus())
+              }}
+            />
+          )}
+        </>
+      )
+    })
+    flush()
+    const trigger = screen.getByRole('button', { name: 'Group actions' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    flush()
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Rename group' }), {
+      key: 'Enter'
+    })
+    flush()
+    const input = await screen.findByRole('textbox', { name: 'Group name' })
+    expect(focusedAtRun).toHaveBeenCalledExactlyOnceWith(trigger)
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('dispatches nested menu commands and keeps disabled commands unavailable', async () => {
+    const selected = vi.fn()
+    render(() => {
+      const [open, setOpen] = createSignal(true)
+      return (
+        <Menu
+          label="File"
+          open={open()}
+          onOpenChange={setOpen}
+          onSelect={selected}
+          groups={[
+            [{ id: 'new', label: 'New', children: [[{ id: 'file', label: 'File' }]] }],
+            [
+              { id: 'save', label: 'Save', disabled: true },
+              { id: 'autosave', label: 'Auto save', checked: true }
+            ]
+          ]}
+        />
+      )
+    })
+    flush()
+    expect(
+      (await screen.findByRole('menuitem', { name: 'Save' })).getAttribute('aria-disabled')
+    ).toBe('true')
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Auto save' }).getAttribute('aria-checked')
+    ).toBe('true')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save' }))
+    expect(selected).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Auto save' }))
+    flush()
+    expect(selected).toHaveBeenCalledWith('autosave')
+    const submenu = screen.getByRole('menuitem', { name: 'New' })
+    submenu.focus()
+    fireEvent.keyDown(submenu, { key: 'ArrowRight' })
+    flush()
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'File' }), { key: 'Enter' })
+    flush()
+    await waitFor(() => expect(selected).toHaveBeenCalledWith('file'))
+  })
+
+  it('opens by keyboard, keeps unavailable commands inert, toggles a persistent checkbox, and restores trigger focus', async () => {
+    const selected = vi.fn()
+    render(() => {
+      const [checked, setChecked] = createSignal(false)
+      return (
+        <Menu
+          label="View options"
+          groups={[
+            [],
+            [
+              {
+                id: 'loading',
+                label: 'Refreshing',
+                loading: true,
+                description: 'Request in progress'
+              },
+              { id: 'disabled', label: 'Unavailable', disabled: true }
+            ],
+            [
+              {
+                id: 'autosave',
+                label: 'Auto save',
+                description: 'Write edits automatically',
+                checked: checked(),
+                onCheckedChange: setChecked,
+                shortcuts: ['⌘', 'S']
+              }
+            ]
+          ]}
+          onSelect={selected}
+        />
+      )
+    })
+    flush()
+    const trigger = screen.getByRole('button', { name: 'View options' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    fireEvent.keyUp(trigger, { key: 'ArrowDown' })
+    flush()
+    const item = await screen.findByRole('menuitemcheckbox', { name: 'Auto save' })
+    // Unavailable commands stay focusable, as the menu pattern asks; arrows move past them.
+    const refreshing = screen.getByRole('menuitem', { name: 'Refreshing' })
+    await waitFor(() => expect(document.activeElement).toBe(refreshing))
+    fireEvent.keyDown(refreshing, { key: 'ArrowDown' })
+    flush()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    flush()
+    await waitFor(() => expect(document.activeElement).toBe(item))
+    expect(screen.getByRole('menuitem', { name: 'Refreshing' }).getAttribute('aria-disabled')).toBe(
+      'true'
+    )
+    expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'Write edits automatically'
+    )
+    expect(screen.getAllByRole('separator').length).toBe(1)
+    fireEvent.keyDown(item, { key: 'Enter' })
+    fireEvent.keyUp(item, { key: 'Enter' })
+    flush()
+    expect(item.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('menu')).toBeDefined()
+    expect(selected).toHaveBeenCalledWith('autosave')
+    fireEvent.keyDown(item, { key: 'Escape' })
+    fireEvent.keyUp(item, { key: 'Escape' })
+    flush()
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('protects a non-dismissible dialog from Escape while keeping its explicit close action available', async () => {
+    const prevented = vi.fn()
+    render(() => {
+      const [open, setOpen] = createSignal(true)
+      return (
+        <Dialog
+          open={open()}
+          onOpenChange={setOpen}
+          title="Confirm project"
+          description="Choose before continuing"
+          dismissible={false}
+          onClosePrevented={prevented}
+        >
+          <button>Confirm</button>
+        </Dialog>
+      )
+    })
+    flush()
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm project' })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.keyUp(dialog, { key: 'Escape' })
+    flush()
+    expect(prevented).toHaveBeenCalledOnce()
+    expect(screen.getByRole('dialog', { name: 'Confirm project' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    flush()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('runs a follow-up modal action after the previous dialog releases focus and accessibility isolation', async () => {
+    let nameInput: HTMLInputElement | undefined
+    render(() => {
+      const [commandsOpen, setCommandsOpen] = createSignal(true)
+      const [projectOpen, setProjectOpen] = createSignal(false)
+      return (
+        <>
+          <Dialog
+            open={commandsOpen()}
+            onOpenChange={setCommandsOpen}
+            title="Quick commands"
+            onAfterClose={() => setProjectOpen(true)}
+          >
+            <button onClick={() => setCommandsOpen(false)}>Create project command</button>
+          </Dialog>
+          <Dialog
+            open={projectOpen()}
+            onOpenChange={setProjectOpen}
+            title="Create project"
+            initialFocus={() => nameInput}
+          >
+            <label>
+              Project name
+              <input
+                ref={element => {
+                  nameInput = element
+                }}
+              />
+            </label>
+          </Dialog>
+        </>
+      )
+    })
+    flush()
+    fireEvent.click(await screen.findByRole('button', { name: 'Create project command' }))
+    flush()
+    const dialog = await screen.findByRole('dialog', { name: 'Create project' })
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Project name' }))
+    )
+    expect(screen.queryByRole('dialog', { name: 'Quick commands' })).toBeNull()
+    expect(dialog.closest('[aria-hidden="true"]')).toBeNull()
+  })
+
+  it('opens a controlled context menu from the keyboard', async () => {
+    const changed = vi.fn()
+    const result = render(() => {
+      const [open, setOpen] = createSignal(false)
+      return (
+        <ContextMenu
+          open={open()}
+          onOpenChange={open => {
+            changed(open)
+            setOpen(open)
+          }}
+          ariaLabel="Asset actions"
+          groups={[[{ id: 'copy', label: 'Copy' }]]}
+        >
+          <span>Asset</span>
+        </ContextMenu>
+      )
+    })
+    flush()
+    const trigger = result.getByRole('group', { name: 'Asset actions' })
+    trigger.focus()
+    // Browsers answer Shift+F10 with a contextmenu event on the focused element; jsdom doesn't.
+    fireEvent.keyDown(trigger, { key: 'F10', shiftKey: true })
+    fireEvent.contextMenu(trigger)
+    flush()
+    expect(changed).toHaveBeenCalledWith(true)
+    expect(await screen.findByRole('menuitem', { name: 'Copy' })).toBeDefined()
+  })
+
+  it('dismisses a nested combobox before dismissing its containing dialog', async () => {
+    const dialogChanged = vi.fn()
+    render(() => {
+      const [dialogOpen, setDialogOpen] = createSignal(true)
+      const [comboOpen, setComboOpen] = createSignal(true)
+      const [query, setQuery] = createSignal('')
+      return (
+        <Dialog
+          open={dialogOpen()}
+          onOpenChange={value => {
+            dialogChanged(value)
+            setDialogOpen(value)
+          }}
+          title="Choose asset"
+        >
+          <Combobox
+            label="Asset choice"
+            options={[{ value: 'one', label: 'One' }]}
+            value={null}
+            onValueChange={() => {}}
+            query={query()}
+            onQueryChange={setQuery}
+            open={comboOpen()}
+            onOpenChange={setComboOpen}
+          />
+        </Dialog>
+      )
+    })
+    flush()
+    const input = await screen.findByRole('combobox', { name: 'Asset choice' })
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    fireEvent.keyUp(input, { key: 'Escape' })
+    flush()
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(dialogChanged).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    flush()
+    await waitFor(() => expect(dialogChanged).toHaveBeenCalledWith(false))
+  })
+
+  it('forwards tooltip trigger attributes to one existing native button', async () => {
+    render(() => (
+      <Tooltip
+        content="Save all files"
+        open
+        trigger={attributes => (
+          <button {...attributes} type="button">
+            Save all
+          </button>
+        )}
+      />
+    ))
+    flush()
+    const tooltip = await screen.findByRole('tooltip')
+    const trigger = screen.getByRole('button', { name: 'Save all' })
+    expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id)
+    expect(document.querySelectorAll('button').length).toBe(1)
+  })
+
+  it('mounts a hint on its first opening, unless the hint names its trigger', async () => {
+    const mounted = () =>
+      [...document.querySelectorAll('[role="tooltip"]')].map(hint => hint.textContent)
+    render(() => (
+      <>
+        <Tooltip
+          content="Save all files"
+          delay={0}
+          trigger={attributes => <IconButton {...attributes} icon="save" label="Save all" />}
+        />
+        <Tooltip
+          content="Color swatch"
+          delay={0}
+          closeDelay={0}
+          trigger={attributes => <button {...attributes} />}
+        />
+      </>
+    ))
+    await waitFor(() => expect(mounted()).toEqual(['Color swatch']))
+    const swatch = screen.getByRole('button', { name: 'Color swatch' })
+    const hint = document.querySelector('[role="tooltip"]')!
+    fireEvent.pointerEnter(swatch, { pointerType: 'mouse' })
+    expect(await screen.findByRole('tooltip')).toBe(hint)
+    fireEvent.pointerLeave(swatch, { pointerType: 'mouse', clientX: 500, clientY: 500 })
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'Save all' }), {
+      pointerType: 'mouse'
+    })
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Save all files')
+  })
+
+  it('retains its native icon button across hover tooltip opening and closing', async () => {
+    const changed = vi.fn()
+    render(() => (
+      <Tooltip
+        content="Save all files"
+        delay={0}
+        closeDelay={0}
+        onOpenChange={changed}
+        trigger={attributes => <IconButton {...attributes} icon="save" label="Save all" />}
+      />
+    ))
+    flush()
+    const trigger = screen.getByRole('button', { name: 'Save all' })
+    for (let cycle = 0; cycle < 3; cycle++) {
+      fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+      flush()
+      expect(screen.getByRole('button', { name: 'Save all' })).toBe(trigger)
+      expect(trigger.getAttribute('aria-describedby')).toBe((await screen.findByRole('tooltip')).id)
+      // Leave away from the hint; ui-sdk keeps it open while the pointer heads for it.
+      fireEvent.pointerLeave(trigger, { pointerType: 'mouse', clientX: 500, clientY: 500 })
+      flush()
+      expect(screen.getByRole('button', { name: 'Save all' })).toBe(trigger)
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+    }
+    expect(changed.mock.calls.map(([open]) => open)).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+      false
+    ])
+  })
+
+  it('reads JSX tooltip content inside its render owner while hover handlers and state updates run', () => {
+    vi.useFakeTimers()
+    const warnings = vi.spyOn(console, 'warn')
+    try {
+      let update!: (value: number) => unknown
+      render(() => {
+        const [revision, setRevision] = createSignal(0)
+        update = setRevision
+        return (
+          <Tooltip
+            content={
+              <span>
+                Build status <span>{revision()}</span>
+              </span>
+            }
+            delay={100}
+            trigger={attributes => (
+              <IconButton {...attributes} icon="hammer" label="Build status" />
+            )}
+          />
+        )
+      })
+      flush()
+      const trigger = screen.getByRole('button', { name: 'Build status' })
+      fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+      vi.advanceTimersByTime(101)
+      flush()
+      update(1)
+      flush()
+      expect(screen.getByRole('tooltip').textContent).toBe('Build status 1')
+      expect(screen.getByRole('button', { name: 'Build status' })).toBe(trigger)
+      expect(warnings.mock.calls.flat().join(' ')).not.toMatch(
+        /NO_OWNER_EFFECT|STRICT_READ_UNTRACKED/
+      )
+    } finally {
+      warnings.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps nested options inside the modal accessibility boundary and restores the opener focus', async () => {
+    const selected = vi.fn()
+    render(() => {
+      const [open, setOpen] = createSignal(false)
+      const [comboOpen, setComboOpen] = createSignal(true)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open asset picker</button>
+          <Dialog open={open()} onOpenChange={setOpen} title="Asset picker">
+            <Combobox
+              label="Nested asset"
+              options={[{ value: 'asset', label: 'Visible asset' }]}
+              value={null}
+              onValueChange={selected}
+              query=""
+              onQueryChange={() => {}}
+              open={comboOpen()}
+              onOpenChange={setComboOpen}
+            />
+          </Dialog>
+        </>
+      )
+    })
+    flush()
+    const opener = screen.getByRole('button', { name: 'Open asset picker' })
+    opener.focus()
+    fireEvent.click(opener)
+    flush()
+    const option = await screen.findByRole('option', { name: 'Visible asset' })
+    const dialog = screen.getByRole('dialog', { name: 'Asset picker' })
+    expect(dialog.contains(option)).toBe(true)
+    expect(option.closest('[aria-hidden="true"]')).toBeNull()
+    const input = screen.getByRole('combobox', { name: 'Nested asset' })
+    input.focus()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    flush()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    flush()
+    expect(selected).toHaveBeenCalledWith('asset')
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    flush()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+
+  it.each(['pointer', 'keyboard'] as const)(
+    'updates shared selected values and displayed labels from a nested combobox using %s selection',
+    async method => {
+      const options = [
+        { value: 'entity', label: 'Entity' },
+        { value: 'block', label: 'Block' }
+      ]
+      const result = render(() => {
+        const [choice, setChoice] = createSignal<string | null>('entity')
+        const [query, setQuery] = createSignal('')
+        const [dialogOpen, setDialogOpen] = createSignal(false)
+        return (
+          <>
+            <Select
+              label="Resource kind"
+              options={options}
+              value={choice()}
+              onValueChange={setChoice}
+            />
+            <Combobox
+              label="Search resources"
+              options={options}
+              value={choice()}
+              onValueChange={setChoice}
+              query={query()}
+              onQueryChange={setQuery}
+            />
+            <button onClick={() => setDialogOpen(true)}>Open resource dialog</button>
+            <Dialog open={dialogOpen()} onOpenChange={setDialogOpen} title="Edit resource">
+              <Combobox
+                label="Resource type"
+                options={options}
+                value={choice()}
+                onValueChange={setChoice}
+                query={query()}
+                onQueryChange={setQuery}
+              />
+            </Dialog>
+            <output data-selected>{choice()}</output>
+          </>
+        )
+      })
+      flush()
+      fireEvent.click(result.getByRole('button', { name: 'Open resource dialog' }))
+      flush()
+      const input = (await screen.findByRole('combobox', {
+        name: 'Resource type'
+      })) as HTMLInputElement
+      expect(input.value).toBe('Entity')
+      input.focus()
+      const pointerEvent = (element: Element, type: string) => {
+        const event = new PointerEvent(type, {
+          button: 0,
+          detail: 1,
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'mouse'
+        })
+        element.dispatchEvent(event)
+      }
+      if (method === 'pointer') {
+        const trigger = screen.getByRole('button', { name: 'Show Resource type options' })
+        if (input.getAttribute('aria-expanded') !== 'true') {
+          pointerEvent(trigger, 'pointerdown')
+          pointerEvent(trigger, 'pointerup')
+          fireEvent.click(trigger)
+          flush()
+        }
+        const option = await screen.findByRole('option', { name: 'Block' })
+        // Outside-interaction listeners attach in a timer after popup mount.
+        await new Promise(resolve => setTimeout(resolve, 0))
+        pointerEvent(option, 'pointerdown')
+        // jsdom does not apply the browser's mousedown focus default: a virtual
+        // option has no tabindex, so its nearest focusable ancestor is the dialog.
+        const applyFocusDefault = fireEvent.mouseDown(option, { button: 0 })
+        if (applyFocusDefault) screen.getByRole('dialog', { name: 'Edit resource' }).focus()
+        await Promise.resolve()
+        pointerEvent(option, 'pointerup')
+        fireEvent.click(option)
+      } else {
+        highlightOption(input, 'Block')
+        fireEvent.keyDown(input, { key: 'Enter' })
+        fireEvent.keyUp(input, { key: 'Enter' })
+      }
+      flush()
+      await waitFor(() => expect(input.value).toBe('Block'))
+      expect(result.container.querySelector('output[data-selected]')?.textContent).toBe('block')
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+      if (method === 'pointer') {
+        // After selection the popup is already closed; Escape dismisses the
+        // containing dialog without clearing the selected label in shared state.
+        fireEvent.keyDown(input, { key: 'Escape' })
+        fireEvent.keyUp(input, { key: 'Escape' })
+      } else fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+      flush()
+      const mainInput = (await screen.findByRole('combobox', {
+        name: 'Search resources'
+      })) as HTMLInputElement
+      expect(mainInput.value).toBe('Block')
+      expect(screen.getByRole('combobox', { name: 'Resource kind' }).textContent).toBe('Block')
+    }
+  )
+
+  it('mounts popover content inside a containing dialog', async () => {
+    render(() => (
+      <Dialog open onOpenChange={() => {}} title="Settings">
+        <Popover open onOpenChange={() => {}} trigger="More" title="Advanced">
+          <button>Apply setting</button>
+        </Popover>
+      </Dialog>
+    ))
+    flush()
+    const nested = await screen.findByRole('dialog', { name: 'Advanced' })
+    expect(screen.getByRole('dialog', { name: 'Settings' }).contains(nested)).toBe(true)
+    expect(nested.closest('[aria-hidden="true"]')).toBeNull()
+  })
+})
+
+describe('controlled disclosure', () => {
+  it('switches tabs from the keyboard with associated panels', async () => {
+    const result = render(() => {
+      const [tab, setTab] = createSignal('one')
+      return (
+        <Tabs
+          value={tab()}
+          onValueChange={setTab}
+          ariaLabel="Editor panels"
+          items={[
+            { id: 'one', label: 'One', content: () => <p>First pane</p> },
+            { id: 'two', label: 'Two', content: () => <p>Second pane</p> }
+          ]}
+        />
+      )
+    })
+    flush()
+    const first = result.getByRole('tab', { name: 'One' })
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    flush()
+    await waitFor(() =>
+      expect(result.getByRole('tab', { name: 'Two' }).getAttribute('aria-selected')).toBe('true')
+    )
+    expect(result.getByRole('tabpanel', { name: 'Two' }).textContent).toBe('Second pane')
+  })
+
+  it('updates collapsible state and its accessible expanded attribute', () => {
+    const result = render(() => {
+      const [open, setOpen] = createSignal(false)
+      return (
+        <Collapsible label="Details" open={open()} onOpenChange={setOpen}>
+          <p>Expanded information</p>
+        </Collapsible>
+      )
+    })
+    flush()
+    const trigger = result.getByRole('button', { name: 'Details' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(trigger)
+    flush()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(result.getByText('Expanded information')).toBeDefined()
+  })
+})
+
+it('disables context menu invocation without disabling or replacing its interactive descendants', async () => {
+  const [disabled, setDisabled] = createSignal(true)
+  const select = vi.fn()
+  const view = render(() => (
+    <ContextMenu
+      ariaLabel="Editor actions"
+      disabled={disabled()}
+      groups={[[{ id: 'copy', label: 'Copy', onSelect: select }]]}
+    >
+      <input aria-label="Document value" />
+    </ContextMenu>
+  ))
+  const field = view.getByRole('textbox', { name: 'Document value' }) as HTMLInputElement
+  const owner = field.closest('[role="group"]')!
+  expect(owner.hasAttribute('aria-disabled')).toBe(false)
+  field.focus()
+  fireEvent.input(field, { target: { value: 'Keep editing' } })
+  flush()
+  fireEvent.contextMenu(field)
+  flush()
+  expect(view.queryByRole('menu')).toBeNull()
+  expect(document.activeElement).toBe(field)
+  setDisabled(false)
+  flush()
+  expect(view.getByRole('textbox', { name: 'Document value' })).toBe(field)
+  // Browsers answer Shift+F10 with a contextmenu event on the focused element; jsdom doesn't.
+  fireEvent.keyDown(owner, { key: 'F10', shiftKey: true })
+  fireEvent.contextMenu(field)
+  flush()
+  expect(await screen.findByRole('menuitem', { name: 'Copy' })).toBeTruthy()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  flush()
+  expect(field.value).toBe('Keep editing')
+  expect(select).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('keeps the page usable beside a non-modal dialog that its header can move', async () => {
+  const closed = vi.fn()
+  const dragged = vi.fn()
+  render(() => (
+    <>
+      <button>Canvas</button>
+      <Dialog
+        open
+        modal={false}
+        onOpenChange={closed}
+        title="Brightness"
+        onHeaderPointerDown={dragged}
+        style={{ transform: 'translate(-50%, -50%)' }}
+      >
+        <input aria-label="Amount" />
+      </Dialog>
+    </>
+  ))
+  await settled()
+  const dialog = screen.getByRole('dialog', { name: 'Brightness' })
+  expect(dialog.style.transform).toBe('translate(-50%, -50%)')
+  expect(document.querySelector('[data-slot="dialog-backdrop"]')).toBeNull()
+  const canvas = screen.getByRole('button', { name: 'Canvas' })
+  expect(canvas.closest('[inert]')).toBeNull()
+  fireEvent.pointerDown(screen.getByText('Brightness'))
+  expect(dragged).toHaveBeenCalledOnce()
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Close dialog' }))
+  expect(dragged).toHaveBeenCalledOnce()
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Amount' }), { key: 'Escape' })
+  await settled()
+  expect(closed).toHaveBeenCalledWith(false)
+})

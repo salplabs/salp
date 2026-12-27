@@ -1,0 +1,30 @@
+[
+	{
+		"cacheKey": "textureReference",
+		"path": [
+			"minecraft:texture_set/color",
+			"minecraft:texture_set/normal",
+			"minecraft:texture_set/heightmap",
+			"minecraft:texture_set/metalness_emissive_roughness",
+			"minecraft:texture_set/metalness_emissive_roughness_subsurface"
+		],
+		"stringsOnly": true
+	},
+	{
+		"cacheKey": "texturePath",
+		"path": [
+			"minecraft:texture_set/color",
+			"minecraft:texture_set/normal",
+			"minecraft:texture_set/heightmap",
+			"minecraft:texture_set/metalness_emissive_roughness",
+			"minecraft:texture_set/metalness_emissive_roughness_subsurface"
+		],
+		"stringsOnly": true,
+		"transform": [
+			{
+				"op": "resolveRelativeToFile",
+				"extensions": [".tga", ".png", ".jpg", ".jpeg"]
+			}
+		]
+	}
+]

@@ -1,0 +1,21 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Target When Pushed",
+	"type": "object",
+	"properties": {
+		"priority": {
+			"$ref": "../general/behaviorPriority.json"
+		},
+		"percent_chance": {
+			"title": "Percent Chance",
+			"type": "number",
+			"minimum": 0,
+			"maximum": 100
+		},
+		"entity_types": {
+			"$ref": "../general/entityTypeLegacy.json"
+		},
+		"control_flags": { "$ref": "../general/controlFlag.json" }
+	},
+	"additionalProperties": false
+}

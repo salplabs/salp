@@ -1,0 +1,21 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema",
+    "anyOf": [
+        {
+            "$ref": "./reference/identifiers.json#/definitions/item_identifiers"
+        },
+        {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "$ref": "./reference/identifiers.json#/definitions/item_identifiers"
+                },
+                "tags": {
+                    "title": "Tags",
+                    "$ref": "../molang/contexts.json#/definitions/itemTags"
+                }
+            }
+        }
+    ]
+}

@@ -1,0 +1,31 @@
+[
+	{
+		"cacheKey": "texture",
+		"path": "texture_data"
+	},
+	{
+		"cacheKey": "texturePath",
+		"path": [
+			"texture_data/*/textures",
+			"texture_data/*/textures/*",
+			"texture_data/*/textures/*/path",
+			"texture_data/*/textures/variations/*/path"
+		],
+		"transform": [
+			{
+				"op": "resolvePackPath",
+				"pack": "resourcePack"
+			},
+			{
+				"op": "withExtension",
+				"extensions": [
+					".tga",
+					".png",
+					".jpg",
+					".jpeg"
+				],
+				"fallback": ".png"
+			}
+		]
+	}
+]

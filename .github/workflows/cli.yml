@@ -1,0 +1,77 @@
+name: CLI
+
+on:
+  # Automatic CI stays disabled while this repository is private.
+  workflow_call:
+    inputs:
+      version:
+        description: Prerelease version to build instead of the workspace version
+        type: string
+        default: ''
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: ${{ !github.event.repository.private }}
+    timeout-minutes: 30
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: node .github/scripts/verify.mjs full --area rust
+      - run: node .github/scripts/verify.mjs quick --area tools
+
+  package:
+    if: ${{ !github.event.repository.private }}
+    needs: verify
+    name: Package and install (${{ matrix.asset }})
+    # Cold release builds on Windows and Intel macOS can exceed 30 minutes.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            asset: darwin-aarch64
+          - os: macos-15-intel
+            asset: darwin-x86_64
+          - os: ubuntu-22.04
+            asset: linux-x86_64
+          - os: windows-2022
+            asset: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo bedrock-data
+      - run: cargo test -p salp_cli --release --locked
+      - run: node .github/scripts/package-cli.mjs --platform ${{ matrix.asset }}
+      - run: node .github/scripts/smoke-cli.mjs --archive dist/salp-${{ matrix.asset }}.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: salp-cli-${{ matrix.asset }}
+          path: dist/salp-${{ matrix.asset }}.tar.gz
+          if-no-files-found: error

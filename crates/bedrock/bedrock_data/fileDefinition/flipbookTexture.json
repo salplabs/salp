@@ -1,0 +1,22 @@
+{
+	"id": "flipbookTexture",
+	"shared": true,
+	"detect": {
+		"packType": "resourcePack",
+		"scope": "textures/flipbook_textures.json",
+		"matcher": "textures/flipbook_textures.json",
+		"fileExtensions": [".json"]
+	},
+
+	"schema": "file:///data/packages/minecraftBedrock/schema/flipbookTexture/main.json",
+	"lightningCache": "flipbookTexture.json",
+
+	"feature": {
+		"parts": ["texture"]
+	},
+	"featureView": {
+		"category": "Flipbook Textures",
+		"label": "Flipbook Texture",
+		"folderLabel": "Flipbook Textures"
+	}
+}

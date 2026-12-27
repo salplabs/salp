@@ -1,0 +1,32 @@
+{
+  "geometry": "model.geo.json",
+  "texture": "pack/RP/textures/items/ships_biscuit.png",
+  "apart": 3.5,
+  "anchor": 8,
+  "size": 22,
+  "tracks": {
+    "built": [
+      { "at": 0, "value": 0 },
+      { "at": 0.8, "value": 1 },
+      { "at": 3.3, "value": 1 },
+      { "at": 3.55, "value": 0.2 },
+      { "at": 3.8, "value": 1 }
+    ],
+    "painted": [
+      { "at": 0.2, "value": 0 },
+      { "at": 0.95, "value": 1 },
+      { "at": 2, "value": 1 },
+      { "at": 2.3, "value": 0 },
+      { "at": 2.6, "value": 0 },
+      { "at": 2.95, "value": 1 }
+    ],
+    "turn": [
+      { "at": 0, "value": 2.9 },
+      { "at": 1, "value": 3.35 },
+      { "at": 1.8, "value": 9.05 },
+      { "at": 2.8, "value": 9.8 },
+      { "at": 4, "value": 9.25 }
+    ],
+    "tilt": [{ "at": 0, "value": 0.1 }]
+  }
+}

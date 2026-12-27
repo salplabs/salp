@@ -1,0 +1,29 @@
+---
+import { getCollection, render } from 'astro:content'
+import PackFile from '../../components/guides/PackFile.astro'
+import GuideLayout from '../../layouts/GuideLayout.astro'
+import { guidePath } from '../../lib/guides'
+import { SITE_LINKS } from '../../lib/siteLinks'
+import Scene from '../../scenes/Scene.astro'
+import Step from '../../scenes/Step.astro'
+
+export async function getStaticPaths() {
+  return (await getCollection('guides')).map(entry => ({ params: { slug: entry.id }, props: { entry } }))
+}
+const { entry } = Astro.props
+const { title, headline, description, download, downloadLabel = 'Download the finished add\u2011on' } = entry.data
+const { Content } = await render(entry)
+const breadcrumb = [
+  { label: 'Guides', href: '/guides' },
+  { label: title, href: guidePath(entry.id) }
+]
+---
+<GuideLayout headline={headline} description={description} breadcrumb={breadcrumb}>
+  <div class="flex flex-wrap gap-3">
+    <a class="button main" href={SITE_LINKS.webApp}>Open Salp</a>
+    <a class="button" href={`/downloads/${download}.mcaddon`} download>{downloadLabel}</a>
+  </div>
+  <article class="docs-prose guide">
+    <Content components={{ PackFile, Scene, Step }} />
+  </article>
+</GuideLayout>

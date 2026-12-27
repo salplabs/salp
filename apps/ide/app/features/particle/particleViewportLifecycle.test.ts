@@ -1,0 +1,217 @@
+// @vitest-environment jsdom
+import { createStore, onSettled } from '@solidjs/signals'
+import { flushPromises, mountOwner } from '../../../test/owner'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createParticlePreviewPanel,
+  type ParticlePreviewPanelInput
+} from './runtime/createParticlePreviewPanel'
+import { featureStateRuntime } from '../studio/runtime/featureStateRuntime.fixture'
+import { createPreviewResource } from '~/workbench/resources/editorResources'
+import { DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
+
+const counts = vi.hoisted(() => ({
+  renderer: 0,
+  rendererDispose: 0,
+  controls: 0,
+  controlsDispose: 0
+}))
+const playback = vi.hoisted(() => ({
+  direction: [] as number[],
+  rateMode: 'steady',
+  emits: 0,
+  texturePath: null as string | null,
+  seek: null as ((time: number) => Promise<void>) | null
+}))
+vi.mock('three', async original => {
+  const three = await original<typeof import('three')>()
+  const { mockParticleRenderer } = await import('../../../test/particleRenderer')
+  return {
+    ...three,
+    WebGLRenderer: mockParticleRenderer(counts, 'rendererDispose')
+  }
+})
+vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
+  const { Vector3 } = await import('three')
+  return {
+    OrbitControls: class {
+      target = new Vector3()
+      enableDamping = false
+      constructor(public object: import('three').Camera) {
+        counts.controls++
+      }
+      update() {
+        playback.direction = this.object.position.clone().sub(this.target).normalize().toArray()
+      }
+      dispose() {
+        counts.controlsDispose++
+      }
+    }
+  }
+})
+vi.mock('@salpland/particle-renderer/three', async () => {
+  const { Group } = await import('three')
+  return {
+    ParticleRuntime: class {
+      renderRoot = new Group()
+      diagnostics = []
+      effect = {
+        definition: { rateMode: playback.rateMode },
+        particles: [],
+        timeSeconds: 0,
+        textureStatus: { state: 'ready', resolvedPath: playback.texturePath ?? undefined },
+        emit() {
+          playback.emits++
+        }
+      }
+      effects = new Set([this.effect])
+      async loadEffect() {
+        return this.effect
+      }
+      async seek(time: number) {
+        await playback.seek?.(time)
+        this.effect.timeSeconds = time
+      }
+
+      async reset() {
+        this.effect.timeSeconds = 0
+      }
+      async play() {}
+      pause() {}
+      setCamera() {}
+      dispose() {}
+    }
+  }
+})
+beforeEach(() => {
+  Object.assign(counts, { renderer: 0, rendererDispose: 0, controls: 0, controlsDispose: 0 })
+  Object.assign(playback, { rateMode: 'steady', emits: 0, texturePath: null, seek: null })
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function mountPanel(
+  identity: string,
+  props: Pick<ParticlePreviewPanelInput, 'path' | 'initialPlaying' | 'previewSettings'>,
+  source: unknown = { particle_effect: { components: {} } }
+) {
+  const resource = createPreviewResource(identity, runtime =>
+    (runtime as { dispose: () => void }).dispose()
+  )
+  let api!: ReturnType<typeof createParticlePreviewPanel>
+  const wrapper = mountOwner(() => {
+    api = createParticlePreviewPanel(
+      {
+        ...props,
+        previewResource: resource as never,
+        context: {
+          readText: async () => JSON.stringify(source),
+          parseJsonc: async text => JSON.parse(text),
+          readBytes: async () => new Uint8Array(),
+          requestLightningCacheData: async () => []
+        }
+      },
+      featureStateRuntime()
+    )
+    onSettled(() => {
+      api.canvasHostRef[1](document.createElement('div'))
+    })
+  })
+
+  return { api, resource, wrapper }
+}
+describe('particle viewport lifecycle', () => {
+  it('retains canvas, controls, projection and paused time when rebuilding the effect', async () => {
+    const [settings, setSettings] = createStore({
+      ...DEFAULT_PARTICLE_PREVIEW_SETTINGS,
+      variables: {}
+    })
+    const source = {
+      particle_effect: {
+        components: {
+          'minecraft:emitter_lifetime_looping': { active_time: 4 },
+          'minecraft:particle_lifetime_expression': { max_lifetime: 2 }
+        }
+      }
+    }
+    const { api, wrapper } = mountPanel(
+      'lifecycle-preview',
+      { path: 'test.json', previewSettings: settings },
+      source
+    )
+    await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+    const canvas = api.canvasHostRef[0]()!.querySelector('canvas')
+    api.setCameraView('front')
+    expect.soft(playback.direction).toEqual([0, 0, -1])
+    await api.exposed.pauseParticlePlayback()
+    await api.exposed.seekParticle(1.25)
+    setSettings(draft => {
+      draft.loop = false
+    })
+    await flushPromises()
+    await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+    expect(api.canvasHostRef[0]()!.querySelector('canvas')).toBe(canvas)
+    expect(counts.renderer).toBe(1)
+    expect(counts.controls).toBe(1)
+    expect(api.exposed.getParticlePlaybackState()).toMatchObject({
+      playing: false,
+      time: 1.25,
+      projection: 'orthographic',
+      cameraView: 'front'
+    })
+    wrapper.unmount()
+    expect(counts.rendererDispose).toBe(1)
+    expect(counts.controlsDispose).toBe(1)
+  })
+  it('publishes the decoded texture path before the language index can resolve the link', async () => {
+    playback.texturePath = 'RP/textures/entity/crystal_guardian.png'
+    const { api, resource, wrapper } = mountPanel('unindexed-preview', {
+      path: 'RP/particles/probe.json'
+    })
+    await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+    expect(api.exposed.getParticlePlaybackState().texturePath).toBe(playback.texturePath)
+    expect(api.status[0]()).toBeNull()
+    wrapper.unmount()
+    resource.dispose()
+  })
+
+  it('starts a paused manual preview without priming particles before readiness', async () => {
+    playback.rateMode = 'manual'
+    const { api, wrapper } = mountPanel('paused-preview', {
+      path: 'test.json',
+      initialPlaying: false
+    })
+    expect(api.playing[0]()).toBe(false)
+    await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+    expect(api.playing[0]()).toBe(false)
+    expect(playback.emits).toBe(0)
+    wrapper.unmount()
+  })
+
+  it.each(['stopParticlePlayback', 'resetParticlePlayback'] as const)(
+    'does not emit from a cancelled scrub after %s',
+    async action => {
+      playback.rateMode = 'manual'
+      const { api, wrapper } = mountPanel('cancel-preview', { path: 'test.json' })
+      await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+      await api.exposed.pauseParticlePlayback()
+      playback.emits = 0
+      let finish!: () => void
+      playback.seek = () =>
+        new Promise<void>(resolve => {
+          finish = resolve
+        })
+      const scrub = api.exposed.seekParticle(2)
+      await api.exposed[action]()
+      expect(await scrub).toBe(false)
+      finish()
+      await flushPromises()
+      // The runtime's own test spawner feeds manual effects; the panel never emits.
+      expect(playback.emits).toBe(0)
+      expect(api.exposed.getParticlePlaybackState()).toMatchObject({ time: 0, playing: false })
+      expect(api.error[0]()).toBeNull()
+      wrapper.unmount()
+    }
+  )
+})

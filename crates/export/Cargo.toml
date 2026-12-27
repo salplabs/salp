@@ -1,0 +1,30 @@
+[package]
+name = "salp_export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Export allocation, identity rewriting and zip helpers shared by project and BDS"
+
+[dependencies]
+salp_protocol = { workspace = true }
+salp_bedrock_formats = { workspace = true }
+salp_fs = { workspace = true, default-features = false }
+salp_host = { workspace = true }
+salp_json = { workspace = true }
+camino = { workspace = true }
+icu_normalizer = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+xxhash-rust = { workspace = true }
+miette = { workspace = true }
+png = { workspace = true }
+uuid = { workspace = true }
+zip = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"

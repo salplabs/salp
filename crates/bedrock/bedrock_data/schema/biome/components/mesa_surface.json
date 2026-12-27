@@ -1,0 +1,52 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Mesa Surface",
+	"description": "Similar to overworld_surface. Adds colored strata and optional pillars.",
+	"allOf": [
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.21.100" } } },
+			"then": {
+				"deprecationMessage": "Deprecated as of v1.21.100 in favor of minecraft:surface_builder"
+			}
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.21.100" } } },
+			"then": { "doNotSuggest": true }
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.21.100" } } },
+			"then": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"sea_floor_depth": {
+						"$ref": "./surface_parameters.json#/anyOf/0/properties/sea_floor_depth"
+					},
+					"sea_floor_material": {
+						"$ref": "./surface_parameters.json#/anyOf/0/properties/sea_floor_material"
+					},
+					"sea_material": { "$ref": "./surface_parameters.json#/anyOf/0/properties/sea_material" },
+					"floor_depth": { "$ref": "./surface_parameters.json#/anyOf/0/properties/floor_depth" },
+					"floor_material": {
+						"$ref": "./surface_parameters.json#/anyOf/0/properties/floor_material"
+					},
+					"foundation_material": {
+						"$ref": "./surface_parameters.json#/anyOf/0/properties/foundation_material"
+					},
+					"mid_material": { "$ref": "./surface_parameters.json#/anyOf/0/properties/mid_material" },
+					"top_material": { "$ref": "./surface_parameters.json#/anyOf/0/properties/top_material" },
+					"clay_material": {
+						"title": "Clay Material",
+						"$ref": "../../general/reference/identifiers.json#/definitions/block_identifiers"
+					},
+					"hard_clay_material": {
+						"title": "Hard Clay Material",
+						"$ref": "../../general/reference/identifiers.json#/definitions/block_identifiers"
+					},
+					"bryce_pillars": { "title": "Bryce Pillars", "type": "boolean" },
+					"has_forest": { "title": "Has Forest", "type": "boolean" }
+				}
+			}
+		}
+	]
+}

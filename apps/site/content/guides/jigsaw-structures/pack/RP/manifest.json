@@ -1,0 +1,24 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Lost Outpost resources",
+    "description": "What the Lost Outpost looks like",
+    "uuid": "33ebb4c0-2f99-43a7-b963-dacd277ef25d",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 120]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "d7cc1de4-3c76-4ace-8826-4c2f45175ea8",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/jigsaw-structures"
+  }
+}

@@ -1,0 +1,154 @@
+import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+
+/** Cursor and save checkpoint for a bounded list of reversible edits. */
+export abstract class HistoryEntries<Entry extends { transaction?: ResourceTransaction }> {
+  protected entries: Entry[] = []
+  protected cursor = 0
+  private cleanPointer = 0
+  private readonly limit: number
+  private version = 0
+  readonly revision: { readonly value: number }
+
+  constructor(options: { limit?: number; track?(): void } = {}) {
+    this.limit = Math.max(1, Math.floor(options.limit ?? 100))
+    const version = () => {
+      options.track?.()
+      return this.version
+    }
+    this.revision = {
+      get value() {
+        return version()
+      }
+    }
+  }
+
+  protected abstract notifyChanged(revision: number): void
+
+  protected changed(): void {
+    this.notifyChanged(++this.version)
+  }
+
+  transactionEntries(direction: 'undo' | 'redo'): ResourceTransaction[] {
+    void this.revision.value
+    const entries =
+      direction === 'undo' ? this.entries.slice(0, this.cursor) : this.entries.slice(this.cursor)
+    return entries.flatMap(entry => (entry.transaction ? [entry.transaction] : []))
+  }
+
+  get canUndo(): boolean {
+    return this.position > 0
+  }
+
+  get canRedo(): boolean {
+    return this.redoSize > 0
+  }
+
+  get dirty(): boolean {
+    // A discarded checkpoint stays dirty until the next save.
+    return this.position !== this.cleanPointer
+  }
+
+  get position(): number {
+    void this.revision.value
+    return this.cursor
+  }
+
+  get dirtyPointer(): number {
+    void this.revision.value
+    return this.cleanPointer
+  }
+
+  get undoSize(): number {
+    return this.position
+  }
+
+  get redoSize(): number {
+    const cursor = this.position
+    return this.entries.length - cursor
+  }
+
+  protected mergeableEntry(): Entry | undefined {
+    if (this.cursor === this.entries.length && this.cleanPointer !== this.cursor) {
+      return this.entries[this.cursor - 1]
+    }
+  }
+
+  protected record(entry: Entry): boolean {
+    this.entries = this.entries.slice(0, this.cursor)
+    this.dropRedoCheckpoint()
+    this.entries.push(entry)
+    this.cursor = this.entries.length
+    this.trim()
+    this.cursor = this.entries.length
+    this.changed()
+    return true
+  }
+
+  protected dropRedoCheckpoint(): void {
+    if (this.cleanPointer > this.cursor) this.cleanPointer = -1
+  }
+
+  protected restoreEntries(entries: Entry[], undoCount: number): void {
+    this.entries = entries
+    this.trim()
+    this.restoreCheckpoint(undoCount)
+  }
+
+  protected restoreCheckpoint(undoCount: number): void {
+    this.cursor = Math.min(undoCount, this.entries.length)
+    this.markClean()
+  }
+
+  /**
+   * Combine `count` consecutive entries from `start` into one entry spanning
+   * them, or return null when this storage cannot. Trimming uses it to keep
+   * the saved checkpoint reachable instead of dropping it.
+   */
+  protected foldEntries(_start: number, _count: number): Entry | null {
+    return null
+  }
+
+  protected excessEntries(): number {
+    return this.entries.length > this.limit ? this.entries.length - this.limit : 0
+  }
+
+  /**
+   * Remove the oldest entries over the limit. When that would drop the saved
+   * checkpoint, the entries before it go and the ones after it fold into a
+   * single step, so undo can still reach the saved state.
+   */
+  private trim(): void {
+    const count = this.excessEntries()
+    if (count <= 0) return
+    const saved = this.cleanPointer
+    const foldCount = count - saved + 1
+    if (saved >= 0 && saved < count && saved + foldCount <= this.cursor) {
+      const folded = this.foldEntries(saved, foldCount)
+      if (folded) {
+        this.entries.splice(saved, foldCount, folded)
+        this.entries.splice(0, saved)
+        this.cursor -= count
+        this.cleanPointer = 0
+        return
+      }
+    }
+    this.discardOldest(count)
+  }
+
+  /** Remove steps that cannot be replayed, even as a folded entry. */
+  protected discardOldest(count: number): void {
+    this.entries.splice(0, count)
+    this.cursor = Math.max(0, this.cursor - count)
+    // A checkpoint that fell off stays unreachable (dirty) until the next save.
+    if (this.cleanPointer >= 0) this.cleanPointer = Math.max(-1, this.cleanPointer - count)
+  }
+
+  reset(): void {
+    this.restoreEntries([], 0)
+  }
+
+  markClean(): void {
+    this.cleanPointer = this.cursor
+    this.changed()
+  }
+}

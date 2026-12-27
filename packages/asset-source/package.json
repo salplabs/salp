@@ -1,0 +1,19 @@
+{
+  "name": "@salpland/asset-source",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./imageData": "./src/imageData.ts"
+  },
+  "scripts": {
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

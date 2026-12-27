@@ -1,0 +1,255 @@
+import {
+  PARTICLE_ACCELERATION_SCALE,
+  particleKillPlane,
+  particleStageHandles,
+  type ParticleStageGuides
+} from '@salpland/editor-particle'
+import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
+
+type ThreeModule = typeof import('three')
+
+const GIZMO_COLOR = 0x38bdf8
+const ACCELERATION_COLOR = 0xf59e0b
+const KILL_PLANE_COLOR = 0xf87171
+const HANDLE_COLOR = 0xffffff
+const CIRCLE_SEGMENTS = 48
+/** Bounds the entity preview attachment passes to entity_aabb emitters. */
+const ENTITY_BOUNDS = { min: [-0.5, 0, -0.5], max: [0.5, 2, 0.5] } as const
+
+function circlePoints(three: ThreeModule, radius: number): InstanceType<ThreeModule['Vector3']>[] {
+  const points = []
+  for (let index = 0; index < CIRCLE_SEGMENTS; index++) {
+    const start = (index / CIRCLE_SEGMENTS) * Math.PI * 2
+    const end = ((index + 1) / CIRCLE_SEGMENTS) * Math.PI * 2
+    points.push(
+      new three.Vector3(Math.cos(start) * radius, 0, Math.sin(start) * radius),
+      new three.Vector3(Math.cos(end) * radius, 0, Math.sin(end) * radius)
+    )
+  }
+  return points
+}
+
+function segments(
+  three: ThreeModule,
+  points: InstanceType<ThreeModule['Vector3']>[],
+  approximate: boolean,
+  color = GIZMO_COLOR,
+  opacity = 0.9
+) {
+  const geometry = new three.BufferGeometry().setFromPoints(points)
+  const material = approximate
+    ? new three.LineDashedMaterial({
+        color,
+        dashSize: 1.5,
+        gapSize: 1,
+        transparent: true,
+        opacity,
+        depthTest: false
+      })
+    : new three.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false })
+  const lines = new three.LineSegments(geometry, material)
+  if (approximate) lines.computeLineDistances()
+  lines.renderOrder = 10
+  return lines
+}
+
+function arrow(three: ThreeModule, along: InstanceType<ThreeModule['Vector3']>, color: number) {
+  const unit = BEDROCK_MODEL_UNITS_PER_BLOCK
+  const length = along.length()
+  const head = Math.min(unit * 0.25, length * 0.5)
+  const helper = new three.ArrowHelper(
+    along.clone().normalize(),
+    new three.Vector3(),
+    length,
+    color,
+    head,
+    head * 0.5
+  )
+  helper.renderOrder = 11
+  helper.traverse(child => {
+    const material = (child as { material?: InstanceType<ThreeModule['Material']> }).material
+    if (material) {
+      material.depthTest = false
+      material.transparent = true
+    }
+  })
+  return helper
+}
+
+/**
+ * The emitter's spawn volume and whatever the open recipe sections show, with
+ * the handles to drag them, in model units. It is an editor overlay only:
+ * drawn above particles and never part of the effect.
+ */
+export function createParticleGuides(
+  three: ThreeModule,
+  guides: ParticleStageGuides
+): InstanceType<ThreeModule['Group']> {
+  const { outline } = guides
+  const unit = BEDROCK_MODEL_UNITS_PER_BLOCK
+  const group = new three.Group()
+  group.name = 'particle-stage-guides'
+  group.position.set(outline.offset[0] * unit, outline.offset[1] * unit, outline.offset[2] * unit)
+  const approximate = outline.approximate
+  const radius = Math.max(outline.radius * unit, 0.01)
+
+  if (outline.kind === 'sphere') {
+    const ring = circlePoints(three, radius)
+    for (const rotation of [
+      [0, 0, 0],
+      [Math.PI / 2, 0, 0],
+      [0, 0, Math.PI / 2]
+    ] as const) {
+      const lines = segments(three, ring, approximate)
+      lines.rotation.set(rotation[0], rotation[1], rotation[2])
+      group.add(lines)
+    }
+  } else if (outline.kind === 'disc') {
+    const disc = new three.Group()
+    disc.add(segments(three, circlePoints(three, radius), approximate))
+    if (!outline.surfaceOnly) {
+      disc.add(
+        segments(
+          three,
+          [
+            new three.Vector3(-radius, 0, 0),
+            new three.Vector3(radius, 0, 0),
+            new three.Vector3(0, 0, -radius),
+            new three.Vector3(0, 0, radius)
+          ],
+          approximate,
+          GIZMO_COLOR,
+          0.35
+        )
+      )
+    }
+    disc.quaternion.setFromUnitVectors(
+      new three.Vector3(0, 1, 0),
+      new three.Vector3().fromArray(outline.planeNormal)
+    )
+    group.add(disc)
+  } else if (outline.kind === 'box' || outline.kind === 'entity_aabb') {
+    const [width, height, depth] =
+      outline.kind === 'box'
+        ? outline.halfDimensions.map(value => Math.max(value * 2 * unit, 0.01))
+        : ENTITY_BOUNDS.max.map((max, axis) => (max - ENTITY_BOUNDS.min[axis]!) * unit)
+    const box = new three.BoxGeometry(width, height, depth)
+    const edges = new three.EdgesGeometry(box)
+    box.dispose()
+    const points: InstanceType<ThreeModule['Vector3']>[] = []
+    const position = edges.getAttribute('position')
+    for (let index = 0; index < position.count; index++)
+      points.push(new three.Vector3().fromBufferAttribute(position, index))
+    edges.dispose()
+    const lines = segments(three, points, approximate)
+    // entity_aabb spawns relative to the attached entity's box, not the offset.
+    if (outline.kind === 'entity_aabb') {
+      group.position.set(0, 0, 0)
+      lines.position.set(0, ((ENTITY_BOUNDS.max[1] + ENTITY_BOUNDS.min[1]) / 2) * unit, 0)
+    }
+    group.add(lines)
+  } else {
+    const size = unit * 0.15
+    group.add(
+      segments(
+        three,
+        [
+          new three.Vector3(-size, 0, 0),
+          new three.Vector3(size, 0, 0),
+          new three.Vector3(0, -size, 0),
+          new three.Vector3(0, size, 0),
+          new three.Vector3(0, 0, -size),
+          new three.Vector3(0, 0, size)
+        ],
+        approximate
+      )
+    )
+  }
+
+  if (outline.direction)
+    group.add(
+      arrow(
+        three,
+        new three.Vector3().fromArray(outline.direction).multiplyScalar(unit),
+        GIZMO_COLOR
+      )
+    )
+  if (guides.acceleration?.some(value => Math.abs(value) > 0.05))
+    group.add(
+      arrow(
+        three,
+        new three.Vector3()
+          .fromArray(guides.acceleration)
+          .multiplyScalar(PARTICLE_ACCELERATION_SCALE * unit),
+        ACCELERATION_COLOR
+      )
+    )
+  if (guides.collisionRadius) {
+    const ring = circlePoints(three, guides.collisionRadius * unit)
+    const upright = segments(three, ring, false, ACCELERATION_COLOR)
+    upright.rotation.x = Math.PI / 2
+    group.add(segments(three, ring, false, ACCELERATION_COLOR), upright)
+  }
+  const plane = guides.killPlane && particleKillPlane(guides.killPlane)
+  if (plane) {
+    const quad = new three.Mesh(
+      new three.PlaneGeometry(unit * 4, unit * 4),
+      new three.MeshBasicMaterial({
+        color: KILL_PLANE_COLOR,
+        transparent: true,
+        opacity: 0.18,
+        side: three.DoubleSide,
+        depthWrite: false
+      })
+    )
+    quad.quaternion.setFromUnitVectors(
+      new three.Vector3(0, 0, 1),
+      new three.Vector3().fromArray(plane.normal)
+    )
+    quad.position
+      .fromArray(plane.point)
+      .sub(new three.Vector3().fromArray(outline.offset))
+      .multiplyScalar(unit)
+    group.add(quad)
+  }
+
+  // The stage raycasts handles by their user data.
+  for (const handle of particleStageHandles(guides)) {
+    const mesh = new three.Mesh(
+      new three.SphereGeometry(unit * (handle.key === 'offset' ? 0.09 : 0.07), 12, 8),
+      new three.MeshBasicMaterial({
+        color: HANDLE_COLOR,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95
+      })
+    )
+    mesh.name = `particle-handle:${handle.id}`
+    mesh.userData.particleHandle = handle
+    mesh.renderOrder = 12
+    mesh.position
+      .fromArray(handle.position)
+      .sub(new three.Vector3().fromArray(outline.offset))
+      .multiplyScalar(unit)
+    group.add(mesh)
+  }
+  return group
+}
+
+/** Release the geometries and materials owned by the guides. */
+export function disposeParticleGuides(group: InstanceType<ThreeModule['Group']> | null) {
+  group?.removeFromParent()
+  group?.traverse(child => {
+    const object = child as {
+      geometry?: { dispose(): void }
+      material?: { dispose(): void } | Array<{ dispose(): void }>
+    }
+    object.geometry?.dispose()
+    const materials = Array.isArray(object.material)
+      ? object.material
+      : object.material
+        ? [object.material]
+        : []
+    for (const material of materials) material.dispose()
+  })
+}

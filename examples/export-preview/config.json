@@ -1,0 +1,21 @@
+{
+  "name": "Salp Disposable Export QA",
+  "namespace": "salp_export_qa",
+  "targetVersion": "1.21.0",
+  "packs": {
+    "behaviorPack": "BP",
+    "resourcePack": "RP"
+  },
+  "salp": {
+    "build": { "loaders": ["json"] },
+    "profiles": {
+      "ci": {
+        "export": [
+          { "format": "mcaddon" },
+          { "format": "mcworld", "world": "worlds/test" },
+          { "format": "mctemplate", "world": "worlds/test" }
+        ]
+      }
+    }
+  }
+}

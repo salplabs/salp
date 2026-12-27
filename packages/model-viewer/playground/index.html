@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Model renderer harness</title>
+    <style>
+      body {
+        margin: 0;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+        background: #111;
+        color: #eee;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 640px 1fr;
+        gap: 16px;
+        padding: 16px;
+      }
+      canvas {
+        width: 640px;
+        height: 480px;
+        display: block;
+        background: #1b1b1b;
+      }
+      pre {
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      button {
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div>
+        <canvas id="viewport"></canvas>
+        <p><button id="run">Run</button> <span id="status">Idle</span></p>
+      </div>
+      <pre id="results"></pre>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,592 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"definitions": {
+		"entity": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"server"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/entityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"clientEntity": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"client"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"renderController": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"client",
+						"render-controller"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"clientAnimationParticleSetup": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"variables": "particleSetup",
+					"capabilities": [
+						"actor",
+						"client",
+						"animation"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"clientAnimationControllerParticleSetup": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"variables": "particleSetup",
+					"capabilities": [
+						"actor",
+						"client",
+						"animation-controller"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"item": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"item",
+						"server",
+						"client"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/entityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"block": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"block",
+						"server"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/entityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"animation": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"server",
+						"animation"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"animationController": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"server",
+						"animation-controller"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"particle": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"variables": "particle",
+					"capabilities": [
+						"actor",
+						"client",
+						"particle"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"worldgen": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"variables": "worldgen",
+					"capabilities": [
+						"server",
+						"worldgen"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/entityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"blockTags": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"tag-predicate"
+					],
+					"arguments": {
+						"tag": "./arguments.json#/definitions/blockTag"
+					},
+					"queries": {
+						"allow": [
+							"query.any_tag",
+							"query.all_tags"
+						]
+					}
+				}
+			}
+		},
+		"itemTags": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"tag-predicate"
+					],
+					"arguments": {
+						"tag": "./arguments.json#/definitions/itemTag"
+					},
+					"queries": {
+						"allow": [
+							"query.any_tag",
+							"query.all_tags"
+						]
+					}
+				}
+			}
+		},
+		"clientAnimation": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"client",
+						"animation"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"clientAnimationController": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"client",
+						"animation-controller"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					}
+				}
+			}
+		},
+		"blockPermutation": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"queries": {
+						"allow": [
+							"query.block_state",
+							"query.block_property"
+						]
+					},
+					"capabilities": [
+						"block",
+						"server"
+					],
+					"arguments": {
+						"blockState": "./arguments.json#/definitions/blockState"
+					}
+				}
+			}
+		},
+		"clientScriptArray": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"capabilities": [
+						"actor",
+						"client"
+					],
+					"arguments": {
+						"blockTag": "./arguments.json#/definitions/blockTag",
+						"itemTag": "./arguments.json#/definitions/itemTag",
+						"biomeTag": "./arguments.json#/definitions/biomeTag",
+						"entityIdentifier": "./arguments.json#/definitions/entityIdentifier",
+						"itemIdentifier": "./arguments.json#/definitions/itemIdentifier",
+						"biomeIdentifier": "./arguments.json#/definitions/biomeIdentifier",
+						"blockState": "./arguments.json#/definitions/blockState",
+						"entityProperty": "./arguments.json#/definitions/projectEntityProperty",
+						"entityFamily": "./arguments.json#/definitions/entityFamily",
+						"bone": "./arguments.json#/definitions/bone",
+						"locator": "./arguments.json#/definitions/locator",
+						"componentGroup": "./arguments.json#/definitions/componentGroup",
+						"scoreboardObjective": "./arguments.json#/definitions/scoreboardObjective",
+						"equipmentSlot": "./arguments.json#/definitions/equipmentSlot",
+						"handSlot": "./arguments.json#/definitions/handSlot",
+						"graphicsMode": "./arguments.json#/definitions/graphicsMode",
+						"inputMode": "./arguments.json#/definitions/inputMode",
+						"packSetting": "./arguments.json#/definitions/packSetting",
+						"packSettingOption": "./arguments.json#/definitions/packSettingOption",
+						"cooldownCategory": "./arguments.json#/definitions/cooldownCategory",
+						"tag": "./arguments.json#/definitions/itemTag"
+					},
+					"joinArray": true
+				}
+			}
+		},
+		"entityPropertyDefault": {
+			"type": "string",
+			"contentMediaType": "text/x-molang",
+			"x-salp-embedded-language": {
+				"molang": {
+					"queries": {
+						"allow": [
+							"query.had_component_group"
+						]
+					},
+					"capabilities": [
+						"actor",
+						"server",
+						"property-default"
+					],
+					"arguments": {
+						"componentGroup": "./arguments.json#/definitions/componentGroup"
+					}
+				}
+			}
+		}
+	}
+}

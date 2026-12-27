@@ -1,0 +1,323 @@
+/**
+ * Animation controllers as graphs: states as nodes, transitions as edges in
+ * the order the game tries them. Edits rewrite the controller file's JSONC
+ * in place, keeping comments and formatting, and return null when the
+ * source no longer has the shape the edit expects.
+ *
+ * Only `states`, `initial_state`, `transitions`, `animations`, `on_entry`,
+ * `on_exit` and `blend_transition` are read, so a behavior-pack controller
+ * (no animations, commands in its scripts) reads the same way.
+ */
+import {
+  appendJsoncArrayItem,
+  appendJsoncObjectProperty,
+  childPointer,
+  jsoncNodeValue,
+  hasJsoncValue,
+  moveJsoncArrayItem,
+  removeJsoncNode,
+  renameJsoncProperty,
+  replaceJsoncValue
+} from '@salpland/json-source'
+
+type ControllerTransition = { target: string; condition: string }
+type ControllerStateAnimation = { name: string; weight: string | null }
+
+export type ControllerState = {
+  name: string
+  animations: ControllerStateAnimation[]
+  transitions: ControllerTransition[]
+  onEntry: string[]
+  onExit: string[]
+  /** `blend_transition`: seconds, a curve object, or null. */
+  blend: number | Record<string, number> | null
+}
+
+type ControllerGraph = { id: string; initial: string; states: ControllerState[] }
+
+type Json = Record<string, unknown>
+const isObject = (value: unknown): value is Json =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+
+const text = (value: unknown) =>
+  typeof value === 'string'
+    ? value
+    : typeof value === 'number' || typeof value === 'boolean'
+      ? String(value)
+      : ''
+
+function scripts(value: unknown): string[] {
+  return (Array.isArray(value) ? value : value === undefined ? [] : [value]).filter(
+    (line): line is string => typeof line === 'string'
+  )
+}
+
+export function readControllerGraph(id: string, controller: unknown): ControllerGraph {
+  const source = isObject(controller) ? controller : {}
+  const states = isObject(source.states) ? source.states : {}
+  const names = Object.keys(states)
+  const initial =
+    typeof source.initial_state === 'string'
+      ? source.initial_state
+      : names.includes('default')
+        ? 'default'
+        : (names[0] ?? 'default')
+  return {
+    id,
+    initial,
+    states: names.map(name => {
+      const state = isObject(states[name]) ? (states[name] as Json) : {}
+      const animations: ControllerStateAnimation[] = []
+      for (const entry of Array.isArray(state.animations) ? state.animations : [])
+        if (typeof entry === 'string') animations.push({ name: entry, weight: null })
+        else if (isObject(entry))
+          for (const [animation, weight] of Object.entries(entry))
+            animations.push({ name: animation, weight: text(weight) })
+      const transitions: ControllerTransition[] = []
+      for (const entry of Array.isArray(state.transitions) ? state.transitions : [])
+        if (isObject(entry))
+          for (const [target, condition] of Object.entries(entry))
+            transitions.push({ target, condition: text(condition) })
+      const blend = state.blend_transition
+      return {
+        name,
+        animations,
+        transitions,
+        onEntry: scripts(state.on_entry),
+        onExit: scripts(state.on_exit),
+        blend:
+          typeof blend === 'number'
+            ? blend
+            : isObject(blend)
+              ? (Object.fromEntries(
+                  Object.entries(blend).filter(([, value]) => typeof value === 'number')
+                ) as Record<string, number>)
+              : null
+      }
+    })
+  }
+}
+
+export type StatePosition = { x: number; y: number }
+
+/**
+ * Positions for every state: saved ones kept, the rest laid out in columns
+ * by how many transitions they are from the initial state (unreachable
+ * states in a last column), rows in file order.
+ */
+export function layoutControllerGraph(
+  graph: ControllerGraph,
+  saved: Readonly<Record<string, StatePosition>> = {},
+  spacing = { column: 380, row: 170 }
+): Record<string, StatePosition> {
+  const depth = new Map<string, number>([[graph.initial, 0]])
+  const queue = [graph.initial]
+  const byName = new Map(graph.states.map(state => [state.name, state]))
+  while (queue.length) {
+    const name = queue.shift()!
+    for (const transition of byName.get(name)?.transitions ?? [])
+      if (byName.has(transition.target) && !depth.has(transition.target)) {
+        depth.set(transition.target, depth.get(name)! + 1)
+        queue.push(transition.target)
+      }
+  }
+  const last = Math.max(0, ...depth.values()) + 1
+  const rows = new Map<number, number>()
+  const positions: Record<string, StatePosition> = {}
+  for (const state of graph.states) {
+    const column = depth.get(state.name) ?? last
+    const row = rows.get(column) ?? 0
+    rows.set(column, row + 1)
+    positions[state.name] = saved[state.name] ?? {
+      x: column * spacing.column,
+      y: row * spacing.row
+    }
+  }
+  return positions
+}
+
+const controllerPointer = (root: string, id: string) => childPointer(childPointer('', root), id)
+const statePointer = (root: string, id: string, state: string) =>
+  childPointer(childPointer(controllerPointer(root, id), 'states'), state)
+
+/** Edits of one controller in a file whose controllers live under `root` (`animation_controllers`). */
+export function controllerEdits(root: string, id: string) {
+  const controller = controllerPointer(root, id)
+  const states = childPointer(controller, 'states')
+  const state = (name: string) => statePointer(root, id, name)
+  const read = (source: string) => readControllerGraph(id, jsoncNodeValue(source, controller))
+  const initial = childPointer(controller, 'initial_state')
+  // JSONC lookups select the last duplicate. Refuse an ambiguous edit
+  // if removing that occurrence exposes another initial reference.
+  function withoutInitial(source: string) {
+    const next = removeJsoncNode(source, initial)
+    return next && !hasJsoncValue(next, initial) ? next : null
+  }
+  function setInitialState(source: string, name: string): string | null {
+    return jsoncNodeValue(source, initial) === undefined
+      ? appendJsoncObjectProperty(source, controller, 'initial_state', name)
+      : replaceJsoncValue(source, initial, name)
+  }
+  const transitions = (source: string, name: string) =>
+    jsoncNodeValue(source, childPointer(state(name), 'transitions'))
+  /** The transition entries of a state, by index into its flattened transitions. */
+  const transitionPointer = (source: string, name: string, index: number) => {
+    const list = transitions(source, name)
+    if (!Array.isArray(list)) return null
+    let seen = 0
+    for (const [item, entry] of list.entries()) {
+      const keys = isObject(entry) ? Object.keys(entry) : []
+      if (index < seen + keys.length)
+        return {
+          item: childPointer(childPointer(state(name), 'transitions'), item),
+          key: keys[index - seen]!,
+          single: keys.length === 1,
+          neighbor: (delta: -1 | 1) => list[item + delta]
+        }
+      seen += keys.length
+    }
+    return null
+  }
+
+  return {
+    read,
+    // Graph labels collapse boolean, number and string conditions to the same text.
+    sameTransitions(before: string, after: string, name: string) {
+      return JSON.stringify(transitions(before, name)) === JSON.stringify(transitions(after, name))
+    },
+
+    addState(source: string, name: string): string | null {
+      if (!name.trim() || read(source).states.some(entry => entry.name === name)) return null
+      if (jsoncNodeValue(source, states) === undefined)
+        return appendJsoncObjectProperty(source, controller, 'states', { [name]: {} })
+      return appendJsoncObjectProperty(source, states, name, {})
+    },
+
+    /** Rename a state and every transition to it, and `initial_state` when it names it. */
+    renameState(source: string, from: string, requested: string): string | null {
+      const to = requested.trim()
+      const graph = read(source)
+      if (!to || from === to || graph.states.some(entry => entry.name === to)) return null
+      let next: string | null = renameJsoncProperty(source, state(from), to)
+      if (!next || hasJsoncValue(next, state(from))) return null
+      for (const entry of graph.states) {
+        const name = entry.name === from ? to : entry.name
+        entry.transitions.forEach((transition, index) => {
+          if (!next || transition.target !== from) return
+          const located = transitionPointer(next, name, index)
+          if (located) next = renameJsoncProperty(next, childPointer(located.item, located.key), to)
+        })
+      }
+      // A rename to or from "default" may change the implicit start.
+      const start = graph.initial === from ? to : graph.initial
+      if (!next || read(next).initial === start) return next
+      const explicit = jsoncNodeValue(source, initial)
+      if (explicit !== undefined && (explicit !== from || !withoutInitial(next))) return null
+      return setInitialState(next, start)
+    },
+
+    /** Remove a state and every transition to it. */
+    removeState(source: string, name: string): string | null {
+      const graph = read(source)
+      let next: string | null = removeJsoncNode(source, state(name))
+      if (!next || hasJsoncValue(next, state(name))) return null
+      for (const entry of graph.states) {
+        if (entry.name === name) continue
+        for (let index = entry.transitions.length - 1; index >= 0; index--) {
+          if (!next || entry.transitions[index]!.target !== name) continue
+          const located = transitionPointer(next, entry.name, index)
+          if (!located) continue
+          next = located.single
+            ? removeJsoncNode(next, located.item)
+            : removeJsoncNode(next, childPointer(located.item, located.key))
+        }
+      }
+      return next && jsoncNodeValue(next, initial) === name ? withoutInitial(next) : next
+    },
+
+    addTransition(source: string, from: string, to: string, condition = 'true'): string | null {
+      const graph = read(source)
+      if (
+        !graph.states.some(entry => entry.name === from) ||
+        !graph.states.some(entry => entry.name === to)
+      )
+        return null
+      const list = childPointer(state(from), 'transitions')
+      if (jsoncNodeValue(source, list) === undefined)
+        return appendJsoncObjectProperty(source, state(from), 'transitions', [{ [to]: condition }])
+      return appendJsoncArrayItem(source, list, { [to]: condition })
+    },
+
+    setTransitionCondition(
+      source: string,
+      from: string,
+      index: number,
+      condition: string
+    ): string | null {
+      const located = transitionPointer(source, from, index)
+      return located
+        ? replaceJsoncValue(source, childPointer(located.item, located.key), condition)
+        : null
+    },
+
+    removeTransition(source: string, from: string, index: number): string | null {
+      const located = transitionPointer(source, from, index)
+      if (!located) return null
+      return located.single
+        ? removeJsoncNode(source, located.item)
+        : removeJsoncNode(source, childPointer(located.item, located.key))
+    },
+
+    /** Move a transition one place earlier (-1) or later (1) in the order the game tries them. */
+    moveTransition(source: string, from: string, index: number, delta: -1 | 1): string | null {
+      const located = transitionPointer(source, from, index)
+      const neighbor = located?.neighbor(delta)
+      if (!located?.single || !isObject(neighbor) || Object.keys(neighbor).length !== 1) return null
+      return moveJsoncArrayItem(source, located.item, delta)?.source ?? null
+    },
+
+    setInitialState,
+
+    /** Replace a state's animations: plain names, or `{name: weight}` where a weight is set. */
+    setStateAnimations(
+      source: string,
+      name: string,
+      animations: readonly ControllerStateAnimation[]
+    ): string | null {
+      const value = animations.map(entry =>
+        entry.weight === null ? entry.name : { [entry.name]: entry.weight }
+      )
+      const pointer = childPointer(state(name), 'animations')
+      if (jsoncNodeValue(source, pointer) === undefined)
+        return value.length
+          ? appendJsoncObjectProperty(source, state(name), 'animations', value)
+          : source
+      return replaceJsoncValue(source, pointer, value)
+    },
+
+    /** Replace a state's `on_entry` or `on_exit` lines; none removes the key. */
+    setStateScript(
+      source: string,
+      name: string,
+      key: 'on_entry' | 'on_exit',
+      lines: readonly string[]
+    ): string | null {
+      const pointer = childPointer(state(name), key)
+      const present = jsoncNodeValue(source, pointer) !== undefined
+      if (!lines.length) return present ? removeJsoncNode(source, pointer) : source
+      return present
+        ? replaceJsoncValue(source, pointer, [...lines])
+        : appendJsoncObjectProperty(source, state(name), key, [...lines])
+    },
+
+    /** Set a state's crossfade out in seconds; null or 0 removes it. */
+    setBlendTransition(source: string, name: string, seconds: number | null): string | null {
+      const pointer = childPointer(state(name), 'blend_transition')
+      const present = jsoncNodeValue(source, pointer) !== undefined
+      if (!seconds) return present ? removeJsoncNode(source, pointer) : source
+      return present
+        ? replaceJsoncValue(source, pointer, seconds)
+        : appendJsoncObjectProperty(source, state(name), 'blend_transition', seconds)
+    }
+  }
+}

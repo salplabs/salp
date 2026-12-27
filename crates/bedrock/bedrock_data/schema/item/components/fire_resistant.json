@@ -1,0 +1,41 @@
+{
+	"$schema": "https://json-schema.org/draft-07/schema",
+	"title": "Fire Resistant",
+	"description": "Determines whether the item is immune to burning when dropped in fire or lava.",
+	"allOf": [
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.21.120" } } },
+			"then": { "type": "object" }
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.21.120" } } },
+			"then": {
+				"properties": {
+					"value": {
+						"title": "Value",
+						"description": "Whether the item is immune to burning when dropped in fire or lava.",
+						"type": "boolean"
+					}
+				}
+			}
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.21.120" } } },
+			"then": {
+				"oneOf": [
+					{ "type": "boolean" },
+					{
+						"type": "object",
+						"properties": {
+							"value": {
+								"title": "Value",
+								"description": "Whether the item is immune to burning when dropped in fire or lava.",
+								"type": "boolean"
+							}
+						}
+					}
+				]
+			}
+		}
+	]
+}

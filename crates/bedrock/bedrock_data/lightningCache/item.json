@@ -1,0 +1,117 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": "minecraft:item/description/identifier"
+	},
+	{
+		"cacheKey": "event",
+		"path": "minecraft:item/events"
+	},
+	{
+		"cacheKey": "eventReference",
+		"path": {
+			"templates": [
+				"*/components/{component}/**/event"
+			],
+			"bindings": {
+				"component": [
+					"minecraft:weapon",
+					"minecraft:repairable",
+					"minecraft:on_use_on",
+					"minecraft:on_use",
+					"minecraft:digger",
+					"minecraft:food"
+				]
+			}
+		}
+	},
+	{
+		"cacheKey": "itemTexture",
+		"path": "minecraft:item/components/minecraft:icon",
+		"scalarsOnly": true
+	},
+	{
+		"cacheKey": "itemTexture",
+		"path": [
+			"minecraft:item/components/minecraft:icon/texture",
+			"minecraft:item/components/minecraft:icon/textures/default"
+		]
+	},
+	{
+		"cacheKey": "tag",
+		"path": "minecraft:item/components/minecraft:tags/tags"
+	},
+	{
+		"cacheKey": "tag",
+		"path": "minecraft:item/components",
+		"where": {
+			"value": {
+				"startsWith": "tag:"
+			}
+		},
+		"transform": [
+			{
+				"op": "stripPrefix",
+				"value": "tag:"
+			}
+		]
+	},
+	{
+		"cacheKey": "lootTablePath",
+		"path": [
+			"minecraft:item/events/*/spawn_loot/table",
+			"minecraft:item/events/**/spawn_loot/table"
+		],
+		"transform": [
+			{
+				"op": "ensureSuffix",
+				"value": ".json"
+			},
+			{
+				"op": "resolvePackPath",
+				"pack": "behaviorPack"
+			}
+		]
+	},
+	{
+		"cacheKey": "itemCustomComponent",
+		"path": "minecraft:item/components/minecraft:custom_components"
+	},
+	{
+		"cacheKey": "itemCustomComponent",
+		"path": "minecraft:item/components",
+		"where": {
+			"value": {
+				"contains": ":",
+				"notStartsWith": ["minecraft:", "tag:"]
+			}
+		}
+	},
+	{
+		"cacheKey": "itemGroup",
+		"path": "minecraft:item/description/menu_category/group"
+	},
+	{"cacheKey": "cooldownCategory", "path": "minecraft:item/components/minecraft:cooldown/category"},
+	{
+		"cacheKey": "blockPlacerIdentifier",
+		"path": "minecraft:item/components/minecraft:block_placer/block"
+	},
+	{
+		"cacheKey": "entityPlacerIdentifier",
+		"path": "minecraft:item/components/minecraft:entity_placer/entity"
+	},
+	{
+		"cacheKey": "particleIdentifier",
+		"path": "minecraft:item/components/minecraft:durability_sensor/durability_thresholds/*/particle_type"
+	},
+	{
+		"cacheKey": "entityTypeEvent",
+		"path": "minecraft:item/components/minecraft:entity_placer/entity",
+		"scalarsOnly": true,
+		"transform": [
+			{
+				"op": "typeEvent"
+			}
+		]
+	}
+]

@@ -1,0 +1,14 @@
+[
+        {
+                "cacheKey": "identifier",
+                "path": "minecraft:camera_preset/identifier"
+        },
+        {
+                "cacheKey": "inheritorIdentifier",
+                "path": "minecraft:camera_preset/inherit_from"
+        },
+        {
+                "cacheKey": "aimAssistPresetIdentifier",
+                "path": "minecraft:camera_preset/aim_assist/preset"
+        }
+]

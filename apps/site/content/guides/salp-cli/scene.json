@@ -1,0 +1,24 @@
+{
+  "terminal": [
+    { "at": 0, "command": "salp create depth-gauge", "output": ["✓ Created project `depth-gauge`"] },
+    { "at": 0.6, "command": "cd depth-gauge", "output": [] },
+    { "at": 1, "command": "code .", "output": [] },
+    {
+      "at": 2,
+      "command": "salp check",
+      "output": ["× Property 'getAllPlayer' does not exist. Did you mean 'getAllPlayers'?"]
+    },
+    { "at": 2.6, "command": "salp check", "output": ["✓ Check clean  61ms"] },
+    {
+      "at": 3,
+      "command": "salp dev",
+      "output": ["✓ Build complete  26ms", "Watching for changes", "✓ Build complete  8ms"]
+    },
+    {
+      "at": 4,
+      "command": "salp export",
+      "output": ["✓ Exported target/depth-gauge-v0_0_1.mcaddon"]
+    },
+    { "at": 4.5, "command": "salp version patch", "output": ["Version 0.0.1 → 0.0.2"] }
+  ]
+}

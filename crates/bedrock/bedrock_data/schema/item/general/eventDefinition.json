@@ -1,0 +1,88 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"condition": {
+			"description": "This MoLang expression has to evaluate to 'true' in order for the event to run.",
+			"$ref": "../../molang/embedded.json"
+		},
+		"target": {
+			"description": "Target to trigger the event on.",
+			"type": "string",
+			"$ref": "../../general/filter/subject.json"
+		}
+	},
+	"allOf": [
+		{
+			"if": {
+				"anyOf": [
+					{
+						"properties": {
+							"target": {
+								"const": "self",
+								"required": ["target"]
+							}
+						}
+					},
+					{
+						"properties": {
+							"target": {
+								"not": {
+									"type": "string"
+								}
+							}
+						}
+					}
+				]
+			},
+			"then": {
+				"properties": {
+					"event": {
+						"x-salp-reference": {
+							"kind": "item",
+							"key": "event",
+							"scope": "document"
+						},
+						"description": "Identifier of the event to trigger"
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"target": {
+						"enum": ["other", "holder", "target", "baby", "parent"]
+					}
+				},
+				"required": ["target"]
+			},
+			"then": {
+				"properties": {
+					"event": {
+						"$ref": "../../general/reference/entityEvent.json",
+						"description": "Identifier of the event to trigger"
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"target": {
+						"const": "block"
+					}
+				},
+				"required": ["target"]
+			},
+			"then": {
+				"properties": {
+					"event": {
+						"$ref": "../../general/reference/blockEvent.json",
+						"description": "Identifier of the event to trigger"
+					}
+				}
+			}
+		}
+	]
+}

@@ -1,0 +1,12 @@
+/** Public compatibility barrel; each overlay owns its focus and dismissal lifecycle. */
+export * from './overlays/types'
+export * from './overlays/dialog'
+export * from './overlays/popover'
+export * from './overlays/dock-popover'
+export * from './overlays/tooltip'
+export * from './overlays/menu-types'
+export * from './overlays/menu'
+export * from './overlays/context-menu'
+export * from './overlays/anchored-menu'
+export * from './overlays/collapsible'
+export * from './tabs'

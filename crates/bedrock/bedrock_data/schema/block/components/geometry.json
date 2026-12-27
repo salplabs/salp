@@ -1,0 +1,294 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Geometry",
+	"description": "The description identifier of the geometry file to use to render this block. This identifier must match an existing geometry identifier in any of the currently loaded resource packs.",
+	"allOf": [
+		{
+			"if": {
+				"x-salp-requires": {
+					"formatVersion": { "minimum": "1.20.60", "includeBeta": true }
+				}
+			},
+			"then": {
+				"anyOf": [
+					{ "$ref": "../../general/reference/geometry.json" },
+					{
+						"type": "string",
+						"enum": ["minecraft:geometry.cross", "minecraft:geometry.full_block"]
+					},
+					{
+						"type": "object",
+						"additionalProperties": false,
+						"required": ["identifier"],
+						"properties": {
+							"identifier": {
+								"title": "Identifier",
+								"anyOf": [
+									{ "$ref": "../../general/reference/geometry.json" },
+									{
+										"type": "string",
+										"enum": [
+											"minecraft:geometry.cross",
+											"minecraft:geometry.full_block"
+										]
+									}
+								],
+								"description": "The description identifier of the geometry file to use to render this block. This identifier must match an existing geometry identifier in any of the currently loaded resource packs."
+							},
+							"bone_visibility": {
+								"title": "Bone Visibility",
+								"type": "object",
+								"description": "A JSON object that contains a list of key/value pairs that map from bone name in a geometry file (key) to a boolean value that turns their rendering on/off (value).",
+								"patternProperties": {
+									".+": {
+										"allOf": [
+											{
+												"if": {
+													"x-salp-requires": {
+														"formatVersion": {
+															"minimum": "1.26.60",
+															"includeBeta": true
+														}
+													}
+												},
+												"then": {
+													"anyOf": [
+														{ "type": "boolean" },
+														{ "$ref": "../../molang/embedded.json" }
+													]
+												}
+											},
+											{
+												"if": {
+													"x-salp-requires": {
+														"formatVersion": {
+															"minimum": "1.20.60",
+															"exclusiveMaximum": "1.26.60"
+														}
+													}
+												},
+												"then": { "$ref": "../../molang/embedded.json" }
+											}
+										]
+									}
+								}
+							},
+							"culling": { "$ref": "#/definitions/culling" },
+							"culling_layer": {
+								"x-salp-requires": {
+									"formatVersion": { "minimum": "1.21.90", "includeBeta": true }
+								},
+								"title": "Culling Layer",
+								"$ref": "../../general/reference/cullingLayer.json"
+							},
+							"culling_shape": {
+								"x-salp-requires": {
+									"formatVersion": { "minimum": "1.26.30", "includeBeta": true }
+								},
+								"title": "Culling Shape",
+								"description": "Defines the voxel culling shape. Released for block format version 1.26.30 and later.",
+								"anyOf": [
+									{
+										"$ref": "../../general/reference/identifiers.json#/definitions/voxel_shape_identifiers"
+									},
+									{
+										"type": "string",
+										"enum": ["minecraft:empty", "minecraft:unit_cube"]
+									}
+								]
+							},
+							"n_way_visual_rotation": { "$ref": "#/definitions/n_way_visual_rotation" },
+							"uv_lock": {
+								"x-salp-requires": {
+									"formatVersion": { "minimum": "1.26.30", "includeBeta": true }
+								},
+								"title": "UV Lock",
+								"description": "A boolean locking UV orientation of all bones in the geometry, or an array of strings locking UV orientation of specific bones in the geometry. For performance reasons it is recommended to use the boolean.",
+								"oneOf": [
+									{ "type": "boolean" },
+									{ "type": "array", "items": { "type": "string" } }
+								]
+							}
+						}
+					}
+				]
+			}
+		},
+		{
+			"if": {
+				"x-salp-requires": {
+					"formatVersion": { "minimum": "1.19.80", "exclusiveMaximum": "1.20.60" }
+				}
+			},
+			"then": {
+				"oneOf": [
+					{ "$ref": "../../general/reference/geometry.json" },
+					{
+						"type": "object",
+						"additionalProperties": false,
+						"required": ["identifier"],
+						"properties": {
+							"identifier": {
+								"title": "Identifier",
+								"$ref": "../../general/reference/geometry.json",
+								"description": "The description identifier of the geometry file to use to render this block. This identifier must match an existing geometry identifier in any of the currently loaded resource packs."
+							},
+							"bone_visibility": {
+								"title": "Bone Visibility",
+								"type": "object",
+								"description": "A JSON object that contains a list of key/value pairs that map from bone name in a geometry file (key) to a boolean value that turns their rendering on/off (value).",
+								"patternProperties": {
+									".+": { "$ref": "../../molang/embedded.json" }
+								},
+								"allOf": [
+									{
+										"if": {
+											"x-salp-requires": {
+												"formatVersion": {
+													"minimum": "1.19.80",
+													"exclusiveMaximum": "1.20.10"
+												}
+											}
+										},
+										"then": {
+											"propertyNames": {
+												"x-salp-reference": { "kind": "geometry", "key": "bone", "owner": "1/identifier" }
+											}
+										}
+									}
+								]
+							}
+						}
+					}
+				]
+			}
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.19.80" } } },
+			"then": { "$ref": "../../general/reference/geometry.json" }
+		}
+	],
+	"definitions": {
+		"n_way_visual_rotation": {
+			"title": "N-Way Visual Rotation",
+			"description": "Rotates the geometry around each axis by the value of a block state. A state with N values turns it in steps of 360° / N. Collision and selection boxes do not rotate.",
+			"type": "object",
+			"additionalProperties": false,
+			"minProperties": 1,
+			"properties": {
+				"x": { "title": "X", "$ref": "#/definitions/rotation_state" },
+				"y": { "title": "Y", "$ref": "#/definitions/rotation_state" },
+				"z": { "title": "Z", "$ref": "#/definitions/rotation_state" }
+			},
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.20" } } },
+			"then": { "doNotSuggest": true }
+		},
+		"rotation_state": {
+			"description": "The block state whose value sets the rotation around this axis.",
+			"anyOf": [
+				{
+					"type": "string",
+					"enum": ["minecraft:cardinal_direction", "minecraft:sixteen_way_rotation"]
+				},
+				{ "$ref": "../../molang/arguments.json#/definitions/blockState" }
+			]
+		},
+		"culling": {
+			"title": "Culling",
+			"description": "The description identifier of the culling rules to use for this block. This identifier must match an existing culling rules in any of the currently loaded resource packs.",
+			"x-salp-reference": {
+				"kind": "blockCulling",
+				"key": "identifier",
+				"symbolKey": "blockCullingIdentifier"
+			}
+		},
+		"identifier": {
+			"title": "Identifier",
+			"anyOf": [
+				{ "type": "string", "$ref": "../../general/reference/geometry.json" },
+				{
+					"type": "string",
+					"enum": ["minecraft:geometry.cross", "minecraft:geometry.full_block"]
+				}
+			],
+			"description": "The description identifier of the geometry file to use to render this block. This identifier must match an existing geometry identifier in any of the currently loaded resource packs."
+		},
+		"bone_visibility": {
+			"title": "Bone Visibility",
+			"type": "object",
+			"description": "A JSON object that contains a list of key/value pairs that map from bone name in a geometry file (key) to a boolean value that turns their rendering on/off (value).",
+			"patternProperties": { ".+": { "$ref": "../../molang/embedded.json" } }
+		},
+		"uv_lock": {
+			"title": "UV Lock",
+			"description": "A boolean locking UV orientation of all bones in the geometry, or an array of strings locking UV orientation of specific bones in the geometry. For performance reasons it is recommended to use the boolean.",
+			"oneOf": [{ "type": "boolean" }, { "type": "array", "items": { "type": "string" } }]
+		},
+		"visual": {
+			"title": "Geometry",
+			"description": "The description identifier of the geometry file to use to render this block. This identifier must match an existing geometry identifier in any of the currently loaded resource packs.",
+			"anyOf": [
+				{ "type": "string", "$ref": "../../general/reference/geometry.json" },
+				{
+					"type": "string",
+					"enum": ["minecraft:geometry.cross", "minecraft:geometry.full_block"]
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["identifier"],
+					"properties": {
+						"identifier": { "$ref": "#/definitions/identifier" },
+						"bone_visibility": { "$ref": "#/definitions/bone_visibility" },
+						"culling": { "$ref": "#/definitions/culling" },
+						"culling_layer": {
+							"title": "Culling Layer",
+							"$ref": "../../general/reference/cullingLayer.json"
+						},
+						"n_way_visual_rotation": { "$ref": "#/definitions/n_way_visual_rotation" },
+						"uv_lock": { "$ref": "#/definitions/uv_lock" }
+					}
+				}
+			]
+		},
+		"experimental_visual": {
+			"title": "Geometry",
+			"description": "The description identifier of the geometry file to use to render this block. This identifier must match an existing geometry identifier in any of the currently loaded resource packs.",
+			"anyOf": [
+				{ "type": "string", "$ref": "../../general/reference/geometry.json" },
+				{
+					"type": "string",
+					"enum": ["minecraft:geometry.cross", "minecraft:geometry.full_block"]
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["identifier"],
+					"properties": {
+						"identifier": { "$ref": "#/definitions/identifier" },
+						"bone_visibility": { "$ref": "#/definitions/bone_visibility" },
+						"culling": { "$ref": "#/definitions/culling" },
+						"culling_layer": {
+							"title": "Culling Layer",
+							"$ref": "../../general/reference/cullingLayer.json"
+						},
+						"culling_shape": {
+							"title": "Culling Shape",
+							"anyOf": [
+								{
+									"$ref": "../../general/reference/identifiers.json#/definitions/voxel_shape_identifiers"
+								},
+								{
+									"type": "string",
+									"enum": ["minecraft:empty", "minecraft:unit_cube"]
+								}
+							]
+						},
+						"n_way_visual_rotation": { "$ref": "#/definitions/n_way_visual_rotation" },
+						"uv_lock": { "$ref": "#/definitions/uv_lock" }
+					}
+				}
+			]
+		}
+	}
+}

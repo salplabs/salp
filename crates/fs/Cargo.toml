@@ -1,0 +1,25 @@
+[package]
+name = "salp_fs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Filesystem abstraction for Salp (native, in-memory, and browser File System Access API)"
+
+[features]
+default = ["native"]
+native = ["dep:tokio"]
+wasm = []
+test-support = []
+
+[dependencies]
+salp_protocol = { workspace = true }
+camino = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true }
+serde = { workspace = true }
+futures-util = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+serde_json = { workspace = true }

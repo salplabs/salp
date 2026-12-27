@@ -1,0 +1,9 @@
+# Optional local Cargo overrides. Copy to `.cargo/local.toml` (gitignored).
+# Pass Cargo's native config flag when opting in; no shell wrappers are needed.
+#
+#   cp .cargo/local.toml.example .cargo/local.toml
+#   brew install sccache   # or: cargo install sccache --locked
+#   cargo --config .cargo/local.toml check
+
+[build]
+rustc-wrapper = "sccache"

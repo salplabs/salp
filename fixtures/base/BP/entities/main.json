@@ -1,0 +1,4 @@
+/**
+ * @import('./template.json')
+ */
+{ "minecraft:entity": { "description": { "identifier": "test:main" } } }

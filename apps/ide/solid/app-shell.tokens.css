@@ -1,0 +1,46 @@
+/* App-specific shell theme values; visual composition lives in Tailwind classes. */
+/* Theme switches cross-fade the whole workbench (see applyIdeTheme). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+:root {
+  /* A warm paper canvas under white islands; the tint comes from the brand's deepest primary step. */
+  --salp-canvas: color-mix(in oklab, var(--salp-surface) 92.5%, var(--salp-color-primary-950));
+  --salp-island: var(--salp-surface);
+  --salp-island-strip: color-mix(
+    in oklab,
+    var(--salp-surface) 97.5%,
+    var(--salp-color-primary-950)
+  );
+  --salp-island-border: color-mix(in oklab, var(--salp-text-highlighted) 8%, transparent);
+  --salp-island-shadow: 0 1px 2px rgb(41 28 20 / 0.05), 0 12px 32px -20px rgb(41 28 20 / 0.24);
+  --salp-tab-strip: var(--salp-island-strip);
+  --salp-tab-border: var(--salp-island-border);
+  --salp-floating-surface: var(--salp-island);
+  --salp-floating-border: var(--salp-island-border);
+  --salp-floating-radius: var(--salp-island-radius);
+  --salp-floating-shadow: var(--salp-island-shadow);
+  --salp-shell-gap: 6px;
+  --salp-island-radius: 12px;
+  --salp-ember: color-mix(in oklab, var(--salp-accent) 16%, transparent);
+  /* The first-paint backdrop (public/salp-startup.css) uses the same hues and anchors, so the shell lands on it seamlessly. */
+  --salp-shell-glow: color-mix(in oklab, #efaa22 26%, transparent);
+  --salp-shell-glow-far: color-mix(in oklab, #db3828 12%, transparent);
+  --salp-shell-backdrop:
+    radial-gradient(72rem 26rem at 12% 0, var(--salp-shell-glow), transparent 70%),
+    radial-gradient(64rem 30rem at 92% 100%, var(--salp-shell-glow-far), transparent 70%),
+    var(--salp-canvas);
+}
+:root.dark {
+  /* Islands float a step above a deeper canvas; a top highlight lifts them instead of a heavy shadow. */
+  --salp-canvas: var(--salp-color-neutral-950);
+  --salp-island-strip: color-mix(in oklab, var(--salp-surface) 60%, var(--salp-canvas));
+  --salp-island-border: color-mix(in oklab, white 7%, transparent);
+  --salp-island-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.03), 0 0 0 1px rgb(0 0 0 / 0.35),
+    0 18px 44px -22px rgb(0 0 0 / 0.9);
+  --salp-shell-glow: color-mix(in oklab, #efaa22 13%, transparent);
+  --salp-shell-glow-far: color-mix(in oklab, #db3828 11%, transparent);
+}

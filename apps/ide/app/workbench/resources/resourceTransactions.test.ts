@@ -1,0 +1,234 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { resourceHistory } from '@salpland/ide-core/workspace'
+import { createDocumentResource } from './documentResource'
+import { EditorResourceRegistry } from './editorResourceStore'
+import { commitDocumentTransaction } from './resourceCollection'
+
+const stores: EditorResourceRegistry[] = []
+afterEach(() => {
+  for (const store of stores.splice(0)) store.clear()
+})
+async function fixture(limit = 100, reuse = false) {
+  const store = new EditorResourceRegistry()
+  stores.push(store)
+  if (reuse) store.clear()
+  const overlays = new Map<string, string>()
+  const handles = ['a', 'b'].map(path =>
+    store.acquire('document:text:' + path, () =>
+      createDocumentResource({
+        identity: path,
+        sourcePath: path,
+        initialSource: path,
+        historyLimit: limit,
+        parse: async source => source,
+        onOverlay: ({ source }) => {
+          overlays.set(path, source)
+        }
+      })
+    )
+  )
+  const [a, b] = handles.map(handle => handle.resource)
+  await Promise.all([a!.flush(), b!.flush()])
+  const transaction = store.transactions.create()
+  await commitDocumentTransaction(
+    [
+      { resource: a!, source: 'A' },
+      { resource: b!, source: 'B' }
+    ],
+    transaction
+  )
+  return {
+    store,
+    a: a!,
+    b: b!,
+    handles,
+    transaction,
+    overlays,
+    history: resourceHistory(() => [a!, b!])
+  }
+}
+
+it('undoes source and sidecar together from either canonical source view', async () => {
+  const f = await fixture()
+  expect(f.a.history.peekUndo()?.transaction).toBe(f.b.history.peekUndo()?.transaction)
+  expect(await f.a.undo()).toBe(true)
+  expect([f.a.source.value, f.b.source.value]).toEqual(['a', 'b'])
+  expect(await f.b.redo()).toBe(true)
+  expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'B'])
+})
+
+it('blocks the whole gesture while a peer has an intervening edit, then follows canonical chronology', async () => {
+  const f = await fixture()
+  await f.b.commitSource('newer')
+  expect(await f.a.undo()).toBe(false)
+  expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'newer'])
+  expect(await f.history.move('undo')).toBe(true)
+  expect(f.b.source.value).toBe('B')
+  expect(await f.a.undo()).toBe(true)
+  expect([f.a.source.value, f.b.source.value]).toEqual(['a', 'b'])
+})
+
+it.each(['undo', 'redo'] as const)(
+  'serializes simultaneous cross-view undo/%s without a reservation deadlock',
+  async second => {
+    const f = await fixture()
+    const results = await Promise.all([f.a.undo(), f.b[second]()])
+    expect(results).toEqual([true, second === 'redo'])
+    expect([f.a.source.value, f.b.source.value]).toEqual(
+      second === 'redo' ? ['A', 'B'] : ['a', 'b']
+    )
+  }
+)
+
+it('routes standalone documents through the grouped owner before reserving either queue', async () => {
+  const a = createDocumentResource({
+    identity: 'a',
+    initialSource: 'a',
+    parse: async source => source
+  })
+  const b = createDocumentResource({
+    identity: 'b',
+    initialSource: 'b',
+    parse: async source => source
+  })
+  await Promise.all([a.flush(), b.flush()])
+  await commitDocumentTransaction(
+    [
+      { resource: a, source: 'A' },
+      { resource: b, source: 'B' }
+    ],
+    a.createTransaction()
+  )
+  expect(await Promise.all([a.undo(), b.undo()])).toEqual([true, false])
+  a.dispose()
+  b.dispose()
+})
+
+it('keeps the latest overlay and view when a source edit is admitted behind an undo reservation', async () => {
+  const f = await fixture()
+  const restore = vi.fn()
+  f.transaction.restore.add(restore)
+  const undo = f.a.undo()
+  const edit = f.a.commitSource('newest')
+  await Promise.all([undo, edit])
+  expect(f.a.source.value).toBe('newest')
+  expect(f.overlays.get('a')).toBe('newest')
+  expect(restore).not.toHaveBeenCalled()
+})
+
+it('keeps a grouped peer alive across close/reopen and collects it when the owning history resets', async () => {
+  const f = await fixture()
+  f.handles[1]!.release()
+  expect(f.store.forPath('b')).toContain(f.b)
+  const reopened = f.store.acquire('document:text:b', () => {
+    throw new Error('Must reuse canonical peer')
+  })
+  expect(reopened.resource).toBe(f.b)
+  reopened.release()
+  await f.a.load('disk', true)
+  await Promise.resolve()
+  expect(f.store.forPath('b')).toEqual([])
+})
+
+it.each([false, true])(
+  'does not collect a retained peer between staging members when history trimming removes an old group (reused: %s)',
+  async reuse => {
+    const f = await fixture(1, reuse)
+    f.handles[1]!.release()
+    await commitDocumentTransaction(
+      [
+        { resource: f.a, source: 'AA' },
+        { resource: f.b, source: 'BB' }
+      ],
+      f.store.transactions.create()
+    )
+    expect(f.store.forPath('b')).toContain(f.b)
+    expect(await f.a.undo()).toBe(true)
+    expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'B'])
+  }
+)
+
+it('reports all publication and view-restoration failures after every member cursor moves', async () => {
+  const f = await fixture()
+  const publishA = f.a.publishSource
+  const publishB = f.b.publishSource
+  vi.spyOn(f.a, 'publishSource').mockImplementationOnce(async () => {
+    await publishA()
+    throw new Error('overlay A')
+  })
+  vi.spyOn(f.b, 'publishSource').mockImplementationOnce(async () => {
+    await publishB()
+    throw new Error('overlay B')
+  })
+  // Failed publication does not skip independent view restorers.
+  const restored = vi.fn()
+  f.transaction.restore.add(() => {
+    throw new Error('view')
+  })
+  f.transaction.restore.add(restored)
+  await expect(f.a.undo()).rejects.toMatchObject({
+    errors: expect.arrayContaining([
+      expect.objectContaining({ message: 'overlay A' }),
+      expect.objectContaining({ message: 'overlay B' }),
+      expect.objectContaining({ message: 'view' })
+    ])
+  })
+  expect(restored).toHaveBeenCalledOnce()
+  expect([f.a.source.value, f.b.source.value]).toEqual(['a', 'b'])
+})
+
+it('drains a grouped undo already admitted by every member when close begins', async () => {
+  const f = await fixture()
+  const reserve = f.b.reserveTransaction
+  let closing: Promise<void>[] = []
+  vi.spyOn(f.b, 'reserveTransaction').mockImplementationOnce(() => {
+    const reservation = reserve()
+    closing = [f.a.close!(), f.b.close!()]
+    return reservation
+  })
+  expect(await f.a.undo()).toBe(true)
+  await Promise.all(closing)
+  expect([f.overlays.get('a'), f.overlays.get('b')]).toEqual(['a', 'b'])
+})
+
+it('settles a queued reservation when disposal skips its mutation slot', async () => {
+  const f = await fixture()
+  let finish!: () => void
+  const editing = f.a.transform(
+    () =>
+      new Promise<string>(resolve => {
+        finish = () => resolve('late')
+      })
+  )
+  const reservation = f.a.reserveTransaction()
+  f.a.dispose()
+  finish()
+  await editing
+  await reservation.ready
+  reservation.release()
+  expect(f.a.canStageSource(f.a.revision.value, 'late')).toBe(false)
+})
+
+it('orders standalone dirty initial history before later edits in the same activation', async () => {
+  const store = new EditorResourceRegistry()
+  stores.push(store)
+  const handles = ['a', 'b'].map(path =>
+    store.acquire(path, () =>
+      createDocumentResource({
+        identity: path,
+        initialSource: path,
+        initialDirty: path === 'a',
+        parse: async source => source
+      })
+    )
+  )
+  const [a, b] = handles.map(handle => handle.resource)
+  await Promise.all(handles.map(handle => handle.resource.flush()))
+  await b!.commitSource('B')
+  const history = resourceHistory(() => [a!, b!])
+  expect(await history.move('undo')).toBe(true)
+  expect([a!.source.value, b!.source.value]).toEqual(['a', 'b'])
+  expect(a!.dirty.value).toBe(true)
+  expect(await history.move('undo')).toBe(true)
+  expect(a!.source.value).toBe('')
+})

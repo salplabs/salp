@@ -1,0 +1,317 @@
+/* The blog: its list of posts, and docs typography set larger for reading from top to bottom. */
+.blog-header,
+.post-header {
+  max-width: 58rem;
+}
+:is(.blog-header, .post-header) h1 {
+  font-size: clamp(2.6rem, 6vw, 4.75rem);
+  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.052em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.blog-header {
+  margin-bottom: 3rem;
+}
+.post-dek {
+  max-width: 44rem;
+  margin-top: 1.4rem;
+  font-size: clamp(1.2rem, 1.7vw, 1.4rem);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+/* ---------- What the list and a post share ---------- */
+.post-tags,
+.post-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.9rem;
+  font-size: 0.9rem;
+}
+.post-meta {
+  column-gap: 0.5rem;
+}
+.post-tags strong {
+  font-weight: 600;
+  color: var(--orange);
+}
+.post-meta {
+  color: var(--faint);
+}
+.post-meta > * + *::before {
+  content: '·';
+  margin-right: 0.5rem;
+}
+
+/* ---------- List ---------- */
+/* The headline's link covers the whole card, so its name stays short for screen readers. */
+.post-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24rem minmax(0, 1fr);
+  gap: 2.25rem;
+  align-items: center;
+  max-width: 68rem;
+}
+.post-card.plain {
+  grid-template-columns: minmax(0, 1fr);
+}
+.post-card img,
+.post-cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 14px;
+  outline: 1px solid rgb(255 255 255 / 9%);
+  outline-offset: -1px;
+}
+.post-card img {
+  transition: filter 200ms;
+}
+.post-card:hover img {
+  filter: brightness(1.12);
+}
+.post-card :is(h2, h3) {
+  margin-top: 0.6rem;
+  font-size: 1.6rem;
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.post-card :is(h2, h3) a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.post-card :is(h2, h3) a:focus-visible {
+  outline: none;
+}
+.post-card:has(a:focus-visible) {
+  outline: 2px solid var(--orange);
+  outline-offset: 0.75rem;
+  border-radius: 14px;
+}
+.post-card:hover :is(h2, h3) a {
+  text-decoration: underline;
+  text-decoration-color: var(--orange);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.16em;
+}
+.post-card div > p:not([class]) {
+  margin-top: 0.75rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.post-card .post-meta {
+  margin-top: 1rem;
+}
+.post-card.featured {
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: clamp(2rem, 3.5vw, 3.5rem);
+  max-width: none;
+}
+.post-card.featured.plain {
+  grid-template-columns: minmax(0, 52rem);
+}
+.post-card.featured h2 {
+  font-size: clamp(2rem, 3.2vw, 3rem);
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+}
+.post-card.featured div > p:not([class]) {
+  margin-top: 1.1rem;
+  font-size: 1.1rem;
+}
+
+.blog-earlier {
+  margin-top: 5rem;
+}
+:is(.blog-earlier, .post-more) h2 {
+  font-size: 1.9rem;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.blog-earlier > .post-card,
+.post-more > .post-card {
+  margin-top: 2rem;
+}
+
+.blog-empty {
+  padding-top: 3rem;
+  border-top: 1px solid var(--line);
+}
+.blog-empty h2 {
+  font-size: 1.9rem;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.blog-empty p {
+  margin-top: 0.75rem;
+}
+.blog-empty div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+}
+
+@media (max-width: 64rem) {
+  .post-card.featured {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+}
+@media (max-width: 48rem) {
+  .post-card {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+  }
+  .post-card + .post-card {
+    margin-top: 3rem !important;
+  }
+}
+
+/* ---------- Post ---------- */
+/* Header, cover and text share one middle line, which wide pictures reach past evenly. */
+.post-header {
+  margin-inline: auto;
+}
+.post-header > nav {
+  margin-bottom: 1.5rem;
+  font-size: 0.95rem;
+}
+:is(.post-header > nav, .post-more > div) a:hover {
+  color: var(--ink);
+}
+.post-header h1 {
+  margin-top: 0.9rem;
+}
+.post-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  margin-top: 2rem;
+  font-size: 0.9rem;
+}
+.post-byline strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.post-byline strong + span {
+  margin-left: 0.6rem;
+}
+.post-cover {
+  max-width: 76rem;
+  margin: 2.5rem auto 0;
+  border-radius: 18px;
+}
+
+.post {
+  max-width: none;
+  margin-top: 3.5rem;
+  font-size: 1.125rem;
+  line-height: 1.72;
+  color: #b4b6be;
+}
+.post > * {
+  max-width: 44rem;
+  margin-inline: auto;
+}
+.post :where(p, ul, ol, table) {
+  margin-top: 1.35rem;
+}
+.post :where(h2) {
+  margin-top: 4.5rem;
+  font-size: 2.1rem;
+  text-wrap: balance;
+}
+.post :where(h3) {
+  margin-top: 2.75rem;
+  font-size: 1.4rem;
+}
+.post :where(h2, h3) + p {
+  margin-top: 0.9rem;
+}
+.post :where(pre) {
+  margin-top: 1.75rem;
+  padding: 1.15rem 1.35rem;
+  border-radius: 12px;
+  font-size: 0.875rem;
+}
+.post :where(blockquote) {
+  margin-top: 2.25rem;
+  border-left: 3px solid var(--orange);
+  padding-left: 1.5rem;
+  font-size: 1.4rem;
+  line-height: 1.45;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.post :where(table) {
+  font-size: 1rem;
+}
+.post .docs-callout {
+  margin-top: 2rem;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+.post-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 2rem;
+}
+.post-actions .button {
+  font-size: 1rem;
+  text-decoration: none;
+}
+
+.blog-figure {
+  margin-top: 2.75rem;
+  margin-bottom: 2.75rem;
+}
+.blog-figure img {
+  width: 100%;
+  margin: 0;
+  border-radius: 14px;
+}
+.blog-figure figcaption {
+  max-width: 44rem;
+  margin: 0.9rem auto 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+  color: var(--faint);
+}
+.post > .blog-figure {
+  max-width: 68rem;
+}
+.post-more {
+  max-width: 68rem;
+  margin: 6rem auto 0;
+  padding-top: 2.5rem;
+  border-top: 1px solid var(--line);
+}
+.post-more > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+}
+.post-more > div a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--orange);
+  text-underline-offset: 0.2em;
+}

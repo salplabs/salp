@@ -1,0 +1,50 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"additionalProperties": false,
+	"properties": {
+		"minecraft:fog_appearance": { "$ref": "./fog_appearance.json" },
+		"minecraft:sky_color": { "$ref": "./sky_color.json" },
+		"minecraft:water_appearance": { "$ref": "./water_appearance.json" },
+		"minecraft:ambient_sounds": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.50" } },
+			"$ref": "./ambient_sounds.json"
+		},
+		"minecraft:biome_music": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.50" } },
+			"$ref": "./biome_music.json"
+		},
+		"minecraft:foliage_appearance": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.60" } },
+			"$ref": "./foliage_appearance.json"
+		},
+		"minecraft:grass_appearance": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.60" } },
+			"$ref": "./grass_appearance.json"
+		},
+		"minecraft:dry_foliage_color": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.70" } },
+			"$ref": "./dry_foliage_color.json"
+		},
+		"minecraft:atmosphere_identifier": {
+			"$ref": "./atmosphere_identifier.json"
+		},
+		"minecraft:color_grading_identifier": {
+			"$ref": "./color_grading_identifier.json"
+		},
+		"minecraft:lighting_identifier": {
+			"$ref": "./lighting_identifier.json"
+		},
+		"minecraft:water_identifier": {
+			"$ref": "./water_identifier.json"
+		},
+		"minecraft:precipitation": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.110" } },
+			"$ref": "./precipitation.json"
+		},
+		"minecraft:cubemap_identifier": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.130" } },
+			"$ref": "./cubemap_identifier.json"
+		}
+	}
+}

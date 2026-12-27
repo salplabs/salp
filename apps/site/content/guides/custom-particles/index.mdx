@@ -1,0 +1,185 @@
+---
+title: Custom particles
+headline: How to make custom particles in Minecraft Bedrock
+description: 'Make custom Minecraft Bedrock particles in Salp, free in your browser: paint one, choose how it drifts and fades, and build an add-on to play in game.'
+download: lulls-breath
+---
+
+This is the Lull. It has a flower on its head, and when it breathes out, spores rise from the flower, drift about and turn from pink to yellow to green. In this guide you make that breath in Salp, from an empty project to an add-on (or "addon", as most people type it) that opens in Minecraft.
+
+You need nothing but [the web app](https://edit.salp.app). There is nothing to install, no account, and your project stays on your device.
+
+## Start a project
+
+1. Open [Salp](https://edit.salp.app) and choose **Create a new project**, or **New project** if you already have one.
+2. Name it. This one is called Strange Depths.
+3. Under **More options**, set the **Namespace** to `depths`, or to a short word of your own. It goes in front of every name in your add-on, so your effect becomes `depths:lull_breath`.
+4. Choose **Create project**.
+
+If you already made [a custom mob](/guides/custom-mob), [a custom block](/guides/custom-block) or [a custom sword](/guides/custom-sword), use that project. One add-on can hold them all.
+
+<Scene guide="custom-particles">
+<Step still="custom-particles/spore.webp" alt="The Lull with a single large spore floating above its flower, a cream-colored square of nine pixels">
+
+## Paint one spore, three times
+
+A particle is a tiny flat picture that always faces the player. An effect is a lot of them, or in this case a few.
+
+1. Right-click `RP` in the Explorer, choose **New File…** and type `particles/lull_breath.particle.json`. It opens in [Particle Studio](/docs/app/studios/particle-studio).
+2. Pick **Embers** under **Start from an example**. Embers rise and fade, which is most of what a spore does.
+3. Save the file, then choose **Edit Texture** above the effect.
+
+The picture opens next to the effect. Its name, `lull_breath_ember.png`, still remembers where it came from, but players never see it.
+
+Click beside the picture, select everything with **Ctrl+A** (**Cmd+A** on a Mac) and press **Delete**. Then choose **Resize canvas…**, set **Width** to 12 and **Height** to 4, and press **Apply**.
+
+That is room for one spore at three ages: 3 × 3 pixels when it is young, then 2 × 2, then a single pixel. Start each one four pixels to the right of the last. Pick colors under **Colors & layers** and paint under **Canvas**:
+
+![The three ages of the spore in Texture Studio on the right, and the effect playing on the left](./studio-paint.webp)
+
+- **Stay pale.** The effect tints the picture later, and it can only make it darker.
+- **Four colors are enough:** `#ffffff`, `#fff6e0`, `#f6e3bf` and `#ecc9ab`. The light comes from the top left, and the dark side is rosy, not grey.
+- **Fill the square.** With nine pixels there is no room for an outline.
+
+Save the picture and close it. Now tell the effect to show only the first spore. In the **Recipe** on the right, open **Look**:
+
+1. Set **Uses** to **Region**.
+2. Set **Tex. width** to 12 and **Tex. height** to 4.
+3. Set both fields of **Region size** to 3.
+
+</Step>
+<Step still="custom-particles/trail.webp" alt="A few spores rising from the Lull's flower in two tidy columns">
+
+## Choose how many, and how slow
+
+The **Recipe** describes a particle's life from top to bottom, and the effect keeps playing while you change it.
+
+![Slow embers rising in two columns in Particle Studio, with the Emit and Shape sections of the Recipe open](./studio-emit.webp)
+
+1. Open **Emit** and set **Rate** to 0.5, which is one new spore every two seconds. Set **Runs** to **Once** and **Active** to 20.
+2. Open **Shape** and choose **Point**. Use the button next to **Offset** to switch it to **Molang**, and type this in **X**:
+
+```
+math.cos(variable.emitter_age * 90) * 0.1
+```
+
+3. Open **End** and change **Lifetime** from **Random** to **Fixed**, with 15 seconds.
+4. Open **Motion**. Set **Start speed** to a **min** of 0.06 and a **max** of 0.08. Under **Accel.**, set **X** and **Z** to 0 and **Y** to 0.075.
+5. Open **Look** and set **Size** to **Random**, with a **min** of 0.04 and a **max** of 0.055 in both directions.
+
+The line in **X** is Molang, Minecraft's language for small sums. This one swings from side to side, so every spore starts on the other side of the flower from the one before it. They never sit on top of each other.
+
+**Once** matters for testing too. An effect that loops never stops when you start it with a command.
+
+</Step>
+<Step still="custom-particles/drift.webp" alt="The spores leaving their columns, each one tilted and drifting its own way">
+
+## Let them drift
+
+Two tidy columns look like a machine. Spores have nowhere to be. In **Motion**, put this in **Accel.** **X**:
+
+```
+math.sin(variable.particle_age * 40 + variable.particle_random_3 * 360) * 0.04 + (variable.particle_random_2 - 0.5) * 0.15
+```
+
+And this in **Z**:
+
+```
+math.cos(variable.particle_age * 40 + variable.particle_random_3 * 360) * 0.04
+```
+
+Together they push each spore around in a slow circle. `40` is how fast it goes around, in degrees per second, and `0.04` is how hard it is pushed. The parts with `random` are different for every spore: one gives it its own starting point on the circle, and the other its own direction to wander off in.
+
+Then press **+** beside **Motion** and add two more things:
+
+- **Start rotation**, **Random** from -20 to 20, so no two spores are tilted alike.
+- **Spin**, **Random** from -4 to 4. That is degrees per second, so you barely see it.
+
+Leave **Drag** at 1. It is the air that slows them down.
+
+</Step>
+<Step still="custom-particles/color.webp" alt="Pink spores near the flower that get smaller, turn yellow, then green, and fade as they rise">
+
+## Let them shrink and fade
+
+This is what the other two spores in your picture are for. In **Look**, switch the **Offset** of the region to **Molang** and type this in **U**:
+
+```
+math.floor(variable.particle_age / 5) * 4
+```
+
+Every five seconds, the region jumps four pixels to the right, to the next smaller spore. The spore loses pixels, but the pixels themselves stay the same size, as they do everywhere else in Minecraft.
+
+![The three ages of the spore in the Look section, with the formula that moves between them](./studio-look.webp)
+
+Now open **Color and light**. The bar shows a spore's color from birth to death, with three stops on it. Click the bar in two empty places to add two more. Then click each stop and type its position and color:
+
+- 0% and 35%: `#f7a4c8ff`, the pink of the flower
+- 50%: `#f5dc94ff`, a soft yellow
+- 70%: `#9fd37fff`, the green of the leaf
+- 100%: `#9fd37f00`, the same green
+
+With the same pink on two stops, a spore stays pink until it is well clear of the flower.
+
+The last two characters of each color are its opacity. `ff` is solid and `00` is invisible, so the green spores fade out on their own.
+
+</Step>
+<Step still="custom-particles/ages.webp" alt="The finished breath: spores of different ages above the flower, some already small and yellow close to it">
+
+## Let some start older
+
+So far, every spore leaves the flower brand new. Give some of them a head start of up to seven seconds. The same small sum goes in three places, so that a spore's life, picture and color all agree on its age.
+
+1. In **End**, switch **Lifetime** to **Molang**. An older spore has less time left:
+
+```
+15 - variable.particle_random_4 * 7
+```
+
+2. In **Look**, change **U** under **Offset**:
+
+```
+math.floor((variable.particle_age + variable.particle_random_4 * 7) / 5) * 4
+```
+
+3. In **Color and light**, change the formula above the gradient:
+
+```
+(variable.particle_age + variable.particle_random_4 * 7) / 15
+```
+
+![The finished breath in Particle Studio, with the gradient from pink to yellow to green to transparent in the Recipe](./studio-color.webp)
+
+Some spores now leave the flower small and already yellow. Save the file, and the breath is done.
+
+</Step>
+</Scene>
+
+## Build it and breathe out
+
+Check the **Problems** panel first. It lists mistakes with their file and line before Minecraft sees them. Then press **Build**.
+
+- **In the browser**, you get an `.mcaddon` file. Open it, and Minecraft imports both packs. This works on a phone too.
+- **In the [desktop app](/docs/getting-started/installation)**, Salp can build straight into Minecraft, onto a [test server](/docs/app/dedicated-server), or to your phone [with a QR code](/docs/app/exporting#send-to-device).
+
+Create a new world, turn on your packs in its settings and allow cheats. Then run this in the chat:
+
+```
+/particle depths:lull_breath ~ ~1 ~
+```
+
+The breath starts one block above your feet. Take a step back, or you are standing in it.
+
+## Give it to a mob
+
+In the game, a mob plays an effect as part of one of its animations. You add it to the animation in [Model Studio](/docs/app/studios/model-studio), and Particle Studio then lists the mob under **Fired by**. The one from [the custom mob guide](/guides/custom-mob) would look good with bad breath.
+
+## Make it yours
+
+Three changes that are quick to try:
+
+- Swap the green for a deep red, and the flower no longer looks friendly.
+- Set **Accel.** **Y** to -0.075, and the spores sink like dust.
+- Set **Rate** to 2, and the Lull has clearly been running.
+
+You can also skip the empty project. [Download the finished breath](/downloads/lulls-breath.mcaddon) and drop the file onto Salp to take it apart. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.

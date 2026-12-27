@@ -1,0 +1,28 @@
+# Open work
+
+Known gaps and ideas. None of this is promised. Remove an entry when it is done.
+
+**Check in Minecraft**
+
+- Materials: the [open questions](material-files.md#open-questions).
+- Models: compare Model Studio's previews with the game, and particles with Particle Studio's.
+- Publishing: finding the Minecraft folder on Windows was only tested with copies of its folders.
+
+**App**
+
+- Model Studio: paint the layer under the pointer, and support `blend_via_shortest_path`.
+- Particle Studio: try it with add-on makers and larger community packs.
+- Texture Studio: draw layers on the graphics card. Not needed until large textures feel slow.
+- Server panel: show which server version a project is pinned to.
+- Add tests for autocomplete in Dialogue Studio, filters and drafts in Flow Studio, deleted and binary files in agent reviews, and setting up the debugger.
+
+**Agent**
+
+- Measure whether a change to the tools helps agents.
+- Support tools that run for a long time.
+
+**Engine**
+
+- `ModuleGraph::get_mut` and `clear_import_refs` rely on the caller to keep the index correct.
+- Builds hash assets twice when they finish.
+- Block states: suggestions for vanilla blocks list the states of all blocks, because the data doesn't say which block has which.

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://salp.app/schemas/extension-manifest.v1.schema.json",
+  "id": "components",
+  "name": "Component Templates",
+  "version": "1.0.0",
+  "description": "Reusable Bedrock component templates for pack builds.",
+  "contributes": {
+    "transformers": [
+      {
+        "name": "components",
+        "path": "transformers/components.ts",
+        "formats": ["json"],
+        "contains": ["\"$component:", "\"$component_definition\""],
+        "reads": ["**/components/**/*.json"]
+      }
+    ]
+  }
+}

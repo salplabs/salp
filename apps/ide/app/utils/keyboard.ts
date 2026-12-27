@@ -1,0 +1,252 @@
+type KeyboardShortcutEvent = Pick<
+  KeyboardEvent,
+  'key' | 'code' | 'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey'
+> & {
+  getModifierState?: (keyArg: string) => boolean
+}
+
+type NormalizedKeyboardShortcut = {
+  key: string
+  alt: boolean
+  changed: boolean
+}
+
+const KEYBOARD_CODE_KEYS: Record<string, string> = {
+  Space: ' ',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  Comma: ',',
+  Period: '.',
+  Slash: '/'
+}
+
+export function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+}
+
+/** Native controls own their keyboard behavior instead of app shortcuts. */
+export function isNativeInputTag(tagName: string): boolean {
+  const normalized = tagName.toUpperCase()
+  return normalized === 'INPUT' || normalized === 'TEXTAREA' || normalized === 'SELECT'
+}
+
+/** Composite controls expose standard ARIA roles alongside native inputs. */
+export function isUiInputRole(role: string | null): boolean {
+  return role === 'combobox' || role === 'spinbutton' || role === 'listbox'
+}
+
+export function isContentEditableTarget(target: EventTarget | null): boolean {
+  return (
+    typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && target.isContentEditable
+  )
+}
+
+/**
+ * Return true for native form controls and composite form-control wrappers.
+ * Contenteditable editors are intentionally excluded so their own keymaps
+ * continue to receive application shortcuts.
+ */
+export function isUiInputTarget(target: EventTarget | null): boolean {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return false
+  if (isContentEditableTarget(target)) return false
+  // CodeMirror's hidden input is a native textarea, but the editor owns its
+  // selection and must remain eligible for the shared editor fallback.
+  if (target.closest('.cm-editor')) return false
+
+  let element: Element | null = target
+  while (element) {
+    if (isNativeInputTag(element.tagName) || isUiInputRole(element.getAttribute('role'))) {
+      return true
+    }
+    element = element.parentElement
+  }
+  return false
+}
+
+/** Select the text of a focused native text control, or consume another UI input. */
+export function selectAllUiInput(target: EventTarget | null): boolean {
+  if (!isUiInputTarget(target)) return false
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return true
+
+  const control = target.closest('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
+  if (control && typeof control.select === 'function') {
+    try {
+      control.select()
+    } catch {
+      // Some input types expose select() but reject programmatic selection.
+    }
+  }
+  return true
+}
+
+export function keyFromKeyboardCode(code: string): string | undefined {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  return KEYBOARD_CODE_KEYS[code]
+}
+
+export function hasAltModifier(event: KeyboardShortcutEvent): boolean {
+  return event.altKey || event.getModifierState?.('Alt') === true
+}
+
+function isSingleNonAsciiCharacter(value: string): boolean {
+  return [...value].length === 1 && [...value][0]!.codePointAt(0)! > 0x7f
+}
+
+/** Preserve the layout's letter. Only composed Option glyphs need a physical key. */
+export function normalizeKeyboardShortcut(
+  event: KeyboardShortcutEvent,
+  mac = isMacPlatform(),
+  inputData?: string | null
+): NormalizedKeyboardShortcut {
+  const explicitAlt = hasAltModifier(event)
+  const altGr = !mac && event.ctrlKey && explicitAlt
+  const codeKey = keyFromKeyboardCode(event.code)
+
+  if (!codeKey || altGr || event.key.length !== 1) {
+    return { key: event.key, alt: explicitAlt, changed: false }
+  }
+
+  // A non-ASCII key alone may just be a plain letter on the user's keyboard.
+  const alt =
+    explicitAlt ||
+    (mac && !!inputData && inputData !== event.key && isSingleNonAsciiCharacter(inputData))
+  if (!alt) return { key: event.key, alt, changed: false }
+  const key = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : codeKey
+  return { key, alt, changed: key !== event.key || !event.altKey }
+}
+
+/**
+ * Create a normalized event view for CodeMirror's keymap dispatcher.
+ *
+ * KeyboardEvent properties are native accessors. A plain object created with
+ * `Object.create(event)` invokes those accessors with the wrong receiver and
+ * throws "Illegal invocation" in Chromium and Safari. A proxy keeps the
+ * original event as the receiver while overriding only the logical shortcut
+ * fields and making this internal probe unable to consume the native event.
+ */
+export function normalizedKeyboardEvent(
+  event: KeyboardEvent,
+  mac = isMacPlatform(),
+  inputData?: string | null
+): KeyboardEvent | null {
+  const normalized = normalizeKeyboardShortcut(event, mac, inputData)
+  if (!normalized.changed) return null
+
+  const noop = () => {}
+  return new Proxy(event, {
+    get(target, property) {
+      if (property === 'key') return normalized.key
+      if (property === 'altKey') return normalized.alt
+      if (property === 'preventDefault' || property === 'stopPropagation') return noop
+
+      const value = Reflect.get(target, property, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    }
+  })
+}
+
+type NativeEditCommand = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
+
+export type NativeEditTarget = {
+  element: HTMLElement
+  canCopy: boolean
+  canCut: boolean
+  canPaste: boolean
+}
+
+/** Form text and generic rich text use the browser/native responder, not a studio. */
+export function nativeEditTarget(
+  target: EventTarget | null = typeof document === 'undefined' ? null : document.activeElement
+): NativeEditTarget | null {
+  if (
+    typeof HTMLElement === 'undefined' ||
+    !(target instanceof HTMLElement) ||
+    target.closest('.cm-editor')
+  )
+    return null
+  const control = target.closest('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
+  if (control) {
+    if (
+      control.tagName === 'INPUT' &&
+      /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(control.type)
+    )
+      return null
+    const selected =
+      control.selectionStart !== null &&
+      control.selectionEnd !== null &&
+      control.selectionStart !== control.selectionEnd
+    const writable = !control.disabled && !control.readOnly
+    return { element: control, canCopy: selected, canCut: writable && selected, canPaste: writable }
+  }
+  if (!target.isContentEditable) return null
+  const selected = Boolean(target.ownerDocument.getSelection()?.toString())
+  return { element: target, canCopy: selected, canCut: selected, canPaste: true }
+}
+
+function selectionElement(node: Node | null): Element | null {
+  if (!node) return null
+  return node.nodeType === 1 ? (node as Element) : node.parentElement
+}
+
+/**
+ * Selected form/UI text owns Copy, including editor hover and completion
+ * popovers. Those overlays sit inside `.cm-editor` but outside `.cm-content`;
+ * CodeMirror retains clipboard ownership only for its own document text.
+ */
+export function nativeCopyTarget(): Document | null {
+  if (typeof document === 'undefined') return null
+  const input = nativeEditTarget()
+  if (input) return input.canCopy ? input.element.ownerDocument : null
+  const selection = document.getSelection()
+  if (!selection || selection.isCollapsed || !selection.toString()) return null
+  for (const node of [selection.anchorNode, selection.focusNode]) {
+    const element = selectionElement(node)
+    if (!element?.isConnected || element.closest('.cm-content')) return null
+  }
+  return document
+}
+
+/**
+ * The focused CodeMirror surface pastes through the native paste event.
+ * Reading the clipboard from script makes WebKit show a Paste prompt instead.
+ */
+export function nativePasteTarget(): boolean {
+  if (typeof document === 'undefined' || typeof HTMLElement === 'undefined') return false
+  const input = nativeEditTarget()
+  if (input) return input.canPaste
+  const active = document.activeElement
+  return active instanceof HTMLElement && active.matches('.cm-content')
+}
+
+/** Native-menu callbacks do not produce a DOM keydown; route their text action explicitly. */
+export function runNativeEditCommand(command: NativeEditCommand): boolean {
+  if (command === 'copy') {
+    const document = nativeCopyTarget()
+    if (document) {
+      try {
+        document.execCommand('copy')
+      } catch {
+        /* Keep Copy owned by the selected UI text. */
+      }
+      return true
+    }
+  }
+  const target = nativeEditTarget()
+  if (!target) return false
+  if (command === 'selectAll' && selectAllUiInput(target.element)) return true
+  try {
+    target.element.ownerDocument.execCommand(command)
+  } catch {
+    /* Some browser clipboard operations require a native responder. */
+  }
+  // An unavailable clipboard operation still belongs to this input.
+  return true
+}

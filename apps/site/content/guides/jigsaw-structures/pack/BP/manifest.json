@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Lost Outpost behavior",
+    "description": "What the Lost Outpost does",
+    "uuid": "6e4eabdf-38dd-4b33-b088-ad4efe4bae77",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 120]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "2c601d6c-0c5f-4e5b-b0e0-e85f98dd9ded",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "33ebb4c0-2f99-43a7-b963-dacd277ef25d",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/jigsaw-structures"
+  }
+}

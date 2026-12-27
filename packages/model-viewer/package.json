@@ -1,0 +1,34 @@
+{
+  "name": "@salpland/model-viewer",
+  "version": "0.7.7",
+  "private": true,
+  "description": "Renders Minecraft Bedrock geometry to a Three.js scene or canvas",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/main.ts",
+  "exports": {
+    ".": "./lib/main.ts",
+    "./core": "./lib/core/index.ts",
+    "./three": "./lib/three/index.ts",
+    "./editor": "./lib/editor/index.ts"
+  },
+  "scripts": {
+    "build": "vp build",
+    "bench": "node ../molang/scripts/build-compiler.mjs --release && vp test bench --fsModuleCachePath=node_modules/.cache/vitest --run --reporter=verbose",
+    "typecheck": "tsc --noEmit",
+    "dev": "vp dev ./playground",
+    "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest"
+  },
+  "dependencies": {
+    "@salpland/molang": "workspace:*",
+    "@salpland/particle-renderer": "workspace:*",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite": "catalog:vite-plus",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

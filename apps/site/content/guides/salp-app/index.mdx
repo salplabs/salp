@@ -1,0 +1,138 @@
+---
+title: The Salp app
+headline: How to make a Minecraft Bedrock add-on in your browser
+description: 'Never made a Minecraft Bedrock add-on? Make a small one in Salp, free in your browser: draw an item, make it edible, check it and build it.'
+download: ships-biscuit
+order: 1
+---
+
+This is a ship's biscuit. The ship went down, the biscuit did not, and somebody has moved in. It fills six hunger points and takes eight seconds to chew.
+
+In this guide you make it, and with it your first add-on (or "addon", as most people type it). You also meet the parts of Salp you will use every day. You need nothing but [the web app](https://edit.salp.app). There is nothing to install, no account, and your project stays on your device.
+
+## Open Salp
+
+1. Open [Salp](https://edit.salp.app). It asks how you like to work. Leave **Hybrid** selected, which means studios for pictures and models and text for everything else, and choose **Start creating**.
+2. Choose **Create a new project** and name it. This one is called Strange Depths.
+3. Under **More options**, set the **Namespace** to `depths`, or to a short word of your own. It goes in front of every name in your add-on, so nobody else's biscuit gets mixed up with yours.
+4. Choose **Create project**, then **Skip tour**. The tours stay under **Help › Guided Tours** for another day.
+
+On your next visit, the project is waiting in the **Library**, the top button on the left edge.
+
+## Find your way around
+
+An add-on is two folders, and the **Explorer** on the left shows both:
+
+- `BP` is the behavior pack. It holds what things do.
+- `RP` is the resource pack. It holds what things look and sound like, and what they are called.
+
+A biscuit needs a bit of each. Click a file and it opens in the middle, in the editor that suits it: a picture in Texture Studio, a model in Model Studio, most other files as text. At the bottom right, two small numbers count the errors and warnings in your project. Zero and zero is a good start.
+
+<Scene guide="salp-app">
+<Step still="salp-app/draw.webp" alt="The ship's biscuit half painted, golden brown at the top and still grey below, with a small teal weevil settling into its hole">
+
+## Draw the biscuit
+
+1. Right-click `RP` in the Explorer, choose **New Folder…** and type `textures/items`.
+2. Right-click the new `items` folder and choose **New Texture…**.
+3. Name it `ships_biscuit` and keep the size at 16 × 16.
+4. Leave **Link in item_texture.json** on and choose **Create**.
+
+Your empty picture opens in [Texture Studio](/docs/app/studios/texture-studio). The tools are on the left, the colors on the right, and the corner shows how small it will be in the game.
+
+![Salp with the finished biscuit open in Texture Studio: the Explorer on the left, the canvas in the middle, and the colors and layers on the right](./studio-draw.webp)
+
+Draw a round, brown thing with holes. This one has six browns for the biscuit and three blue-greens for its tenant, and it gets darker toward the bottom right. Yours may look different. It is a biscuit, it has been through worse.
+
+Then save. A yellow dot on a tab means that the file has changes you haven't saved. There are two of them now, because Salp also wrote your picture into `item_texture.json`, the list the game looks items' pictures up in. **File → Save All** saves both.
+
+</Step>
+<Step still="salp-app/food.webp" alt="The finished ship's biscuit, turned slightly to the side">
+
+## Make it food
+
+So far it is only a picture. Right-click `BP`, choose **New File…** and type `items/ships_biscuit.item.json`. Replace what is in it with this:
+
+<PackFile file="salp-app/pack/BP/items/ships_biscuit.item.json" />
+
+The parts under `components` decide what the item does:
+
+- `icon` is the name of your picture.
+- `food` makes it edible. Six points is as much as a cooked chicken. With `can_always_eat`, players can have one even when they are full.
+- `use_modifiers` sets how long a bite takes, in seconds, and how fast you walk in the meantime. Most food takes 1.6 seconds. Most food is not a ship's biscuit.
+
+Save it with **Ctrl+S** (**Cmd+S** on a Mac).
+
+</Step>
+<Step still="salp-app/mistake.webp" alt="The ship's biscuit in plain grey, as it looks without its picture">
+
+## Check for mistakes
+
+Look at the two small numbers at the bottom right again. If both are zero, everything fits together and you can go on.
+
+If not, click them. The **Problems** panel opens and lists what is wrong anywhere in your project, so you also find mistakes in files you haven't opened. This is what it looks like when two letters in the name of the picture are swapped:
+
+![The item file with a red mark beside the icon line, and the Problems panel below it with one error](./studio-problems.webp)
+
+In the game, that biscuit would have no picture. Here a red dot marks the line, and every folder on the way to it. Click a problem, and the cursor jumps to the right place. Once you have fixed it, it disappears from the list. More about the panel is on the page about [problems and the content log](/docs/app/problems).
+
+</Step>
+<Step still="salp-app/name.webp" alt="The finished ship's biscuit, with the weevil jumping out of its hole">
+
+## Give it a name
+
+Open `RP`, then `texts`, then `en_US.lang`. Add a line at the end:
+
+<PackFile file="salp-app/pack/RP/texts/en_US.lang" />
+
+On the left is the item, on the right is what players read. For another language, add a second file beside this one, such as `de_DE.lang`, and list it in `languages.json`.
+
+Save, and you are done. The tenant seems pleased.
+
+</Step>
+</Scene>
+
+## Build it and take a bite
+
+Press **Build** at the top right. Salp turns your project into one `.mcaddon` file and your browser downloads it. Open the file, and Minecraft imports both packs. This works on a phone too.
+
+Create a new world, turn on your packs in its settings and allow cheats. Then run this in the chat:
+
+```
+/give @s depths:ships_biscuit
+```
+
+Hold the use button for eight seconds and regret nothing.
+
+A build uses what you saved, so save first. After a change, press **Build** again and open the new file. It has a higher version number, and Minecraft treats it as an update.
+
+## Stay in the browser, or get the desktop app?
+
+They are the same app, and a project folder opens in both. Two things are worth knowing:
+
+- **In the browser**, a new project lives in the browser's own storage. That is fine for a biscuit. When something starts to matter to you, keep it in a real folder instead: in Chrome and Edge, **Link a projects folder** in the Library does that.
+- **The [desktop app](/docs/getting-started/installation)** can reach Minecraft. It builds straight into the game, onto a [test server](/docs/app/dedicated-server) or to your phone [with a QR code](/docs/app/exporting#send-to-device), so there is no file to open each time.
+
+The [overview of the app](/docs/app/overview#web-or-desktop) lists every difference.
+
+## Make it yours
+
+Three changes that are quick to try:
+
+- Set `use_duration` to 0.5, for a biscuit that was baked this morning.
+- Set `nutrition` to 20, and one is enough for a day.
+- Add `"minecraft:max_stack_size": 16` to the components, because nobody should carry 64 of these.
+
+You can also [download the finished biscuit](/downloads/ships-biscuit.mcaddon) and drop the file onto Salp to take it apart. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.
+
+## What to make next
+
+Everything you made here goes on in the same project:
+
+- [A custom sword](/guides/custom-sword) is an item like this one, but it bites back.
+- [A custom block](/guides/custom-block) is your first 3D model.
+- [A custom mob](/guides/custom-mob) has a model, an animation and a mind of its own.
+- [Custom particles](/guides/custom-particles) are for whatever the mob breathes out.
+- [Jigsaw structures](/guides/jigsaw-structures) are ruins that turn out different every time you find one.
+
+And if there is an add-on on your computer that you never finished, [open it in Salp](/guides/existing-addon).

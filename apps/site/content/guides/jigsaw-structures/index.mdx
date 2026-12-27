@@ -1,0 +1,155 @@
+---
+title: Jigsaw structures
+headline: How to make jigsaw structures in Minecraft Bedrock
+description: 'Make a Minecraft Bedrock jigsaw structure in Salp: build four pieces, connect them with template pools and let the world grow a new ruin every time.'
+download: lost-outpost
+---
+
+This is the Lost Outpost, four small pieces of a ruin that Minecraft puts together by itself, deep underground and differently every time. Trial chambers work the same way. In this guide you build the pieces in Salp, connect them and turn them into an add-on (or "addon", as most people type it).
+
+You need two things:
+
+- **A project.** The guide to [the Salp app](/guides/salp-app) makes one in a minute. This one is called Strange Depths, and its namespace is `depths`.
+- **The [vanilla packs](/docs/app/vanilla-packs).** They put Minecraft's own blocks into Salp's block list, and one of those is the Jigsaw block.
+
+The outpost is made of three blocks of its own, which are in the download at the end. Yours can be made of anything in the block list. For a block of your own, see [how to make a custom block](/guides/custom-block).
+
+<Scene guide="jigsaw-structures">
+<Step still="jigsaw-structures/room.webp" alt="The middle room of the outpost: four broken corners of teal brick around a dark floor, with a glowing lamp in the center">
+
+## Build the middle
+
+Every outpost starts from the same room.
+
+1. Right-click `BP`, choose **New Folder…** and type `structures/outpost`.
+2. Right-click the new folder and choose **New Structure…** Name it `hub` and make it 7 wide, 5 high and 7 deep.
+
+It opens in [Structure Studio](/docs/app/studios/structure-studio). You don't have to place every block by hand:
+
+1. **The floor.** Pick a block in the list on the left, choose **Select** and drag across the grid. On the right, choose **Fill with** your block.
+2. **The walls.** Pick another block. Press **Escape** to let go of the floor, choose **Select everything** on the right, and then **Walls**.
+3. **The doors.** Right-click removes a block. Open a door in the middle of all four sides, three blocks wide and right down to the floor.
+
+![The room in Structure Studio, seen from above, with the three outpost blocks in the list on the left](./studio-room.webp)
+
+Now ruin it. Knock some corners off the top, and leave a lamp burning for whoever comes back.
+
+</Step>
+<Step still="jigsaw-structures/pieces.webp" alt="The middle room with three more pieces floating around it: a hall with two lamps, a corner and a broken end">
+
+## Build what grows from it
+
+Make three more structures in the same folder:
+
+| Name | Width × height × depth | What it is |
+| --- | --- | --- |
+| `hall` | 5 × 4 × 6 | Two walls, open at both ends |
+| `corner` | 5 × 4 × 5 | Two walls, open on two sides that touch |
+| `end` | 5 × 3 × 3 | A collapsed end, open on one side |
+
+They are five blocks wide, so their inside is as wide as the doors of the hub. That is all the planning a jigsaw needs: **every opening has the same size and the same height**.
+
+### Mark the doors
+
+A Jigsaw block says "something can join here". Each opening gets one, in the middle of its threshold:
+
+1. Find **Jigsaw** in the block list and pick it.
+2. Choose **Pencil** in the toolbar, and **Paint over** in the menu below it.
+3. Turn the view until you see the piece from outside. Click the outer side of the floor block in the middle of the opening.
+
+The floor block becomes a Jigsaw block, and its arrow points where you clicked: out of the piece. The hub needs four of them, the hall and the corner two each, the end one. Save all four files.
+
+</Step>
+<Step still="jigsaw-structures/joined.webp" alt="The pieces joined to one ruin: halls and corners lead away from the middle room, and each arm stops at a broken end">
+
+## Put the pieces into pools
+
+A pool is a bag of pieces. Whenever a door needs something behind it, Minecraft reaches into one.
+
+Right-click `BP` and choose **New Jigsaw Structure…** Name it `lost_outpost`. This opens the [jigsaw editor](/docs/app/studios/structure-studio#jigsaw-editor), which asks three questions:
+
+1. **Where does it generate?** Choose **Underground**. The outpost gets a height far below the surface, and Minecraft packs stone around it, so no cave cuts it open.
+2. **What does it start with?** Choose `outpost/hub`.
+3. **How often does it appear?** Leave it at **Uncommon**.
+
+![The questions on the right, answered with Underground, outpost/hub and Uncommon](./studio-setup.webp)
+
+Choose **Set up structure**, and there is your room. The list on the left shows the parts of the outpost. So far that is one pool, `lost_outpost/start`, with one piece in it.
+
+### Connect the doors
+
+Select `hub` in the list. On the right, **Set up all 4 connectors** does all the doors of the room at once:
+
+![The jigsaw editor with the hub selected. Its connectors continue with outpost_arms, are named depths:door and turn into depths:outpost_floor](./studio-connector.webp)
+
+| Field | Value | In plain words |
+| --- | --- | --- |
+| **Continue with** | `outpost_arms` | Take the next piece from this pool. It doesn't exist yet, so type the name and press Enter to create it. |
+| **Connector name** | `depths:door` | Doors with the same name fit together. |
+| **Turns into** | `depths:outpost_floor` | Leave this block behind afterwards. |
+
+Choose **Apply to all 4**. **Turns into** is easy to forget, and then there is a hole in every doorway.
+
+Now fill the pool. Select `outpost_arms` in the list, and choose `outpost/hall`, `outpost/corner` and `outpost/end` one after the other under **Add a structure file…** Then set up their doors:
+
+1. Select `hall`. The fields already say the same as in the hub, so just choose **Apply to all 2**.
+2. Do the same with `corner`.
+3. Select `end` and clear **Continue with**, because nothing comes after it. Then choose **Apply**.
+
+With every connector you finish, the ruin grows.
+
+</Step>
+<Step still="jigsaw-structures/layout.webp" alt="The same middle room with other arms: two long halls with lamps on one side, short ends and a corner on the other">
+
+## Let it grow
+
+Choose **Try another layout** next to **Seed**. Same pieces, new outpost. Every place in your world gets its own.
+
+![The assembled outpost with 14 pieces. The list on the left shows the three pools, and a chance of 50% for the hall, 33% for the corner and 17% for the end](./studio-layout.webp)
+
+Two settings shape the result. Select `outpost_arms` to find them:
+
+- **The weight** of a piece is how often it comes up. Give the hall a 3, the corner a 2 and the end a 1, and half of all draws are halls. The list shows that as a chance, and the number with the × is how often the piece is in this layout. With more ends, the outposts stay small.
+- **Fallback pool** is for arms that have to stop, because they are six pieces long or nothing else fits. Type `outpost_ends` to create one, select it in the list and add `outpost/end`. Now an arm stops at a broken wall and not at an open door.
+
+An orange arrow is a door without anything behind it, not even an end. Pieces never overlap, so in a tight corner that happens. In a ruin nobody will complain.
+
+Save. That writes the outpost, its pools and the connectors in all four pieces at once.
+
+</Step>
+</Scene>
+
+## Put it into the world
+
+You already chose where the outpost generates and how often. Both have more settings, at the top of the list:
+
+- **`lost_outpost`, where it spawns.** With **Uncommon**, Minecraft divides the world into squares of 34 × 34 chunks and tries to put one outpost in each. Two of them are never closer than 8 chunks. Choose another rarity to see more or fewer of them.
+- **`lost_outpost`, structure.** **Placement** holds the height: the outpost starts somewhere between -40 and -20. **Biomes** says where in the world. `overworld` is a tag that all the usual biomes have. Change it to `ocean`, and you only find outposts under the sea.
+
+Save again if you changed something.
+
+## Build it and go looking
+
+Check the **Problems** panel, then press **Build** and open the `.mcaddon` file. You need Minecraft 1.21.120 or newer.
+
+Make a **new** world with your packs and cheats turned on. Structures only appear in places nobody has been to yet. To see an outpost right away, run this:
+
+```
+/place structure depths:lost_outpost ~ ~ ~ true
+```
+
+It builds one where you stand. `true` ignores the height you set, because you want to look at it and not dig for it. Run it again somewhere else, and you get another one.
+
+To find one the world made by itself, use this and bring a pickaxe:
+
+```
+/locate structure depths:lost_outpost
+```
+
+## Make it yours
+
+- Add a fifth piece with a weight of 1. Something rare at the end of a hall is worth the digging.
+- Set **Max depth** to 10 for an outpost you can get lost in. You find it under **Assembly** when you select the structure. The **Depth** slider shows it growing step by step.
+- Make [a custom mob](/guides/custom-mob) for it. Something must have broken those walls.
+
+You can also skip the building. [Download the finished outpost](/downloads/lost-outpost.mcaddon) and drop the file onto Salp to take it apart. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.

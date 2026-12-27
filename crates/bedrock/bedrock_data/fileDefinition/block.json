@@ -1,0 +1,48 @@
+{
+	"id": "block",
+	"duplicate": {
+		"label": "Block",
+		"owns": ["block", { "kind": "recipe", "by": "resultIdentifier" }],
+		"nameKey": "tile.{identifier}.name",
+		"skip": ["craftingItemCatalog", "script"]
+	},
+	"molangContext": "molang/contexts.json#/definitions/block",
+	"icon": "mdi-cube-outline",
+	"detect": {
+		"packType": "behaviorPack",
+		"scope": "blocks/",
+		"matcher": ["blocks/**/*", "blocks/*"],
+		"fileContent": ["minecraft:block"],
+		"fileExtensions": [".json"]
+	},
+
+	"formatVersionMap": {
+		"1.18.30": "1.18.0",
+		"1.18.20": "1.18.0",
+		"1.18.10": "1.18.0"
+	},
+
+	"schema": "file:///data/packages/minecraftBedrock/schema/block/main.json",
+	"lightningCache": "block.json",
+
+
+	"documentation": {
+		"baseUrl": "https://bedrock.dev/docs/stable/Blocks",
+		"supportsQuerying": false
+	},
+	"highlighterConfiguration": {
+		"variables": ["description", "permutations", "components", "events"],
+		"typeIdentifiers": ["format_version", "event"],
+		"definitions": ["condition"]
+	},
+	"packSpiderSeed": true,
+	"packSpiderSeedPriority": 30,
+	"feature": {
+		"parts": ["blockCulling", "craftingItemCatalog", "flipbookTexture", "geometry", "lootTable", "script", "terrainTexture", "voxelShape"]
+	},
+	"featureView": {
+		"category": "Blocks",
+		"label": "Block",
+		"folderLabel": "Blocks"
+	}
+}

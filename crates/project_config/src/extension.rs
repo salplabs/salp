@@ -1,0 +1,443 @@
+//! The extension package contract shared by build and editor hosts.
+use camino::{Utf8Path, Utf8PathBuf};
+use salp_fs::{project_child, FsError, ProjectFs};
+use serde::{Deserialize, Serialize};
+
+mod hooks;
+pub use hooks::*;
+
+pub const EXTENSION_ROOT: &str = "salp/extensions";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionManifest {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub project_global: bool,
+    #[serde(default)]
+    pub contributes: ExtensionContributions,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionContributions {
+    #[serde(default)]
+    pub themes: Vec<ThemeContribution>,
+    #[serde(default)]
+    pub languages: Vec<LanguageContribution>,
+    #[serde(default)]
+    pub loaders: Vec<ExtensionLoader>,
+    #[serde(default)]
+    pub transformers: Vec<ExtensionTransformer>,
+    #[serde(default)]
+    pub finalizers: Vec<ExtensionFinalizer>,
+    #[serde(default)]
+    pub rules: Vec<ExtensionRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiContribution>,
+}
+
+impl ExtensionContributions {
+    pub fn has_build_hooks(&self) -> bool {
+        !(self.loaders.is_empty()
+            && self.transformers.is_empty()
+            && self.finalizers.is_empty()
+            && self.rules.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiContribution {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeContribution {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+/// Whether `path` is a project extension manifest.
+pub fn is_manifest_path(path: &str) -> bool {
+    manifest_id(path).is_some()
+}
+
+/// A source language, read by a WebAssembly guest at `path`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanguageContribution {
+    pub id: String,
+    /// File name endings such as `.yaml`, matched without regard to case.
+    pub extensions: Vec<String>,
+    pub path: String,
+    #[serde(default)]
+    pub line_comment: Option<String>,
+    /// Characters that open completion as they are typed.
+    #[serde(default)]
+    pub completion_triggers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indentation: Option<LanguageIndentation>,
+    /// The guest implements the optional language quick-fix hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick_fixes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanguageIndentation {
+    pub width: u8,
+    /// Opening suffixes that increase indentation on the next line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub increase_after: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_enter: Option<LanguageEnter>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanguageEnter {
+    /// The line prefix to continue, including any trailing separator space.
+    pub continue_prefix: String,
+    /// Markers at the start of the last word of a literal block header.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub literal_block_markers: Vec<String>,
+    /// Characters that can follow a literal block marker in that word.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub literal_block_modifiers: String,
+    /// Interpret a decimal digit in the header modifiers as a column count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub literal_indent_digits: bool,
+    /// Quote styles whose strings can span physical lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub multiline_quotes: Vec<MultilineQuote>,
+    /// Paired delimiters in inline collections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_brackets: Option<Vec<String>>,
+    /// Prefixes of whitespace-delimited annotations before a value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_prefixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MultilineQuote {
+    Single,
+    Double,
+}
+
+impl LanguageContribution {
+    pub fn matches(&self, path: &str) -> bool {
+        self.extensions.iter().any(|extension| {
+            path.len() >= extension.len()
+                && path.is_char_boundary(path.len() - extension.len())
+                && path[path.len() - extension.len()..].eq_ignore_ascii_case(extension)
+        })
+    }
+}
+
+/// The extension id of a project path `salp/extensions/<id>/manifest.json`.
+pub fn manifest_id(path: &str) -> Option<&str> {
+    path.strip_prefix("salp/extensions/")?
+        .strip_suffix("/manifest.json")
+        .filter(|name| !name.is_empty() && !name.contains('/'))
+}
+
+pub fn valid_extension_id(id: &str) -> bool {
+    (2..=64).contains(&id.len())
+        && id
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        && id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+}
+
+/// Each contribution entry point is relative to its package. Accept the
+/// conventional leading `./` spelling but require normalized components.
+pub fn valid_contribution_path(path: &str) -> bool {
+    let path = path.strip_prefix("./").unwrap_or(path);
+    !path.is_empty()
+        && !path.contains(['\\', ':', '\0'])
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// The contribution kinds a build runs.
+const BUILD_CONTRIBUTIONS: [&str; 4] = ["loaders", "transformers", "finalizers", "rules"];
+
+impl ExtensionManifest {
+    /// Parse a manifest, which may hold comments.
+    pub fn parse(source: &str, expected_id: &str) -> Result<Self, String> {
+        let manifest: Self = salp_json::from_str(source).map_err(|error| error.to_string())?;
+        if manifest.id != expected_id || !valid_extension_id(&manifest.id) {
+            return Err(format!(
+                "manifest id must be a lowercase identifier matching directory `{expected_id}`"
+            ));
+        }
+        if manifest.name.trim().is_empty() || manifest.version.trim().is_empty() {
+            return Err("manifest name and version must be non-empty".into());
+        }
+        let contributions = &manifest.contributes;
+        let paths = contributions
+            .themes
+            .iter()
+            .map(|entry| &entry.path)
+            .chain(contributions.languages.iter().map(|entry| &entry.path))
+            .chain(
+                contributions
+                    .loaders
+                    .iter()
+                    .filter_map(|entry| entry.path.as_ref()),
+            )
+            .chain(contributions.transformers.iter().map(|entry| &entry.path))
+            .chain(contributions.finalizers.iter().map(|entry| &entry.path))
+            .chain(contributions.rules.iter().map(|entry| &entry.path))
+            .chain(contributions.ui.iter().map(|entry| &entry.path));
+        for path in paths {
+            if !valid_contribution_path(path) {
+                return Err(format!(
+                    "invalid package-relative contribution path `{path}`"
+                ));
+            }
+        }
+        if let Some(transformer) = contributions
+            .transformers
+            .iter()
+            .find(|transformer| transformer.formats.is_empty())
+        {
+            return Err(format!(
+                "transformer `{}` needs `formats`, the loader formats it accepts",
+                transformer.name
+            ));
+        }
+        for transformer in &contributions.transformers {
+            for (field, schema) in [
+                ("argumentsSchema", &transformer.arguments_schema),
+                ("optionsSchema", &transformer.options_schema),
+            ] {
+                if schema
+                    .as_ref()
+                    .is_some_and(|schema| !schema.is_object() && !schema.is_boolean())
+                {
+                    return Err(format!(
+                        "transformer `{}` `{field}` must be a schema object or boolean",
+                        transformer.name
+                    ));
+                }
+            }
+            // Such a slot would stop being a build input without a word.
+            if transformer
+                .schemas()
+                .argument_slots()
+                .any(|slot| slot.get("x-salp-reference").is_some_and(|r| r.is_array()))
+            {
+                return Err(format!(
+                    "transformer `{}` `argumentsSchema`: `x-salp-reference` is one object, not a list",
+                    transformer.name
+                ));
+            }
+        }
+        for loader in &contributions.loaders {
+            let language = loader.language.as_deref();
+            let known = language.is_none_or(|id| {
+                contributions
+                    .languages
+                    .iter()
+                    .any(|language| language.id == id)
+            });
+            if loader.path.is_some() == language.is_some() || !known {
+                return Err(format!(
+                    "loader `{}` needs a hook `path` or the `language` of a contributed language",
+                    loader.name
+                ));
+            }
+            if loader.encode
+                && !loader
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| path.ends_with(".wasm"))
+            {
+                return Err(format!(
+                    "loader `{}` can set `encode` only for a WebAssembly hook",
+                    loader.name
+                ));
+            }
+        }
+        for language in &contributions.languages {
+            let suffix = |text: &str| {
+                text.len() > 1
+                    && text.starts_with('.')
+                    && text[1..].bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+                    })
+            };
+            if language.id.trim().is_empty()
+                || language.extensions.is_empty()
+                || !language
+                    .extensions
+                    .iter()
+                    .all(|extension| suffix(extension))
+                || language
+                    .completion_triggers
+                    .iter()
+                    .any(|trigger| trigger.chars().count() != 1)
+                || language.indentation.as_ref().is_some_and(|indentation| {
+                    !(1..=16).contains(&indentation.width)
+                        || indentation.increase_after.iter().any(|suffix| {
+                            suffix.is_empty() || suffix.chars().any(char::is_whitespace)
+                        })
+                        || indentation.on_enter.as_ref().is_some_and(|rule| {
+                            let prefix = rule.continue_prefix.trim_end_matches(' ');
+                            prefix.is_empty()
+                                || prefix.chars().any(char::is_whitespace)
+                                || rule.continue_prefix.len() > 32
+                                || prefix.len() == rule.continue_prefix.len()
+                                || rule.literal_block_markers.iter().any(|marker| {
+                                    marker.is_empty() || marker.chars().any(char::is_whitespace)
+                                })
+                                || rule
+                                    .literal_block_modifiers
+                                    .chars()
+                                    .any(char::is_whitespace)
+                                || rule.flow_brackets.as_ref().is_some_and(|pairs| {
+                                    pairs
+                                        .iter()
+                                        .any(|pair| !matches!(pair.as_str(), "[]" | "{}" | "()"))
+                                })
+                                || rule.value_prefixes.iter().any(|prefix| {
+                                    prefix.is_empty() || prefix.chars().any(char::is_whitespace)
+                                })
+                        })
+                })
+            {
+                return Err(format!("invalid language contribution `{}`", language.id));
+            }
+        }
+        Ok(manifest)
+    }
+}
+
+/// The ids and manifest paths of the project's extensions, by path. No
+/// contribution is evaluated.
+pub async fn project_manifests(
+    fs: &(impl ProjectFs + ?Sized),
+) -> Result<Vec<(String, Utf8PathBuf)>, FsError> {
+    let root = Utf8Path::new(EXTENSION_ROOT);
+    let mut manifests = Vec::new();
+    if !fs.exists(root).await? {
+        return Ok(manifests);
+    }
+    for entry in fs
+        .read_dir(root)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.is_dir)
+    {
+        let path = project_child(&entry.path, "manifest.json");
+        if fs.exists(&path).await? {
+            manifests.push((entry.name, path));
+        }
+    }
+    manifests.sort_by(|left, right| left.1.cmp(&right.1));
+    Ok(manifests)
+}
+
+impl ExtensionManifest {
+    /// Parse a manifest for a build: `None` for one without build hooks,
+    /// which the build leaves to the editor (themes and UI) unchecked.
+    pub fn parse_build(source: &str, expected_id: &str) -> Result<Option<Self>, String> {
+        let value: serde_json::Value =
+            salp_json::from_str(source).map_err(|error| error.to_string())?;
+        let contributes = value.get("contributes");
+        if !BUILD_CONTRIBUTIONS.iter().any(|kind| {
+            contributes
+                .and_then(|contributes| contributes.get(kind))
+                .is_some_and(|entries| entries.as_array().is_none_or(|entries| !entries.is_empty()))
+        }) {
+            return Ok(None);
+        }
+        Self::parse(source, expected_id).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argument_references_are_objects() {
+        let manifest = |schema: &str| {
+            let text = format!(
+                r#"{{"id":"hooks","name":"Hooks","version":"1","contributes":{{"transformers":[{{
+                    "name":"gen","path":"gen.js","formats":["json"],"argumentsSchema":{schema}
+                }}]}}}}"#
+            );
+            ExtensionManifest::parse_build(&text, "hooks")
+        };
+        let file = r#"{"path":{"base":"document"}}"#;
+        manifest(&format!(r#"{{"items":[{{"x-salp-reference":{file}}}]}}"#)).unwrap();
+        for schema in [
+            format!(r#"{{"items":[{{"x-salp-reference":[{file}]}}]}}"#),
+            format!(r#"{{"items":{{"x-salp-reference":[{file}]}}}}"#),
+            format!(r#"{{"items":[],"additionalItems":{{"x-salp-reference":[{file}]}}}}"#),
+        ] {
+            let error = manifest(&schema).unwrap_err().to_string();
+            assert!(error.contains("one object, not a list"), "{error}");
+        }
+    }
+
+    #[test]
+    fn builds_read_commented_manifests_and_skip_ones_without_build_hooks() {
+        let commented = r#"{
+            // a loader
+            "id": "hooks", "name": "Hooks", "version": "1",
+            "contributes": { "loaders": [{ "name": "hello", "path": "load.ts" }] }
+        }"#;
+        assert!(ExtensionManifest::parse_build(commented, "hooks")
+            .unwrap()
+            .is_some());
+        // The editor owns themes; an unknown field there is not the build's.
+        let theme = r#"{"id":"theme","name":"Theme","version":"1","author":"me",
+            "contributes":{"themes":[{"path":"dark.json","label":"Dark"}]}}"#;
+        assert!(ExtensionManifest::parse_build(theme, "theme")
+            .unwrap()
+            .is_none());
+        assert!(ExtensionManifest::parse_build(
+            &theme.replace(
+                r#""themes""#,
+                r#""rules":[{"name":"r","path":"r.js","author":1}],"themes""#
+            ),
+            "theme"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn parses_ui_and_build_hooks_in_the_same_manifest() {
+        let source = r#"{
+            "id": "mixed", "name": "Mixed", "version": "1",
+            "contributes": {
+                "ui": { "path": "extension.ts" },
+                "loaders": [{ "name": "hello", "path": "load.ts" }]
+            }
+        }"#;
+        let manifest = ExtensionManifest::parse(source, "mixed").unwrap();
+        assert!(manifest.contributes.has_build_hooks());
+        assert_eq!(manifest.contributes.ui.unwrap().path, "extension.ts");
+        assert!(
+            ExtensionManifest::parse(&source.replace("extension.ts", "../escape.ts"), "mixed")
+                .is_err()
+        );
+    }
+}

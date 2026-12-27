@@ -1,0 +1,23 @@
+{
+	"$schema": "https://json-schema.org/draft-07/schema",
+	"title": "Precipitation Interactions",
+	"description": "Determines how the block will interact with rain and snow.",
+	"type": "object",
+	"properties": {
+		"precipitation_behavior": {
+			"title": "Precipitation Behavior",
+			"description": "What behavior should the block have.",
+			"type": "string",
+			"anyOf": [
+				{ "enum": ["obstruct_rain", "obstruct_rain_accumulate_snow", "none"] },
+				{
+					"x-salp-requires": {
+						"formatVersion": { "minimum": "1.26.20", "includeBeta": true }
+					},
+					"enum": ["snowlogging"]
+				}
+			]
+		}
+	},
+	"additionalProperties": false
+}

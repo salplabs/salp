@@ -1,0 +1,88 @@
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+
+export interface IdeJsonFormTab extends IdeTabBase {
+  kind: 'json-form'
+  path: string
+  documentId: string
+}
+
+type IdeJsonFormTabInput = {
+  id?: string
+  path: string
+  documentId: string
+  title?: string
+  preview?: boolean
+}
+
+export function createJsonFormTab(input: IdeJsonFormTabInput): IdeJsonFormTab {
+  return {
+    id: input.id ?? createTabId(),
+    kind: 'json-form',
+    path: input.path,
+    documentId: input.documentId,
+    title: input.title ?? `Visual · ${titleFromPath(input.path)}`,
+    preview: input.preview ?? false,
+    presentation: { icon: 'i-lucide-sliders-horizontal', primary: true, titlePrefix: 'Visual' },
+    lifecycle: {
+      editable: true,
+      identity: tab => {
+        if (tab.kind !== 'json-form') throw new Error('Invalid Visual tab.')
+        return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.documentId}`
+      }
+    }
+  }
+}
+
+export const JSON_FORM_COMMANDS = [
+  'nextRow',
+  'previousRow',
+  'firstRow',
+  'lastRow',
+  'expand',
+  'collapse',
+  'edit',
+  'moveDown',
+  'moveUp',
+  'duplicate',
+  'delete',
+  'deleteBackward'
+] as const
+
+export type JsonFormCommand = (typeof JSON_FORM_COMMANDS)[number]
+
+export type JsonFormCommandTarget = {
+  runRowCommand?: (command: JsonFormCommand) => void
+  canRunRowCommand?: (command: JsonFormCommand) => boolean
+}
+
+type JsonFormEditorCapabilities = JsonFormCommandTarget & {
+  query?: () => string
+  setQuery?: (value: string) => void
+  problemCount?: () => number
+  nextProblem?: () => void
+  problems?: () => ReadonlyArray<{
+    pointer: string
+    location: string
+    message: string
+    severity: string
+  }>
+  revealProblem?: (pointer: string) => void
+  showAllOptional?: () => boolean
+  toggleShowAllOptional?: () => void
+  showKeys?: () => boolean
+  toggleShowKeys?: () => void
+  openSource?: () => void
+}
+
+declare module '~/workbench/editor/ideTabs' {
+  interface ContributedEditorTabs {
+    'json-form': IdeJsonFormTab
+  }
+}
+
+declare module '~/workbench/editor/editorRegistry' {
+  interface ContributedEditorCapabilities {
+    jsonForm?: JsonFormEditorCapabilities
+  }
+}

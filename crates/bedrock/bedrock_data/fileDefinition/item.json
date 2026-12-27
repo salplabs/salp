@@ -1,0 +1,62 @@
+{
+	"id": "item",
+	"duplicate": {
+		"label": "Item",
+		"owns": ["item", "clientItem", "attachable", { "kind": "recipe", "by": "resultIdentifier" }],
+		"nameKey": "item.{identifier}.name",
+		"skip": ["craftingItemCatalog", "script"]
+	},
+	"molangContext": "molang/contexts.json#/definitions/item",
+	"icon": "mdi-sword",
+	"detect": {
+		"packType": "behaviorPack",
+		"scope": "items/",
+		"matcher": [
+			"items/**/*",
+			"items/*"
+		],
+		"fileContent": [
+			"minecraft:item"
+		],
+		"fileExtensions": [
+			".json"
+		]
+	},
+	"formatVersionMap": {
+		"1.19.0": "1.18.0",
+		"1.18.30": "1.18.0",
+		"1.18.20": "1.18.0",
+		"1.18.10": "1.18.0"
+	},
+	"schema": "file:///data/packages/minecraftBedrock/schema/item/main.json",
+	"lightningCache": "item.json",
+	"documentation": {
+		"baseUrl": "https://bedrock.dev/docs/stable/Item",
+		"supportsQuerying": false
+	},
+	"highlighterConfiguration": {
+		"variables": [
+			"description",
+			"components",
+			"events"
+		],
+		"typeIdentifiers": [
+			"format_version",
+			"event"
+		],
+		"definitions": [
+			"condition"
+		]
+	},
+	"packSpiderSeed": true,
+	"packSpiderSeedPriority": 20,
+	"feature": {
+		"parts": ["craftingItemCatalog", "itemTexture", "lootTable", "particle", "script"],
+		"partOf": ["block", "entity"]
+	},
+	"featureView": {
+		"category": "Items",
+		"label": "Item",
+		"folderLabel": "Items"
+	}
+}

@@ -1,0 +1,39 @@
+---
+import { getCollection } from 'astro:content'
+import GuideCard from '../../components/guides/GuideCard.astro'
+import GuideLayout from '../../layouts/GuideLayout.astro'
+import { GUIDES_PAGE } from '../../lib/guides'
+
+const guides = await getCollection('guides')
+const sections = [
+  {
+    id: 'start',
+    title: 'Start here',
+    text: 'In your browser, in your own editor or with an add\u2011on you already have. Pick the way in that suits you.',
+    guides: guides
+      .filter(({ data }) => data.order !== undefined)
+      .sort((a, b) => a.data.order! - b.data.order!)
+  },
+  {
+    id: 'build',
+    title: 'Build something',
+    text: 'One small, strange thing per guide. Every finished add\u2011on is there to download and take apart.',
+    guides: guides
+      .filter(({ data }) => data.order === undefined)
+      .sort((a, b) => a.id.localeCompare(b.id))
+  }
+]
+---
+<GuideLayout {...GUIDES_PAGE} breadcrumb={[{ label: 'Guides', href: '/guides' }]}>
+  {sections.map(({ id, title, text, guides }) => (
+    <section class:list={['guide-section', id]} aria-labelledby={id}>
+      <header>
+        <h2 id={id}>{title}</h2>
+        <p>{text}</p>
+      </header>
+      <div class="guide-grid">
+        {guides.map(guide => <GuideCard guide={guide} />)}
+      </div>
+    </section>
+  ))}
+</GuideLayout>

@@ -1,0 +1,94 @@
+name: Nightly
+
+on:
+  # Manual-only while this repository is private. Once public, add:
+  #   schedule:
+  #     - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      changed: ${{ steps.changed.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - id: changed
+        name: Skip commits that already have a nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="$(gh release view channel-nightly --json body -q .body 2>/dev/null || true)"
+          case "$notes" in
+            *"Built from commit $GITHUB_SHA."*) echo changed=false >> "$GITHUB_OUTPUT" ;;
+            *) echo changed=true >> "$GITHUB_OUTPUT" ;;
+          esac
+      - id: version
+        run: echo "version=$(node .github/scripts/release.mjs nightly-version)" >> "$GITHUB_OUTPUT"
+
+  cli:
+    needs: version
+    if: ${{ needs.version.outputs.changed == 'true' }}
+    uses: ./.github/workflows/cli.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  desktop:
+    needs: version
+    if: ${{ needs.version.outputs.changed == 'true' }}
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [version, cli, desktop]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: node .github/scripts/release.mjs set-version --tag "$TAG" --skip-lock
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-cli-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-desktop-*
+          path: dist
+          merge-multiple: true
+      - run: node .github/scripts/release.mjs updater-manifest --tag "$TAG"
+      - run: node .github/scripts/release.mjs checksums
+      - name: Publish the nightly prerelease
+        run: >-
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA" --prerelease --latest=false
+          --title "Nightly $TAG" --generate-notes --notes-file docs/release-notice.md
+      - name: Point the nightly channel at it and keep the last 7 nightlies
+        run: node .github/scripts/publish-channel.mjs --channel nightly --tag "$TAG" --keep 7

@@ -1,0 +1,241 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'vite-plus/test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { loadConfigFromFile } from 'vite'
+
+// Load the production lint config, then exercise it through the actual Vite+ CLI.
+// Isolated directories let pilot probes use real paths without overwriting sources.
+const root = fileURLToPath(new URL('../', import.meta.url))
+const require = createRequire(import.meta.url)
+const vp = fileURLToPath(
+  new URL('./bin/vp', pathToFileURL(require.resolve('vite-plus/package.json')))
+)
+const loaded = await loadConfigFromFile(
+  { command: 'serve', mode: 'test' },
+  join(root, '../../vite.config.ts')
+)
+assert.ok(loaded?.config.lint)
+const lint = async (source, filePath = 'solid/verification/lintProbe.tsx') => {
+  const directory = mkdtempSync(join(tmpdir(), 'salp-solid-lint-'))
+  try {
+    writeFileSync(
+      join(directory, 'package.json'),
+      JSON.stringify({ name: 'solid-lint-probe', private: true, type: 'module' })
+    )
+    symlinkSync(join(root, 'node_modules'), join(directory, 'node_modules'), 'junction')
+    writeFileSync(
+      join(directory, 'vite.config.mjs'),
+      'export default ' + JSON.stringify({ lint: loaded.config.lint })
+    )
+    const probePath = filePath.startsWith('packages/') ? filePath : join('apps/ide', filePath)
+    const path = join(directory, probePath)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, source)
+    const result = spawnSync(process.execPath, [vp, 'lint', probePath, '--format', 'json'], {
+      cwd: directory,
+      encoding: 'utf8'
+    })
+    assert.ifError(result.error)
+    assert.ok(result.status === 0 || result.status === 1, result.stderr)
+    let report
+    try {
+      report = JSON.parse(result.stdout)
+    } catch {
+      assert.fail(result.stderr + result.stdout)
+    }
+    assert.ok(Array.isArray(report.diagnostics), result.stdout)
+    return report.diagnostics.map(message => ({
+      ...message,
+      ruleId: message.code?.replace(/^([^()]+)\(([^)]+)\)$/, '$1/$2')
+    }))
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+for (const [name, source, rule] of [
+  [
+    'removed v1 APIs',
+    `import { onMount } from 'solid-js'; export function useBad() { onMount(() => {}); }`,
+    'solid/removed-api'
+  ],
+  [
+    'one-phase effects from signals',
+    `import { createEffect } from '@solidjs/signals'; export function useBad() { createEffect(() => {}); }`,
+    'solid/no-single-arg-create-effect'
+  ],
+  [
+    'writes inside derivations',
+    `import { createSignal, createMemo } from '@solidjs/signals'; export function useBad() { const [count, setCount] = createSignal(0); return createMemo(() => { setCount(2); return count(); }); }`,
+    'solid/no-write-in-pure-computation'
+  ],
+  [
+    'store writes outside draft setters',
+    `import { createStore } from '@solidjs/signals'; export function createBad() { const [state] = createStore({ count: 0 }); state.count = 1; return state; }`,
+    'solid/no-store-mutation-outside-setter'
+  ],
+  [
+    'accessor values passed as props',
+    `import { createSignal } from 'solid-js'; export function Example() { const [count, setCount] = createSignal(0); return <input value={count} onInput={() => setCount(1)} />; }`,
+    'solid/no-accessor-as-prop'
+  ],
+  [
+    'boolean enumerated DOM attributes',
+    `export function Example() { return <img draggable={false} alt="" />; }`,
+    'solid/no-boolean-enumerated-attribute'
+  ]
+]) {
+  test(`Solid 2 correctness rejects ${name}`, async () => {
+    const messages = await lint(source)
+    assert.ok(
+      messages.some(message => message.ruleId === rule),
+      JSON.stringify({ rule, messages })
+    )
+  })
+}
+
+test('the reactivity pilot catches frozen props and accepts native async derivations', async () => {
+  const file = 'solid/library/ProjectLibrary.tsx'
+  const bad = `export function Example(props) { const text = props.text; return <p>{text}</p>; }`
+  assert.ok((await lint(bad, file)).some(message => message.ruleId === 'solid/reactivity'))
+  const good = `import { createDeferred, createSignal } from '@solidjs/signals'; export function Example() { const [query, setQuery] = createSignal(''); const results = createDeferred(() => Promise.resolve(query())); return <><input value={query()} onInput={event => setQuery(event.currentTarget.value)} /><p>{results()}</p></>; }`
+  assert.deepEqual(await lint(good, file), [])
+})
+
+test('correct boolean-string attributes and split effects remain valid', async () => {
+  const source = `import { createEffect, createSignal } from '@solidjs/signals'; export function Example() { const [count, setCount] = createSignal(0); createEffect(count, value => { document.title = String(value); }); return <button onClick={() => setCount(value => value + 1)}><img draggable="false" alt="" />{count()}</button>; }`
+  assert.deepEqual(await lint(source), [])
+})
+
+test('native draft store setters remain valid', async () => {
+  const source = `import { createStore } from '@solidjs/signals'; export function Example() { const [state, setState] = createStore({ count: 0 }); return <button onClick={() => setState(draft => { draft.count++; })}>{state.count}</button>; }`
+  assert.deepEqual(await lint(source), [])
+})
+
+for (const [name, source, rule] of [
+  ['var declarations', 'export var count = 1', 'eslint/no-var'],
+  ['unchanged let bindings', 'let count = 1; export { count }', 'eslint/prefer-const'],
+  ['unused bindings', 'const unused = 1; export {}', 'eslint/no-unused-vars'],
+  ['Vue imports', "export { ref } from 'vue'", 'eslint/no-restricted-imports']
+]) {
+  test(`the migrated core gate rejects ${name}`, async () => {
+    const messages = await lint(source)
+    assert.ok(
+      messages.some(message => message.ruleId === rule),
+      JSON.stringify({ rule, messages })
+    )
+  })
+}
+
+for (const [name, file, source] of [
+  ['the root runtime barrel', 'app/lintProbe.ts', "import { x } from '@salpland/ide-runtime'"],
+  [
+    'the root runtime barrel dynamically',
+    'app/lintProbe.ts',
+    "export const x = () => import('@salpland/ide-runtime')"
+  ],
+  [
+    'host registration in editor packages',
+    'packages/editor-probe/src/index.ts',
+    "import { x } from '@salpland/ide-core'"
+  ],
+  [
+    'application aliases in editor packages',
+    'packages/editor-probe/src/index.ts',
+    "import { x } from '~/utils/x'"
+  ],
+  [
+    'the runtime in editor packages',
+    'packages/editor-probe/src/index.ts',
+    "import { x } from '@salpland/ide-runtime/protocol'"
+  ],
+  [
+    'application aliases in feature models',
+    'app/features/probe/model/index.ts',
+    "import { x } from '~/utils/x'"
+  ],
+  [
+    'feature folders from feature models',
+    'app/features/probe/model/index.ts',
+    "import { x } from '../registration'"
+  ]
+]) {
+  test(`import boundaries reject ${name}`, async () => {
+    const messages = await lint(source, file)
+    assert.ok(
+      messages.some(message => message.ruleId === 'eslint/no-restricted-imports'),
+      JSON.stringify(messages)
+    )
+  })
+}
+
+test('desktop transport imports must be dynamic outside tests', async () => {
+  const eager = "import { desktop } from '@salpland/ide-runtime/desktop'; export { desktop }"
+  const rule = 'salp/no-eager-desktop-import'
+  assert.ok((await lint(eager, 'app/lintProbe.ts')).some(message => message.ruleId === rule))
+  assert.deepEqual(await lint(eager, 'app/lintProbe.test.ts'), [])
+  for (const source of [
+    "export const load = () => import('@salpland/ide-runtime/desktop')",
+    "import type { Desktop } from '@salpland/ide-runtime/desktop'; export type { Desktop }"
+  ])
+    assert.deepEqual(await lint(source, 'app/lintProbe.ts'), [])
+})
+
+test('feature models may import other feature models and libraries', async () => {
+  const source =
+    "import { a } from '../../other/model/a'; import { b } from './b'; import { c } from '@salpland/protocol'; export { a, b, c }"
+  assert.deepEqual(await lint(source, 'app/features/probe/model/index.ts'), [])
+})
+
+test('the vendored CodeMirror LSP facade cannot disable type checking', async () => {
+  const messages = await lint(
+    '// @ts-nocheck\nexport {}',
+    'packages/codemirror-lsp-client/src/client.ts'
+  )
+  assert.ok(messages.some(message => message.ruleId === 'typescript/ban-ts-comment'))
+})
+
+test('package correctness rules use the shared workspace config', async () => {
+  const messages = await lint('debugger', 'packages/task-queue/src/lintProbe.ts')
+  assert.ok(messages.some(message => message.ruleId === 'eslint/no-debugger'))
+})
+
+// Solid JSX drops whitespace that contains a line break, so text and `{expression}` children on
+// separate lines render joined ("Ln12"). Keep mixed text in one template literal instead.
+test('Solid JSX keeps text and expressions on one line', () => {
+  const solid = join(root, 'solid')
+  const text = line =>
+    /^[^<>{}=;`'"[\]]+$/.test(line) &&
+    !/[\w$]\(/.test(line) &&
+    !/^(?:\/\/|\/\*|\*|[()?:|]|&&|\.\.\.)/.test(line) &&
+    !/[,(]$/.test(line) &&
+    !/^[\w$]+\??:/.test(line)
+  // Formatted object literals and index expressions are arguments, not JSX children.
+  const expression = (line = '') => /^\{(?!' '\}|\/\*|\.\.\.)./.test(line) && !/[,[]$/.test(line)
+  const joined = readdirSync(solid, { recursive: true })
+    .filter(file => file.endsWith('.tsx'))
+    .flatMap(file => {
+      const lines = readFileSync(join(solid, file), 'utf8')
+        .split('\n')
+        .map(line => line.trim())
+      return lines.flatMap((line, index) =>
+        text(line) && (expression(lines[index - 1]) || expression(lines[index + 1]))
+          ? [`${file}:${index + 1}: ${line}`]
+          : []
+      )
+    })
+  assert.deepEqual(joined, [])
+})

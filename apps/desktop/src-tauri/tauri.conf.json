@@ -1,0 +1,225 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Salp IDE",
+  "version": "0.1.0",
+  "identifier": "dev.salpland.ide",
+  "build": {
+    "beforeDevCommand": "node scripts/dev-frontend.mjs",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "node scripts/build-frontend.mjs",
+    "frontendDist": "../../../target/desktop-frontend"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Salp IDE",
+        "url": "index.html",
+        "create": false,
+        "width": 1600,
+        "height": 1000,
+        "backgroundColor": "#0c0a09",
+        "resizable": true,
+        "dragDropEnabled": false,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.iconify.design; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENGNDQzNzg5OEM1ODU4MDkKUldRSldGaU1pVGRFei9ERDdObUxIRkprUGZRNDBhbG1iQytMY1k5VzRxS09saHdvakk5TVpDTW4K",
+      "endpoints": ["https://github.com/salpland/salp/releases/latest/download/latest.json"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "allowDowngrades": true
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../../../target/bedrock-data/salp-bedrock-*.bin": "./",
+      "../../../target/bedrock-data/bedrock-*": "./",
+      "../../../target/agent-host/": "agent/"
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "json"
+        ],
+        "name": "JSON document",
+        "mimeType": "application/json",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "jsonc"
+        ],
+        "name": "JSON with comments",
+        "mimeType": "application/jsonc",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "png"
+        ],
+        "name": "PNG texture",
+        "mimeType": "image/png",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "jpg",
+          "jpeg"
+        ],
+        "name": "JPEG texture",
+        "mimeType": "image/jpeg",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "tga"
+        ],
+        "name": "TGA texture",
+        "mimeType": "image/x-tga",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mcstructure"
+        ],
+        "name": "Minecraft structure",
+        "mimeType": "application/x-minecraft-structure",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "brproject"
+        ],
+        "name": "bridge. project",
+        "mimeType": "application/x-bridge-project",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mcpack"
+        ],
+        "name": "Minecraft pack",
+        "mimeType": "application/x-minecraft-pack",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mcaddon"
+        ],
+        "name": "Minecraft add-on",
+        "mimeType": "application/x-minecraft-addon",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mctemplate"
+        ],
+        "name": "Minecraft world template",
+        "mimeType": "application/x-minecraft-template",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mcworld"
+        ],
+        "name": "Minecraft world",
+        "mimeType": "application/x-minecraft-world",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "zip"
+        ],
+        "name": "Project archive",
+        "mimeType": "application/zip",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "webp"
+        ],
+        "name": "WebP texture",
+        "mimeType": "image/webp",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mcfunction",
+          "molang",
+          "lang",
+          "js",
+          "ts",
+          "txt"
+        ],
+        "name": "Add-on source file",
+        "mimeType": "text/plain",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "ogg"
+        ],
+        "name": "Ogg audio",
+        "mimeType": "audio/ogg",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mp3"
+        ],
+        "name": "MP3 audio",
+        "mimeType": "audio/mpeg",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "wav"
+        ],
+        "name": "WAV audio",
+        "mimeType": "audio/wav",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ],
+    "publisher": "solvedDev",
+    "homepage": "https://github.com/salpland/salp",
+    "license": "AGPL-3.0-only",
+    "licenseFile": "../../../LICENSE",
+    "shortDescription": "Salp IDE for Minecraft Bedrock add-on creators",
+    "longDescription": "Created and published by solvedDev. solvedDev is responsible for Salp. Contact: solvedDev@gmail.com. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
+  }
+}

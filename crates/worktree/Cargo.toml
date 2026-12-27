@@ -1,0 +1,11 @@
+[package]
+name = "salp_worktree"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "`cargo seed`: reuse another worktree's compiled third-party crates"
+
+# Runs before anything else is built, so it has no dependencies.
+[dependencies]

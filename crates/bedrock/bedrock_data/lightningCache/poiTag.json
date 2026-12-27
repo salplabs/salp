@@ -1,0 +1,13 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": "minecraft:poi_tag/description/identifier"
+	},
+	{
+		"cacheKey": "poiTagIdentifier",
+		"path": [
+			"minecraft:poi_tag/children",
+			"minecraft:poi_tag/parents"
+		]
+	}
+]

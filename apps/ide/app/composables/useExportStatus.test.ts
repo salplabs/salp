@@ -1,0 +1,92 @@
+import { createSignal } from '@solidjs/signals'
+import { expect, it } from 'vitest'
+import { trackLifetimes } from '../../test/lifetimes'
+import { whenSettled } from '~/runtime/settled'
+import { useExportStatus } from './useExportStatus'
+
+const newLifetime = trackLifetimes()
+
+function setup() {
+  const scope = createSignal<string | null>('dev')
+  const file = { revision: { value: 1 }, dirty: { value: false } }
+  const owner = newLifetime()
+  const status = owner.run(() =>
+    useExportStatus({
+      scope: scope[0],
+      resources: { list: () => [file], forPath: path => (path === 'a.json' ? [file] : []) }
+    })
+  )
+  const deliver = (unsaved = true) => {
+    const run = status.start(unsaved)
+    run.delivered()
+    run.end()
+  }
+  return { status, scope, file, deliver, outdated: () => status.status()?.outdated }
+}
+
+it('is outdated once a save changes the project, until another export', async () => {
+  const { status, deliver, outdated } = setup()
+  status.changed('b.json')
+  await whenSettled()
+  expect(status.status()).toBeNull()
+  deliver()
+  await whenSettled()
+  expect(outdated()).toBe(false)
+  status.changed('b.json')
+  await whenSettled()
+  expect(outdated()).toBe(true)
+  deliver()
+  await whenSettled()
+  expect(outdated()).toBe(false)
+  // Changes that name no file, such as a rename, always count.
+  status.changed()
+  await whenSettled()
+  expect(outdated()).toBe(true)
+})
+
+it('stays up to date when a save only writes an edit the export took in', async () => {
+  const { status, file, deliver, outdated } = setup()
+  file.revision.value = 2
+  file.dirty.value = true
+  deliver()
+  status.changed('a.json')
+  await whenSettled()
+  expect(outdated()).toBe(false)
+  file.revision.value = 3
+  status.changed('a.json')
+  await whenSettled()
+  expect(outdated()).toBe(true)
+  // An export of saved files leaves the edit out.
+  deliver(false)
+  status.changed('a.json')
+  await whenSettled()
+  expect(outdated()).toBe(true)
+})
+
+it('counts a save that lands while the export is made', async () => {
+  const { status, outdated } = setup()
+  const run = status.start(true)
+  status.changed('b.json')
+  run.delivered()
+  run.end()
+  await whenSettled()
+  expect(outdated()).toBe(true)
+})
+
+it('belongs to the profile it was made with, and keeps the last one when an export fails', async () => {
+  const { status, scope, deliver, outdated } = setup()
+  deliver()
+  status.changed('b.json')
+  status.start(true).end()
+  await whenSettled()
+  expect(outdated()).toBe(true)
+  scope[1]('release')
+  await whenSettled()
+  expect(status.status()).toBeNull()
+  scope[1]('dev')
+  await whenSettled()
+  expect(outdated()).toBe(true)
+  status.forget()
+  await whenSettled()
+  expect(status.status()).toBeNull()
+})

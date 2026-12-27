@@ -1,0 +1,25 @@
+{
+	"*": {
+		"/**/description/identifier": "Defines the name."
+	},
+	"clientSound": {
+		"/block_sounds/*/base": "Names another entry of `block_sounds`."
+	},
+	"entity": {
+		"/minecraft:entity/**/filters/**/value": "A value of the property that `domain` names. The tests that take a name have a reference.",
+		"/minecraft:entity/**/particle_item_name/*/value": "A value of the property that `domain` names.",
+		"/minecraft:entity/**/impact_damage/filter": "Mojang doesn't say whether it is a family or an identifier."
+	},
+	"geometry": {
+		"/**/bones/*/name": "Defines the name."
+	},
+	"recipe": {
+		"/*/group": "Any text; recipes with the same one share a slot."
+	},
+	"ui": {
+		"/**/default_control": "Names a control of the same UI file.",
+		"/**/checked_control": "Names a control of the same UI file.",
+		"/**/checked_locked_control": "Names a control of the same UI file.",
+		"/**/property_bag/*": "Any property a control defines for its bindings."
+	}
+}

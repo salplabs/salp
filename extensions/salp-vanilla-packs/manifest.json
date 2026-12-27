@@ -1,0 +1,9 @@
+{
+  "$schema": "https://salp.app/schemas/extension-manifest.v1.schema.json",
+  "id": "salp-vanilla-packs",
+  "name": "Vanilla packs",
+  "version": "1.0.0",
+  "icon": "i-mdi-minecraft",
+  "description": "Browse Minecraft releases, preview files and import them into your project.",
+  "contributes": { "ui": { "path": "extension.tsx" } }
+}

@@ -1,0 +1,4 @@
+[
+	{ "cacheKey": "biomeIdentifier", "path": "biomes" },
+	{ "cacheKey": "fogIdentifier", "path": "biomes/*/fog_identifier" }
+]

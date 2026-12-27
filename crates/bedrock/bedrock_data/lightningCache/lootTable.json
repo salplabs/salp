@@ -1,0 +1,39 @@
+[
+	{
+		"cacheKey": "lootTablePath",
+		"path": "pools/**/entries/*/name",
+		"where": {
+			"value": {
+				"startsWith": "loot_tables/"
+			}
+		},
+		"transform": [
+			{
+				"op": "ensureSuffix",
+				"value": ".json"
+			},
+			{
+				"op": "resolvePackPath",
+				"pack": "behaviorPack"
+			}
+		]
+	},
+	{
+		"cacheKey": "lootTablePath",
+		"path": "pools/**/functions/*/loot_table",
+		"transform": [
+			{
+				"op": "ensureSuffix",
+				"value": ".json"
+			},
+			{
+				"op": "resolvePackPath",
+				"pack": "behaviorPack"
+			}
+		]
+	},
+	{
+		"cacheKey": "itemIdentifier",
+		"path": "pools/**/entries/*/name"
+	}
+]

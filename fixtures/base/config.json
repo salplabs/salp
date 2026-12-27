@@ -1,0 +1,19 @@
+{
+	"name": "test",
+	"packs": {
+		"behaviorPack": "./BP"
+	},
+	"salp": {
+		"build": {
+			"loaders": ["json"]
+		},
+		"profiles": {
+			"dev": {
+				"target": "./target/dev"
+			},
+			"release": {
+				"target": "./target/release"
+			}
+		}
+	}
+}

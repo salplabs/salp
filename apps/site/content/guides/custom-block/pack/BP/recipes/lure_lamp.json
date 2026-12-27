@@ -1,0 +1,15 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:recipe_shaped": {
+    "description": { "identifier": "depths:lure_lamp" },
+    "tags": ["crafting_table"],
+    "pattern": ["SS", "SG", "BB"],
+    "key": {
+      "S": { "item": "minecraft:string" },
+      "G": { "item": "minecraft:glow_ink_sac" },
+      "B": { "item": "minecraft:cobbled_deepslate" }
+    },
+    "unlock": [{ "item": "minecraft:glow_ink_sac" }],
+    "result": { "item": "depths:lure_lamp" }
+  }
+}

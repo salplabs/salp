@@ -1,0 +1,22 @@
+{
+  "name": "@salpland/ide-extension-api",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@solidjs/web": "2.0.4",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  },
+  "peerDependencies": {
+    "@solidjs/web": "2.0.4"
+  }
+}

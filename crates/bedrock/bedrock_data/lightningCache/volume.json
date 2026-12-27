@@ -1,0 +1,18 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": "minecraft:volume/description/identifier"
+	},
+	{
+		"cacheKey": "fogIdentifier",
+		"path": "minecraft:volume/components/minecraft:fog/fog_identifier"
+	},
+	{
+		"cacheKey": "spawnedEntityEvent",
+		"path": [
+			"minecraft:volume/components/minecraft:on_actor_enter/on_enter/*/event",
+			"minecraft:volume/components/minecraft:on_actor_leave/on_leave/*/event"
+		],
+		"scalarsOnly": true
+	}
+]

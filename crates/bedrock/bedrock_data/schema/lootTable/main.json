@@ -1,0 +1,318 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Loot Table",
+	"type": "object",
+	"additionalProperties": false,
+	"properties": {
+		"format_version": {
+			"title": "Format Version",
+			"x-salp-version": {
+				"target": true
+			}
+		},
+		"pools": {
+			"$ref": "#/definitions/pools"
+		}
+	},
+	"definitions": {
+		"pools": {
+			"description": "Lists the loot pools for this loot table.",
+			"type": "array",
+			"items": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"conditions": {
+						"$ref": "./conditions.json"
+					},
+					"tiers": {
+						"type": "object",
+						"additionalProperties": false,
+						"properties": {
+							"initial_range": {
+								"type": "number"
+							},
+							"bonus_rolls": {
+								"type": "integer"
+							},
+							"bonus_chance": {
+								"type": "number"
+							}
+						}
+					},
+					"rolls": {
+						"description": "How many times this pool will roll.",
+						"anyOf": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "object",
+								"additionalProperties": false,
+								"properties": {
+									"min": {
+										"type": "number"
+									},
+									"max": {
+										"type": "number"
+									}
+								}
+							}
+						]
+					},
+					"entries": {
+						"type": "array",
+						"description": "Lists the entries of the loot table to be chosen from.",
+						"items": {
+							"$ref": "#/definitions/entry"
+						}
+					},
+					"bonus_rolls": {
+						"description": "Additional rolls based on luck.",
+						"anyOf": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "object",
+								"additionalProperties": false,
+								"properties": {
+									"min": {
+										"type": "number"
+									},
+									"max": {
+										"type": "number"
+									}
+								}
+							}
+						]
+					}
+				}
+			}
+		},
+		"entry": {
+			"type": "object",
+			"allOf": [
+				{
+					"type": "object",
+					"properties": {
+						"quality": {
+							"type": "integer",
+							"description": "How much luck changes the weight of this entry."
+						},
+						"type": {
+							"type": "string",
+							"enum": [
+								"item",
+								"loot_table",
+								"empty",
+								"alternatives"
+							],
+							"x-salp-namespace": {
+								"namespace": "minecraft",
+								"optional": true
+							}
+						},
+						"conditions": {
+							"$ref": "./conditions.json"
+						}
+					},
+					"required": [
+						"type"
+					]
+				},
+				{
+					"if": {
+						"properties": {
+							"type": {
+								"const": "item",
+								"x-salp-namespace": {
+									"namespace": "minecraft",
+									"optional": true
+								}
+							}
+						},
+						"required": [
+							"type"
+						]
+					},
+					"then": {
+						"properties": {
+							"count": { "type": "integer", "doNotSuggest": true },
+							"aux_val": { "type": "integer", "doNotSuggest": true },
+							"auxVal": { "type": "integer", "doNotSuggest": true },
+							"weight": {
+								"type": "integer"
+							},
+							"name": {
+								"type": "string",
+								"anyOf": [
+									{
+										"$ref": "../general/reference/identifiers.json#/definitions/item_identifiers"
+									},
+									{
+										"$ref": "../general/reference/identifiers.json#/definitions/block_identifiers"
+									}
+								]
+							},
+							"pools": {
+								"$ref": "#/definitions/pools"
+							},
+							"functions": {
+								"$ref": "./functions.json"
+							}
+						}
+					}
+				},
+				{
+					"if": {
+						"properties": {
+							"type": {
+								"const": "loot_table",
+								"x-salp-namespace": {
+									"namespace": "minecraft",
+									"optional": true
+								}
+							}
+						},
+						"required": [
+							"type"
+						]
+					},
+					"then": {
+						"properties": {
+							"weight": {
+								"type": "integer"
+							},
+							"name": {
+								"description": "Path to a loot table file",
+								"type": "string",
+								"$ref": "../general/reference/paths.json#/definitions/loot_table_paths"
+							}
+						}
+					}
+				},
+				{
+					"if": {
+						"properties": {
+							"type": {
+								"const": "empty",
+								"x-salp-namespace": {
+									"namespace": "minecraft",
+									"optional": true
+								}
+							}
+						},
+						"required": [
+							"type"
+						]
+					},
+					"then": {
+						"properties": {
+							"weight": {
+								"type": "integer"
+							}
+						}
+					}
+				},
+				{
+					"if": {
+						"properties": {
+							"type": {
+								"const": "alternatives",
+								"x-salp-namespace": {
+									"namespace": "minecraft",
+									"optional": true
+								}
+							}
+						},
+						"required": [
+							"type"
+						]
+					},
+					"then": {
+						"properties": {
+							"children": {
+								"type": "array",
+								"items": {
+									"$ref": "#/definitions/entry"
+								},
+								"minItems": 1
+							}
+						},
+						"required": [
+							"children"
+						]
+					},
+					"else": {
+						"properties": {
+							"children": false
+						}
+					}
+				}
+			]
+		},
+		"legacyPools": {
+			"items": {
+				"properties": {
+					"entries": {
+						"items": {
+							"properties": {
+								"type": {
+									"enum": [
+										"item",
+										"loot_table",
+										"empty"
+									]
+								},
+								"pools": {
+									"$ref": "#/definitions/legacyPools"
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	},
+	"allOf": [
+		{
+			"if": {
+				"properties": {
+					"format_version": {
+						"x-salp-version": {
+							"minimum": "1.27.0"
+						}
+					}
+				},
+				"required": [
+					"format_version"
+				]
+			},
+			"then": {
+				"if": {
+					"x-salp-requires": {
+						"experimentalGameplay": [
+							"upcomingCreatorFeatures"
+						]
+					}
+				},
+				"then": {},
+				"else": {
+					"properties": {
+						"pools": {
+							"$ref": "#/definitions/legacyPools"
+						}
+					}
+				}
+			},
+			"else": {
+				"properties": {
+					"pools": {
+						"$ref": "#/definitions/legacyPools"
+					}
+				}
+			}
+		}
+	]
+}

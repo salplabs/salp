@@ -1,0 +1,450 @@
+/** @internal Particle spawn batching and shape sampling. */
+import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
+import type { MolangValue } from '@salpland/molang'
+import { cloneVariables } from '../particleEvaluation'
+import type { ParticleState } from '../arena'
+import type { SeededRandom } from '../prng'
+import type { Vec3 } from '../types'
+import { killPlaneValue } from './update'
+import type { ParticleEffectInstance } from '../emitter'
+
+export function profileNow(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+export function spawnParticles(host: ParticleEffectInstance, count: number, enforceMaximum = true) {
+  const maximumExpression =
+    host.config.rateMode === 'manual'
+      ? host.evaluateCompiledEmitter(host.compiledMaximum)
+      : host.loopMaximum
+  const maximum = enforceMaximum
+    ? Math.max(0, Math.min(host.maxParticleCapacity, Math.floor(maximumExpression)))
+    : host.maxParticleCapacity
+  const amount = Math.min(Math.max(0, Math.floor(count)), maximum - host.arena.activeCount)
+  if (amount <= 0) return
+  const spawnStart = host.options.onProfile ? profileNow() : 0
+  const molangPhaseStart = host.options.onProfile ? profileNow() : 0
+  // The emitter transform is constant for this spawn batch. Besides avoiding
+  // repeated scene-graph updates, this prevents instant emitters from doing
+  // hundreds of Matrix4 allocations before their first frame is rendered.
+  const spawnMatrix = host.currentAttachmentMatrix().clone()
+  const spawnRotation = host.tempEmitterQuaternion.setFromRotationMatrix(spawnMatrix)
+  const matrixElements = spawnMatrix.elements
+  const spawnMatrixIdentity =
+    matrixElements[0] === 1 &&
+    matrixElements[1] === 0 &&
+    matrixElements[2] === 0 &&
+    matrixElements[4] === 0 &&
+    matrixElements[5] === 1 &&
+    matrixElements[6] === 0 &&
+    matrixElements[8] === 0 &&
+    matrixElements[9] === 0 &&
+    matrixElements[10] === 1 &&
+    matrixElements[12] === 0 &&
+    matrixElements[13] === 0 &&
+    matrixElements[14] === 0
+  const spawnRotationIdentity =
+    spawnRotation.x === 0 && spawnRotation.y === 0 && spawnRotation.z === 0 && spawnRotation.w === 1
+  host.tempSpawnInverseRotation.copy(spawnRotation).invert()
+  const sharedParticleVariables =
+    host.config.particleCreationEvents.length === 0 && host.needsEmitterSnapshot
+      ? cloneVariables(host.emitterVariables)
+      : undefined
+  const locatorBasis = host.attachment?.mode === 'locator'
+  const { x: qx, y: qy, z: qz, w: qw } = spawnRotation
+  const firstSpawnIndex = host.arena.activeCount
+  for (let index = 0; index < amount; index++) {
+    const particle = host.arena.acquire()
+    if (!particle) break
+    const {
+      localPosition,
+      worldPosition,
+      previousWorldPosition,
+      localVelocity,
+      worldVelocity,
+      inheritedVelocity
+    } = host.arena.columns
+    if (host.options.onProfile) host.profileSpawnParticles++
+    particle.id = host.particleSerial++
+    particle.bornAt = host.elapsedTimeSeconds
+    const random = particle.random.reset(Math.floor(host.random.next() * 0xffffffff))
+    particle.inheritedLocalVelocity.set(0, 0, 0)
+    particle.age = 0
+    particle.lifetime = 1
+    particle.randomValues[0] = random.next()
+    particle.randomValues[1] = random.next()
+    particle.randomValues[2] = random.next()
+    particle.randomValues[3] = random.next()
+    if (sharedParticleVariables) {
+      particle.variables = Object.create(sharedParticleVariables) as Record<string, MolangValue>
+    } else if (host.needsEmitterSnapshot || host.config.particleCreationEvents.length > 0) {
+      particle.variables = cloneVariables(host.emitterVariables)
+    } else if (host.needsParticleVariableReset) {
+      particle.variables = Object.create(null) as Record<string, MolangValue>
+    }
+    particle.variablesShared = sharedParticleVariables !== undefined
+    particle.variablesEpoch = -1
+    particle.spawnMatrix = spawnMatrix
+    // Keep the authored emitter rotation per particle. `spawnRotation` is
+    // backed by a reusable scratch quaternion and orientation updates may
+    // compose additional plane rotations onto that scratch value.
+    particle.spawnRotation.copy(spawnRotation)
+    particle.travelledDistance = 0
+    particle.previousPlaneValue = undefined
+    particle.uvX = 0
+    particle.uvY = 0
+    particle.uvWidth = 1
+    particle.uvHeight = 1
+    particle.uvReady = false
+    particle.uvFrame = -1
+    particle.particlePositionVariable[0] = 0
+    particle.particlePositionVariable[1] = 0
+    particle.particlePositionVariable[2] = 0
+    particle.particleDirectionVariable[0] = 0
+    particle.particleDirectionVariable[1] = 0
+    particle.particleDirectionVariable[2] = 0
+    if (
+      host.needsParticlePosition ||
+      host.config.particleCreationExpressions.length > 0 ||
+      host.config.particleCreationEvents.length > 0
+    ) {
+      if (spawnMatrixIdentity) particle.worldPosition.set(0, 0, 0)
+      else particle.worldPosition.setFromMatrixPosition(spawnMatrix)
+      if (host.eventPosition) particle.worldPosition.add(host.eventPosition)
+    }
+    if (host.needsParticleDirection) particle.worldVelocity.set(0, 0, 0)
+    const previousParticle = host.enterParticleContext(particle)
+    {
+      // Bedrock evaluates particle lifetime before particle creation
+      // expressions/events. This matters when creation logic reads
+      // variable.particle_lifetime or selects a flipbook by lifetime.
+      const lifetime =
+        host.staticLifetime ?? host.evaluateCompiledParticle(particle, host.compiledLifetime)
+      particle.lifetime = Number.isFinite(lifetime) ? Math.max(0, lifetime) : 1
+      host.updateParticleLifetimeSlot(particle)
+      host.runCompiledParticleExpressions(particle, host.compiledParticleCreationExpressions)
+      // Creation events are allowed to mutate emitter variables which are
+      // subsequently consumed by the shape and initial-speed expressions.
+      // They still receive the seeded particle context.
+      const creationEffects = host.triggerEvents(host.config.particleCreationEvents, particle, true)
+      const localBedrockPosition = spawnPosition(host, random, particle)
+      // Scalars end to end: every component below lands directly in the arena
+      // columns, so no Vector3 or toArray call sits on the per-particle path.
+      const lx = locatorBasis
+        ? -(localBedrockPosition[0] * BEDROCK_MODEL_UNITS_PER_BLOCK)
+        : localBedrockPosition[0] * BEDROCK_MODEL_UNITS_PER_BLOCK
+      const ly = locatorBasis
+        ? -(localBedrockPosition[1] * BEDROCK_MODEL_UNITS_PER_BLOCK)
+        : localBedrockPosition[1] * BEDROCK_MODEL_UNITS_PER_BLOCK
+      const lz = localBedrockPosition[2] * BEDROCK_MODEL_UNITS_PER_BLOCK
+      const speed =
+        host.manualVelocity ?? spawnVelocity(host, localBedrockPosition, random, particle)
+      const vx = locatorBasis
+        ? -(speed[0] * BEDROCK_MODEL_UNITS_PER_BLOCK)
+        : speed[0] * BEDROCK_MODEL_UNITS_PER_BLOCK
+      const vy = locatorBasis
+        ? -(speed[1] * BEDROCK_MODEL_UNITS_PER_BLOCK)
+        : speed[1] * BEDROCK_MODEL_UNITS_PER_BLOCK
+      const vz = speed[2] * BEDROCK_MODEL_UNITS_PER_BLOCK
+      let wx = lx
+      let wy = ly
+      let wz = lz
+      if (!spawnMatrixIdentity) {
+        const w =
+          1 /
+          (matrixElements[3]! * lx +
+            matrixElements[7]! * ly +
+            matrixElements[11]! * lz +
+            matrixElements[15]!)
+        wx =
+          (matrixElements[0]! * lx +
+            matrixElements[4]! * ly +
+            matrixElements[8]! * lz +
+            matrixElements[12]!) *
+          w
+        wy =
+          (matrixElements[1]! * lx +
+            matrixElements[5]! * ly +
+            matrixElements[9]! * lz +
+            matrixElements[13]!) *
+          w
+        wz =
+          (matrixElements[2]! * lx +
+            matrixElements[6]! * ly +
+            matrixElements[10]! * lz +
+            matrixElements[14]!) *
+          w
+      }
+      let wvx = vx
+      let wvy = vy
+      let wvz = vz
+      if (!spawnRotationIdentity) {
+        const tx = 2 * (qy * vz - qz * vy)
+        const ty = 2 * (qz * vx - qx * vz)
+        const tz = 2 * (qx * vy - qy * vx)
+        wvx = vx + qw * tx + qy * tz - qz * ty
+        wvy = vy + qw * ty + qz * tx - qx * tz
+        wvz = vz + qw * tz + qx * ty - qy * tx
+      }
+      const eventPosition = host.eventPosition
+      if (eventPosition) {
+        wx += eventPosition.x
+        wy += eventPosition.y
+        wz += eventPosition.z
+      }
+      let ix = 0
+      let iy = 0
+      let iz = 0
+      const attachmentVelocity = host.config.emitterLocalSpace.velocity
+        ? host.attachment?.velocity
+        : undefined
+      if (attachmentVelocity) {
+        ix = attachmentVelocity[0] * BEDROCK_MODEL_UNITS_PER_BLOCK
+        iy = attachmentVelocity[1] * BEDROCK_MODEL_UNITS_PER_BLOCK
+        iz = attachmentVelocity[2] * BEDROCK_MODEL_UNITS_PER_BLOCK
+        if (locatorBasis) {
+          ix = -ix
+          iy = -iy
+        }
+        wvx += ix
+        wvy += iy
+        wvz += iz
+        if (host.config.emitterLocalSpace.position) {
+          particle.inheritedLocalVelocity
+            .set(ix, iy, iz)
+            .applyQuaternion(host.tempSpawnInverseRotation)
+        }
+      }
+      const offset = particle.slot * 3
+      localPosition[offset] = lx
+      localPosition[offset + 1] = ly
+      localPosition[offset + 2] = lz
+      worldPosition[offset] = wx
+      worldPosition[offset + 1] = wy
+      worldPosition[offset + 2] = wz
+      previousWorldPosition[offset] = wx
+      previousWorldPosition[offset + 1] = wy
+      previousWorldPosition[offset + 2] = wz
+      localVelocity[offset] = vx
+      localVelocity[offset + 1] = vy
+      localVelocity[offset + 2] = vz
+      worldVelocity[offset] = wvx
+      worldVelocity[offset + 1] = wvy
+      worldVelocity[offset + 2] = wvz
+      inheritedVelocity[offset] = ix
+      inheritedVelocity[offset + 1] = iy
+      inheritedVelocity[offset + 2] = iz
+      particle.rotation =
+        ((host.staticInitialRotation ??
+          host.evaluateCompiledParticle(particle, host.compiledInitialRotation)) *
+          Math.PI) /
+        180
+      particle.rotationRate =
+        ((host.staticRotationRate ??
+          host.evaluateCompiledParticle(particle, host.compiledRotationRate)) *
+          Math.PI) /
+        180
+      particle.rotationDrag = Math.max(
+        0,
+        host.staticRotationDrag ??
+          host.evaluateCompiledParticle(particle, host.compiledRotationDrag)
+      )
+      if (host.parametricMotionEnabled) {
+        const columns = host.arena.columns
+        const offset = particle.slot * 3
+        host
+          .applyLocatorParticleBasis(
+            host.evaluateResolvedParticleVector(particle, host.compiledParametricPosition)
+          )
+          .toArray(columns.localPosition, offset)
+        if (host.compiledParametricDirection) {
+          host
+            .applyLocatorParticleBasis(
+              host.evaluateResolvedParticleVector(particle, host.compiledParametricDirection)
+            )
+            .toArray(columns.localVelocity, offset)
+        }
+      }
+      if (
+        host.compiledParametricRotation &&
+        (host.parametricMotionEnabled || host.config.motion === 'dynamic')
+      )
+        particle.rotation =
+          (host.evaluateCompiledParticle(particle, host.compiledParametricRotation) * Math.PI) / 180
+      host.refreshParticleMotionVariables(particle)
+      host.triggerTimelineEntries(host.particleTimelineEntries, -Number.EPSILON, 0, particle)
+      host.updateWorldPosition(particle)
+      particle.previousPlaneValue = killPlaneValue(host, particle)
+      for (const effect of creationEffects) host.dispatchParticleEffect(effect, particle)
+    }
+    host.leaveParticleContext(particle, previousParticle)
+  }
+  if (host.options.onProfile) host.profileMolangMs += profileNow() - molangPhaseStart
+  const renderPreparationStart = host.options.onProfile ? profileNow() : 0
+  for (let activeIndex = firstSpawnIndex; activeIndex < host.arena.activeCount; activeIndex++) {
+    const particle = host.arena.activeParticles[activeIndex]!
+    const previousParticle = host.enterParticleContext(particle)
+    host.updateParticleRenderData(particle)
+    host.leaveParticleContext(particle, previousParticle)
+  }
+  if (host.options.onProfile) {
+    const end = profileNow()
+    host.profileMolangMs += renderPreparationStart - molangPhaseStart
+    host.profileRenderPreparationMs += end - renderPreparationStart
+    host.profileSpawnMs += end - spawnStart
+  }
+}
+
+function spawnPosition(
+  host: ParticleEffectInstance,
+  random: SeededRandom,
+  particle: ParticleState
+) {
+  const offset = host.evaluateParticleVectorBedrockInto(
+    particle,
+    host.compiledShapeOffset,
+    host.tempSpawnOffset
+  )
+  const point = host.tempSpawnPoint
+  point[0] = offset[0]
+  point[1] = offset[1]
+  point[2] = offset[2]
+  const shape = host.config.shape
+  if (shape === 'box' || shape === 'entity_aabb') {
+    const bounds =
+      shape === 'entity_aabb' && host.attachment?.bounds
+        ? host.attachment.bounds
+        : shape === 'entity_aabb'
+          ? null
+          : null
+    const half = host.evaluateParticleVectorBedrockInto(
+      particle,
+      host.compiledShapeHalfDimensions,
+      host.tempSpawnHalf
+    )
+    const minX = bounds ? bounds.min[0] : -half[0]
+    const minY = bounds ? bounds.min[1] : -half[1]
+    const minZ = bounds ? bounds.min[2] : -half[2]
+    const maxX = bounds ? bounds.max[0] : half[0]
+    const maxY = bounds ? bounds.max[1] : half[1]
+    const maxZ = bounds ? bounds.max[2] : half[2]
+    if (shape === 'entity_aabb' && !bounds) {
+      host.addDiagnosticOnce({
+        severity: 'warning',
+        code: 'entity-bounds-missing',
+        message: 'entity_aabb shape has no attached bounds; using the emitter point.',
+        component: 'emitter_shape_entity_aabb'
+      })
+    } else {
+      point[0] += minX + random.next() * (maxX - minX)
+      point[1] += minY + random.next() * (maxY - minY)
+      point[2] += minZ + random.next() * (maxZ - minZ)
+      if (host.config.shapeSurfaceOnly) {
+        const face = Math.floor(random.next() * 6)
+        const axis = Math.floor(face / 2)
+        const sign = face % 2 === 0 ? 0 : 1
+        if (axis === 0) point[0] = offset[0] + (sign ? maxX : minX)
+        if (axis === 1) point[1] = offset[1] + (sign ? maxY : minY)
+        if (axis === 2) point[2] = offset[2] + (sign ? maxZ : minZ)
+      }
+    }
+  } else if (shape === 'sphere') {
+    const radius = Math.max(
+      0,
+      host.staticShapeRadius ?? host.evaluateCompiledParticle(particle, host.compiledShapeRadius)
+    )
+    const theta = random.range(0, Math.PI * 2)
+    const z = random.range(-1, 1)
+    const radial = Math.sqrt(Math.max(0, 1 - z * z))
+    const distance = host.config.shapeSurfaceOnly ? radius : radius * Math.cbrt(random.next())
+    point[0] += distance * radial * Math.cos(theta)
+    point[1] += distance * z
+    point[2] += distance * radial * Math.sin(theta)
+  } else if (shape === 'disc') {
+    const radius = Math.max(
+      0,
+      host.staticShapeRadius ?? host.evaluateCompiledParticle(particle, host.compiledShapeRadius)
+    )
+    const distance = host.config.shapeSurfaceOnly ? radius : radius * Math.sqrt(random.next())
+    const angle = random.range(0, Math.PI * 2)
+    // Scalar port of Vector3.normalize / crossVectors, same operation order.
+    const rawNormal = host.evaluateParticleVectorBedrockInto(
+      particle,
+      host.compiledShapePlaneNormal,
+      host.tempSpawnDirection
+    )
+    const normalScale =
+      1 /
+      (Math.sqrt(
+        rawNormal[0] * rawNormal[0] + rawNormal[1] * rawNormal[1] + rawNormal[2] * rawNormal[2]
+      ) || 1)
+    const nx = rawNormal[0] * normalScale
+    const ny = rawNormal[1] * normalScale
+    const nz = rawNormal[2] * normalScale
+    // reference is (0, 1, 0) or (1, 0, 0); tangent = normalize(reference x normal)
+    const referenceY = Math.abs(ny) < 0.99
+    const rx = referenceY ? 0 : 1
+    const ry = referenceY ? 1 : 0
+    let tx = ry * nz - 0 * ny
+    let ty = 0 * nx - rx * nz
+    let tz = rx * ny - ry * nx
+    const tangentScale = 1 / (Math.sqrt(tx * tx + ty * ty + tz * tz) || 1)
+    tx *= tangentScale
+    ty *= tangentScale
+    tz *= tangentScale
+    let bx = ny * tz - nz * ty
+    let by = nz * tx - nx * tz
+    let bz = nx * ty - ny * tx
+    const bitangentScale = 1 / (Math.sqrt(bx * bx + by * by + bz * bz) || 1)
+    bx *= bitangentScale
+    by *= bitangentScale
+    bz *= bitangentScale
+    const cos = Math.cos(angle) * distance
+    const sin = Math.sin(angle) * distance
+    point[0] += tx * cos + bx * sin
+    point[1] += ty * cos + by * sin
+    point[2] += tz * cos + bz * sin
+  }
+  return point
+}
+
+function spawnVelocity(
+  host: ParticleEffectInstance,
+  position: Vec3,
+  _random: SeededRandom,
+  particle: ParticleState
+) {
+  if (host.compiledSpeedVector)
+    return host.evaluateParticleVectorBedrockInto(
+      particle,
+      host.compiledSpeedVector,
+      host.tempSpawnVelocityBedrock
+    )
+  // spawnPosition populated this reusable offset immediately before the
+  // velocity calculation; avoid evaluating the same vector twice per spawn.
+  const offset = host.tempSpawnOffset
+  let direction: Vec3 = host.tempSpawnDirection
+  if (host.config.direction === 'inwards') {
+    direction[0] = offset[0] - position[0]
+    direction[1] = offset[1] - position[1]
+    direction[2] = offset[2] - position[2]
+  } else if (host.config.direction === 'outwards') {
+    direction[0] = position[0] - offset[0]
+    direction[1] = position[1] - offset[1]
+    direction[2] = position[2] - offset[2]
+  } else {
+    host.evaluateParticleVectorBedrockInto(particle, host.compiledDirectionVector, direction)
+  }
+  const dx = direction[0]
+  const dy = direction[1]
+  const dz = direction[2]
+  const lengthSq = dx * dx + dy * dy + dz * dz
+  // Same arithmetic as Vector3.normalize().multiplyScalar(speed).
+  const inverseLength = lengthSq >= 1e-8 ? 1 / (Math.sqrt(lengthSq) || 1) : 1
+  const speed = host.staticSpeed ?? host.evaluateCompiledParticle(particle, host.compiledSpeed)
+  const result = host.tempSpawnVelocityBedrock
+  result[0] = dx * inverseLength * speed
+  result[1] = dy * inverseLength * speed
+  result[2] = dz * inverseLength * speed
+  return result
+}

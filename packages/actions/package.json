@@ -1,0 +1,34 @@
+{
+  "name": "@salpland/actions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GitHub Actions for Salp projects: setup, check and build, and pull request previews",
+  "type": "module",
+  "scripts": {
+    "deploy:cloudflare": "void deploy --platform cloudflare",
+    "build": "node ../molang/scripts/build-compiler.mjs --release && vp build --config page/vite.config.ts",
+    "build:phone": "vp build --config phone/vite.config.mjs",
+    "test": "node ../molang/scripts/build-compiler.mjs && vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "node ../molang/scripts/build-compiler.mjs && tsc --noEmit -p page"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "^1.2.169",
+    "@lunapaint/tga-codec": "^0.2.0",
+    "@salpland/editor-model": "workspace:*",
+    "@salpland/model-viewer": "workspace:*",
+    "@salpland/particle-renderer": "workspace:*",
+    "@salpland/protocol": "workspace:*",
+    "@salpland/ui": "workspace:*",
+    "@solidjs/signals": "2.0.4",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@solidjs/web": "2.0.4",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/three": "^0.188.0",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "solid-js": "2.0.4",
+    "tailwindcss": "4.3.5",
+    "three": "^0.188.0",
+    "vite": "catalog:vite-plus",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

@@ -1,0 +1,185 @@
+---
+title: Salp for studios
+headline: 'Salp Alpha: one toolchain for your whole team'
+description: 'Free, open source checks, builds and editors for Minecraft Marketplace teams. Use them in CI, on the command line, in your own editor or in the Salp desktop app.'
+publishedAt: 2026-12-26
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Alpha launch
+tags:
+  - Engineering
+  - Studios
+  - CI
+cover: launch-alpha-technical.webp
+coverAlt: 'Salp Alpha cover with the words "One engine. Every tool." beside the Overbite, a boxy red mob, standing on stacked views of the studio, the code editor and the command line.'
+---
+
+Today we're releasing the first alpha of Salp, a free and open source toolchain for teams that build Minecraft Bedrock add-ons.
+
+At its core is one engine that understands, checks and builds your whole project. It runs in CI, on the command line, in the editor your programmers already use and in Salp's own desktop IDE. You can use all of them or only one, and they all follow the same rules and settings.
+
+If you lead a team that ships to the Marketplace, this is what Salp can take off your plate:
+
+- **Broken references are found on the pull request,** not in a QA session.
+- **QA plays every change before it is merged,** knows which build it is, and can keep several installed at once.
+- **Reviewers see what an artist changed,** in 3D and next to the old version.
+- **Everyone builds the same way,** because the setup is part of the repository.
+- **Your existing project stays as it is,** and nobody has to give up their editor or Blockbench.
+- **Artists and programmers can share one app** if you want them to, and edit the same files in it.
+
+<div class="post-actions">
+  <a class="button main" href="/guides/pull-request-previews">Set up CI</a>
+  <a class="button" href="https://github.com/salpland/salp/releases/latest">Get the desktop app</a>
+</div>
+
+## Use only the parts you need
+
+| You want | Use | What changes for the team |
+| --- | --- | --- |
+| Checks and test builds on pull requests | The [GitHub action](/docs/cli/ci) or `salp ci` | Two workflows and a `config.json`. Everyone keeps their tools. |
+| The same builds on every computer | The [command line](/docs/cli/commands) | Everyone runs `salp build` with the same settings. |
+| Completions and live errors | The VS Code extension or `salp lsp` | Programmers stay in their editor. |
+| Code, art and testing in one app | The [desktop IDE](/docs/getting-started/installation) | Each person can switch when they like, or not at all. |
+
+They share one engine and one `config.json`, so you can start with the first row and add the others later. People in the IDE and people in VS Code can work on the same branch.
+
+## Give QA a build for every pull request
+
+With the default GitHub workflows, QA gets one comment per pull request. It shows the build status while Salp checks the project. When the build succeeds, the downloads appear in that same comment.
+
+<BlogFigure
+  src="ci-comment.webp"
+  alt="A pull request comment that says Ready to play, with cards for the add-on, a page for phones and a before and after comparison."
+  caption="The comment for a pull request that gives the Overbite a gold tooth."
+/>
+
+Testers sign in to GitHub, click **Add-on** and open the file in Minecraft. Click **Phone** to see a QR code for each download in your browser. If you also ship a test world, they can swipe between the add-on and the world on their phone.
+
+Push a fix and the comment updates. A red or yellow strip links to errors or warnings in the changed files. Expand **Build size** to see how much each download grew or shrank compared with the base build.
+
+New standalone projects include [both GitHub workflows](/docs/cli/ci#set-it-up), and `salp ci init` adds them to existing ones. The build has read-only access. A separate workflow posts the comment without running code from the pull request.
+
+Each pull request gets its own pack UUIDs and a label on the pack's name and icon. A tester can install two features next to the release and tell them apart in Minecraft:
+
+```text
+Strange Depths              1.0.0
+Strange Depths [PR 42]      1.0.57
+Strange Depths [PR 43]      1.0.58
+```
+
+After a fix, the new build replaces the old one from the same pull request. Nothing has to be deleted first. A bug report can name the exact build, because the version includes the run number.
+
+Some more things that help with releases:
+
+- **Testers without a GitHub account:** in a public repository, you can opt into [direct downloads through GitHub pre-releases](/docs/cli/ci#direct-downloads-for-phones). For a private one, they need an account that has read access.
+- **Worlds:** CI can also build an `.mcworld` or `.mctemplate`, so a reviewer starts in the right place.
+- **Release files:** [attach the Minecraft downloads to a GitHub release](/docs/cli/ci#attach-files-to-github-releases) when a version tag builds successfully.
+- **Version mistakes:** push a tag such as `v1.2.0`, and the run fails if your packs aren't at 1.2.0.
+- **Other services:** [`salp ci`](/docs/cli/ci#other-ci-services) works on GitLab and your own runners.
+
+## See what an artist changed
+
+GitHub can compare two versions of a script. For a model, it shows you two walls of numbers.
+
+Click **Before and after** and open the downloaded HTML file to see both versions of the model. Turn one, and the other one turns with it:
+
+<BlogFigure
+  src="ci-before-after.webp"
+  alt="The comparison page with the Overbite twice, side by side. On the left it has a gap in its teeth, on the right a gold tooth."
+  caption="Before and after, with the animations running. The list on the left has everything that looks or sounds different."
+/>
+
+- **Models** of entities, attachables and blocks, with their textures and animations.
+- **Textures** next to each other, under a slider, or with only the changed pixels marked.
+- **Particles**, both versions playing at the same time.
+- **Sounds**, to listen to one after the other.
+
+A lead can review art without starting the game, and notice when a "small texture fix" touched more than it should. The page is made in your own CI and stored in your own repository. Salp never gets to see it.
+
+The guide to [pull request previews](/guides/pull-request-previews) sets all of this up.
+
+## Catch broken references in review
+
+Files in an add-on refer to each other by name, and Minecraft often says little when a name is wrong. Someone renames a geometry, and a mob turns invisible in a part of the add-on nobody opened that week.
+
+Salp checks those names across the whole project and against the vanilla packs. For a renamed geometry and a typo in an animation, it reports this (shortened):
+
+```text
+std/schema/unknown-reference
+  × Expected one of "geometry.agent", "geometry.allay" or 280 other
+    candidates; found "geometry.overbite". Did you mean `geometry.overbite_v2`?
+    RP/entity/overbite.entity.json:8
+
+std/molang/unknown-query
+  ⚠ unknown Molang query `query.is_movng`
+    RP/entity/overbite.entity.json:13
+```
+
+The same rules run in the editor, in the terminal and in CI, so a pull request doesn't fail on something its author couldn't see. You decide in `config.json` which rules are errors, which are warnings and which are off.
+
+## Put the setup in the repository
+
+Build settings live in [profiles](/docs/configuration/profiles-and-targets) next to your packs. A new colleague installs Salp, clones the repository and builds, with `salp build` or the **Build** button in the app. There is no page of setup steps to keep up to date.
+
+A profile can send a build to Minecraft or Minecraft Preview, to an export file or to a [Bedrock Dedicated Server](/docs/app/dedicated-server). Salp downloads and runs the server, and phones, tablets and consoles on your network can join it. Pin the server version, and the whole team tests on the same one.
+
+## Keep your editor
+
+The VS Code extension brings Salp's completions, checks and rename to Bedrock's JSON, Molang and commands. `salp lsp` does the same for any editor that supports the Language Server Protocol. Completions include your own identifiers, and renaming a component group also updates the events that use it.
+
+<BlogFigure
+  src="editor-explain.webp"
+  alt="VS Code with overbite.json open. The attack damage is set to the text lots, underlined in red, and a hover from Salp says that it expected an object, array or number and explains the property."
+  caption="The same engine in VS Code, through Salp's language server."
+/>
+
+## Or move into the Salp IDE
+
+The desktop app has the same language support, built into a full IDE with split panes, a command palette, source control and shortcuts you can change. It can also [debug scripts with breakpoints](/docs/app/debugger) while Minecraft runs, and it shows Minecraft's own errors from the content log in the Problems panel.
+
+<BlogFigure
+  src="app-code.webp"
+  alt="The Overbite's behavior file in Salp's code editor, with its calm, threatening and biting groups as JSON. Buttons above the code open the same file in the Visual Editor, in Flow Studio or as a preview."
+  caption="An entity in Salp's code editor. The buttons above line 1 open the same file as a form, a graph or a 3D preview."
+/>
+
+### Visual editors for artists and designers
+
+The IDE includes visual editors for models, textures, particles, entity behavior, dialogue and structures. They save ordinary pack files, so a designer's change arrives as a pull request that a programmer can read, and nobody has to rebuild it by hand in JSON.
+
+<BlogFigure
+  src="app-flow.webp"
+  alt="Flow Studio in the Salp app. The Overbite's components, its calm, threatening and biting groups and its three events are boxes on a canvas, joined by wires through an Is Family filter."
+  caption="Flow Studio, showing the same entity as the code above."
+/>
+
+Artists who prefer Blockbench can stay there. Commit the `.bbmodel` file, turn on the loader for it, and Salp [builds it without an export](/docs/configuration/loaders#blockbench-projects).
+
+## What it takes to adopt
+
+- **Your packs:** Salp reads ordinary `BP` and `RP` folders. All it needs is a `config.json` beside them, which `salp create .` adds without touching your packs.
+- **bridge. projects:** they open directly, and their Dash compiler plugins still run. You can replace plugins one at a time. The [bridge. guide](/docs/configuration/bridge-projects) lists the few things that need changing by hand.
+- **Your code:** Salp needs no account, and there is no Salp build server. Builds run on your team's computers and in your own CI.
+- **Cost and license:** Salp is free and open source under the [GNU AGPL 3.0](https://github.com/salpland/salp/blob/main/LICENSE). The license covers Salp, not your add-ons, so what you make is yours to sell.
+- **Leaving:** the output is a normal add-on. If you stop using Salp, your packs still work.
+
+## Is it ready for production?
+
+Not on its own yet. Everything in this release is alpha: the desktop app, command line, CI action, VS Code extension and web app. Expect bugs, including checks that are wrong about your project, and expect settings and commands to change between releases. Importing test builds on phones and tablets also hasn't been verified on every platform.
+
+It is ready for a trial that doesn't put a deadline at risk:
+
+1. Pick an add-on you have already shipped, and make a branch.
+2. Run `salp create .` in its folder to add a `config.json` and both workflows. It keeps the files that are there. (A bridge. project already has a `config.json`, so add only the workflows with `salp ci init`.)
+3. Run `salp check`, and see whether the findings are real.
+4. [Pin the Salp version](/docs/cli/ci#action-inputs) in the build workflow, and let QA install the build of one small change.
+5. If you're interested in the IDE, let one programmer and one artist use it for that change.
+
+Keep your current release process next to it until you trust the results.
+
+## Try it with your team
+
+[Set up CI](/guides/pull-request-previews) first if you want to leave everyone's tools alone, or [install the desktop app](/docs/getting-started/installation) and open your project.
+
+If Salp gets something wrong, please [open an issue](https://github.com/salpland/salp/issues). Reports from large, old projects help us the most right now, and we'd like to hear what your team would need before using it on a release.

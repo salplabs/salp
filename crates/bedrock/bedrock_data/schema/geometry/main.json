@@ -1,0 +1,43 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Geometry",
+	"type": "object",
+	"allOf": [
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.9.0" } } },
+			"then": { "$ref": "./definition.json" }
+		},
+		{
+			"if": {
+				"x-salp-requires": {
+					"formatVersion": { "minimum": "1.9.0", "exclusiveMaximum": "1.10.0" }
+				}
+			},
+			"then": { "required": ["minecraft:geometry"] }
+		},
+		{
+			"if": {
+				"x-salp-requires": {
+					"formatVersion": { "minimum": "1.10.0", "exclusiveMaximum": "1.11.0" }
+				}
+			},
+			"then": { "$ref": "./definition.json" }
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.11.0" } } },
+			"then": { "required": ["minecraft:geometry"] }
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.12.0" } } },
+			"then": { "$ref": "./definition.json" }
+		},
+		{
+			"properties": {
+				"format_version": {
+					"anyOf": [{ "x-salp-version": { "target": true } }, { "const": "1.12.0" }]
+				}
+			}
+		}
+	],
+	"required": ["format_version"]
+}

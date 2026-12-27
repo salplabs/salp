@@ -1,0 +1,523 @@
+//! `salp-ignore` comments: which findings they silence and which of them
+//! silence nothing.
+//!
+//! ```jsonc
+//! // salp-ignore std/molang/unknown-query, std/entity/*: set by another add-on
+//! // salp-ignore-file my-plugin/no-todo
+//! ```
+//!
+//! A `salp-ignore` comment covers findings that start on the next line with
+//! anything but comments on it; `salp-ignore-file` covers the whole file.
+
+use std::ops::Range;
+
+use crate::Trivia;
+
+/// What every ignore comment contains.
+const IGNORE_MARKER: &str = "salp-ignore";
+/// Reports ignores that silence nothing.
+pub const UNUSED_IGNORE_RULE: &str = "std/check/unused-ignore";
+/// Project-wide checks report these, so no pass over a single file's text can
+/// tell whether an ignore for them is used.
+const PROJECT_WIDE_RULES: &[&str] = &["std/asset/unreferenced", "std/plugin/error"];
+/// Rules in [`STD_GROUPS`] that only `salp.check.rules` can change.
+const CONFIG_ONLY_RULES: &[&str] = &["std/plugin/load", "std/typescript/acquisition"];
+/// The groups of Salp's rules that a comment can ignore, for suggesting the
+/// `std/` an ignore left out or misspelled.
+const STD_GROUPS: &[&str] = &[
+    "asset",
+    "check",
+    "controller",
+    "entity",
+    "geometry",
+    "json",
+    "lang",
+    "material",
+    "mcfunction",
+    "molang",
+    "plugin",
+    "schema",
+    "transformer",
+    "typescript",
+];
+
+/// Whether findings of `rule` are about the whole file, so that only a
+/// `salp-ignore-file` silences them.
+pub fn is_file_rule(rule: &str) -> bool {
+    rule == UNUSED_IGNORE_RULE || PROJECT_WIDE_RULES.contains(&rule)
+}
+
+/// Whether `rule` reports text that does not parse. Such findings cannot be
+/// ignored: what else is wrong with the text is unknown until they are fixed.
+pub fn is_syntax_rule(rule: &str) -> bool {
+    rule.ends_with("/syntax") || matches!(rule, "std/molang/parse" | "std/molang/tokenize")
+}
+
+/// Whether a character ends a line in ECMAScript source.
+pub fn is_ecmascript_line_break(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+/// Whether `text` could hold an ignore, for skipping files without one.
+pub fn mentions_ignore(text: &str) -> bool {
+    memchr::memmem::find(text.as_bytes(), IGNORE_MARKER.as_bytes()).is_some()
+}
+
+/// Whether one line of a comment, with or without its markers, is an ignore.
+/// Its text is never anything else, such as a transformer statement.
+pub fn is_ignore_line(line: &str) -> bool {
+    directive(line).is_some()
+}
+
+struct Directive {
+    whole_file: bool,
+    /// Where the keyword and the text after it start in the line.
+    keyword: usize,
+    rules: usize,
+}
+
+fn directive(line: &str) -> Option<Directive> {
+    let text = line.trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '/' | '*' | '#' | '-' | ';' | '\u{feff}')
+    });
+    let rest = text.strip_prefix(IGNORE_MARKER)?;
+    let (whole_file, rest) = match rest.strip_prefix("-file") {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    let ends = !rest.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'));
+    ends.then_some(Directive {
+        whole_file,
+        keyword: line.len() - text.len(),
+        rules: line.len() - rest.len(),
+    })
+}
+
+/// Which findings a pass produced, and so which ignores it can judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IgnorePass {
+    /// Salp's own rules (`std/…`). Also judges ignores naming no rule at all
+    /// or a rule of an extension that is not installed.
+    Language,
+    /// [`IgnorePass::Language`] when findings may be missing. Only ignores for
+    /// extensions that are not installed silence nothing whatever is missing.
+    IncompleteLanguage,
+    /// Extension rules. Also judges ignores for extensions that are not
+    /// installed, since the language pass may not run or not read the file.
+    /// Where both ran, drop its reports that the language pass has too.
+    Plugin,
+}
+
+#[derive(Debug)]
+struct Ignore<'a> {
+    /// A rule id or a group such as `std/molang/*`; empty when none is named.
+    rule: &'a str,
+    /// Where to report the ignore.
+    range: Range<usize>,
+    used: bool,
+}
+
+impl Ignore<'_> {
+    fn names_rule(&self) -> bool {
+        self.rule.contains('/') && !self.rule.contains(char::is_whitespace)
+    }
+
+    fn matches(&self, rule: &str) -> bool {
+        match self.rule.strip_suffix("/*") {
+            Some(group) => rule
+                .strip_prefix(group)
+                .is_some_and(|rest| rest.starts_with('/')),
+            None => self.rule == rule,
+        }
+    }
+
+    /// Marks the ignore used if it silences findings of `rule` where it covers.
+    fn silence(&mut self, rule: &str) -> bool {
+        let silenced = self.names_rule() && self.matches(rule);
+        self.used |= silenced;
+        silenced
+    }
+
+    /// The part before the slash if it is neither `std` nor one of the
+    /// `installed` extensions. Without that list, nothing is known to be missing.
+    fn missing_extension(&self, installed: Option<&[String]>) -> Option<&str> {
+        let (extension, _) = self.rule.split_once('/')?;
+        let missing =
+            self.names_rule() && extension != "std" && !installed?.iter().any(|id| id == extension);
+        missing.then_some(extension)
+    }
+
+    fn judged_by(&self, pass: IgnorePass, installed: Option<&[String]>) -> bool {
+        let own = !self.names_rule() || self.rule.starts_with("std/");
+        match pass {
+            IgnorePass::Language => own || self.missing_extension(installed).is_some(),
+            IgnorePass::IncompleteLanguage => self.missing_extension(installed).is_some(),
+            IgnorePass::Plugin => !own,
+        }
+    }
+
+    /// The `std` rule an ignore for a missing extension probably means:
+    /// `molang/x` and `sdt/molang/x` are `std/molang/x`. `None` if no comment
+    /// can ignore that rule.
+    fn std_rule(&self) -> Option<String> {
+        let in_group = |rule: &str| {
+            rule.split_once('/')
+                .is_some_and(|(group, _)| STD_GROUPS.contains(&group))
+        };
+        let rest = self.rule.split_once('/')?.1;
+        let rule = [self.rule, rest].into_iter().find(|rule| in_group(rule))?;
+        Some(format!("std/{rule}"))
+            .filter(|rule| !is_syntax_rule(rule) && !CONFIG_ONLY_RULES.contains(&rule.as_str()))
+    }
+
+    /// Whether the ignore, covering a whole file, may silence what no pass
+    /// over the file's text reports.
+    fn matches_file_rule(&self) -> bool {
+        PROJECT_WIDE_RULES
+            .iter()
+            .chain([&UNUSED_IGNORE_RULE])
+            .any(|rule| self.matches(rule))
+    }
+
+    fn unused_message(&self, place: &str, installed: Option<&[String]>) -> String {
+        let rule = self.rule;
+        if rule.is_empty() {
+            "Name the rule to ignore, such as `salp-ignore std/molang/unknown-query`.".into()
+        } else if rule.contains(char::is_whitespace) {
+            "Separate rules with commas and put a colon before the reason.".into()
+        } else if !self.names_rule() {
+            format!(
+                "`{rule}` is not a rule id. Use a full id such as `std/molang/unknown-query` or a group such as `std/molang/*`."
+            )
+        } else if let Some(extension) = self.missing_extension(installed) {
+            match self.std_rule() {
+                Some(std) => {
+                    format!("No extension `{extension}` is installed. Did you mean `{std}`?")
+                }
+                None => format!(
+                    "No extension `{extension}` is installed. Remove this ignore or check the rule id."
+                ),
+            }
+        } else if is_syntax_rule(rule) {
+            format!("`{rule}` reports syntax errors, which can't be ignored.")
+        } else if is_file_rule(rule) {
+            format!("`{rule}` is about the whole file. Use `salp-ignore-file {rule}`.")
+        } else {
+            format!(
+                "Nothing {place} is reported as `{rule}`. Remove this ignore or check the rule id."
+            )
+        }
+    }
+}
+
+/// An ignore that silences nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedIgnore {
+    pub range: Range<usize>,
+    pub message: String,
+}
+
+/// The ignores of one file.
+#[derive(Debug, Default)]
+pub struct Ignores<'a> {
+    file: Vec<Ignore<'a>>,
+    /// With the line each covers: findings starting in the range, its end
+    /// included. Comments and so these ranges are in source order, and two of
+    /// them are the same line or apart.
+    lines: Vec<(Range<usize>, Ignore<'a>)>,
+}
+
+impl<'a> Ignores<'a> {
+    pub fn parse(source: &'a str, trivia: &Trivia) -> Self {
+        Self::parse_with_line_break(source, trivia, |c| c == '\n')
+    }
+
+    pub fn parse_ecmascript(source: &'a str, trivia: &Trivia) -> Self {
+        Self::parse_with_line_break(source, trivia, is_ecmascript_line_break)
+    }
+
+    fn parse_with_line_break(
+        source: &'a str,
+        trivia: &Trivia,
+        line_break: impl Fn(char) -> bool + Copy,
+    ) -> Self {
+        let marker = memchr::memmem::Finder::new(IGNORE_MARKER);
+        let mut ignores = Self::default();
+        for (index, comment) in trivia.comments().iter().enumerate() {
+            let text = comment.span.text(source);
+            if marker.find(text.as_bytes()).is_none() {
+                continue;
+            }
+            let text = text.strip_suffix("*/").unwrap_or(text);
+            let mut covered = None;
+            let mut start = comment.span.start as usize;
+            for line in text.split_inclusive(line_break) {
+                let line_start = start;
+                start += line.len();
+                let Some(directive) = directive(line) else {
+                    continue;
+                };
+                let listed = line[directive.rules..].split(':').next().unwrap_or("");
+                let mut push = |rule, range| {
+                    let ignore = Ignore {
+                        rule,
+                        range,
+                        used: false,
+                    };
+                    if directive.whole_file {
+                        ignores.file.push(ignore);
+                    } else {
+                        let line = covered
+                            .get_or_insert_with(|| covered_line(source, trivia, index, line_break));
+                        ignores.lines.push((line.clone(), ignore));
+                    }
+                };
+                if listed.split(',').all(|part| part.trim().is_empty()) {
+                    push(
+                        "",
+                        line_start + directive.keyword..line_start + directive.rules,
+                    );
+                    continue;
+                }
+                let mut at = line_start + directive.rules;
+                for part in listed.split(',') {
+                    let rule = part.trim();
+                    let rule_start = at + (part.len() - part.trim_start().len());
+                    at += part.len() + 1;
+                    if !rule.is_empty() {
+                        push(rule, rule_start..rule_start + rule.len());
+                    }
+                }
+            }
+        }
+        ignores
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.file.is_empty() && self.lines.is_empty()
+    }
+
+    /// Whether a comment silences a finding of `rule` starting at `start`.
+    /// Only a `salp-ignore-file` silences a finding without a position.
+    pub fn silence(&mut self, rule: &str, start: Option<usize>) -> bool {
+        if is_syntax_rule(rule) {
+            return false;
+        }
+        let mut silenced = false;
+        for ignore in &mut self.file {
+            silenced |= ignore.silence(rule);
+        }
+        if let Some(start) = start {
+            let first = self.lines.partition_point(|(line, _)| line.end < start);
+            for (line, ignore) in &mut self.lines[first..] {
+                if line.start > start {
+                    break;
+                }
+                silenced |= ignore.silence(rule);
+            }
+        }
+        silenced
+    }
+
+    /// The ignores `pass` can judge that silenced none of the findings given
+    /// to [`Ignores::silence`]. Call it once every finding of the pass was.
+    /// `installed` holds the ids of the installed extensions, if known.
+    pub fn unused(&self, pass: IgnorePass, installed: Option<&[String]>) -> Vec<UnusedIgnore> {
+        let kept = self
+            .file
+            .iter()
+            .any(|ignore| ignore.names_rule() && ignore.matches(UNUSED_IGNORE_RULE));
+        if kept {
+            return Vec::new();
+        }
+        let file = self
+            .file
+            .iter()
+            .filter(|ignore| !ignore.matches_file_rule());
+        let file = file.map(|ignore| ("in this file", ignore));
+        let lines = self.lines.iter();
+        file.chain(lines.map(|(_, ignore)| ("on the next line", ignore)))
+            .filter(|(_, ignore)| !ignore.used && ignore.judged_by(pass, installed))
+            .map(|(place, ignore)| UnusedIgnore {
+                range: ignore.range.clone(),
+                message: ignore.unused_message(place, installed),
+            })
+            .collect()
+    }
+}
+
+/// The first line after comment `index` that holds more than comments.
+fn covered_line(
+    source: &str,
+    trivia: &Trivia,
+    index: usize,
+    line_break: impl Fn(char) -> bool + Copy,
+) -> Range<usize> {
+    let comments = &trivia.comments()[index..];
+    let end = comments[0].span.end as usize;
+    let mut content = end;
+    for (position, comment) in comments.iter().enumerate() {
+        if position > 0 && comment.span.start as usize != content {
+            break;
+        }
+        content = comment.span.end as usize;
+        content += source[content..].len() - source[content..].trim_start().len();
+    }
+    let line_start = source[..content]
+        .rmatch_indices(line_break)
+        .next()
+        .map_or(0, |(at, separator)| at + separator.len());
+    let line_end = source[content..]
+        .find(line_break)
+        .map_or(source.len(), |at| content + at);
+    line_start.max(end)..line_end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ignores(source: &str) -> Ignores<'_> {
+        Ignores::parse(source, &Trivia::slash_comments(source, b'"'))
+    }
+
+    fn at(source: &str, text: &str) -> Option<usize> {
+        Some(source.find(text).unwrap())
+    }
+
+    #[test]
+    fn covers_the_next_line_with_content() {
+        let source =
+            "{\n  // salp-ignore a/b, a/c: why, really\n  // note\n\n  \"x\": 1,\n  \"y\": 2\n}";
+        let mut found = ignores(source);
+        assert!(found.silence("a/b", at(source, "\"x\"")));
+        assert!(found.silence("a/b", at(source, "1,")));
+        assert!(!found.silence("a/b", at(source, "\"y\"")));
+        assert!(!found.silence("a/d", at(source, "\"x\"")));
+        assert!(!found.silence("a/b", None));
+        let unused = found.unused(IgnorePass::Plugin, None);
+        assert_eq!(unused.len(), 1);
+        assert_eq!(&source[unused[0].range.clone()], "a/c");
+        assert!(found.unused(IgnorePass::Language, None).is_empty());
+    }
+
+    #[test]
+    fn block_comments_cover_content_after_them_on_their_line() {
+        let source = "{ \"w\": 0, /* salp-ignore a/b */ \"x\": 1,\r\n\"y\": 2 }";
+        let mut found = ignores(source);
+        assert!(!found.silence("a/b", at(source, "\"w\"")));
+        assert!(found.silence("a/b", at(source, "\"x\"")));
+        assert!(!found.silence("a/b", at(source, "\"y\"")));
+    }
+
+    #[test]
+    fn plugin_syntax_findings_cannot_be_silenced() {
+        let source = "// salp-ignore-file demo/syntax\n{}";
+        let mut found = ignores(source);
+        assert!(!found.silence("demo/syntax", None));
+        let unused = found.unused(IgnorePass::Plugin, None);
+        assert_eq!(unused.len(), 1);
+        assert!(unused[0].message.contains("can't be ignored"));
+
+        let source = "// salp-ignore demo/*\n{}";
+        let mut found = ignores(source);
+        assert!(!found.silence("demo/syntax", at(source, "{")));
+        assert!(found.silence("demo/style", at(source, "{")));
+    }
+
+    #[test]
+    fn groups_match_their_rules_only() {
+        let source = "/**\n * salp-ignore-file a/*\n * salp-ignore *\n */\nx";
+        let mut found = ignores(source);
+        assert!(found.silence("a/b", None));
+        assert!(found.silence("a/b/c", at(source, "x")));
+        assert!(!found.silence("ab/c", at(source, "x")));
+        let unused = found.unused(IgnorePass::Language, None);
+        assert_eq!(unused.len(), 1);
+        assert_eq!(&source[unused[0].range.clone()], "*");
+    }
+
+    #[test]
+    fn malformed_ignores_silence_nothing_and_say_why() {
+        for (source, message) in [
+            ("// salp-ignore\nx", "Name the rule"),
+            ("// salp-ignore: because\nx", "Name the rule"),
+            ("// salp-ignore , \nx", "Name the rule"),
+            (
+                "// salp-ignore std/asset/unreferenced\nx",
+                "Use `salp-ignore-file",
+            ),
+            (
+                "// salp-ignore std/check/unused-ignore\nx",
+                "Use `salp-ignore-file",
+            ),
+            ("// salp-ignore std/*\nx", "on the next line"),
+            ("// salp-ignore a/b because\nx", "Separate rules"),
+            ("// salp-ignore unknown-query\nx", "not a rule id"),
+            ("// salp-ignore std/json/syntax\nx", "can't be ignored"),
+            ("// salp-ignore std/a/b\nx", "on the next line"),
+            ("// salp-ignore-file std/a/b\nx", "in this file"),
+        ] {
+            let unused = ignores(source).unused(IgnorePass::Language, None);
+            assert_eq!(unused.len(), 1, "{source}");
+            assert!(unused[0].message.contains(message), "{unused:?}");
+        }
+    }
+
+    #[test]
+    fn either_pass_judges_ignores_for_missing_extensions() {
+        let installed = ["todo".to_owned()];
+        let judge = |rule: &str, pass, installed: Option<&[String]>| {
+            let source = format!("// salp-ignore {rule}\nx");
+            let unused = ignores(&source).unused(pass, installed);
+            unused.into_iter().next().map(|unused| unused.message)
+        };
+        for (rule, message) in [
+            ("molang/unknown-query", "mean `std/molang/unknown-query`?"),
+            ("molang/*", "mean `std/molang/*`?"),
+            ("sdt/molang/parsed", "mean `std/molang/parsed`?"),
+            ("json/syntax", "`json` is installed. Remove"),
+            (
+                "typescript/acquisition",
+                "`typescript` is installed. Remove",
+            ),
+            ("tood/no-todo", "`tood` is installed. Remove"),
+        ] {
+            let found = judge(rule, IgnorePass::Language, Some(&installed)).unwrap();
+            assert!(found.contains(message), "{found}");
+            let incomplete = judge(rule, IgnorePass::IncompleteLanguage, Some(&installed));
+            assert_eq!(incomplete.as_ref(), Some(&found));
+            let plugin = judge(rule, IgnorePass::Plugin, Some(&installed));
+            assert_eq!(plugin, Some(found));
+            // Without a list, only the extension pass can tell.
+            assert_eq!(judge(rule, IgnorePass::Language, None), None);
+            assert!(judge(rule, IgnorePass::Plugin, None).is_some());
+        }
+        let rule = "todo/no-tood";
+        assert_eq!(judge(rule, IgnorePass::Language, Some(&installed)), None);
+        assert!(judge(rule, IgnorePass::Plugin, Some(&installed)).is_some());
+    }
+
+    #[test]
+    fn unused_reports_can_be_turned_off_for_a_file() {
+        let source = "// salp-ignore-file std/check/unused-ignore\n// salp-ignore std/a/b\nx";
+        assert!(ignores(source)
+            .unused(IgnorePass::Language, None)
+            .is_empty());
+    }
+
+    #[test]
+    fn ignores_of_project_wide_rules_are_not_judged() {
+        let source = "// salp-ignore-file std/asset/unreferenced\nx";
+        assert!(ignores(source)
+            .unused(IgnorePass::Language, None)
+            .is_empty());
+    }
+
+    #[test]
+    fn prose_and_strings_are_not_ignores() {
+        assert!(ignores("// salp-ignored a/b\nx").is_empty());
+        assert!(ignores("// use salp-ignore a/b\nx").is_empty());
+        assert!(ignores("\"// salp-ignore a/b\"\nx").is_empty());
+    }
+}

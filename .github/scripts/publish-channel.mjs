@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+/**
+ * Point a prerelease update channel at a published release. Each channel keeps
+ * its `latest.json` on a rolling `channel-<name>` prerelease so updaters have
+ * one fixed URL; that release holds no installers. CI-only: requires `gh`.
+ */
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { ROOT, run } from './commands.mjs'
+import { main } from './performance.mjs'
+
+export const CHANNEL_MARKER = 'Built from commit '
+
+export function channelNotes(channel, tag, commit) {
+  return [
+    `Update manifest for the ${channel} channel, currently ${tag}.`,
+    `Download installers from the ${tag} release; this release only serves \`latest.json\`.`,
+    '',
+    `${CHANNEL_MARKER}${commit}.`
+  ].join('\n')
+}
+
+/** Prerelease tags of one channel beyond the newest `keep`, given tags newest first. */
+export function prunedTags(tags, channel, keep) {
+  return tags.filter(tag => tag.includes(`-${channel}.`)).slice(keep)
+}
+
+main(import.meta.url, async () => {
+  const { values } = parseArgs({
+    options: {
+      channel: { type: 'string' },
+      tag: { type: 'string' },
+      directory: { type: 'string', default: join(ROOT, 'dist') },
+      repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salpland/salp' },
+      commit: { type: 'string', default: process.env.GITHUB_SHA },
+      keep: { type: 'string' }
+    }
+  })
+  if (!['beta', 'nightly'].includes(values.channel))
+    throw new Error('--channel must be beta or nightly')
+  if (!values.tag || !values.commit) throw new Error('--tag and --commit are required')
+  const gh = (...args) =>
+    run('gh', [...args, '--repo', values.repository], { stdio: 'pipe', encoding: 'utf8' })
+  const release = `channel-${values.channel}`
+  const notes = channelNotes(values.channel, values.tag, values.commit)
+  try {
+    gh('release', 'view', release, '--json', 'tagName')
+    gh('release', 'edit', release, '--notes', notes)
+  } catch {
+    gh(
+      'release',
+      'create',
+      release,
+      '--prerelease',
+      '--latest=false',
+      '--target',
+      values.commit,
+      '--title',
+      `${values.channel[0].toUpperCase()}${values.channel.slice(1)} update channel`,
+      '--notes',
+      notes
+    )
+  }
+  gh('release', 'upload', release, join(values.directory, 'latest.json'), '--clobber')
+  if (values.keep) {
+    const tags = gh('release', 'list', '--limit', '200', '--json', 'tagName', '-q', '.[].tagName')
+      .stdout.split('\n')
+      .filter(Boolean)
+    for (const tag of prunedTags(tags, values.channel, Number(values.keep)))
+      gh('release', 'delete', tag, '--cleanup-tag', '--yes')
+  }
+  console.log(`${release} → ${values.tag}`)
+})

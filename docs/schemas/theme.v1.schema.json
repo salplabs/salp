@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://salp.app/schemas/theme.v1.schema.json",
+  "title": "Salp IDE color theme",
+  "type": "object",
+  "required": ["schemaVersion", "mode", "ui", "editor"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "mode": { "enum": ["light", "dark"] },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "background": { "$ref": "#/$defs/colorValue" },
+        "backgroundMuted": { "$ref": "#/$defs/colorValue" },
+        "backgroundElevated": { "$ref": "#/$defs/colorValue" },
+        "backgroundAccented": { "$ref": "#/$defs/colorValue" },
+        "backgroundInverted": { "$ref": "#/$defs/colorValue" },
+        "border": { "$ref": "#/$defs/colorValue" },
+        "borderMuted": { "$ref": "#/$defs/colorValue" },
+        "borderAccented": { "$ref": "#/$defs/colorValue" },
+        "borderInverted": { "$ref": "#/$defs/colorValue" },
+        "text": { "$ref": "#/$defs/colorValue" },
+        "textMuted": { "$ref": "#/$defs/colorValue" },
+        "textToned": { "$ref": "#/$defs/colorValue" },
+        "textHighlighted": { "$ref": "#/$defs/colorValue" },
+        "textInverted": { "$ref": "#/$defs/colorValue" },
+        "primary": { "$ref": "#/$defs/colorValue" },
+        "secondary": { "$ref": "#/$defs/colorValue" },
+        "success": { "$ref": "#/$defs/colorValue" },
+        "info": { "$ref": "#/$defs/colorValue" },
+        "warning": { "$ref": "#/$defs/colorValue" },
+        "error": { "$ref": "#/$defs/colorValue" }
+      }
+    },
+    "editor": {
+      "type": "object",
+      "required": [
+        "background",
+        "foreground",
+        "selection",
+        "activeLine",
+        "cursor",
+        "gutter",
+        "syntax"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "background": { "$ref": "#/$defs/color" },
+        "foreground": { "$ref": "#/$defs/color" },
+        "selection": { "$ref": "#/$defs/color" },
+        "activeLine": { "$ref": "#/$defs/color" },
+        "cursor": { "$ref": "#/$defs/color" },
+        "gutter": { "$ref": "#/$defs/color" },
+        "link": {
+          "$ref": "#/$defs/color",
+          "description": "Underline of clickable document links, such as file paths. Defaults to the UI accent color."
+        },
+        "syntax": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/color" }
+        },
+        "brackets": {
+          "type": "array",
+          "description": "Bracket pair colors by nesting depth, outermost first; deeper pairs cycle through them.",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/color" }
+        }
+      }
+    },
+    "chrome": {
+      "type": "object",
+      "description": "Soft light behind the workbench chrome. glow sits top-left, glowFar bottom-right; use transparent to turn one off.",
+      "additionalProperties": false,
+      "properties": {
+        "glow": { "$ref": "#/$defs/color" },
+        "glowFar": { "$ref": "#/$defs/color" }
+      }
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix)\\([^{};]+\\)|transparent)$"
+    },
+    "colorValue": {
+      "oneOf": [
+        { "$ref": "#/$defs/color" },
+        {
+          "type": "object",
+          "patternProperties": {
+            "^(50|100|200|300|400|500|600|700|800|900|950)$": { "$ref": "#/$defs/color" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

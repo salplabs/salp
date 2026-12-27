@@ -1,0 +1,18 @@
+{
+  "$schema": "https://salp.app/schemas/extension-manifest.v1.schema.json",
+  "id": "blockbench",
+  "name": "Blockbench",
+  "version": "1.0.0",
+  "icon": "i-lucide-box",
+  "description": "Build Blockbench projects into geometry, textures and animations, or unwrap them into pack files.",
+  "contributes": {
+    "loaders": [
+      {
+        "name": "bbmodel",
+        "path": "loaders/bbmodel.ts",
+        "include": ["**/models/**/*.bbmodel"]
+      }
+    ],
+    "ui": { "path": "extension.ts" }
+  }
+}

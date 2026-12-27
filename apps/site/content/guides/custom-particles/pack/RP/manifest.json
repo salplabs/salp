@@ -1,0 +1,24 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Lull's breath resources",
+    "description": "What the Lull's breath looks like",
+    "uuid": "8d3cc699-c3ce-49d2-82f9-e600d0e27d63",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "c43b8530-8075-4c3c-bdfd-5373bbae83fd",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/custom-particles"
+  }
+}

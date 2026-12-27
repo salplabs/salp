@@ -1,0 +1,62 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Point of Interest Block",
+	"type": "object",
+	"properties": {
+		"description": {
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Description",
+			"type": "object",
+			"properties": {
+				"identifier": {
+					"x-salp-index": {
+						"key": "identifier",
+						"kind": "poiBlock"
+					},
+					"title": "Identifier",
+					"type": "string",
+					"pattern": "^\\w+:\\w+$"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"identifier"
+			]
+		},
+		"blocks": {
+			"title": "Blocks",
+			"type": "array",
+			"items": {
+				"type": "string",
+				"pattern": "^\\w+:\\w+$",
+				"x-salp-reference": { "kind": "block", "key": "identifier", "unknown": { "unchecked": "Missing names aren't reported here." } }
+			}
+		},
+		"tags": {
+			"title": "Tags",
+			"type": "array",
+			"items": {
+				"$ref": "../general/reference/identifiers.json#/definitions/poi_tag_identifiers"
+			}
+		},
+		"tickets": {
+			"title": "Tickets",
+			"type": "integer",
+			"minimum": 0,
+			"maximum": 255,
+			"default": 0
+		},
+		"usable_distance": {
+			"title": "Usable Distance",
+			"type": "integer",
+			"minimum": 0,
+			"maximum": 255,
+			"default": 1
+		}
+	},
+	"additionalProperties": false,
+	"required": [
+		"description",
+		"blocks"
+	]
+}

@@ -1,0 +1,16 @@
+{
+	"$schema": "https://json-schema.org/draft-07/schema",
+	"title": "Tags",
+	"description": "Determines which tags a block has on it.",
+	"type": "array",
+	"items": {
+		"allOf": [
+			{
+				"type": "string",
+				"pattern": "^[^\\s:]+:[^\\s:]+$",
+				"patternErrorMessage": "Use `namespace:name` without spaces, such as `example:my_tag`."
+			},
+			{ "$ref": "../../general/reference/tags.json#/definitions/block_tags" }
+		]
+	}
+}

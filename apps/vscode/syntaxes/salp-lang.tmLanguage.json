@@ -1,0 +1,21 @@
+{
+  "scopeName": "source.salp-lang",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign",
+      "match": "^\\s*#.*$|\\t#.*$"
+    },
+    {
+      "name": "entity.name.tag",
+      "match": "^[^=\\r\\n]+(?==)"
+    },
+    {
+      "name": "keyword.operator.assignment",
+      "match": "="
+    },
+    {
+      "name": "constant.character.escape",
+      "match": "%(?:\\d+\\$)?[sd]|%\\d+|§."
+    }
+  ]
+}

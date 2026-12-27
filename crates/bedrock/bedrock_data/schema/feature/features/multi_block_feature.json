@@ -1,0 +1,51 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Multi Block Feature",
+	"description": "Places a block defined with the minecraft:multi_block trait as a biome decoration feature.",
+	"type": "object",
+	"required": [
+		"description",
+		"places_block"
+	],
+	"properties": {
+		"description": {
+			"type": "object",
+			"required": [
+				"identifier"
+			],
+			"properties": {
+				"identifier": {
+					"x-salp-completion": {
+						"source": "template",
+						"parts": [
+							{
+								"context": "project.namespace"
+							},
+							":",
+							{
+								"context": "file.stem"
+							}
+						]
+					}
+				}
+			},
+			"additionalProperties": false
+		},
+		"places_block": {
+			"$ref": "../../general/blockDescriptor.json"
+		},
+		"enforce_placement_rules": {
+			"type": "boolean"
+		},
+		"randomize_rotation": {
+			"type": "boolean"
+		},
+		"may_replace": {
+			"type": "array",
+			"items": {
+				"$ref": "../../general/blockDescriptor.json"
+			}
+		}
+	},
+	"additionalProperties": false
+}

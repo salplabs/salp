@@ -1,0 +1,31 @@
+[package]
+name = "salp_pipeline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Build pipeline SPI: typed loaders/transformers, LoadOutput, and leaf errors"
+
+[dependencies]
+globset = { workspace = true }
+memchr = { workspace = true }
+salp_bundler = { workspace = true }
+salp_project_config = { workspace = true }
+salp_cache = { workspace = true }
+salp_fs = { workspace = true }
+salp_json = { workspace = true }
+camino = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+miette = { workspace = true }
+web-time = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+salp_fs = { workspace = true, features = ["native"] }
+
+[[bench]]
+name = "edits"
+harness = false

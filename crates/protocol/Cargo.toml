@@ -1,0 +1,22 @@
+[package]
+name = "salp_protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Versioned host and worker transport contracts"
+
+[features]
+typescript = ["dep:ts-rs", "salp_editor_types/typescript"]
+
+[dependencies]
+salp_editor_types.workspace = true
+serde = { workspace = true }
+serde_json.workspace = true
+base64.workspace = true
+indexmap.workspace = true
+ts-rs = { version = "12.0.1", optional = true }
+
+[[bin]]
+name = "export_protocol"
+required-features = ["typescript"]

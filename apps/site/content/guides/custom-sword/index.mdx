@@ -1,0 +1,151 @@
+---
+title: Custom sword
+headline: How to make a custom sword in Minecraft Bedrock
+description: 'Make a custom Minecraft Bedrock sword in Salp, free in your browser: draw it, set its damage and durability, add a recipe and build the add-on.'
+download: snaggletooth
+---
+
+This is the Snaggletooth: a sword cut from a single, slightly crooked fang. It hits as hard as a diamond sword, and bones keep it sharp. In this guide you make it in Salp, from an empty project to an add-on (or "addon", as most people type it) that opens in Minecraft.
+
+You need nothing but [the web app](https://edit.salp.app). There is nothing to install, no account, and your project stays on your device.
+
+## Start a project
+
+1. Open [Salp](https://edit.salp.app) and choose **Create a new project**, or **New project** if you already have one.
+2. Name it. This one is called Strange Depths.
+3. Under **More options**, set the **Namespace** to `depths`, or to a short word of your own. It goes in front of every name in your add-on, so your sword becomes `depths:snaggletooth`.
+4. Choose **Create project**.
+
+If you already made [a custom mob](/guides/custom-mob) or [a custom block](/guides/custom-block), use that project. One add-on can hold them all.
+
+<Scene guide="custom-sword">
+<Step still="custom-sword/shape.webp" alt="The Snaggletooth in plain grey, with its blade, guard, grip and pommel floating apart">
+
+## Draw the outline
+
+A sword needs no 3D model. You draw a small picture, and Minecraft gives it its thickness.
+
+1. Right-click `RP` in the Explorer, choose **New Folder…** and type `textures/items`.
+2. Right-click the new `items` folder and choose **New Texture…**.
+3. Name it `snaggletooth` and keep the size at 16 × 16.
+4. Leave **Link in item_texture.json** on and choose **Create**.
+
+The link matters: `item_texture.json` is the list that items take their icons from. Salp opens it next to your picture with the new entry in it. Choose **File → Save All** to keep it.
+
+Now draw the shape in one dark color, before you think about any other:
+
+- **Put the grip at the bottom left and the tip at the top right.** Minecraft holds every tool that way.
+- **Keep the blade slim.** Four pixels across, outline included, are plenty.
+- **Look at the small preview** in the corner of the canvas. If you can't tell that it is a sword there, shading won't save it.
+
+</Step>
+<Step still="custom-sword/paint.webp" alt="The Snaggletooth painted, with a cream blade in a plum outline and a teal guard and grip">
+
+## Shade it
+
+The Snaggletooth has eight colors: four for the tooth, four for the guard and the grip.
+
+![The finished Snaggletooth in Texture Studio, with the tools on the left and its eight colors in the palette on the right](./studio-paint.webp)
+
+- **Pick where the light comes from.** Here it is the top left, so the left edge of the blade is nearly white and the right edge is darker.
+- **Shift the hue, not only the brightness.** The cream gets rosier toward the grip, and the outline is plum, not black.
+- **Give each part its own dark.** A plum outline around the blade and a navy one around the grip keep the two apart.
+- **Close the outline.** One missing pixel is easy to spot in the inventory.
+
+[Texture Studio](/docs/app/studios/texture-studio) has layers and palettes too, if you want to try several blades on one grip.
+
+</Step>
+<Step still="custom-sword/item.webp" alt="The Snaggletooth turned to the side, which shows that it is one pixel thick">
+
+## Turn it into an item
+
+Right-click `BP`, choose **New File…** and type `items/snaggletooth.item.json`. Replace what is in it with this:
+
+```json
+{
+  "format_version": "1.21.90",
+  "minecraft:item": {
+    "description": {
+      "identifier": "depths:snaggletooth",
+      "menu_category": {
+        "category": "equipment",
+        "group": "minecraft:itemGroup.name.sword"
+      }
+    },
+    "components": {
+      "minecraft:icon": "snaggletooth",
+      "minecraft:max_stack_size": 1,
+      "minecraft:hand_equipped": true,
+      "minecraft:can_destroy_in_creative": false
+    }
+  }
+}
+```
+
+- `icon` is the name of your texture in `item_texture.json`.
+- `hand_equipped` makes the player hold it like a tool, not like an apple.
+- `can_destroy_in_creative` stops it from breaking blocks in creative mode, as with every other sword.
+- `group` puts it next to the other swords in the creative inventory.
+
+Salp completes these names as you type and marks a wrong one before the game sees it.
+
+</Step>
+<Step still="custom-sword/bite.webp" alt="The Snaggletooth facing you, ready to use">
+
+## Give it some bite
+
+So far it is a very pretty stick. Three more components in the same file turn it into a weapon. Add them after the last one, with a comma in between:
+
+<PackFile file="custom-sword/pack/BP/items/snaggletooth.item.json" from='"minecraft:damage"' to='"minecraft:enchantable"' />
+
+- `damage` is what the sword adds to a bare fist. A diamond sword adds 7 too, an iron sword 6.
+- `durability` is how much it can take before it breaks. 500 is twice as much as an iron sword.
+- `enchantable` lets it take sword enchantments. Iron has a value of 14 as well, and a higher one brings better offers at the enchanting table.
+
+One more lets players repair it:
+
+<PackFile file="custom-sword/pack/BP/items/snaggletooth.item.json" from='"minecraft:repairable"' />
+
+A bone in the anvil now gives 100 points of durability back.
+
+### If you don't like JSON
+
+Choose **Open Visual Editor** above the text, and Salp shows the same file as a form. Use the one you prefer; you never need both.
+
+<div class="small-shot">
+
+![The same sword in the Visual Editor: Damage 7, Max durability 500, and Enchantable with the slot sword and the value 14](./studio-values.webp)
+
+</div>
+
+</Step>
+</Scene>
+
+## Give it a name and a recipe
+
+The name goes into `RP/texts/en_US.lang`:
+
+<PackFile file="custom-sword/pack/RP/texts/en_US.lang" />
+
+And `BP/recipes/snaggletooth.json` lets players craft it. Each letter in the pattern stands for an item, and each line for a row of the grid: two bone blocks on a stick.
+
+<PackFile file="custom-sword/pack/BP/recipes/snaggletooth.json" from='"tags"' to='"result"' />
+
+## Build it and swing it
+
+Check the **Problems** panel first. It lists mistakes with their file and line, such as a misspelled icon, before Minecraft sees them. Then press **Build**.
+
+- **In the browser**, you get an `.mcaddon` file. Open it, and Minecraft imports both packs. This works on a phone too.
+- **In the [desktop app](/docs/getting-started/installation)**, Salp can build straight into Minecraft, onto a [test server](/docs/app/dedicated-server), or to your phone [with a QR code](/docs/app/exporting#send-to-device).
+
+Create a new world, turn on your behavior pack in its settings and allow cheats. Then run `/give @s depths:snaggletooth`, or look among the swords in the **Equipment** tab of the creative inventory. Switch to survival, find a zombie and see who bites harder.
+
+## Make it yours
+
+Three changes that are quick to try:
+
+- Set `damage` to 20, for a sword that ends most arguments in one hit.
+- Swap the bone blocks in the recipe for something rarer.
+- Add `"minecraft:glint": true` to the components, and the sword shimmers as if it were enchanted.
+
+You can also skip the empty project. [Download the finished Snaggletooth](/downloads/snaggletooth.mcaddon) and drop the file onto Salp to take it apart. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.

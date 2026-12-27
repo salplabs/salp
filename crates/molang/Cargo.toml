@@ -1,0 +1,35 @@
+[package]
+name = "salp_molang"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Native Molang parser, evaluator, minifier, diagnostics, and LSP adapter"
+
+[dependencies]
+salp_syntax.workspace = true
+salp_editor_types.workspace = true
+smallvec = { workspace = true }
+indexmap = { workspace = true }
+lsp-types = { workspace = true }
+salp_text = { workspace = true }
+miette = { workspace = true }
+serde_json = { workspace = true }
+salp_json = { workspace = true }
+salp_project_config = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "molang"
+harness = false
+
+[[bench]]
+name = "arena"
+harness = false
+
+[[bench]]
+name = "embedded_context"
+harness = false

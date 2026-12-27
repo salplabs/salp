@@ -1,0 +1,39 @@
+[package]
+name = "salp_script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "JavaScript scripting host for Salp plugins, generators, and rules"
+
+[features]
+default = ["native-quickjs"]
+native = ["native-quickjs"]
+native-quickjs = ["dep:rquickjs", "dep:getrandom"]
+wasm = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+
+[build-dependencies]
+rquickjs = { workspace = true, optional = true }
+
+[dependencies]
+rquickjs = { workspace = true, optional = true }
+js-sys = { version = "0.3.108", optional = true }
+wasm-bindgen = { version = "0.2.131", optional = true }
+wasm-bindgen-futures = { version = "0.4.81", optional = true }
+getrandom = { version = "0.4.4", optional = true }
+salp_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+miette = { workspace = true }
+base64 = { workspace = true }
+oxc_sourcemap = "11.0.0"
+oxc = { version = "0.164.0", default-features = false, features = ["ast_visit", "semantic"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "javascript_runtime"
+harness = false

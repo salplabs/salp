@@ -1,0 +1,20 @@
+---
+import { overbiteComparison } from '../landing/overbite'
+const data = JSON.stringify(overbiteComparison()).replaceAll('<', '\\u003c')
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Overbite before and after · Salp</title>
+  </head>
+  <body>
+    <div id="app" data-url="/#preview"></div>
+    <noscript>Turn on JavaScript to compare models or <a href="/guides/pull-request-previews">see the screenshots in the guide</a>.</noscript>
+    <script type="application/json" id="visuals" is:inline set:html={data}></script>
+    <script>
+      import '../../../../packages/actions/page/main'
+    </script>
+  </body>
+</html>

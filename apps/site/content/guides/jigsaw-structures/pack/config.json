@@ -1,0 +1,7 @@
+{
+  "name": "lost-outpost",
+  "namespace": "depths",
+  "authors": ["Salp contributors"],
+  "targetVersion": "1.21.120",
+  "packs": { "behaviorPack": "./BP", "resourcePack": "./RP" }
+}

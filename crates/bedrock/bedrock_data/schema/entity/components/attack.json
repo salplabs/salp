@@ -1,0 +1,56 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"description": "Defines an entity's melee attack and any additional effects on it.",
+	"type": "object",
+	"title": "Attack",
+	"properties": {
+		"damage": {
+			"title": "Damage",
+			"anyOf": [
+				{ "type": "number" },
+				{
+					"x-salp-requires": {
+						"formatVersion": { "minimum": "1.26.60", "includeBeta": true }
+					},
+					"type": "object",
+					"properties": { "min": { "type": "number" }, "max": { "type": "number" } },
+					"required": ["min", "max"],
+					"additionalProperties": false
+				},
+				{
+					"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.60" } },
+					"type": "object",
+					"properties": {
+						"range_min": { "type": "number" },
+						"range_max": { "type": "number" }
+					}
+				},
+				{
+					"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.60" } },
+					"type": "array",
+					"minItems": 2,
+					"maxItems": 2,
+					"items": { "type": "number" }
+				}
+			],
+			"description": "Range of the random amount of damage the melee attack deals. A negative value can heal the entity instead of hurting it."
+		},
+		"effect_name": {
+			"title": "Effect Name",
+			"description": "Identifier of the status ailment to apply to an entity attacked by this entity's melee attack.",
+			"$ref": "../../general/effectName.json"
+		},
+		"effect_duration": {
+			"title": "Effect Duration",
+			"description": "Duration in seconds of the status ailment applied to the damaged entity.",
+			"$ref": "../../general/effectDuration.json"
+		},
+		"effect_amplifier": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.60", "includeBeta": true } },
+			"title": "Effect Amplifier",
+			"type": "integer",
+			"default": 0
+		}
+	}
+}

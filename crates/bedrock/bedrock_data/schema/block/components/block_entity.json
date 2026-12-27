@@ -1,0 +1,68 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Block Entity",
+	"type": "object",
+	"properties": {
+		"dynamic_properties": {
+			"title": "Dynamic Properties",
+			"type": "boolean",
+			"default": false
+		},
+		"container": {
+			"$schema": "http://json-schema.org/draft-07/schema",
+			"title": "Container",
+			"type": "object",
+			"properties": {
+				"slot_count": {
+					"title": "Slot Count",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 54
+				},
+				"show_ui_on_interaction": {
+					"title": "Show UI On Interaction",
+					"description": "Whether interacting with this block opens its container UI. When false, normal block interaction events can run instead.",
+					"type": "boolean",
+					"default": true
+				},
+				"title": {
+					"title": "Title",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 256
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"slot_count"
+			]
+		},
+		"entity_storage": {
+			"if": {
+				"x-salp-requires": {
+					"targetVersion": [">=", "1.27.0"]
+				}
+			},
+			"then": {
+				"type": "boolean",
+				"title": "Entity Storage",
+				"default": false
+			},
+			"else": {
+				"if": {
+					"x-salp-requires": {
+						"experimentalGameplay": [
+							"upcomingCreatorFeatures"
+						]
+					}
+				},
+				"then": {
+					"title": "Entity Storage",
+					"type": "boolean",
+					"default": false
+				}
+			}
+		}
+	},
+	"additionalProperties": false
+}

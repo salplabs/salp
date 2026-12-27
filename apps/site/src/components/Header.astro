@@ -1,0 +1,74 @@
+---
+import { Icon } from 'astro-icon/components'
+import DocsMenu from './DocsMenu.astro'
+import SiteMenu from './SiteMenu.astro'
+import type { DocsNavItem } from '../lib/docs'
+import { mainNav } from '../lib/mainNav'
+import { publicPath } from '../lib/seo'
+import { SITE_LINKS } from '../lib/siteLinks'
+
+interface Props {
+  /** The docs pages. With them the header has a search and, on small screens, a bar that lists them. */
+  docs?: DocsNavItem[]
+  /** Lays it over the page, which scrolls beneath a blur, as on the landing page. */
+  overlay?: boolean
+}
+const { docs, overlay = false } = Astro.props
+const path = publicPath(Astro.url)
+
+const items = mainNav(path)
+---
+<header
+  class:list={[
+    'top-0 z-40',
+    overlay
+      ? 'fixed inset-x-0 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-bottom-6 before:-z-10 before:bg-[rgb(8_9_11/0.5)] before:backdrop-blur-[14px] before:[mask-image:linear-gradient(#000_45%,transparent)]'
+      : 'sticky bg-[linear-gradient(var(--night)_70%,transparent)]'
+  ]}
+>
+  <div class="mx-auto flex h-16 w-full max-w-[90rem] items-center gap-3 px-5 sm:px-8 md:gap-7">
+    <a href="/" class="-m-1 flex items-center gap-2 rounded-md p-1" aria-label="Salp home, alpha">
+      <img src="/pwa-192.png" alt="" width="26" height="26" />
+      <span class="text-[1.1rem] font-semibold text-[var(--ink)]">Salp</span>
+      <span class="rounded-full border border-current px-2 py-0.5 text-xs leading-4 font-medium text-[var(--soft)]">Alpha</span>
+    </a>
+
+    <nav class="hidden items-center gap-5 md:flex" aria-label="Main">
+      {items.map(item => (
+        <a
+          href={item.href}
+          target={item.external ? '_blank' : undefined}
+          rel={item.external ? 'noopener noreferrer' : undefined}
+          aria-current={item.active ? 'page' : undefined}
+          class:list={[
+            'text-[0.95rem] transition-colors',
+            item.active ? 'text-[var(--ink)]' : 'text-[var(--soft)] hover:text-[var(--ink)]'
+          ]}
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
+
+    <div class="ml-auto flex items-center gap-2">
+      {docs && (
+        <button
+          type="button"
+          id="docs-search-button"
+          class="inline-flex size-10 items-center justify-center gap-2 rounded-lg text-[13px] text-[var(--soft)] md:size-9 md:bg-[var(--raised)] lg:justify-start lg:px-2.5 transition-colors hover:text-[var(--ink)] lg:w-56"
+          aria-label="Search documentation"
+        >
+          <Icon name="lucide:search" class="size-5 md:size-3.5" aria-hidden="true" />
+          <span class="hidden lg:inline">Search docs</span>
+          <kbd class="ml-auto hidden rounded border border-[var(--line)] px-1.5 font-mono text-[10.5px] leading-4 lg:inline">/</kbd>
+        </button>
+      )}
+      {/* Wrapped, because `.button` sets its own display. On phones, the menu has it. */}
+      <span class="hidden md:flex">
+        <a class="button main small text-[0.95rem]" href={SITE_LINKS.releases}>Get the app</a>
+      </span>
+      <SiteMenu class="md:hidden" />
+    </div>
+  </div>
+  {docs && <DocsMenu navigation={docs} />}
+</header>

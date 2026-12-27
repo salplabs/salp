@@ -1,0 +1,150 @@
+---
+title: Existing add-on
+headline: How to edit an existing Minecraft Bedrock add-on
+description: 'Open a .mcaddon, a pack folder or a bridge. project in Salp, free in your browser. See what it adds, find what is broken, fix it and build again.'
+download: old-snaggletooth
+downloadLabel: Download the example add‑on
+order: 3
+---
+
+Somewhere on your computer is an add-on (or "addon", as most people type it) that almost works. Maybe you made it years ago. Maybe a friend did, and has stopped answering.
+
+In this guide you open one in Salp, find out what is wrong with it, fix it and build it again. The example is the Old Snaggletooth, a sword that has been at the bottom of a sea chest for too long. It deals damage, it has a recipe, and you hold it like a sandwich. [Download it](/downloads/old-snaggletooth.mcaddon) to follow along, or bring your own.
+
+You need nothing but [the web app](https://edit.salp.app). There is nothing to install, no account, and your files stay on your device. If the add-on isn't yours, check that its license lets you change it.
+
+## Which way in?
+
+It depends on what you have:
+
+| You have | Do this in the Library |
+| --- | --- |
+| A `.mcaddon`, `.mcpack` or `.zip` file | Drop it onto the window, or choose **Open files or import project**. |
+| A folder with a `config.json`, from Salp or bridge. | Choose **Open an existing project** and pick the folder. |
+| A folder with only the packs in it | Select both pack folders, compress them into one ZIP file and drop that onto the window. |
+
+A file becomes a new project, and the file itself stays as it is. A folder with a `config.json` is opened in place, so what you save changes the files in it. In the browser that takes Chrome or Edge. The [desktop app](/docs/getting-started/installation) opens folders everywhere.
+
+If you would rather keep working in a folder that has only the packs, run `salp create .` in it [from the terminal](/guides/salp-cli). It leaves your packs' files alone and adds what a project needs around them.
+
+<Scene guide="existing-addon">
+<Step still="existing-addon/open.webp" alt="An open sea chest with iron bands. A mossy fang sword floats above it, lying on its side">
+
+## Open the add-on
+
+1. Open [Salp](https://edit.salp.app). On your first visit it asks how you like to work. Leave **Hybrid** selected and choose **Start creating**, then **Skip tour**.
+2. Drop `old-snaggletooth.mcaddon` onto the window. Salp unpacks it and opens it as a project.
+3. Choose **Skip tour** once more. That one is about mobs, and you have a sword to look after.
+
+The Explorer on the left now shows the two packs, `old-snaggletooth_BP` for what the sword does and `old-snaggletooth_RP` for what it looks like. The folders keep the names they had in the file.
+
+</Step>
+<Step still="existing-addon/added.webp" alt="The same chest, now with a paper label hanging from its front. The sword still lies on its side">
+
+## See what Salp added
+
+Two files are new, and both sit beside the packs, not in them:
+
+- `config.json` tells Salp where the packs are.
+- `.gitignore` keeps build output out of Git. If you don't use Git, it does nothing at all, very reliably.
+
+Everything inside the packs is as it was in the file. Click `config.json` to see what Salp made of the add-on:
+
+![The imported project in Salp: both packs in the Explorer on the left, and config.json with name, namespace, target version and packs](./studio-config.webp)
+
+One line is worth a look. The `namespace` goes in front of the name of every new thing you create, and Salp took it from the add-on's name. This add-on's own files use `depths`, as in `depths:old_snaggletooth`. Change it to that, so that new things match the old ones:
+
+```json
+"namespace": "depths",
+```
+
+Save with **Ctrl+S** (**Cmd+S** on a Mac). Saving also tidies the layout of a JSON file. It does that to the files you save and to no others.
+
+</Step>
+<Step still="existing-addon/broken.webp" alt="The mossy sword above the labelled chest, still lying on its side">
+
+## Find what is broken
+
+At the bottom right, two small numbers count the errors and warnings in the whole project. This one has no errors and one warning. Click the numbers to open **Problems**, then click the warning:
+
+![The sword's item file with a warning beside line 14, and the Problems panel below it. It says: Unknown property minecraft:hand_equiped. Did you mean minecraft:hand_equipped?](./studio-problems.webp)
+
+There it is, in line 14: `hand_equiped`, with one p too few. Minecraft doesn't know that word, so the sword never hears that it should be held like one.
+
+An old add-on of your own may bring a longer list. This order helps:
+
+1. **Errors before warnings.** An error, such as a picture that doesn't exist, is something players will see. A warning may never bother anyone.
+2. **The same message in many files** usually has one cause. Fix it once and watch the number drop.
+3. **A name Salp doesn't know** can also come from another add-on that yours was made to work with. Then it is right, and you can leave it.
+
+More about the panel is on the page about [problems and the content log](/docs/app/problems).
+
+</Step>
+<Step still="existing-addon/fixed.webp" alt="The mossy fang sword standing upright above the open chest, tip up">
+
+## Fix it
+
+Add the missing p, so that the line looks like this, and save:
+
+```json
+"minecraft:hand_equipped": true,
+```
+
+The warning disappears, and so do the yellow dots in the Explorer. To be sure about everything else, choose **Build → Check Project**. It goes through all files, including those you never opened, and the list should stay empty.
+
+In the same menu, **Fix All Safe Problems** repairs what has only one possible answer. It won't touch a spelling mistake like this one, because it can't know what you meant. You review its changes and save them yourself.
+
+Make one fix at a time, and look at the result in the game before the next one. That way you always know which change did it.
+
+</Step>
+<Step still="existing-addon/built.webp" alt="The sea chest, closed again, with the paper label on its front">
+
+## Build it again
+
+Press **Build** at the top right. Your browser downloads a new `.mcaddon` file. Open it, and Minecraft imports both packs.
+
+They are called "Old Snaggletooth [dev]" there, and they sit beside the original instead of replacing it. So you can break things in peace. Create a new world, turn on the two [dev] packs in its settings, allow cheats and run this in the chat:
+
+```
+/give @s depths:old_snaggletooth
+```
+
+When you are happy with it, make the file to share:
+
+1. In both `manifest.json` files, change every `[1, 0, 0]` to `[1, 0, 1]` and save. Minecraft only takes a file as an update if its version is higher.
+2. Open the list beside **Build**, which says **dev**, choose **release** and build once more.
+
+That file has no label, and it replaces the old version for everybody who has it.
+
+</Step>
+</Scene>
+
+## What doesn't come along
+
+One thing isn't in the file, and that is the way it was made. A `.mcaddon` holds finished packs. If the add-on was written in TypeScript or generated by a tool, you get the result, not the source. Ask for the project folder if you can.
+
+What does stay is the add-on's identity. Minecraft recognizes a pack by its UUIDs, and a release keeps the ones in the manifests. If you want to publish it as an add-on of your own instead, beside the original, give it new ones.
+
+## If you come from bridge.
+
+Open the project folder as it is. Salp reads the same `config.json`, and it runs your Dash plugins and the extensions in the project's `.bridge/extensions` folder when you build. You can go on opening the same folder in bridge.
+
+Three things don't come over by themselves:
+
+- Extensions you installed for all projects. Copy them into the project's `.bridge/extensions` folder.
+- Compiler profiles in `.bridge/compiler`. Salp has [profiles of its own](/docs/configuration/profiles-and-targets).
+- Scripts that import from an `https://` address. Save that file in the project and import it from there.
+
+The page about [bridge. projects](/docs/configuration/bridge-projects) has the details.
+
+If the project has no `.gitignore` yet, Problems says so. That is a good moment for **Fix All Safe Problems**: it writes the file, and **File → Save All** keeps it.
+
+## What to make next
+
+The sword can be held again. It still looks like something from the bottom of the sea, though:
+
+- [A custom sword](/guides/custom-sword) shows how to draw a new blade and change the damage.
+- [The Salp app](/guides/salp-app) shows you around, if you skipped that part.
+- [Jigsaw structures](/guides/jigsaw-structures) are ruins that need a chest with a sword in it.
+
+The Old Snaggletooth is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.

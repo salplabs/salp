@@ -1,0 +1,9 @@
+{
+  "name": "no-salp",
+  "namespace": "demo",
+  "targetVersion": "1.21.90",
+  "packs": {
+    "behaviorPack": "packs/BP",
+    "resourcePack": "packs/RP"
+  }
+}

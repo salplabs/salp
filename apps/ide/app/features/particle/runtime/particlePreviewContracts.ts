@@ -1,0 +1,53 @@
+import type { ParticleHandleKey, ParticleStageGuides } from '@salpland/editor-particle'
+import type {
+  ParticlePath,
+  ParticleRuntime as ParticleRuntimeType
+} from '@salpland/particle-renderer/three'
+import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+import type { PreviewCameraView } from '~/shared/preview/previewContracts'
+import type { PreviewResource } from '~/workbench/resources/editorResources'
+import type { ParticlePreviewSettings } from '../types'
+import type { ParticleStageEntity } from './particleStageEntity'
+
+export type ThreeModule = typeof import('three')
+export type OrbitControlsModule = typeof import('three/examples/jsm/controls/OrbitControls.js')
+export type CameraSnapshot = {
+  path: string
+  position: [number, number, number]
+  target: [number, number, number]
+  view: PreviewCameraView
+  up: [number, number, number]
+  zoom: number
+}
+
+export type ParticlePreviewPanelInput = {
+  path: string
+  context: ParticlePreviewContext | null
+  previewResource: PreviewResource<ParticleRuntimeType>
+  liveEdit?: boolean
+  initialPlaying?: boolean
+  previewSettings?: ParticlePreviewSettings
+  /** Emitter outline, arrows and planes drawn over the effect; omitted in plain previews. */
+  guides?: ParticleStageGuides | null
+  /** `move` carries the new value; `start` and `end` bracket one undo step. */
+  onHandle?(
+    phase: 'start' | 'move' | 'end',
+    key: ParticleHandleKey,
+    value: number | number[] | null
+  ): void
+  /** The particle picked on the stage, by birth order. */
+  picked?: number | null
+  pickedPath?: ParticlePath | null
+  onPick?(id: number | null): void
+  /** The linked effect whose recipe is shown; its particles are the ones to pick. */
+  part?: string | null
+  /** Whether an effect is drawn: linked effects can be soloed and muted. */
+  isShown?(path: string): boolean
+  /** The entity standing on the stage with the effect. */
+  entity?: Pick<ParticleStageEntity, 'locator' | 'follow' | 'bounds'>
+  /** Effect time worth showing, when known better than the file's own times. */
+  effectDuration?: number | null
+  /** When a one-shot effect has nothing left to show and starts over. */
+  replayAt?: number | null
+}
+export type ParticlePreviewPanelProps = Readonly<ParticlePreviewPanelInput>

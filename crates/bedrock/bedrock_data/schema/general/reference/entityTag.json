@@ -1,0 +1,42 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"anyOf": [
+		{
+			"x-salp-reference": {
+				"kind": "function",
+				"key": "entityTag"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "entity",
+				"key": "entityTag"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "script",
+				"key": "entityTag"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "animation",
+				"key": "entityTag"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "animationController",
+				"key": "entityTag"
+			}
+		},
+		{
+			"x-salp-reference": {
+				"kind": "dialogue",
+				"key": "entityTag"
+			}
+		}
+	]
+}

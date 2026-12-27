@@ -1,0 +1,117 @@
+import { Accessor, Signal, getOwner, onCleanup, onSettled } from '@solidjs/signals'
+
+type DirtyGuardAction = 'save' | 'discard' | 'cancel'
+
+export type DirtyGuardRequest = {
+  title: string
+  description: string
+  /** Revert/discard flows must not offer Save as a competing action. */
+  allowSave?: boolean
+  resolve: (action: DirtyGuardAction) => void
+}
+
+/**
+ * Prompts before discarding dirty editor resources (project switch, unload, etc.).
+ */
+export function useDirtyWorkspaceGuard(options: {
+  dirtyCount: Accessor<number>
+  request: Signal<DirtyGuardRequest | null>
+  hasPendingEdits?: () => boolean
+  /** Canonical admission reads authoritative document state before UI settlement. */
+  hasUnsavedChanges?: () => boolean
+  /** Persist an explicit discard decision before the activation is replaced. */
+  onDiscard?: () => void | Promise<void>
+}) {
+  let confirming = false
+  let currentRequest: DirtyGuardRequest | null = null
+
+  function hasDirty(): boolean {
+    return (
+      (options.hasUnsavedChanges?.() ?? options.dirtyCount() > 0) ||
+      Boolean(options.hasPendingEdits?.())
+    )
+  }
+
+  function prompt(
+    title: string,
+    description: string,
+    promptOptions: { allowSave?: boolean } = {}
+  ): Promise<DirtyGuardAction> {
+    // Keep the current decision attached to its original operation.
+    if (currentRequest) return Promise.resolve('cancel')
+    if (!hasDirty()) {
+      return Promise.resolve('discard')
+    }
+    return new Promise(resolve => {
+      const request: DirtyGuardRequest = {
+        title,
+        description,
+        allowSave: promptOptions.allowSave,
+        resolve: action => {
+          if (currentRequest !== request) return
+          currentRequest = null
+          options.request[1](null)
+          resolve(action)
+        }
+      }
+      currentRequest = request
+      options.request[1](request)
+    })
+  }
+
+  /**
+   * Returns true when the caller may continue (saved or discarded).
+   * False means the user cancelled.
+   */
+  async function confirmLeave(
+    title = 'Unsaved changes',
+    description = 'You have unsaved changes. Save them before continuing?',
+    onSaveAll?: () => Promise<void>,
+    allowSave = true
+  ): Promise<boolean> {
+    if (confirming) return false
+    confirming = true
+    try {
+      const action = await prompt(title, description, { allowSave })
+      if (action === 'cancel') {
+        return false
+      }
+      if (action === 'save') {
+        await onSaveAll?.()
+        if (hasDirty()) {
+          // Save failed or new edits arrived — block the leave.
+          return false
+        }
+      }
+      if (action === 'discard') await options.onDiscard?.()
+      return true
+    } finally {
+      confirming = false
+    }
+  }
+
+  function onBeforeUnload(event: BeforeUnloadEvent) {
+    if (!hasDirty()) {
+      return
+    }
+    event.preventDefault()
+    event.returnValue = ''
+  }
+
+  if (getOwner() && typeof window !== 'undefined') {
+    onSettled(() => {
+      window.addEventListener('beforeunload', onBeforeUnload)
+    })
+
+    onCleanup(() => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+    })
+  }
+
+  return {
+    hasDirty,
+    currentRequest: () => currentRequest,
+    confirmLeave,
+    prompt
+  }
+}

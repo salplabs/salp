@@ -1,0 +1,44 @@
+name: Set up Salp
+description: Install a checksum-verified Salp CLI and put salp on PATH.
+author: Salp
+branding:
+  icon: download
+  color: green
+
+inputs:
+  version:
+    description: Salp version, such as 0.15.0. Pin one for repeatable checks.
+    default: latest
+  working-directory:
+    description: Folder that cli-path is relative to.
+    default: .
+  cli-path:
+    description: Use this salp binary instead of installing a release (for testing Salp itself).
+    default: ''
+  token:
+    description: Token for reading Salp releases. Avoids anonymous API rate limits.
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Installed Salp CLI version.
+    value: ${{ steps.setup.outputs.version }}
+  path:
+    description: Absolute path to the salp executable.
+    value: ${{ steps.setup.outputs.path }}
+  cache-hit:
+    description: Whether the runner already had this version installed.
+    value: ${{ steps.setup.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Salp
+      id: setup
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/setup.mjs"
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_CLI_PATH: ${{ inputs.cli-path }}
+        INPUT_TOKEN: ${{ inputs.token }}

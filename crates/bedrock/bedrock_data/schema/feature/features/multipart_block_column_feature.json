@@ -1,0 +1,98 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Multipart Block Column Feature",
+	"description": "Places an ordered column made of one to four block types.",
+	"type": "object",
+	"required": ["description", "tip_block", "frustum_block"],
+	"properties": {
+		"description": {
+			"type": "object",
+			"required": ["identifier"],
+			"properties": {
+				"identifier": {
+					"x-salp-completion": {
+						"source": "template",
+						"parts": [
+							{
+								"context": "project.namespace"
+							},
+							":",
+							{
+								"context": "file.stem"
+							}
+						]
+					}
+				}
+			},
+			"additionalProperties": false
+		},
+		"tip_block": {
+			"description": "The topmost block in the column.",
+			"$ref": "../../general/blockDescriptor.json"
+		},
+		"frustum_block": {
+			"description": "The block below the tip when the column has at least two blocks.",
+			"$ref": "../../general/blockDescriptor.json"
+		},
+		"middle_block": {
+			"description": "The block placed between the base and frustum for columns at least four blocks tall.",
+			"$ref": "../../general/blockDescriptor.json"
+		},
+		"base_block": {
+			"description": "The bottom block when the column has at least three blocks.",
+			"$ref": "../../general/blockDescriptor.json"
+		},
+		"height_range": {
+			"type": "object",
+			"required": ["range_min", "range_max"],
+			"properties": {
+				"range_min": { "type": "integer", "minimum": 1 },
+				"range_max": { "type": "integer", "minimum": 1 }
+			},
+			"additionalProperties": false
+		},
+		"weighted_heights": {
+			"type": "array",
+			"items": {
+				"type": "array",
+				"minItems": 2,
+				"maxItems": 2,
+				"items": [
+					{
+						"anyOf": [
+							{ "type": "integer", "minimum": 1 },
+							{
+								"type": "object",
+								"required": ["range_min", "range_max"],
+								"properties": {
+									"range_min": { "type": "integer", "minimum": 1 },
+									"range_max": { "type": "integer", "minimum": 1 }
+								},
+								"additionalProperties": false
+							}
+						]
+					},
+					{ "type": "number", "exclusiveMinimum": 0 }
+				],
+				"additionalItems": false
+			}
+		},
+		"direction": {
+			"type": "string",
+			"enum": ["UP", "DOWN"]
+		},
+		"may_place_on": {
+			"type": "array",
+			"items": { "$ref": "../../general/blockDescriptor.json" }
+		},
+		"may_replace": {
+			"type": "array",
+			"items": { "$ref": "../../general/blockDescriptor.json" }
+		}
+	},
+	"oneOf": [
+		{ "required": ["height_range"], "not": { "required": ["weighted_heights"] } },
+		{ "required": ["weighted_heights"], "not": { "required": ["height_range"] } }
+	],
+	"additionalProperties": false
+}

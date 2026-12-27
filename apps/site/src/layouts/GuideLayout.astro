@@ -1,0 +1,37 @@
+---
+import BaseLayout from './BaseLayout.astro'
+import Header from '../components/Header.astro'
+import Footer from '../components/Footer.astro'
+import Container from '../components/Container.astro'
+import type { Crumb } from '../lib/docs'
+import { breadcrumbData, pageTitle } from '../lib/seo'
+import '../styles/guides.css'
+
+interface Props {
+  headline: string
+  description: string
+  /** The way to this page, ending with it. */
+  breadcrumb: Crumb[]
+}
+const { headline, description, breadcrumb } = Astro.props
+---
+<BaseLayout title={pageTitle(headline)} description={description} data={breadcrumbData(breadcrumb, Astro.site!)}>
+  <div class="flex min-h-svh flex-col">
+    <Header />
+    <main class="flex-1">
+      <Container width="wide" class="py-10 lg:py-14">
+        <header class="mb-10 max-w-[52rem]">
+          {breadcrumb.length > 1 && (
+            <nav class="mb-3 text-[0.95rem]" aria-label="Breadcrumb">
+              <a href={breadcrumb[0]!.href} class="transition-colors hover:text-[var(--ink)]">{breadcrumb[0]!.label}</a>
+            </nav>
+          )}
+          <h1 class="text-[clamp(2.6rem,6vw,4.5rem)] leading-[0.98] font-semibold tracking-[-0.052em] text-balance text-[var(--ink)]">{headline}</h1>
+          <p class="mt-5 max-w-[44rem] text-[1.25rem] leading-[1.4] text-pretty">{description}</p>
+        </header>
+        <slot />
+      </Container>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

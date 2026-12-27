@@ -1,0 +1,45 @@
+{
+  "matcher-paired.jsonl:minified_1m": {
+    "baseline": 68.440125,
+    "candidate": 2.557042,
+    "improvementPercent": 96.2638262276698,
+    "compilerCpuMin": 384.8,
+    "compilerCpuMax": 571.1999999999999
+  },
+  "matcher-paired.jsonl:minified_256k": {
+    "baseline": 36.82975,
+    "candidate": 1.0955,
+    "improvementPercent": 97.02550248101059,
+    "compilerCpuMin": 399.40000000000003,
+    "compilerCpuMax": 571.1999999999999
+  },
+  "matcher-paired.jsonl:ordinary_10k": {
+    "baseline": 1.887542,
+    "candidate": 1.583125,
+    "improvementPercent": 16.12769411223698,
+    "compilerCpuMin": 294.00000000000006,
+    "compilerCpuMax": 382.9
+  },
+  "session-final-delayed-paired.jsonl:session": {
+    "baseline": 4267.625583,
+    "candidate": 1604.322375,
+    "improvementPercent": 62.4071431807236,
+    "metadata": 13745,
+    "reads": 13710,
+    "directories": 6,
+    "cancelled": 2,
+    "compilerCpuMin": 0,
+    "compilerCpuMax": 182.9
+  },
+  "session-final-native-paired.jsonl:session": {
+    "baseline": 77.81775,
+    "candidate": 76.512166,
+    "improvementPercent": 1.6777457585191224,
+    "metadata": 30003,
+    "reads": 10000,
+    "directories": 6,
+    "cancelled": 0,
+    "compilerCpuMin": 15.3,
+    "compilerCpuMax": 189.3
+  }
+}

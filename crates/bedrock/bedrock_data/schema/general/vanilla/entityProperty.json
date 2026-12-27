@@ -1,0 +1,30 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"enum": [
+		"minecraft:armadillo_state",
+		"minecraft:can_move",
+		"minecraft:chest_interaction",
+		"minecraft:climate_variant",
+		"minecraft:creaking_state",
+		"minecraft:creaking_swaying_ticks",
+		"minecraft:has_flower",
+		"minecraft:has_increased_max_health",
+		"minecraft:has_nectar",
+		"minecraft:has_rider_mounted",
+		"minecraft:is_armorable",
+		"minecraft:is_becoming_statue",
+		"minecraft:is_mode_switcher_enabled",
+		"minecraft:is_playing_idle_ground_sound",
+		"minecraft:is_ranged_mode",
+		"minecraft:is_riding_camel_husk",
+		"minecraft:is_riding_zombie_horse",
+		"minecraft:is_waxed",
+		"minecraft:oxidation_level",
+		"minecraft:sound_variant",
+		"minecraft:sulfur_cube_archetype",
+		"minecraft:variant",
+		"minecraft:was_upgraded_to_1_21_100",
+		"minecraft:was_upgraded_to_1_21_130"
+	]
+}

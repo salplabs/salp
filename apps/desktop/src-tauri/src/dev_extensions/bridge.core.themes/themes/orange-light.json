@@ -1,0 +1,54 @@
+{
+  "$schema": "https://salp.app/schemas/theme.v1.schema.json",
+  "schemaVersion": 1,
+  "mode": "light",
+  "ui": {
+    "background": "#ffffff",
+    "backgroundMuted": "#f5f5f5",
+    "backgroundElevated": "#ffffff",
+    "backgroundAccented": "#f3e7ec",
+    "backgroundInverted": "#402b36",
+    "border": "#eadde3",
+    "borderMuted": "#f3e7ec",
+    "borderAccented": "#8f6978",
+    "borderInverted": "#402b36",
+    "text": "#000000",
+    "textMuted": "#6b5b62",
+    "textToned": "#402b36",
+    "textHighlighted": "#000000",
+    "textInverted": "#ffffff",
+    "primary": "#dd7230",
+    "secondary": "#dd7230",
+    "success": "#91bb5b",
+    "info": "#57e4ac",
+    "warning": "#dd7230",
+    "error": "#d24358"
+  },
+  "editor": {
+    "background": "#ffffff",
+    "foreground": "#000000",
+    "selection": "#dd723033",
+    "activeLine": "#f3e7ec",
+    "cursor": "#000000",
+    "gutter": "#6b5b62",
+    "syntax": {
+      "comment": "#cc77ff",
+      "name": "#91bb5b",
+      "type": "#91bb5b",
+      "property": "#91bb5b",
+      "function": "#91bb5b",
+      "string": "#e4c15b",
+      "number": "#57e4ac",
+      "keyword": "#d24358",
+      "operator": "#402b36",
+      "punctuation": "#6b5b62",
+      "meta": "#e4c15b",
+      "invalid": "#d24358"
+    },
+    "brackets": ["#dd7230", "#a855f7", "#2a9d6f"]
+  },
+  "chrome": {
+    "glow": "#dd723033",
+    "glowFar": "#57e4ac1f"
+  }
+}

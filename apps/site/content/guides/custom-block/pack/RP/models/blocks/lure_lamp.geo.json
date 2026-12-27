@@ -1,0 +1,95 @@
+{
+  "format_version": "1.21.0",
+  "minecraft:geometry": [
+    {
+      "description": {
+        "identifier": "geometry.lure_lamp",
+        "texture_width": 32,
+        "texture_height": 32,
+        "visible_bounds_width": 2,
+        "visible_bounds_height": 1.5,
+        "visible_bounds_offset": [0, 0.5, 0]
+      },
+      "bones": [
+        {
+          "name": "base",
+          "pivot": [0, 0, 0],
+          "cubes": [
+            {
+              "origin": [-6, 0, -6],
+              "size": [12, 3, 12],
+              "uv": {
+                "north": { "uv": [0, 0], "uv_size": [12, 3] },
+                "east": { "uv": [12, 0], "uv_size": [12, 3] },
+                "south": { "uv": [0, 15], "uv_size": [12, 3] },
+                "west": { "uv": [12, 0], "uv_size": [12, 3] },
+                "up": { "uv": [0, 3], "uv_size": [12, 12] },
+                "down": { "uv": [12, 3], "uv_size": [12, 12] }
+              }
+            }
+          ]
+        },
+        {
+          "name": "stalk",
+          "pivot": [0, 3, 4],
+          "cubes": [
+            {
+              "origin": [-1.5, 2.5, 3],
+              "size": [3, 11, 2],
+              "uv": {
+                "north": { "uv": [24, 0], "uv_size": [3, 11] },
+                "east": { "uv": [27, 0], "uv_size": [2, 11] },
+                "south": { "uv": [29, 0], "uv_size": [3, 11] },
+                "west": { "uv": [27, 0], "uv_size": [2, 11] },
+                "up": { "uv": [28, 11], "uv_size": [3, 2] }
+              }
+            },
+            {
+              "origin": [-1, 11.8, -5],
+              "size": [2, 2, 10],
+              "uv": {
+                "north": { "uv": [28, 15], "uv_size": [2, 2] },
+                "east": { "uv": [12, 15], "uv_size": [10, 2] },
+                "south": { "uv": [30, 15], "uv_size": [2, 2] },
+                "west": { "uv": [12, 15], "uv_size": [10, 2] },
+                "up": { "uv": [24, 11], "uv_size": [2, 10] },
+                "down": { "uv": [26, 11], "uv_size": [2, 10] }
+              },
+              "pivot": [0, 12.8, 5],
+              "rotation": [-12, 0, 0]
+            }
+          ]
+        },
+        {
+          "name": "lantern",
+          "pivot": [0, 14, -4],
+          "cubes": [
+            {
+              "origin": [-2, 12, -6],
+              "size": [4, 2, 4],
+              "uv": {
+                "north": { "uv": [18, 24], "uv_size": [4, 2] },
+                "east": { "uv": [22, 24], "uv_size": [4, 2] },
+                "south": { "uv": [26, 24], "uv_size": [4, 2] },
+                "west": { "uv": [22, 24], "uv_size": [4, 2] },
+                "up": { "uv": [18, 26], "uv_size": [4, 4] }
+              }
+            },
+            {
+              "origin": [-3, 6, -7],
+              "size": [6, 6, 6],
+              "uv": {
+                "north": { "uv": [0, 18], "uv_size": [6, 6], "material_instance": "glow" },
+                "east": { "uv": [6, 18], "uv_size": [6, 6], "material_instance": "glow" },
+                "south": { "uv": [12, 18], "uv_size": [6, 6], "material_instance": "glow" },
+                "west": { "uv": [6, 18], "uv_size": [6, 6], "material_instance": "glow" },
+                "up": { "uv": [0, 24], "uv_size": [6, 6], "material_instance": "glow" },
+                "down": { "uv": [6, 24], "uv_size": [6, 6], "material_instance": "glow" }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

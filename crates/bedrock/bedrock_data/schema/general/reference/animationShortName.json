@@ -1,0 +1,32 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "A name an entity gives its animations and animation controllers.",
+	"type": "string",
+	"definitions": {
+		"own": {
+			"description": "Names the entities that run this controller have. Any name passes when Salp knows none.",
+			"x-salp-reference": {
+				"kind": "entity",
+				"key": "animation",
+				"usedBy": {
+					"kinds": [
+						"entity"
+					],
+					"key": "animationIdentifier"
+				}
+			}
+		}
+	},
+	"if": {
+		"$ref": "#/definitions/own"
+	},
+	"then": {
+		"x-salp-reference": {
+			"kind": "entity",
+			"key": "animation"
+		}
+	},
+	"else": {
+		"$ref": "#/definitions/own"
+	}
+}

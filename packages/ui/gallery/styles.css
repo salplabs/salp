@@ -1,0 +1,8 @@
+/* First, so ui-sdk's runtime CSS ranks below ours. */
+@layer ui-sdk;
+@import 'tailwindcss' source(none) theme(static);
+@import '../src/tailwind.css';
+@source ".";
+@source "../src";
+@source not "./**/*.test.{ts,tsx}";
+@source not "../src/**/*.test.{ts,tsx}";

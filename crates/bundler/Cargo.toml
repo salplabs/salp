@@ -1,0 +1,27 @@
+[package]
+name = "salp_bundler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Portable Oxc-based JavaScript and TypeScript ESM bundling"
+
+[dependencies]
+salp_fs = { workspace = true, default-features = false }
+camino = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+globset = { workspace = true }
+smallvec.workspace = true
+oxc = { version = "0.164.0", features = ["full"] }
+oxc_resolver = { version = "11.25.1", default-features = false }
+oxc_sourcemap = "11.0.0"
+
+[dev-dependencies]
+rquickjs = { workspace = true, features = ["loader"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+salp_fs = { workspace = true, features = ["native"] }
+salp_script = { workspace = true, features = ["native-quickjs"] }
+tempfile = "3.27.0"

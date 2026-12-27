@@ -1,0 +1,31 @@
+name: Attach Salp exports
+description: Attach a successful version-tag build to its GitHub release, creating a draft if needed.
+inputs:
+  exports:
+    description: The exports output of the Salp build job in this workflow.
+    required: true
+  token:
+    description: GitHub token with contents write permission.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Select Minecraft files
+      id: select
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/release.mjs" select
+      env:
+        SALP_TAG_DELETED: ${{ github.event.deleted }}
+        INPUT_EXPORTS: ${{ inputs.exports }}
+    - uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ steps.select.outputs.ids }}
+        path: ${{ steps.select.outputs.directory }}
+    - name: Attach Minecraft files
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/../src/release.mjs" attach
+      env:
+        SALP_TAG_DELETED: ${{ github.event.deleted }}
+        INPUT_EXPORTS: ${{ inputs.exports }}
+        INPUT_DIRECTORY: ${{ steps.select.outputs.directory }}
+        INPUT_TOKEN: ${{ inputs.token }}

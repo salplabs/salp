@@ -1,0 +1,13 @@
+{
+  "name": "builtins",
+  "namespace": "demo",
+  "targetVersion": "1.21.90",
+  "packs": { "behaviorPack": "packs/BP", "resourcePack": "packs/RP" },
+  "salp": {
+    "build": {
+      "loaders": [
+        { "name": "script", "include": ["packs/BP/scripts/**/*.ts", "packs/BP/scripts/**/*.js"], "options": {"bundle": false} }
+      ]
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Aim Assist Preset",
+	"required": ["format_version", "minecraft:aim_assist_preset"],
+	"allOf": [
+		{
+			"properties": {
+				"format_version": {
+					"anyOf": [{ "x-salp-version": { "target": true } }, { "const": "1.21.50" }]
+				}
+			}
+		},
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.50" } },
+			"$ref": "./definition.json"
+		}
+	]
+}

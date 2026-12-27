@@ -1,0 +1,209 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "Names a client entity or attachable gives its animations, particles and sounds.",
+	"definitions": {
+		"animation": {
+			"type": "string",
+			"if": {
+				"$ref": "#/definitions/own_animation"
+			},
+			"then": {
+				"anyOf": [
+					{
+						"x-salp-reference": {
+							"kind": "clientEntity",
+							"key": "animationReference"
+						}
+					},
+					{
+						"x-salp-reference": {
+							"kind": "attachable",
+							"key": "animationReference"
+						}
+					},
+					{
+						"$ref": "../vanilla/clientShortName.json#/definitions/animation"
+					},
+					{
+						"description": "An animation or controller by its own name, which is not checked here.",
+						"type": "string",
+						"pattern": "^(?:controller\\.)?animation\\."
+					}
+				]
+			},
+			"else": {
+				"$ref": "#/definitions/own_animation"
+			}
+		},
+		"own_animation": {
+			"description": "Names the client entities and attachables that run this animation or controller have. Any name passes when Salp knows none.",
+			"anyOf": [
+				{
+					"x-salp-reference": {
+						"kind": "clientEntity",
+						"key": "animationReference",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"x-salp-reference": {
+						"kind": "attachable",
+						"key": "animationReference",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"description": "An animation or controller by its own name, which is not checked here.",
+					"type": "string",
+					"pattern": "^(?:controller\\.)?animation\\."
+				}
+			]
+		},
+		"particle_effect": {
+			"type": "string",
+			"if": {
+				"$ref": "#/definitions/own_particle_effect"
+			},
+			"then": {
+				"anyOf": [
+					{
+						"x-salp-reference": {
+							"kind": "clientEntity",
+							"key": "particleReference",
+							"symbolKey": "particleEffect"
+						}
+					},
+					{
+						"x-salp-reference": {
+							"kind": "attachable",
+							"key": "particleReference",
+							"symbolKey": "particleEffect"
+						}
+					},
+					{
+						"$ref": "../vanilla/clientShortName.json#/definitions/particle_effect"
+					}
+				]
+			},
+			"else": {
+				"$ref": "#/definitions/own_particle_effect"
+			}
+		},
+		"own_particle_effect": {
+			"description": "Names the client entities and attachables that run this animation or controller have. Any name passes when Salp knows none.",
+			"anyOf": [
+				{
+					"x-salp-reference": {
+						"kind": "clientEntity",
+						"key": "particleReference",
+						"symbolKey": "particleEffect",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"x-salp-reference": {
+						"kind": "attachable",
+						"key": "particleReference",
+						"symbolKey": "particleEffect",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				}
+			]
+		},
+		"sound_effect": {
+			"type": "string",
+			"if": {
+				"$ref": "#/definitions/own_sound_effect"
+			},
+			"then": {
+				"anyOf": [
+					{
+						"x-salp-reference": {
+							"kind": "clientEntity",
+							"key": "soundEffectReference",
+							"symbolKey": "soundEffect"
+						}
+					},
+					{
+						"x-salp-reference": {
+							"kind": "attachable",
+							"key": "soundEffectReference",
+							"symbolKey": "soundEffect"
+						}
+					},
+					{
+						"$ref": "../vanilla/clientShortName.json#/definitions/sound_effect"
+					},
+					{
+						"description": "A sound event of `sounds.json`, which published packs also use here.",
+						"$ref": "./soundEvent.json"
+					}
+				]
+			},
+			"else": {
+				"$ref": "#/definitions/own_sound_effect"
+			}
+		},
+		"own_sound_effect": {
+			"description": "Names the client entities and attachables that run this animation or controller have. Any name passes when Salp knows none.",
+			"anyOf": [
+				{
+					"x-salp-reference": {
+						"kind": "clientEntity",
+						"key": "soundEffectReference",
+						"symbolKey": "soundEffect",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"x-salp-reference": {
+						"kind": "attachable",
+						"key": "soundEffectReference",
+						"symbolKey": "soundEffect",
+						"usedBy": {
+							"kinds": [
+								"clientEntity",
+								"attachable"
+							],
+							"key": "animationIdentifier"
+						}
+					}
+				},
+				{
+					"description": "A sound event of `sounds.json`, which published packs also use here.",
+					"$ref": "./soundEvent.json"
+				}
+			]
+		}
+	}
+}

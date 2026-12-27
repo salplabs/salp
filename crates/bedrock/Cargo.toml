@@ -1,0 +1,60 @@
+[package]
+name = "salp_bedrock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bedrock project index, lightning extraction, pack spider and world resources"
+
+[features]
+# Compile the artifacts `cargo bedrock-data` writes into the bundle. Only the
+# bundle compiler enables it; runtime builds only decode them.
+compile = ["salp_bedrock_catalog/compile"]
+# Index the variables Molang expressions read and write (`molang.variables`)
+# with the editor's parser. Language hosts enable it; the world viewer, which
+# ships no language crate, does not, and those rules then yield nothing.
+molang = ["dep:salp_molang"]
+
+[dependencies]
+salp_bedrock_catalog.workspace = true
+salp_bedrock_data.workspace = true
+salp_bedrock_formats.workspace = true
+salp_source = { workspace = true }
+salp_language_analysis.workspace = true
+salp_molang = { workspace = true, optional = true }
+salsa.workspace = true
+salp_fs = { workspace = true }
+salp_protocol = { workspace = true }
+salp_json = { workspace = true }
+salp_syntax = { workspace = true }
+salp_project_config = { workspace = true }
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true }
+indexmap = { workspace = true }
+memchr = { workspace = true }
+oxc = { version = "0.164.0", default-features = false, features = ["ast_visit"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sha2.workspace = true
+criterion = { workspace = true }
+
+[[bench]]
+name = "index"
+harness = false
+
+[[bench]]
+name = "jigsaw"
+harness = false
+
+[[bench]]
+name = "pack_spider"
+harness = false
+
+[[bench]]
+name = "pack_spider_paths"
+harness = false
+
+[[bench]]
+name = "world_blocks"
+harness = false

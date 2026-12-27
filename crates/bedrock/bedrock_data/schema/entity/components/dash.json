@@ -1,0 +1,38 @@
+{
+	"$schema": "https://json-schema.org/draft-07/schema",
+	"anyOf": [
+		{
+			"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.21.110" } },
+			"title": "Dash",
+			"type": "object",
+			"description": "Ability for a ridable entity to dash.",
+			"additionalProperties": false,
+			"properties": {
+				"cooldown_time": {
+					"description": "The dash cooldown in seconds.",
+					"title": "Cooldown Time",
+					"type": "number",
+					"default": 1.0
+				},
+				"horizontal_momentum": {
+					"title": "Horizontal Momentum",
+					"description": "Horizontal momentum of the dash.",
+					"type": "number",
+					"default": 1.0
+				},
+				"vertical_momentum": {
+					"title": "Vertical Momentum",
+					"description": "Vertical momentum of the dash.",
+					"type": "number",
+					"default": 1.0
+				}
+			}
+		},
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.110", "includeBeta": true } },
+			"doNotSuggest": true,
+			"x-salp-removed": true,
+			"deprecationMessage": "Deprecated in favor of minecraft:dash_action (format version: 1.21.110)"
+		}
+	]
+}

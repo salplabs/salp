@@ -1,0 +1,22 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Overbite resources",
+    "description": "What the Overbite looks like",
+    "uuid": "b0078e91-e009-4de5-8922-e6f0547c3484",
+    "version": [1, 0, 1],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "0a88f1b0-e46b-4db0-921f-36dc7b0d2aae",
+      "version": [1, 0, 1]
+    }
+  ],
+  "metadata": {
+    "authors": ["Salp contributors"],
+    "license": "MIT",
+    "url": "https://salp.app/guides/pull-request-previews"
+  }
+}

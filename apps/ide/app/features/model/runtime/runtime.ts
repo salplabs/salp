@@ -1,0 +1,44 @@
+import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import type { BiomeTintPreviewState } from '~/features/biome/model/biomeTintStore'
+import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type {
+  EditorPanelLayoutModel,
+  PanelLayoutOptions
+} from '~/workbench/panels/createEditorPanelLayout'
+import type { FooterHintApi, FooterHintProvider } from '~/workbench/panels/footerHints'
+import type { PreviewResource } from '~/workbench/resources/editorResources'
+import type { Accessor, Signal } from '@solidjs/signals'
+import type { ModelResource } from '../modelEditorResource'
+
+export type CSSProperties = Record<string, string | number | undefined>
+export type Emit<T extends Record<string, unknown[]>> = <K extends keyof T>(
+  event: K,
+  ...args: T[K]
+) => void
+export type ModelRuntime = {
+  resource: Accessor<ModelResource | null | undefined>
+  viewState: Accessor<Record<string, unknown> | null | undefined>
+  updateViewState(edit: (draft: Record<string, unknown>) => void): void
+  panels(
+    descriptors: readonly EditorPanelDescriptor[],
+    initial?: Partial<EditorPanelLayoutState>,
+    options?: PanelLayoutOptions
+  ): EditorPanelLayoutModel
+  footerHints(
+    get: () => FooterHintApi | null | undefined,
+    provider: FooterHintProvider
+  ): { invalidate(): void }
+  biomeTint(
+    context: () => ModelPreviewContext | null | undefined,
+    path: () => string
+  ): { [K in keyof BiomeTintPreviewState]: Signal<BiomeTintPreviewState[K]> }
+  preview<T>(get: () => PreviewResource<T>): {
+    current: Accessor<T | null>
+    snapshot(): T | null
+    begin(): number
+    generation(): number
+    isCurrent(value: number): boolean
+    attach(value: T, generation: number): unknown
+    reset(): void
+  }
+}

@@ -1,0 +1,30 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"type": "object",
+	"description": "Digger item. Component put on items that dig, similar to pickaxes and axes.",
+	"properties": {
+		"use_efficiency": {
+			"type": "boolean",
+			"description": "Use efficiency? Default is set to false."
+		},
+		"destroy_speeds": {
+			"type": "array",
+			"description": "Destroy speed per block.",
+			"items": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"block": {
+						"description": "Blocks/block tags that are broken at the set speed.",
+						"$ref": "../../general/blockDescriptor.json"
+					},
+					"speed": {
+						"type": "number",
+						"description": "Destroy speed of the block."
+					}
+				}
+			}
+		}
+	}
+}

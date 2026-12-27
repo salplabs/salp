@@ -1,0 +1,76 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"description": "Allows the mob to stay in the village and fight mobs hostile to the villagers.",
+	"type": "object",
+	"title": "Defend Village Target",
+	"properties": {
+		"priority": { "$ref": "../general/behaviorPriority.json" },
+		"entity_types": {
+			"title": "Entity Types",
+			"description": "List of entity types that this mob considers valid targets.",
+			"allOf": [
+				{
+					"if": {
+						"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.19.20" } }
+					},
+					"then": { "$ref": "../general/entityTypeLegacy.json" }
+				},
+				{
+					"if": {
+						"x-salp-requires": {
+							"formatVersion": { "minimum": "1.19.20", "includeBeta": true }
+						}
+					},
+					"then": { "$ref": "../general/entityTypeWithReevaluation.json" }
+				}
+			]
+		},
+		"must_reach": { "title": "Must Reach", "type": "boolean" },
+		"attack_chance": {
+			"title": "Attack Chance",
+			"description": "The percentage chance that the entity has to attack aggressors of its village, where 1.0 = 100%.",
+			"type": "number",
+			"default": 0.05
+		},
+		"attack_owner": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } },
+			"title": "Attack Owner",
+			"default": false,
+			"description": "If true, this entity can attack its owner.",
+			"type": "boolean"
+		},
+		"must_see": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } },
+			"title": "Must See",
+			"default": false,
+			"description": "Determines if target-validity requires this entity to be in range only, or both in range and in sight.",
+			"type": "boolean"
+		},
+		"must_see_forget_duration": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } },
+			"title": "Must See Forget Duration",
+			"default": 3,
+			"description": "Time (in seconds) the target must not be seen by this entity to become invalid. Used only if \"must_see\" is true.",
+			"minimum": 0,
+			"type": "number"
+		},
+		"persist_time": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } },
+			"title": "Persist Time",
+			"default": 0,
+			"description": "Time (in seconds) this entity can continue attacking the target after the target is no longer valid.",
+			"minimum": 0,
+			"type": "number"
+		},
+		"within_radius": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } },
+			"title": "Within Radius",
+			"default": 0,
+			"description": "Maximum distance this entity can be from the target when following it, otherwise the target becomes invalid. This value is only used if the entity doesn't declare \"minecraft:follow_range\".",
+			"minimum": 0,
+			"type": "number"
+		},
+		"control_flags": { "$ref": "../general/controlFlag.json" }
+	}
+}

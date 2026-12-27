@@ -1,0 +1,23 @@
+{
+	"id": "material",
+	"icon": "mdi-texture",
+	"detect": {
+		"packType": "resourcePack",
+		"scope": "materials/",
+		"matcher": ["materials/**/*", "materials/*"],
+		"fileExtensions": [".material"]
+	},
+
+	"meta": {
+		"language": "json"
+	},
+
+	"schema": "file:///data/packages/minecraftBedrock/schema/material/main.json",
+	"packSpiderSeed": false,
+	"lightningCache": "material.json",
+	"featureView": {
+		"category": "Materials",
+		"label": "Material",
+		"folderLabel": "Materials"
+	}
+}

@@ -1,0 +1,7 @@
+{
+	"format_version": "1.21.0",
+	"minecraft:entity": {
+		"description": { "identifier": "demo:moth", "is_spawnable": true, "is_summonable": true },
+		"components": { "minecraft:health": { "value": 6, "max": 6 }, "minecraft:physics": {} }
+	}
+}

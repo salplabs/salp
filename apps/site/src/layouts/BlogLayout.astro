@@ -1,0 +1,74 @@
+---
+import { Image } from 'astro:assets'
+import BaseLayout from './BaseLayout.astro'
+import Container from '../components/Container.astro'
+import Footer from '../components/Footer.astro'
+import Header from '../components/Header.astro'
+import PostCard from '../components/blog/PostCard.astro'
+import PostMeta from '../components/blog/PostMeta.astro'
+import PostTags from '../components/blog/PostTags.astro'
+import { blogImage, blogPath, type BlogPost } from '../lib/blog'
+import { blogPostingData, breadcrumbData, pageTitle } from '../lib/seo'
+import { SITE_LINKS } from '../lib/siteLinks'
+import '../styles/blog.css'
+
+/** A blog post: its header and cover, its text, and the way to other posts. */
+interface Props {
+  post: BlogPost
+  /** Posts to offer at the end. */
+  more: BlogPost[]
+}
+const { post, more } = Astro.props
+const { title, headline, description, publishedAt, author, cover, coverAlt } = post.data
+const path = blogPath(post.id)
+const site = Astro.site!
+const data = [
+  blogPostingData({ ...post.data, author: author.name }, path, site),
+  breadcrumbData([{ label: 'Blog', href: SITE_LINKS.blog }, { label: title, href: path }], site)
+]
+---
+<BaseLayout title={pageTitle(headline)} description={description} data={data} publishedAt={publishedAt}>
+  <div class="flex min-h-svh flex-col overflow-x-clip">
+    <Header />
+    <main class="flex-1">
+      <Container width="wide" class="pt-10 lg:pt-14">
+        <article>
+          <header class="post-header">
+            <nav aria-label="Breadcrumb"><a href={SITE_LINKS.blog}>Blog</a></nav>
+            <PostTags post={post} />
+            {/* Keeps words such as add-on on one line. */}
+            <h1>{headline.replaceAll('-', '\u2011')}</h1>
+            <p class="post-dek">{description}</p>
+            <div class="post-byline">
+              <p><strong>{author.name}</strong>{author.role && <span>{author.role}</span>}</p>
+              <PostMeta post={post} />
+            </div>
+          </header>
+          {cover && (
+            <Image
+              class="post-cover"
+              src={blogImage(post.id, cover).image}
+              alt={coverAlt}
+              widths={[960, 1600, 2400, 3200]}
+              sizes="(min-width: 80rem) 76rem, 100vw"
+              quality={95}
+              loading="eager"
+              fetchpriority="high"
+            />
+          )}
+          <div class="docs-prose post">
+            <slot />
+          </div>
+        </article>
+        <nav class="post-more" aria-label="More posts">
+          <div>
+            {more.length > 0 && <h2>Keep reading</h2>}
+            <a href={SITE_LINKS.blog}>All posts</a>
+          </div>
+          {more.map(other => <PostCard post={other} />)}
+        </nav>
+      </Container>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

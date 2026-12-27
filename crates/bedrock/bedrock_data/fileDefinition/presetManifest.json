@@ -1,0 +1,12 @@
+{
+	"id": "presetManifest",
+	"detect": {
+		"matcher": ".bridge/extensions/*/presets/*/manifest.json"
+	},
+	"schema": "file:///data/packages/common/schema/bridge/preset/manifest.json",
+	"featureView": {
+		"category": "Preset Manifests",
+		"label": "Preset Manifest",
+		"folderLabel": "Preset Manifests"
+	}
+}

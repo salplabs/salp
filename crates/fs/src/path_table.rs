@@ -1,0 +1,369 @@
+//! Interned project paths.
+//!
+//! Build structures key the same few thousand paths over and over. A
+//! [`PathTable`] canonicalizes each path once, stores its text in one arena and
+//! hands out a dense [`FileId`]; structures then key by `u32` and index plain
+//! `Vec`s instead of comparing strings. An id stays the same until its owner
+//! releases it, so retained sessions keep ids across rebuilds; a released id
+//! and its text are reused for later paths, so a long session holds only the
+//! paths it still refers to.
+//!
+//! The table also keeps its ids in [`PathKey`] order. Lookups by text are a
+//! binary search, and every directory is one contiguous run of that order.
+//! Callers on hot paths should carry ids instead of looking paths up.
+
+use std::cmp::Ordering;
+use std::fmt;
+
+use camino::Utf8Path;
+
+use crate::path_key::{canonical_path_str, is_canonical, PathKey, PathStr};
+
+/// Dense id of a path in one [`PathTable`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileId(u32);
+
+impl FileId {
+    /// Bounds for range queries over `(FileId, FileId)` pairs.
+    pub const MIN: Self = Self(0);
+    pub const MAX: Self = Self(u32::MAX);
+
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl fmt::Debug for FileId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FileId({})", self.0)
+    }
+}
+
+/// New ids wait in the recent run until it outgrows this share of the
+/// sorted run, so merging stays amortized constant work per path.
+const RECENT_SHARE: usize = 8;
+const MIN_RECENT: usize = 32;
+
+/// Text of released ids is compacted away once it is at least this much and
+/// at least half the arena.
+const MIN_GARBAGE: usize = 4096;
+
+/// Span of a released id.
+const FREE: (u32, u32) = (u32::MAX, u32::MAX);
+
+/// Arena of canonical paths with dense ids that stay stable until released.
+#[derive(Clone, Default)]
+pub struct PathTable {
+    text: String,
+    /// Each id's path as a range of `text`, or [`FREE`].
+    spans: Vec<(u32, u32)>,
+    /// Ids in path order.
+    sorted: Vec<FileId>,
+    /// Ids added since the last merge, also in path order.
+    recent: Vec<FileId>,
+    /// Released ids, reused before new ones.
+    free: Vec<FileId>,
+    /// Bytes of `text` no live id covers.
+    garbage: usize,
+}
+
+impl PathTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Table of `paths` with ids in the order given. Canonical, strictly
+    /// increasing input (a sorted discovery list) is taken as the sorted
+    /// order directly; anything else is interned path by path.
+    pub fn from_paths<I>(paths: I) -> (Self, Vec<FileId>)
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        let mut table = Self::default();
+        let mut ids = Vec::new();
+        let mut ordered = true;
+        for path in paths {
+            let path = path.as_ref();
+            if ordered {
+                let follows = is_canonical(path)
+                    && table.sorted.last().is_none_or(|&last| {
+                        PathStr::new_unchecked(table.str(last)) < PathStr::new_unchecked(path)
+                    });
+                if follows {
+                    let id = table.push_text(path);
+                    table.sorted.push(id);
+                    ids.push(id);
+                    continue;
+                }
+                ordered = false;
+            }
+            ids.push(table.intern(path));
+        }
+        (table, ids)
+    }
+
+    /// Number of ids handed out, released ones included.
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// Number of paths currently interned.
+    pub fn live(&self) -> usize {
+        self.spans.len() - self.free.len()
+    }
+
+    /// A fresh or released id holding `path` at the end of the arena.
+    fn push_text(&mut self, path: &str) -> FileId {
+        let start = u32::try_from(self.text.len()).expect("path arena under 4 GiB");
+        self.text.push_str(path);
+        let span = (
+            start,
+            u32::try_from(self.text.len()).expect("path arena under 4 GiB"),
+        );
+        match self.free.pop() {
+            Some(id) => {
+                self.spans[id.index()] = span;
+                id
+            }
+            None => {
+                self.spans.push(span);
+                FileId(u32::try_from(self.spans.len() - 1).expect("fewer than 2^32 paths"))
+            }
+        }
+    }
+
+    /// Id of `path`, adding it when new.
+    pub fn intern(&mut self, path: impl AsRef<str>) -> FileId {
+        let path = canonical_path_str(path.as_ref());
+        let position = match self.find(&path) {
+            Ok(id) => return id,
+            Err(position) => position,
+        };
+        let id = self.push_text(&path);
+        self.recent.insert(position, id);
+        if self.recent.len() > MIN_RECENT.max(self.sorted.len() / RECENT_SHARE) {
+            self.merge_recent();
+        }
+        id
+    }
+
+    /// Id of `path` when interned.
+    pub fn get(&self, path: impl AsRef<str>) -> Option<FileId> {
+        self.find(&canonical_path_str(path.as_ref())).ok()
+    }
+
+    /// The id of canonical `path`, or its insertion position in `recent`.
+    fn find(&self, path: &str) -> Result<FileId, usize> {
+        let path = PathStr::new_unchecked(path);
+        let search = |run: &[FileId]| run.binary_search_by(|&id| self.cmp_to(id, path));
+        if let Ok(index) = search(&self.sorted) {
+            return Ok(self.sorted[index]);
+        }
+        search(&self.recent).map(|index| self.recent[index])
+    }
+
+    #[inline]
+    fn cmp_to(&self, id: FileId, path: &PathStr) -> Ordering {
+        PathStr::new_unchecked(self.str(id)).cmp(path)
+    }
+
+    fn merge_recent(&mut self) {
+        let mut merged = Vec::with_capacity(self.sorted.len() + self.recent.len());
+        let (mut sorted, mut recent) =
+            (self.sorted.iter().peekable(), self.recent.iter().peekable());
+        while let (Some(&&left), Some(&&right)) = (sorted.peek(), recent.peek()) {
+            if self.cmp_to(left, PathStr::new_unchecked(self.str(right))) == Ordering::Less {
+                merged.push(left);
+                sorted.next();
+            } else {
+                merged.push(right);
+                recent.next();
+            }
+        }
+        merged.extend(sorted.chain(recent));
+        self.sorted = merged;
+        self.recent.clear();
+    }
+
+    /// Forget `ids`, each live and listed once; later paths reuse them. The
+    /// caller guarantees that nothing refers to them any more.
+    pub fn release(&mut self, ids: &[FileId]) {
+        if ids.is_empty() {
+            return;
+        }
+        for &id in ids {
+            let (start, end) = self.spans[id.index()];
+            debug_assert_ne!((start, end), FREE, "{id:?} released twice");
+            self.garbage += (end - start) as usize;
+            self.spans[id.index()] = FREE;
+        }
+        let spans = &self.spans;
+        self.sorted.retain(|id| spans[id.index()] != FREE);
+        self.recent.retain(|id| spans[id.index()] != FREE);
+        self.free.extend_from_slice(ids);
+        if self.garbage >= MIN_GARBAGE && self.garbage * 2 >= self.text.len() {
+            self.compact();
+        }
+    }
+
+    /// Copy live text into a fresh arena; ids keep their values.
+    fn compact(&mut self) {
+        let mut text = String::with_capacity(self.text.len() - self.garbage);
+        for span in &mut self.spans {
+            if *span == FREE {
+                continue;
+            }
+            let start = text.len() as u32;
+            text.push_str(&self.text[span.0 as usize..span.1 as usize]);
+            *span = (start, text.len() as u32);
+        }
+        self.text = text;
+        self.garbage = 0;
+    }
+
+    fn str(&self, id: FileId) -> &str {
+        let (start, end) = self.spans[id.index()];
+        debug_assert_ne!((start, end), FREE, "{id:?} was released");
+        &self.text[start as usize..end as usize]
+    }
+
+    /// Canonical path of `id`.
+    pub fn path(&self, id: FileId) -> &Utf8Path {
+        Utf8Path::new(self.str(id))
+    }
+
+    /// Owned key of `id`, without checking its canonical text again.
+    pub fn key(&self, id: FileId) -> PathKey {
+        PathKey::from_canonical(self.str(id))
+    }
+
+    /// Every id handed out, in id order, released ones included; their slots
+    /// in id-indexed columns are empty.
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = FileId> {
+        (0..self.spans.len() as u32).map(FileId)
+    }
+
+    /// Whether `id` holds a path rather than being released.
+    pub fn is_live(&self, id: FileId) -> bool {
+        self.spans.get(id.index()).is_some_and(|&span| span != FREE)
+    }
+}
+
+impl fmt::Debug for PathTable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(
+                self.ids()
+                    .filter(|&id| self.is_live(id))
+                    .map(|id| (id, self.str(id))),
+            )
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interning_is_canonical_and_stable() {
+        let mut table = PathTable::new();
+        let a = table.intern("BP/entities/a.json");
+        let b = table.intern("BP\\entities\\b.json");
+        assert_ne!(a, b);
+        assert_eq!(table.intern("BP/./entities/a.json"), a);
+        assert_eq!(table.get("BP/entities/b.json"), Some(b));
+        assert_eq!(table.get("BP/entities/c.json"), None);
+        assert_eq!(table.path(b), "BP/entities/b.json");
+        assert_eq!(table.path(a), "BP/entities/a.json");
+        assert_eq!(table.len(), 2);
+    }
+
+    #[test]
+    fn lookups_find_paths_on_both_sides_of_a_merge() {
+        let mut table = PathTable::new();
+        // Interleaved order forces merges to interleave both runs.
+        let paths: Vec<String> = (0..500)
+            .map(|index| format!("BP/{}/entity-{index}.json", index % 7))
+            .collect();
+        let ids: Vec<_> = paths.iter().map(|path| table.intern(path)).collect();
+        assert!(!table.sorted.is_empty() && table.sorted.len() + table.recent.len() == 500);
+        for (path, id) in paths.iter().zip(&ids) {
+            assert_eq!(table.get(path), Some(*id));
+            assert_eq!(table.intern(path), *id);
+            assert_eq!(table.path(*id), path.as_str());
+        }
+        assert_eq!(table.get("BP/0"), None);
+        table.merge_recent();
+        let order: Vec<_> = table.sorted.iter().map(|&id| table.key(id)).collect();
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn sorted_input_is_taken_in_order_and_unsorted_input_interned() {
+        let (table, ids) = PathTable::from_paths(["a", "a/b", "a-b"]);
+        assert_eq!(ids, [FileId(0), FileId(1), FileId(2)]);
+        assert_eq!(table.sorted, ids);
+        assert!(table.recent.is_empty());
+
+        let (table, ids) = PathTable::from_paths(["b", "a", "a\\c", "b"]);
+        assert_eq!(ids, [FileId(0), FileId(1), FileId(2), FileId(0)]);
+        assert_eq!(table.get("a/c"), Some(FileId(2)));
+        assert_eq!(table.get("b"), Some(FileId(0)));
+    }
+
+    #[test]
+    fn a_path_that_is_not_canonical_ends_the_sorted_input() {
+        let (table, ids) = PathTable::from_paths(["a", "b\\c", "b//d", "c/"]);
+        assert_eq!(ids, [FileId(0), FileId(1), FileId(2), FileId(3)]);
+        assert_eq!(table.path(ids[1]), "b/c");
+        assert_eq!(table.path(ids[3]), "c");
+    }
+
+    #[test]
+    fn order_places_directories_before_name_prefixed_siblings() {
+        let mut table = PathTable::new();
+        for path in ["a-b", "a/c", "a", "a/b/c"] {
+            table.intern(path);
+        }
+        table.merge_recent();
+        let order: Vec<_> = table.sorted.iter().map(|&id| table.str(id)).collect();
+        assert_eq!(order, ["a", "a/b/c", "a/c", "a-b"]);
+    }
+
+    #[test]
+    fn released_ids_are_reused_and_their_text_compacted() {
+        let mut table = PathTable::new();
+        let ids = (0..200)
+            .map(|index| table.intern(format!("BP/entities/entity-{index:03}.json")))
+            .collect::<Vec<_>>();
+        let kept = ids[7];
+        let released = ids
+            .iter()
+            .copied()
+            .filter(|&id| id != kept)
+            .collect::<Vec<_>>();
+        let arena = table.text.len();
+        table.release(&released);
+        assert_eq!(table.live(), 1);
+        assert!(!table.is_live(ids[0]) && table.is_live(kept));
+        assert!(table.text.len() < arena / 10, "garbage was compacted");
+        assert_eq!(table.path(kept), "BP/entities/entity-007.json");
+        assert_eq!(table.get("BP/entities/entity-000.json"), None);
+
+        // New paths take released ids instead of growing the table.
+        let reused = table.intern("RP/textures/a.png");
+        assert!(released.contains(&reused));
+        assert_eq!(table.len(), 200);
+        assert_eq!(table.get("RP/textures/a.png"), Some(reused));
+        assert_eq!(table.intern("BP/entities/entity-007.json"), kept);
+        table.merge_recent();
+        let order: Vec<_> = table.sorted.iter().map(|&id| table.str(id)).collect();
+        assert_eq!(order, ["BP/entities/entity-007.json", "RP/textures/a.png"]);
+    }
+}

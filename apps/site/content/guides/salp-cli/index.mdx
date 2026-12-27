@@ -1,0 +1,212 @@
+---
+title: The Salp CLI
+headline: How to make a Minecraft Bedrock add-on from the terminal
+description: 'Make a Minecraft Bedrock add-on with your own editor and the free Salp CLI: write a script, check it, test it in the game as you save, and export it.'
+download: depth-gauge
+order: 2
+---
+
+This is a depth gauge. It counts the meters while you dive, and the deeper you go, the less reassuring it gets.
+
+It is one small script, and you write it in the editor you already have. The Salp CLI does the rest in a terminal: it sets up the project, finds mistakes, builds on every save and packs the finished add-on (or "addon", as most people type it). It is a single program for macOS, Windows and Linux, and it is free and open source.
+
+## Install it
+
+On macOS and Linux:
+
+```sh
+curl --fail --location https://raw.githubusercontent.com/salpland/salp/main/scripts/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/salpland/salp/main/scripts/install.ps1 | iex
+```
+
+Open a new terminal and run `salp --version`. If it answers with a number, it works. [Installation](/docs/getting-started/installation) has everything else, from updates to building Salp yourself.
+
+<Scene guide="salp-cli">
+<Step>
+
+## Create the project
+
+```sh
+salp create depth-gauge
+```
+
+Salp asks a few questions. Two answers matter here, and **Enter** is fine for all the others:
+
+```text
+Project type (comma-separated) [addon]: behavior
+Namespace: depths
+```
+
+The gauge only does something and looks like nothing, so it needs a behavior pack and no resource pack. The namespace goes in front of every name in your add-on. Then you get this:
+
+```text
+✓ Created project `depth-gauge`
+  Next steps
+    cd depth-gauge
+    salp dev
+```
+
+Inside are the pack in `BP/`, a `config.json` for Salp and two [GitHub workflows](/guides/pull-request-previews). Once both are on your default branch, GitHub checks each pull request and updates one comment with the add-on download.
+
+</Step>
+<Step>
+
+## Write the script
+
+Go into the folder and open it in your editor. With VS Code, that is:
+
+```sh
+cd depth-gauge
+code .
+```
+
+First, tell Minecraft that this pack has a script. In `BP/manifest.json`, the module in the `modules` list has the type `data`. Replace that line with these three, and leave its `uuid` and `version` as they are:
+
+<PackFile file="salp-cli/pack/BP/manifest.json" from='"type"' to='"entry"' />
+
+Then add the Script API after the `modules` list, with a comma between the two:
+
+<PackFile file="salp-cli/pack/BP/manifest.json" from='"dependencies"' />
+
+Now create `BP/scripts/main.js`:
+
+<PackFile file="salp-cli/pack/BP/scripts/main.js" />
+
+Every ten ticks, which is twice a second, it looks at each player. Whoever is in water gets their depth above the hotbar, with a remark that gets worse every ten meters. In a normal world, the sea starts at height 62.
+
+The first line is for you, not for Minecraft. It makes your editor and Salp check the script against the game's Script API. If you prefer TypeScript, call the file `main.ts` and leave that line out. Salp turns it into JavaScript when it builds.
+
+</Step>
+<Step>
+
+## Check it
+
+```sh
+salp check
+```
+
+This looks through the whole project: the JSON files, the names they use, and the script. If everything is fine, the answer is short:
+
+```text
+✓ Check clean  61ms
+  Project  depth-gauge
+  Checked  5 file(s)
+```
+
+If not, it shows you the place. This is what a missing `s` in `getAllPlayers` looks like:
+
+```text
+⚠ std/typescript/check
+  × Property 'getAllPlayer' does not exist on type 'World'. Did you mean
+  │ 'getAllPlayers'?
+   ╭─[BP/scripts/main.js:8:30]
+ 7 │ system.runInterval(() => {
+ 8 │   for (const player of world.getAllPlayer()) {
+   ·                              ────────────
+ 9 │     const depth = SEA_LEVEL - Math.floor(player.location.y);
+   ╰────
+
+✗ Check failed  69ms
+```
+
+In the game, the same mistake is a gauge that never shows up.
+
+Some problems have a safe fix, and `salp check --fix` applies it for you. The [list of options](/docs/cli/commands#salp-check) has the rest.
+
+</Step>
+<Step>
+
+## Test it while you write
+
+```sh
+salp dev
+```
+
+This builds the add-on, and builds it again every time you save. It keeps running, so give it a terminal of its own.
+
+Where the add-on goes depends on your computer:
+
+- **On Windows**, it goes straight into Minecraft.
+- **On macOS and Linux**, there is no official Bedrock app, so Salp asks where you want to test. **Send to Device** shows a QR code: scan it with a phone or tablet in the same network and open the download with Minecraft. **Dedicated Server** runs a [local server](/docs/app/dedicated-server) that phones, tablets and consoles can join, and it gets every build by itself.
+
+```text
+Minecraft wasn't found on this computer. Where do you want to test?
+  1  Dedicated Server  phones, tablets and consoles join over your network
+  2  Send to Device    scan a QR code and install each build on a phone or tablet
+  3  Only build        packs go to target/packs
+Choose 1 to 3 [1]:
+```
+
+Salp remembers the answer. `salp dev --choose` asks again.
+
+Create a new world, turn on the pack, whose name now ends in **[dev]**, and allow cheats. Then jump into the sea:
+
+- Just below the surface, it says **1 m down. Lovely.**
+- From 30 meters on, it knows your name.
+
+Now change one of the remarks and save. The terminal answers before you have switched windows:
+
+```text
+✓ Build complete  8ms
+```
+
+If you play on the same Windows computer, `salp dev` also offers to connect Minecraft. Say yes once, and the worlds you open from then on [reload after every build](/docs/cli/commands#live-reload), so the new remark shows up while you are still in the water.
+
+Stop it with **Ctrl+C**.
+
+</Step>
+<Step>
+
+## Give it to somebody
+
+```sh
+salp export
+```
+
+```text
+✓ Exported target/depth-gauge-v0_0_1.mcaddon
+```
+
+That file is the finished add-on. Whoever opens it gets the pack in Minecraft, on a phone too.
+
+Minecraft only takes a file as an update if its version is higher. So when you have changed something and want to share it, raise the version first:
+
+```sh
+salp version patch
+salp export
+```
+
+The second file is `depth-gauge-v0_0_2.mcaddon`, and it replaces the first one wherever somebody installed it.
+
+</Step>
+</Scene>
+
+## A normal day
+
+After that, it is mostly two terminals. One runs `salp dev`, the other one these:
+
+| Command | When |
+| --- | --- |
+| `salp check` | Before you commit. |
+| `salp fmt` | To tidy up all JSON files. |
+| `salp version patch` | When you have changed something people already have. |
+| `salp export` | When somebody should get it. |
+
+The [command reference](/docs/cli/commands) lists every command. If your editor can use a language server, [`salp lsp`](/docs/cli/overview#editor-integration) also brings Salp's completions for Bedrock's JSON files into it.
+
+A project from the terminal is the same as one from the [Salp app](/guides/salp-app). When you want to draw a texture or build a model, open the folder there. Your files don't change.
+
+## Make it yours
+
+Three changes that are quick to try:
+
+- Write more remarks. The script counts them, so ten remarks last for 100 meters.
+- Swap `setActionBar` for `setTitle`, for divers who don't take hints.
+- Turn it around for mountaineers: drop the part about water, and count up from 100 instead of down from 62.
+
+You can also skip the typing. [Download the finished depth gauge](/downloads/depth-gauge.mcaddon) and open it in Minecraft, or read its script first. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.

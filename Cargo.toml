@@ -1,0 +1,192 @@
+[workspace]
+members = ["crates/*", "extensions/yaml", "extensions/blockbench", "apps/desktop/src-tauri"]
+# Plain `cargo build` and `cargo run` build the CLI. The feature anchor compiles
+# nothing itself; it lets them share dependencies with `cargo test-crate`.
+# salp_wasm is built with: cargo build -p salp_wasm --target wasm32-unknown-unknown
+default-members = ["crates/cli", "crates/dev_features"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+repository = "https://github.com/salpland/salp"
+rust-version = "1.101"
+
+[workspace.dependencies]
+salp_editor_types = { path = "crates/editor_types" }
+salp_host = { path = "crates/host" }
+salp_bundler = { path = "crates/bundler" }
+salp_language_analysis = { path = "crates/language_analysis" }
+smallvec = "1.16.7"
+memchr = "2.8.4"
+salp_protocol = { path = "crates/protocol" }
+salp_knowledge = { path = "crates/knowledge" }
+salp_service = { path = "crates/service", default-features = false }
+salp_workspace = { path = "crates/workspace", default-features = false }
+salp_fs = { path = "crates/fs", default-features = false }
+salp_cache = { path = "crates/cache", default-features = false }
+salp_json = { path = "crates/json" }
+salp_extension = { path = "crates/extension" }
+salp_extension_yaml = { path = "extensions/yaml", default-features = false }
+salp_extension_blockbench = { path = "extensions/blockbench" }
+salp_extension_host = { path = "crates/extension_host" }
+salp_bundled_extensions = { path = "crates/bundled_extensions" }
+salp_bedrock = { path = "crates/bedrock" }
+salp_bedrock_catalog = { path = "crates/bedrock_catalog" }
+salp_bedrock_formats = { path = "crates/bedrock_formats" }
+salp_bedrock_data = { path = "crates/bedrock_data" }
+salp_analysis = { path = "crates/analysis", default-features = false }
+salp_typescript = { path = "crates/typescript" }
+salp_lsp = { path = "crates/lsp", default-features = false }
+salp_lint = { path = "crates/lint", default-features = false }
+salp_molang = { path = "crates/molang" }
+salp_mcfunction = { path = "crates/mcfunction" }
+salp_project_config = { path = "crates/project_config" }
+salp_pipeline = { path = "crates/pipeline" }
+salp_export = { path = "crates/export" }
+salp_dash = { path = "crates/dash", default-features = false }
+salp_project = { path = "crates/project", default-features = false }
+salp_script = { path = "crates/script", default-features = false }
+salp_std = { path = "crates/std", default-features = false }
+salp_world = { path = "crates/world" }
+salp_bds = { path = "crates/bds" }
+salp_text = { path = "crates/text" }
+salp_syntax = { path = "crates/syntax" }
+salp_source = { path = "crates/source" }
+
+camino = "1.2.6"
+salsa = "0.29.0"
+globset = "0.4.22"
+icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+ignore = "0.4.35"
+indexmap = { version = "2.15.0", features = ["serde"] }
+rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
+sha2 = "0.11.3"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+# Block texture tiles: pure-Rust PNG decoding for native and WASM services.
+png = { version = "0.18.1", default-features = false }
+# Bedrock bundles: the pure-Rust decoder runs everywhere; only the native
+# bundle compiler links the C encoder, since ruzstd only encodes its fastest level.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+zstd = { version = "0.14.6", default-features = false }
+base64 = "0.23.1"
+thiserror = "2.0.24"
+miette = { version = "7.6.0" }
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync"] }
+clap = { version = "4.6.10", features = ["derive", "string"] }
+clap_complete = "4.6.12"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+uuid = { version = "1.30.0", features = ["v4", "js"] }
+notify = "9.0.1"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+criterion = "0.8.2"
+rayon = "1.12.0"
+regex = "1.13.2"
+web-time = "1.1.0"
+lsp-types = "0.97.0"
+lsp-server = "0.10.0"
+
+[profile.dev]
+# Development uses the fast-release workflow: optimized, incremental code with
+# many codegen units and no LTO. Edit rebuilds and test runs are faster than at
+# opt-level 0 (a salp_json edit rebuilds the CLI in ~5 s instead of ~7 s, and
+# salp_project tests rebuild in ~3 s instead of ~7 s); only clean builds cost
+# more. Debug assertions and overflow checks stay on for tests and checkouts.
+# Limited debug info keeps backtraces useful without full debug-info cost.
+# Test builds inherit these settings. For a debugger that shows every local,
+# build with `CARGO_PROFILE_DEV_OPT_LEVEL=0`.
+opt-level = 3
+codegen-units = 16
+debug = 1
+incremental = true
+split-debuginfo = "unpacked"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Drops the symbol table only; generated code is unchanged. Do not add
+# `panic = "abort"` or a size-oriented opt-level: the analysis worker and
+# debugger rely on `catch_unwind`, and the hot paths stay at opt-level 3.
+strip = "symbols"
+
+[profile.release.package."*"]
+opt-level = 3
+
+# Optimized builds for iterating on performance work, never for shipping.
+# Release's thin LTO, single codegen unit and non-incremental builds make a
+# one-line CLI change cost ~100 s to rebuild; this profile takes ~2 s and keeps
+# line tables for `sample`/Instruments. Incremental codegen inlines less, so
+# results run up to ~10% slower than release: decide with release benches.
+# `CARGO_PROFILE_FAST_RELEASE_INCREMENTAL=false` measures within ~1.5% of
+# release at ~20-70 s per rebuild. More codegen units did not rebuild faster.
+[profile.fast-release]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+strip = "none"
+debug = "line-tables-only"
+
+# Size-optimized release profile for shipped wasm32 artifacts. WASM already
+# aborts on panic (`unreachable`), so `panic = "abort"` and `opt-level = "s"`
+# shrink cold code (`tsrs`, serialization, error formatting) while keeping the
+# hot parser, schema validator, analysis, and world meshing crates at level 3.
+[profile.wasm-release]
+inherits = "release"
+lto = "fat"
+panic = "abort"
+opt-level = "s"
+codegen-units = 1
+strip = "symbols"
+
+[profile.wasm-release.package."*"]
+opt-level = "s"
+
+[profile.wasm-release.package.salp_json]
+opt-level = 3
+
+[profile.wasm-release.package.salp_bedrock_catalog]
+opt-level = 3
+
+[profile.wasm-release.package.salp_bedrock]
+opt-level = 3
+
+[profile.wasm-release.package.salp_molang]
+opt-level = 3
+
+[profile.wasm-release.package.salp_mcfunction]
+opt-level = 3
+
+[profile.wasm-release.package.salp_analysis]
+opt-level = 3
+
+[profile.wasm-release.package.salp_world]
+opt-level = 3
+
+[profile.wasm-release.package.salp_bedrock_data]
+opt-level = 3
+
+[profile.wasm-release.package.salp_lsp]
+opt-level = 3
+
+[profile.wasm-release.package.salp_language_analysis]
+opt-level = 3
+
+[profile.wasm-release.package.salp_syntax]
+opt-level = 3
+
+[profile.wasm-release.package.ruzstd]
+opt-level = 3
+
+[profile.wasm-release.package.salsa]
+opt-level = 3
+
+[profile.wasm-release.package.serde_json]
+opt-level = 3
+
+[profile.wasm-release.package.tsrs_checker]
+opt-level = 3

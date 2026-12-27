@@ -1,0 +1,536 @@
+import { describe, expect, it, vi } from 'vite-plus/test'
+import { createHandleFileSystem, type DirectoryEntriesHandle } from './handleFs'
+import {
+  directory,
+  file,
+  handleCounts,
+  testRoot,
+  TestDirectoryHandle
+} from './test/handleFsFixture'
+import { PROJECT_IGNORE_CONTENTS } from './projectLayout'
+
+it('distinguishes a missing entry from a denied lookup', async () => {
+  const root = testRoot(directory({ 'a.txt': file('saved'), nested: directory() }))
+  const fs = createHandleFileSystem(root)
+  expect(await fs.exists('missing.txt')).toBe(false)
+  expect(await fs.exists('nested')).toBe(true)
+  const denied = new DOMException('Access revoked', 'NotAllowedError')
+  vi.spyOn(root, 'getFileHandle').mockRejectedValue(denied)
+  await expect(fs.exists('a.txt')).rejects.toBe(denied)
+})
+
+it('recognizes handle exceptions without a shared Error prototype', async () => {
+  const root = testRoot(directory({ trash: directory() }))
+  const fs = createHandleFileSystem(root)
+  const denied = { name: 'NotAllowedError' }
+  vi.spyOn(root, 'getFileHandle')
+    .mockRejectedValueOnce({ name: 'TypeMismatchError' })
+    .mockRejectedValueOnce({ name: 'NotFoundError' })
+    .mockRejectedValueOnce(denied)
+  expect(await fs.exists('trash')).toBe(true)
+  expect(await fs.exists('missing.txt')).toBe(false)
+  await expect(fs.exists('secret')).rejects.toBe(denied)
+})
+
+it('returns authored paths when a case-insensitive handle accepts directory aliases', async () => {
+  const root = testRoot(
+    directory({ BP: directory({ Entities: directory({ 'Boss.json': file('{}') }) }) }),
+    true
+  )
+  const fs = createHandleFileSystem(root)
+  const entries = await fs.list('bp/entities')
+  expect(entries).toEqual([{ name: 'Boss.json', path: 'BP/Entities/Boss.json', kind: 'file' }])
+})
+
+it('recovers authored paths when the browser compares alias handles by spelling', async () => {
+  const identity = vi.spyOn(TestDirectoryHandle.prototype, 'isSameEntry').mockResolvedValue(false)
+  try {
+    const root = testRoot(
+      directory({ BP: directory({ Entities: directory({ 'Boss.json': file('{}') }) }) }),
+      true
+    )
+    expect(await createHandleFileSystem(root).list('bp/entities')).toEqual([
+      { name: 'Boss.json', path: 'BP/Entities/Boss.json', kind: 'file' }
+    ])
+    const sensitive = testRoot(
+      directory({
+        BP: directory({ 'upper.json': file('{}') }),
+        bp: directory({ 'lower.json': file('{}') })
+      })
+    )
+    expect(await createHandleFileSystem(sensitive).list('bp')).toEqual([
+      { name: 'lower.json', path: 'bp/lower.json', kind: 'file' }
+    ])
+    await expect(createHandleFileSystem(sensitive).list('bP')).rejects.toThrow()
+  } finally {
+    identity.mockRestore()
+  }
+})
+
+it('creates files without touching one that is there or appears meanwhile', async () => {
+  const root = directory({ 'kept.txt': file('KEEP'), folder: directory({}) })
+  const fs = createHandleFileSystem(testRoot(root))
+  await expect(fs.createFile('kept.txt')).rejects.toThrow(/existing destination/)
+  await expect(fs.createFile('folder')).rejects.toThrow(/existing destination/)
+  await expect(fs.readText('kept.txt')).resolves.toBe('KEEP')
+  await fs.createFile('new/a.txt', 'text')
+  await fs.createFile('new/b.txt')
+  await expect(fs.readText('new/a.txt')).resolves.toBe('text')
+  await expect(fs.readText('new/b.txt')).resolves.toBe('')
+
+  const handle = TestDirectoryHandle.prototype.getFileHandle
+  const appears = vi
+    .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
+    .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+      if (options?.create) root.children.set(name, file('LATE'))
+      return handle.call(this, name, options)
+    })
+  try {
+    await expect(fs.createFile('late.txt')).rejects.toThrow(/existing destination/)
+  } finally {
+    appears.mockRestore()
+  }
+  await expect(fs.readText('late.txt')).resolves.toBe('LATE')
+})
+
+describe('File System Access filesystem copy', () => {
+  it('rejects existing file and directory destinations without changing them', async () => {
+    const root = directory({
+      'source.txt': file('source'),
+      'existing.txt': file('keep'),
+      'source-dir': directory({ 'nested.txt': file('nested') }),
+      'existing-dir': directory({ 'keep.txt': file('keep') })
+    })
+    const fs = createHandleFileSystem(testRoot(root))
+
+    await expect(fs.copy('source.txt', 'existing.txt')).rejects.toThrow(/existing destination/)
+    await expect(fs.copy('source-dir', 'existing-dir')).rejects.toThrow(/existing destination/)
+
+    await expect(fs.readText('existing.txt')).resolves.toBe('keep')
+    await expect(fs.readText('existing-dir/keep.txt')).resolves.toBe('keep')
+  })
+
+  it('keeps both files when a nested rename destination is occupied', async () => {
+    const fs = createHandleFileSystem(
+      testRoot(
+        directory({
+          'a.txt': file('source'),
+          archive: directory({ 'a.txt': file('keep') })
+        })
+      )
+    )
+    await expect.soft(fs.rename('a.txt', 'archive/a.txt')).rejects.toThrow()
+    expect.soft(await fs.readText('archive/a.txt')).toBe('keep')
+    expect(await fs.readText('a.txt')).toBe('source')
+  })
+
+  it('never removes the only directory during a case-only rename', async () => {
+    const root = testRoot(directory({ Art: directory({ textures: directory() }) }), true)
+    const fs = createHandleFileSystem(root)
+    // Refusing a rename is safe when the handle does not support a native move.
+    await fs.rename('Art', 'art').catch(() => {})
+    expect(await fs.exists('art/textures')).toBe(true)
+  })
+
+  it.each([
+    ['rename', 'Art/copy', false],
+    ['copy', 'art/copy', false],
+    ['copy', 'art/new/copy', false],
+    ['copy', 'art/copy', true]
+  ] as const)(
+    'rejects %s into %s before creating any children (spelling-only identity=%s)',
+    async (operation, target, spellingOnly) => {
+      const fs = createHandleFileSystem(testRoot(directory({ Art: directory() }), true))
+      const identity = spellingOnly
+        ? vi.spyOn(TestDirectoryHandle.prototype, 'isSameEntry').mockResolvedValue(false)
+        : null
+      // Bound a recursive copy if the new child becomes part of the source listing.
+      const lookup = TestDirectoryHandle.prototype.getDirectoryHandle
+      const limit = vi
+        .spyOn(TestDirectoryHandle.prototype, 'getDirectoryHandle')
+        .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+          if (this.name === 'copy' && options?.create) throw new Error('recursive copy')
+          return lookup.call(this, name, options)
+        })
+      try {
+        await expect(fs[operation]('Art', target)).rejects.toThrow()
+        expect(await fs.list('Art')).toEqual([])
+      } finally {
+        limit.mockRestore()
+        identity?.mockRestore()
+      }
+    }
+  )
+
+  it('fails closed when destination lookup is denied', async () => {
+    const root = testRoot(directory({ source: directory(), target: directory() }))
+    const lookup = root.getDirectoryHandle.bind(root)
+    vi.spyOn(root, 'getDirectoryHandle').mockImplementation(async (name, options) => {
+      if (name === 'target' && !options?.create)
+        throw new DOMException('Cannot inspect destination', 'NotAllowedError')
+      return lookup(name, options)
+    })
+    const fs = createHandleFileSystem(root)
+    await expect(fs.rename('source', 'target')).rejects.toThrow('Cannot inspect destination')
+    expect(await fs.exists('source')).toBe(true)
+  })
+
+  it('allows a copy into a distinct folder differing only in case', async () => {
+    const root = testRoot(
+      directory({ Art: directory({ 'note.txt': file('saved') }), art: directory() })
+    )
+    const fs = createHandleFileSystem(root)
+    await fs.copy('Art', 'art/copy')
+    expect(await fs.readText('art/copy/note.txt')).toBe('saved')
+  })
+
+  it('copies a directory recursively to a new destination', async () => {
+    const root = directory({
+      'source-dir': directory({
+        'nested.txt': file('nested'),
+        child: directory({ 'deep.txt': file('deep') })
+      })
+    })
+    const fs = createHandleFileSystem(testRoot(root))
+
+    await fs.copy('source-dir', 'copied-dir')
+
+    await expect(fs.readText('copied-dir/nested.txt')).resolves.toBe('nested')
+    await expect(fs.readText('copied-dir/child/deep.txt')).resolves.toBe('deep')
+  })
+})
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+describe('overlapping browser directory listings', () => {
+  it.each([false, true])(
+    'stops at an early child and releases the partial iterator (case alias=%s)',
+    async alias => {
+      const folders = Object.fromEntries(
+        Array.from({ length: 200 }, (_, index) => [
+          `folder-${index}`,
+          directory({ 'file.json': file('{}') })
+        ])
+      )
+      const counts = handleCounts()
+      const root = testRoot(directory(folders), alias, counts) as DirectoryEntriesHandle
+      const entries = root.entries.bind(root)
+      const closed = vi.fn()
+      vi.spyOn(root, 'entries').mockImplementation(async function* () {
+        try {
+          yield* entries()
+        } finally {
+          closed()
+        }
+      })
+      const fs = createHandleFileSystem(root)
+      expect(await fs.list(alias ? 'FOLDER-0' : 'folder-0')).toEqual([
+        { name: 'file.json', path: 'folder-0/file.json', kind: 'file' }
+      ])
+      expect(counts).toEqual({
+        directoryLookups: 1,
+        enumerations: 2,
+        entryYields: 2,
+        identityChecks: alias ? 1 : 0
+      })
+      expect(closed).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('enumerates shared ancestors once when restoring 200 expanded sibling folders', async () => {
+    const folders = Object.fromEntries(
+      Array.from({ length: 200 }, (_, index) => [
+        `folder-${index}`,
+        directory({ 'file.json': file('{}') })
+      ])
+    )
+    const counts = handleCounts()
+    const fs = createHandleFileSystem(
+      testRoot(directory({ BP: directory(folders) }), false, counts)
+    )
+    const paths = ['', 'BP', ...Object.keys(folders).map(name => `BP/${name}`)]
+    const results = await Promise.all(paths.map(path => fs.list(path)))
+    expect(results.slice(2).map(entries => entries[0]?.path)).toEqual(
+      Object.keys(folders).map(name => `BP/${name}/file.json`)
+    )
+    expect(counts).toEqual({
+      directoryLookups: 201,
+      enumerations: 202,
+      entryYields: 401,
+      identityChecks: 0
+    })
+  })
+
+  it('does not retain listing snapshots across external renames and case changes', async () => {
+    const child = directory({ 'file.json': file('{}') })
+    const root = directory({ Original: child })
+    const fs = createHandleFileSystem(testRoot(root, true))
+    expect((await fs.list('original'))[0]?.path).toBe('Original/file.json')
+    root.children.delete('Original')
+    root.children.set('Renamed', child)
+    await expect(fs.list('original')).rejects.toThrow()
+    expect((await fs.list('renamed'))[0]?.path).toBe('Renamed/file.json')
+    root.children.delete('Renamed')
+    root.children.set('RENAMED', child)
+    expect((await fs.list('renamed'))[0]?.path).toBe('RENAMED/file.json')
+  })
+
+  it('shares authored parent listings across simultaneous case aliases', async () => {
+    const counts = handleCounts()
+    const root = testRoot(
+      directory({ BP: directory({ Entities: directory({ 'Boss.json': file('{}') }) }) }),
+      true,
+      counts
+    )
+    const fs = createHandleFileSystem(root)
+    const results = await Promise.all([fs.list('BP/Entities'), fs.list('bp/entities')])
+    expect(results).toEqual([
+      [{ name: 'Boss.json', path: 'BP/Entities/Boss.json', kind: 'file' }],
+      [{ name: 'Boss.json', path: 'BP/Entities/Boss.json', kind: 'file' }]
+    ])
+    expect(counts.enumerations).toBe(3)
+  })
+
+  it('preserves identity-based aliases unrelated to casing', async () => {
+    const root = testRoot(directory({ Original: directory({ 'file.json': file('{}') }) }))
+    const lookup = root.getDirectoryHandle.bind(root)
+    vi.spyOn(root, 'getDirectoryHandle').mockImplementation((name, options) =>
+      lookup(name === 'alias' ? 'Original' : name, options)
+    )
+    expect((await createHandleFileSystem(root).list('alias'))[0]?.path).toBe('Original/file.json')
+  })
+
+  it('retries a failed lookup while a sibling listing remains pending', async () => {
+    const gate = deferred()
+    const rootNode = directory({ slow: directory() })
+    const root = testRoot(rootNode)
+    const lookup = root.getDirectoryHandle.bind(root)
+    vi.spyOn(root, 'getDirectoryHandle').mockImplementation(async (name, options) => {
+      if (name === 'slow') await gate.promise
+      return lookup(name, options)
+    })
+    const fs = createHandleFileSystem(root)
+    const slow = fs.list('slow')
+    await expect(fs.list('new')).rejects.toThrow()
+    rootNode.children.set('new', directory({ 'now.json': file('{}') }))
+    expect((await fs.list('new'))[0]?.path).toBe('new/now.json')
+    gate.resolve()
+    await slow
+  })
+
+  it('retries a failed parent enumeration without retaining the rejection', async () => {
+    const gate = deferred()
+    const root = testRoot(directory({ slow: directory() })) as DirectoryEntriesHandle
+    const lookup = root.getDirectoryHandle.bind(root)
+    vi.spyOn(root, 'getDirectoryHandle').mockImplementation(async (name, options) => {
+      await gate.promise
+      return lookup(name, options)
+    })
+    const entries = root.entries.bind(root)
+    const failedIterator = (async function* (): AsyncGenerator<[string, FileSystemHandle]> {
+      // Fails on the first pull, before yielding any entry.
+      yield* []
+      throw new Error('temporary permission failure')
+    })()
+    const closeFailed = vi.spyOn(failedIterator, 'return')
+    vi.spyOn(root, 'entries').mockReturnValueOnce(failedIterator).mockImplementation(entries)
+    const fs = createHandleFileSystem(root)
+    const slow = fs.list('slow')
+    await expect(fs.list()).rejects.toThrow('temporary permission failure')
+    expect(closeFailed).toHaveBeenCalledOnce()
+    expect(await fs.list()).toEqual([{ name: 'slow', path: 'slow', kind: 'directory' }])
+    gate.resolve()
+    await slow
+  })
+
+  it('detaches overlapping snapshots for create, rename, copy and remove mutations', async () => {
+    const gate = deferred()
+    const root = testRoot(
+      directory({ slow: directory(), old: directory({ 'file.json': file('{}') }) })
+    )
+    const lookup = root.getDirectoryHandle.bind(root)
+    vi.spyOn(root, 'getDirectoryHandle').mockImplementation(async (name, options) => {
+      if (name === 'slow') await gate.promise
+      return lookup(name, options)
+    })
+    const fs = createHandleFileSystem(root)
+    const slow = fs.list('slow')
+    await fs.list()
+    await fs.createDirectory('new')
+    expect((await fs.list()).map(entry => entry.name)).toContain('new')
+    await fs.rename('old', 'renamed')
+    expect((await fs.list('renamed'))[0]?.path).toBe('renamed/file.json')
+    await expect(fs.list('old')).rejects.toThrow()
+    await fs.copy('renamed', 'copied')
+    expect((await fs.list('copied'))[0]?.path).toBe('copied/file.json')
+    await fs.remove('new')
+    expect((await fs.list()).map(entry => entry.name)).not.toContain('new')
+    gate.resolve()
+    await slow
+    expect((await fs.list()).map(entry => entry.name)).toEqual(['copied', 'renamed', 'slow'])
+  })
+})
+
+it('writes a batch with shared parent traversal and rejects duplicate targets before effects', async () => {
+  const counts = handleCounts()
+  const fs = createHandleFileSystem(testRoot(directory(), false, counts))
+  const files = Array.from({ length: 32 }, (_, index) => ({
+    path: `nested/${index}.txt`,
+    bytes: new TextEncoder().encode(`${index}`)
+  }))
+  await fs.writeFiles!(files)
+  expect(counts.directoryLookups).toBe(1)
+  await expect(fs.readText('nested/31.txt')).resolves.toBe('31')
+  await expect(
+    fs.writeFiles!([
+      { path: 'new.txt', bytes: new Uint8Array() },
+      { path: './new.txt', bytes: new Uint8Array() }
+    ])
+  ).rejects.toThrow('duplicate')
+  expect(await fs.exists('new.txt')).toBe(false)
+})
+
+it('keeps the salp/.local folder out of git when creating it, leaving an edited ignore file alone', async () => {
+  const root = testRoot(directory())
+  const fs = createHandleFileSystem(root)
+  await fs.writeText('BP/a.json', '{}')
+  expect(await fs.exists('.gitignore')).toBe(false)
+
+  await fs.writeText('salp/.local/trash/1/entry.json', '{}')
+  await expect(fs.readText('salp/.local/.gitignore')).resolves.toBe(PROJECT_IGNORE_CONTENTS)
+
+  await fs.writeText('salp/.local/.gitignore', '*\n!keep\n')
+  await fs.writeText('salp/.local/trash/2/entry.json', '{}')
+  await expect(fs.readText('salp/.local/.gitignore')).resolves.toBe('*\n!keep\n')
+
+  // Removing `salp/.local` makes the next write create the ignore file again.
+  await fs.remove('salp/.local')
+  await fs.writeText('salp/.local/cache/a', '1')
+  await expect(fs.readText('salp/.local/.gitignore')).resolves.toBe(PROJECT_IGNORE_CONTENTS)
+
+  // Deleted outside Salp, as `git clean -fdX` would: recreating `salp/.local` writes it again.
+  await root.removeEntry('salp', { recursive: true })
+  await fs.writeText('salp/.local/cache/b', '1')
+  await expect(fs.readText('salp/.local/.gitignore')).resolves.toBe(PROJECT_IGNORE_CONTENTS)
+})
+
+it('keeps the losing source when two renames race for one destination', async () => {
+  const root = testRoot(directory({ 'a.txt': file('A'), 'b.txt': file('B'), archive: directory() }))
+  const fs = createHandleFileSystem(root)
+  const results = await Promise.allSettled([
+    fs.rename('a.txt', 'archive/a.txt'),
+    createHandleFileSystem(root).rename('b.txt', 'archive/a.txt')
+  ])
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+  const winner = await fs.readText('archive/a.txt')
+  expect([winner, await fs.readText(winner === 'A' ? 'b.txt' : 'a.txt')].sort()).toEqual(['A', 'B'])
+})
+
+it.each([
+  ['Café', 'Cafe\u0301', null],
+  ['Café', 'Cafe\u0301', 'cafe\u0301'],
+  ['Σ', 'ς', null],
+  ['Σ-é', 'ς-é', 'ς-e\u0301'],
+  ['ẞ', 'ß', null]
+] as const)(
+  'rejects a copy into the Unicode alias of %s (%s with sibling %s)',
+  async (source, alias, sibling) => {
+    const root = testRoot(
+      directory({ [source]: directory(), ...(sibling ? { [sibling]: directory() } : {}) })
+    )
+    const fs = createHandleFileSystem(root)
+    const identity = vi.spyOn(TestDirectoryHandle.prototype, 'isSameEntry').mockResolvedValue(false)
+    const lookup = TestDirectoryHandle.prototype.getDirectoryHandle
+    const limit = vi
+      .spyOn(TestDirectoryHandle.prototype, 'getDirectoryHandle')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        if (this.name === 'copy' && options?.create) throw new Error('recursive copy')
+        if (this.name === '' && name === alias) {
+          const handle = await lookup.call(this, source, options)
+          Object.defineProperty(handle, 'name', { value: alias })
+          return handle
+        }
+        return lookup.call(this, name, options)
+      })
+    try {
+      await expect(fs.copy(source, alias + '/copy')).rejects.toThrow()
+      expect(await fs.list(source)).toEqual([])
+    } finally {
+      limit.mockRestore()
+      identity.mockRestore()
+    }
+  }
+)
+
+it('protects a file moved into an in-progress directory rename', async () => {
+  const root = testRoot(directory({ Art: directory({ 'a.txt': file('A') }), 'b.txt': file('B') }))
+  const fs = createHandleFileSystem(root)
+  const entered = deferred()
+  const resume = deferred()
+  const entries = TestDirectoryHandle.prototype.entries
+  const pause = vi
+    .spyOn(TestDirectoryHandle.prototype, 'entries')
+    .mockImplementation(async function* (this: TestDirectoryHandle) {
+      if (this.name === 'Art') {
+        entered.resolve()
+        await resume.promise
+      }
+      yield* entries.call(this)
+    })
+  try {
+    const folder = fs.rename('Art', 'archive')
+    await entered.promise
+    const nested = createHandleFileSystem(root).rename('b.txt', 'archive/a.txt')
+    const results = Promise.allSettled([folder, nested])
+    // Give the nested request a turn while the directory enumeration is paused.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    resume.resolve()
+    expect((await results).map(result => result.status)).toEqual(['fulfilled', 'rejected'])
+    expect(await fs.readText('archive/a.txt')).toBe('A')
+    expect(await fs.readText('b.txt')).toBe('B')
+  } finally {
+    resume.resolve()
+    pause.mockRestore()
+  }
+})
+
+it('does not trust an ambiguous case alias when normalized siblings coexist', async () => {
+  const root = testRoot(directory({ Café: directory(), 'Cafe\u0301': directory() }), true)
+  const fs = createHandleFileSystem(root)
+  const identity = vi.spyOn(TestDirectoryHandle.prototype, 'isSameEntry').mockResolvedValue(false)
+  const lookup = TestDirectoryHandle.prototype.getDirectoryHandle
+  const limit = vi
+    .spyOn(TestDirectoryHandle.prototype, 'getDirectoryHandle')
+    .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+      if (this.name === 'copy' && options?.create) throw new Error('recursive copy')
+      return lookup.call(this, name, options)
+    })
+  try {
+    await expect(fs.copy('Café', 'café/copy')).rejects.toThrow()
+    expect(await fs.list('Café')).toEqual([])
+  } finally {
+    limit.mockRestore()
+    identity.mockRestore()
+  }
+})
+
+it('allows a case alias of a distinct normalization-sensitive sibling', async () => {
+  const root = testRoot(
+    directory({ Café: directory({ 'note.txt': file('saved') }), 'Cafe\u0301': directory() }),
+    true
+  )
+  const fs = createHandleFileSystem(root)
+  const identity = vi.spyOn(TestDirectoryHandle.prototype, 'isSameEntry').mockResolvedValue(false)
+  try {
+    await fs.copy('Café', 'cafe\u0301/copy')
+    expect(await fs.readText('Cafe\u0301/copy/note.txt')).toBe('saved')
+  } finally {
+    identity.mockRestore()
+  }
+})

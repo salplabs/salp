@@ -1,0 +1,20 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "A color in hexidecimal format, RGBA format, or a reference to a terrain texture.",
+	"anyOf": [
+		{
+			"type": "string"
+		},
+		{
+			"description": "RGBA color value",
+			"type": "array",
+			"minItems": 3,
+			"maxItems": 4,
+			"items": {
+				"type": "integer",
+				"minimum": 0,
+				"maximum": 255
+			}
+		}
+	]
+}

@@ -1,0 +1,16 @@
+/** Public compatibility barrel; implementations are grouped by interaction ownership. */
+export type { FieldControlAttributes } from './controls/shared'
+export * from './controls/field'
+export * from './controls/text-fields'
+export * from './controls/choices'
+export * from './controls/slider'
+export * from './controls/number-field'
+export * from './controls/picker-types'
+export * from './controls/select'
+export * from './controls/combobox'
+export * from './controls/tags-input'
+
+export * from './controls/color-field'
+export * from './controls/number-expression'
+export * from './controls/number-scrub-field'
+export * from './controls/number-scrub-handle'

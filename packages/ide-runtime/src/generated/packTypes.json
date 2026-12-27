@@ -1,0 +1,30 @@
+[
+  {
+    "id": "behaviorPack",
+    "defaultPackPath": "BP",
+    "icon": "mdi-wrench",
+    "color": "behaviorPack",
+    "hex": "#ff5252"
+  },
+  {
+    "id": "resourcePack",
+    "defaultPackPath": "RP",
+    "icon": "mdi-image",
+    "color": "resourcePack",
+    "hex": "#0073FF"
+  },
+  {
+    "id": "skinPack",
+    "defaultPackPath": "SP",
+    "icon": "mdi-human",
+    "color": "skinPack",
+    "hex": "#fb8c00"
+  },
+  {
+    "id": "worldTemplate",
+    "defaultPackPath": "WT",
+    "icon": "mdi-earth",
+    "color": "worldTemplate",
+    "hex": "#4caf50"
+  }
+]

@@ -1,0 +1,162 @@
+---
+title: Custom mob
+headline: How to make a custom mob in Minecraft Bedrock
+description: 'Make a custom Minecraft Bedrock mob in Salp, free in your browser: shape it, paint it, animate it, give it a mind and build the add-on.'
+download: overbite
+---
+
+This is the Overbite: a set of teeth with no manners. It wanders around until somebody hits it, holds still for two seconds, and then it bites. In this guide you make it in Salp, from an empty project to an add-on (or "addon", as most people type it) that opens in Minecraft.
+
+You need nothing but [the web app](https://edit.salp.app). There is nothing to install, no account, and your project stays on your device.
+
+## Start a project
+
+1. Open [Salp](https://edit.salp.app) and choose **Create a new project**, or **New project** if you already have one.
+2. Name it. This one is called Strange Depths.
+3. Under **More options**, set the **Namespace** to `depths`, or to a short word of your own. It goes in front of every name in your add-on, so your mob becomes `depths:overbite`.
+4. Choose **Create project**.
+
+Salp writes a behavior pack (`BP`, what things do) and a resource pack (`RP`, how things look), with manifests that already know each other.
+
+<Scene guide="custom-mob">
+<Step still="custom-mob/shape.webp" alt="The unpainted Overbite in grey, with its teeth hanging apart from its body">
+
+## Shape it in Model Studio
+
+Select `RP` in the Explorer, choose **New File…** and type `models/entity/overbite.geo.json`. It opens in [Model Studio](/docs/app/studios/model-studio) as an empty model.
+
+![Model Studio with the Overbite's bones on the left, the model in the middle and the settings of one tooth on the right](./studio-shape.webp)
+
+**+** in the Parts panel adds a **Bone** or a **Cube**. Move, rotate and scale it with the handles in the view, or type exact numbers on the right. 16 units make one block.
+
+- **Give every part that moves its own bone.** The Overbite has a body, a tongue and seven teeth.
+- **Set the teeth's parent to `body`**, so they follow when it moves.
+- **Put each pivot where the part should turn.** For a tooth, that is the gum.
+- **Build the face toward north**, the side marked **−Z**. That is where Bedrock mobs look.
+
+### Turn the model into a mob
+
+So far this is only a shape. The card at the top of Parts connects it to the game:
+
+<div class="small-shot">
+
+![The card Use this model in the game, with Entity selected and the identifier depths:overbite](./studio-setup.webp)
+
+</div>
+
+Turn on **Animation file** as well, then choose **Create entity**. Salp makes the texture, the first animation and the client entity that ties them to your model.
+
+</Step>
+<Step still="custom-mob/paint.webp" alt="The Overbite with its orange and dark red texture finished">
+
+## Paint on the model
+
+Your mob now wears a template with a different color for each side. Select the texture in Parts, turn on **Paint on model** and draw where you want the color to be.
+
+![The Overbite's texture selected in Model Studio, with its UV map and the brush on the right](./studio-paint.webp)
+
+The **UV map** above the brush shows where each face sits on the image. Drag a face to move it. The Overbite's back teeth share one spot, so painting one paints its twin.
+
+You can paint the whole texture right here. If you miss layers or palettes, **Edit Texture** opens the same image in [Texture Studio](/docs/app/studios/texture-studio).
+
+</Step>
+<Step still="custom-mob/move.webp" alt="The Overbite in the middle of a bite, tipped back with its teeth spread">
+
+## Animate the bite
+
+Pick `idle` under **Motion** and the timeline opens. Rename it to `bite` with the pencil at the top right. Then move the playhead, select a bone and rotate it: Salp sets a keyframe at that moment.
+
+![The bite animation at 1.05 seconds, with its keyframes on the timeline below the model](./studio-move.webp)
+
+The bite has three beats: lean back slowly, snap forward fast, settle. Keep the keyframes of the snap close together. That is what makes it hurt.
+
+Add a second clip called `walk` with the **+** next to **Motion**. Then open **Scripts** under **Behaviour**, add both clips to **Animate** and give each one a condition:
+
+| Clip | Plays while |
+| --- | --- |
+| `bite` | `!query.is_moving` |
+| `walk` | `query.is_moving` |
+
+Press **Play** to see your mob as the game would run it, and switch between **Rest** and **Walk** to check both.
+
+</Step>
+<Step still="custom-mob/behave.webp" alt="The Overbite facing you">
+
+## Give it a mind in Flow Studio
+
+Select `BP`, choose **New File…** and type `entities/overbite.json`. Start with the facts: how tough it is, how big, and that it walks. Paste this in, with your own namespace:
+
+```json
+{
+  "format_version": "1.21.90",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "depths:overbite",
+      "is_spawnable": true,
+      "is_summonable": true
+    },
+    "components": {
+      "minecraft:type_family": { "family": ["overbite", "mob"] },
+      "minecraft:health": { "value": 40, "max": 40 },
+      "minecraft:collision_box": { "width": 1.6, "height": 1.6 },
+      "minecraft:physics": {},
+      "minecraft:movement.basic": {},
+      "minecraft:jump.static": {},
+      "minecraft:navigation.walk": { "avoid_water": true },
+      "minecraft:behavior.look_at_player": { "priority": 6, "look_distance": 8 }
+    }
+  }
+}
+```
+
+The rest is about moods and what changes them, which is easier to see as a picture. Choose **Open Flow Editor**, and [Flow Studio](/docs/app/studios/flow-studio) draws this same file as a graph. Wire up the rest there; you don't have to write it as JSON too. This is the whole mind of the Overbite:
+
+![The Overbite in Flow Studio: its components, the groups calm, threatening and biting, and the events that switch between them](./flow.webp)
+
+The purple boxes are its moods. Each is a **component group** that an event can switch on or off:
+
+- **calm** walks slowly and strolls around.
+- **threatening** has a speed of 0 and a timer. After two seconds, the timer calls `bite`.
+- **biting** is fast, targets players within 16 blocks and does 7 damage.
+
+The pink boxes are the **events** that change its mood. `entity_spawned` adds **calm**. `threaten` swaps it for **threatening**, and `bite` swaps that for **biting**.
+
+The wire starts it all. It runs from the **Damage Sensor** through a filter, **Is Family** `player`, to `threaten`. So a player's hit counts, and a fall does not.
+
+</Step>
+</Scene>
+
+## Add the spawn egg and the name
+
+Go back to the model and click `depths:overbite` at the top of Parts. Pick the two colors of the spawn egg there:
+
+<div class="small-shot">
+
+![The spawn egg settings with an orange base and cream spots](./studio-egg.webp)
+
+</div>
+
+The names go into `RP/texts/en_US.lang`:
+
+<PackFile file="custom-mob/pack/RP/texts/en_US.lang" />
+
+## Build it and meet it
+
+Check the **Problems** panel first. It lists mistakes with their file and line, such as a misspelled animation, before Minecraft sees them. Then press **Build**.
+
+- **In the browser**, you get an `.mcaddon` file. Open it, and Minecraft imports both packs. This works on a phone too.
+- **In the [desktop app](/docs/getting-started/installation)**, Salp can build straight into Minecraft, onto a [test server](/docs/app/dedicated-server), or to your phone [with a QR code](/docs/app/exporting#send-to-device).
+
+Create a new world, turn on your behavior pack in its settings and allow cheats. Then run `/summon depths:overbite`, or take the egg from the creative inventory. Use a world you don't need. Then hit it once, and run.
+
+## Make it yours
+
+Three changes that are quick to try:
+
+- Set the timer to half a second, for an Overbite with a short temper.
+- Raise the movement of **biting**, if you never want to get away.
+- Scale the body and leave the teeth as they are. It gets worse, in a good way.
+
+You can also skip the empty project. [Download the finished Overbite](/downloads/overbite.mcaddon) and drop the file onto Salp to take it apart. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.
+
+Or begin with a mob from the game: [Create Feature](/docs/app/create-feature) copies one under your own name, with everything it needs to work.

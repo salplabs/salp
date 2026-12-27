@@ -1,0 +1,22 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"anyOf": [
+		{
+			"x-salp-reference": {
+				"kind": "clientSound",
+				"key": "soundEvent"
+			}
+		},
+		{
+			"$ref": "../vanilla/individualNamedSound.json"
+		},
+		{
+			"$ref": "../vanilla/individualEventSound.json"
+		},
+		{
+			"description": "No sound.",
+			"pattern": "^$"
+		}
+	]
+}

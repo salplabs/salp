@@ -1,0 +1,58 @@
+[package]
+name = "salp_dev_features"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autoexamples = false
+description = "Feature anchor: selecting it with a crate gives every focused command the same dependency builds"
+
+# `cargo test -p <crate>` resolves only the features that crate asks for, so
+# every crate used to get its own builds of serde, oxc, salp_json and most of
+# what sits above them. `cargo test-crate <crate>` also selects this package,
+# whose dependencies turn on every feature the workspace uses, so all crates
+# share one build of each dependency. `salp_architecture` names any feature
+# missing here. The bundle compiler's `compile` features stay off.
+
+# Cargo needs a target; this one is never enabled, so nothing here compiles.
+[features]
+never = []
+
+[[example]]
+name = "features"
+path = "features.rs"
+required-features = ["never"]
+
+[dependencies]
+salp_analysis = { workspace = true, features = ["default"] }
+salp_bds.workspace = true
+salp_bedrock = { workspace = true, features = ["molang"] }
+salp_bundled_extensions = { workspace = true, features = ["languages"] }
+salp_dash = { workspace = true, features = ["default"] }
+salp_extension_host = { workspace = true, features = ["testing"] }
+salp_extension_yaml = { workspace = true, features = ["default"] }
+salp_fs = { workspace = true, features = ["default", "test-support"] }
+salp_lint = { workspace = true, features = ["default"] }
+salp_lsp = { workspace = true, features = ["default"] }
+salp_project = { workspace = true, features = ["default"] }
+salp_script = { workspace = true, features = ["default"] }
+salp_service = { workspace = true, features = ["default"] }
+salp_std = { workspace = true, features = ["default"] }
+salp_workspace = { workspace = true, features = ["default"] }
+# Third-party features that only some crates, tests or the CLI turn on.
+clap.workspace = true
+miette = { workspace = true, features = ["fancy"] }
+notify.workspace = true
+rquickjs = { workspace = true, features = ["loader"] }
+semver = "1.0.28"
+serde_core = "1.0.230"
+similar = { version = "3.3.0", features = ["inline"] }
+tokio = { workspace = true, features = ["signal", "time"] }
+zerocopy = { version = "0.8", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["poll"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3.9", features = ["sysinfoapi"] }

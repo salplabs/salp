@@ -1,0 +1,23 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "An event of an entity this one spawns, which is the event's `self`.",
+	"type": "object",
+	"properties": {
+		"filters": {
+			"title": "Filters",
+			"description": "A filter allows you to set a condition for the event to trigger.",
+			"$ref": "./filter.json"
+		},
+		"target": {
+			"title": "Target",
+			"description": "Target to trigger the event on.",
+			"type": "string",
+			"$ref": "../../general/filter/subject.json"
+		},
+		"event": {
+			"title": "Event",
+			"description": "Identifier of the event to trigger.",
+			"$ref": "../../general/reference/entityEvent.json"
+		}
+	}
+}

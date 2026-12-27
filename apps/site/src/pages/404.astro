@@ -1,0 +1,28 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro'
+import Header from '../components/Header.astro'
+import Footer from '../components/Footer.astro'
+import Container from '../components/Container.astro'
+import { SITE_LINKS } from '../lib/siteLinks'
+
+const links = [
+  { label: 'Read the docs', href: SITE_LINKS.docs },
+  { label: 'Open web app', href: SITE_LINKS.webApp },
+  { label: 'Go home', href: '/' }
+]
+---
+<BaseLayout title="Page not found · Salp" description="This page does not exist. Read the docs or open the web app." noindex>
+  <div class="flex min-h-svh flex-col">
+    <Header />
+    <main class="flex flex-1 items-center">
+      <Container class="py-20">
+        <h1 class="text-[clamp(2.6rem,6vw,4.5rem)] leading-[0.98] font-semibold tracking-[-0.052em] text-balance text-[var(--ink)]">There’s nothing here.</h1>
+        <p class="mt-5 text-[1.25rem] leading-[1.4]">The page may have moved, or the link has a typo.</p>
+        <div class="mt-8 flex flex-wrap gap-3">
+          {links.map(({ label, href }, index) => <a class:list={['button', index === 0 && 'main']} href={href}>{label}</a>)}
+        </div>
+      </Container>
+    </main>
+    <Footer />
+  </div>
+</BaseLayout>

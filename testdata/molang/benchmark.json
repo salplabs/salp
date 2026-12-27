@@ -1,0 +1,24 @@
+{
+  "pipeline": "variable.hand_bob = query.life_time < 0.01 ? 0.0 : variable.hand_bob + ((query.is_on_ground && query.is_alive ? math.clamp(math.sqrt(math.pow(query.position_delta(0), 2.0) + math.pow(query.position_delta(2), 2.0)), 0.0, 0.1) : 0.0) - variable.hand_bob) * 0.02;",
+  "corpus": [
+    {
+      "name": "small",
+      "source": "query.life_time * 2 + variable.hand_bob"
+    },
+    {
+      "name": "medium",
+      "source": "variable.hand_bob = query.life_time < 0.01 ? 0.0 : variable.hand_bob + ((query.is_on_ground && query.is_alive ? math.clamp(math.sqrt(math.pow(query.position_delta(0), 2.0) + math.pow(query.position_delta(2), 2.0)), 0.0, 0.1) : 0.0) - variable.hand_bob) * 0.02;"
+    },
+    {
+      "name": "large",
+      "source": "variable.t = 0; loop(8, { variable.t = variable.t + math.sqrt(math.pow(query.position_delta(0), 2) + math.pow(query.position_delta(2), 2)); }); variable.hand_bob = query.life_time < 0.01 ? 0 : math.clamp(variable.hand_bob + (variable.t - variable.hand_bob) * 0.02, 0, 1); return variable.hand_bob;"
+    }
+  ],
+  "micro": {
+    "property": "variable.hand_bob",
+    "functionCall": "query.life_time",
+    "arithmetic": "1 + 2 * 3 - 4 / 2",
+    "math": "math.sqrt(4)",
+    "loop": "loop(8, { variable.t = variable.t + 1; }); variable.t"
+  }
+}

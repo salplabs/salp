@@ -1,0 +1,448 @@
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+
+import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import { shouldShowExplorerEntry } from '@salpland/ide-runtime/browser/shell'
+import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
+import {
+  ancestorPaths,
+  buildPathTree,
+  compareFileTreeEntries,
+  filterPaths,
+  isPathEqualOrUnder,
+  matchRanges,
+  parentPath,
+  type FileTreeEntry
+} from '~/utils/fileTree'
+
+export type ExplorerEntryRow = {
+  type: 'entry'
+  key: string
+  entry: FileTreeEntry
+  depth: number
+  expanded: boolean
+  loading: boolean
+  highlights?: Array<[number, number]>
+}
+
+export type ExplorerInputRow = {
+  type: 'input'
+  key: string
+  depth: number
+  parent: string
+  kind: 'file' | 'directory'
+}
+
+export type ExplorerRow = ExplorerEntryRow | ExplorerInputRow
+
+export const EXPLORER_INPUT_KEY = '\u0000explorer-input'
+const FILTER_DEBOUNCE_MS = 120
+
+/**
+ * Lazily loaded project tree. Loaded folders live in one `Map` and expansion
+ * in one `Set`; rows are a depth-first flattening of what is expanded, so an
+ * expand/collapse costs O(visible rows) and never rebuilds the tree.
+ */
+export function useExplorerTree(options: {
+  fs: () => ProjectFileSystem | null
+  projectKey: () => string | undefined
+  listProjectFiles: () => Promise<string[]> | string[]
+  onError: (message: string) => void
+}) {
+  let currentChildren = new Map<string, FileTreeEntry[]>()
+  const children = createSignal(new Map<string, FileTreeEntry[]>())
+  function replaceChildren(next: typeof currentChildren) {
+    currentChildren = next
+    children[1](() => new Map(next))
+  }
+  let currentExpanded = new Set<string>()
+  const expanded = createSignal(new Set<string>())
+  function replaceExpanded(next: typeof currentExpanded) {
+    currentExpanded = next
+    expanded[1](() => new Set(next))
+  }
+  let currentLoading = new Set<string>()
+  const loadingDirs = createSignal(new Set<string>())
+  function replaceLoadingDirs(next: typeof currentLoading) {
+    currentLoading = next
+    loadingDirs[1](() => new Set(next))
+  }
+  const loading = createSignal(false)
+  /** Pending inline "new file/folder" row. */
+  const pendingCreate = createSignal<{ parent: string; kind: 'file' | 'directory' } | null>(null)
+  const renamingPath = createSignal<string | null>(null)
+
+  const filterInput = createSignal('')
+  const filterQuery = createSignal('')
+  const filterLoading = createSignal(false)
+  const filterTree = createSignal<Map<string, FileTreeEntry[]> | null>(null)
+  let currentCollapsed = new Set<string>()
+  const filterCollapsed = createSignal(new Set<string>())
+  function replaceFilterCollapsed(next: typeof currentCollapsed) {
+    currentCollapsed = next
+    filterCollapsed[1](() => new Set(next))
+  }
+  const filterMatchCount = createSignal(0)
+  let filterTimer: ReturnType<typeof setTimeout> | null = null
+  let filterSerial = 0
+  let loadSerial = 0
+
+  const isFiltering = createMemo(() => filterQuery[0]().length > 0)
+
+  function storageKey() {
+    const key = options.projectKey()
+    return key ? `salp.explorer.${key}.expanded` : null
+  }
+
+  function persistExpanded() {
+    const key = storageKey()
+    if (key) writeStored(browserStorage(), key, JSON.stringify([...currentExpanded]))
+  }
+
+  function readPersistedExpanded(): string[] {
+    const key = storageKey()
+    if (!key) return []
+    try {
+      const parsed = JSON.parse(readStored(browserStorage(), key) ?? '[]')
+      return Array.isArray(parsed)
+        ? parsed.filter((value): value is string => typeof value === 'string')
+        : []
+    } catch {
+      return []
+    }
+  }
+
+  async function listDirectory(path: string): Promise<FileTreeEntry[]> {
+    const fs = options.fs()
+    if (!fs) return []
+    const entries = await fs.list(path)
+    return entries
+      .filter(entry => shouldShowExplorerEntry(entry.name))
+      .map((entry): FileTreeEntry => {
+        const kind =
+          entry.kind === 'directory' || (entry as { kind?: string }).kind === 'Directory'
+            ? 'directory'
+            : 'file'
+        return { path: entry.path || entry.name, name: entry.name, kind }
+      })
+      .sort(compareFileTreeEntries)
+  }
+
+  function setLoading(path: string, value: boolean) {
+    const next = new Set(currentLoading)
+    if (value) next.add(path)
+    else next.delete(path)
+    replaceLoadingDirs(next)
+  }
+
+  /**
+   * Drop cached listings and expansion below folders that disappeared from a
+   * reloaded parent, so a folder recreated under the same name starts empty.
+   */
+  function forgetRemovedDirectories(
+    previous: readonly FileTreeEntry[],
+    next: readonly FileTreeEntry[]
+  ) {
+    const removed = previous.filter(
+      entry =>
+        entry.kind === 'directory' &&
+        !next.some(candidate => candidate.kind === 'directory' && candidate.path === entry.path)
+    )
+    if (removed.length === 0) return
+    const isRemoved = (path: string) => removed.some(entry => isPathEqualOrUnder(path, entry.path))
+    for (const cached of [...currentChildren.keys()]) {
+      if (isRemoved(cached)) currentChildren.delete(cached)
+    }
+    let collapsed = false
+    for (const path of [...currentExpanded]) {
+      if (isRemoved(path)) collapsed = currentExpanded.delete(path) || collapsed
+    }
+    if (collapsed) {
+      expanded[1](() => new Set(currentExpanded))
+      persistExpanded()
+    }
+  }
+
+  /** Load (or reload) one folder. Returns false when the folder is gone. */
+  async function loadDirectory(path: string): Promise<boolean> {
+    const serial = loadSerial
+    setLoading(path, true)
+    try {
+      const entries = await listDirectory(path)
+      if (serial !== loadSerial) return true
+      const previous = currentChildren.get(path)
+      currentChildren.set(path, entries)
+      if (previous) forgetRemovedDirectories(previous, entries)
+      children[1](() => new Map(currentChildren))
+      return true
+    } catch (err) {
+      if (serial !== loadSerial) return true
+      if (path === '') options.onError(err instanceof Error ? err.message : String(err))
+      currentChildren.delete(path)
+      children[1](() => new Map(currentChildren))
+      return false
+    } finally {
+      setLoading(path, false)
+    }
+  }
+
+  async function expand(path: string) {
+    if (!currentExpanded.has(path)) {
+      currentExpanded.add(path)
+      expanded[1](() => new Set(currentExpanded))
+      persistExpanded()
+    }
+    if (!currentChildren.has(path)) {
+      const ok = await loadDirectory(path)
+      if (!ok) collapse(path)
+    }
+  }
+
+  function collapse(path: string) {
+    if (!currentExpanded.delete(path)) return
+    expanded[1](() => new Set(currentExpanded))
+    persistExpanded()
+  }
+
+  function toggle(path: string) {
+    if (isFiltering()) {
+      const next = new Set(currentCollapsed)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      replaceFilterCollapsed(next)
+      return
+    }
+    if (currentExpanded.has(path)) collapse(path)
+    else void expand(path)
+  }
+
+  function collapseAll() {
+    if (isFiltering()) {
+      const all = new Set<string>()
+      for (const [parent, list] of filterTree[0]() ?? []) {
+        if (parent) all.add(parent)
+        for (const entry of list) if (entry.kind === 'directory') all.add(entry.path)
+      }
+      replaceFilterCollapsed(all)
+      return
+    }
+    replaceExpanded(new Set<string>())
+    persistExpanded()
+  }
+
+  /** Expand every ancestor of `path` in parallel. */
+  async function expandAncestors(path: string) {
+    const ancestors = ancestorPaths(path)
+    let changed = false
+    for (const ancestor of ancestors) {
+      if (!currentExpanded.has(ancestor)) {
+        currentExpanded.add(ancestor)
+        changed = true
+      }
+    }
+    if (changed) {
+      expanded[1](() => new Set(currentExpanded))
+      persistExpanded()
+    }
+    await Promise.all(
+      ancestors.filter(ancestor => !currentChildren.has(ancestor)).map(loadDirectory)
+    )
+  }
+
+  /** Reload the root plus every expanded folder (in parallel), keeping expansion state. */
+  async function refresh() {
+    if (!options.fs()) {
+      replaceChildren(new Map())
+      return
+    }
+    loading[1](() => true)
+    try {
+      const targets = ['', ...currentExpanded]
+      // Drop cached folders that are collapsed: they reload on next expand.
+      for (const cached of [...currentChildren.keys()]) {
+        if (cached !== '' && !currentExpanded.has(cached)) currentChildren.delete(cached)
+      }
+      const results = await Promise.all(
+        targets.map(async path => [path, await loadDirectory(path)] as const)
+      )
+      const missing = results.filter(([path, ok]) => !ok && path !== '').map(([path]) => path)
+      if (missing.length > 0) {
+        for (const path of missing) currentExpanded.delete(path)
+        expanded[1](() => new Set(currentExpanded))
+        persistExpanded()
+      }
+      if (filterQuery[0]()) await runFilter(filterQuery[0]())
+    } finally {
+      loading[1](() => false)
+    }
+  }
+
+  /** Refresh only the folders affected by a mutation. */
+  async function refreshDirectories(paths: Iterable<string>) {
+    const unique = [...new Set(paths)].filter(path => path === '' || currentChildren.has(path))
+    await Promise.all(unique.map(loadDirectory))
+    if (filterQuery[0]()) await runFilter(filterQuery[0]())
+  }
+
+  /** Re-key expansion state and cached listings after a folder is renamed or moved. */
+  function remapExpanded(from: string, to: string) {
+    const moved = (path: string) =>
+      isPathEqualOrUnder(path, from) ? `${to}${path.slice(from.length)}` : path
+    // An expanded folder without a listing would show as open and empty.
+    if ([...currentChildren.keys()].some(path => isPathEqualOrUnder(path, from)))
+      replaceChildren(
+        new Map(
+          [...currentChildren].map(([path, entries]) => [
+            moved(path),
+            isPathEqualOrUnder(path, from)
+              ? entries.map(entry => ({ ...entry, path: moved(entry.path) }))
+              : entries
+          ])
+        )
+      )
+    if (![...currentExpanded].some(path => isPathEqualOrUnder(path, from))) return
+    replaceExpanded(new Set([...currentExpanded].map(moved)))
+    persistExpanded()
+  }
+
+  async function runFilter(query: string) {
+    const serial = ++filterSerial
+    filterLoading[1](() => true)
+    try {
+      const files = await options.listProjectFiles()
+      if (serial !== filterSerial) return
+      const matches = filterPaths(files, query)
+      filterMatchCount[1](() => matches.length)
+      filterTree[1](() => buildPathTree(matches))
+      replaceFilterCollapsed(new Set<string>())
+    } catch (err) {
+      if (serial === filterSerial) options.onError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (serial === filterSerial) filterLoading[1](() => false)
+    }
+  }
+
+  createEffect(
+    () => filterInput[0](),
+    value => {
+      untrack(() => {
+        if (filterTimer) clearTimeout(filterTimer)
+        const query = value.trim()
+        if (!query) {
+          filterSerial++
+          filterQuery[1](() => '')
+          filterTree[1](() => null)
+          filterLoading[1](() => false)
+          return
+        }
+        filterTimer = setTimeout(() => {
+          filterTimer = null
+          filterQuery[1](() => query)
+          void runFilter(query)
+        }, FILTER_DEBOUNCE_MS)
+      })
+    },
+    { defer: true }
+  )
+
+  const rows = createMemo<ExplorerRow[]>(() => {
+    const out: ExplorerRow[] = []
+    const create = pendingCreate[0]()
+    if (isFiltering()) {
+      const tree = filterTree[0]()
+      if (!tree) return out
+      const collapsed = filterCollapsed[0]()
+      const query = filterQuery[0]()
+      const walk = (parent: string, depth: number) => {
+        for (const entry of tree.get(parent) ?? []) {
+          const isDirectory = entry.kind === 'directory'
+          const open = isDirectory && !collapsed.has(entry.path)
+          out.push({
+            type: 'entry',
+            key: entry.path,
+            entry,
+            depth,
+            expanded: open,
+            loading: false,
+            highlights: matchRanges(entry.name, query)
+          })
+          if (open) walk(entry.path, depth + 1)
+        }
+      }
+      walk('', 0)
+      return out
+    }
+
+    const map = children[0]()
+    const open = expanded[0]()
+    const busy = loadingDirs[0]()
+    const walk = (parent: string, depth: number) => {
+      if (create && create.parent === parent) {
+        out.push({ type: 'input', key: EXPLORER_INPUT_KEY, depth, parent, kind: create.kind })
+      }
+      for (const entry of map.get(parent) ?? []) {
+        const isOpen = entry.kind === 'directory' && open.has(entry.path)
+        out.push({
+          type: 'entry',
+          key: entry.path,
+          entry,
+          depth,
+          expanded: isOpen,
+          loading: busy.has(entry.path)
+        })
+        if (isOpen) walk(entry.path, depth + 1)
+      }
+    }
+    walk('', 0)
+    return out
+  })
+
+  function siblingNames(parent: string): string[] {
+    return (currentChildren.get(parent) ?? []).map(entry => entry.name)
+  }
+
+  function findEntry(path: string): FileTreeEntry | null {
+    const list = (isFiltering() ? filterTree[0]() : currentChildren)?.get(parentPath(path))
+    return list?.find(entry => entry.path === path) ?? null
+  }
+
+  async function initialize() {
+    loadSerial++
+    replaceChildren(new Map())
+    replaceExpanded(new Set(readPersistedExpanded()))
+    pendingCreate[1](() => null)
+    renamingPath[1](() => null)
+    filterInput[1](() => '')
+    if (!options.fs()) return
+    await refresh()
+  }
+
+  function dispose() {
+    if (filterTimer) clearTimeout(filterTimer)
+    filterSerial++
+    loadSerial++
+  }
+
+  return {
+    rows,
+    children,
+    expanded,
+    loading,
+    pendingCreate,
+    renamingPath,
+    filterInput,
+    filterLoading,
+    filterMatchCount,
+    isFiltering,
+    initialize,
+    refresh,
+    refreshDirectories,
+    expand,
+    toggle,
+    collapseAll,
+    expandAncestors,
+    remapExpanded,
+    siblingNames,
+    findEntry,
+    dispose
+  }
+}

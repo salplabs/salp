@@ -1,0 +1,47 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      enforce_thresholds:
+        description: "Enforce stabilized interactive/cold-build thresholds"
+        required: false
+        default: false
+        type: boolean
+  # Temporarily disabled for pull request events.
+
+jobs:
+  compare:
+    if: ${{ !github.event.repository.private }}
+    name: Branch versus merge-base benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Restore performance stability state
+        uses: actions/cache@v6
+        with:
+          path: /tmp/salp-performance-state
+          key: salp-performance-stability-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            salp-performance-stability-${{ github.ref_name }}-
+      - name: Compare merge-base benchmarks and promote enforcement
+        run: >-
+          node .github/scripts/compare-branches.mjs
+          --base-ref origin/main --output /tmp/salp-bench
+          --state /tmp/salp-performance-state/state.json
+          ${{ inputs.enforce_thresholds && '--force' || '' }}
+      - name: Upload Criterion reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: salp-performance-criterion
+          path: /tmp/salp-bench

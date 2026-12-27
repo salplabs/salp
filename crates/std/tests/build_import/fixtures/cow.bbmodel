@@ -1,0 +1,46 @@
+{
+	"meta": {"format_version": "5.0", "model_format": "bedrock", "box_uv": false},
+	"name": "cow",
+	"model_identifier": "demo_cow",
+	"visible_box": [2, 2.5, 0.75],
+	"resolution": {"width": 64, "height": 32},
+	"elements": [
+		{"name": "body", "type": "cube", "uuid": "c-body", "box_uv": true, "from": [-6, 10, -7], "to": [6, 20, 11], "origin": [0, 0, 0], "uv_offset": [18, 4], "faces": {}},
+		{"name": "horn", "type": "cube", "uuid": "c-horn", "from": [1, 22, -9], "to": [1.1, 23.3, -8], "origin": [1, 22, -8], "rotation": [10, 20, 30], "inflate": 0.25,
+			"faces": {
+				"north": {"uv": [0, 0, 1, 2], "texture": 0},
+				"up": {"uv": [4, 4, 6, 7], "texture": 0, "rotation": 90, "material_name": "glow"},
+				"down": {"uv": [0, 0, 0, 0], "texture": null}
+			}},
+		{"name": "lead", "type": "locator", "uuid": "l-lead", "position": [2, 18, -8], "rotation": [0, 45, 0]},
+		{"name": "tail", "type": "locator", "uuid": "l-tail", "position": [0, 12, 10], "rotation": [0, 0, 0]},
+		{"name": "loose", "type": "cube", "uuid": "c-loose", "from": [0, 0, 0], "to": [1, 1, 1], "origin": [0, 0, 0], "faces": {}},
+		{"name": "hidden", "type": "cube", "uuid": "c-hidden", "export": false, "from": [0, 0, 0], "to": [1, 1, 1], "origin": [0, 0, 0], "faces": {}}
+	],
+	"groups": [
+		{"name": "body", "uuid": "g-body", "origin": [0, 19, 2], "rotation": [90, 0, 0]},
+		{"name": "head", "uuid": "g-head", "origin": [3, 20, -8], "bedrock_binding": "q.item_slot_to_bone_name(c.item_slot)"}
+	],
+	"outliner": [
+		{"uuid": "g-body", "isOpen": true, "children": ["c-body", "c-hidden", {"uuid": "g-head", "children": ["c-horn", "l-lead", "l-tail"]}]},
+		"c-loose"
+	],
+	"textures": [
+		{"name": "cow.png", "uuid": "t-cow", "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
+		{"name": "linked", "uuid": "t-linked", "path": "/somewhere/linked.png"}
+	],
+	"animations": [
+		{"name": "animation.cow.walk", "loop": "loop", "length": 1, "animators": {
+			"g-head": {"name": "head", "type": "bone", "keyframes": [
+				{"channel": "rotation", "time": 0, "interpolation": "linear", "data_points": [{"x": "10", "y": "math.sin(q.anim_time * 90) * 5", "z": "0"}]},
+				{"channel": "rotation", "time": 0.5, "interpolation": "linear", "data_points": [{"x": "-10", "y": "0", "z": "2"}]},
+				{"channel": "position", "time": 0, "interpolation": "linear", "data_points": [{"x": "1", "y": "2", "z": "3"}]},
+				{"channel": "scale", "time": 0, "interpolation": "linear", "data_points": [{"x": "2", "y": "2", "z": "2"}]}
+			]},
+			"effects": {"name": "Effects", "type": "effect", "keyframes": [
+				{"channel": "sound", "time": 0.25, "data_points": [{"effect": "mob.cow.step"}]},
+				{"channel": "timeline", "time": 0, "data_points": [{"script": "v.walking = 1"}]}
+			]}
+		}}
+	]
+}

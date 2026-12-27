@@ -1,0 +1,17 @@
+{
+	"id": "langDef",
+	"shared": true,
+	"detect": {
+		"packType": ["behaviorPack", "resourcePack", "skinPack"],
+		"scope": "texts/languages.json",
+		"matcher": "texts/languages.json",
+		"fileExtensions": [".json"]
+	},
+
+	"schema": "file:///data/packages/minecraftBedrock/schema/langDef/main.json",
+	"featureView": {
+		"category": "Language Definitions",
+		"label": "Language Definition",
+		"folderLabel": "Language Definitions"
+	}
+}

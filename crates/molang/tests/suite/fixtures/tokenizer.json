@@ -1,0 +1,202 @@
+{
+  "cases": [
+    {
+      "name": "identifiers_are_case_insensitive_sequence",
+      "source": "query MIXED_name",
+      "actions": [
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Ident",
+          "expect_text": "query"
+        },
+        {
+          "op": "consume"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Ident",
+          "expect_text": "mixed_name"
+        }
+      ]
+    },
+    {
+      "name": "leading_decimal_dot_split",
+      "source": ".05",
+      "actions": [
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Dot"
+        },
+        {
+          "op": "consume"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Number",
+          "expect_number": 5.0
+        }
+      ]
+    },
+    {
+      "name": "arrow_token_peek",
+      "source": "a -> b",
+      "actions": [
+        {
+          "op": "consume_first_token_expect_kind",
+          "skip_whitespace": true,
+          "expect_kind": "Ident"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Arrow"
+        },
+        {
+          "op": "peek_ahead",
+          "expect_kind": "Ident"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Arrow"
+        }
+      ]
+    },
+    {
+      "name": "number_suffix_and_following_number",
+      "source": "1.25f 0.5",
+      "actions": [
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Number",
+          "expect_number": 1.25
+        },
+        {
+          "op": "consume"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Number",
+          "expect_number": 0.5
+        }
+      ]
+    },
+    {
+      "name": "whitespace_spans",
+      "source": " \t\nabc",
+      "actions": [
+        {
+          "op": "next_token",
+          "skip_whitespace": false,
+          "expect_kind": "Whitespace",
+          "expect_start": 0,
+          "expect_end": 3
+        },
+        {
+          "op": "consume"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Ident",
+          "expect_text": "abc"
+        }
+      ]
+    },
+    {
+      "name": "invalid_token_span_and_diagnostic",
+      "source": "@x",
+      "actions": [
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Invalid",
+          "expect_start": 0,
+          "expect_end": 1,
+          "expect_diagnostics_len": 1
+        },
+        {
+          "op": "consume"
+        },
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Ident",
+          "expect_text": "x"
+        }
+      ]
+    },
+    {
+      "name": "unterminated_string_diagnostic",
+      "source": "'unterminated",
+      "actions": [
+        {
+          "op": "consume",
+          "expect_kind": "String"
+        },
+        {
+          "op": "assert_diagnostics_len",
+          "len": 1
+        }
+      ]
+    },
+    {
+      "name": "init_resets_state",
+      "source_initial": "hello",
+      "actions": [
+        {
+          "op": "next_token",
+          "skip_whitespace": true,
+          "expect_kind": "Ident"
+        },
+        {
+          "op": "consume"
+        },
+        {
+          "op": "init",
+          "source": "world"
+        },
+        {
+          "op": "assert_token_start_end_text_cleared"
+        }
+      ]
+    }
+  ],
+  "extra_cases": [
+    {
+      "name": "case_insensitive_identifier_execution",
+      "source": "VARIABLE.Value=2; variable.value",
+      "expected_number": 2.0
+    },
+    {
+      "name": "leading_decimals_execution",
+      "cases": [
+        [
+          ".05",
+          0.05
+        ],
+        [
+          ".005",
+          0.005
+        ],
+        [
+          ".05f",
+          0.05
+        ]
+      ]
+    },
+    {
+      "name": "bad_tokens_diagnostics_non_empty",
+      "sources": [
+        "v.x=@",
+        "'missing"
+      ]
+    }
+  ]
+}

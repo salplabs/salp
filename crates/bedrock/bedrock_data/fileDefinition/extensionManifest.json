@@ -1,0 +1,12 @@
+{
+	"id": "extensionManifest",
+	"detect": {
+		"matcher": ".bridge/extensions/*/manifest.json"
+	},
+	"schema": "file:///data/packages/common/schema/bridge/manifest/main.json",
+	"featureView": {
+		"category": "Extension Manifests",
+		"label": "Extension Manifest",
+		"folderLabel": "Extension Manifests"
+	}
+}

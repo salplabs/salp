@@ -1,0 +1,67 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "Carves a cave through the world in the current chunk, and in every chunk around the current chunk in an 8 radial pattern. This feature will specifically target creating caves only below sea level. This feature will also only work when placed specifically in the pass 'pregeneration_pass'.",
+	"additionalProperties": false,
+	"type": "object",
+	"properties": {
+		"description": {
+			"additionalProperties": false,
+			"type": "object",
+			"properties": {
+				"identifier": {
+					"x-salp-completion": {
+						"source": "template",
+						"parts": [
+							{ "context": "project.namespace" },
+							":",
+							{ "context": "file.stem" }
+						]
+					}
+				}
+			}
+		},
+		"fill_with": {
+			"description": "Reference to the block to fill the cave with.",
+			"$ref": "../general.json#/definitions/block_reference"
+		},
+		"width_modifier": {
+			"description": "How many blocks to increase the cave radius by, from the center point of the cave.",
+			"type": "number"
+		},
+		"replace_air_with": {
+			"description": "Reference to the block to replace air blocks with.",
+			"$ref": "../general.json#/definitions/block_reference"
+		},
+		"skip_carve_chance": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } },
+			"description": "The chance to skip doing the carve (1 / value).",
+			"type": "number"
+		},
+		"height_limit": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } },
+			"description": "The height limit where we attempt to carve.",
+			"type": "number"
+		},
+		"y_scale": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } },
+			"description": "The scaling in y.",
+			"type": "number"
+		},
+		"horizontal_radius_multiplier": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } },
+			"description": "Horizontal radius multiplier.",
+			"type": "number"
+		},
+		"vertical_radius_multiplier": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } },
+			"description": "Vertical radius multiplier.",
+			"type": "number"
+		},
+		"floor_level": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.18.0" } },
+			"description": "Floor Level.",
+			"type": "number"
+		}
+	},
+	"title": "Underwater Cave Carver Feature"
+}

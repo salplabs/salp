@@ -1,0 +1,75 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"minecraft:biome": {
+			"required": ["description"],
+			"additionalProperties": false,
+			"type": "object",
+			"properties": {
+				"description": {
+					"required": ["identifier"],
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"identifier": {
+							"title": "Identifier",
+							"allOf": [
+								{
+									"if": {
+										"x-salp-requires": {
+											"formatVersion": { "minimum": "1.21.100" }
+										}
+									},
+									"then": {
+										"$ref": "../general/reference/prefixedFileIdentifier.json"
+									}
+								},
+								{
+									"if": {
+										"x-salp-requires": {
+											"formatVersion": { "exclusiveMaximum": "1.21.100" }
+										}
+									},
+									"then": {
+										"x-salp-completion": {
+											"source": "template",
+											"parts": [{ "context": "file.stem" }]
+										}
+									}
+								}
+							]
+						}
+					},
+					"title": "Description"
+				},
+				"environment_attributes": { "title": "Environment Attributes", "doNotSuggest": true },
+				"components": {
+					"title": "Components",
+					"allOf": [
+						{
+							"if": {
+								"x-salp-requires": { "formatVersion": { "minimum": "1.20.60" } }
+							},
+							"then": { "$ref": "./components/_main.json" }
+						},
+						{
+							"if": {
+								"x-salp-requires": {
+									"formatVersion": { "exclusiveMaximum": "1.20.60" }
+								}
+							},
+							"then": {
+								"allOf": [
+									{ "$ref": "./tag.json" },
+									{ "$ref": "./components/_main.json" }
+								]
+							}
+						}
+					]
+				}
+			},
+			"title": "Biome Definition"
+		}
+	}
+}

@@ -1,0 +1,139 @@
+---
+import { Icon } from 'astro-icon/components'
+import { getCollection, render } from 'astro:content'
+import DocsLayout from '../../layouts/DocsLayout.astro'
+import {
+  buildDocsNavigation,
+  docsPublicPath,
+  findDocsBreadcrumb,
+  findDocsSurround,
+  readSectionTitles,
+  stripOrderPrefix
+} from '../../lib/docs'
+import { breadcrumbData, pageTitle } from '../../lib/seo'
+import { guidePath } from '../../lib/guides'
+import { SITE_LINKS } from '../../lib/siteLinks'
+
+export async function getStaticPaths() {
+  const docs = await getCollection('docs')
+  return docs.map(entry => ({
+    params: {
+      slug: entry.id.split('/').map(stripOrderPrefix).join('/')
+    },
+    props: { entry }
+  }))
+}
+
+const { entry } = Astro.props
+const docs = await getCollection('docs')
+const navigation = buildDocsNavigation(docs, readSectionTitles())
+const href = docsPublicPath(entry.id)
+const breadcrumb = findDocsBreadcrumb(navigation, href)
+const surround = findDocsSurround(docs, entry.id)
+const { Content, headings } = await render(entry)
+const editLink = `${SITE_LINKS.repository}/edit/main/apps/site/content/docs/${entry.id}.md`
+const toc = headings.filter(heading => heading.depth >= 2 && heading.depth <= 3)
+const guides = (await getCollection('guides')).map(({ id, data }) => ({
+  title: data.headline, href: guidePath(id), section: 'Guides', description: data.description
+}))
+const search = [...guides, ...navigation.flatMap(section => (section.children ?? []).map((child) => {
+  const page = docs.find(doc => docsPublicPath(doc.id) === child.href)
+  return { title: child.label, href: child.href!, section: section.label, description: page?.data.description }
+}))]
+---
+<DocsLayout
+  title={pageTitle(entry.data.headline)}
+  description={entry.data.description}
+  data={breadcrumbData(breadcrumb, Astro.site!)}
+  navigation={navigation}
+  search={search}
+>
+  <div class="grid gap-12 py-10 xl:grid-cols-[minmax(0,1fr)_13rem] xl:gap-16 lg:py-14">
+    <article class="min-w-0">
+      <header class="mb-10 max-w-[44rem]">
+        <nav class="mb-3 hidden text-[0.95rem] lg:block" aria-label="Breadcrumb">
+          <ol class="flex flex-wrap gap-x-2">
+            {breadcrumb.slice(0, -1).map((crumb, index) => (
+              <li>
+                {index > 0 && <span class="mr-2 text-[var(--faint)]" aria-hidden="true">/</span>}
+                <a href={crumb.href} class="transition-colors hover:text-[var(--ink)]">{crumb.label}</a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+        <h1 class="text-[clamp(2.6rem,6vw,4.5rem)] leading-[0.98] font-semibold tracking-[-0.052em] text-balance text-[var(--ink)]">{entry.data.headline}</h1>
+        <p class="mt-5 text-[1.25rem] leading-[1.4] text-pretty">{entry.data.description}</p>
+      </header>
+
+      <div class="docs-prose">
+        <Content />
+      </div>
+
+      <footer class="mt-16 max-w-[44rem]">
+        <nav class="grid gap-3 sm:grid-cols-2" aria-label="Pagination">
+          {surround.previous ? (
+            <a href={surround.previous.href} class="group rounded-xl bg-[var(--raised)] px-5 py-4 transition-colors hover:bg-[#1e2024]">
+              <span class="text-[12px] text-[var(--faint)]">Previous</span>
+              <span class="mt-0.5 flex items-center gap-1.5 text-[14.5px] font-medium text-[var(--ink)]">
+                <Icon name="lucide:arrow-left" class="size-3.5 text-[var(--faint)] transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
+                {surround.previous.title}
+              </span>
+            </a>
+          ) : <span />}
+          {surround.next && (
+            <a href={surround.next.href} class="group rounded-xl bg-[var(--raised)] px-5 py-4 text-right transition-colors hover:bg-[#1e2024]">
+              <span class="text-[12px] text-[var(--faint)]">Next</span>
+              <span class="mt-0.5 flex items-center justify-end gap-1.5 text-[14.5px] font-medium text-[var(--ink)]">
+                {surround.next.title}
+                <Icon name="lucide:arrow-right" class="size-3.5 text-[var(--faint)] transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+              </span>
+            </a>
+          )}
+        </nav>
+        <a href={editLink} target="_blank" rel="noopener noreferrer" class="mt-8 inline-flex items-center gap-1.5 text-[13px] text-[var(--faint)] transition-colors hover:text-[var(--ink)]">
+          <Icon name="lucide:pencil" class="size-3.5" aria-hidden="true" />
+          Edit this page on GitHub
+        </a>
+      </footer>
+    </article>
+
+    {toc.length > 0 && (
+      <aside class="hidden xl:block">
+        <nav class="sticky top-[5.5rem] text-[0.875rem]" aria-label="On this page">
+          <p class="mb-3 font-semibold text-[var(--ink)]">On this page</p>
+          <ul class="space-y-0.5 border-l border-[var(--line)]">
+            {toc.map(item => (
+              <li>
+                <a
+                  href={`#${item.slug}`}
+                  data-toc={item.slug}
+                  class:list={[
+                    '-ml-px block border-l border-transparent py-1 leading-snug text-[var(--faint)] transition-colors hover:text-[var(--ink)] data-[active]:border-[var(--orange)] data-[active]:text-[var(--ink)]',
+                    item.depth === 3 ? 'pl-6' : 'pl-3.5'
+                  ]}
+                >
+                  {item.text}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </aside>
+    )}
+  </div>
+  <script>
+    // Mark the section heading closest above the reading line in the table of contents.
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc]')]
+    const targets = links.map(link => document.getElementById(link.dataset.toc!)).filter(Boolean) as HTMLElement[]
+    const update = () => {
+      const line = window.innerHeight * 0.25
+      let current = targets[0]
+      for (const target of targets) if (target.getBoundingClientRect().top <= line) current = target
+      for (const link of links) link.toggleAttribute('data-active', link.dataset.toc === current?.id)
+    }
+    if (targets.length) {
+      update()
+      document.addEventListener('scroll', update, { passive: true })
+    }
+  </script>
+</DocsLayout>

@@ -1,0 +1,26 @@
+[package]
+name = "salp_json"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Minecraft-oriented JSONC document arena, diagnostics and Salp transformer comment parser"
+
+[dependencies]
+indexmap = { workspace = true }
+miette = { workspace = true }
+salp_syntax = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "parsers"
+harness = false
+
+[[bench]]
+name = "fuzzy"
+harness = false

@@ -1,0 +1,33 @@
+[
+	{ "cacheKey": "identifier", "path": "animation_controllers" },
+	{ "cacheKey": "state", "path": "animation_controllers/*/states" },
+	{
+		"cacheKey": "animationReference",
+		"path": "animation_controllers/*/states/*/animations/*"
+	},
+	{
+		"cacheKey": "particleEffect",
+		"path": "animation_controllers/*/states/*/particle_effects/*/effect"
+	},
+	{
+		"cacheKey": "soundEffect",
+		"path": "animation_controllers/*/states/*/sound_effects/*/effect"
+	},
+	{
+		"cacheKey": "molangVariable",
+		"source": "molang.variables",
+		"in": "embedded"
+	},
+	{
+		"cacheKey": "molangVariableDefinition",
+		"source": "molang.variables",
+		"in": "embedded",
+		"where": { "isDefinition": { "equals": "true" } }
+	},
+	{
+		"cacheKey": "molangOwnerVariable",
+		"source": "molang.redirectedVariables",
+		"in": "embedded",
+		"where": { "subject": { "equals": "context.owning_entity" } }
+	}
+]

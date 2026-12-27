@@ -1,0 +1,252 @@
+//! Per-language editor features.
+//!
+//! Each supported [`Language`] implements [`LanguageFeatures`]; request
+//! handlers look the implementation up once instead of branching on the
+//! language at every step. Navigation shares one [`Symbol`] resolution so
+//! definition, references and rename agree on what is under the cursor.
+
+pub(crate) mod json;
+pub(crate) use json::shared_json_completions;
+mod lang;
+mod mcfunction;
+mod molang;
+pub(crate) mod projected;
+mod script;
+
+use std::ops::Range;
+
+use lsp_types::{
+    CodeActionOrCommand, CompletionContext, CompletionItem, Diagnostic, DocumentLink, Hover,
+    Location, Position, SignatureHelp,
+};
+use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction};
+use salp_text::LineIndex;
+
+use crate::analysis::Analysis;
+use crate::completion::{json_completions, JsonCompletionOptions, JsonCompletionResult};
+use crate::documents::{scan_embedded_json_near, Document, EmbeddedJsonDocument, Language};
+use crate::json_document::json_hover;
+
+/// A completion request as the language features see it.
+pub(crate) struct CompletionRequest<'a> {
+    pub(crate) uri: &'a str,
+    pub(crate) document: &'a Document,
+    pub(crate) position: Position,
+    pub(crate) context: Option<&'a CompletionContext>,
+    /// Fill in documentation (completion resolve) instead of leaving it lazy.
+    pub(crate) include_documentation: bool,
+}
+
+impl CompletionRequest<'_> {
+    /// Long lists are paged; the follow-up request for an incomplete list
+    /// reads the full catalog so clients can append values beyond the first
+    /// page.
+    pub(crate) fn pages_results(&self) -> bool {
+        !self.context.is_some_and(|context| {
+            context.trigger_kind
+                == lsp_types::CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS
+        })
+    }
+}
+
+/// What navigation requests act on at a cursor position.
+#[derive(Debug, Clone)]
+pub(crate) enum Symbol {
+    /// An mcfunction function, either referenced at the cursor or the function
+    /// the document itself defines. `range` is the text a rename replaces.
+    Function {
+        name: String,
+        range: Option<Range<usize>>,
+    },
+    /// A translation key used in a pack file or defined in a `.lang` file.
+    Translation { key: String, range: Range<usize> },
+    /// A JSON string value whose kind schema references know, such as an
+    /// entity identifier. `range` is the string's content.
+    Typed {
+        symbol: salp_bedrock::TypedSymbol,
+        range: Range<usize>,
+    },
+    MolangArgument {
+        symbol: crate::molang_arguments::ArgumentSymbol,
+        range: Range<usize>,
+    },
+    /// A `variable.<name>` in a Molang expression: the name, the JSON
+    /// pointer of its string (whose owner scopes it), and the name's range.
+    /// `owning` marks the owning entity's variable read through
+    /// `c.owning_entity->`.
+    MolangVariable {
+        name: String,
+        pointer: String,
+        context: std::sync::Arc<salp_molang::MolangContext>,
+        owning: bool,
+        range: Range<usize>,
+    },
+    /// A client entity's short name (`walk`, `Texture.saddle`'s `saddle`),
+    /// declared or used; it belongs to the entities sharing its controllers.
+    ShortName {
+        kind: crate::short_names::ShortNameKind,
+        controller: Option<String>,
+        name: String,
+        range: Range<usize>,
+    },
+    /// Any other identifier-like word.
+    Word { word: String, range: Range<usize> },
+}
+
+pub(crate) trait LanguageFeatures: Sync {
+    fn completion(
+        &self,
+        _analysis: &Analysis,
+        _request: &CompletionRequest<'_>,
+    ) -> (Vec<CompletionItem>, bool) {
+        (Vec::new(), false)
+    }
+
+    fn hover(
+        &self,
+        _analysis: &Analysis,
+        _document: &Document,
+        _position: Position,
+    ) -> Option<Hover> {
+        None
+    }
+
+    fn signature_help(
+        &self,
+        _analysis: &Analysis,
+        _document: &Document,
+        _position: Position,
+    ) -> Option<SignatureHelp> {
+        None
+    }
+
+    /// The symbol directly under the cursor.
+    fn symbol_at(
+        &self,
+        _analysis: &Analysis,
+        _document: &Document,
+        _offset: usize,
+    ) -> Option<Symbol> {
+        None
+    }
+
+    /// The symbol a document stands for when nothing more specific is under
+    /// the cursor (an mcfunction file defines its own function).
+    fn fallback_symbol(
+        &self,
+        _analysis: &Analysis,
+        _document: &Document,
+        _offset: usize,
+    ) -> Option<Symbol> {
+        None
+    }
+
+    /// Definitions that come before plain word matches.
+    fn definition(
+        &self,
+        _analysis: &Analysis,
+        _document: &Document,
+        _offset: usize,
+    ) -> Option<Vec<Location>> {
+        None
+    }
+
+    /// Whether a plain word at `offset` can be renamed.
+    fn renames_word_at(&self, _document: &Document, _offset: usize) -> bool {
+        true
+    }
+
+    fn document_links(&self, _analysis: &Analysis, _document: &Document) -> Vec<DocumentLink> {
+        Vec::new()
+    }
+
+    fn code_actions(
+        &self,
+        _analysis: &Analysis,
+        _document: &Document,
+        _diagnostics: &[Diagnostic],
+    ) -> Vec<CodeActionOrCommand> {
+        Vec::new()
+    }
+}
+
+struct Unsupported;
+
+impl LanguageFeatures for Unsupported {}
+
+pub(crate) fn features(language: Language) -> &'static dyn LanguageFeatures {
+    match language {
+        Language::Json => &json::Json,
+        Language::Extension => &projected::Projected,
+        Language::Molang => &molang::Molang,
+        Language::Mcfunction => &mcfunction::Mcfunction,
+        Language::Lang => &lang::Lang,
+        Language::Script => &script::Script,
+        Language::Other => &Unsupported,
+    }
+}
+
+/// JSON embedded in an mcfunction command argument (`tellraw`, …) under the
+/// cursor, with the position mapped into the embedded document. `offset` is
+/// a byte offset into `text`, whose line index is `lines`; only arguments near
+/// it are parsed.
+fn embedded_json_at(
+    service: &McfunctionLanguageService,
+    text: &str,
+    lines: &LineIndex,
+    commands: &[ParsedEmbeddedMcfunction],
+    offset: usize,
+) -> Option<(EmbeddedJsonDocument, Position)> {
+    scan_embedded_json_near(commands, service, offset)
+        .into_iter()
+        .find_map(|embedded| {
+            let inner = embedded.inner_position(text, lines, offset)?;
+            Some((embedded, inner))
+        })
+}
+
+/// Completion inside embedded JSON, mapped back to host positions.
+fn embedded_json_completion(
+    analysis: &Analysis,
+    request: &CompletionRequest<'_>,
+    embedded: &EmbeddedJsonDocument,
+    inner_position: Position,
+) -> JsonCompletionResult {
+    let text = &request.document.text;
+    let items = json_completions(
+        &embedded.snapshot(),
+        inner_position,
+        JsonCompletionOptions {
+            analysis,
+            page_results: request.pages_results(),
+            include_documentation: request.include_documentation,
+            catalog: analysis.bedrock.as_ref(),
+            validation_context: None,
+        },
+    );
+    JsonCompletionResult {
+        items: embedded.map_completion_items(
+            text,
+            &request.document.effective_snapshot().line_index,
+            items.items,
+        ),
+        is_incomplete: items.is_incomplete,
+    }
+}
+
+/// Hover inside embedded JSON, mapped back to host positions.
+fn embedded_json_hover(
+    analysis: &Analysis,
+    text: &str,
+    lines: &LineIndex,
+    embedded: &EmbeddedJsonDocument,
+    inner_position: Position,
+) -> Option<Hover> {
+    let mut hover = json_hover(
+        &embedded.snapshot(),
+        inner_position,
+        analysis.bedrock.as_ref(),
+    )?;
+    hover.range = hover.range.map(embedded.range_mapper(text, lines));
+    Some(hover)
+}

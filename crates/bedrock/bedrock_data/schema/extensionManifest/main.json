@@ -1,0 +1,393 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://salp.app/schemas/extension-manifest.v1.schema.json",
+  "title": "Salp extension manifest",
+  "type": "object",
+  "required": ["id", "name", "version"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "icon": {
+      "type": "string"
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "loaders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/loader"
+          }
+        },
+        "finalizers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finalizer"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        },
+        "themes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "path"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^themes/(?:(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*/)*[^/\\\\:\\x00]+\\.json$"
+              }
+            }
+          }
+        },
+        "ui": {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$"
+            }
+          }
+        },
+        "transformers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transformer"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/language"
+          },
+          "description": "Source languages read by WebAssembly guests."
+        }
+      }
+    },
+    "projectGlobal": {
+      "type": "boolean",
+      "default": false,
+      "description": "Invalidate the whole build when an input changes."
+    }
+  },
+  "$defs": {
+    "loader": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$",
+          "description": "A JavaScript or TypeScript hook exporting `load`, or a `.wasm` file exporting this loader."
+        },
+        "format": {
+          "type": "string",
+          "description": "The format of the content this loader produces, which transformers list in `formats`. Defaults to the loader name."
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The files it reads in a project that lists it without its own `include`, as globs."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Files it never reads, also when a project sets its own `include`, as globs."
+        },
+        "encode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run a Wasm loader's encoder after transformations."
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A language this extension contributes; its document is the loaded content."
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["path"]
+        },
+        {
+          "required": ["language"]
+        }
+      ]
+    },
+    "transformer": {
+      "type": "object",
+      "required": ["name", "path", "formats"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$",
+          "description": "A JavaScript or TypeScript hook exporting `apply`, or a `.wasm` file exporting this transformer."
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "The loader formats the transformer accepts, such as `json`. It runs only where a loader or file asks for it."
+        },
+        "contains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "When a loader asks for the transformer, skip files whose source contains none of these strings."
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "argumentsSchema": {
+          "type": ["object", "boolean"],
+          "description": "Draft-07 schema for the typed positional argument array."
+        },
+        "optionsSchema": {
+          "type": ["object", "boolean"],
+          "description": "Draft-07 schema for the named options object."
+        },
+        "editor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "snippet": {
+              "type": "string"
+            },
+            "options": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": ["path", "text", "none"]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "finalizer": {
+      "type": "object",
+      "required": ["name", "path"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$",
+          "description": "A JavaScript or TypeScript hook exporting `finalize`, or a `.wasm` file exporting this finalizer."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Pack-relative output globs. A leading ! excludes; the last match wins."
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "required": ["name", "path"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "severity": {
+          "enum": ["off", "warning", "error"],
+          "default": "warning"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "extensions", "path"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The language id editors use, such as `yaml`."
+        },
+        "extensions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^\\.[A-Za-z0-9._-]+$"
+          },
+          "description": "File name endings the language reads, such as `.yaml`."
+        },
+        "path": {
+          "type": "string",
+          "description": "The WebAssembly file that implements the language, relative to the extension folder.",
+          "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$"
+        },
+        "lineComment": {
+          "type": "string",
+          "description": "The line comment token, for toggling comments in the editor."
+        },
+        "quickFixes": {
+          "type": "boolean",
+          "default": false,
+          "description": "The guest implements the language quick-fix hook."
+        },
+        "indentation": {
+          "type": "object",
+          "required": ["width"],
+          "additionalProperties": false,
+          "properties": {
+            "width": { "type": "integer", "minimum": 1, "maximum": 16 },
+            "increaseAfter": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^\\S+$" }
+            },
+            "onEnter": {
+              "type": "object",
+              "required": ["continuePrefix"],
+              "additionalProperties": false,
+              "properties": {
+                "continuePrefix": { "type": "string", "pattern": "^\\S+ +$", "maxLength": 32 },
+                "literalBlockMarkers": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "^\\S+$" }
+                },
+                "literalBlockModifiers": { "type": "string", "pattern": "^\\S*$" },
+                "literalIndentDigits": { "type": "boolean", "default": false },
+                "multilineQuotes": {
+                  "type": "array",
+                  "items": { "enum": ["single", "double"] }
+                },
+                "flowBrackets": {
+                  "type": "array",
+                  "items": { "enum": ["[]", "{}", "()"] }
+                },
+                "valuePrefixes": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "^\\S+$" }
+                }
+              },
+              "description": "Continue a block-line prefix on Enter and remove it for an empty item. Optional literal and quote declarations keep continuation out of text."
+            }
+          },
+          "description": "Space-based indentation for the editor, with optional opening suffixes."
+        },
+        "completionTriggers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1
+          },
+          "description": "Characters that open completion as they are typed."
+        }
+      }
+    }
+  }
+}

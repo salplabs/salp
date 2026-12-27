@@ -1,0 +1,55 @@
+[package]
+name = "salp_bedrock_catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Stateless Bedrock file catalog, schema validation and completion"
+
+[features]
+# Compile the schema artifacts `cargo bedrock-data` writes into the bundle.
+# Only the bundle compiler enables it; runtime builds only decode them.
+compile = []
+
+[dependencies]
+camino.workspace = true
+salp_editor_types.workspace = true
+salp_bedrock_data.workspace = true
+salp_json.workspace = true
+salp_syntax.workspace = true
+smallvec = { workspace = true }
+salp_project_config.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+thiserror.workspace = true
+globset.workspace = true
+memchr.workspace = true
+regex.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "schema_texture_rank"
+harness = false
+
+[[bench]]
+name = "schema_texture_hover"
+harness = false
+
+[[bench]]
+name = "schema_enum_metadata"
+harness = false
+
+[[bench]]
+name = "schema_component_properties"
+harness = false
+
+[[bench]]
+name = "schema_validator_compile"
+harness = false
+
+[[bench]]
+name = "schema_context_components"
+harness = false

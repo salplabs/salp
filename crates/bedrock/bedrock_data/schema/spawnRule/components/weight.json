@@ -1,0 +1,17 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"type": "object",
+	"properties": {
+		"rarity": {
+			"description": "Rarity of this spawn entry relative to its weight.",
+			"type": "integer",
+			"minimum": 0,
+			"default": 0
+		},
+		"default": {
+			"description": "This is the priority of the mob spawning.",
+			"type": "integer"
+		}
+	}
+}

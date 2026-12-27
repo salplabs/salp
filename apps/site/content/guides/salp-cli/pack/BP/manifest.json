@@ -1,0 +1,32 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Depth gauge",
+    "description": "Tells you how deep you are, and worries about it",
+    "uuid": "4c4d9aa5-9ccf-4998-b6ab-31136170917b",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "script",
+      "language": "javascript",
+      "entry": "scripts/main.js",
+      "uuid": "ff4e7da2-f754-437d-b132-61a2f703fa2a",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/salp-cli"
+  },
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    }
+  ]
+}

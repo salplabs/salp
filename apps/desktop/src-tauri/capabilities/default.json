@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default Salp IDE capabilities",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-hide",
+    "core:window:allow-show",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "minecraft:*" },
+        { "url": "minecraft-preview:*" },
+        { "url": "https://www.minecraft.net/*" },
+        { "url": "https://*" },
+        { "url": "x-apple.systempreferences:*" }
+      ]
+    },
+    "opener:allow-reveal-item-in-dir"
+  ]
+}

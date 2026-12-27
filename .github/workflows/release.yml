@@ -1,0 +1,204 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - name: Verify tag matches workspace version
+        run: node .github/scripts/release.mjs check-tag
+      - name: Reject nightly tags, which only the nightly workflow publishes
+        run: test "$(node .github/scripts/release.mjs channel)" != nightly
+
+  cli:
+    if: ${{ !github.event.repository.private }}
+    needs: verify-tag
+    uses: ./.github/workflows/cli.yml
+
+  desktop:
+    if: ${{ !github.event.repository.private }}
+    needs: verify-tag
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+
+  # Prereleases have no extension, as VS Code doesn't know their versions.
+  vscode:
+    if: ${{ !github.event.repository.private && !contains(github.ref_name, '-') }}
+    needs: verify-tag
+    uses: ./.github/workflows/vscode.yml
+
+  publish:
+    # A prerelease skips `vscode`, which must not skip this job too.
+    if: >-
+      ${{ !cancelled() && !failure() && !github.event.repository.private &&
+      needs.cli.result == 'success' && needs.desktop.result == 'success' }}
+    needs: [cli, desktop, vscode]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-cli-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-desktop-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-vscode-*
+          path: dist
+          merge-multiple: true
+      - name: Generate the desktop updater manifest
+        run: node .github/scripts/release.mjs updater-manifest
+      - name: Generate checksums
+        run: node .github/scripts/release.mjs checksums
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          channel="$(node .github/scripts/release.mjs channel)"
+          # GitHub's latest release is the stable channel, so prereleases and
+          # patches for older versions must not become it.
+          latest="$(node .github/scripts/release.mjs is-latest)"
+          flags=("--latest=$latest")
+          if [ "$channel" = beta ]; then flags+=(--prerelease); fi
+          # `gh` publishes a release once all files are uploaded, so a rerun
+          # keeps one that is published.
+          draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft --jq .isDraft || true)"
+          if [ "$draft" != false ]; then
+            gh release create "$TAG" dist/* "${flags[@]}" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+              --notes-file docs/release-notice.md
+          fi
+          if [ "$channel" = beta ]; then
+            node .github/scripts/publish-channel.mjs --channel beta --tag "$TAG"
+          fi
+
+  # Both stores trust this file and environment by name, so renaming either breaks it.
+  stores:
+    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salpland/salp' }}
+    needs: publish
+    name: Publish the extension with ${{ matrix.tool }}
+    runs-on: ubuntu-22.04
+    environment: Publish VS Code
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [vsce, ovsx]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-vscode
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-vscode-*
+          path: apps/vscode/release
+          merge-multiple: true
+      - run: pnpm -C apps/vscode verify:release --publish ${{ matrix.tool }}
+
+  # The hosts show the latest stable release, so prereleases skip them.
+  web:
+    if: ${{ !contains(github.ref_name, '-') && github.repository == 'salpland/salp' }}
+    needs: publish
+    name: Deploy ${{ matrix.host }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    environment:
+      name: Deploy Web
+      url: https://${{ matrix.host }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: salp.app
+            package: apps/site
+            build: build:cloudflare
+          - host: edit.salp.app
+            package: apps/ide
+            build: build
+          - host: preview.salp.dev
+            package: packages/actions
+            build: build:phone
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm -C ${{ matrix.package }} ${{ matrix.build }}
+      # Checked last, so rerunning an old release can't bring its version back.
+      - id: release
+        run: |
+          latest="$(node .github/scripts/release.mjs is-latest)"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+      # Apart from the build, so that only this step sees the token.
+      - if: ${{ steps.release.outputs.latest == 'true' }}
+        run: pnpm -C ${{ matrix.package }} deploy:cloudflare --skip-build
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+  # Last, as the actions install the release and link to the phone page. A
+  # prerelease skips `web` and only gets a tag there.
+  actions:
+    if: >-
+      ${{ !cancelled() && !failure() && needs.publish.result == 'success' &&
+      github.repository == 'salpland/salp' }}
+    needs: [publish, web]
+    name: Update salpland/actions
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    environment: Publish Actions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm -C packages/actions build
+      - uses: actions/checkout@v7
+        with:
+          repository: salpland/actions
+          # A deploy key that can only write to that repository.
+          ssh-key: ${{ secrets.ACTIONS_DEPLOY_KEY }}
+          path: target/actions
+      - run: node .github/scripts/publish-actions.mjs --directory target/actions

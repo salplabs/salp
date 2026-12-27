@@ -1,0 +1,84 @@
+# App development
+
+How to change the app in `apps/ide`. Read the [Solid rules](solid-frontend.md) as well before you write components.
+
+## Where things go
+
+| To add               | Edit                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| A command            | An `IdeAction` from `utils/actions.ts`. Menus, toolbars, shortcuts and command search all use it |
+| A way to open a file | `features/fileOpeners.ts`. **Open With** uses the same list                                      |
+| A setting            | `utils/idePreferences.ts`. Settings builds its control from the definition                       |
+| A sidebar pane       | `utils/sidebarPanes.ts`, and its panel in `solid/panels/`                                        |
+| A panel in an editor | `defineEditorPanels`. Change its size and visibility only through its layout controller          |
+| A feature or studio  | `features/composeIdeContributions.ts`                                                            |
+
+Paths are below `apps/ide/app`, except `solid/`, which is in `apps/ide`.
+
+## Add an editor
+
+Start from the existing editor closest to yours:
+
+- **Flow** edits a text file. It shares that file, with its undo history, with the code editor.
+- **Texture** edits a binary file.
+- **Model** edits several files as one.
+
+Follow these rules:
+
+- Load the editor lazily. What the app needs before that, such as the name, settings and **Open With** entry, goes in a small file that imports none of the editor.
+- Put logic that doesn't need the app in a package such as `packages/editor-flow`.
+- To change files that belong to another file, use `acquireLinkedFiles`. Never write them to disk yourself: they stay unsaved until the user saves and are part of the same undo step.
+- Keep selection, scroll position and panel sizes in the view state, so they survive a restart.
+
+## Projects
+
+| Kind                          | Where   | Can Salp delete it?                      |
+| ----------------------------- | ------- | ---------------------------------------- |
+| Browser storage               | Web     | Yes                                      |
+| In a linked library folder    | Web     | Yes, but never the library folder itself |
+| Single folder the user opened | Web     | No, only remove it from the list         |
+| Folder on disk                | Desktop | No, only remove it from the list         |
+
+The browser may ask for permission again after a reload. That is normal, and the app has to handle a "no".
+
+## The Minecraft connection
+
+The debugger and live reload share one connection to Minecraft, `MinecraftLink` in `crates/service/src/minecraft_link.rs`. The service decides about every reload by the project's **Reload after builds** setting and tells the debugger with a `ReloadEvent`:
+
+| State     | Meaning                                                                                                                                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sent`    | The command went to Minecraft, which never answers whether it worked. The debugger reloads source maps and binds breakpoints again. When the world is opened again, the connection drops, and the debugger joins again under the same session ID |
+| `ran`     | The Dedicated Server reloaded, which Salp sees itself                                                                                                                                                                                            |
+| `refused` | Salp couldn't make Minecraft leave its world, or it was still there after 30 seconds. The user must type `/reload all`                                                                                                                           |
+| `held`    | Scripts are paused. The strongest reload runs once they continue                                                                                                                                                                                 |
+| `needed`  | The setting is off or asks first. **Reload Minecraft World** (Cmd/Ctrl+Shift+R) runs it                                                                                                                                                          |
+
+- **Port:** Minecraft connects to 19155 (`MINECRAFT_LINK_PORT`), because VS Code's Minecraft debugger listens on the default 19144. The port is free while no open project builds into Minecraft and nobody debugs.
+- **Several Salp processes:** one holds the port. Others, such as `salp dev` beside the app, find it through a private file in the live reload storage area and reload through it. A debugger needs the port in its own process, so the holder gives it up; with a world open, the user first agrees to rejoin it.
+- **Loading packs again:** only the host player may run `/reload all`, and commands from the debugger come from no player. Instead Salp follows Minecraft's own link `minecraft://?load=<world folder>` (`crates/world/src/open.rs`) twice: with a world open, Minecraft leaves it, and from the menu it opens the world. Builds after the second time wait until the world has loaded and then share one more reload. This works on Windows with one game connected, and `front.rs` beside it returns the focus afterwards and keeps Salp's window on top meanwhile. Minecraft ignores links while it is in front or believes to be, so the focus also goes elsewhere before each one. Elsewhere Salp runs `/reload` and asks the user to do the rest.
+- **Leaving the world:** **Leave World** in the footer follows that link once. Builds and reloads leave the closing world alone.
+- **Which games reload:** one that has a script module of the project loaded, on this computer. Without scripts, one whose world lists a pack of the project: Salp looks for open worlds that do, and there must be as many as unknown games. The user confirms any other with one manual reload, which lasts until another world opens. The Dedicated Server reloads itself.
+- **Setup:** `crates/world/src/options.rs` turns on Attach Debugger on Load in `options.txt`. Minecraft writes its old settings back when it quits, so the change waits for that.
+- **Without a debugger**, the link resumes every world at once and continues any pause. A waiting debugger gets 15 seconds to set breakpoints. Stopping clears them and leaves the game connected.
+
+## Good to know
+
+- Vite only bundles the dependencies in `optimizeDeps.include`. Add a new CommonJS dependency there, or the desktop window can stay blank.
+- After changing `jsonc.grammar`, run `pnpm -C apps/ide generate:jsonc`.
+- After changing file types or their icons, run `pnpm -C packages/ide-runtime generate`.
+- `SALP_CONTENT_LOG_DIR` sets the folder that content logs are read from. `SALP_COM_MOJANG_PATH` sets the `com.mojang` folder.
+
+## Measure speed
+
+- `window.__salpStartupScoreboard()` shows how long each part of startup took.
+- Add `?worldPerf` or `?studioPerf` to the URL to see frame rate and draw calls.
+
+## Try it by hand
+
+Tests don't cover the browser's file access or the native window. After changing how projects open or save, check these:
+
+1. Create a project, edit a file, save, build and reload the app.
+2. Web: open a folder, take away the permission in the browser settings, and open it again.
+3. Desktop: rename and delete files that have unsaved changes.
+4. Cancel a build that never ends, such as a generator with an endless loop, and build again.
+5. Switch projects while something is loading.

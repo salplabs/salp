@@ -1,0 +1,361 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSignal } from '@solidjs/signals'
+import { whenSettled } from '~/runtime/settled'
+import { flushPromises, mountOwner } from '../../../../test/owner'
+import type { StudioEdit } from './studioTypes'
+import { PartialVoxelEditError, type VoxelStudioSource } from './studioSource'
+import {
+  createVoxelClipboardBinding,
+  createVoxelClipboardStore
+} from '~/shared/voxelClipboardModel'
+import { createVoxelStudio, type VoxelStudio } from './createVoxelStudio'
+
+vi.mock('~/features/shared/vanillaModelCatalog', () => ({
+  loadVanillaModelCatalog: async () => {}
+}))
+vi.mock('./voxelRenderer', () => ({
+  createVoxelRenderer: async () => {
+    const three = await import('three')
+    const perspective = new three.PerspectiveCamera()
+    return {
+      three,
+      perspective,
+      camera: perspective,
+      orthographic: new three.OrthographicCamera(),
+      overlays: new three.Group(),
+      size: { width: 100, height: 100 },
+      project: () => null,
+      screenRay: (x: number) => ({ origin: { x, y: 5, z: 1 }, direction: { x: 0, y: -1, z: 0 } }),
+      setAtmosphere: vi.fn(),
+      requestRender: vi.fn(),
+      resize: vi.fn(),
+      dispose: vi.fn(),
+      setOrthographic: vi.fn()
+    }
+  }
+}))
+
+let app: ReturnType<typeof mountOwner> | null = null
+
+afterEach(() => {
+  app?.unmount()
+  app = null
+  vi.unstubAllGlobals()
+})
+
+function mountStudio() {
+  // Surface sampling misses this buried cell; the authoritative read does not.
+  let epoch = 0
+  const [historyGeneration, setHistoryGeneration] = createSignal(0)
+  const resetHistory = () => {
+    epoch++
+    setHistoryGeneration(epoch)
+  }
+  const source = {
+    kind: 'world',
+    editable: () => true,
+    loading: () => null,
+    error: () => null,
+    revision: () => 0,
+    historyGeneration,
+    historyEpoch: () => epoch,
+    blockAt: () => null,
+    canEdit: () => true,
+    apply: vi.fn(async (_edits: StudioEdit[]) => 1),
+    canUndo: (): boolean => false,
+    canRedo: (): boolean => false,
+    undo: vi.fn(async () => false),
+    redo: vi.fn(async () => false),
+    limits: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 15, y: 15, z: 15 } }),
+    contentBounds: () => null,
+    planeY: () => 0,
+    isSolid: () => false,
+    readBox: async () => [],
+    attach: () => () => {},
+    usedBlocks: () => []
+  } satisfies VoxelStudioSource
+  let studio!: VoxelStudio
+  app = mountOwner(() => {
+    studio = createVoxelStudio({
+      source,
+      viewState: {},
+      textureContext: () => null,
+      library: () => null,
+      libraryReady: () => null,
+      world: true,
+      clipboard: createVoxelClipboardBinding(createVoxelClipboardStore())
+    })
+  })
+  studio.setSelection({ min: { x: 1, y: 1, z: 1 }, max: { x: 1, y: 1, z: 1 } })
+  return { source, studio, resetHistory }
+}
+
+describe('world studio commits', () => {
+  it('keeps the selected fill boundary when leaving Select until Escape', async () => {
+    const { studio } = mountStudio()
+    studio.setTool('select')
+    await whenSettled()
+    const before = studio.persistTransientState().selection
+    expect(before).not.toBeNull()
+    studio.setTool('fill')
+    await whenSettled()
+    expect(studio.persistTransientState().selection).toEqual(before)
+    studio.onKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(studio.persistTransientState().selection).toBeNull()
+  })
+
+  it('ignores other pointers and stops extending a canceled selection drag', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { studio } = mountStudio()
+    const canvas = document.createElement('canvas')
+    studio.setTool('select')
+    studio.canvas[1](canvas)
+    studio.viewport[1](document.createElement('div'))
+    await flushPromises()
+    await vi.waitFor(() => expect(studio.ready[0](), studio.notice[0]()?.message).toBe(true))
+    const press = (clientX: number) =>
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX }))
+    const send = (type: string, pointerId: number, clientX: number) =>
+      window.dispatchEvent(new PointerEvent(type, { pointerId, clientX }))
+    const selection = () => studio.persistTransientState().selection
+    press(2)
+    send('pointermove', 1, 4)
+    expect(selection()?.max.x).toBe(4)
+    send('pointercancel', 1, 4)
+    send('pointermove', 1, 7)
+    expect(selection()?.max.x).toBe(4)
+    press(5)
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, clientX: 9 }))
+    send('pointermove', 2, 9)
+    expect(selection()?.max.x).toBe(5)
+    send('pointerup', 2, 9)
+    send('pointermove', 1, 6)
+    send('pointerup', 1, 6)
+    expect(selection()?.max.x).toBe(6)
+  })
+
+  it('ends a pencil stroke when the secondary button is released last', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { studio, source } = mountStudio()
+    const canvas = document.createElement('canvas')
+    studio.setSelection(null)
+    studio.setTool('pencil')
+    studio.chooseBlock({ name: 'minecraft:stone', states: {}, version: 1 })
+    studio.canvas[1](canvas)
+    studio.viewport[1](document.createElement('div'))
+    await flushPromises()
+    await vi.waitFor(() => expect(studio.ready[0]()).toBe(true))
+    const send = (type: string, clientX: number, button: number, buttons: number) =>
+      (type === 'pointerdown' ? canvas : window).dispatchEvent(
+        new PointerEvent(type, { pointerId: 1, clientX, button, buttons })
+      )
+    send('pointerdown', 2, 0, 1)
+    send('pointermove', 4, -1, 1)
+    send('pointermove', 4, 2, 3)
+    send('pointermove', 4, 0, 2)
+    send('pointermove', 7, -1, 2)
+    send('pointerup', 7, 2, 0)
+    send('pointermove', 9, -1, 0)
+    send('pointerdown', 9, 0, 1)
+    send('pointerup', 9, 0, 0)
+    await studio.flush()
+    expect(source.apply.mock.calls.map(([edits]) => edits.map(edit => edit.x))).toEqual([
+      [2, 3, 4],
+      [9]
+    ])
+  })
+
+  it('moves a disjoint selection without shifting earlier edits for every cleared cell', async () => {
+    const { studio, source } = mountStudio()
+    const count = 4000
+    const block = { name: 'minecraft:stone', states: {}, version: 1 }
+    studio.placement[1]({
+      label: 'Move',
+      follow: false,
+      clear: { min: { x: 0, y: 0, z: 0 }, max: { x: count - 1, y: 0, z: 0 } },
+      anchor: { x: count, y: 0, z: 0 },
+      clipboard: {
+        size: { x: count, y: 1, z: 1 },
+        blocks: Array.from({ length: count }, (_, dx) => ({ dx, dy: 0, dz: 0, block }))
+      }
+    })
+    await whenSettled()
+    const prepend = vi.spyOn(Array.prototype, 'unshift')
+    let shifted = 0
+    try {
+      const operation = studio.commitPlacement()
+      shifted = prepend.mock.calls.filter(([edit]) => edit?.block === null).length
+      await operation
+    } finally {
+      prepend.mockRestore()
+    }
+    const edits = source.apply.mock.calls[0]![0]
+    expect(edits).toHaveLength(count * 2)
+    expect(edits.slice(0, count).every(edit => edit.block === null && edit.x < count)).toBe(true)
+    expect(
+      edits.slice(count).every(edit => edit.block?.name === block.name && edit.x >= count)
+    ).toBe(true)
+    expect(shifted).toBeLessThanOrEqual(1)
+  })
+
+  it.each(['undo', 'redo'] as const)('shows both parts of a partial %s', async direction => {
+    const { source, studio } = mountStudio()
+    studio.setSelection({ min: { x: 1, y: 0, z: 0 }, max: { x: 3, y: 0, z: 0 } })
+    source.apply.mockResolvedValueOnce(3)
+    await studio.selectionOps.clear()
+    source.canUndo = () => true
+    source.canRedo = () => true
+    if (direction === 'redo') {
+      source.undo.mockResolvedValueOnce(true)
+      await studio.undo()
+    }
+    source[direction].mockRejectedValueOnce(new PartialVoxelEditError(1, new Error('failed')))
+    await studio[direction]()
+    await whenSettled()
+    expect(studio.persisted.history).toEqual({
+      index: 1,
+      entries: (direction === 'undo' ? [2, 1] : [1, 2]).map(count => ({ label: 'Delete', count }))
+    })
+  })
+
+  it('stops a history jump on partial redo', async () => {
+    const { source, studio } = mountStudio()
+    studio.setSelection({ min: { x: 1, y: 0, z: 0 }, max: { x: 3, y: 0, z: 0 } })
+    source.apply.mockResolvedValue(3)
+    await studio.selectionOps.clear()
+    await studio.selectionOps.clear()
+    source.canUndo = () => true
+    source.canRedo = () => true
+    source.undo.mockResolvedValue(true)
+    await studio.undo()
+    await studio.undo()
+    source.redo
+      .mockRejectedValueOnce(new PartialVoxelEditError(1, new Error('failed')))
+      .mockResolvedValue(true)
+    await studio.jumpHistory(2)
+    await whenSettled()
+    expect(source.redo).toHaveBeenCalledOnce()
+    expect(studio.notice[0]()).toMatchObject({ tone: 'error' })
+  })
+
+  it('records the staged count and reports a partial edit failure', async () => {
+    const { source, studio } = mountStudio()
+    studio.setSelection({ min: { x: 1, y: 0, z: 0 }, max: { x: 2, y: 0, z: 0 } })
+    source.apply.mockRejectedValueOnce(new PartialVoxelEditError(1, new Error('write failed')))
+    await studio.selectionOps.clear()
+    await whenSettled()
+    expect(studio.persisted.history.entries).toEqual([{ label: 'Delete', count: 1 }])
+    expect(studio.notice[0]()).toMatchObject({
+      tone: 'error',
+      message: expect.stringContaining('write failed')
+    })
+  })
+
+  it('forwards buried-cell erases to the authoritative world adapter', async () => {
+    const { source, studio } = mountStudio()
+    await studio.selectionOps.clear()
+    expect(source.apply).toHaveBeenCalledWith([{ x: 1, y: 1, z: 1, block: null, voxelData: {} }])
+    expect(studio.persisted.history.entries).toEqual([{ label: 'Delete', count: 1 }])
+  })
+
+  it('clears displayed history when the source discards retained history', async () => {
+    const { studio, resetHistory } = mountStudio()
+    await studio.selectionOps.clear()
+    resetHistory()
+    await whenSettled()
+    expect(studio.persisted.history).toEqual({ entries: [], index: 0 })
+  })
+
+  it('does not add a stale history label after a reset during an edit', async () => {
+    const { source, studio, resetHistory } = mountStudio()
+    let resolve!: (count: number) => void
+    source.apply.mockImplementationOnce(
+      () =>
+        new Promise<number>(done => {
+          resolve = done
+        })
+    )
+    const operation = studio.selectionOps.clear()
+    await vi.waitFor(() => expect(source.apply).toHaveBeenCalledTimes(1))
+    resetHistory()
+    resolve(1)
+    await operation
+    expect(studio.persisted.history).toEqual({ entries: [], index: 0 })
+  })
+
+  it('flush waits for queued edits before a caller reverts the resource', async () => {
+    const { source, studio } = mountStudio()
+    let resolve!: (count: number) => void
+    source.apply.mockImplementationOnce(
+      () =>
+        new Promise<number>(done => {
+          resolve = done
+        })
+    )
+    const first = studio.selectionOps.clear()
+    const second = studio.selectionOps.clear()
+    let flushed = false
+    const flush = studio.flush().then(() => {
+      flushed = true
+    })
+    await vi.waitFor(() => expect(source.apply).toHaveBeenCalledTimes(1))
+    expect(flushed).toBe(false)
+    resolve(1)
+    await Promise.all([first, second, flush])
+    expect(source.apply).toHaveBeenCalledTimes(2)
+    expect(flushed).toBe(true)
+  })
+
+  it('serializes undo, painting and redo while flush waits for every mutation', async () => {
+    const { source, studio } = mountStudio()
+    source.canUndo = () => true
+    source.canRedo = () => true
+    const order: string[] = []
+    let finishUndo!: (value: boolean) => void
+    source.undo.mockImplementationOnce(() => {
+      order.push('undo')
+      return new Promise<boolean>(resolve => {
+        finishUndo = resolve
+      })
+    })
+    source.apply.mockImplementation(async () => {
+      order.push('paint')
+      return 1
+    })
+    source.redo.mockImplementation(async () => {
+      order.push('redo')
+      return true
+    })
+    const undo = studio.undo()
+    await vi.waitFor(() => expect(source.undo).toHaveBeenCalledTimes(1))
+    const paint = studio.selectionOps.clear()
+    const redo = studio.redo()
+    let flushed = false
+    const flush = studio.flush().then(() => {
+      flushed = true
+    })
+    await Promise.resolve()
+    expect(studio.busy[0]()).toBe(true)
+    expect(source.apply).not.toHaveBeenCalled()
+    expect(source.redo).not.toHaveBeenCalled()
+    expect(flushed).toBe(false)
+    finishUndo(true)
+    await Promise.all([undo, paint, redo, flush])
+    expect(order).toEqual(['undo', 'paint', 'redo'])
+    expect(studio.busy[0]()).toBe(false)
+    expect(flushed).toBe(true)
+  })
+})

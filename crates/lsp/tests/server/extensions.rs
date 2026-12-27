@@ -1,0 +1,123 @@
+use super::common::*;
+
+/// A project extension's language, from its manifest and `.wasm` file: the
+/// server lists it to the client and reads files with its extension.
+#[tokio::test]
+async fn a_project_extension_language_is_loaded_listed_and_used() {
+    let Some(guest) = salp_extension_host::testing::yaml_guest() else {
+        return;
+    };
+    let fs = salp_fs::MemFs::with_files([
+        (
+            "salp/extensions/notes/manifest.json",
+            br##"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm","lineComment":"#"}]}}"##
+                .as_slice(),
+        ),
+        ("salp/extensions/notes/notes.wasm", guest),
+    ]);
+    let languages = salp_lsp::Languages::load(&fs).await;
+    assert!(languages.errors().is_empty(), "{:?}", languages.errors());
+
+    let mut server = Dispatcher::try_new().unwrap();
+    assert!(
+        server.set_languages(languages.clone()).is_empty(),
+        "before initialize"
+    );
+    server.handle(request(0, "initialize", json!({"capabilities": {}})));
+    let listed = server.set_languages(salp_lsp::Languages::bundled());
+    assert_eq!(listed.len(), 1);
+    let listed = server.set_languages(languages);
+    let notes = listed[0]["params"]["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|language| language["id"] == "notes")
+        .unwrap_or_else(|| panic!("{listed:?}"));
+    assert_eq!(notes["extensions"], json!([".notes"]));
+    assert_eq!(notes["lineComment"], "#");
+
+    let uri = "file:///workspace/BP/todo.notes";
+    let opened = server.handle(notification(
+        "textDocument/didOpen",
+        json!({
+            "textDocument": {"uri": uri, "languageId": "plaintext", "version": 1, "text": "a: [1,\n"}
+        }),
+    ));
+    let published = opened
+        .iter()
+        .find(|message| message["method"] == "textDocument/publishDiagnostics")
+        .unwrap_or_else(|| panic!("{opened:?}"));
+    assert!(
+        published["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "notes/syntax"),
+        "{published}"
+    );
+}
+
+#[tokio::test]
+async fn a_missing_guest_is_reported_and_left_out() {
+    let fs = salp_fs::MemFs::with_files([(
+        "salp/extensions/notes/manifest.json",
+        br##"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm"}]}}"##
+            .as_slice(),
+    )]);
+    let languages = salp_lsp::Languages::load(&fs).await;
+    assert_eq!(languages.errors().len(), 1);
+    assert!(languages.detect("file:///a.notes", "").is_none());
+    let mut server = Dispatcher::try_new().unwrap();
+    server.set_languages(languages);
+    let listed = server.handle(request(0, "initialize", json!({"capabilities": {}})));
+    let listed = &listed[1..];
+    assert_eq!(
+        listed[0]["params"]["errors"][0]["manifest"],
+        "salp/extensions/notes/manifest.json"
+    );
+}
+
+#[tokio::test]
+async fn the_yaml_guest_loads_with_its_standalone_manifest() {
+    let Some(guest) = salp_extension_host::testing::yaml_guest() else {
+        return;
+    };
+    let source = include_str!("../../../../extensions/yaml/manifest.json");
+    let manifest =
+        salp_project_config::extension::ExtensionManifest::parse(source, "yaml").unwrap();
+    let path = format!(
+        "salp/extensions/yaml/{}",
+        manifest.contributes.languages[0].path
+    );
+    assert_eq!(path, "salp/extensions/yaml/salp_extension_yaml.wasm");
+    let fs = salp_fs::MemFs::with_files([
+        ("salp/extensions/yaml/manifest.json", source.as_bytes()),
+        (path.as_str(), guest),
+    ]);
+    let languages = salp_lsp::Languages::load(&fs).await;
+    assert!(languages.errors().is_empty(), "{:?}", languages.errors());
+    let language = languages.detect("example.YML", "").unwrap();
+    let projection = language
+        .module
+        .project("num: 9007199254740993".into(), None)
+        .unwrap();
+    assert_eq!(
+        projection
+            .document
+            .root()
+            .unwrap()
+            .get("num")
+            .unwrap()
+            .as_u64(),
+        Some(9007199254740993)
+    );
+    let source = "value: TRUE";
+    let request = salp_extension_host::QuickFixRequest {
+        kind: salp_extension_host::QuickFixKind::ExpectedString,
+        message: "Expected string, found boolean.",
+        range: 7..source.len(),
+    };
+    let fix = language.quick_fix(source, request).unwrap();
+    assert_eq!(fix.text, "'TRUE'");
+    assert_eq!(&source[fix.range], "TRUE");
+}

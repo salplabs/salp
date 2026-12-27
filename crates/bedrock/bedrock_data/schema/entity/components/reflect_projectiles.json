@@ -1,0 +1,32 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"additionalProperties": false,
+	"type": "object",
+	"title": "Reflect Projectiles",
+	"properties": {
+		"reflected_projectiles": {
+			"title": "Reflected Projectiles",
+			"description": "List of projectiles to deflect.",
+			"type": "array",
+			"items": {
+				"$ref": "../../general/reference/identifiers.json#/definitions/entity_identifiers"
+			}
+		},
+		"azimuth_angle": { "title": "Azimuth Angle", "$ref": "../../molang/embedded.json" },
+		"reflection_scale": { "title": "Reflection Scale", "$ref": "../../molang/embedded.json" },
+		"elevation_angle": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.0", "includeBeta": true } },
+			"title": "Elevation Angle",
+			"description": "Molang angle added to the reflected projectile X rotation.",
+			"$ref": "../../molang/embedded.json",
+			"default": 0
+		},
+		"reflection_sound": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.21.0", "includeBeta": true } },
+			"title": "Reflection Sound",
+			"description": "Sound event played when a projectile is reflected.",
+			"$ref": "../../general/reference/soundEvent.json",
+			"default": "reflect"
+		}
+	}
+}

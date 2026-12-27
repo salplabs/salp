@@ -1,0 +1,1492 @@
+use super::connection::{read_frame, write_frame, World};
+use super::*;
+use crate::minecraft_link::Wanted;
+use salp_protocol::{DebuggerCommand, MinecraftLinkState, PackReload, ReloadPolicy};
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tokio::net::TcpListener;
+#[test]
+fn service_future_can_run_on_a_native_transport() {
+    fn assert_send<T: Send>(_: T) {}
+    let sessions = DebuggerSessions::default();
+    assert_send(sessions.handle_session(DebuggerRequest::Detach {
+        session_id: "missing".into(),
+    }));
+    let service = crate::Service::new(crate::test_support::MemHost::new(&[]));
+    assert_send(super::handle(
+        &service,
+        DebuggerRequest::Project {
+            root_path: "/project".into(),
+            mode: salp_protocol::BuildMode::Debug,
+            profile: None,
+        },
+    ));
+}
+
+#[tokio::test]
+async fn attaches_correlates_requests_polls_and_detaches() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        write_frame(&mut socket, &json!({"type":"event","event":{"type":"ProtocolEvent","version":11,"plugins":[{"name":"Pack","module_uuid":"module"}]}})).await.unwrap();
+        let handshake = read_frame(&mut socket).await.unwrap();
+        assert_eq!(handshake["target_module_uuid"], "module");
+        assert_eq!(handshake["version"], 11);
+        assert!(handshake.get("passcode").is_none());
+        let request = read_frame(&mut socket).await.unwrap();
+        assert_eq!(request["request"]["command"], "stackTrace");
+        write_frame(&mut socket, &json!({"type":"event","event":{"type":"StoppedEvent","thread":7,"reason":"breakpoint"}})).await.unwrap();
+        // Not the answer, although its number has the same low 32 bits.
+        let other = request["request"]["request_seq"].as_u64().unwrap() + (1 << 32);
+        write_frame(
+            &mut socket,
+            &json!({"type":"response","request_seq":other,"error":"","body":[]}),
+        )
+        .await
+        .unwrap();
+        write_frame(&mut socket, &json!({"type":"response","request_seq":request["request"]["request_seq"],"error":"","body":[{"id":1,"filename":"scripts/main.js","line":3}]})).await.unwrap();
+        assert_eq!(read_frame(&mut socket).await.unwrap()["type"], "resume");
+        assert!(read_frame(&mut socket).await.is_err());
+    });
+    let sessions = DebuggerSessions::default();
+    let attached = sessions
+        .handle_session(DebuggerRequest::Attach {
+            host: "127.0.0.1".into(),
+            port,
+            target_module_uuid: None,
+            passcode: None,
+        })
+        .await
+        .unwrap();
+    let DebuggerResponse::Attached { session_id, .. } = attached else {
+        panic!()
+    };
+    let response = sessions
+        .handle_session(DebuggerRequest::Command {
+            session_id: session_id.clone(),
+            command: DebuggerCommand::StackTrace,
+            args: JsonDocument(json!({"threadId":7})),
+        })
+        .await
+        .unwrap();
+    let DebuggerResponse::Result { value } = response else {
+        panic!()
+    };
+    assert_eq!(value.0[0]["line"], 3);
+    let response = sessions
+        .handle_session(DebuggerRequest::Poll {
+            session_id: session_id.clone(),
+            wait_ms: None,
+        })
+        .await
+        .unwrap();
+    let DebuggerResponse::Events { events, connected } = response else {
+        panic!()
+    };
+    assert!(connected);
+    assert_eq!(events[0].0["event"]["type"], "StoppedEvent");
+    sessions
+        .handle_session(DebuggerRequest::Command {
+            session_id: session_id.clone(),
+            command: DebuggerCommand::Resume,
+            args: JsonDocument(json!({})),
+        })
+        .await
+        .unwrap();
+    use futures_util::FutureExt;
+    let operation = sessions.get(&session_id).unwrap();
+    let mut closing = Box::pin(sessions.handle_session(DebuggerRequest::Detach {
+        session_id: session_id.clone(),
+    }));
+    assert!(closing.as_mut().now_or_never().is_none());
+    drop(closing);
+    let mut repeated = Box::pin(sessions.handle_session(DebuggerRequest::Detach {
+        session_id: session_id.clone(),
+    }));
+    assert!(repeated.as_mut().now_or_never().is_none());
+    drop(operation);
+    repeated.await.unwrap();
+    assert!(sessions
+        .handle_session(DebuggerRequest::Poll {
+            session_id,
+            wait_ms: None,
+        })
+        .await
+        .is_err());
+    server.await.unwrap();
+}
+#[tokio::test]
+async fn rejects_newer_protocol() {
+    for event in [json!({"type":"ProtocolEvent","version":12})] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            write_frame(&mut socket, &json!({"type":"event","event":event}))
+                .await
+                .unwrap();
+        });
+        assert!(DebuggerSessions::default()
+            .handle_session(DebuggerRequest::Attach {
+                host: "127.0.0.1".into(),
+                port,
+                target_module_uuid: None,
+                passcode: None
+            })
+            .await
+            .is_err());
+        server.await.unwrap();
+    }
+}
+#[tokio::test]
+async fn long_poll_wakes_for_events_and_sends_world_commands() {
+    for version in [7, 11] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            write_frame(&mut socket, &json!({"type":"event","event":{"type":"ProtocolEvent","version":version,"plugins":[{"name":"Pack","module_uuid":"module"}]}})).await.unwrap();
+            read_frame(&mut socket).await.unwrap();
+            let command = read_frame(&mut socket).await.unwrap();
+            assert_eq!(command["type"], "minecraftCommand");
+            if version >= 8 {
+                assert_eq!(command["command"], "say hi");
+                assert_eq!(command["dimension_type"], "overworld");
+            } else {
+                assert_eq!(command["command"]["command"], "say hi");
+            }
+            let exceptions = read_frame(&mut socket).await.unwrap();
+            assert_eq!(
+                exceptions,
+                json!({"type":"stopOnException","stopOnException":true})
+            );
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            write_frame(
+                &mut socket,
+                &json!({"type":"event","event":{"type":"PrintEvent","message":"hi","logLevel":1}}),
+            )
+            .await
+            .unwrap();
+            assert!(read_frame(&mut socket).await.is_err());
+        });
+        let sessions = DebuggerSessions::default();
+        let DebuggerResponse::Attached { session_id, .. } = sessions
+            .handle_session(DebuggerRequest::Attach {
+                host: "127.0.0.1".into(),
+                port,
+                target_module_uuid: None,
+                passcode: None,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        sessions
+            .handle_session(DebuggerRequest::RunCommand {
+                session_id: session_id.clone(),
+                command: "/say hi".into(),
+            })
+            .await
+            .unwrap();
+        sessions
+            .handle_session(DebuggerRequest::SetPauseOnExceptions {
+                session_id: session_id.clone(),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let DebuggerResponse::Events { events, .. } = sessions
+            .handle_session(DebuggerRequest::Poll {
+                session_id: session_id.clone(),
+                wait_ms: Some(4000),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(events[0].0["event"]["message"], "hi");
+        sessions
+            .handle_session(DebuggerRequest::Detach { session_id })
+            .await
+            .unwrap();
+        peer.await.unwrap();
+    }
+}
+#[tokio::test]
+async fn breakpoint_updates_merge_authored_modules_and_preserve_other_lines() {
+    let host = crate::test_support::MemHost::new(&[
+        (
+            "config.json",
+            r#"{"name":"Test","packs":{"behaviorPack":"BP"}}"#,
+        ),
+        (
+            "BP/manifest.json",
+            r#"{"header":{"name":"Test"},"modules":[{"type":"script","uuid":"module"}]}"#,
+        ),
+        ("BP/scripts/a.ts", "a();"),
+        ("BP/scripts/b.ts", "b();"),
+        (
+            "target/packs/BP/scripts/main.js",
+            "a();\nb();\n//# sourceMappingURL=main.js.map",
+        ),
+        (
+            "target/packs/BP/scripts/main.js.map",
+            r#"{"version":3,"sourceRoot":"salp:///","sources":["BP/scripts/a.ts","BP/scripts/b.ts"],"names":[],"mappings":"AAAA;ACAA"}"#,
+        ),
+    ]);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        write_frame(&mut socket, &json!({"type":"event","event":{"type":"ProtocolEvent","version":11,"plugins":[{"name":"Test","module_uuid":"module"}]}})).await.unwrap();
+        read_frame(&mut socket).await.unwrap();
+        for expected in [vec![1], vec![1, 2], vec![2], vec![]] {
+            let request = read_frame(&mut socket).await.unwrap();
+            assert_eq!(request["request"]["args"]["path"], "scripts/main.js");
+            assert_eq!(request["request"]["args"]["breakpoints"], json!(expected));
+            let breakpoints: Vec<_> = expected.iter().map(|_| json!({"verified":true})).collect();
+            write_frame(&mut socket, &json!({"type":"response","request_seq":request["request"]["request_seq"],"body":{"breakpoints":breakpoints}})).await.unwrap();
+        }
+    });
+    let service = crate::Service::new(host);
+    let DebuggerResponse::Attached { session_id, .. } = super::handle(
+        &service,
+        DebuggerRequest::Attach {
+            host: "127.0.0.1".into(),
+            port,
+            target_module_uuid: None,
+            passcode: None,
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    super::handle(
+        &service,
+        DebuggerRequest::LoadSources {
+            session_id: session_id.clone(),
+            root_path: "/project".into(),
+            mode: salp_protocol::BuildMode::Debug,
+            profile: None,
+            target_module_uuid: "module".into(),
+        },
+    )
+    .await
+    .unwrap();
+    for (path, lines) in [
+        ("BP/scripts/a.ts", vec![1]),
+        ("BP/scripts/b.ts", vec![1]),
+        ("BP/scripts/a.ts", vec![]),
+        ("BP/scripts/b.ts", vec![]),
+    ] {
+        let DebuggerResponse::Result { value } = super::handle(
+            &service,
+            DebuggerRequest::Command {
+                session_id: session_id.clone(),
+                command: DebuggerCommand::SetBreakpoints,
+                args: JsonDocument(json!({"path":path,"breakpoints":lines})),
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!()
+        };
+        if !lines.is_empty() {
+            assert_eq!(value.0["breakpoints"][0]["verified"], true);
+        }
+    }
+    super::handle(&service, DebuggerRequest::Detach { session_id })
+        .await
+        .unwrap();
+    peer.await.unwrap();
+}
+
+/// A game that connects to the link, as Minecraft does.
+struct Game {
+    socket: TcpStream,
+}
+impl Game {
+    async fn connect(link: &Arc<MinecraftLink>, greeting: Value) -> Self {
+        Self::connect_to("127.0.0.1", link, greeting).await
+    }
+    async fn connect_to(host: &str, link: &Arc<MinecraftLink>, greeting: Value) -> Self {
+        let port = link.test_port().await;
+        // The port may just have been free because nothing needed it.
+        let mut socket = loop {
+            if let Ok(socket) = TcpStream::connect((host, port)).await {
+                break socket;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        let mut event = json!({"type":"ProtocolEvent","version":11});
+        for (key, value) in greeting.as_object().unwrap() {
+            event[key] = value.clone();
+        }
+        write_frame(&mut socket, &json!({"type":"event","event":event}))
+            .await
+            .unwrap();
+        Self { socket }
+    }
+    /// With the script packs `modules`, named like their UUIDs.
+    async fn with_packs(link: &Arc<MinecraftLink>, modules: &[&str]) -> Self {
+        let plugins: Vec<_> = modules
+            .iter()
+            .map(|module| json!({"name":module,"module_uuid":module}))
+            .collect();
+        Self::connect(link, json!({"plugins":plugins})).await
+    }
+    async fn next(&mut self) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), read_frame(&mut self.socket))
+            .await
+            .expect("Salp sends something")
+            .unwrap()
+    }
+    async fn quiet(&mut self) {
+        let next =
+            tokio::time::timeout(Duration::from_millis(100), read_frame(&mut self.socket)).await;
+        assert!(next.is_err(), "unexpected {next:?}");
+    }
+    /// Expect the handshake, and return the pack it debugs.
+    async fn connects(&mut self) -> Value {
+        let handshake = self.next().await;
+        assert_eq!(handshake["type"], "protocol");
+        handshake["target_module_uuid"].clone()
+    }
+    /// Expect the handshake and `resume`, and return the pack it debugs.
+    async fn starts(&mut self) -> Value {
+        let target = self.connects().await;
+        assert_eq!(self.next().await["type"], "resume");
+        target
+    }
+    async fn command(&mut self) -> String {
+        let message = self.next().await;
+        assert_eq!(message["type"], "minecraftCommand", "{message}");
+        message["command"].as_str().unwrap().to_owned()
+    }
+    async fn event(&mut self, event: Value) {
+        write_frame(&mut self.socket, &json!({"type":"event","event":event}))
+            .await
+            .unwrap();
+    }
+    /// Expect a debugger request and accept it.
+    async fn answers(&mut self, command: &str) -> Value {
+        let message = self.next().await;
+        assert_eq!(message["request"]["command"], command, "{message}");
+        write_frame(&mut self.socket, &json!({"type":"response","request_seq":message["request"]["request_seq"],"body":{"breakpoints":[]}})).await.unwrap();
+        message["request"]["args"].clone()
+    }
+}
+
+/// The world that is open, which the test closes and opens as Minecraft would.
+#[derive(Default)]
+struct OpenWorld {
+    loads: AtomicUsize,
+    opened: AtomicBool,
+}
+impl World for OpenWorld {
+    fn load(&self) -> bool {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+    fn trace(&self) -> u64 {
+        self.opened.load(Ordering::SeqCst).into()
+    }
+}
+impl OpenWorld {
+    fn of(link: &Arc<MinecraftLink>) -> Arc<Self> {
+        let world = Arc::new(Self::default());
+        let found = world.clone();
+        link.rejoin_with(Arc::new(move || {
+            found.opened.store(false, Ordering::SeqCst);
+            Some(found.clone())
+        }));
+        world
+    }
+    /// Expect that Salp followed its link once more.
+    async fn loads(&self) {
+        until(|| self.loads.load(Ordering::SeqCst) > 0).await;
+        assert_eq!(self.loads.swap(0, Ordering::SeqCst), 1);
+    }
+    /// Minecraft leaves it, and Salp opens it again.
+    async fn reopens(&self, game: Game) {
+        drop(game);
+        self.loads().await;
+        self.opened.store(true, Ordering::SeqCst);
+    }
+}
+
+async fn until(what: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !what() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the link gets there");
+}
+/// A build that any open world tests.
+fn built(link: &MinecraftLink, need: PackReload, policy: ReloadPolicy) -> Option<PackReload> {
+    link.built(Wanted::default(), need, policy)
+}
+fn reload(link: &MinecraftLink) -> Option<PackReload> {
+    link.reload(Wanted::default(), ReloadPolicy::Smart)
+        .map(|(reload, _)| reload)
+}
+fn status(link: &MinecraftLink) -> Option<(MinecraftLinkState, u32)> {
+    status_for(link, &Wanted::default())
+}
+fn status_for(link: &MinecraftLink, wanted: &Wanted) -> Option<(MinecraftLinkState, u32)> {
+    link.status(wanted)
+        .map(|status| (status.state, status.games))
+}
+async fn status_is(link: &MinecraftLink, state: MinecraftLinkState, games: u32) {
+    until(|| status(link) == Some((state, games))).await;
+}
+
+struct Debug {
+    sessions: DebuggerSessions,
+    id: String,
+    module: String,
+}
+impl Debug {
+    /// A debugger that waits for `module`.
+    async fn wait_for(link: &Arc<MinecraftLink>, module: &str) -> (Self, DebuggerResponse) {
+        let sessions = DebuggerSessions::new(link.clone());
+        let response = sessions
+            .handle_session(DebuggerRequest::Join {
+                session_id: None,
+                target_module_uuids: vec![module.into()],
+                remote: false,
+                rejoin: false,
+            })
+            .await
+            .unwrap();
+        let (DebuggerResponse::Waiting { session_id, .. }
+        | DebuggerResponse::Attached { session_id, .. }) = &response
+        else {
+            panic!("unexpected {response:?}")
+        };
+        let debug = Self {
+            id: session_id.clone(),
+            module: module.into(),
+            sessions,
+        };
+        (debug, response)
+    }
+    async fn join(&self) -> DebuggerResponse {
+        self.join_again(false).await
+    }
+    async fn join_again(&self, rejoin: bool) -> DebuggerResponse {
+        self.sessions
+            .handle_session(DebuggerRequest::Join {
+                session_id: Some(self.id.clone()),
+                target_module_uuids: vec![self.module.clone()],
+                remote: false,
+                rejoin,
+            })
+            .await
+            .unwrap()
+    }
+    async fn joined(&self) -> bool {
+        match self.join().await {
+            DebuggerResponse::Attached { configured, .. } => configured,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    async fn configure(&self, passcode: Option<&str>) -> Result<DebuggerResponse, HostError> {
+        self.sessions
+            .handle_session(DebuggerRequest::Configure {
+                session_id: self.id.clone(),
+                target_module_uuid: self.module.to_uppercase(),
+                passcode: passcode.map(str::to_owned),
+                confirmed_peer_address: None,
+            })
+            .await
+    }
+    async fn command(&self, command: DebuggerCommand) {
+        self.sessions
+            .handle_session(DebuggerRequest::Command {
+                session_id: self.id.clone(),
+                command,
+                args: JsonDocument(json!({"threadId":1})),
+            })
+            .await
+            .unwrap();
+    }
+    async fn poll(&self) -> (Vec<Value>, bool) {
+        let response = self
+            .sessions
+            .handle_session(DebuggerRequest::Poll {
+                session_id: self.id.clone(),
+                wait_ms: Some(1000),
+            })
+            .await
+            .unwrap();
+        let DebuggerResponse::Events { events, connected } = response else {
+            panic!()
+        };
+        let events = events.into_iter().map(|event| event.0["event"].clone());
+        (events.collect(), connected)
+    }
+    async fn detach(&self) {
+        self.sessions
+            .handle_session(DebuggerRequest::Detach {
+                session_id: self.id.clone(),
+            })
+            .await
+            .unwrap();
+    }
+}
+const SCRIPTS: PackReload = PackReload::Scripts;
+const PACKS: PackReload = PackReload::Packs;
+
+#[tokio::test]
+async fn games_start_at_once_and_reload_after_builds() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    assert_eq!(status(&link), None);
+    link.prefer(vec!["TWO".into()]);
+    let mut stable = Game::with_packs(&link, &["one", "two"]).await;
+    assert_eq!(stable.starts().await, "two");
+    // Without script packs there is nothing to debug or resume, but commands work.
+    let mut preview = Game::connect(&link, json!({})).await;
+    assert!(preview.connects().await.is_null());
+    status_is(&link, MinecraftLinkState::Connected, 2).await;
+
+    assert_eq!(built(&link, SCRIPTS, ReloadPolicy::Smart), Some(SCRIPTS));
+    for game in [&mut stable, &mut preview] {
+        assert_eq!(game.command().await, "reload");
+    }
+    // Off stays connected, and what builds changed waits for the user.
+    assert_eq!(built(&link, PACKS, ReloadPolicy::Manual), None);
+    assert_eq!(built(&link, SCRIPTS, ReloadPolicy::Manual), None);
+    stable.quiet().await;
+    drop(preview);
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+    assert_eq!(reload(&link), Some(PACKS));
+    world.loads().await;
+    stable.quiet().await;
+
+    // It leaves its world, which Salp opens again: still connected. A build
+    // from before that is loaded with it, a later one once the game is back.
+    built(&link, PACKS, ReloadPolicy::Smart);
+    world.reopens(stable).await;
+    assert_eq!(status(&link), Some((MinecraftLinkState::Connected, 1)));
+    let mut stable = Game::with_packs(&link, &["one", "two"]).await;
+    stable.starts().await;
+    stable.quiet().await;
+    assert_eq!(reload(&link), Some(SCRIPTS));
+    assert_eq!(stable.command().await, "reload");
+    built(&link, PACKS, ReloadPolicy::Smart);
+    world.loads().await;
+    world.reopens(stable).await;
+    assert_eq!(built(&link, PACKS, ReloadPolicy::Smart), Some(PACKS));
+    let mut stable = Game::with_packs(&link, &["one", "two"]).await;
+    stable.starts().await;
+    world.loads().await;
+}
+
+#[tokio::test]
+async fn builds_while_the_world_opens_reload_it_once_more() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| built(&link, PACKS, ReloadPolicy::Smart).is_some()).await;
+    world.loads().await;
+    built(&link, PACKS, ReloadPolicy::Smart);
+    drop(game);
+    world.loads().await;
+    // Minecraft may have read its packs already, though no world is open yet.
+    built(&link, PACKS, ReloadPolicy::Smart);
+    built(&link, PACKS, ReloadPolicy::Smart);
+    world.opened.store(true, Ordering::SeqCst);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    // It is still loading.
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+    world.loads().await;
+    world.reopens(game).await;
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    game.quiet().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn builds_that_ask_first_leave_the_world_open() {
+    const ASK: ReloadPolicy = ReloadPolicy::Ask;
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let stale = || link.status(&Wanted::default()).unwrap().stale;
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| status(&link) == Some((MinecraftLinkState::Connected, 1))).await;
+    assert_eq!(built(&link, PACKS, ASK), None);
+    assert_eq!(stale(), Some(PACKS));
+    // What `/reload` loads doesn't wait, and leaves the rest to the user.
+    assert_eq!(built(&link, SCRIPTS, ASK), Some(SCRIPTS));
+    assert_eq!(game.command().await, "reload");
+    assert_eq!(stale(), Some(PACKS));
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+
+    let agree = || link.reload(Wanted::default(), ASK);
+    assert_eq!(agree(), Some((PACKS, false)));
+    // Agreed, though the world may still be loading.
+    assert_eq!(stale(), None);
+    world.loads().await;
+    world.reopens(game).await;
+    assert_eq!(stale(), None);
+    // Minecraft may have read its packs before this one.
+    built(&link, PACKS, ASK);
+    assert_eq!(stale(), Some(PACKS));
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| status(&link) == Some((MinecraftLinkState::Connected, 1))).await;
+    assert_eq!(stale(), Some(PACKS));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_world_that_loads_slowly_is_left_to_load() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| built(&link, PACKS, ReloadPolicy::Smart).is_some()).await;
+    world.loads().await;
+    world.reopens(game).await;
+    // Its link would leave the world, however long that takes to connect.
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    game.quiet().await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_slow_minecraft_gets_more_time_to_open_the_world() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| built(&link, PACKS, ReloadPolicy::Smart).is_some()).await;
+    world.loads().await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    drop(game);
+    world.loads().await;
+    // A fast one would have ignored the link by now.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+    // It is asked again all the same.
+    world.loads().await;
+}
+
+#[tokio::test]
+async fn a_world_that_never_opens_is_reported() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| built(&link, PACKS, ReloadPolicy::Smart).is_some()).await;
+    world.loads().await;
+    drop(game);
+    until(|| link.status(&Wanted::default()).unwrap().refused).await;
+    assert!(world.loads.swap(0, Ordering::SeqCst) > 1);
+    // The user opens it by hand; a build from before that doesn't close it.
+    built(&link, PACKS, ReloadPolicy::Smart);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_world_that_opens_late_is_asked_for_again() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| built(&link, PACKS, ReloadPolicy::Smart).is_some()).await;
+    world.loads().await;
+    drop(game);
+    // The first link came before the menu.
+    world.loads().await;
+    world.loads().await;
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+}
+
+#[tokio::test]
+async fn games_connect_where_localhost_means_ipv6() {
+    if TcpListener::bind("[::1]:0").await.is_err() {
+        return;
+    }
+    let link = MinecraftLink::new(0, None);
+    let mut game = Game::connect_to("::1", &link, json!({})).await;
+    assert!(game.connects().await.is_null());
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+}
+
+#[tokio::test]
+async fn a_game_that_quits_is_waited_for_again() {
+    let link = MinecraftLink::new(0, None);
+    for _ in 0..2 {
+        let mut game = Game::with_packs(&link, &["one"]).await;
+        game.starts().await;
+        status_is(&link, MinecraftLinkState::Connected, 1).await;
+        assert_eq!(reload(&link), Some(SCRIPTS));
+        assert_eq!(game.command().await, "reload");
+        drop(game);
+        status_is(&link, MinecraftLinkState::Waiting, 0).await;
+        assert_eq!(reload(&link), None);
+    }
+}
+
+#[tokio::test]
+async fn nobody_debugging_never_leaves_a_game_paused() {
+    let link = MinecraftLink::new(0, None);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    game.event(json!({"type":"StoppedEvent","reason":"exception","thread":4}))
+        .await;
+    assert_eq!(game.answers("continue").await["threadId"], 4);
+}
+
+#[tokio::test]
+async fn a_debugger_joins_a_running_game_and_leaves_it_connected() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+    let (debug, response) = Debug::wait_for(&link, "ONE").await;
+    assert!(
+        matches!(&response, DebuggerResponse::Attached { configured: true, target_module_uuid: Some(target), .. } if target == "one"),
+        "{response:?}"
+    );
+    // It already runs, so this must not reach the game.
+    debug.command(DebuggerCommand::Resume).await;
+    game.quiet().await;
+
+    game.event(json!({"type":"StoppedEvent","reason":"breakpoint","thread":1}))
+        .await;
+    assert_eq!(debug.poll().await.0[0]["type"], "StoppedEvent");
+    // Paused: the strongest reload waits, also while stepping.
+    built(&link, SCRIPTS, ReloadPolicy::Smart);
+    built(&link, PACKS, ReloadPolicy::Smart);
+    built(&link, SCRIPTS, ReloadPolicy::Smart);
+    assert!(debug
+        .poll()
+        .await
+        .0
+        .iter()
+        .all(|event| event["state"] == "held"));
+    let (_, args) = tokio::join!(debug.command(DebuggerCommand::Next), game.answers("next"));
+    assert_eq!(args["threadId"], 1);
+    game.event(json!({"type":"StoppedEvent","reason":"step","thread":1}))
+        .await;
+    debug.poll().await;
+    game.quiet().await;
+    tokio::join!(
+        debug.command(DebuggerCommand::Continue),
+        game.answers("continue")
+    );
+    world.loads().await;
+    let ran = &debug.poll().await.0[0];
+    assert_eq!(
+        (&ran["reload"], &ran["state"]),
+        (&json!("packs"), &json!("sent"))
+    );
+    game.quiet().await;
+
+    // The world closes; the debugger waits and gets the next connection first.
+    world.reopens(game).await;
+    while debug.poll().await.1 {}
+    let (configured, mut game) = tokio::join!(debug.joined(), Game::with_packs(&link, &["one"]));
+    assert!(!configured);
+    game.quiet().await;
+    debug.configure(None).await.unwrap();
+    assert_eq!(game.next().await["target_module_uuid"], "one");
+    game.quiet().await;
+    debug.command(DebuggerCommand::Resume).await;
+    assert_eq!(game.next().await["type"], "resume");
+
+    // Stopping while paused continues the game and keeps its connection.
+    game.event(json!({"type":"StoppedEvent","reason":"breakpoint","thread":2}))
+        .await;
+    debug.poll().await;
+    tokio::join!(debug.detach(), async {
+        assert_eq!(game.next().await["stopOnException"], false);
+        assert_eq!(game.answers("continue").await["threadId"], 2);
+    });
+    assert_eq!(built(&link, SCRIPTS, ReloadPolicy::Smart), Some(SCRIPTS));
+    assert_eq!(game.command().await, "reload");
+}
+
+#[tokio::test]
+async fn console_reloads_refresh_the_debugger_too() {
+    let link = MinecraftLink::new(0, None);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    debug.joined().await;
+    debug
+        .sessions
+        .handle_session(DebuggerRequest::RunCommand {
+            session_id: debug.id.clone(),
+            command: "/reload".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(game.command().await, "reload");
+    assert_eq!(debug.poll().await.0[0]["type"], "ReloadEvent");
+}
+
+#[tokio::test]
+async fn a_console_reload_while_the_world_closes_doesnt_keep_it_closed() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    debug.joined().await;
+    until(|| built(&link, PACKS, ReloadPolicy::Smart).is_some()).await;
+    world.loads().await;
+    debug
+        .sessions
+        .handle_session(DebuggerRequest::RunCommand {
+            session_id: debug.id.clone(),
+            command: "/reload".into(),
+        })
+        .await
+        .unwrap();
+    world.reopens(game).await;
+}
+
+#[tokio::test]
+async fn another_pack_needs_the_world_joined_again() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one", "two"]).await;
+    assert_eq!(game.starts().await, "one");
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+    let (debug, response) = Debug::wait_for(&link, "two").await;
+    let asks = |response| match response {
+        DebuggerResponse::Waiting { needs_rejoin, .. } => needs_rejoin,
+        other => panic!("unexpected {other:?}"),
+    };
+    // Everyone in the world leaves it for that, so the user decides.
+    assert!(asks(response));
+    game.quiet().await;
+    assert!(!asks(debug.join_again(true).await));
+    world.loads().await;
+    assert!(!asks(debug.join().await));
+    game.quiet().await;
+    world.reopens(game).await;
+    let (configured, mut game) =
+        tokio::join!(debug.joined(), Game::with_packs(&link, &["one", "two"]));
+    assert!(!configured);
+    debug.configure(None).await.unwrap();
+    assert_eq!(game.next().await["target_module_uuid"], "two");
+}
+
+#[tokio::test]
+async fn a_game_without_the_debuggers_pack_plays_on() {
+    let link = MinecraftLink::new(0, None);
+    let (debug, _) = Debug::wait_for(&link, "mine").await;
+    let mut game = Game::with_packs(&link, &["other"]).await;
+    assert_eq!(game.starts().await, "other");
+    until(|| status(&link) == Some((MinecraftLinkState::Connected, 1))).await;
+    let response = debug.join().await;
+    assert!(
+        matches!(&response, DebuggerResponse::Waiting { loaded_packs: Some(packs), .. } if packs == &["other"]),
+        "{response:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_passcode_is_asked_for_once_and_forgotten_when_wrong() {
+    let greeting = json!({"require_passcode":true,"plugins":[{"name":"One","module_uuid":"one"}]});
+    let link = MinecraftLink::new(0, None);
+    let mut game = Game::connect(&link, greeting.clone()).await;
+    status_is(&link, MinecraftLinkState::PasscodeNeeded, 0).await;
+    link.unlock("wrong".into()).await;
+    assert_eq!(game.next().await["passcode"], "wrong");
+    drop(game);
+    status_is(&link, MinecraftLinkState::PasscodeWrong, 0).await;
+    // Without a passcode the next game connects, and nothing is wrong any more.
+    let mut open = Game::with_packs(&link, &["one"]).await;
+    open.starts().await;
+    drop(open);
+    status_is(&link, MinecraftLinkState::Waiting, 0).await;
+
+    let mut game = Game::connect(&link, greeting.clone()).await;
+    status_is(&link, MinecraftLinkState::PasscodeNeeded, 0).await;
+    let (debug, response) = Debug::wait_for(&link, "one").await;
+    assert!(
+        matches!(
+            response,
+            DebuggerResponse::Attached {
+                configured: false,
+                requires_passcode: true,
+                ..
+            }
+        ),
+        "{response:?}"
+    );
+    assert!(debug.configure(None).await.is_err());
+    debug.configure(Some("secret")).await.unwrap();
+    assert_eq!(game.next().await["passcode"], "secret");
+    game.event(json!({"type":"StatEvent2"})).await;
+    debug.detach().await;
+    // Its breakpoints and exceptions are off, then the world runs.
+    assert_eq!(game.next().await["stopOnException"], false);
+    assert_eq!(game.next().await["type"], "resume");
+    drop(game);
+    status_is(&link, MinecraftLinkState::Waiting, 0).await;
+
+    let mut game = Game::connect(&link, greeting).await;
+    assert_eq!(game.next().await["passcode"], "secret");
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+}
+
+#[tokio::test]
+async fn a_busy_port_is_reported_and_tried_again() {
+    let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let link = MinecraftLink::new(occupied.local_addr().unwrap().port(), None);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    link.on_change({
+        let seen = seen.clone();
+        let link = Arc::downgrade(&link);
+        Arc::new(move || {
+            let link = link.upgrade().unwrap();
+            let state = status(&link).unwrap().0;
+            let mut seen = seen.lock().unwrap();
+            if seen.last() != Some(&state) {
+                seen.push(state);
+            }
+        })
+    });
+    link.start();
+    status_is(&link, MinecraftLinkState::PortInUse, 0).await;
+    drop(occupied);
+    let mut game = None;
+    while game.is_none() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if status(&link).unwrap().0 == MinecraftLinkState::Waiting {
+            game = Some(Game::with_packs(&link, &["one"]).await);
+        }
+    }
+    game.unwrap().starts().await;
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            MinecraftLinkState::PortInUse,
+            MinecraftLinkState::Waiting,
+            MinecraftLinkState::Connected
+        ]
+    );
+}
+
+#[tokio::test]
+async fn other_devices_can_be_debugged_but_not_reloaded() {
+    // This computer's own network address stands in for another device.
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let address = match probe
+        .connect("192.0.2.1:9")
+        .and_then(|()| probe.local_addr())
+    {
+        Ok(address) if !address.ip().is_loopback() => address.ip(),
+        _ => return,
+    };
+    let link = MinecraftLink::new(0, None);
+    let port = link.test_port().await;
+    assert!(TcpStream::connect((address, port)).await.is_err());
+    let sessions = DebuggerSessions::new(link.clone());
+    let join = |session_id| {
+        sessions.handle_session(DebuggerRequest::Join {
+            session_id,
+            target_module_uuids: vec!["one".into()],
+            remote: true,
+            rejoin: false,
+        })
+    };
+    let DebuggerResponse::Waiting { session_id, .. } = join(None).await.unwrap() else {
+        panic!()
+    };
+    let mut socket = loop {
+        if let Ok(socket) = TcpStream::connect((address, port)).await {
+            break socket;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    write_frame(&mut socket, &json!({"type":"event","event":{"type":"ProtocolEvent","version":11,"require_passcode":true,"plugins":[{"name":"One","module_uuid":"one"}]}})).await.unwrap();
+    let response = join(Some(session_id.clone())).await.unwrap();
+    let DebuggerResponse::Attached {
+        loopback: false,
+        peer_address,
+        ..
+    } = response
+    else {
+        panic!("unexpected {response:?}")
+    };
+    let configure = |confirmed_peer_address| {
+        sessions.handle_session(DebuggerRequest::Configure {
+            session_id: session_id.clone(),
+            target_module_uuid: "one".into(),
+            passcode: Some("secret".into()),
+            confirmed_peer_address,
+        })
+    };
+    assert!(configure(None).await.is_err());
+    configure(Some(peer_address)).await.unwrap();
+    assert_eq!(read_frame(&mut socket).await.unwrap()["passcode"], "secret");
+    assert_eq!(built(&link, SCRIPTS, ReloadPolicy::Smart), None);
+    assert_eq!(reload(&link), None);
+}
+
+#[tokio::test]
+async fn a_debugger_whose_window_is_gone_leaves_no_game_paused() {
+    let link = MinecraftLink::new(0, None);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    assert!(debug.joined().await);
+    game.event(json!({"type":"StoppedEvent","reason":"breakpoint","thread":4}))
+        .await;
+    assert_eq!(debug.poll().await.0.last().unwrap()["type"], "StoppedEvent");
+    let gone = debug.sessions.detach_all();
+    let ((), _) = tokio::join!(gone, async {
+        assert_eq!(game.next().await["type"], "stopOnException");
+        assert_eq!(game.answers("continue").await["threadId"], 4);
+    });
+    assert!(debug.sessions.sessions.keys().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_waiting_debugger_hears_of_an_unsupported_game() {
+    let link = MinecraftLink::new(0, None);
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    let _game = Game::connect(&link, json!({"version":12})).await;
+    let error = loop {
+        let joined = debug.sessions.handle_session(DebuggerRequest::Join {
+            session_id: Some(debug.id.clone()),
+            target_module_uuids: vec!["one".into()],
+            remote: false,
+            rejoin: false,
+        });
+        if let Err(error) = joined.await {
+            break error;
+        }
+    };
+    assert_eq!(error.code, salp_protocol::ErrorCode::ProtocolMismatch);
+}
+
+#[tokio::test]
+async fn detach_wakes_a_waiting_join_and_frees_its_place() {
+    let link = MinecraftLink::new(0, None);
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    let waiting = debug.sessions.handle_session(DebuggerRequest::Join {
+        session_id: Some(debug.id.clone()),
+        target_module_uuids: vec!["one".into()],
+        remote: false,
+        rejoin: false,
+    });
+    let started = std::time::Instant::now();
+    let (response, ()) = tokio::join!(waiting, debug.detach());
+    assert!(response.is_err());
+    assert!(started.elapsed() < Duration::from_millis(900));
+    // Eight debuggers fit; detaching frees their places.
+    for _ in 0..2 {
+        let mut ids = Vec::new();
+        for _ in 0..8 {
+            let request = DebuggerRequest::Join {
+                session_id: None,
+                target_module_uuids: vec!["one".into()],
+                remote: false,
+                rejoin: false,
+            };
+            match debug.sessions.handle_session(request).await.unwrap() {
+                DebuggerResponse::Waiting { session_id, .. } => ids.push(session_id),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        for session_id in ids {
+            debug
+                .sessions
+                .handle_session(DebuggerRequest::Detach { session_id })
+                .await
+                .unwrap();
+        }
+    }
+    // A game nobody waits for any more isn't held.
+    Game::with_packs(&link, &["one"]).await.starts().await;
+}
+
+#[tokio::test]
+async fn builds_leave_worlds_alone_that_dont_test_the_project() {
+    let link = MinecraftLink::new(0, None);
+    let wanted = |modules: &[&str]| Wanted {
+        project: "project".into(),
+        modules: Some(modules.iter().map(|&module| module.to_owned()).collect()),
+        open_worlds: 0,
+    };
+    let (scripted, scriptless) = (wanted(&["mine"]), wanted(&[]));
+    let build = |wanted: &Wanted| link.built(wanted.clone(), PACKS, ReloadPolicy::Smart);
+
+    let mut survival = Game::with_packs(&link, &["other"]).await;
+    survival.starts().await;
+    for wanted in [&scripted, &scriptless] {
+        until(|| status_for(&link, wanted) == Some((MinecraftLinkState::ConfirmWorld, 1))).await;
+        assert_eq!(build(wanted), None);
+    }
+    survival.quiet().await;
+
+    // A world with the project's scripts needs no question, and asking for a
+    // reload means only that one.
+    let mut test = Game::with_packs(&link, &["MINE"]).await;
+    test.starts().await;
+    until(|| status_for(&link, &scripted) == Some((MinecraftLinkState::Connected, 1))).await;
+    // With two games open, only the user can load the packs again.
+    assert_eq!(build(&scripted), Some(PACKS));
+    assert_eq!(test.command().await, "reload");
+    drop(test);
+    let mut test = Game::with_packs(&link, &["MINE"]).await;
+    test.starts().await;
+    until(|| link.reload(scripted.clone(), ReloadPolicy::Smart) == Some((SCRIPTS, false))).await;
+    assert_eq!(test.command().await, "reload");
+    survival.quiet().await;
+    drop(test);
+    until(|| status_for(&link, &scripted) == Some((MinecraftLinkState::ConfirmWorld, 1))).await;
+
+    // Without scripts Salp can't tell; reloading once confirms the world, also
+    // after it was joined again.
+    assert_eq!(
+        link.reload(scriptless.clone(), ReloadPolicy::Smart),
+        Some((PACKS, false))
+    );
+    assert_eq!(survival.command().await, "reload");
+    drop(survival);
+    let mut survival = Game::with_packs(&link, &["other"]).await;
+    survival.starts().await;
+    assert_eq!(build(&scriptless), Some(PACKS));
+    assert_eq!(survival.command().await, "reload");
+
+    // Another world that opens instead is a new question.
+    drop(survival);
+    let mut another = Game::with_packs(&link, &["third"]).await;
+    another.starts().await;
+    until(|| status_for(&link, &scriptless) == Some((MinecraftLinkState::ConfirmWorld, 1))).await;
+}
+
+#[tokio::test]
+async fn worlds_without_scripts_are_known_by_their_packs() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let wanted = |open_worlds| Wanted {
+        project: "project".into(),
+        modules: Some(Vec::new()),
+        open_worlds,
+    };
+    let mut test = Game::with_packs(&holder, &[]).await;
+    test.connects().await;
+    // Its packs are in no open world.
+    for link in [&holder, &follower] {
+        until(|| status_for(link, &wanted(0)) == Some((MinecraftLinkState::ConfirmWorld, 1))).await;
+        assert_eq!(link.built(wanted(0), PACKS, ReloadPolicy::Smart), None);
+    }
+    // Another process recognizes it too, and the holder remembers it.
+    assert_eq!(
+        status_for(&follower, &wanted(1)),
+        Some((MinecraftLinkState::Connected, 1))
+    );
+    assert_eq!(
+        follower.built(wanted(1), SCRIPTS, ReloadPolicy::Smart),
+        Some(SCRIPTS)
+    );
+    assert_eq!(test.command().await, "reload");
+    assert_eq!(
+        status_for(&holder, &wanted(0)),
+        Some((MinecraftLinkState::Connected, 1))
+    );
+
+    // Of two unknown worlds only one has its packs: the user must say which.
+    drop(test);
+    status_is(&holder, MinecraftLinkState::Waiting, 0).await;
+    let mut games = Vec::new();
+    for _ in 0..2 {
+        let mut game = Game::with_packs(&holder, &["other"]).await;
+        game.starts().await;
+        games.push(game);
+    }
+    until(|| status_for(&holder, &wanted(1)) == Some((MinecraftLinkState::ConfirmWorld, 2))).await;
+    assert_eq!(holder.built(wanted(1), PACKS, ReloadPolicy::Smart), None);
+    assert_eq!(
+        holder.built(wanted(2), PACKS, ReloadPolicy::Smart),
+        Some(PACKS)
+    );
+    for game in &mut games {
+        assert_eq!(game.command().await, "reload");
+    }
+}
+
+#[tokio::test]
+async fn a_reload_the_user_asks_for_follows_the_policy() {
+    for (policy, scripts, packs) in [
+        (ReloadPolicy::Smart, SCRIPTS, PACKS),
+        (ReloadPolicy::Reload, SCRIPTS, SCRIPTS),
+        (ReloadPolicy::Restart, PACKS, PACKS),
+        // Builds leave the world alone, so this loads what they changed.
+        (ReloadPolicy::Manual, SCRIPTS, PACKS),
+    ] {
+        for (changed, run) in [(SCRIPTS, scripts), (PACKS, packs)] {
+            let link = MinecraftLink::new(0, None);
+            let world = OpenWorld::of(&link);
+            let mut game = Game::with_packs(&link, &["one"]).await;
+            game.starts().await;
+            until(|| status(&link).is_some()).await;
+            assert_eq!(built(&link, changed, ReloadPolicy::Manual), None);
+            assert_eq!(
+                link.reload(Wanted::default(), policy),
+                Some((run, false)),
+                "{policy:?} after {changed:?}"
+            );
+            match run {
+                PACKS => world.loads().await,
+                SCRIPTS => assert_eq!(game.command().await, "reload"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_game_that_stays_in_its_world_is_reported() {
+    let link = MinecraftLink::new(0, None);
+    let world = OpenWorld::of(&link);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    debug.joined().await;
+    let refused = || link.status(&Wanted::default()).unwrap().refused;
+    assert_eq!(built(&link, PACKS, ReloadPolicy::Smart), Some(PACKS));
+    world.loads().await;
+    assert_eq!(debug.poll().await.0[0]["state"], "sent");
+    let mut events = Vec::new();
+    while events.is_empty() {
+        events = debug.poll().await.0;
+    }
+    assert_eq!(events[0]["state"], "refused");
+    assert!(refused());
+    // It still needs them.
+    assert_eq!(reload(&link), Some(PACKS));
+    world.loads().await;
+    until(|| !refused()).await;
+}
+
+#[tokio::test]
+async fn a_world_the_user_leaves_stays_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    // Asked where the game is connected, and through another process.
+    for own in [true, false] {
+        let folder = folder.path().join(own.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        let [holder, follower] = neighbors(&folder).await;
+        let world = OpenWorld::of(&holder);
+        let asked = if own { &holder } else { &follower };
+        let can_leave = || {
+            let status = asked.status(&Wanted::default());
+            status.is_some_and(|status| status.can_leave)
+        };
+        assert!(!asked.leave_world().await || !own);
+        let mut game = Game::with_packs(&holder, &["one"]).await;
+        game.starts().await;
+        until(can_leave).await;
+        let leaving = tokio::spawn({
+            let asked = asked.clone();
+            async move { asked.leave_world().await }
+        });
+        world.loads().await;
+        until(|| !can_leave()).await;
+        // Its link would open the world again.
+        built(asked, PACKS, ReloadPolicy::Smart);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+        drop(game);
+        assert!(leaving.await.unwrap());
+        status_is(asked, MinecraftLinkState::Waiting, 0).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn scripts_reload_where_no_world_can_be_opened_again() {
+    let link = MinecraftLink::new(0, None);
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    debug.joined().await;
+    assert_eq!(built(&link, PACKS, ReloadPolicy::Smart), Some(PACKS));
+    assert_eq!(game.command().await, "reload");
+    let mut events = Vec::new();
+    while events.len() < 2 {
+        events.extend(debug.poll().await.0);
+    }
+    assert_eq!(
+        (&events[0]["reload"], &events[0]["state"]),
+        (&json!("scripts"), &json!("sent"))
+    );
+    assert_eq!(events[1]["state"], "refused");
+    assert!(link.status(&Wanted::default()).unwrap().refused);
+    game.quiet().await;
+}
+
+/// Two Salp processes that find each other.
+async fn neighbors(folder: &std::path::Path) -> [Arc<MinecraftLink>; 2] {
+    let door = Some(folder.join("connection.json"));
+    let holder = MinecraftLink::new(0, door.clone());
+    let port = holder.test_port().await;
+    until(|| folder.join("connection.json").exists()).await;
+    let follower = MinecraftLink::new(port, door);
+    follower.start();
+    status_is(&follower, MinecraftLinkState::Waiting, 0).await;
+    [holder, follower]
+}
+
+#[tokio::test]
+async fn processes_share_the_port() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let world = OpenWorld::of(&holder);
+    let mut game = Game::connect(
+        &holder,
+        json!({"require_passcode":true,"plugins":[{"name":"One","module_uuid":"one"}]}),
+    )
+    .await;
+    status_is(&follower, MinecraftLinkState::PasscodeNeeded, 0).await;
+    follower.unlock("secret".into()).await;
+    assert_eq!(game.next().await["passcode"], "secret");
+    assert_eq!(game.next().await["type"], "resume");
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+
+    // Only the build's own process decides whether its project is open.
+    let other = Wanted {
+        project: "other".into(),
+        modules: Some(vec!["two".into()]),
+        open_worlds: 0,
+    };
+    assert_eq!(follower.built(other, PACKS, ReloadPolicy::Smart), None);
+    game.quiet().await;
+    assert_eq!(
+        built(&follower, SCRIPTS, ReloadPolicy::Smart),
+        Some(SCRIPTS)
+    );
+    assert_eq!(game.command().await, "reload");
+    until(|| reload(&follower) == Some(PACKS)).await;
+    world.loads().await;
+}
+
+#[tokio::test]
+async fn a_debugger_takes_the_port_over_and_needs_consent_with_a_world_open() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let world = OpenWorld::of(&holder);
+    let mut game = Game::with_packs(&holder, &["one"]).await;
+    game.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let (debug, response) = Debug::wait_for(&follower, "one").await;
+    assert!(
+        matches!(
+            response,
+            DebuggerResponse::Waiting {
+                needs_rejoin: true,
+                ..
+            }
+        ),
+        "{response:?}"
+    );
+    game.quiet().await;
+    debug.join_again(true).await;
+    world.loads().await;
+    world.reopens(game).await;
+    let mut game = loop {
+        if let Ok(socket) = TcpStream::connect(("127.0.0.1", follower.test_port().await)).await {
+            break Game { socket };
+        }
+    };
+    write_frame(&mut game.socket, &json!({"type":"event","event":{"type":"ProtocolEvent","version":11,"plugins":[{"name":"one","module_uuid":"one"}]}})).await.unwrap();
+    assert!(!debug.joined().await);
+    debug.configure(None).await.unwrap();
+    assert_eq!(game.next().await["target_module_uuid"], "one");
+    // The first process now reloads through the second.
+    status_is(&holder, MinecraftLinkState::Connected, 1).await;
+    // Though the world isn't connected to it, it stays open.
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(world.loads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn debugging_another_device_can_take_the_port_from_any_open_world() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut game = Game::with_packs(&holder, &["other"]).await;
+    game.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let response = DebuggerSessions::new(follower.clone())
+        .handle_session(DebuggerRequest::Join {
+            session_id: None,
+            target_module_uuids: vec!["one".into()],
+            remote: true,
+            rejoin: false,
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            response,
+            DebuggerResponse::Waiting {
+                needs_rejoin: true,
+                loaded_packs: None,
+                ..
+            }
+        ),
+        "{response:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_port_is_free_while_nothing_needs_it() {
+    let link = MinecraftLink::new(0, None);
+    let port = link.test_port().await;
+    assert!(TcpListener::bind(("127.0.0.1", port)).await.is_err());
+    link.stop();
+    until(|| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
+    assert_eq!(status(&link), None);
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    let mut game = loop {
+        if let Ok(socket) = TcpStream::connect(("127.0.0.1", port)).await {
+            break Game { socket };
+        }
+    };
+    game.event(
+        json!({"type":"ProtocolEvent","version":11,"plugins":[{"name":"one","module_uuid":"one"}]}),
+    )
+    .await;
+    assert!(!debug.joined().await);
+    debug.detach().await;
+    // Its breakpoints are off, and it plays on although the port is free.
+    game.starts().await;
+    until(|| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
+    status_is(&link, MinecraftLinkState::Connected, 1).await;
+}

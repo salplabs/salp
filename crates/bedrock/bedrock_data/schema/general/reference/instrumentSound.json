@@ -1,0 +1,30 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "string",
+	"enum": [
+		"note.banjo",
+		"note.bass",
+		"note.bassattack",
+		"note.bd",
+		"note.bell",
+		"note.bit",
+		"note.chime",
+		"note.cow_bell",
+		"note.creeper",
+		"note.didgeridoo",
+		"note.enderdragon",
+		"note.flute",
+		"note.guitar",
+		"note.harp",
+		"note.hat",
+		"note.iron_xylophone",
+		"note.none",
+		"note.piglin",
+		"note.pling",
+		"note.skeleton",
+		"note.snare",
+		"note.witherskeleton",
+		"note.xylophone",
+		"note.zombie"
+	]
+}

@@ -1,0 +1,70 @@
+---
+import { getEntry } from 'astro:content'
+import { MOBS } from '../landing/mobs'
+import { guideFile, guideImage } from '../lib/guides'
+import { mergePatch } from './mergePatch'
+import type { SceneSource } from './scene'
+import type { SceneFile } from './schema'
+import Terminal from './Terminal.astro'
+
+interface Props {
+  /** The guide's folder, which holds `scene.json`. */
+  guide: string
+}
+const { guide } = Astro.props
+const entry = await getEntry('scenes', guide)
+if (!entry) throw new Error(`content/guides/${guide}/scene.json is missing`)
+/** A model and its files, as the script needs them. */
+function modelSource(scene: SceneFile): SceneSource {
+  const { mob, geometry, animation, texture, effect, anchor, size, tracks, glow, apart, parts } =
+    scene
+  const read = (file: string) => JSON.parse(guideFile(`${guide}/${file}`))
+  const clip = animation && read(animation.file).animations[animation.clip]
+  if (animation && !clip) throw new Error(`${animation.file} has no animation ${animation.clip}`)
+  const model = mob
+    ? MOBS[mob]
+    : {
+        geometry: read(geometry!)['minecraft:geometry'][0],
+        clip,
+        texture: guideImage(`${guide}/${texture}`).src
+      }
+  const file = effect && read(effect.file)
+  return {
+    model: {
+      ...model,
+      // Only the landing page has water.
+      waterline: undefined,
+      effect: effect && {
+        versions: [...effect.steps, {}].map(patch => mergePatch(file, patch)),
+        texture: guideImage(`${guide}/${effect.texture}`).src,
+        bone: effect.bone,
+        y: effect.y
+      },
+      anchor,
+      glow,
+      apart,
+      parts,
+      paintable: true
+    },
+    size,
+    tracks
+  }
+}
+const terminal = 'terminal' in entry.data ? entry.data.terminal : undefined
+const source = 'terminal' in entry.data ? undefined : modelSource(entry.data)
+---
+<section class="scene" data-scene>
+  {/* Decided before the first paint, so nothing moves later. Without script, the stills stay. */}
+  <script is:inline>
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && window.WebGL2RenderingContext)
+      document.currentScript.parentElement.classList.add('is-live')
+  </script>
+  <slot />
+  <div class="scene-stage">
+    {terminal ? <Terminal runs={terminal} /> : <canvas aria-hidden="true"></canvas>}
+  </div>
+  {source && <script is:inline type="application/json" data-scene-source set:html={JSON.stringify(source).replaceAll('<', '\\u003c')} />}
+</section>
+<script>
+  import './scene'
+</script>

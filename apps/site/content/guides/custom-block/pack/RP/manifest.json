@@ -1,0 +1,24 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Lure Lamp resources",
+    "description": "What the Lure Lamp looks like",
+    "uuid": "dde12e00-46e9-43b1-96d1-428648687af9",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "f059f0bf-9356-40ef-91d9-27526f9c2735",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/custom-block"
+  }
+}

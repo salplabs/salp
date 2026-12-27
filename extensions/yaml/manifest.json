@@ -1,0 +1,40 @@
+{
+  "$schema": "https://salp.app/schemas/extension-manifest.v1.schema.json",
+  "id": "yaml",
+  "name": "YAML",
+  "version": "1.4.0",
+  "description": "Author pack files in YAML.",
+  "contributes": {
+    "languages": [
+      {
+        "id": "yaml",
+        "extensions": [".yaml", ".yml"],
+        "path": "salp_extension_yaml.wasm",
+        "lineComment": "#",
+        "completionTriggers": [":", "@", "(", ",", "[", "{"],
+        "indentation": {
+          "width": 2,
+          "increaseAfter": [":"],
+          "onEnter": {
+            "continuePrefix": "- ",
+            "literalBlockMarkers": ["|", ">"],
+            "literalBlockModifiers": "+-123456789",
+            "literalIndentDigits": true,
+            "multilineQuotes": ["single", "double"],
+            "flowBrackets": ["[]", "{}"],
+            "valuePrefixes": ["&", "!"]
+          }
+        },
+        "quickFixes": true
+      }
+    ],
+    "loaders": [
+      {
+        "name": "yaml",
+        "language": "yaml",
+        "format": "yaml",
+        "include": ["**/*.yaml", "**/*.yml"]
+      }
+    ]
+  }
+}

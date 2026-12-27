@@ -1,0 +1,156 @@
+import { createSignal } from '@solidjs/signals'
+import { expect, it, vi } from 'vitest'
+import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/runtime/settled'
+import { resetPreference, updatePreference, usePreferenceValues } from '~/utils/idePreferences'
+import type { SettingsDependencies } from '../serviceContracts'
+import { useNativeSettings } from './settings'
+
+import type { MachineSettings, MinecraftInstall } from '@salpland/protocol'
+import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import { useMinecraftSync } from '~/composables/useMinecraftSync'
+
+const native = vi.hoisted(() => ({
+  listMinecraftInstalls: vi.fn(async (): Promise<MinecraftInstall[]> => []),
+  readMachineSettings: vi.fn(),
+  writeMachineSettings: vi.fn(),
+  pickNativeMinecraftDirectory: vi.fn(async () => '/later')
+}))
+vi.mock('@salpland/ide-runtime/desktop', () => native)
+
+function fixture() {
+  const scope = createLifetime()
+  let stored: MachineSettings = {
+    minecraft: { kind: 'off' },
+    minecraftPreview: { kind: 'folder', path: '/test' }
+  }
+  native.readMachineSettings.mockImplementation(async () => stored)
+  native.pickNativeMinecraftDirectory.mockClear()
+  native.writeMachineSettings
+    .mockClear()
+    .mockImplementation(async (next: MachineSettings) => (stored = next))
+  const runBuild = vi.fn(async () => {})
+  const minecraftSync = scope.run(() =>
+    useMinecraftSync({
+      project: () => ({ origin: 'native', locationKey: '/project' }) as OpenedProject,
+      native: () => true,
+      toast: { add: vi.fn() },
+      profile: () => 'dev',
+      preview: () => true,
+      configureSession: async () => {},
+      runBuild
+    })
+  )
+  const page = {
+    library: {
+      workspace: { runtimeKind: () => 'tauri', project: () => null, buildProfile: () => 'dev' }
+    },
+    shell: {
+      settingsOpen: true,
+      settingsSection: 'worlds',
+      buildProfiles: () => [],
+      packIds: () => [],
+      extensions: {
+        themeOptions: () => [],
+        globalThemes: [() => ({})],
+        workspaceThemes: [() => ({})]
+      },
+      ideActions: { registry: { list: () => [] } },
+      minecraftSync
+    },
+    editor: { documents: { tabState: { revision: () => 0 } } },
+    output: { host: { server: { available: false } } },
+    liveReload: { status: () => null, error: () => null }
+  } as unknown as SettingsDependencies
+  const model = scope.run(() =>
+    useNativeSettings(
+      page,
+      { preference: 'system' } as Parameters<typeof useNativeSettings>[1],
+      createSignal(0)
+    )
+  )
+  return { scope, minecraftSync, runBuild, model }
+}
+
+it('resets both machine destinations to automatic without overlapping settings writes', async () => {
+  const { scope, model, minecraftSync } = fixture()
+  try {
+    await minecraftSync.loadInstalls()
+    await whenSettled()
+    const rows = model.getSnapshot().fields.filter(field => field.id.startsWith('machine.'))
+    expect(rows.map(row => row.value)).toEqual(['off', 'folder'])
+    for (const row of rows) model.commands.resetPreference(row.id)
+    await vi.waitFor(() =>
+      expect(minecraftSync.settings()).toEqual({
+        minecraft: { kind: 'auto' },
+        minecraftPreview: { kind: 'auto' }
+      })
+    )
+  } finally {
+    scope.dispose()
+  }
+})
+
+it('clears a Preview release when resetting the Vanilla Packs edition to Stable', async () => {
+  const { scope, model } = fixture()
+  try {
+    updatePreference('vanillaEdition', 'preview')
+    updatePreference('vanillaVersion', '1.26.70.21')
+    await whenSettled()
+    const values = usePreferenceValues()
+    expect(values.vanillaVersion()).toBe('1.26.70.21')
+    model.commands.resetPreference('vanillaEdition')
+    await whenSettled()
+    expect(values.vanillaEdition()).toBe('stable')
+    expect(values.vanillaVersion()).toBe('')
+  } finally {
+    resetPreference('vanillaEdition')
+    resetPreference('vanillaVersion')
+    scope.dispose()
+  }
+})
+
+it.each(['Settings', 'Run menu'])(
+  'keeps a later folder choice from the %s after both destinations are reset',
+  async source => {
+    const { scope, model, minecraftSync, runBuild } = fixture()
+    const first = Promise.withResolvers<void>()
+    runBuild.mockReturnValueOnce(first.promise)
+    try {
+      await minecraftSync.loadInstalls()
+      await whenSettled()
+      model.commands.resetPreference('machine.minecraft')
+      model.commands.resetPreference('machine.minecraftPreview')
+      await vi.waitFor(() => expect(runBuild).toHaveBeenCalled())
+      if (source === 'Settings') model.commands.preference('machine.minecraftPreview', 'choose')
+      else void minecraftSync.chooseFolder()
+      await vi.waitFor(() => expect(native.pickNativeMinecraftDirectory).toHaveBeenCalledOnce())
+      first.resolve()
+      await vi.waitFor(() => expect(runBuild).toHaveBeenCalledTimes(3))
+      expect(minecraftSync.settings()).toEqual({
+        minecraft: { kind: 'auto' },
+        minecraftPreview: { kind: 'folder', path: '/later' }
+      })
+    } finally {
+      first.resolve()
+      scope.dispose()
+    }
+  }
+)
+
+it('shows the active environment override beside a saved Off setting', async () => {
+  native.listMinecraftInstalls.mockResolvedValueOnce([
+    { edition: 'stable', launcher: 'environment', comMojang: '/override' }
+  ])
+  const { scope, model, minecraftSync } = fixture()
+  try {
+    await minecraftSync.loadInstalls()
+    await whenSettled()
+    const field = model.getSnapshot().fields.find(row => row.id === 'machine.minecraft')
+    expect(field?.value).toBe('off')
+    expect(field?.description).toContain('SALP_COM_MOJANG_PATH')
+    expect(field?.description).toContain('/override')
+  } finally {
+    scope.dispose()
+  }
+})

@@ -1,0 +1,333 @@
+import { createSignal } from '@solidjs/signals'
+import { describe, expect, it, vi } from 'vitest'
+import type { SalpBuildMode } from '@salpland/ide-runtime/browser/hub'
+import { trackLifetimes } from '../../test/lifetimes'
+import { settle } from '../../test/settle'
+import { BUILT_IN_PROFILES, type ProfileSummary } from '~/shared/buildProfiles'
+import { useSessionProfile } from './useSessionProfile'
+
+const newLifetime = trackLifetimes()
+
+const ship: ProfileSummary = { ...BUILT_IN_PROFILES[1]!, name: 'ship', configured: true }
+
+function setup(stored: Record<string, string> = {}) {
+  const project = createSignal<{ id: string; session: object } | null>(null)
+  const profiles = createSignal<readonly ProfileSummary[]>(BUILT_IN_PROFILES)
+  const loaded = createSignal<'loading' | 'loaded' | 'invalid'>('loading')
+  const server = createSignal(false)
+  // What the session was switched to, as the workspace records it.
+  let current: { buildProfile?: string; buildMode?: SalpBuildMode } = {}
+  const setProfile = vi.fn(async (profile: string, mode: SalpBuildMode) => {
+    current = { buildProfile: profile, buildMode: mode }
+  })
+  const configure = vi.fn(async () => {})
+  const runBuild = vi.fn(async () => {})
+  const onConfigureError = vi.fn()
+  const saved = { ...stored }
+  const scope = newLifetime()
+  const sessionProfile = scope.run(() =>
+    useSessionProfile({
+      project: project[0],
+      current: () => (project[0]() ? current : null),
+      profiles: profiles[0],
+      profilesState: loaded[0],
+      serverInUse: server[0],
+      defaultProfile: () => 'dev',
+      stored: { read: id => saved[id] ?? null, write: (id, name) => (saved[id] = name) },
+      setProfile,
+      configure,
+      runBuild,
+      onConfigureError
+    })
+  )
+  return {
+    sessionProfile,
+    open(id: string) {
+      current = {}
+      project[1]({ id, session: {} })
+    },
+    loadProfiles(list: readonly ProfileSummary[]) {
+      profiles[1](() => list)
+      loaded[1]('loaded')
+    },
+    invalidConfig: () => loaded[1]('invalid'),
+    server: server[1],
+    saved,
+    setProfile,
+    configure,
+    runBuild
+  }
+}
+
+describe('useSessionProfile', () => {
+  it('opens a project with its saved profile once config.json says its mode', async () => {
+    const view = setup({ a: 'ship' })
+    view.open('a')
+    await settle()
+    // `ship` isn't a built-in, so its mode is unknown until the profiles load.
+    expect(view.setProfile).not.toHaveBeenCalled()
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([['ship', 'production']])
+  })
+
+  it('falls back to the default once for a profile config.json no longer defines', async () => {
+    const view = setup({ a: 'gone' })
+    view.open('a')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.saved.a).toBe('dev')
+  })
+
+  it('switches again when config.json changes the profile’s mode', async () => {
+    const view = setup({ a: 'ship' })
+    view.open('a')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    view.loadProfiles([...BUILT_IN_PROFILES, { ...ship, mode: 'debug' }])
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([
+      ['ship', 'production'],
+      ['ship', 'debug']
+    ])
+  })
+
+  it('adds the server to the targets once, builds into it, and drops it when it stops', async () => {
+    const view = setup()
+    view.open('a')
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    view.server(true)
+    await settle()
+    expect(view.configure.mock.calls).toEqual([
+      [{ profile: 'dev', targets: ['minecraft', 'server'] }]
+    ])
+    expect(view.runBuild).toHaveBeenCalledTimes(1)
+    // Choosing a profile carries the server in its own switch, not in a second request.
+    await view.sessionProfile.choose('release')
+    await settle()
+    expect(view.setProfile.mock.calls.at(-1)).toEqual(['release', 'production'])
+    expect(view.sessionProfile.configuration('release')).toEqual({
+      profile: 'release',
+      targets: ['target/release', 'server']
+    })
+    expect(view.configure).toHaveBeenCalledTimes(1)
+    expect(view.runBuild).toHaveBeenCalledTimes(1)
+    view.server(false)
+    await settle()
+    expect(view.configure.mock.calls.at(-1)).toEqual([{ profile: 'release' }])
+  })
+
+  it('applies each project’s own profile, not the last project’s', async () => {
+    const view = setup({ a: 'release', b: 'dev' })
+    view.open('a')
+    await settle()
+    view.open('b')
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([
+      ['release', 'production'],
+      ['dev', 'debug']
+    ])
+  })
+  it('switches back when a profile is chosen again before the last switch finishes', async () => {
+    const view = setup()
+    view.open('a')
+    await settle()
+    let finish!: () => void
+    const original = view.setProfile.getMockImplementation()!
+    view.setProfile.mockImplementationOnce((profile, mode) =>
+      new Promise<void>(resolve => (finish = resolve)).then(() => original(profile, mode))
+    )
+    const release = view.sessionProfile.choose('release')
+    await settle()
+    const dev = view.sessionProfile.choose('dev')
+    finish()
+    await Promise.all([release, dev])
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([
+      ['dev', 'debug'],
+      ['release', 'production'],
+      ['dev', 'debug']
+    ])
+  })
+
+  it('follows a renamed profile once config.json is read again, without falling back', async () => {
+    const view = setup({ a: 'ship' })
+    view.open('a')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    // Settings saves the rename, then chooses the new name before the reread.
+    const choice = view.sessionProfile.choose('shipped')
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([['ship', 'production']])
+    view.loadProfiles([...BUILT_IN_PROFILES, { ...ship, name: 'shipped' }])
+    await choice
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([
+      ['ship', 'production'],
+      ['shipped', 'production']
+    ])
+    expect(view.saved.a).toBe('shipped')
+  })
+
+  it('keeps applying server changes while a chosen profile waits for config.json', async () => {
+    const view = setup()
+    view.open('a')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    let chosen = false
+    void view.sessionProfile.choose('typo').then(() => (chosen = true))
+    view.server(true)
+    await settle()
+    // The profile before the pick gets the server; the unknown name isn't remembered.
+    expect(view.configure.mock.calls).toEqual([
+      [{ profile: 'dev', targets: ['minecraft', 'server'] }]
+    ])
+    expect(view.saved.a).toBeUndefined()
+    expect(chosen).toBe(false)
+    // The next read of config.json settles it: still unknown, so the default stays.
+    view.loadProfiles([...BUILT_IN_PROFILES])
+    await settle()
+    expect(chosen).toBe(true)
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+  })
+
+  it('forgets a removed profile when an invalid config is repaired without it', async () => {
+    const view = setup({ a: 'ship' })
+    view.open('a')
+    view.invalidConfig()
+    await settle()
+    expect(view.saved.a).toBe('ship')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    expect(view.saved.a).toBe('dev')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.configure).not.toHaveBeenCalled()
+  })
+
+  it('remembers an explicit choice even when it matches the default', async () => {
+    const view = setup()
+    view.open('a')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    expect(view.saved.a).toBeUndefined()
+    await view.sessionProfile.choose('dev')
+    await settle()
+    expect(view.saved.a).toBe('dev')
+    expect(view.setProfile).toHaveBeenCalledOnce()
+    expect(view.configure).not.toHaveBeenCalled()
+  })
+
+  it('does not overwrite a newer choice in another window on a profile refresh', async () => {
+    const view = setup()
+    view.open('a')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    await view.sessionProfile.choose('release')
+    await settle()
+    expect(view.saved.a).toBe('release')
+    view.saved.a = 'dev'
+    view.loadProfiles([...BUILT_IN_PROFILES])
+    await settle()
+    expect(view.saved.a).toBe('dev')
+    await view.sessionProfile.choose('release')
+    await settle()
+    expect(view.saved.a).toBe('release')
+  })
+
+  it('keeps a newer choice in another window when a local pick falls back after repair', async () => {
+    const view = setup()
+    view.open('a')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    await view.sessionProfile.choose('ship')
+    await settle()
+    expect(view.saved.a).toBe('ship')
+    view.open('a')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    view.invalidConfig()
+    await settle()
+    expect(view.saved.a).toBe('ship')
+    view.saved.a = 'release'
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    expect(view.saved.a).toBe('release')
+  })
+
+  it.each([false, true])(
+    'keeps a newer choice while a rename waits for repair (renamed profile present: %s)',
+    async present => {
+      const view = setup()
+      view.open('a')
+      view.loadProfiles([...BUILT_IN_PROFILES, ship])
+      await settle()
+      await view.sessionProfile.choose('ship')
+      const pending = view.sessionProfile.choose('shipped')
+      await settle()
+      view.loadProfiles(BUILT_IN_PROFILES)
+      view.invalidConfig()
+      await settle()
+      view.saved.a = 'release'
+      view.loadProfiles(
+        present ? [...BUILT_IN_PROFILES, { ...ship, name: 'shipped' }] : BUILT_IN_PROFILES
+      )
+      await pending
+      await settle()
+      expect(view.saved.a).toBe('release')
+    }
+  )
+
+  it.each([false, true])(
+    'keeps a newly saved custom profile when another window still sees older profiles (invalid: %s)',
+    async invalid => {
+      const view = setup()
+      view.open('a')
+      view.loadProfiles(BUILT_IN_PROFILES)
+      await settle()
+      view.saved.a = 'ship'
+      if (invalid) {
+        view.invalidConfig()
+        await settle()
+      }
+      view.loadProfiles([...BUILT_IN_PROFILES])
+      await settle()
+      expect(view.saved.a).toBe('ship')
+      view.loadProfiles([...BUILT_IN_PROFILES, ship])
+      await settle()
+      expect(view.setProfile.mock.calls.at(-1)).toEqual(['ship', 'production'])
+    }
+  )
+
+  it('stands in the default while config.json is invalid, keeping the saved choice', async () => {
+    const view = setup({ a: 'ship' })
+    view.open('a')
+    view.invalidConfig()
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([['dev', 'debug']])
+    expect(view.saved.a).toBe('ship')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    expect(view.setProfile.mock.calls.at(-1)).toEqual(['ship', 'production'])
+  })
+
+  it('forgets a chosen profile that was removed, so it doesn’t return with it', async () => {
+    const view = setup()
+    view.open('a')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    await view.sessionProfile.choose('ship')
+    view.loadProfiles(BUILT_IN_PROFILES)
+    await settle()
+    expect(view.saved.a).toBe('dev')
+    view.loadProfiles([...BUILT_IN_PROFILES, ship])
+    await settle()
+    expect(view.setProfile.mock.calls).toEqual([
+      ['dev', 'debug'],
+      ['ship', 'production'],
+      ['dev', 'debug']
+    ])
+  })
+})

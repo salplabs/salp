@@ -1,0 +1,44 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"title": "Use Modifiers",
+	"description": "Modifies use effects, including how long the item takes to use and the player's speed when used in combination with components like Shooter, Throwable, or Food.",
+	"type": "object",
+	"additionalProperties": false,
+	"properties": {
+		"emit_vibrations": {
+			"title": "Emit Vibrations",
+			"description": "Whether an item emits vibrations when it starts or stops being used",
+			"type": "boolean"
+		},
+		"movement_modifier": {
+			"title": "Movement Modifier",
+			"description": "Modifier value to scale the players movement speed when item is in use.",
+			"type": "number"
+		},
+		"start_sound": {
+			"title": "Start Sound",
+			"description": "The sound event to play when use begins.",
+			"type": "string",
+			"anyOf": [
+				{ "$ref": "../../general/reference/soundEvent.json" },
+				{ "$ref": "../../general/reference/soundDefinition.json" }
+			]
+		},
+		"start_using": {
+			"x-salp-requires": {
+				"targetVersion": [">=", "1.26.30"],
+				"formatVersion": { "minimum": "1.21.120" }
+			},
+			"title": "Start Using",
+			"description": "How using the item triggers start-using behavior. \"if_first\" starts only if no other component has started using; \"always\" always restarts using.",
+			"type": "string",
+			"enum": ["if_first", "always"],
+			"default": "if_first"
+		},
+		"use_duration": {
+			"title": "Use Duration",
+			"description": "How long the item takes to use in seconds.",
+			"type": "number"
+		}
+	}
+}

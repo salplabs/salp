@@ -1,0 +1,30 @@
+{
+  "line_column_cases": [
+    {
+      "source": "line1\nline2\ntest",
+      "offset": 12,
+      "expected": [
+        3,
+        1
+      ]
+    },
+    {
+      "source": "\t\ttest",
+      "offset": 2,
+      "expected": [
+        1,
+        3
+      ]
+    }
+  ],
+  "recoverable_diagnostics_cases": [
+    {
+      "source": "v.x=@; (",
+      "assertions": {
+        "has_errors": true,
+        "has_warnings": false,
+        "all_severity_error": true
+      }
+    }
+  ]
+}

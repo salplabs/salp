@@ -1,0 +1,97 @@
+{
+  "minify_string_cases": [
+    {
+      "source": "query.position()",
+      "expected": "q.position()"
+    },
+    {
+      "source": "variable.x = 1; return variable.x;",
+      "expected": "v.x=1;return v.x;"
+    },
+    {
+      "source": "context.some_value",
+      "expected": "c.some_value"
+    },
+    {
+      "source": "temp.my_temp_var",
+      "expected": "t.my_temp_var"
+    },
+    {
+      "source": "temp.first_var = 1; temp.second_var = 2; return temp.first_var + temp.second_var;",
+      "expected": "t.v0=1;t.v1=2;return t.v0+t.v1;"
+    },
+    {
+      "source": "variable.long_variable_name + variable.another_long_name",
+      "expected": "v.long_variable_name+v.another_long_name"
+    }
+  ],
+  "resolve_static_cases": [
+    {
+      "source": "variable.test*0",
+      "expected": "variable.test*0"
+    },
+    {
+      "source": "variable.test+0",
+      "expected": "variable.test+0"
+    },
+    {
+      "source": "0-variable.test",
+      "expected": "-variable.test"
+    },
+    {
+      "source": "variable.test/1",
+      "expected": "variable.test/1"
+    },
+    {
+      "source": "1 + 2 * 3",
+      "expected": "7"
+    },
+    {
+      "source": "variable.test + variable.test",
+      "expected": "2*variable.test"
+    },
+    {
+      "source": "variable.test - variable.test",
+      "expected": "0"
+    }
+  ],
+  "context_cases": [
+    {
+      "name": "protected_variable_paths_and_chained_access",
+      "steps": [
+        {
+          "type": "protected",
+          "protect": "variable.life_time",
+          "source": "variable.life_time=10;return variable.life_time;",
+          "expected": "v.life_time=10;return v.life_time;"
+        },
+        {
+          "type": "chained_protected_assignment",
+          "source": "variable.test=q.some_struct;return variable.test.property;",
+          "expected": "v.v0=q.some_struct;return v.v0.property;"
+        }
+      ]
+    },
+    {
+      "name": "global_names_persist_and_temp_names_reset",
+      "sequence": [
+        {
+          "source": "variable.long_name = 1; variable.long_name + 1",
+          "expected": "v.v0=1;v.v0+1;"
+        },
+        {
+          "source": "temp.first_temp = 1; temp.second_temp = 2",
+          "expected": "t.v0=1;t.v1=2;"
+        },
+        {
+          "source": "temp.first_temp = 3; temp.second_temp = 4",
+          "expected": "t.v0=3;t.v1=4;"
+        },
+        {
+          "source": "variable.another_long_name = 3",
+          "expected": "v.v1=3"
+        }
+      ]
+    }
+  ]
+}

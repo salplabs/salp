@@ -1,0 +1,29 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Fly Navigation",
+	"description": "Allows this entity to generate paths that include vertical walls like the vanilla Spiders do.",
+	"allOf": [
+		{
+			"if": {
+				"x-salp-requires": {
+					"formatVersion": { "minimum": "1.16.200", "includeBeta": true }
+				}
+			},
+			"then": {
+				"allOf": [
+					{
+						"type": "object",
+						"properties": {
+							"avoid_powder_snow": { "title": "Avoid Powder Snow", "type": "boolean" }
+						}
+					},
+					{ "$ref": "../general/navigation.json" }
+				]
+			}
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.16.200" } } },
+			"then": { "$ref": "../general/navigation.json" }
+		}
+	]
+}

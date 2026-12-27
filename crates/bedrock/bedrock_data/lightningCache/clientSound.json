@@ -1,0 +1,45 @@
+[
+	{
+		"cacheKey": "soundEvent",
+		"path": [
+			"block_sounds/*/events",
+			"entity_sounds/defaults/events",
+			"entity_sounds/entities/*/events",
+			"entity_sounds/entities/*/variants/map/*/events",
+			"individual_event_sounds/events",
+			"individual_named_sounds/sounds",
+			"interactive_sounds/block_sounds/*/events",
+			"interactive_sounds/entity_sounds/defaults/events",
+			"interactive_sounds/entity_sounds/entities/*/events"
+		]
+	},
+	{
+		"cacheKey": "namedSound",
+		"path": "individual_named_sounds/sounds"
+	},
+	{
+		"cacheKey": "soundIdentifier",
+		"path": [
+			"individual_named_sounds/sounds/*",
+			"individual_named_sounds/sounds/*/sound"
+		],
+		"scalarsOnly": true
+	},
+	{
+		"cacheKey": "entityIdentifier",
+		"path": [
+			"entity_sounds/entities",
+			"interactive_sounds/entity_sounds/entities"
+		]
+	},
+	{
+		"cacheKey": "entitySound",
+		"path": [
+			"entity_sounds/entities/*/events/*",
+			"entity_sounds/entities/*/events/*/sound",
+			"interactive_sounds/entity_sounds/entities/*/events/*",
+			"interactive_sounds/entity_sounds/entities/*/events/*/sound"
+		],
+		"scalarsOnly": true
+	}
+]

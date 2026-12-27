@@ -1,0 +1,17 @@
+[package]
+name = "salp_project_config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared Bedrock project-standard config discovery for Salp tooling"
+
+[dependencies]
+salp_fs = { workspace = true }
+salp_protocol = { workspace = true }
+miette = { workspace = true }
+thiserror = { workspace = true }
+camino = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+salp_json = { workspace = true }

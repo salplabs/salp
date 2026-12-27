@@ -1,0 +1,128 @@
+---
+title: Pull request previews
+headline: How to preview Minecraft add-on changes on GitHub
+description: 'Give every pull request of your Bedrock add-on a build to play and a page that shows what changed, with GitHub Actions and the free Salp action.'
+download: overbite-gold-tooth
+---
+
+The Overbite is missing a tooth. Somebody on your team wants to give it a gold one, and before that goes into the add-on, you want to see it, play it and be sure that nothing broke.
+
+In this guide you set up GitHub so that each pull request gets this comment, with a build that opens in Minecraft:
+
+![A pull request comment that says Ready to play, with cards for the add-on, a page for phones and a before and after comparison](./comment-ready.webp)
+
+You need an add-on in a GitHub repository, with the `config.json` of a Salp project. If yours has none yet, [open it in Salp](/guides/existing-addon) first. You only need your GitHub account. Everything runs in your repository's own GitHub Actions.
+
+<Scene guide="pull-request-previews">
+<Step still="pull-request-previews/gap.webp" alt="The Overbite from its left side, with a gap where a tooth is missing">
+
+## Add the two workflows
+
+If you made the project with Salp and it is at the top of its repository, it already has them. Otherwise, run this in the project's folder:
+
+```sh
+salp ci init
+```
+
+```text
+✓ Created .github/workflows/salp-build.yml
+✓ Created .github/workflows/salp-preview.yml
+```
+
+The first one checks and builds your add-on. The second one writes the comment. Commit both and push them to your default branch, because GitHub only runs the second one from there.
+
+To see now what GitHub will say later, choose **Build → Run CI Locally** in the [desktop app](/docs/getting-started/installation), or run `salp ci`.
+
+</Step>
+<Step still="pull-request-previews/tooth.webp" alt="The Overbite from its left side, with a gold tooth in the gap">
+
+## Open a pull request
+
+Make a branch and change something. Here it is the tooth: one new bone in [Model Studio](/docs/app/studios/model-studio), painted gold, that moves like its neighbors when the Overbite bites.
+
+Commit it, push the branch and open a pull request. The comment appears while the build is still running, and changes to **Ready to play** when it is done. Push again, and the same comment gets the new build.
+
+</Step>
+<Step still="pull-request-previews/tooth.webp" alt="The Overbite with its gold tooth">
+
+## Play it
+
+Click **Add-on**. GitHub downloads an `.mcaddon`, and Minecraft imports it when you open it. You have to be logged in to GitHub.
+
+For a phone or tablet, sign in to GitHub on that device. Click **Phone** on your computer and scan the code that opens in your browser. On the phone itself, swipe between files and tap **Add-on**.
+
+![The page for phones with a QR code, a download button and four short steps](./page-phone.webp)
+
+In Minecraft, the packs have the number of the pull request in their name:
+
+```text
+Overbite behavior [PR 42]
+Overbite resources [PR 42]
+```
+
+They have their own identity, so they sit next to your released add-on instead of replacing it. You can even install the builds of two pull requests and compare them. A newer build of the same pull request replaces the older one, so there is nothing to delete in between.
+
+</Step>
+<Step still="pull-request-previews/tooth.webp" alt="The Overbite with its gold tooth">
+
+## See what changed
+
+You don't have to start the game for every review. Click **Before and after** and open the downloaded HTML file to compare models, textures, particles and sounds:
+
+![The comparison page with the Overbite twice, side by side. On the left it has a gap, on the right a gold tooth. A list beside it names the mob and its texture](./page-model.webp)
+
+Drag one Overbite, and the other one turns with it. **Slider** puts both on top of each other.
+
+Choose **Changed pixels** to see exactly which parts of the texture changed:
+
+![The Overbite's texture, darkened, with only the pixels of the new tooth in pink](./page-pixels.webp)
+
+</Step>
+<Step still="pull-request-previews/tooth.webp" alt="The Overbite with its gold tooth">
+
+## Let it catch a mistake
+
+One wrong letter makes a mob invisible, and Minecraft hardly says why. Try it: write `geometry.overbyte` in the client entity and push that.
+
+![The comment now says Build failed, with a red strip that says Errors to fix and links to the changes](./comment-failed.webp)
+
+This check failed before the build, so the comment has no download. **Show in changes** opens the pull request's files, with the reason below the line:
+
+```text
+RP/entity/overbite.entity.json, line 8
+Expected one of "geometry.agent", "geometry.allay" or 280 other
+candidates; found "geometry.overbyte". Did you mean `geometry.overbite`?
+```
+
+Fix the name and push again. The comment goes back to **Ready to play**.
+
+</Step>
+<Step still="pull-request-previews/tooth.webp" alt="The Overbite with its gold tooth">
+
+## Merge it and release
+
+After the merge, the comment takes its downloads away and reminds testers to delete the packs. Pushes to `main` get a build too, in the summary of each run.
+
+For a release, raise the version, commit it and push a tag with the same number:
+
+```sh
+salp version patch
+git commit --all --message "chore: release 1.0.1"
+git tag v1.0.1
+git push origin main v1.0.1
+```
+
+That run builds the files without a label. Download them from the run summary or [attach them automatically to a GitHub release](/docs/cli/ci#attach-files-to-github-releases). If you forget to raise the version, it fails and tells you.
+
+</Step>
+</Scene>
+
+## Make it yours
+
+Three things teams often add:
+
+- **A test world.** Put a small world into the project and export it too. A click then opens the right place, with the mob already in it. [This is how](/docs/cli/ci#choose-what-ci-makes).
+- **Downloads without a login.** If your testers have no GitHub accounts, [turn on pre-releases](/docs/cli/ci#direct-downloads-for-phones). This works for public repositories.
+- **A fixed Salp version**, so that an update never changes the result of an old pull request. Set [`version`](/docs/cli/ci#action-inputs) in the first workflow.
+
+The [reference](/docs/cli/ci) has everything else, such as GitLab and other services. And if you only came for the tooth, [download the Overbite with it](/downloads/overbite-gold-tooth.mcaddon). It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.

@@ -1,0 +1,18 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Clouds",
+	"type": "object",
+	"properties": {
+		"height": {
+			"title": "Height",
+			"type": "integer",
+			"description": "Cloud layer height. Omitting the clouds component disables clouds.",
+			"minimum": -512,
+			"maximum": 512
+		}
+	},
+	"additionalProperties": false,
+	"required": [
+		"height"
+	]
+}

@@ -1,0 +1,24 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Old Snaggletooth",
+    "description": "What the Old Snaggletooth looks like",
+    "uuid": "a9cb7aa0-cdaa-47fc-99fa-0b138c013134",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "85259eb0-6546-412e-81b3-142a1a5f3705",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/existing-addon"
+  }
+}

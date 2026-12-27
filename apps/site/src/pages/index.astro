@@ -1,0 +1,282 @@
+---
+import type { ImageMetadata } from 'astro'
+import { getImage, Image } from 'astro:assets'
+import BaseLayout from '../layouts/BaseLayout.astro'
+import Footer from '../components/Footer.astro'
+import Header from '../components/Header.astro'
+import { websiteData } from '../lib/seo'
+import { SITE_LINKS } from '../lib/siteLinks'
+import '../landing/landing.css'
+import appModel from '../landing/images/app-model.webp'
+import appFlow from '../landing/images/app-flow.webp'
+import appCode from '../landing/images/app-code.webp'
+import parts from '../landing/images/panel-parts.webp'
+import palette from '../landing/images/panel-palette.webp'
+import timeline from '../landing/images/panel-timeline.webp'
+import sparks from '../landing/images/panel-sparks.webp'
+import lull from '../landing/images/lull.webp'
+import overbite from '../landing/images/overbite.webp'
+import flowPhone from '../landing/images/phone-flow.webp'
+import codePhone from '../landing/images/phone-code.webp'
+import webWide from '../landing/images/engine-web.webp'
+import webPhone from '../landing/images/engine-web-phone.webp'
+import nativeWide from '../landing/images/engine-native.webp'
+import nativePhone from '../landing/images/engine-native-phone.webp'
+import explainWide from '../landing/images/editor-explain.webp'
+import explainPhone from '../landing/images/editor-explain-phone.webp'
+import checkWide from '../landing/images/editor-check.webp'
+import checkPhone from '../landing/images/editor-check-phone.webp'
+import buildWide from '../landing/images/editor-build.webp'
+import buildPhone from '../landing/images/editor-build-phone.webp'
+import ready from '../../../../packages/actions/assets/ready.svg?url'
+import addon from '../../../../packages/actions/assets/addon.svg?url'
+import phoneCard from '../../../../packages/actions/assets/phone.svg?url'
+import compare from '../../../../packages/actions/assets/visuals.svg?url'
+import worldNear from '../landing/images/world-near.webp'
+import worldFar from '../landing/images/world-far.webp'
+import worldLow from '../landing/images/world-low.webp'
+
+const packUrl = '/downloads/overbite-gold-tooth.mcaddon'
+const steps = [
+  { title: 'Shape it.', text: 'Move, turn and scale every part in Model Studio.', image: parts, side: 'left', alt: 'The list of model parts in Model Studio' },
+  { title: 'Paint it.', text: 'Every pixel, with layers, palettes and symmetry.', image: palette, side: 'right', alt: 'The color picker, palette and layers in Texture Studio' },
+  { title: 'Wake it up.', text: 'Set keyframes on a timeline and play them back.', image: timeline, side: 'bottom', alt: 'The animation timeline with keyframes' },
+  { title: 'Light it up.', text: 'Tune particles while they fly.', image: sparks, side: 'left', alt: 'The particle stack in Particle Studio' }
+]
+/** A wide screenshot with a phone-sized version of the same moment. */
+const forPhone = async <View extends { phone: ImageMetadata }>(view: View) => ({
+  ...view,
+  phone: await getImage({ src: view.phone, width: 1000 })
+})
+const minds = await Promise.all(
+  [
+    { name: 'flow', wide: appFlow, phone: flowPhone, alt: 'The Overbite’s behavior as a graph in Flow Studio' },
+    { name: 'code', wide: appCode, phone: codePhone, alt: 'The same behavior as JSON in the code editor' }
+  ].map(forPhone)
+)
+const places = [
+  {
+    name: 'web',
+    label: 'Web app',
+    line: 'Open a tab.',
+    views: await Promise.all([{ wide: webWide, phone: webPhone, alt: 'The Overbite open in Salp in a browser' }].map(forPhone))
+  },
+  {
+    name: 'native',
+    label: 'Native app',
+    line: 'Or install it.',
+    views: await Promise.all([{ wide: nativeWide, phone: nativePhone, alt: 'The same project in the desktop app' }].map(forPhone))
+  },
+  {
+    name: 'cli',
+    label: 'CLI',
+    line: 'Or bring your own editor.',
+    views: await Promise.all(
+      [
+        { wide: explainWide, phone: explainPhone, alt: 'VS Code explains a mistake in the same project, found by Salp’s language server' },
+        { wide: checkWide, phone: checkPhone, alt: 'salp check reports the same mistake in the terminal' },
+        { wide: buildWide, phone: buildPhone, alt: 'With the mistake fixed, salp check passes and salp build finishes' }
+      ].map(forPhone)
+    )
+  }
+]
+const devices = [
+  { name: 'computer', view: worldNear },
+  { name: 'tablet', view: worldFar },
+  { name: 'phone', view: worldLow }
+]
+const actions = [
+  { label: 'Get the desktop app', href: SITE_LINKS.releases },
+  { label: 'Open web app', href: SITE_LINKS.webApp },
+  { label: 'Get the CLI', href: `${SITE_LINKS.installDocs}#install-the-cli` }
+]
+---
+<BaseLayout
+  title="Salp: free add-on maker for Minecraft Bedrock"
+  description="Make custom mobs, items, blocks and textures for Minecraft Bedrock. Free, open source and in alpha. Works online in your browser or as a desktop app."
+  data={websiteData(Astro.site!)}
+>
+  <Header overlay />
+  <div class="landing">
+    <main>
+      <div class="swamp" data-swamp>
+        <div class="water"></div>
+        <svg class="waves" data-waves aria-hidden="true"><path d="M-1 24H9999V60H-1Z" /></svg>
+        <canvas data-mobs aria-hidden="true"></canvas>
+        <Image class="stand-in" src={lull} alt="" width={900} />
+        <section class="hero">
+          <h1>Make mobs<br />nobody has<br />met yet.</h1>
+          <p>Salp is the free <strong>add&#8209;on maker for Minecraft Bedrock</strong>. Use it on your desktop or in your browser.</p>
+          <div class="buttons">
+            {actions.map(({ label, href }, index) => <a class:list={['button', index === 0 && 'main']} href={href}>{label}</a>)}
+          </div>
+        </section>
+        <section class="dive">
+          <div class="dive-window" data-settle>
+            <Image src={appModel} alt="Salp with a swamp mob open in Model Studio, its parts on the left and its animation timeline below" width={2000} />
+          </div>
+          <h2>One app.<br /><span>All of it.</span></h2>
+          <p>
+            <strong>Models, textures, animations, particles, behavior and code</strong> live side by side in Salp, so your
+            whole add&#8209;on stays in one place from first sketch to finished pack.
+          </p>
+        </section>
+      </div>
+
+      <section class="begin">
+        <h2>You never start<br /><span>from nothing.</span></h2>
+        <p class="big">
+          Start with <strong>a zombie, a bee or any vanilla mob</strong> and make it yours. Bring{' '}
+          <strong>the add&#8209;on you already have</strong>, even from bridge. Or tell <strong>Salp Agent</strong> what
+          you want and keep only the parts you like. It’s all <strong>ordinary pack files</strong>, so your work is
+          never locked in.
+        </p>
+        <ul>
+          <li><a href="/docs/app/create-feature">Start from a vanilla mob</a></li>
+          <li><a href={SITE_LINKS.guides}>Follow a guide</a></li>
+          <li><a href="/docs/getting-started/project-structure">Bring your add&#8209;on</a></li>
+          <li><a href="/docs/app/agent">Meet Salp Agent</a></li>
+        </ul>
+      </section>
+
+      <section class="story" data-story style={`--steps: ${steps.length}`}>
+        <div class="screen" data-screen></div>
+        <div class="story-pin" data-pin>
+          <canvas data-mobs aria-hidden="true"></canvas>
+          {steps.map((step, index) => (
+            <article class={`step ${step.side}`} data-step data-active={index === 0 ? '' : undefined}>
+              <div class="step-text">
+                <h2>{step.title}</h2>
+                <p>{step.text}</p>
+              </div>
+              <Image src={step.image} alt={step.alt} class="panel" />
+            </article>
+          ))}
+        </div>
+        <div class="reel" data-reel>
+          {steps.map(step => (
+            <div class={step.side}><div><Image src={step.image} alt={step.alt} loading="eager" decoding="async" /></div></div>
+          ))}
+        </div>
+      </section>
+
+      <section class="mind">
+        <h2><span>Wire it up.</span> <span>Or write it down.</span></h2>
+        <div class="windows">
+          {minds.map(({ name, wide, phone, alt }) => (
+            <div class={`window ${name}`} data-settle>
+              <picture>
+                <source media="(max-width: 51rem)" srcset={phone.src} width={phone.attributes.width} height={phone.attributes.height} />
+                <Image src={wide} alt={alt} width={2000} />
+              </picture>
+            </div>
+          ))}
+        </div>
+        <p>
+          Give your mob a mind as <strong>a graph in Flow Studio</strong> or as <strong>code in an editor that knows Bedrock</strong>.
+          It’s the same file, so change your mind whenever you like.
+        </p>
+      </section>
+
+      <section class="play">
+        <h2>Save it.<br /><span>Meet it.</span></h2>
+        <div class="devices">
+          {devices.map(({ name, view }) => (
+            <div class={`device ${name}`} data-settle><Image src={view} alt="" width={1400} /></div>
+          ))}
+        </div>
+        <p>
+          On desktop, Salp builds into Minecraft every time you save. Start the built&#8209;in server and{' '}
+          <strong>your phone, tablet and console can join too</strong>.
+        </p>
+        <a href="/docs/app/dedicated-server">How testing on devices works</a>
+      </section>
+
+      <section class="engine" data-places>
+        <div class="engine-pin">
+          <h2>One engine.<br /><span>Wherever you work.</span></h2>
+          <p>
+            The same <strong>Rust engine</strong> runs in your browser, on your desktop and in your terminal. Same files,
+            same checks, same add&#8209;on.
+          </p>
+          {places.map(({ name, label, line, views }, index) => (
+            <figure class={`place ${name}`} data-place data-active={index === 0 ? '' : undefined}>
+              <figcaption>
+                <span>{label}</span>
+                <h3>{line}</h3>
+                {name === 'cli' && (
+                  <p>
+                    Completions and checks in any editor with LSP support. Builds from any terminal.{' '}
+                    <a href="/docs/cli/overview">Set up the CLI</a>
+                  </p>
+                )}
+              </figcaption>
+              <div class="shot">
+                {name !== 'cli' && (
+                  <div class="bar" aria-hidden="true">
+                    <i /><i /><i />
+                    {name === 'web' && <span>edit.salp.app</span>}
+                  </div>
+                )}
+                <div class="views">
+                  {views.map(({ wide, phone, alt }) => (
+                    <picture data-view>
+                      <source media="(max-width: 51rem)" srcset={phone.src} width={phone.attributes.width} height={phone.attributes.height} />
+                      <Image src={wide} alt={alt} width={2200} />
+                    </picture>
+                  ))}
+                </div>
+              </div>
+            </figure>
+          ))}
+        </div>
+      </section>
+
+      <section class="review" id="preview">
+        <h2>Open a pull request.<br /><span>Play it.</span></h2>
+        <div class="review-text">
+          <p>By default, Salp checks each pull request on GitHub and updates one comment with the downloads. Your team can <strong>play the change in Minecraft</strong> before you merge.</p>
+          <p>Review models, textures, particles and sounds. We gave the Overbite a gold tooth. <a href="/overbite"><strong>Compare the two versions</strong></a> in 3D or see exactly which pixels changed.</p>
+          <a href="/guides/pull-request-previews">Set up pull request previews</a>
+        </div>
+        <div class="proof" data-settle>
+          <p><b>Overbite</b> <span>Example pull request</span></p>
+          <img class="ready" src={ready} alt="Ready to play" loading="lazy" width="880" height="168" />
+          <div class="preview-cards">
+            <a href={packUrl} download><img src={addon} alt="Download the Overbite add-on" /></a>
+            <button type="button" popovertarget="phone-code"><img src={phoneCard} alt="Show phone QR code" /></button>
+            <a href="/overbite"><img src={compare} alt="Before and after" /></a>
+          </div>
+        </div>
+        <div id="phone-code" popover="auto">
+          <button type="button" popovertarget="phone-code" popovertargetaction="hide" aria-label="Close">×</button>
+          <strong>Play on your phone</strong>
+          <div data-download-code></div>
+          <a href={packUrl} download>Download the add-on</a>
+          <p>Open the file with Minecraft.</p>
+        </div>
+      </section>
+
+      <section class="end" data-end>
+        <canvas data-mobs aria-hidden="true"></canvas>
+        <Image class="stand-in" src={overbite} alt="" width={900} />
+        <div>
+          <h2>Go make<br /><span>something.</span></h2>
+          <div class="buttons">
+            {actions.map(({ label, href }, index) => <a class:list={['button', index === 0 && 'main']} href={href}>{label}</a>)}
+          </div>
+          <p>Free, open source, no account. Salp is in alpha, so expect bugs and changes, and keep a backup of your add&#8209;on.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <Footer />
+  <script>
+    import '../landing/page'
+    import { qrSvg } from '../../../../packages/actions/src/qr.mjs'
+
+    // A named Cloudflare preview can have a different pack from production.
+    const download = document.querySelector<HTMLAnchorElement>('#phone-code a[download]')!
+    document.querySelector('[data-download-code]')!.innerHTML = qrSvg(download.href)
+  </script>
+</BaseLayout>

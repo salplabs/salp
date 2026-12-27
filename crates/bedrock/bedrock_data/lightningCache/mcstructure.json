@@ -1,0 +1,10 @@
+[
+	{
+		"cacheKey": "templatePoolIdentifier",
+		"source": "nbt.values",
+		"path": [
+			"structure/palette/default/block_position_data/*/block_entity_data/target_pool",
+			"structure/palette/default/block_position_data/*/block_entity_data/pool"
+		]
+	}
+]

@@ -1,0 +1,53 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"anyOf": [
+		{
+			"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.12.0" } },
+			"type": "object",
+			"additionalProperties": false,
+			"minProperties": 2,
+			"properties": {
+				"format_version": { "enum": ["1.8.0", "1.10.0"] },
+				"debug": { "type": "boolean" }
+			},
+			"patternProperties": {
+				"^geometry\\.": {
+					"type": "object",
+					"properties": {
+						"texturewidth": { "type": "integer" },
+						"textureheight": { "type": "integer" },
+						"visible_bounds_width": { "type": "number" },
+						"visible_bounds_height": { "type": "number" },
+						"visible_bounds_offset": { "$ref": "./general.json#/definitions/vector_3f" },
+						"bones": {
+							"type": "array",
+							"items": { "$ref": "./general.json#/definitions/bone" }
+						}
+					}
+				}
+			}
+		},
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.12.0" } },
+			"type": "object",
+			"properties": {
+				"debug": { "title": "Debug", "type": "boolean" },
+				"minecraft:geometry": {
+					"title": "Geometry",
+					"anyOf": [
+						{
+							"description": "Definition of a single geometry.",
+							"$ref": "./general.json#/definitions/geometry"
+						},
+						{
+							"description": "Definition of a list of geometries.",
+							"type": "array",
+							"items": { "$ref": "./general.json#/definitions/geometry" }
+						}
+					]
+				}
+			},
+			"required": ["format_version", "minecraft:geometry"]
+		}
+	]
+}

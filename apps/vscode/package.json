@@ -1,0 +1,272 @@
+{
+  "name": "salp-vscode",
+  "displayName": "Salp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Build and playtest Minecraft Bedrock add-ons with Salp. Get project diagnostics, completions and navigation for JSON, Molang, mcfunction and translations.",
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "Bedrock",
+    "JSON",
+    "Minecraft",
+    "Molang",
+    "Salp",
+    "add-on",
+    "mcfunction"
+  ],
+  "homepage": "https://salp.app",
+  "bugs": {
+    "url": "https://github.com/salpland/salp/issues"
+  },
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/salpland/salp"
+  },
+  "publisher": "salpland",
+  "main": "./out/extension.js",
+  "scripts": {
+    "dev": "vp build --watch",
+    "build": "vp build",
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit",
+    "package": "pnpm build && vsce package --no-dependencies",
+    "package:platform": "node scripts/package-platform.mjs",
+    "test:host": "node scripts/host.mjs",
+    "test:performance": "node scripts/host.mjs --large",
+    "verify:release": "node scripts/release.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/vscode": "~1.91.0",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "jsonc-parser": "^3.3.1",
+    "jszip": "^3.10.1",
+    "ovsx": "^1.5.0",
+    "vite": "catalog:vite-plus",
+    "vite-plus": "catalog:vite-plus",
+    "vscode-languageclient": "^12.0.0"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "jsonc",
+        "extensions": [
+          ".material"
+        ]
+      },
+      {
+        "id": "molang",
+        "aliases": [
+          "Molang",
+          "MoLang"
+        ],
+        "extensions": [
+          ".molang"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "mcfunction",
+        "aliases": [
+          "Minecraft Function",
+          "mcfunction"
+        ],
+        "extensions": [
+          ".mcfunction"
+        ],
+        "configuration": "./mcfunction-language-configuration.json"
+      },
+      {
+        "id": "salp-lang",
+        "aliases": [
+          "Bedrock Translation"
+        ],
+        "extensions": [
+          ".lang"
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "Salp",
+      "properties": {
+        "salp.lsp.serverPath": {
+          "type": "string",
+          "default": "salp",
+          "description": "Path or command name for the Salp executable that provides `salp lsp`.",
+          "scope": "resource"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "salp.restart",
+        "title": "Salp: Restart Language Server"
+      },
+      {
+        "command": "salp.showLogs",
+        "title": "Salp: Show Language Server Logs"
+      },
+      {
+        "command": "salp.check",
+        "title": "Salp: Check Project",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.build",
+        "title": "Salp: Build Project",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.buildProfile",
+        "title": "Salp: Build with Profile",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.dev",
+        "title": "Salp: Start Dev Mode",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.devProfile",
+        "title": "Salp: Start Dev Mode with Profile",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.stopDev",
+        "title": "Salp: Stop Dev Mode",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.create",
+        "title": "Salp: Create Project"
+      },
+      {
+        "command": "salp.export",
+        "title": "Salp: Export Add-on",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.installExtension",
+        "title": "Salp: Install Project Extension from Folder",
+        "enablement": "salp.project"
+      },
+      {
+        "command": "salp.manageExtensions",
+        "title": "Salp: Manage Project Extensions",
+        "enablement": "salp.project"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "molang",
+        "scopeName": "source.molang",
+        "path": "./syntaxes/molang.tmLanguage.json"
+      },
+      {
+        "language": "mcfunction",
+        "scopeName": "source.mcfunction",
+        "path": "./syntaxes/mcfunction.tmLanguage.json"
+      },
+      {
+        "language": "salp-lang",
+        "scopeName": "source.salp-lang",
+        "path": "./syntaxes/salp-lang.tmLanguage.json"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "salp.projects",
+          "name": "Salp Projects",
+          "when": "salp.project"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "salp.check",
+        "key": "ctrl+k shift+c",
+        "mac": "cmd+k shift+c",
+        "when": "salp.projectEditor && editorTextFocus"
+      },
+      {
+        "command": "salp.build",
+        "key": "ctrl+k shift+b",
+        "mac": "cmd+k shift+b",
+        "when": "salp.projectEditor && editorTextFocus"
+      },
+      {
+        "command": "salp.dev",
+        "key": "ctrl+k shift+d",
+        "mac": "cmd+k shift+d",
+        "when": "salp.projectEditor && editorTextFocus"
+      },
+      {
+        "command": "salp.stopDev",
+        "key": "ctrl+k shift+x",
+        "mac": "cmd+k shift+x",
+        "when": "salp.projectEditor && editorTextFocus"
+      }
+    ],
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "salp.check",
+          "when": "view == salp.projects && viewItem == project",
+          "group": "salp@1"
+        },
+        {
+          "command": "salp.build",
+          "when": "view == salp.projects && viewItem == project",
+          "group": "salp@2"
+        },
+        {
+          "command": "salp.dev",
+          "when": "view == salp.projects && viewItem == project",
+          "group": "salp@3"
+        },
+        {
+          "command": "salp.stopDev",
+          "when": "view == salp.projects && viewItem == project",
+          "group": "salp@4"
+        },
+        {
+          "command": "salp.export",
+          "when": "view == salp.projects && viewItem == project",
+          "group": "salp@5"
+        },
+        {
+          "command": "salp.manageExtensions",
+          "when": "view == salp.projects && viewItem == project",
+          "group": "salp@6"
+        }
+      ]
+    }
+  },
+  "activationEvents": [
+    "onLanguage:mcfunction",
+    "onLanguage:molang",
+    "onStartupFinished",
+    "workspaceContains:config.json"
+  ],
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "vsce": {
+    "baseImagesUrl": "https://raw.githubusercontent.com/salpland/salp/main/apps/vscode/"
+  }
+}

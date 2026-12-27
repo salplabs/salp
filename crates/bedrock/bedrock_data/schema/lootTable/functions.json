@@ -1,0 +1,694 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "array",
+	"items": {
+		"type": "object",
+		"allOf": [
+			{
+				"properties": {
+					"function": {
+						"$ref": "./general.json#/definitions/functions"
+					}
+				},
+				"required": [
+					"function"
+				]
+			},
+			{
+				"properties": {
+					"conditions": {
+						"$ref": "./conditions.json"
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "enchant_book_for_trading",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"enchantments": {
+							"type": "array",
+							"items": {
+								"anyOf": [
+									{
+										"type": "string"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"name": {
+												"$ref": "../general/enchantName.json"
+											},
+											"min": {
+												"type": "integer"
+											},
+											"max": {
+												"type": "integer"
+											}
+										}
+									}
+								]
+							}
+						},
+						"base_cost": {
+							"type": "number"
+						},
+						"base_random_cost": {
+							"type": "number"
+						},
+						"per_level_cost": {
+							"type": "number"
+						},
+						"per_level_random_cost": {
+							"type": "number"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "enchant_random_gear",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"chance": {
+							"type": "number"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "enchant_randomly",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"treasure": {
+							"type": "boolean"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "enchant_with_levels",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"treasure": {
+							"type": "boolean"
+						},
+						"levels": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "exploration_map",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"destination": {
+							"$ref": "../general/structure.json"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "fill_container",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"loot_table": {
+							"$ref": "../general/reference/paths.json#/definitions/loot_table_paths"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"enum": [
+								"random_aux_val",
+								"random_aux_value"
+							],
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"values": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "random_block_state",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"block_state": {
+							"anyOf": [
+								{
+									"const": "color"
+								},
+								{
+									"type": "string"
+								}
+							]
+						},
+						"values": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "looting_enchant",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"limit": { "type": "integer", "description": "The most items this can add." },
+						"count": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_actor_id",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"id": {
+							"$ref": "../general/reference/identifiers.json#/definitions/entity_identifiers"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_banner_details",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"type": {
+							"enum": [
+								"default",
+								"illager_captain",
+								0,
+								1
+							]
+						},
+						"base_color": {
+							"$ref": "../general/colorPalette.json"
+						},
+						"patterns": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"pattern": {
+										"$ref": "./general.json#/definitions/banner_patterns"
+									},
+									"color": {
+										"$ref": "../general/colorPalette.json"
+									}
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_book_contents",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"author": {
+							"type": "string"
+						},
+						"title": {
+							"type": "string"
+						},
+						"pages": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_count",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"add": {
+							"type": "boolean",
+							"description": "Whether to add to the current count instead of replacing it."
+						},
+						"count": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_damage",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"add": {
+							"type": "boolean",
+							"description": "Whether to add to the current damage instead of replacing it."
+						},
+						"damage": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_data",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"data": {
+							"properties": {
+								"min": {
+									"type": "number"
+								},
+								"max": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_lore",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"lore": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_name",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"name": {
+							"type": "string"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_ominous_bottle_amplifier",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"amplifier": {
+							"anyOf": [
+								{
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 4
+								},
+								{
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"min": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 4
+										},
+										"max": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 4
+										}
+									}
+								}
+							]
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_potion",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"id": {
+							"$ref": "../general/potionName.json"
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "specific_enchants",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"enchants": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"properties": {
+									"id": {
+										"$ref": "../general/enchantName.json"
+									},
+									"level": {
+										"anyOf": [
+											{
+												"type": "integer"
+											},
+											{
+												"type": "array",
+												"minItems": 2,
+												"maxItems": 2,
+												"items": {
+													"type": "integer"
+												}
+											}
+										]
+									}
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "carry_over_block_entity_data",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"dynamic_properties": {
+							"title": "Dynamic Properties",
+							"type": "boolean",
+							"default": false
+						},
+						"entity_storage": {
+							"title": "Entity Storage",
+							"type": "boolean",
+							"default": false
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_stew_effect",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"effects": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "integer"
+									},
+									"duration": {
+										"type": "number"
+									}
+								}
+							}
+						}
+					}
+				}
+			},
+			{
+				"if": {
+					"properties": {
+						"function": {
+							"const": "set_armor_trim",
+							"x-salp-namespace": { "namespace": "minecraft", "optional": true }
+						}
+					},
+					"required": [
+						"function"
+					]
+				},
+				"then": {
+					"properties": {
+						"material": {
+							"type": "string"
+						},
+						"pattern": {
+							"type": "string"
+						}
+					}
+				}
+			}
+		]
+	}
+}

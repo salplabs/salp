@@ -1,0 +1,113 @@
+/* Default palette and semantic color contract. Hosts override Salp tokens directly. */
+:root {
+  color-scheme: light;
+  --salp-secondary: var(--salp-color-neutral-500);
+  --salp-color-primary-50: var(--color-orange-50);
+  --salp-color-primary-100: var(--color-orange-100);
+  --salp-color-primary-200: var(--color-orange-200);
+  --salp-color-primary-300: var(--color-orange-300);
+  --salp-color-primary-400: var(--color-orange-400);
+  --salp-color-primary-500: var(--color-orange-500);
+  --salp-color-primary-600: var(--color-orange-600);
+  --salp-color-primary-700: var(--color-orange-700);
+  --salp-color-primary-800: var(--color-orange-800);
+  --salp-color-primary-900: var(--color-orange-900);
+  --salp-color-primary-950: var(--color-orange-950);
+  --salp-color-neutral-50: var(--color-taupe-50);
+  --salp-color-neutral-100: var(--color-taupe-100);
+  --salp-color-neutral-200: var(--color-taupe-200);
+  --salp-color-neutral-300: var(--color-taupe-300);
+  --salp-color-neutral-400: var(--color-taupe-400);
+  --salp-color-neutral-500: var(--color-taupe-500);
+  --salp-color-neutral-600: var(--color-taupe-600);
+  --salp-color-neutral-700: var(--color-taupe-700);
+  --salp-color-neutral-800: var(--color-taupe-800);
+  --salp-color-neutral-900: var(--color-taupe-900);
+  --salp-color-neutral-950: var(--color-taupe-950);
+  /* 600 keeps accent text and white-on-accent labels legible on white; 500 stays available for large fills. */
+  --salp-accent: var(--salp-color-primary-600);
+  --salp-danger: var(--color-red-600);
+  --salp-success: var(--color-green-600);
+  --salp-warning: var(--color-amber-600);
+  --salp-info: var(--color-sky-600);
+  --salp-surface: var(--color-white);
+  --salp-surface-muted: var(--salp-color-neutral-50);
+  --salp-surface-elevated: var(--salp-color-neutral-100);
+  --salp-surface-accented: var(--salp-color-neutral-200);
+  --salp-surface-inverted: var(--salp-color-neutral-900);
+  --salp-text: var(--salp-color-neutral-700);
+  --salp-text-highlighted: var(--salp-color-neutral-900);
+  --salp-text-toned: var(--salp-color-neutral-600);
+  --salp-text-muted: var(--salp-color-neutral-500);
+  --salp-text-dimmed: var(--salp-color-neutral-400);
+  --salp-text-inverted: var(--color-white);
+  --salp-border: var(--salp-color-neutral-200);
+  --salp-border-muted: var(--salp-color-neutral-100);
+  --salp-border-accented: var(--salp-color-neutral-300);
+  --salp-border-inverted: var(--salp-color-neutral-900);
+  /* Node graphs: cards sit one step above the canvas in both modes. */
+  --salp-graph-canvas: var(--salp-surface-muted);
+  --salp-graph-node: var(--salp-surface);
+  --salp-graph-grid: color-mix(in srgb, var(--salp-text-muted) 22%, transparent);
+  --salp-graph-grid-major: color-mix(in srgb, var(--salp-text-muted) 9%, transparent);
+}
+:root.dark {
+  color-scheme: dark;
+  /* Graphite with a faint cool cast: the ember accent carries the warmth, so surfaces stay out of its way.
+     Steps are tuned for layering, so canvas, islands, raised rows and overlays separate without heavy borders. */
+  --salp-color-neutral-50: oklch(98.4% 0.002 265);
+  --salp-color-neutral-100: oklch(95.4% 0.004 265);
+  --salp-color-neutral-200: oklch(90.4% 0.006 265);
+  --salp-color-neutral-300: oklch(82.6% 0.009 265);
+  --salp-color-neutral-400: oklch(69.4% 0.012 265);
+  --salp-color-neutral-500: oklch(55.6% 0.014 265);
+  --salp-color-neutral-600: oklch(44.2% 0.013 265);
+  --salp-color-neutral-700: oklch(35.4% 0.012 265);
+  --salp-color-neutral-800: oklch(27.8% 0.01 265);
+  --salp-color-neutral-900: oklch(21.8% 0.008 265);
+  --salp-color-neutral-950: oklch(16.4% 0.007 265);
+  --salp-accent: var(--salp-color-primary-400);
+  --salp-danger: var(--color-red-400);
+  --salp-success: var(--color-emerald-400);
+  --salp-warning: var(--color-amber-400);
+  --salp-info: var(--color-sky-400);
+  --salp-surface: var(--salp-color-neutral-900);
+  --salp-surface-muted: color-mix(
+    in oklab,
+    var(--salp-color-neutral-900) 70%,
+    var(--salp-color-neutral-800)
+  );
+  --salp-surface-elevated: color-mix(
+    in oklab,
+    var(--salp-color-neutral-900) 40%,
+    var(--salp-color-neutral-800)
+  );
+  --salp-surface-accented: color-mix(
+    in oklab,
+    var(--salp-color-neutral-800) 55%,
+    var(--salp-color-neutral-700)
+  );
+  --salp-surface-inverted: var(--salp-color-neutral-50);
+  --salp-text: var(--salp-color-neutral-200);
+  --salp-text-highlighted: var(--salp-color-neutral-50);
+  --salp-text-toned: var(--salp-color-neutral-300);
+  --salp-text-muted: var(--salp-color-neutral-400);
+  --salp-text-dimmed: var(--salp-color-neutral-500);
+  --salp-text-inverted: var(--salp-color-neutral-950);
+  --salp-border: color-mix(
+    in oklab,
+    var(--salp-color-neutral-800) 70%,
+    var(--salp-color-neutral-700)
+  );
+  --salp-border-muted: color-mix(
+    in oklab,
+    var(--salp-color-neutral-900) 45%,
+    var(--salp-color-neutral-800)
+  );
+  --salp-border-accented: var(--salp-color-neutral-700);
+  --salp-border-inverted: var(--salp-color-neutral-50);
+  --salp-graph-canvas: var(--salp-color-neutral-950);
+  --salp-graph-node: var(--salp-surface-elevated);
+  --salp-graph-grid: color-mix(in srgb, var(--salp-text-muted) 16%, transparent);
+  --salp-graph-grid-major: color-mix(in srgb, var(--salp-text-muted) 6%, transparent);
+}

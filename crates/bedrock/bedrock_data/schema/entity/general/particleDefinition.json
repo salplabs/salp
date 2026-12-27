@@ -1,0 +1,23 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"particle_offset_towards_interactor": { "title": "Particle Offset Towards Interactor", "type": "boolean" },
+		"copper_event": { "type": "string", "doNotSuggest": true },
+		"particle_type": {
+			"title": "Particle Type",
+			"anyOf": [
+				{ "$ref": "../../general/particleName.json" },
+				{ "$ref": "../../general/reference/identifiers.json#/definitions/particle_identifiers" }
+			]
+		},
+		"particle_y_offset": {
+			"title": "Particle Y Offset",
+			"type": "number"
+		},
+		"particle_offset_towards_indicator": {
+			"title": "Particle Offset Towards Indicator",
+			"type": "boolean"
+		}
+	}
+}

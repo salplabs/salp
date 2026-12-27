@@ -1,0 +1,920 @@
+/*
+ * The landing page: a few mobs, told in full screens. Black like the app at night,
+ * the app's own font and orange, and type big enough to carry a screen alone.
+ */
+.landing {
+  --gutter: clamp(1.25rem, 4.5vw, 5rem);
+  overflow-x: clip;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  color: var(--soft);
+}
+.landing a {
+  color: inherit;
+}
+.landing a:hover {
+  color: var(--ink);
+}
+.landing strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.landing :is(h1, h2) {
+  font-weight: 600;
+  letter-spacing: -0.052em;
+  line-height: 0.95;
+  color: var(--ink);
+}
+.landing h2 {
+  font-size: clamp(3.4rem, 10.5vw, 11rem);
+}
+/* Later lines step in, so a headline reads as a gesture instead of a block. */
+.landing h2 > span:last-child {
+  display: inline-block;
+  padding-left: 0.62em;
+}
+.landing img {
+  display: block;
+  max-width: none;
+}
+.landing section > p {
+  max-width: 34rem;
+  font-size: clamp(1.2rem, 1.7vw, 1.55rem);
+  line-height: 1.4;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+/* Each canvas belongs to its section and scrolls with it: over windows, under words. */
+[data-mobs] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.swamp [data-mobs] {
+  z-index: 5;
+  /* Reaches up to the top of the page, so nothing cuts off the spores that rise from the flower. */
+  inset: 0 0 auto 35%;
+  width: 65%;
+  height: calc(var(--surface) + 124svh);
+}
+html:not(.is-live) [data-mobs] {
+  display: none;
+}
+/* A mob fades in once it is drawn. The stills are only for pages that stay still. */
+[data-mobs] {
+  opacity: 0;
+  transition: opacity 600ms;
+}
+[data-mobs][data-drawn] {
+  opacity: 1;
+}
+.is-live .stand-in {
+  display: none;
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  html:not(.is-still) .stand-in {
+    display: none;
+  }
+}
+
+/* ---- Hero: a flower on dark water. Below the surface, the app it was made in. ---- */
+.swamp {
+  --surface: max(78svh, 36rem);
+  position: relative;
+}
+/* The waterline runs through the middle of this strip, which leaves room for waves. */
+.waves {
+  position: absolute;
+  top: calc(var(--surface) - 24px);
+  width: 100%;
+  height: 48px;
+  fill: #0e3437;
+  stroke: #4f8f86;
+}
+.water {
+  position: absolute;
+  /* One pixel under the waves, so no seam shows at odd zoom levels. */
+  inset: calc(var(--surface) + 23px) 0 0;
+  background: linear-gradient(#0e3437, #0a2024 32%, var(--night) 88%);
+}
+.hero {
+  position: relative;
+  z-index: 10;
+  height: max(100svh, 44rem);
+  padding: max(13svh, 6rem) var(--gutter) 0;
+}
+.hero h1 {
+  font-size: clamp(3.4rem, min(8.3vw, 14svh), 9rem);
+}
+.landing .hero > p {
+  max-width: 27rem;
+  margin-block: 1.75rem 1.5rem;
+  font-size: 1.3rem;
+}
+.dive {
+  position: relative;
+  display: grid;
+  align-content: center;
+  height: 140svh;
+  min-height: 44rem;
+  padding-inline: var(--gutter);
+  perspective: 1800px;
+}
+.dive :is(h2, p) {
+  position: relative;
+  z-index: 10;
+}
+.landing .dive > p {
+  max-width: 25rem;
+  margin-top: 2rem;
+}
+.dive h2 {
+  font-size: clamp(3.4rem, 9vw, 10rem);
+}
+.dive-window {
+  position: absolute;
+  top: 36%;
+  left: 42%;
+  width: max(66vw, 46rem);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line);
+  opacity: var(--settled, 1);
+  transform: rotateY(-24deg) rotateX(9deg) rotateZ(4deg);
+}
+.dive-window img {
+  width: 100%;
+  height: auto;
+}
+.stand-in {
+  position: absolute;
+  z-index: 5;
+  right: 8vw;
+  height: auto;
+}
+.swamp .stand-in {
+  top: calc(var(--surface) - 24svh);
+  width: auto;
+  height: 128svh;
+  /* The water veils everything below the lily pad, as it does in 3D. */
+  mask-image: linear-gradient(#000 21.6%, rgb(0 0 0 / 0.6) 21.7%, rgb(0 0 0 / 0.3) 75%);
+}
+.end .stand-in {
+  top: 22%;
+  width: min(44vw, 40rem);
+}
+
+/* ---- The story. Stacked by default; pinned once the mobs are live. ---- */
+.step {
+  display: grid;
+  gap: 2rem;
+  padding: 5rem var(--gutter);
+}
+.step h2 {
+  font-size: clamp(3.6rem, 12vw, 12.5rem);
+}
+.step-text p {
+  margin-top: 1.25rem;
+  font-size: clamp(1.2rem, 1.7vw, 1.55rem);
+}
+.panel {
+  width: auto;
+  max-width: 100% !important;
+  height: auto;
+  max-height: 34rem;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 40px 80px -30px #000;
+}
+/* One screen, for measuring. */
+.screen {
+  position: absolute;
+  height: 100svh;
+}
+/*
+ * Scrolling moves a wide picture through its frame, up to its right edge. Its uses
+ * set longhands: the build folds `animation-timeline` into an `animation` shorthand,
+ * which browsers reject. Without scroll timelines the picture stays at its left edge.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    @keyframes pan {
+      to {
+        translate: calc(100vw - 2 * var(--gutter) - 100%);
+      }
+    }
+  }
+}
+/* The panels once more, for phones. */
+.reel {
+  display: none;
+}
+.is-live .story {
+  height: calc(var(--steps) * 110svh);
+}
+.is-live .story-pin {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: 100svh;
+  overflow: clip;
+}
+.is-live .step {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 300ms,
+    visibility 300ms;
+}
+.is-live .step[data-active] {
+  visibility: visible;
+  opacity: 1;
+}
+.is-live .step-text {
+  position: absolute;
+  left: var(--gutter);
+  bottom: 7svh;
+  z-index: 10;
+}
+.is-live .panel {
+  position: absolute;
+  height: min(62svh, 34rem);
+  translate: 0 5rem;
+  transition: translate 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.is-live [data-active] .panel {
+  translate: 0 0;
+}
+.is-live .left .panel {
+  top: 13svh;
+  right: 9vw;
+  rotate: 5deg;
+}
+.is-live .right .panel {
+  top: 10svh;
+  right: 11vw;
+  height: min(72svh, 42rem);
+  max-height: none;
+  rotate: -4deg;
+}
+.is-live .bottom .panel {
+  top: 11svh;
+  right: auto;
+  left: 57vw;
+  width: min(62vw, 66rem);
+  height: auto;
+  rotate: -3deg;
+}
+
+/* ---- Behaviour ---- */
+.mind,
+.play,
+.begin {
+  position: relative;
+  padding: clamp(7rem, 15vw, 14rem) var(--gutter) 0;
+}
+.mind h2 {
+  font-size: clamp(3.2rem, 9.4vw, 10rem);
+}
+.mind h2 > span {
+  display: block !important;
+}
+.windows {
+  position: relative;
+  height: max(26rem, 66vw);
+  margin: clamp(2rem, 5vw, 5rem) calc(var(--gutter) * -1) 3.5rem;
+  perspective: 2200px;
+}
+.window {
+  position: absolute;
+  width: 74vw;
+  overflow: hidden;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 60px 120px -30px #000;
+}
+.window img {
+  width: 100%;
+  height: auto;
+}
+.flow {
+  top: 0;
+  left: -5vw;
+  transform: rotateY(calc(22deg - 12deg * var(--settled, 1)))
+    rotateZ(calc(-7deg + 4deg * var(--settled, 1)))
+    translateX(calc(-14vw + 14vw * var(--settled, 1)));
+}
+.code {
+  top: 21vw;
+  right: -14vw;
+  width: 62vw;
+  transform: rotateY(calc(-26deg + 14deg * var(--settled, 1)))
+    rotateZ(calc(8deg - 4deg * var(--settled, 1))) translateX(calc(16vw - 16vw * var(--settled, 1)));
+}
+/* Sits in the gap the code window leaves under the graph. */
+@media (min-width: 70rem) {
+  .mind > p {
+    position: relative;
+    width: 30vw;
+    margin-top: -9vw;
+  }
+}
+
+/* ---- Play ---- */
+.play h2 {
+  font-size: clamp(4.5rem, 15vw, 16rem);
+}
+.devices {
+  position: relative;
+  height: max(22rem, 50vw);
+  margin-block: clamp(2rem, 4vw, 4rem) 3.5rem;
+}
+.device {
+  position: absolute;
+  overflow: hidden;
+  border: solid #1b1d21;
+  background: #000;
+  box-shadow:
+    0 0 0 1px #3a3c43,
+    0 50px 100px -30px #000;
+}
+.device img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.computer {
+  left: 0;
+  top: 0;
+  width: 66%;
+  aspect-ratio: 16 / 10;
+  border-width: 10px 10px 16px;
+  border-radius: 16px;
+  rotate: calc(-7deg + 4deg * var(--settled, 1));
+}
+.tablet {
+  right: 0;
+  top: 14%;
+  width: 40%;
+  aspect-ratio: 4 / 3;
+  border-width: 14px;
+  border-radius: 26px;
+  rotate: calc(12deg - 7deg * var(--settled, 1));
+}
+.phone {
+  right: 24%;
+  bottom: 2%;
+  width: 32%;
+  aspect-ratio: 19.5 / 9;
+  border-width: 9px;
+  border-radius: 30px;
+  rotate: calc(-16deg + 10deg * var(--settled, 1));
+}
+.play > a,
+.review-text a,
+.begin li a {
+  text-decoration: underline;
+  text-decoration-color: #54565e;
+  text-underline-offset: 0.25em;
+}
+.play > a,
+.review-text > a {
+  display: inline-block;
+  margin-top: 1.25rem;
+}
+
+/* ---- One engine: the project stays put while the app around it changes. ---- */
+.engine {
+  position: relative;
+  padding: clamp(7rem, 15vw, 14rem) var(--gutter) 0;
+}
+.engine h2 {
+  font-size: clamp(2.4rem, min(7.4vw, 12.5svh), 9rem);
+}
+.engine-pin > p {
+  max-width: 25rem;
+  margin-top: 1.5rem;
+  font-size: 1.15rem;
+}
+.place {
+  margin-top: 4rem;
+}
+.place figcaption {
+  max-width: 25rem;
+}
+.place figcaption > span {
+  font-size: 0.95rem;
+}
+.place h3 {
+  font-size: clamp(1.7rem, 2.3vw, 2.4rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.place figcaption p {
+  margin-top: 0.6rem;
+  font-size: 1rem;
+}
+.place a {
+  text-decoration: underline;
+  text-decoration-color: #54565e;
+  text-underline-offset: 0.25em;
+}
+.shot {
+  position: relative;
+  max-width: 70rem;
+  margin-top: 1.5rem;
+}
+.views {
+  display: grid;
+  overflow: clip;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 60px 120px -30px #000;
+}
+.is-live .views > * {
+  grid-area: 1 / 1;
+}
+.views img {
+  width: 100%;
+  height: auto;
+}
+.bar {
+  --dot: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.6rem;
+  padding-inline: 1rem;
+  border-radius: 12px 12px 0 0;
+  background: #24262b;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.bar i {
+  width: var(--dot);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+.bar i:nth-child(2) {
+  background: #febc2e;
+}
+.bar i:nth-child(3) {
+  background: #28c840;
+}
+.bar span {
+  flex: 1;
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: 0.15rem 1rem;
+  border-radius: 7px;
+  font-size: 0.85rem;
+  text-align: center;
+  color: #c9cbd1;
+  background: #15171a;
+}
+/* Without scrolling to change them, the editor's pictures stand below each other. */
+html:not(.is-live) .cli .views {
+  gap: 1.5rem;
+  border-radius: 0;
+  box-shadow: none;
+}
+html:not(.is-live) .cli .views img {
+  border-radius: 12px;
+}
+.bar + .views {
+  border-radius: 0 0 12px 12px;
+}
+@media (min-width: 51.01rem) {
+  .is-live .engine {
+    height: 520svh;
+    padding-block: 0;
+    margin-top: clamp(4rem, 8vw, 8rem);
+  }
+  .is-live .engine-pin {
+    --shot: min(60vw, calc((60svh - 2.6rem) * 1.6));
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100svh;
+    padding-block: 10svh 5svh;
+  }
+  .is-live .engine-pin > p {
+    max-width: calc(100vw - 2 * var(--gutter) - var(--shot) - 3rem);
+    margin-block: 4svh auto;
+  }
+  .is-live .place {
+    max-width: calc(100vw - 2 * var(--gutter) - var(--shot) - 3rem);
+    margin-top: 1.4rem;
+  }
+  .place figcaption {
+    transition: opacity 400ms;
+  }
+  .is-live .place:not([data-active]) figcaption {
+    opacity: 0.38;
+  }
+  .is-live .shot {
+    position: absolute;
+    right: 0;
+    bottom: 5svh;
+    width: var(--shot);
+    margin: 0;
+    opacity: 0;
+    transition: opacity 450ms;
+  }
+  .is-live [data-shown] .shot {
+    opacity: 1;
+  }
+  .is-live .views {
+    border-radius: 12px;
+  }
+  .is-live .web .bar {
+    position: absolute;
+    inset: auto 0 100%;
+    transition: translate 600ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .is-live .web[data-active] .views {
+    border-radius: 0 0 12px 12px;
+  }
+  .is-live .web .views {
+    position: relative;
+  }
+  /* The browser's bar slides away behind the project, and the desktop app remains. */
+  .is-live .web:not([data-active]) .bar {
+    translate: 0 100%;
+  }
+  /* The desktop app draws the window buttons into its own header. */
+  .native .shot {
+    container-type: inline-size;
+  }
+  .native .bar {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    /* Whole pixels keep the lights round. */
+    --dot: round(0.83cqw, 1px);
+    gap: round(0.55cqw, 1px);
+    height: 2.78cqw;
+    padding-inline: 0.9cqw;
+    background: none;
+    box-shadow: none;
+  }
+}
+.is-live [data-view] {
+  opacity: 0;
+  transition: opacity 350ms;
+}
+.is-live [data-view]:first-child,
+.is-live [data-view][data-shown] {
+  opacity: 1;
+}
+
+/* ---- Review: a pull request comes with something to play. ---- */
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 4rem 5vw;
+  padding: clamp(9rem, 18vw, 17rem) var(--gutter) 0;
+  scroll-margin-top: -5rem;
+}
+.review h2 {
+  grid-column: 1 / -1;
+  font-size: clamp(2.4rem, 7.4vw, 9rem);
+}
+.review-text > p {
+  max-width: 28rem;
+  font-size: 1.15rem;
+}
+.review-text > p + p {
+  margin-top: 0.75rem;
+}
+.proof {
+  padding: clamp(0.75rem, 1.5vw, 1.25rem);
+  border: 1px solid #30363d;
+  border-radius: 16px;
+  background: #0d1117;
+  box-shadow: 0 60px 120px -30px #000;
+  rotate: calc(5deg - 3.5deg * var(--settled, 1));
+}
+.proof p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.875rem;
+  font-size: 0.9rem;
+  color: #9198a1;
+}
+.proof b {
+  color: #f0f6fc;
+}
+.proof img {
+  width: 100%;
+  height: auto;
+}
+.preview-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(0.4rem, 1vw, 1rem);
+  margin-top: 1rem;
+}
+.preview-cards img {
+  aspect-ratio: 320/236;
+}
+.preview-cards > * {
+  cursor: pointer;
+  border-radius: 7%;
+  transition: transform 150ms;
+}
+.preview-cards > :is(:hover, :focus-visible) {
+  outline: 2px solid #ff8a1f;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .preview-cards > :hover {
+    transform: translateY(-4px);
+  }
+}
+#phone-code {
+  margin: auto;
+  padding: 1.5rem;
+  width: min(21rem, 92vw);
+  border-radius: 1rem;
+  background: #17191e;
+  color: #fff;
+  text-align: center;
+}
+#phone-code::backdrop {
+  background: #000b;
+}
+#phone-code button {
+  position: absolute;
+  right: 1rem;
+  top: 1rem;
+  cursor: pointer;
+  font-size: 1.5rem;
+}
+#phone-code svg {
+  display: block;
+  width: 100%;
+  margin: 1rem 0;
+  border-radius: 0.75rem;
+}
+#phone-code a {
+  color: #ff993f;
+  text-decoration: underline;
+}
+#phone-code p {
+  margin-top: 0.5rem;
+  font-size: 0.95rem;
+  color: var(--soft);
+}
+
+/* ---- Begin ---- */
+.landing .begin > .big {
+  max-width: 62rem;
+  margin: clamp(2.5rem, 5vw, 5rem) 0 2.5rem auto;
+  font-size: clamp(1.7rem, 3.5vw, 3.3rem);
+  font-weight: 500;
+  line-height: 1.18;
+  letter-spacing: -0.03em;
+  color: #73757e;
+}
+.begin .big strong {
+  font-weight: inherit;
+}
+.begin ul {
+  padding-bottom: clamp(3rem, 7vw, 7rem);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  max-width: 62rem;
+  margin-left: auto;
+}
+
+/* ---- End ---- */
+.end {
+  position: relative;
+  display: grid;
+  align-content: center;
+  min-height: 100svh;
+  margin-top: 8rem;
+  padding: 6rem var(--gutter);
+}
+.end > div {
+  position: relative;
+  z-index: 10;
+}
+.end .buttons {
+  margin-block: 3rem 1rem;
+}
+.end p {
+  max-width: 34rem;
+}
+@media (max-width: 51rem) {
+  .swamp {
+    --title: clamp(2.6rem, min(14.5vw, 8svh), 4.6rem);
+    /* Right below the text, so the flower and the face under it clear a phone's address bar. */
+    --surface: max(74svh, calc(2.85 * var(--title) + 26.5rem));
+  }
+  .hero {
+    height: calc(var(--surface) + 24svh);
+    padding-top: 5.5rem;
+  }
+  .hero h1 {
+    font-size: var(--title);
+  }
+  .landing .hero > p {
+    margin-block: 1.25rem;
+    font-size: 1.15rem;
+  }
+  .buttons {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 26rem;
+  }
+  .button:not(.small) {
+    justify-content: center;
+    padding-inline: 0.25rem;
+    font-size: clamp(0.8rem, 3.9vw, 1rem);
+  }
+  .button.main:not(.small) {
+    grid-column: 1 / -1;
+  }
+  .swamp [data-mobs] {
+    inset: calc(var(--surface) - 60svh) 0 auto;
+    width: 100%;
+    height: 136svh;
+  }
+  .dive {
+    --below-text: max(92svh, calc(48svh + 19rem));
+    height: calc(var(--below-text) + 36rem);
+    align-content: start;
+    padding-top: 48svh;
+  }
+  .dive-window {
+    top: var(--below-text);
+    left: var(--gutter);
+    width: calc(100vw - 2 * var(--gutter));
+    transform: rotate(2deg);
+    view-timeline: --window;
+  }
+  /* Wider than the phone, so scrolling pans across it. */
+  .dive-window img {
+    width: 56rem;
+    animation-name: pan;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: --window;
+    animation-range: cover 40% cover 70%;
+  }
+  .swamp .stand-in {
+    right: 0;
+    height: 80svh;
+    top: calc(var(--surface) - 15svh);
+  }
+  .end .stand-in {
+    top: auto;
+    bottom: 4svh;
+    max-height: 42svh;
+    object-fit: contain;
+    right: 12vw;
+    width: 70vw;
+  }
+  /*
+   * Only the words and the mob are pinned, and the panels scroll by below them as
+   * ordinary content. Safari paints a solid bar behind its floating controls when
+   * something pinned reaches the bottom of the screen.
+   */
+  .is-live .story {
+    height: auto;
+  }
+  .is-live .story-pin {
+    height: 57svh;
+    background: var(--night);
+  }
+  .is-live .step .panel {
+    display: none;
+  }
+  .is-live .reel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22svh;
+    padding: 2svh var(--gutter) 0;
+  }
+  .reel img {
+    width: 100%;
+    height: auto;
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  /* The timeline is wide instead of tall: it stops for a while and pans sideways. */
+  .reel .bottom {
+    view-timeline: --timeline;
+    height: 97svh;
+  }
+  .reel .bottom > div {
+    position: sticky;
+    top: 62svh;
+    height: 27svh;
+    overflow: clip;
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .reel .bottom img {
+    width: auto;
+    height: 100%;
+    border-radius: 0;
+    animation-name: pan;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: --timeline;
+    animation-range: cover 26% cover 52%;
+  }
+  .is-live .step-text {
+    top: max(11svh, 4.75rem);
+    right: var(--gutter);
+    bottom: auto !important;
+  }
+  .step-text p {
+    margin-top: 0.6rem;
+    font-size: 1.1rem;
+  }
+  /* The app's own phone layout, whole. */
+  .windows {
+    height: 212vw;
+  }
+  .window {
+    width: 76vw;
+  }
+  .flow {
+    left: var(--gutter);
+    transform: rotate(calc(-5deg + 3deg * var(--settled, 1)));
+  }
+  .code {
+    top: 98vw;
+    right: var(--gutter);
+    transform: rotate(calc(6deg - 4deg * var(--settled, 1)));
+  }
+  .devices {
+    height: 88vw;
+  }
+  .computer {
+    width: 96%;
+  }
+  .tablet {
+    top: 40%;
+    width: 62%;
+  }
+  .phone {
+    right: 34%;
+    width: 54%;
+    border-width: 6px;
+    border-radius: 20px;
+  }
+  /* The headline stays while the three apps pass below it. */
+  .engine h2 {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin-inline: calc(var(--gutter) * -1);
+    padding: 5rem var(--gutter) 1.25rem;
+    font-size: clamp(2rem, 9.6vw, 4.6rem);
+    background: var(--night);
+  }
+  .engine-pin > p {
+    margin-top: 0;
+  }
+  .place {
+    margin-top: 5rem;
+  }
+  .review {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+  }
+  .review h2 {
+    font-size: clamp(1.8rem, 9.6vw, 4.6rem);
+  }
+  .end {
+    align-content: start;
+    min-height: 0;
+    /* Room for the mob below the text. */
+    padding-bottom: 50svh;
+  }
+}

@@ -1,0 +1,17 @@
+---
+import type { TerminalFile } from './schema'
+
+interface Props {
+  runs: TerminalFile['terminal']
+}
+const { runs } = Astro.props
+const tone = (line: string) => (line.startsWith('✓') ? 'good' : /^[✗×]/.test(line) ? 'bad' : undefined)
+---
+<div class="terminal" data-terminal aria-hidden="true">
+  {runs.map(({ at, command, output }) => (
+    <div data-at={at} hidden>
+      <p><i>$</i> <span class="terminal-command">{command}</span></p>
+      <div class="terminal-output">{output.map(line => <p class={tone(line)}>{line}</p>)}</div>
+    </div>
+  ))}
+</div>

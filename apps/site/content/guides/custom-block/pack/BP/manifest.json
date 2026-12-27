@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Lure Lamp behavior",
+    "description": "What the Lure Lamp does",
+    "uuid": "a0a3ed2e-4793-497e-88f9-1fc4748b8940",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "f53ca6af-6f2b-4a06-8f4a-ef43de819f8c",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "dde12e00-46e9-43b1-96d1-428648687af9",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/custom-block"
+  }
+}

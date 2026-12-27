@@ -1,0 +1,14 @@
+[
+	{
+		"cacheKey": "uuid",
+		"path": "header/uuid"
+	},
+	{
+		"cacheKey": "packSetting",
+		"path": "settings/*/name"
+	},
+	{
+		"cacheKey": "packSettingOption",
+		"path": "settings/*/options/*/name"
+	}
+]

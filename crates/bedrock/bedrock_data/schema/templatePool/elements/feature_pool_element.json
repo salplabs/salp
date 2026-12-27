@@ -1,0 +1,15 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"feature": {
+			"title": "Feature",
+			"description": "THe identifier of the feature to place.",
+			"$ref": "../../general/reference/identifiers.json#/definitions/feature_identifiers"
+		},
+		"element_type": {
+			"const": "minecraft:feature_pool_element"
+		}
+	},
+	"additionalProperties": false
+}

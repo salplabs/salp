@@ -1,0 +1,16 @@
+{
+	"$schema": "https://json-schema.org/draft-07/schema",
+	"properties": {
+		"minecraft:connection": { "$ref": "./connection.json" },
+		"minecraft:multi_block": {
+			"if": {
+				"x-salp-requires": {
+					"formatVersion": { "minimum": "1.26.10", "includeBeta": true }
+				}
+			},
+			"then": { "$ref": "./multi_block.json" }
+		},
+		"minecraft:placement_direction": { "$ref": "./placement_direction.json" },
+		"minecraft:placement_position": { "$ref": "./placement_position.json" }
+	}
+}

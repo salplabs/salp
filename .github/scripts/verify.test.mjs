@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { onTestFinished, test, vi } from 'vite-plus/test'
+import { AREAS, bundlePath, commands, commandEnvironment, main } from './verify.mjs'
+import { run } from './commands.mjs'
+
+const has = (plan, text) => plan.some(command => command.join(' ').includes(text))
+
+test('quick verification avoids archives and release benchmarks', () => {
+  const plan = commands('quick', 'all', true)
+  assert.ok(!has(plan, 'packages/salp-wasm verify') && !has(plan, 'package --release'))
+  assert.ok(!plan.some(command => command.includes('bench')))
+  assert.ok(has(plan, 'cargo test -p salp_architecture'))
+  // Both toolchains' format checks are cheap enough for every tier.
+  assert.ok(plan.some(command => command.join(' ') === 'cargo fmt --all -- --check'))
+  assert.ok(plan.some(command => command.join(' ') === 'pnpm check'))
+})
+
+test('production frontend verification prepares release WASM once before building', () => {
+  for (const [mode, operation] of [
+    ['full', 'verify'],
+    ['release', 'package']
+  ]) {
+    const plan = commands(mode, 'ide', true)
+    assert.deepEqual(
+      plan.filter(command => command.includes('packages/salp-wasm')),
+      [['pnpm', '-C', 'packages/salp-wasm', operation, '--release', '--offline']]
+    )
+    assert.ok(plan.some(command => command.slice(-3).join(' ') === 'exec vp build'))
+    for (const task of ['test', 'typecheck']) {
+      assert.ok(!plan.some(command => command.join(' ') === `pnpm ${task}`))
+      assert.ok(
+        plan.some(
+          command =>
+            command.at(-1) === task && command.includes('ide') && command.includes('./packages/**')
+        )
+      )
+    }
+  }
+})
+
+test('every tooling owner runs its own tests in the tools area', () => {
+  const plan = commands('quick', 'tools')
+  for (const owner of [
+    'vp test --root .github/scripts',
+    'apps/ide exec vp test --project tooling',
+    'apps/desktop test',
+    'packages/salp-wasm test',
+    'salp_bedrock_catalog --test schema_references'
+  ])
+    assert.ok(has(plan, owner), owner)
+  assert.ok(!plan.some(command => command.includes('--test') && command[0] !== 'cargo'))
+})
+
+test('full keeps architecture and desktop verification separate', () => {
+  assert.ok(has(commands('full', 'architecture'), 'salp_service --target wasm32-unknown-unknown'))
+  for (const mode of ['full', 'release']) {
+    const [prepare, ...cargo] = commands(mode, 'desktop', true)
+    assert.deepEqual(prepare.slice(1), ['apps/desktop/scripts/prepare-resources.mjs'])
+    assert.deepEqual(
+      cargo.map(command => command.slice(0, 4)),
+      [
+        ['cargo', 'clippy', '-p', 'salp_desktop'],
+        ['cargo', 'check', '-p', 'salp_desktop'],
+        ['cargo', 'test', '-p', 'salp_desktop']
+      ]
+    )
+    assert.ok(cargo.every(command => command.includes('--locked') && command.includes('--offline')))
+  }
+  assert.throws(() => commands('quick', 'unknown'), /Unknown verification area/)
+  assert.throws(() => commands('unknown', 'all'), /Unknown verification mode/)
+})
+
+test('combined plans include every area command once', () => {
+  for (const mode of ['quick', 'full', 'release'])
+    for (const offline of [false, true]) {
+      const plan = commands(mode, 'all', offline)
+      assert.deepEqual(
+        plan.map(command => JSON.stringify(command)),
+        [
+          ...new Set(
+            AREAS.flatMap(area => commands(mode, area, offline)).map(command =>
+              JSON.stringify(command)
+            )
+          )
+        ]
+      )
+      assert.equal(plan.filter(command => command.includes('export_protocol')).length, 1)
+      assert.equal(plan.filter(command => command[1] === 'fetch').length, 1)
+    }
+})
+
+test('combined dry run prints the executable plan without running commands', () => {
+  const output = []
+  const log = vi.spyOn(console, 'log').mockImplementation((...args) => output.push(args.join(' ')))
+  onTestFinished(() => log.mockRestore())
+  main(['full', '--offline', '--dry-run'], () => assert.fail('dry run must not execute commands'))
+  const printed = output.filter(line => line.startsWith('+ '))
+  assert.equal(printed.length, commands('full', 'all', true).length)
+  assert.equal(printed.filter(line => line.includes('export_protocol')).length, 1)
+})
+
+test('command runner preserves child arguments and nonzero status', () => {
+  const value = 'path with spaces; $literal'
+  const result = run(process.execPath, ['-e', 'process.stdout.write(process.argv[1])', value], {
+    stdio: 'pipe',
+    encoding: 'utf8'
+  })
+  assert.equal(result.stdout, value)
+  assert.throws(
+    () => run(process.execPath, ['-e', 'process.exit(7)'], { stdio: 'pipe' }),
+    error => error.exitCode === 7
+  )
+})
+
+test('runtime verification pins the checkout bundle and honors explicit bundle overrides', () => {
+  const env = { LANG: 'C' }
+  assert.deepEqual(commandEnvironment('cargo', ['test', '--workspace'], env), {
+    LANG: 'C',
+    SALP_BEDROCK_DATA: bundlePath()
+  })
+  assert.match(bundlePath(), /target[\\/]bedrock-data[\\/]salp-bedrock-[^/\\]+\.bin$/)
+  assert.equal(
+    commandEnvironment('cargo', ['bench'], { SALP_BEDROCK_DATA: '/explicit/bundle.bin' })
+      .SALP_BEDROCK_DATA,
+    '/explicit/bundle.bin'
+  )
+  assert.equal(commandEnvironment('cargo', ['check'], env), env)
+  // Package test, typecheck and build scripts regenerate the shipped Molang compiler.
+  assert.deepEqual(commandEnvironment('pnpm', ['exec', 'vp', 'run', 'test'], env), {
+    LANG: 'C',
+    SALP_MOLANG_COMPILER_PROFILE: 'release'
+  })
+  assert.equal(commandEnvironment('node', ['.github/scripts/smoke-cli.mjs'], env), env)
+})
+
+test('every Rust test plan writes the bundle before its first test', () => {
+  for (const mode of ['quick', 'full', 'release'])
+    for (const area of [...AREAS, 'all']) {
+      const plan = commands(mode, area, true)
+      const first = plan.findIndex(
+        ([command, operation]) => command === 'cargo' && ['test', 'bench'].includes(operation)
+      )
+      if (first < 0) continue
+      const packaged = plan.findIndex(
+        command =>
+          command.includes('package_bedrock_data') ||
+          command.includes('apps/desktop/scripts/prepare-resources.mjs')
+      )
+      assert.ok(packaged >= 0 && packaged < first, `${mode}/${area}`)
+    }
+})

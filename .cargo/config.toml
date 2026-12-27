@@ -1,0 +1,40 @@
+[env]
+# Keep rquickjs C objects at the same apple-darwin floor rustc uses (11.0).
+# Without this, the host SDK stamps QuickJS objects at a newer deployment
+# target (e.g. 26.2) and the linker warns that they exceed the link minimum.
+MACOSX_DEPLOYMENT_TARGET = "11.0"
+
+# Do not force rust-lld on macOS: CLT/SDK TBD files can include architectures
+# (e.g. arm64e.x1-*) that rust-lld does not understand yet, which breaks linking.
+# Use the default Apple linker (ld) until rust-lld catches up.
+
+# Virtualization.framework (the macOS Bedrock Dedicated Server guest) only runs
+# in processes signed with com.apple.security.virtualization. Sign local
+# binaries before `cargo run`, `cargo test` and `tauri dev` execute them.
+[target.aarch64-apple-darwin]
+runner = ".cargo/macos-sign-run.sh"
+
+[target.x86_64-apple-darwin]
+runner = ".cargo/macos-sign-run.sh"
+
+# Short names for the Rust gates. `pnpm verify` spells out the same commands.
+[alias]
+# Reuse another worktree's compiled third-party crates (crates/worktree).
+seed = "run --locked -q -p salp_worktree --"
+# Focused commands: append the crate, then a target, filter or profile.
+# `salp_dev_features` keeps feature resolution identical for every crate, so
+# switching crates does not recompile shared dependencies. It also turns on
+# default and native features: use plain `cargo <command> -p <crate>` with
+# `--no-default-features`, `--features` or `--target wasm32-unknown-unknown`.
+test-crate = "test --locked -p salp_dev_features -p"
+check-crate = "check --locked -p salp_dev_features -p"
+# Workspace lints; the desktop crate needs prepared Tauri resources, so
+# `pnpm verify full --area desktop` lints it separately.
+lint = "clippy --locked --workspace --exclude salp_desktop --all-targets -- -D warnings"
+# Regenerate packages/protocol TypeScript; `cargo protocol --check` verifies it.
+protocol = "run --locked -p salp_protocol --features typescript --bin export_protocol --"
+bedrock-data = "run --locked -q -p salp_bedrock_bundle --bin package_bedrock_data --"
+# Add the names Mojang's packs define to the lists of vanilla names.
+vanilla-names = "run --locked -q --release -p salp_bedrock --example vanilla_names --"
+# List the plain string fields that hold such names in Mojang's packs.
+vanilla-fields = "run --locked -q --release -p salp_bedrock --example vanilla_fields --"

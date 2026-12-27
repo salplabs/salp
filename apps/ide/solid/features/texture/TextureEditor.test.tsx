@@ -1,0 +1,327 @@
+import { Blob as NodeBlob } from 'node:buffer'
+import { fireEvent, render } from '@solidjs/testing-library'
+import { screen, within } from '@testing-library/dom'
+import { flush } from 'solid-js'
+import { whenSettled as settledTick } from '~/runtime/settled'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ColorPanel, LayersPanel } from './studio/StudioPanels'
+import { TextureEditor } from './TextureEditor'
+import { testTextureSource } from '../../runtime/editor/texture/testTextureSource'
+import { acquireTextureResource } from '../../../app/features/texture/textureEditorResource'
+import { EditorResourceRegistry } from '../../../app/workbench/resources/editorResourceStore'
+import { encodeImageBytes } from '../../../app/shared/image/imageCodec'
+import {
+  layerFilePathFor,
+  SPRITE_HISTORY_LIMIT,
+  applySpriteEdit,
+  createSprite
+} from '@salpland/editor-texture/sprite'
+
+const cleanup: Array<() => void> = []
+beforeEach(() => {
+  // A 2D context whose every method is a no-op; the studio's renderer only draws.
+  const context = new Proxy(
+    {},
+    {
+      get: (_target, key) =>
+        key === 'getImageData'
+          ? () => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) })
+          : key === 'canvas'
+            ? undefined
+            : () => {},
+      set: () => true
+    }
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    () => context as CanvasRenderingContext2D
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback =>
+    callback(new Blob())
+  )
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL() {
+        return 'blob:preview'
+      }
+
+      static revokeObjectURL() {}
+    }
+  )
+  vi.stubGlobal(
+    'ImageData',
+    class {
+      constructor(
+        readonly data: Uint8ClampedArray,
+        readonly width: number,
+        readonly height: number
+      ) {}
+    }
+  )
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+})
+afterEach(() => {
+  cleanup
+    .splice(0)
+    .reverse()
+    .forEach(stop => stop())
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('explains why Merge down is unavailable over a zero-opacity layer', () => {
+  const sprite = applySpriteEdit(createSprite(1, 1), { kind: 'addLayer' })!
+  const layers = [sprite.layers[1]!, { ...sprite.layers[0]!, opacity: 0 }]
+  const edit = vi.fn()
+  const studio = {
+    layers: () => layers,
+    layerId: () => layers[0]!.id,
+    activeLayer: () => layers[0],
+    sprite: () => null,
+    frameId: () => 'f1',
+    commands: { edit }
+  }
+  const view = render(() => <LayersPanel studio={studio as never} />)
+  const merge = screen.getByRole('button', { name: /Merge down/ })
+  expect.soft(merge.getAttribute('aria-disabled')).toBe('true')
+  expect.soft(merge.getAttribute('aria-label')).toMatch(/opacity/i)
+  fireEvent.click(merge)
+  expect(edit).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('preserves the alpha byte when editing only a swatch hue', () => {
+  const updateSwatch = vi.fn()
+  const studio = {
+    palette: () => [0xfe332211],
+    primary: () => 0xff000000,
+    secondary: () => 0xffffffff,
+    recentColors: () => [],
+    settings: () => ({}),
+    tgaView: { fit: (color: number) => color, opacityRange: () => ({ min: 0, max: 100 }) },
+    palettes: { available: () => false, busy: () => false, error: () => null },
+    commands: { updateSwatch }
+  }
+  const view = render(() => <ColorPanel studio={studio as never} />)
+  fireEvent.dblClick(screen.getByLabelText(/Swatch #112233fe/i))
+  flush()
+  const picker = within(screen.getByRole('group', { name: 'Edit swatch' }))
+  fireEvent.keyDown(picker.getByLabelText('Color hue'), { key: 'ArrowRight' })
+  expect(updateSwatch).toHaveBeenCalledOnce()
+  const color = updateSwatch.mock.calls[0]![1]
+  expect(color).not.toBe(0xfe332211)
+  expect(color >>> 24).toBe(254)
+  view.unmount()
+})
+
+async function openTexture() {
+  const store = new EditorResourceRegistry()
+  cleanup.push(() => store.clear())
+  const path = 'RP/textures/blocks/test.tga'
+  const image = {
+    width: 2,
+    height: 1,
+    data: new Uint8ClampedArray([10, 20, 30, 255, 200, 100, 50, 128])
+  } as ImageData
+  const bytes = await encodeImageBytes(path, image)
+  const resource = acquireTextureResource(path, store, { readBytes: async () => bytes })
+  const source = testTextureSource(
+    { path, context: { readBytes: async () => bytes } as never },
+    resource.resource
+  )
+  cleanup.push(() => {
+    source.dispose()
+    resource.release()
+  })
+  const view = render(() => <TextureEditor model={source.model} />)
+  await vi.waitFor(() => {
+    flush()
+    expect(screen.getByLabelText('Texture Studio')).toBeTruthy()
+    expect(source.handle()?.capabilities?.texture).toBeTruthy()
+    expect(resource.resource.value.value).toBeTruthy()
+  })
+  await settledTick()
+  flush()
+  return { view, source, resource }
+}
+
+it('leaves Space and Enter to the focused studio button', async () => {
+  const { view } = await openTexture()
+  const button = screen.getByRole('button', { name: 'New layer' })
+  const root = screen.getByLabelText('Texture Studio')
+  button.focus()
+  for (const key of [' ', 'Enter']) {
+    expect.soft(fireEvent.keyDown(button, { key })).toBe(true)
+    fireEvent.keyUp(button, { key })
+    expect.soft(fireEvent.keyDown(root, { key })).toBe(false)
+    fireEvent.keyUp(root, { key })
+  }
+  view.unmount()
+})
+
+it('opens TGA textures in Texture Studio and edits them through IDE image actions', async () => {
+  const { view, source, resource } = await openTexture()
+  source.handle()!.capabilities!.texture!.flip!('horizontal')
+  await source.handle()!.flush!()
+  expect([...resource.resource.value.value!.imageData.data]).toEqual([
+    200, 100, 50, 128, 10, 20, 30, 255
+  ])
+  await source.handle()!.undo!()
+  await vi.waitFor(() => expect(resource.resource.value.value!.imageData.data[0]).toBe(10))
+  view.unmount()
+})
+
+it('replays a folded undo step on the layered document back to the save point', async () => {
+  const store = new EditorResourceRegistry()
+  cleanup.push(() => store.clear())
+  const path = 'RP/textures/blocks/fold.tga'
+  const image = {
+    width: 2,
+    height: 1,
+    data: new Uint8ClampedArray([10, 20, 30, 255, 200, 100, 50, 255])
+  } as ImageData
+  const bytes = await encodeImageBytes(path, image)
+  const resource = acquireTextureResource(path, store, {
+    readBytes: async () => bytes,
+    readExternalBytes: async () => bytes,
+    saveBytes: async () => true
+  })
+  const source = testTextureSource(
+    { path, context: { readBytes: async () => bytes } as never },
+    resource.resource
+  )
+  cleanup.push(() => {
+    source.dispose()
+    resource.release()
+  })
+  const view = render(() => <TextureEditor model={source.model} />)
+  await vi.waitFor(() => {
+    flush()
+    expect(source.handle()?.capabilities?.texture).toBeTruthy()
+    expect(resource.resource.value.value).toBeTruthy()
+  })
+  await settledTick()
+  flush()
+  const layers = () => screen.getByRole('listbox', { name: 'Layers' }).children.length
+  const texture = source.handle()!.capabilities!.texture!
+  const step = async (run: () => unknown) => {
+    await run()
+    await source.handle()!.flush!()
+    await settledTick()
+    flush()
+  }
+  await step(() => fireEvent.click(screen.getByRole('button', { name: 'New layer' })))
+  expect(layers()).toBe(2)
+  await step(() => resource.resource.save())
+  const saved = [...resource.resource.value.value!.imageData.data]
+  // Past the IDE limit the steps after the save fold into one.
+  for (let index = 0; index < SPRITE_HISTORY_LIMIT + 5; index++)
+    await step(() => texture.rotate!(2))
+  expect(resource.resource.history.undoSize).toBe(SPRITE_HISTORY_LIMIT)
+  while (resource.resource.history.canUndo) await step(() => source.handle()!.undo!())
+  expect([...resource.resource.value.value!.imageData.data]).toEqual(saved)
+  expect(resource.resource.dirty.value).toBe(false)
+  // The studio stepped its document instead of flattening it from pixels.
+  expect(layers()).toBe(2)
+  view.unmount()
+}, 60_000)
+
+it('preserves read-only preview sizing and decode errors without exposing paint capabilities', async () => {
+  const store = new EditorResourceRegistry()
+  const path = 'RP/textures/items/readonly.png'
+  const resource = acquireTextureResource(path, store, {})
+  const source = testTextureSource(
+    { path, context: null, objectUrl: 'blob:readonly' },
+    resource.resource
+  )
+  const view = render(() => <TextureEditor model={source.model} />)
+  flush()
+  const image = screen.getByRole('img', { name: path }) as HTMLImageElement
+  Object.defineProperties(image, { naturalWidth: { value: 16 }, naturalHeight: { value: 32 } })
+  fireEvent.load(image)
+  flush()
+  expect(image.style.width).toBe('192px')
+  expect(screen.getByText(/16×32/)).toBeTruthy()
+  expect(source.handle()?.capabilities).toBeUndefined()
+  expect(screen.queryByLabelText('Texture Studio')).toBeNull()
+  fireEvent.error(image)
+  flush()
+  expect(screen.getByText('Could not decode this image preview.')).toBeTruthy()
+  view.unmount()
+  source.dispose()
+  resource.release()
+  store.clear()
+})
+
+it('keeps rejected layers protected until moving the old file to Trash succeeds', async () => {
+  // The DOM test Blob has no stream for the layer file compressor.
+  vi.stubGlobal('Blob', NodeBlob)
+  const store = new EditorResourceRegistry()
+  cleanup.push(() => store.clear())
+  const path = 'RP/textures/blocks/test.tga'
+  const image = { width: 1, height: 1, data: new Uint8ClampedArray([10, 20, 30, 255]) } as ImageData
+  const bytes = await encodeImageBytes(path, image)
+  const layers = layerFilePathFor(path)
+  const disk = new Map([[layers, '{']])
+  const readText = async (target: string) => disk.get(target) ?? ''
+  const deleteFile = vi
+    .fn(async (target: string) => {
+      disk.delete(target)
+    })
+    .mockRejectedValueOnce(new Error('Cannot move file'))
+  const saveText = vi.fn(async (target: string, text: string) => {
+    disk.set(target, text)
+    return true
+  })
+  const context = { readBytes: async () => bytes, readText }
+  const resource = acquireTextureResource(path, store, {
+    ...context,
+    readExternalText: async target => disk.get(target),
+    readExternalBytes: async () => bytes,
+    saveBytes: async () => true,
+    saveText,
+    deleteFile
+  })
+  const source = testTextureSource({ path, context }, resource.resource)
+  cleanup.push(() => {
+    source.dispose()
+    resource.release()
+  })
+  const view = render(() => <TextureEditor model={source.model} />)
+  const move = () => screen.getByRole('button', { name: 'Move layer file to Trash' })
+  const add = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'New layer' }))
+    flush()
+  }
+  await vi.waitFor(() => {
+    flush()
+    expect(screen.getByText('The saved layer file is invalid.')).toBeTruthy()
+  })
+  fireEvent.click(move())
+  await vi.waitFor(() => {
+    flush()
+    expect(screen.getByText(/Could not move the layer file/)).toBeTruthy()
+  })
+  add()
+  expect(screen.getByRole('listbox', { name: 'Layers' }).children.length).toBe(1)
+  expect(disk.get(layers)).toBe('{')
+  expect(saveText).not.toHaveBeenCalled()
+  fireEvent.click(move())
+  await vi.waitFor(() => {
+    flush()
+    expect(screen.queryByRole('button', { name: 'Move layer file to Trash' })).toBeNull()
+  })
+  expect(deleteFile).toHaveBeenLastCalledWith(layers)
+  expect(disk.has(layers)).toBe(false)
+  add()
+  expect(screen.getByRole('listbox', { name: 'Layers' }).children.length).toBe(2)
+  expect(await resource.resource.save()).toBe(true)
+  expect(JSON.parse(disk.get(layers)!).layers).toHaveLength(2)
+  view.unmount()
+})

@@ -1,0 +1,69 @@
+[package]
+name = "salp_wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Salp WebAssembly bindings (File System Access API)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["build", "language", "world"]
+# Request domains. Each flag enables its optional crate deps. The browser ships
+# `build,language` as the workspace artifact and `world` as its own.
+# Domain features are forwarded to `salp_service` so `dispatch` only links the
+# Request groups compiled into that artifact.
+build = [
+    "dep:salp_service",
+    "salp_service?/wasm",
+    "salp_service?/build",
+    "salp_service?/lint",
+]
+language = [
+    "dep:salp_service",
+    "salp_service?/wasm",
+    "salp_service?/language",
+    # Drafts check their changes with the workspace artifact's analysis.
+    "salp_service?/lint",
+    "salp_service?/vanilla",
+]
+world = [
+    "dep:salp_service",
+    "salp_service?/wasm",
+    "salp_service?/world",
+]
+
+[dependencies]
+salp_bedrock_data.workspace = true
+salp_protocol = { workspace = true }
+salp_fs = { workspace = true, default-features = false }
+camino = { workspace = true }
+wasm-bindgen = "0.2.131"
+js-sys = "0.3.108"
+wasm-bindgen-futures = "0.4.81"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+salp_service = { workspace = true, default-features = false, optional = true }
+serde_json = { workspace = true }
+serde-wasm-bindgen = "0.6.5"
+
+[dependencies.web-sys]
+version = "0.3.108"
+features = [
+    "console",
+    "SubtleCrypto",
+    "File",
+    "Blob",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemHandle",
+    "FileSystemHandleKind",
+    "FileSystemGetFileOptions",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemCreateWritableOptions",
+    "FileSystemRemoveOptions",
+    "FileSystemWritableFileStream",
+    "WritableStream",
+]

@@ -1,0 +1,141 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"definitions": {
+		"blockTag": {
+			"$ref": "../general/reference/tags.json#/definitions/block_tags"
+		},
+		"itemTag": {
+			"$ref": "../general/reference/tags.json#/definitions/item_tags"
+		},
+		"biomeTag": {
+			"$ref": "../general/reference/biomeTag.json"
+		},
+		"entityIdentifier": {
+			"$ref": "../general/reference/identifiers.json#/definitions/entity_identifiers"
+		},
+		"itemIdentifier": {
+			"$ref": "../general/reference/identifiers.json#/definitions/item_identifiers"
+		},
+		"biomeIdentifier": {
+			"$ref": "../general/reference/identifiers.json#/definitions/prefixed_biome_identifiers"
+		},
+		"blockState": {
+			"anyOf": [
+				{
+					"type": "string",
+					"x-salp-reference": {
+						"kind": "block",
+						"key": "state",
+						"scope": "document"
+					}
+				},
+				{
+					"type": "string",
+					"x-salp-reference": {
+						"kind": "block",
+						"key": "property",
+						"scope": "document"
+					}
+				}
+			]
+		},
+		"entityProperty": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "entity",
+				"key": "property",
+				"scope": "document",
+				"unknown": { "unchecked": "Molang arguments are only suggested." }
+			}
+		},
+		"projectEntityProperty": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "entity",
+				"key": "property",
+				"unknown": { "unchecked": "Molang arguments are only suggested." }
+			}
+		},
+		"entityFamily": {
+			"$ref": "../general/reference/family.json"
+		},
+		"bone": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "geometry",
+				"key": "bone",
+				"unknown": { "unchecked": "Molang arguments are only suggested." }
+			}
+		},
+		"locator": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "geometry",
+				"key": "locator",
+				"unknown": { "unchecked": "Molang arguments are only suggested." }
+			}
+		},
+		"componentGroup": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "entity",
+				"key": "componentGroup",
+				"scope": "document",
+				"unknown": { "unchecked": "Molang arguments are only suggested." }
+			}
+		},
+		"scoreboardObjective": {
+			"$ref": "../general/reference/scoreboardObjective.json"
+		},
+		"equipmentSlot": {
+			"$ref": "../general/slotType.json"
+		},
+		"handSlot": {
+			"type": "string",
+			"enum": [
+				"main_hand",
+				"off_hand"
+			]
+		},
+		"graphicsMode": {
+			"type": "string",
+			"enum": [
+				"simple",
+				"fancy",
+				"deferred",
+				"raytraced"
+			]
+		},
+		"inputMode": {
+			"type": "string",
+			"enum": [
+				"keyboard_and_mouse",
+				"touch",
+				"gamepad"
+			]
+		},
+		"packSetting": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "manifest",
+				"key": "packSetting",
+				"scope": "resourcePack"
+			}
+		},
+		"packSettingOption": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "manifest",
+				"key": "packSettingOption",
+				"scope": "resourcePack"
+			}
+		},
+		"cooldownCategory": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "item",
+				"key": "cooldownCategory"
+			}
+		}
+	}
+}

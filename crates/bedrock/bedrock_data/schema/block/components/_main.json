@@ -1,0 +1,618 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"minecraft:destroy_time": { "$ref": "./destroy_time.json" },
+		"minecraft:block_light_emission": {
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.19.20" } } },
+			"then": { "$ref": "./block_light_emission.json" }
+		},
+		"minecraft:block_light_absorption": { "$ref": "./block_light_absorption.json" },
+		"minecraft:map_color": { "$ref": "./map_color.json" },
+		"minecraft:flammable": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } }
+			},
+			"then": {
+				"if": { "x-salp-requires": { "targetVersion": [">=", "1.27.0"] } },
+				"then": {
+					"if": { "x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] } },
+					"then": { "$ref": "./flammable_with_infinite_burning.json" },
+					"else": { "$ref": "./flammable.json" }
+				},
+				"else": { "$ref": "./flammable.json" }
+			},
+			"else": {
+				"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.70" } } },
+				"then": { "$ref": "./flammable.json" }
+			}
+		},
+		"minecraft:friction": { "$ref": "./friction.json" },
+		"minecraft:explosion_resistance": { "$ref": "./explosion_resistance.json" },
+		"minecraft:loot": { "$ref": "./loot.json" },
+		"minecraft:block_light_filter": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.18.10", "includeBeta": true } }
+			},
+			"then": { "$ref": "./block_light_filter.json" }
+		},
+		"minecraft:destructible_by_explosion": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.20", "includeBeta": true } }
+			},
+			"then": { "$ref": "./destructible_by_explosion.json" }
+		},
+		"minecraft:destructible_by_mining": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.20", "includeBeta": true } }
+			},
+			"then": { "$ref": "./destructible_by_mining.json" }
+		},
+		"minecraft:light_emission": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.20", "includeBeta": true } }
+			},
+			"then": { "$ref": "./light_emission.json" }
+		},
+		"minecraft:geometry": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.60", "includeBeta": true } }
+			},
+			"then": {
+				"if": {
+					"x-salp-requires": { "experimentalGameplay": ["experimentalVoxelShapeFeatures"] }
+				},
+				"then": { "$ref": "./experimental/geometry.json" },
+				"else": { "$ref": "./geometry.json" }
+			},
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.30", "exclusiveMaximum": "1.26.60" } }
+				},
+				"then": {
+					"if": {
+						"x-salp-requires": { "experimentalGameplay": ["experimentalVoxelShapeFeatures"] }
+					},
+					"then": { "$ref": "./geometry.json#/definitions/experimental_visual" },
+					"else": { "$ref": "./geometry.json" }
+				},
+				"else": {
+					"if": {
+						"x-salp-requires": {
+							"formatVersion": { "minimum": "1.26.20", "exclusiveMaximum": "1.26.30" }
+						}
+					},
+					"then": {
+						"if": {
+							"x-salp-requires": { "experimentalGameplay": ["experimentalVoxelShapeFeatures"] }
+						},
+						"then": { "$ref": "./geometry.json#/definitions/experimental_visual" },
+						"else": { "$ref": "./geometry.json#/definitions/visual" }
+					},
+					"else": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.26.10", "exclusiveMaximum": "1.26.20" }
+							}
+						},
+						"then": {
+							"if": {
+								"x-salp-requires": { "experimentalGameplay": ["experimentalVoxelShapeFeatures"] }
+							},
+							"then": { "$ref": "./experimental/geometry.json" },
+							"else": { "$ref": "./geometry.json#/definitions/visual" }
+						},
+						"else": {
+							"if": {
+								"x-salp-requires": {
+									"formatVersion": { "minimum": "1.21.100", "exclusiveMaximum": "1.26.10" }
+								}
+							},
+							"then": { "$ref": "./geometry.json#/definitions/visual" },
+							"else": {
+								"if": {
+									"x-salp-requires": {
+										"formatVersion": { "minimum": "1.21.90", "exclusiveMaximum": "1.21.100" }
+									}
+								},
+								"then": {
+									"if": {
+										"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+									},
+									"then": { "$ref": "./experimental/geometry.json" },
+									"else": { "$ref": "./geometry.json" }
+								},
+								"else": {
+									"if": {
+										"x-salp-requires": {
+											"formatVersion": {
+												"minimum": "1.19.40",
+												"exclusiveMaximum": "1.21.90"
+											}
+										}
+									},
+									"then": { "$ref": "./geometry.json" }
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"minecraft:light_dampening": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.40", "includeBeta": true } }
+			},
+			"then": { "$ref": "./light_dampening.json" }
+		},
+		"minecraft:material_instances": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } }
+			},
+			"then": { "$ref": "./material_instances.json" },
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" } }
+				},
+				"then": {
+					"if": { "x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] } },
+					"then": { "$ref": "./experimental/material_instances.json" },
+					"else": { "$ref": "./material_instances.json" }
+				},
+				"else": {
+					"if": {
+						"x-salp-requires": {
+							"formatVersion": { "minimum": "1.19.40", "exclusiveMaximum": "1.21.130" }
+						}
+					},
+					"then": { "$ref": "./material_instances.json" }
+				}
+			}
+		},
+		"minecraft:collision_box": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } }
+			},
+			"then": { "$ref": "./collision_box.json" },
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" } }
+				},
+				"then": {
+					"if": { "x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] } },
+					"then": { "$ref": "./experimental/collision_box.json" },
+					"else": { "$ref": "./collision_box.json" }
+				},
+				"else": {
+					"if": {
+						"x-salp-requires": {
+							"formatVersion": { "minimum": "1.19.50", "exclusiveMaximum": "1.21.130" }
+						}
+					},
+					"then": { "$ref": "./collision_box.json" }
+				}
+			}
+		},
+		"minecraft:crafting_table": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.50", "includeBeta": true } }
+			},
+			"then": { "$ref": "./crafting_table.json" }
+		},
+		"minecraft:display_name": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.60", "includeBeta": true } }
+			},
+			"then": { "$ref": "./display_name.json" }
+		},
+		"minecraft:placement_filter": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.60", "includeBeta": true } }
+			},
+			"then": { "$ref": "./placement_filter.json" }
+		},
+		"minecraft:selection_box": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.60", "includeBeta": true } }
+			},
+			"then": { "$ref": "./selection_box.json" }
+		},
+		"minecraft:transformation": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.19.80", "includeBeta": true } }
+			},
+			"then": { "$ref": "./transformation.json" }
+		},
+		"minecraft:custom_components": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.10", "includeBeta": true } }
+			},
+			"then": { "$ref": "./custom_components.json" }
+		},
+		"minecraft:entity_fall_on": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.10", "includeBeta": true } }
+			},
+			"then": { "$ref": "./entity_fall_on.json" }
+		},
+		"minecraft:tick": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.10", "includeBeta": true } }
+			},
+			"then": { "$ref": "./tick.json" }
+		},
+		"minecraft:redstone_conductivity": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.40", "includeBeta": true } }
+			},
+			"then": { "$ref": "./redstone_conductivity.json" }
+		},
+		"minecraft:item_visual": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.10", "includeBeta": true } }
+			},
+			"then": {
+				"if": {
+					"x-salp-requires": { "experimentalGameplay": ["experimentalVoxelShapeFeatures"] }
+				},
+				"then": { "$ref": "./experimental/item_visual.json" },
+				"else": { "$ref": "./item_visual.json" }
+			},
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "exclusiveMaximum": "1.26.10" } }
+				},
+				"then": { "$ref": "./item_visual.json" },
+				"else": {
+					"if": {
+						"x-salp-requires": {
+							"formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" }
+						}
+					},
+					"then": {
+						"if": {
+							"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+						},
+						"then": { "$ref": "./experimental/item_visual.json" },
+						"else": { "$ref": "./item_visual.json" }
+					},
+					"else": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.100", "exclusiveMaximum": "1.21.130" }
+							}
+						},
+						"then": { "$ref": "./item_visual.json" },
+						"else": {
+							"if": {
+								"x-salp-requires": {
+									"formatVersion": { "minimum": "1.21.90", "exclusiveMaximum": "1.21.100" }
+								}
+							},
+							"then": {
+								"if": {
+									"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+								},
+								"then": { "$ref": "./experimental/item_visual.json" },
+								"else": { "$ref": "./item_visual.json" }
+							},
+							"else": {
+								"if": {
+									"x-salp-requires": {
+										"formatVersion": { "minimum": "1.21.60", "exclusiveMaximum": "1.21.90" }
+									}
+								},
+								"then": { "$ref": "./item_visual.json" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"minecraft:liquid_detection": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.60", "includeBeta": true } }
+			},
+			"then": { "$ref": "./liquid_detection.json" }
+		},
+		"minecraft:replaceable": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.70", "includeBeta": true } }
+			},
+			"then": { "$ref": "./replaceable.json" }
+		},
+		"minecraft:destruction_particles": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.80", "includeBeta": true } }
+			},
+			"then": { "$ref": "./destruction_particles.json" }
+		},
+		"minecraft:movable": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.100", "includeBeta": true } }
+			},
+			"then": { "$ref": "./movable.json" }
+		},
+		"minecraft:random_offset": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.100", "includeBeta": true } }
+			},
+			"then": { "$ref": "./random_offset.json" }
+		},
+		"minecraft:embedded_visual": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.10", "includeBeta": true } }
+			},
+			"then": {
+				"if": {
+					"x-salp-requires": { "experimentalGameplay": ["experimentalVoxelShapeFeatures"] }
+				},
+				"then": { "$ref": "./experimental/embedded_visual.json" },
+				"else": { "$ref": "./embedded_visual.json" }
+			},
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "exclusiveMaximum": "1.26.10" } }
+				},
+				"then": { "$ref": "./embedded_visual.json" },
+				"else": {
+					"if": {
+						"x-salp-requires": {
+							"formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" }
+						}
+					},
+					"then": {
+						"if": {
+							"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+						},
+						"then": { "$ref": "./experimental/embedded_visual.json" },
+						"else": { "$ref": "./embedded_visual.json" }
+					},
+					"else": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.120", "exclusiveMaximum": "1.21.130" }
+							}
+						},
+						"then": { "$ref": "./embedded_visual.json" }
+					}
+				}
+			}
+		},
+		"minecraft:flower_pottable": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.120", "includeBeta": true } }
+			},
+			"then": { "$ref": "./flower_pottable.json" }
+		},
+		"minecraft:redstone_producer": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.120", "includeBeta": true } }
+			},
+			"then": { "$ref": "./redstone_producer.json" }
+		},
+		"minecraft:precipitation_interactions": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.21.130", "includeBeta": true } }
+			},
+			"then": { "$ref": "./precipitation_interactions.json" }
+		},
+		"minecraft:connection_rule": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } }
+			},
+			"then": { "$ref": "./connection_rule.json" }
+		},
+		"minecraft:leashable": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } }
+			},
+			"then": { "$ref": "./leashable.json" }
+		},
+		"minecraft:redstone_consumer": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } }
+			},
+			"then": { "$ref": "./redstone_consumer.json" }
+		},
+		"minecraft:support": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.0", "includeBeta": true } }
+			},
+			"then": { "$ref": "./support.json" }
+		},
+		"minecraft:instrument_sound": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.40", "includeBeta": true } }
+			},
+			"then": { "$ref": "./experimental/instrument_sound.json" },
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.20", "exclusiveMaximum": "1.26.40" } }
+				},
+				"then": {
+					"if": { "x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] } },
+					"then": { "$ref": "./experimental/instrument_sound.json" }
+				}
+			}
+		},
+		"minecraft:chest_obstruction": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.20", "includeBeta": true } }
+			},
+			"then": { "$ref": "./experimental/chest_obstruction.json" }
+		},
+		"minecraft:sound": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.20", "includeBeta": true } }
+			},
+			"then": { "$ref": "./sound.json" }
+		},
+		"minecraft:tags": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.20", "includeBeta": true } }
+			},
+			"then": { "$ref": "./tags.json" }
+		},
+		"minecraft:neighbor_change": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } }
+			},
+			"then": { "$ref": "./experimental/neighbor_change.json" },
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.60", "exclusiveMaximum": "1.26.70" } }
+				},
+				"then": {
+					"if": { "x-salp-requires": { "targetVersion": [">=", "1.26.70"] } },
+					"then": { "$ref": "./experimental/neighbor_change.json" },
+					"else": {
+						"if": {
+							"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+						},
+						"then": { "$ref": "./experimental/neighbor_change.json" }
+					}
+				}
+			}
+		},
+		"minecraft:vibration_properties": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } }
+			},
+			"then": { "$ref": "./experimental/vibration_properties.json" },
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.60", "exclusiveMaximum": "1.26.70" } }
+				},
+				"then": {
+					"if": { "x-salp-requires": { "targetVersion": [">=", "1.26.70"] } },
+					"then": { "$ref": "./experimental/vibration_properties.json" },
+					"else": {
+						"if": {
+							"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+						},
+						"then": { "$ref": "./experimental/vibration_properties.json" }
+					}
+				}
+			}
+		},
+		"minecraft:enchantment_power_transmitter": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } }
+			},
+			"then": { "$ref": "./experimental/enchantment_power_transmitter.json" },
+			"else": {
+				"if": {
+					"x-salp-requires": { "formatVersion": { "minimum": "1.26.60", "exclusiveMaximum": "1.26.70" } }
+				},
+				"then": {
+					"if": { "x-salp-requires": { "targetVersion": [">=", "1.26.70"] } },
+					"then": { "$ref": "./experimental/enchantment_power_transmitter.json" },
+					"else": {
+						"if": {
+							"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+						},
+						"then": { "$ref": "./experimental/enchantment_power_transmitter.json" }
+					}
+				}
+			}
+		},
+		"minecraft:jukebox_playlist_source": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } }
+			},
+			"then": {
+				"if": { "x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] } },
+				"then": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {},
+					"description": "Uses the block container as a playlist source for the jukebox below it."
+				},
+				"else": false
+			}
+		},
+		"minecraft:climbable": {
+			"if": {
+				"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } }
+			},
+			"then": {
+				"x-salp-requires": { "formatVersion": "beta", "experimentalGameplay": ["upcomingCreatorFeatures"] },
+				"$ref": "./climbable.json"
+			}
+		}
+	},
+	"allOf": [
+		{
+			"if": { "x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] } },
+			"then": {
+				"properties": {
+					"minecraft:redstone_conductivity": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.30", "exclusiveMaximum": "1.21.40" }
+							}
+						},
+						"then": { "$ref": "./redstone_conductivity.json" }
+					},
+					"minecraft:movable": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.90", "exclusiveMaximum": "1.21.100" }
+							}
+						},
+						"then": { "$ref": "./experimental/movable.json" }
+					},
+					"minecraft:random_offset": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.90", "exclusiveMaximum": "1.21.100" }
+							}
+						},
+						"then": { "$ref": "./experimental/random_offset.json" }
+					},
+					"minecraft:connection_rule": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" }
+							}
+						},
+						"then": { "$ref": "./experimental/connection_rule.json" }
+					},
+					"minecraft:leashable": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" }
+							}
+						},
+						"then": { "$ref": "./experimental/leashable.json" }
+					},
+					"minecraft:redstone_consumer": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" }
+							}
+						},
+						"then": { "$ref": "./experimental/redstone_consumer.json" }
+					},
+					"minecraft:support": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.21.130", "exclusiveMaximum": "1.26.0" }
+							}
+						},
+						"then": { "$ref": "./experimental/support.json" }
+					},
+					"minecraft:chest_obstruction": {
+						"if": {
+							"x-salp-requires": {
+								"formatVersion": { "minimum": "1.26.10", "exclusiveMaximum": "1.26.20" }
+							}
+						},
+						"then": { "$ref": "./experimental/chest_obstruction.json" }
+					}
+				}
+			}
+		}
+	]
+}

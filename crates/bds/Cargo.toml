@@ -1,0 +1,37 @@
+[package]
+name = "salp_bds"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bedrock Dedicated Server installs, worlds, pack deploys and host runtimes for Salp test servers"
+
+[dependencies]
+salp_host = { workspace = true }
+salp_protocol = { workspace = true }
+salp_project_config = { workspace = true }
+# Shared export allocation/identity; BDS does not execute the build engine.
+salp_export = { workspace = true }
+salp_world = { workspace = true }
+salp_bedrock_formats = { workspace = true }
+camino = { workspace = true }
+serde = { workspace = true }
+salp_json = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = "3.27.0"
+thiserror = { workspace = true }
+zip = { workspace = true }
+flate2 = { workspace = true }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+objc2-foundation = "0.3.2"
+objc2-virtualization = "0.3.2"
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+
+[dev-dependencies]
+# Template/world fixture builders for deploy tests only.
+salp_project = { workspace = true, default-features = false }

@@ -1,0 +1,40 @@
+/* The device page scrolls like any web page, unlike the workbench. */
+html,
+body {
+  overflow: auto;
+  overscroll-behavior: auto;
+  min-height: 100%;
+  background: var(--salp-canvas);
+  color: var(--salp-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+@keyframes sidecar-arrive {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--salp-accent) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 14px transparent;
+  }
+}
+
+.sidecar-arrived {
+  animation: sidecar-arrive 900ms ease-out;
+}
+
+@keyframes sidecar-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.sidecar-pulse {
+  animation: sidecar-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidecar-arrived,
+  .sidecar-pulse {
+    animation: none;
+  }
+}

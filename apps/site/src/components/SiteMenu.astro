@@ -1,0 +1,46 @@
+---
+import { Icon } from 'astro-icon/components'
+import { mainNav } from '../lib/mainNav'
+import { publicPath } from '../lib/seo'
+import { SITE_LINKS } from '../lib/siteLinks'
+
+/** The main links as a full screen, for phones, where the header has no room for them. */
+interface Props {
+  /** Hides it on wide screens. */
+  class?: string
+}
+// The web app is the button below the links.
+const items = mainNav(publicPath(Astro.url)).filter(({ href }) => href !== SITE_LINKS.webApp)
+---
+<details class:list={['site-menu', Astro.props.class]} data-menu>
+  <summary
+    class="-mr-2 grid size-10 cursor-pointer list-none place-items-center rounded-lg text-[var(--ink)] [&::-webkit-details-marker]:hidden"
+    aria-label="Menu"
+  >
+    <Icon name="lucide:menu" class="site-menu-open size-6" aria-hidden="true" />
+    <Icon name="lucide:x" class="site-menu-close size-6" aria-hidden="true" />
+  </summary>
+  <div class="site-menu-panel">
+    <nav aria-label="Main">
+      {items.map(item => (
+        <a
+          href={item.href}
+          target={item.external ? '_blank' : undefined}
+          rel={item.external ? 'noopener noreferrer' : undefined}
+          aria-current={item.active ? 'page' : undefined}
+        >
+          {item.label}
+          {item.external && <Icon name="lucide:arrow-up-right" class="size-5 text-[var(--faint)]" aria-hidden="true" />}
+        </a>
+      ))}
+    </nav>
+    <div class="site-menu-actions">
+      <a class="button main" href={SITE_LINKS.releases}>Get the desktop app</a>
+      <a class="button" href={SITE_LINKS.webApp}>Open web app</a>
+    </div>
+  </div>
+</details>
+
+<script>
+  import '../lib/menus'
+</script>

@@ -1,0 +1,435 @@
+import {
+  Group,
+  LineBasicMaterial,
+  LineSegments,
+  Scene,
+  OrthographicCamera,
+  Raycaster,
+  Vector3,
+  DataTexture,
+  type Mesh
+} from 'three'
+import { describe, expect, it, vi } from 'vite-plus/test'
+import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { Animator } from './Animations/Animator'
+import type { Mat4 } from './core/types'
+import { ModelEditorViewport } from './main'
+import { Model } from './Model'
+import type { IGeoSchema } from './Schema/Model'
+
+describe('ModelEditorViewport scheduling', () => {
+  it('reports a background clip holding its pose while the selected clip runs', () => {
+    const animator = new Animator({ getBoneMap: () => new Map() } as never)
+    animator.addAnimation('hold', { loop: 'hold_on_last_frame', animation_length: 0.2 })
+    animator.addAnimation('walk', { animation_length: 1 })
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    Object.assign(viewport, { model: { animator } })
+    animator.play('hold')
+    animator.play('walk')
+    animator.tick(0.3)
+    expect(viewport.getAnimationState()).toMatchObject({
+      id: 'walk',
+      playing: true,
+      playingIds: ['hold', 'walk'],
+      pausedIds: ['hold']
+    })
+  })
+
+  it('starts playback after idle without advancing through the idle interval', () => {
+    const animator = new Animator({ getBoneMap: () => new Map() } as never)
+    animator.addAnimation('start', {
+      animation_length: 1,
+      sound_effects: { '0': { effect: 'start' } }
+    })
+    const viewport = Object.create(ModelEditorViewport.prototype) as {
+      render(): void
+      playAnimation(id: string): boolean
+    }
+    Object.assign(viewport, {
+      model: {
+        animator,
+        get shouldTick() {
+          return animator.shouldTick
+        },
+        tick: (delta: number) => animator.tick(delta)
+      },
+      scene: new Scene(),
+      controls: { update: vi.fn() },
+      renderer: { render: vi.fn() },
+      updatePivotMarker: vi.fn(),
+      stepCameraTween: vi.fn(),
+      cameraTween: null,
+      scheduleRenderLoop: vi.fn(),
+      targetFrameMs: 16,
+      lastRenderTime: 0
+    })
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      viewport.render()
+      now.mockReturnValue(4300)
+      viewport.playAnimation('start')
+      now.mockReturnValue(4320)
+      viewport.render()
+      expect(animator.consumeRecentEvents().sounds).toEqual(['start'])
+      expect(animator.isClipPlaying('start')).toBe(true)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  class PreviewModel extends Model {
+    protected override async loadTexture() {
+      return new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
+    }
+  }
+
+  it('rebuilds the wireframe when a UV hint adds a face but keeps it for a local UV move', async () => {
+    const source = (south: boolean, u: number): IGeoSchema => ({
+      bones: [
+        {
+          name: 'body',
+          cubes: [
+            {
+              size: [1, 1, 1],
+              uv: {
+                north: { uv: [u, 0] },
+                ...(south ? { south: { uv: [1, 0] as [number, number] } } : {})
+              }
+            }
+          ]
+        }
+      ]
+    })
+    const model = new PreviewModel(source(false, 0), 'skin.png')
+    await model.create()
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    const material = new LineBasicMaterial()
+    const state = {
+      model,
+      displayOptions: { wireframe: true },
+      wireframeMaterial: material,
+      wireframeOverlay: model.createEdgeOverlay('all', material) as Mesh,
+      requestRendering: vi.fn(),
+      clearOnionSkin: vi.fn(),
+      setHoverHit: vi.fn(),
+      attachEditSelection: vi.fn()
+    }
+    Object.assign(viewport, state)
+    const overlay = () => (viewport as unknown as typeof state).wireframeOverlay
+    const hint = [{ kind: 'cube-uv', bone: 'body', cube: 0 }] as const
+    expect(overlay().geometry.index!.count).toBe(8)
+    viewport.updateGeometry(source(false, 2), hint)
+    expect(overlay()).toBe(state.wireframeOverlay)
+    viewport.updateGeometry(source(true, 2), hint)
+    expect(overlay().geometry.index!.count).toBe(16)
+    expect(state.wireframeOverlay.parent).toBeNull()
+    overlay().geometry.dispose()
+    material.dispose()
+    model.dispose()
+  })
+
+  it('captures an undistorted square with an orthographic camera and restores the viewport', () => {
+    const camera = new OrthographicCamera(-2, 2, 1, -1)
+    camera.zoom = 2
+    camera.updateProjectionMatrix()
+    const before = camera.projectionMatrix.clone()
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    let ratio = 0
+    Object.assign(viewport, {
+      camera,
+      scene: new Scene(),
+      transformControls: { getHelper: () => null },
+      renderer: {
+        gl: {
+          getClearAlpha: () => 1,
+          setClearAlpha: vi.fn(),
+          render: (_scene: Scene, active: OrthographicCamera) => {
+            const elements = active.projectionMatrix.elements
+            ratio = elements[0]! / elements[5]!
+          },
+          setRenderTarget: vi.fn(),
+          readRenderTargetPixels: vi.fn()
+        }
+      }
+    })
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) })
+    try {
+      viewport.captureFrame(160, 160)
+      expect(ratio).toBeCloseTo(1)
+      expect(camera.projectionMatrix).toEqual(before)
+      expect(camera.zoom).toBe(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('picks a locator only when its marker is visible', async () => {
+    const model = new PreviewModel(
+      { bones: [{ name: 'body', locators: { hand: [0, 4, 0] } }] },
+      'skin.png'
+    )
+    await model.create()
+    model.getGroup().updateMatrixWorld(true)
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    Object.assign(viewport, {
+      model,
+      pointerFace: () => null,
+      raycaster: new Raycaster(new Vector3(0, 4, 3), new Vector3(0, 0, -1))
+    })
+    model.setEditHelpersVisible(false)
+    expect(viewport.pick(0, 0)).toBeNull()
+    model.setEditHelpersVisible(true)
+    expect(viewport.pick(0, 0)).toEqual({ bone: 'body', cube: null, locator: 'hand' })
+    model.dispose()
+  })
+
+  it('does not reframe the camera when editor overlays change', () => {
+    const positionCamera = () => {
+      throw new Error('camera must remain unchanged')
+    }
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport & {
+      disposed: boolean
+      scene: Scene
+      coordinateOverlayGroup: Group | null
+      clearCoordinateOverlays: () => void
+      requestRendering: () => void
+      positionCamera: () => void
+    }
+    viewport.disposed = false
+    viewport.scene = new Scene()
+    viewport.coordinateOverlayGroup = null
+    viewport.clearCoordinateOverlays = () => undefined
+    viewport.requestRendering = () => undefined
+    viewport.positionCamera = positionCamera
+    viewport.setCoordinateOverlays([
+      { id: 'point', kind: 'point', position: [1, 2, 3], color: 0xffffff }
+    ])
+    expect(viewport.coordinateOverlayGroup?.name).toBe('#coordinate-overlays')
+  })
+
+  it('outlines highlighted bones once per change and clears them', () => {
+    const created: unknown[][] = []
+    const disposed: unknown[] = []
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport & {
+      model: { createEdgeOverlay: (targets: unknown[]) => unknown }
+      hoverOverlayMaterial: LineBasicMaterial
+      highlightKey: string
+      highlightOverlay: unknown
+      disposeOverlay: (overlay: unknown) => void
+      requestRendering: () => void
+    }
+    viewport.highlightKey = ''
+    viewport.highlightOverlay = null
+    viewport.hoverOverlayMaterial = new LineBasicMaterial()
+    viewport.model = {
+      createEdgeOverlay: targets => {
+        created.push(targets)
+        return { renderOrder: 0 }
+      }
+    }
+    viewport.disposeOverlay = overlay => void (overlay && disposed.push(overlay))
+    viewport.requestRendering = () => undefined
+    viewport.setHighlightedBones(['leg0', 'leg1'])
+    viewport.setHighlightedBones(['leg0', 'leg1'])
+    expect(created).toEqual([
+      [
+        { bone: 'leg0', cube: null, subtree: true },
+        { bone: 'leg1', cube: null, subtree: true }
+      ]
+    ])
+    viewport.setHighlightedBones([])
+    expect(disposed).toHaveLength(1)
+    expect(viewport.highlightOverlay).toBeNull()
+  })
+
+  it('does not require a continuous frame while animation and effects are idle', () => {
+    const viewport = Object.create(ModelEditorViewport.prototype) as {
+      model: { shouldTick: boolean; animator: { particleRuntime?: { effects: Set<unknown> } } }
+      cameraTween: unknown
+      needsContinuousRendering: () => boolean
+    }
+    viewport.model = { shouldTick: false, animator: {} }
+    viewport.cameraTween = null
+    expect(viewport.needsContinuousRendering()).toBe(false)
+    viewport.model.shouldTick = true
+    expect(viewport.needsContinuousRendering()).toBe(true)
+    viewport.model.shouldTick = false
+    viewport.model.animator.particleRuntime = { effects: new Set([{}]) }
+    expect(viewport.needsContinuousRendering()).toBe(true)
+    viewport.model.animator.particleRuntime = undefined
+    viewport.cameraTween = {}
+    expect(viewport.needsContinuousRendering()).toBe(true)
+  })
+
+  it("rests an entity's pose beside the editor's clips, leaving visibility to the editor", () => {
+    const hidden = new Set<string>()
+    const setEntity = vi.fn()
+    const setEntityMaterial = vi.fn()
+    const model = {
+      bones: ['body', 'saddle', 'head'],
+      hideBone: (name: string) => hidden.add(name),
+      showBone: (name: string) => hidden.delete(name),
+      setEntityMaterial,
+      animator: { shouldTick: false, setEntity }
+    }
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    Object.assign(viewport, {
+      disposed: false,
+      model,
+      hiddenBones: new Set(['head']),
+      entityState: null,
+      setHoverHit: () => undefined,
+      rebuildWireframe: () => undefined,
+      rebuildSelectionOverlay: () => undefined,
+      requestRendering: () => undefined
+    })
+    const clips = { 'animation.pig.setup': { bones: {} } }
+    const state = {
+      definition: {
+        description: { scripts: { animate: ['animation.pig.setup'] } },
+        controllers: {}
+      },
+      clips,
+      hiddenBones: () => ['saddle'],
+      material: 'entity_alphablend',
+      texture: null
+    }
+    viewport.setEntityState(state)
+    // A part the render controllers hide stays shown: the outliner owns visibility.
+    ;(viewport as unknown as { applyBoneVisibility(): void }).applyBoneVisibility()
+    expect([...hidden]).toEqual(['head'])
+    // The entity runs on the animator's rest layer, never among the editor's clips.
+    expect(setEntity).toHaveBeenLastCalledWith(state)
+    // Model Studio keeps inferring blending from the alpha it paints.
+    expect(setEntityMaterial).not.toHaveBeenCalled()
+    viewport.setEntityState(null)
+    expect(setEntity).toHaveBeenLastCalledWith(null)
+  })
+
+  it('marks the north side of the grid using the grid color', () => {
+    const viewport = Object.create(ModelEditorViewport.prototype) as {
+      scene: Scene
+      groundGrid: Group | null
+      displayOptions: { grid: boolean; wireframe: boolean }
+      replaceGroundGrid: (centerColor: number, gridColor: number) => void
+    }
+    viewport.scene = new Scene()
+    viewport.groundGrid = null
+    viewport.displayOptions = { grid: true, wireframe: false }
+    viewport.replaceGroundGrid(0x111111, 0xabcdef)
+
+    const indicator = viewport.groundGrid?.getObjectByName('#ground-grid-north') as
+      | LineSegments
+      | undefined
+    expect(indicator).toBeInstanceOf(LineSegments)
+    expect((indicator!.material as LineBasicMaterial).color.getHex()).toBe(0xabcdef)
+    const positions = [...indicator!.geometry.getAttribute('position').array]
+    const zCoordinates = positions.filter((_, index) => index % 3 === 2)
+    expect(Math.max(...zCoordinates)).toBe(-80)
+    expect(Math.min(...zCoordinates)).toBe(-96)
+    // A readable N viewed from the model toward north runs from its
+    // south-east bottom corner to its north-west top corner after the
+    // required 180-degree ground-plane rotation.
+    const diagonal = positions.slice(6, 12)
+    expect(diagonal).toEqual([3, 0, -80, -3, 0, -88])
+  })
+})
+
+it('detaches a particle render root after failed disposal without touching sibling or replacement roots', () => {
+  const animator = new Animator({} as ConstructorParameters<typeof Animator>[0])
+  const viewport = Object.create(ModelEditorViewport.prototype) as {
+    disposed: boolean
+    model: { animator: Animator }
+    scene: Scene
+    requestRendering(): void
+    setEffectLayer(layer: 'editor', effects: { runtime: ParticleRuntime }): void
+    clearEffectLayer(
+      layer: 'editor',
+      expected: { runtime: ParticleRuntime }
+    ): { runtime: boolean; player: boolean }
+  }
+  viewport.disposed = false
+  viewport.model = { animator }
+  viewport.scene = new Scene()
+  viewport.requestRendering = () => {}
+  const runtime = new ParticleRuntime(),
+    sibling = new ParticleRuntime(),
+    replacement = new ParticleRuntime()
+  viewport.setEffectLayer('editor', { runtime })
+  viewport.scene.add(sibling.renderRoot)
+  const release = runtime.dispose.bind(runtime)
+  const failure = new Error('Particle unsubscribe failed')
+  const dispose = vi.spyOn(runtime, 'dispose').mockImplementation(() => {
+    release()
+    throw failure
+  })
+  expect(() => viewport.clearEffectLayer('editor', { runtime })).toThrow(failure)
+  expect(animator.particleRuntime).toBeUndefined()
+  expect(runtime.renderRoot.parent).toBeNull()
+  expect(sibling.renderRoot.parent).toBe(viewport.scene)
+  expect(viewport.clearEffectLayer('editor', { runtime }).runtime).toBe(false)
+  expect(dispose).toHaveBeenCalledOnce()
+  viewport.setEffectLayer('editor', { runtime: replacement })
+  expect(viewport.clearEffectLayer('editor', { runtime }).runtime).toBe(false)
+  expect(animator.particleRuntime).toBe(replacement)
+  expect(replacement.renderRoot.parent).toBe(viewport.scene)
+  expect(viewport.clearEffectLayer('editor', { runtime: replacement }).runtime).toBe(true)
+  expect(replacement.renderRoot.parent).toBeNull()
+  sibling.dispose()
+})
+
+it('shows the model as an item and returns to the camera it left', () => {
+  const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport & {
+    modelStage: Group
+    groundGrid: Group
+    scene: Scene
+    itemDisplay: { key: string } | null
+  }
+  const restored: unknown[] = []
+  const moves: number[][] = []
+  Object.assign(viewport, {
+    disposed: false,
+    colorMode: 'light',
+    scene: new Scene(),
+    modelStage: new Group(),
+    groundGrid: new Group(),
+    displayOptions: { grid: true, wireframe: false },
+    itemDisplay: null,
+    captureViewport: () => 'model camera',
+    restoreViewport: (value: unknown) => restored.push(value),
+    setProjection: () => undefined,
+    moveCameraTo: (_center: unknown, direction: { toArray(): number[] }) =>
+      moves.push(direction.toArray()),
+    notifyCameraListeners: () => undefined,
+    setHoverHit: () => undefined,
+    requestRendering: () => undefined
+  })
+  const moved = new Group().matrix.makeTranslation(1, 2, 3).toArray() as unknown as Mat4
+  viewport.setItemDisplay({ key: 'gui', matrix: moved, view: 'back' })
+  expect(viewport.modelStage.matrix.toArray()).toEqual(moved)
+  expect(viewport.groundGrid.visible).toBe(false)
+  // The frame follows the theme, and the onion skin the model.
+  const frame = viewport.scene.getObjectByName('#item-display-frame') as unknown as {
+    material: { color: { getHex(): number } }
+  }
+  const light = frame.material.color.getHex()
+  viewport.setColorMode('dark')
+  expect(frame.material.color.getHex()).not.toBe(light)
+  const onion = { animationId: 'walk', layers: [{ time: 0 }] }
+  const setOnionSkin = vi.fn()
+  Object.assign(viewport, { onionSkin: onion, setOnionSkin })
+  // Editing the transform keeps the camera; another context moves it.
+  viewport.setItemDisplay({ key: 'gui', matrix: moved, view: 'back' })
+  viewport.setItemDisplay({ key: 'fixed', matrix: moved, view: 'front' })
+  expect(moves).toEqual([
+    [0, 0, 1],
+    [0, 0, -1]
+  ])
+  expect(setOnionSkin).toHaveBeenLastCalledWith(onion)
+  viewport.setItemDisplay(null)
+  expect(setOnionSkin).toHaveBeenCalledTimes(3)
+  expect(restored).toEqual(['model camera'])
+  expect(viewport.modelStage.matrix.toArray()).toEqual(new Group().matrix.toArray())
+  expect(viewport.groundGrid.visible).toBe(true)
+  expect(viewport.scene.getObjectByName('#item-display-frame')).toBeUndefined()
+})

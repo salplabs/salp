@@ -1,0 +1,41 @@
+{
+	"type": "object",
+	"additionalProperties": false,
+	"properties": {
+		"pitch_recovery_speed": {
+			"type": "number",
+			"minimum": 0,
+			"maximum": 3600,
+			"default": 60
+		},
+		"reference_distance": {
+			"type": "number",
+			"exclusiveMinimum": 0
+		},
+		"pitch_limits": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"min": {
+					"type": "number",
+					"minimum": -90,
+					"maximum": 90
+				},
+				"max": {
+					"type": "number",
+					"minimum": -90,
+					"maximum": 90
+				}
+			},
+			"required": [
+				"min",
+				"max"
+			],
+			"default": {
+				"min": -90,
+				"max": 90
+			}
+		}
+	},
+	"description": "Turns the entity head toward targets along the shortest arc in three dimensions."
+}

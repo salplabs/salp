@@ -1,0 +1,46 @@
+[package]
+name = "salp-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+salp_json = { path = "../crates/json" }
+salp_language_analysis = { path = "../crates/language_analysis" }
+salp_syntax = { path = "../crates/syntax" }
+salp_molang = { path = "../crates/molang" }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[[bin]]
+name = "jsonc"
+path = "fuzz_targets/jsonc.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+
+[[bin]]
+name = "molang"
+path = "fuzz_targets/molang.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reparse"
+path = "fuzz_targets/reparse.rs"
+test = false
+doc = false
+bench = false

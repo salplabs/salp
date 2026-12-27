@@ -1,0 +1,301 @@
+import { createMemo, createStore, type Accessor } from '@solidjs/signals'
+import { valueAtPointer } from '@salpland/json-source'
+import { normalizeMolangExpressions } from '@salpland/molang/json'
+import {
+  applyParticleEffectEdit,
+  freeParticleRandomSlots,
+  particleField,
+  particleValueContext,
+  particleValueEdit,
+  readParticleEffect,
+  readParticleValue,
+  writeParticleValue,
+  type ParticleEffectEdit,
+  type ParticleRandomSlot,
+  type ParticleReadValue,
+  type ParticleValue
+} from '@salpland/editor-particle'
+import { parseParticleDocument, type ParticleConfig } from '@salpland/particle-renderer/core'
+import { createAsyncGeneration } from '~/workbench/panels/previewRuntimeSession'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { createParticleMolangValidation } from '../particleMolangValidation'
+
+type Options = {
+  path: () => string
+  readonly: () => boolean
+  resource: Accessor<DocumentResource<unknown> | undefined>
+  /** Runs after every committed edit, for texture and state refreshes. */
+  onCommitted(): void | Promise<void>
+}
+
+const object = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+
+/**
+ * The open particle file: its parsed effect for the studio, its renderer
+ * configuration for the preview, and the only path for edits. Every edit is
+ * one `ParticleEffectEdit` applied inside the document's mutation queue.
+ */
+export function createParticleDocument(options: Options) {
+  const generation = createAsyncGeneration()
+  const molang = createParticleMolangValidation()
+  const [errors, setErrors] = createStore<Record<string, string>>({})
+  // A plain variable: Solid publishes signal writes at flush, but a drag's
+  // writes must join the group the moment the gesture starts.
+  // Each gesture tracks its own newest write, so starting the next drag never
+  // discards the previous drag's final value while it is still queued.
+  let gesture: { group: string; latest: number } | null = null
+  let gestureSerial = 0
+
+  const source = createMemo(() => options.resource()?.source.value ?? '')
+  const parsed = createMemo(() => object(options.resource()?.parsed.value))
+  /** Versioned Molang (`{ expression, version }`) reads as its expression. */
+  const normalized = createMemo(() => normalizeMolangExpressions(parsed()))
+  const effect = createMemo(() => {
+    const value = parsed()
+    return value ? readParticleEffect(value) : null
+  })
+  const config = createMemo<ParticleConfig | null>(() => {
+    const value = parsed()
+    if (!value) return null
+    try {
+      return parseParticleDocument({ path: options.path(), source: value })
+    } catch {
+      return null
+    }
+  })
+  const context = createMemo(() => particleValueContext(normalized()))
+  const curveKeys = createMemo(() => effect()?.curves.map(curve => curve.key) ?? [])
+
+  const sourceError = createMemo(() => options.resource()?.sourceError.value ?? null)
+  const editError = createMemo(() => options.resource()?.editError.value ?? null)
+  const sourceConflict = createMemo(() => options.resource()?.sourceConflict.value ?? false)
+  const dirty = createMemo(() => options.resource()?.dirty.value ?? false)
+  const canUndo = createMemo(() => options.resource()?.history.canUndo ?? false)
+  const canRedo = createMemo(() => options.resource()?.history.canRedo ?? false)
+  const editable = () => !options.readonly() && !sourceConflict() && !sourceError()
+
+  /** The authored JSON at a pointer, or `undefined` when absent. */
+  function value(pointer: string): unknown {
+    return valueAtPointer(normalized(), pointer)
+  }
+
+  function setError(pointer: string, message: string | null) {
+    setErrors(draft => {
+      if (message) draft[pointer] = message
+      else Reflect.deleteProperty(draft, pointer)
+    })
+  }
+
+  /** Apply one edit. `pointer` names the field that owns any failure. */
+  async function edit(change: ParticleEffectEdit, pointer?: string): Promise<boolean> {
+    if (!editable()) return false
+    const resource = options.resource()
+    if (!resource) return false
+    const current = generation.generation()
+    const token = gesture
+    const group = token?.group
+    const write = token ? ++token.latest : 0
+    let failed = false
+    const committed = await resource.transform(
+      text => {
+        // A drag queues many writes; only the newest one needs to land.
+        if (token && write !== token.latest) return null
+        const next = applyParticleEffectEdit(text, change)
+        if (next === null) failed = true
+        return next
+      },
+      {
+        historyGroup: group,
+        isCurrent: () =>
+          resource === options.resource() && generation.isCurrent(current) && editable()
+      }
+    )
+    if (failed) {
+      const message = 'This change cannot be written into the existing source. Nothing changed.'
+      if (pointer) setError(pointer, message)
+      else resource.setEditError(message)
+      return false
+    }
+    if (!committed) return false
+    if (pointer) setError(pointer, null)
+    await options.onCommitted()
+    return true
+  }
+
+  /** Write a Molang-or-number value, rejecting invalid Molang on its field. */
+  function writeExpression(pointer: string, authored: string | number) {
+    const error = molang.error(authored)
+    if (error) {
+      setError(pointer, error)
+      return Promise.resolve(false)
+    }
+    return edit({ kind: 'set', pointer, value: authored }, pointer)
+  }
+
+  /** What a field holds, as one of the value kinds; the game's default while it is absent. */
+  function read(pointer: string, fallback?: number): ParticleReadValue {
+    const authored = value(pointer)
+    const field = particleField(pointer)
+    if (authored === undefined)
+      return { value: { kind: 'fixed', value: fallback ?? field.fallback }, via: null }
+    return (
+      readParticleValue(authored, context(), field.reads) ?? {
+        value: { kind: 'molang', source: JSON.stringify(authored) },
+        via: null
+      }
+    )
+  }
+
+  /** Write a recognized value, or one per axis; `undefined` leaves that axis as it is. */
+  async function writeValues(
+    pointer: string,
+    next: readonly (ParticleValue | undefined)[],
+    fallback: readonly number[] = []
+  ) {
+    for (const entry of next) {
+      const authored = entry && writeParticleValue(entry)
+      const error = typeof authored === 'string' ? molang.error(authored) : null
+      if (error) {
+        setError(pointer, error)
+        return false
+      }
+    }
+    const current = value(pointer)
+    // An absent or shorter vector is written whole: the file has no place for one axis yet.
+    if (!Array.isArray(current) || current.length < next.length)
+      return edit(
+        {
+          kind: 'set',
+          pointer,
+          value: next.map((entry, index) =>
+            entry
+              ? writeParticleValue(entry)
+              : ((Array.isArray(current) ? current[index] : undefined) ?? fallback[index] ?? 0)
+          )
+        },
+        pointer
+      )
+    const field = particleField(pointer)
+    const edits = next.flatMap((entry, index) => {
+      const at = `${pointer}/${index}`
+      return entry ? [particleValueEdit(normalized(), at, field, read(at), entry)] : []
+    })
+    return edits.length ? edit({ kind: 'batch', edits }, pointer) : false
+  }
+
+  async function writeValue(pointer: string, next: ParticleValue) {
+    const authored = writeParticleValue(next)
+    const error = typeof authored === 'string' ? molang.error(authored) : null
+    if (error) {
+      setError(pointer, error)
+      return false
+    }
+    return edit(
+      particleValueEdit(normalized(), pointer, particleField(pointer), read(pointer), next),
+      pointer
+    )
+  }
+
+  /** Numbers for a vector, touching only the axes that changed. */
+  function writeNumbers(pointer: string, next: readonly number[]) {
+    const current = value(pointer)
+    return writeValues(
+      pointer,
+      next.map((entry, index) =>
+        Array.isArray(current) && current[index] === entry
+          ? undefined
+          : { kind: 'fixed', value: entry }
+      ),
+      next
+    )
+  }
+
+  /**
+   * Random sources for `count` new ranges in a field. The game asks for a
+   * per-frame value again and again, so there each is one of the four numbers
+   * a particle keeps, unused ones first.
+   */
+  function randomSlots(pointer: string, count = 1): ParticleRandomSlot[] {
+    if (particleField(pointer).reads !== 'frame') return Array.from({ length: count }, () => null)
+    const free = freeParticleRandomSlots(JSON.stringify(normalized() ?? ''))
+    return Array.from({ length: count }, (_, index) => free[index] ?? free.at(-1) ?? 1)
+  }
+
+  /** Whether another field varies with the same per-particle random. */
+  function sharesRandom(pointer: string, slot: ParticleRandomSlot): boolean {
+    if (slot === null) return false
+    const pattern = new RegExp(`particle_random_${slot}\\b`, 'gi')
+    const count = (entry: unknown) => (JSON.stringify(entry ?? '').match(pattern) ?? []).length
+    return count(normalized()) > count(value(pointer))
+  }
+
+  function write(pointer: string, next: unknown) {
+    return edit({ kind: 'set', pointer, value: next }, pointer)
+  }
+
+  function remove(pointer: string) {
+    return edit({ kind: 'unset', pointer }, pointer)
+  }
+
+  function beginGesture() {
+    gesture ??= { group: `particle-gesture-${++gestureSerial}`, latest: 0 }
+  }
+  function endGesture() {
+    gesture = null
+  }
+
+  async function undo() {
+    const current = generation.generation()
+    await options.resource()?.undo({ isCurrent: () => generation.isCurrent(current) })
+  }
+  async function redo() {
+    const current = generation.generation()
+    await options.resource()?.redo({ isCurrent: () => generation.isCurrent(current) })
+  }
+
+  async function resolveConflict(useExternal: boolean) {
+    if (useExternal) generation.invalidate()
+    await options.resource()?.resolveConflict(useExternal)
+  }
+
+  return {
+    source,
+    parsed,
+    effect,
+    config,
+    normalized,
+    curveKeys,
+    value,
+    read,
+    errors,
+    sourceError,
+    editError,
+    setEditError: (message: string | null) => options.resource()?.setEditError(message),
+    sourceConflict,
+    dirty,
+    canUndo,
+    canRedo,
+    editable,
+    edit,
+    write,
+    writeValue,
+    writeValues,
+    writeNumbers,
+    randomSlots,
+    sharesRandom,
+    writeExpression,
+    remove,
+    beginGesture,
+    endGesture,
+    undo,
+    redo,
+    resolveConflict,
+    invalidate: generation.invalidate,
+    dispose: molang.clear
+  }
+}
+
+export type ParticleDocument = ReturnType<typeof createParticleDocument>

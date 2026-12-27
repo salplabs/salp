@@ -1,0 +1,27 @@
+{
+	"id": "serverSoundDefinition",
+	"detect": {
+		"packType": "behaviorPack",
+		"scope": "sounds/sound_definitions.json",
+		"matcher": "sounds/sound_definitions.json",
+		"fileExtensions": [
+			".json"
+		]
+	},
+	"schema": "file:///data/packages/minecraftBedrock/schema/serverSoundDefinition/main.json",
+	"highlighterConfiguration": {
+		"typeIdentifiers": [
+			"format_version"
+		],
+		"definitions": [
+			"minecraft:server_sound_definitions"
+		]
+	},
+	"lightningCache": "serverSoundDefinition.json",
+	"packSpiderSeed": false,
+	"featureView": {
+		"category": "Server Sound Definitions",
+		"label": "Server Sound Definition",
+		"folderLabel": "Server Sound Definitions"
+	}
+}

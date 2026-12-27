@@ -1,0 +1,20 @@
+[
+	{
+		"cacheKey": "lootTablePath",
+		"path": "tiers/**/functions/*/loot_table",
+		"transform": [
+			{
+				"op": "ensureSuffix",
+				"value": ".json"
+			},
+			{
+				"op": "resolvePackPath",
+				"pack": "behaviorPack"
+			}
+		]
+	},
+	{
+		"cacheKey": "itemIdentifier",
+		"path": ["tiers/**/gives/*/item", "tiers/**/wants/*/item"]
+	}
+]

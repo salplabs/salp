@@ -1,0 +1,14 @@
+# A transformer guest for host and build tests.
+[package]
+name = "shout_guest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+salp_extension = { path = "../../../../extension" }

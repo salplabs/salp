@@ -1,0 +1,398 @@
+//! File system watching shared by the CLI's watch commands and build sessions.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use camino::Utf8PathBuf;
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use salp_protocol::{ChangeKind, HostError, SessionChange};
+
+use crate::error;
+
+/// Quiet period that ends a burst of filesystem events, such as a checkout.
+const DEBOUNCE: Duration = Duration::from_millis(80);
+/// Quiet period while so few paths changed that it looks like one saved file.
+/// Editors write a file and its temporary siblings within a few milliseconds.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(20);
+/// The most paths one saved file touches: itself, a temporary file, a backup
+/// and its folder.
+const SAVE_PATHS: usize = 4;
+
+/// Whether `paths` may all belong to one saved file.
+fn one_save(paths: &mut Vec<PathBuf>) -> bool {
+    if paths.len() > SAVE_PATHS {
+        paths.sort();
+        paths.dedup();
+    }
+    paths.len() <= SAVE_PATHS
+}
+
+/// A live project watcher. Keep this value alive for as long as events are read.
+pub struct ProjectWatcher {
+    events: ProjectEvents,
+    watcher: RecommendedWatcher,
+}
+
+impl ProjectWatcher {
+    pub fn new(cwd: PathBuf) -> Result<Self, HostError> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |event| {
+            let _ = sender.send(event);
+        })
+        .map_err(error::internal)?;
+        watcher
+            .watch(&cwd, RecursiveMode::Recursive)
+            .map_err(error::internal)?;
+        Ok(Self {
+            events: ProjectEvents {
+                cwd,
+                draft: None,
+                receiver,
+            },
+            watcher,
+        })
+    }
+
+    /// Also report changes of the draft in this project-relative folder.
+    pub fn set_draft(&mut self, draft: Option<Utf8PathBuf>) {
+        self.events.draft = draft;
+    }
+
+    /// Wait for a debounced batch of relevant, project-relative paths.
+    pub fn next_paths(
+        &self,
+        excluded_roots: &[Utf8PathBuf],
+    ) -> Result<Vec<WatchedPath>, HostError> {
+        self.events.next_paths(|| excluded_roots.to_vec())
+    }
+
+    /// The watcher and its events, which end when the watcher is dropped.
+    pub(crate) fn split(self) -> (RecommendedWatcher, ProjectEvents) {
+        (self.watcher, self.events)
+    }
+}
+
+/// What a [`ProjectWatcher`] saw.
+pub(crate) struct ProjectEvents {
+    cwd: PathBuf,
+    draft: Option<Utf8PathBuf>,
+    receiver: Receiver<notify::Result<notify::Event>>,
+}
+
+impl ProjectEvents {
+    /// Wait for a debounced batch of project-relative paths outside
+    /// `excluded_roots`, which is asked once the batch is complete.
+    pub(crate) fn next_paths(
+        &self,
+        excluded_roots: impl Fn() -> Vec<Utf8PathBuf>,
+    ) -> Result<Vec<WatchedPath>, HostError> {
+        let stopped = || error::closed("filesystem watcher stopped");
+        loop {
+            let mut paths = Vec::new();
+            while paths.is_empty() {
+                let event = self.receiver.recv().map_err(|_| stopped())?;
+                collect_event(event, &self.cwd, &mut paths);
+            }
+            // Debounce: wait until no change has arrived for the quiet period.
+            // Reads do not count, or a reader polling outputs would postpone
+            // the rebuild forever.
+            let mut saving = one_save(&mut paths);
+            let mut quiet_since = Instant::now();
+            while let Some(remaining) =
+                if saving { SAVE_DEBOUNCE } else { DEBOUNCE }.checked_sub(quiet_since.elapsed())
+            {
+                match self.receiver.recv_timeout(remaining) {
+                    Ok(event) => {
+                        if collect_event(event, &self.cwd, &mut paths) {
+                            saving = saving && one_save(&mut paths);
+                            quiet_since = Instant::now();
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return Err(stopped()),
+                }
+            }
+            paths.sort();
+            paths.dedup();
+            let excluded_roots = excluded_roots();
+            let mut relevant = paths
+                .iter()
+                .filter(|path| {
+                    is_relevant(path, &self.cwd, &excluded_roots) && !self.only_internal(path)
+                        || self.in_draft(path)
+                })
+                .filter_map(|path| {
+                    let relative = relative_utf8_path(path, &self.cwd)?;
+                    let rescan = needs_rescan(&self.cwd.join(&relative));
+                    Some(WatchedPath {
+                        path: relative,
+                        rescan,
+                    })
+                })
+                .collect::<Vec<_>>();
+            relevant.sort();
+            relevant.dedup();
+            if !relevant.is_empty() {
+                return Ok(relevant);
+            }
+        }
+    }
+}
+
+impl ProjectEvents {
+    /// Whether `path` is a `salp` folder holding nothing but Salp's own files,
+    /// as the first build of a project creates it.
+    fn only_internal(&self, path: &Path) -> bool {
+        let relative = path.strip_prefix(&self.cwd).unwrap_or(path);
+        relative.components().count() == 1
+            && starts_with_folder(relative, salp_fs::layout::PROJECT_DIR)
+            && std::fs::read_dir(self.cwd.join(path)).is_ok_and(|entries| {
+                entries.flatten().all(|entry| {
+                    let entry = relative.join(entry.file_name());
+                    starts_with_folder(&entry, salp_fs::layout::INTERNAL_DIR)
+                })
+            })
+    }
+
+    /// Whether `path` holds changes of the watched draft: its manifest or its folder.
+    fn in_draft(&self, path: &Path) -> bool {
+        let Some(draft) = &self.draft else {
+            return false;
+        };
+        let relative = path.strip_prefix(&self.cwd).unwrap_or(path);
+        relative
+            .strip_prefix(draft)
+            .is_ok_and(|path| path == Path::new("draft.json") || path.starts_with("files"))
+    }
+}
+
+/// A changed project-relative path from one debounced batch of events.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WatchedPath {
+    pub path: Utf8PathBuf,
+    /// Rescan everything at and below `path` instead of reading one file.
+    pub rescan: bool,
+}
+
+impl WatchedPath {
+    /// What to tell a build session.
+    pub fn change(&self) -> SessionChange {
+        let path = self.path.as_str().to_owned();
+        if self.rescan {
+            SessionChange::Entry {
+                path,
+                kind: Some(ChangeKind::Directory),
+                source: None,
+                bytes: None,
+            }
+        } else {
+            SessionChange::Path(path)
+        }
+    }
+}
+
+/// Directory events stand for every file below them: a rename or move may
+/// produce no event for the files it carries. A vanished path may have been a
+/// directory too, so it is rescanned to remove whatever was tracked below it.
+fn needs_rescan(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(_) => true,
+    }
+}
+
+fn relative_utf8_path(path: &Path, cwd: &Path) -> Option<Utf8PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    match absolute.strip_prefix(cwd) {
+        Ok(relative) => Utf8PathBuf::from_path_buf(relative.to_path_buf())
+            .ok()
+            .map(salp_fs::project_path),
+        Err(_) => Utf8PathBuf::from_path_buf(absolute).ok(),
+    }
+}
+
+pub fn is_relevant(path: &Path, cwd: &Path, excluded_roots: &[Utf8PathBuf]) -> bool {
+    let absolute = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        cwd.join(path)
+    };
+    if excluded_roots.iter().any(|root| {
+        let root = if root.is_absolute() {
+            root.as_std_path().to_owned()
+        } else {
+            cwd.join(root)
+        };
+        absolute.starts_with(root)
+    }) {
+        return false;
+    }
+    let relative = absolute.strip_prefix(cwd).unwrap_or(&absolute);
+    !relative
+        .components()
+        .any(|component| matches!(component.as_os_str().to_str(), Some(".git")))
+        // Everything Salp writes for itself, the ignore file and trash included.
+        && !starts_with_folder(relative, salp_fs::layout::INTERNAL_DIR)
+}
+
+/// Whether `path` is `folder` or below it. Events spell names as the disk does,
+/// and some volumes ignore case, so `Salp/.local` is `salp/.local` too.
+fn starts_with_folder(path: &Path, folder: &str) -> bool {
+    let mut parts = path.components();
+    Path::new(folder).components().all(|name| {
+        parts
+            .next()
+            .is_some_and(|part| part.as_os_str().eq_ignore_ascii_case(name.as_os_str()))
+    })
+}
+
+/// Record the paths an event changed; returns whether it changed anything.
+///
+/// Reads (inotify reports opens and closes) never change sources; counting
+/// them would make every build trigger the next one. When the watcher missed
+/// events (a queue overflow), it records `root`, which rebuilds everything.
+fn collect_event(
+    event: notify::Result<notify::Event>,
+    root: &Path,
+    paths: &mut Vec<PathBuf>,
+) -> bool {
+    match event {
+        Ok(event) if event.need_rescan() => {
+            paths.push(root.to_owned());
+            true
+        }
+        Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => false,
+        Ok(event) => {
+            paths.extend(event.paths);
+            true
+        }
+        Err(err) => {
+            // Unlike `eprintln!`, this doesn't panic when nobody reads it.
+            let _ = writeln!(std::io::stderr(), "watch warning: {err}");
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_output_cache_and_git_paths() {
+        let cwd = Path::new("/project");
+        let excluded = vec![
+            Utf8PathBuf::from("target/packs"),
+            Utf8PathBuf::from("out.mcaddon"),
+        ];
+        assert!(!is_relevant(
+            Path::new("/project/target/packs/BP/a.json"),
+            cwd,
+            &excluded
+        ));
+        assert!(!is_relevant(
+            Path::new("/project/out.mcaddon"),
+            cwd,
+            &excluded
+        ));
+        assert!(!is_relevant(
+            Path::new("/project/.git/index"),
+            cwd,
+            &excluded
+        ));
+        assert!(!is_relevant(
+            Path::new("/project/salp/.local/cache/build.json"),
+            cwd,
+            &excluded
+        ));
+        assert!(!is_relevant(
+            Path::new("/project/salp/.local/.gitignore"),
+            cwd,
+            &excluded
+        ));
+        // The folder as a case-insensitive volume may spell it.
+        assert!(!is_relevant(
+            Path::new("/project/Salp/.local/cache/build.json"),
+            cwd,
+            &excluded
+        ));
+        assert!(is_relevant(
+            Path::new("/project/salp/extensions/a/loader.js"),
+            cwd,
+            &excluded
+        ));
+        assert!(is_relevant(Path::new("/project/BP/a.json"), cwd, &excluded));
+    }
+
+    #[test]
+    fn creating_salps_own_folder_is_no_change() {
+        let project = tempfile::tempdir().unwrap();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        let events = ProjectEvents {
+            cwd: project.path().to_owned(),
+            draft: None,
+            receiver,
+        };
+        let salp = project.path().join("salp");
+        // Removed: whatever it held is gone, so the project is looked at again.
+        assert!(!events.only_internal(&salp));
+        std::fs::create_dir_all(salp.join(".local/cache")).unwrap();
+        assert!(events.only_internal(&salp));
+        assert!(!events.only_internal(project.path()));
+        std::fs::create_dir(salp.join("extensions")).unwrap();
+        assert!(!events.only_internal(&salp));
+    }
+
+    #[test]
+    fn a_save_is_reported_sooner_than_a_burst() {
+        let project = tempfile::tempdir().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let events = ProjectEvents {
+            cwd: project.path().to_owned(),
+            draft: None,
+            receiver,
+        };
+        let send = |path: String| {
+            let kind = notify::EventKind::Modify(notify::event::ModifyKind::Any);
+            let path = project.path().join(path);
+            sender
+                .send(Ok(notify::Event::new(kind).add_path(path)))
+                .unwrap();
+        };
+        // One file, however many events it causes.
+        for _ in 0..20 {
+            send("BP/a.json".into());
+        }
+        let started = Instant::now();
+        assert_eq!(events.next_paths(Vec::new).unwrap().len(), 1);
+        assert!(started.elapsed() >= SAVE_DEBOUNCE);
+
+        for index in 0..=SAVE_PATHS {
+            send(format!("BP/{index}.json"));
+        }
+        let started = Instant::now();
+        let paths = events.next_paths(Vec::new).unwrap();
+        assert_eq!(paths.len(), SAVE_PATHS + 1);
+        assert!(started.elapsed() >= DEBOUNCE);
+    }
+
+    #[test]
+    fn missed_events_rebuild_the_whole_project() {
+        use notify::event::{AccessKind, Flag};
+        let root = Path::new("/project");
+        let mut paths = Vec::new();
+        let rescan =
+            notify::Event::new(notify::EventKind::Access(AccessKind::Any)).set_flag(Flag::Rescan);
+        assert!(collect_event(Ok(rescan), root, &mut paths));
+        assert_eq!(paths, [root]);
+        let relative = relative_utf8_path(&paths[0], root).unwrap();
+        assert!(is_relevant(&paths[0], root, &[]));
+        assert_eq!(relative, "");
+    }
+}

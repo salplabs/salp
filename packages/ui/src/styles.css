@@ -1,0 +1,273 @@
+@import './theme.css';
+/* Theme tokens, a neutral focus baseline and keyframes. Component appearance lives in Tailwind utilities. */
+:root {
+  --salp-divider-color: color-mix(in srgb, var(--salp-border) 65%, transparent);
+  --salp-conflict: #c026d3;
+  --salp-font: var(
+    --font-sans,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif
+  );
+  --salp-text-size: 0.875rem;
+  --salp-control-height: 2rem;
+  --salp-radius: 0.375rem;
+  --salp-motion-fast: 100ms;
+  --salp-motion-normal: 160ms;
+  --salp-motion-slow: 220ms;
+  --salp-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Entrances decelerate hard; toggles and checks settle with a slight overshoot. */
+  --salp-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --salp-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  /* Elevation is a hairline plus a soft drop; dark mode adds a top highlight instead of a deeper shadow. */
+  --salp-shadow-sm: 0 1px 2px rgb(41 28 20 / 0.05);
+  --salp-shadow-raised:
+    0 0 0 0.5px rgb(41 28 20 / 0.06), 0 1px 2px rgb(41 28 20 / 0.07),
+    0 2px 6px -2px rgb(41 28 20 / 0.06);
+  /* A solid fill's top edge catches light, so accent buttons read as pressable rather than flat. */
+  --salp-shadow-solid: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(41 28 20 / 0.12);
+  --salp-floating-surface: var(--salp-surface);
+  --salp-floating-border: var(--salp-border);
+  --salp-floating-radius: 0.75rem;
+  --salp-floating-shadow: var(--salp-shadow-raised);
+  --salp-state-hover: color-mix(in srgb, var(--salp-surface-elevated) 78%, var(--salp-surface));
+  /* List-style selection (trees, menus, pickers, results) is neutral; toggles and checks keep the accent. */
+  --salp-state-selected: color-mix(in srgb, var(--salp-text) 8%, var(--salp-surface));
+  --salp-state-selected-hover: color-mix(in srgb, var(--salp-text) 11%, var(--salp-surface));
+  --salp-state-focus: color-mix(in srgb, var(--salp-text) 12%, var(--salp-surface));
+  /* Frosted menu-button states: translucent so a host backdrop shows through, yet as visible as the plain states on opaque surfaces. */
+  --salp-state-frost-hover: color-mix(in oklab, var(--salp-text-highlighted) 6%, transparent);
+  --salp-state-frost-active: color-mix(in oklab, var(--salp-text-highlighted) 9%, transparent);
+  --salp-state-frost-edge: inset 0 0 0 1px
+    color-mix(in oklab, var(--salp-text-highlighted) 3%, transparent);
+  --salp-state-text: var(--salp-text-highlighted);
+  --salp-tab-focus: color-mix(in srgb, var(--salp-text-highlighted) 12%, var(--salp-surface));
+  --salp-tab-hover: color-mix(in srgb, var(--salp-text-highlighted) 8%, var(--salp-surface));
+  --salp-tab-selected-hover: color-mix(
+    in srgb,
+    var(--salp-text-highlighted) 4%,
+    var(--salp-surface)
+  );
+  /* Focus carries a hint of the accent so keyboard position is findable without shouting. */
+  --salp-focus-outline: color-mix(in oklab, var(--salp-accent) 55%, var(--salp-text-muted));
+  --salp-input-focus-surface: var(--salp-surface);
+  --salp-input-focus-border: color-mix(
+    in oklab,
+    var(--salp-accent) 60%,
+    var(--salp-border-accented)
+  );
+  --salp-input-focus-ring: 0 0 0 3px color-mix(in oklab, var(--salp-accent) 16%, transparent);
+  --salp-shadow-overlay:
+    0 0 0 0.5px rgb(41 28 20 / 0.05), 0 12px 32px -10px rgb(41 28 20 / 0.2),
+    0 3px 8px -3px rgb(41 28 20 / 0.08);
+  --salp-shadow-dialog: 0 0 0 0.5px rgb(41 28 20 / 0.06), 0 28px 72px -18px rgb(41 28 20 / 0.36);
+  --salp-shimmer: rgb(255 255 255 / 0.55);
+}
+:root.dark {
+  --salp-conflict: #e879f9;
+  --salp-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --salp-shadow-raised:
+    inset 0 1px 0 rgb(255 255 255 / 0.045), 0 1px 2px rgb(0 0 0 / 0.32),
+    0 2px 6px -2px rgb(0 0 0 / 0.24);
+  --salp-shadow-solid: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(0 0 0 / 0.35);
+  --salp-state-selected: color-mix(in oklab, var(--salp-text-highlighted) 9%, var(--salp-surface));
+  --salp-state-selected-hover: color-mix(
+    in oklab,
+    var(--salp-text-highlighted) 12%,
+    var(--salp-surface)
+  );
+  --salp-input-focus-ring: 0 0 0 3px color-mix(in oklab, var(--salp-accent) 22%, transparent);
+  --salp-state-frost-hover: color-mix(in oklab, white 8%, transparent);
+  --salp-state-frost-active: color-mix(in oklab, white 12%, transparent);
+  --salp-state-frost-edge: inset 0 0 0 1px color-mix(in oklab, white 6%, transparent);
+  --salp-shadow-overlay:
+    inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(0 0 0 / 0.3),
+    0 16px 40px -12px rgb(0 0 0 / 0.6), 0 4px 10px -4px rgb(0 0 0 / 0.3);
+  --salp-shadow-dialog:
+    inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(0 0 0 / 0.35),
+    0 32px 80px -16px rgb(0 0 0 / 0.75);
+  --salp-shimmer: rgb(255 255 255 / 0.05);
+}
+/* Only keyboard stops get the neutral focus ring: native controls, ARIA widgets and explicit tabindex roots
+   (canvases included). Programmatic containers (tabindex="-1" panels and summon roots) and components with their
+   own focus treatment (outline-none utilities) stay unringed. */
+@layer base {
+  :focus {
+    outline-color: var(--salp-focus-outline);
+  }
+  :focus-visible {
+    outline: none;
+  }
+  :is(
+    a[href],
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    iframe,
+    audio[controls],
+    video[controls],
+    [contenteditable]:not([contenteditable='false']),
+    [role='button'],
+    [role='link'],
+    [role='checkbox'],
+    [role='switch'],
+    [role='radio'],
+    [role='tab'],
+    [role='menuitem'],
+    [role='menuitemcheckbox'],
+    [role='menuitemradio'],
+    [role='option'],
+    [role='slider'],
+    [role='spinbutton'],
+    [role='textbox'],
+    [role='combobox'],
+    [role='searchbox'],
+    [role='treeitem'],
+    [role='gridcell'],
+    [tabindex]:not([tabindex='-1'])
+  ):focus-visible {
+    outline: 2px solid var(--salp-focus-outline);
+    outline-offset: 2px;
+    animation: salp-focus-ring-in var(--salp-motion-fast) var(--salp-ease);
+  }
+}
+@keyframes salp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes salp-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes salp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes salp-overlay-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes salp-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes salp-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes salp-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes salp-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+@keyframes salp-progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+@keyframes salp-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes salp-overlay-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes salp-dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes salp-focus-ring-in {
+  from {
+    outline-color: transparent;
+    outline-offset: 4px;
+  }
+}
+@keyframes salp-dirty-pulse {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.5);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes salp-graph-wire-flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-salp-motion='full']) {
+    --salp-motion-fast: 0ms;
+    --salp-motion-normal: 0ms;
+    --salp-motion-slow: 0ms;
+  }
+}
+/* An explicit application preference overrides the operating system. */
+:root[data-salp-motion='reduce'] {
+  --salp-motion-fast: 0ms;
+  --salp-motion-normal: 0ms;
+  --salp-motion-slow: 0ms;
+}
+:root[data-salp-motion='reduce'] *,
+:root[data-salp-motion='reduce'] *::before,
+:root[data-salp-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

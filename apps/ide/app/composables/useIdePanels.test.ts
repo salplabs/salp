@@ -1,0 +1,255 @@
+import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/runtime/owner'
+import { trackLifetimes } from '../../test/lifetimes'
+import { createSignal } from '@solidjs/signals'
+
+import { describe, expect, it } from 'vitest'
+import { registerSidebarPane } from '../utils/sidebarPanes'
+import { useIdePanels as createIdePanels } from '../composables/useIdePanels'
+const newLifetime = trackLifetimes()
+function useIdePanels(options?: Parameters<typeof createIdePanels>[0]) {
+  return newLifetime().run(() => createIdePanels(options))
+}
+
+function panelStorage() {
+  let stored: string | null = null
+  return {
+    read: () => stored,
+    write: (value: string) => {
+      stored = value
+    }
+  }
+}
+
+describe('useIdePanels', () => {
+  it('starts on library and opens the explorer sidebar when a project opens', async () => {
+    const panels = useIdePanels()
+    await whenSettled()
+    expect(panels.activePanel()).toBe('library')
+    expect(panels.sidebarContent()).toBeNull()
+
+    panels.onProjectOpened()
+    await whenSettled()
+    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.activePanel()).toBe('editor')
+
+    panels.showPanel('editor')
+    await whenSettled()
+    expect(panels.activePanel()).toBe('editor')
+    expect(panels.sidebarContent()).toBe('explorer')
+
+    panels.onProjectClosed()
+    await whenSettled()
+    expect(panels.activePanel()).toBe('library')
+    expect(panels.sidebarContent()).toBe('explorer')
+  })
+
+  it('toggles sidebar content from the activity rail', async () => {
+    const panels = useIdePanels()
+    panels.onProjectOpened()
+    await whenSettled()
+    expect(panels.sidebarContent()).toBe('explorer')
+
+    panels.toggleSidebar('explorer')
+    await whenSettled()
+    expect(panels.sidebarContent()).toBeNull()
+
+    panels.toggleSidebar('explorer')
+    await whenSettled()
+    expect(panels.sidebarContent()).toBe('explorer')
+  })
+
+  it('toggles worlds sidebar content from the activity rail', async () => {
+    const panels = useIdePanels()
+    panels.onProjectOpened()
+    panels.toggleSidebar('worlds')
+    await whenSettled()
+    expect(panels.sidebarContent()).toBe('worlds')
+    expect(panels.activePanel()).toBe('worlds')
+
+    panels.toggleSidebar('worlds')
+    await whenSettled()
+    expect(panels.sidebarContent()).toBeNull()
+  })
+
+  it('opens the agent in the right island next to the explorer', async () => {
+    const panels = useIdePanels()
+    panels.onProjectOpened()
+    panels.toggleSidebar('agent')
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: 'explorer', right: 'agent' })
+
+    panels.toggleSidebar('agent')
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: 'explorer', right: null })
+  })
+
+  it('keeps a moved pane visible in its new island', async () => {
+    const panels = useIdePanels()
+    panels.onProjectOpened()
+    panels.movePane('explorer', 'right')
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: null, right: 'explorer' })
+    expect(panels.paneRegion('explorer')).toBe('right')
+    expect(panels.regionReopenPane('left')).toBe('search')
+  })
+
+  it('hides every island for the library and falls back to the editor panel', async () => {
+    const panels = useIdePanels()
+    panels.onProjectOpened()
+    panels.showSidebar('agent')
+    panels.hideSidebarForLibrary()
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: null, right: null })
+    expect(panels.activePanel()).toBe('editor')
+  })
+
+  it('restores the open explorer after visiting the library and opening another project', async () => {
+    const panels = useIdePanels()
+    panels.onProjectOpened()
+    panels.hideSidebarForLibrary()
+    panels.showPanel('library')
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: null, right: null })
+
+    panels.onProjectOpened()
+    await whenSettled()
+    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.activePanel()).toBe('editor')
+  })
+
+  it('persists the island layout', async () => {
+    const storage = panelStorage()
+    const first = useIdePanels({ storage })
+    first.movePane('search', 'right')
+    first.showSidebar('search')
+    await whenSettled()
+
+    const second = useIdePanels({ storage })
+    await whenSettled()
+    expect(second.paneRegion('search')).toBe('right')
+    expect(second.regionPanes().right).toBe('search')
+  })
+
+  it('docks the main sidebar on the right and Agent on the left when requested', async () => {
+    const panels = useIdePanels({ primarySide: () => 'right' })
+    panels.onProjectOpened()
+    panels.showSidebar('agent')
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: 'agent', right: 'explorer' })
+    expect(panels.paneRegion('search')).toBe('right')
+  })
+
+  it('mirrors the current islands live and preserves that layout across reloads', async () => {
+    const side = createSignal<'left' | 'right'>('left')
+    const storage = panelStorage()
+    const scope = createLifetime()
+    const panels = scope.run(() => useIdePanels({ storage, primarySide: () => side[0]() }))!
+    panels.onProjectOpened()
+    panels.showSidebar('agent')
+    panels.movePane('search', 'right')
+    side[1](() => 'right')
+    await whenSettled()
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: 'agent', right: 'explorer' })
+    expect(panels.paneRegion('search')).toBe('left')
+    const restored = useIdePanels({ storage, primarySide: () => 'right' })
+    await whenSettled()
+    expect(restored.layout()).toEqual(panels.layout())
+    scope.dispose()
+  })
+
+  it('closes mobile nav when showing a panel', async () => {
+    const panels = useIdePanels()
+    panels.setMobileNavOpen(true)
+    panels.showPanel('build')
+    await whenSettled()
+    expect(panels.mobileNavOpen()).toBe(false)
+    expect(panels.activePanel()).toBe('build')
+  })
+})
+
+it('admits bundled panes on the preferred side and retains their moved docking across unload and reload', async () => {
+  const storage = panelStorage()
+  const scope = createLifetime()
+  const panels = scope.run(() => useIdePanels({ storage, primarySide: () => 'right' }))!
+  const pane = {
+    id: 'extension.test.notes' as const,
+    label: 'Notes',
+    icon: 'notebook',
+    defaultRegion: 'left' as const
+  }
+  let unregister = registerSidebarPane(pane)
+  try {
+    await whenSettled()
+    expect(panels.paneRegion(pane.id)).toBe('right')
+    panels.showSidebar(pane.id)
+    panels.movePane(pane.id, 'left')
+    await whenSettled()
+    expect(panels.regionPanes().left).toBe(pane.id)
+    unregister()
+    await whenSettled()
+    expect(panels.regionPanes().left).toBeNull()
+    expect(panels.activePanel()).toBe('editor')
+    expect(panels.layout().left.views).toContain(pane.id)
+    expect(panels.regionViews().left).not.toContain(pane.id)
+    expect(panels.regionReopenPane('left')).not.toBe(pane.id)
+    unregister = registerSidebarPane(pane)
+    await whenSettled()
+    expect(panels.paneRegion(pane.id)).toBe('left')
+    panels.showSidebar(pane.id)
+    await whenSettled()
+    const restored = scope.run(() => useIdePanels({ storage, primarySide: () => 'right' }))!
+    await whenSettled()
+    expect(restored.paneRegion(pane.id)).toBe('left')
+    expect(restored.regionPanes().left).toBe(pane.id)
+    scope.dispose()
+    const retired = panels.layout()
+    unregister()
+    await whenSettled()
+    expect(panels.layout()).toBe(retired)
+  } finally {
+    scope.dispose()
+    unregister()
+  }
+})
+
+it('restores both active islands across closing a project and a fresh session instead of forcing Explorer', async () => {
+  const storage = panelStorage()
+  const scope = createLifetime()
+  const first = scope.run(() => useIdePanels({ storage }))!
+  first.onProjectOpened()
+  first.showSidebar('search')
+  first.showSidebar('agent')
+  first.movePane('search', 'right')
+  await whenSettled()
+  const regions = { ...first.regionPanes() }
+  first.onProjectClosed()
+  await whenSettled()
+  await whenSettled()
+  expect(first.regionPanes()).toEqual(regions)
+  scope.dispose()
+  const secondScope = createLifetime()
+  const second = secondScope.run(() => useIdePanels({ storage }))!
+  second.onProjectOpened()
+  await whenSettled()
+  expect(second.regionPanes()).toEqual(regions)
+  second.hideSidebar()
+  await whenSettled()
+  secondScope.dispose()
+  const third = useIdePanels({ storage })
+  third.onProjectOpened()
+  await whenSettled()
+  expect(third.regionPanes()).toEqual({ left: null, right: null })
+  expect(third.regionReopenPane('right')).toBe('search')
+})
+
+it('uses a safe first-project default when saved sidebar layout is corrupt', async () => {
+  const panels = useIdePanels({
+    storage: { read: () => '{broken', write: () => {} },
+    primarySide: () => 'right'
+  })
+  panels.onProjectOpened()
+  await whenSettled()
+  expect(panels.regionPanes()).toEqual({ left: null, right: 'explorer' })
+})

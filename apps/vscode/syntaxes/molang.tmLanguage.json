@@ -1,0 +1,33 @@
+{
+  "scopeName": "source.molang",
+  "patterns": [
+    {
+      "name": "string.quoted.single",
+      "match": "'[^']*'"
+    },
+    {
+      "name": "keyword.control",
+      "match": "\\b(?:return|break|continue|loop|for_each)\\b"
+    },
+    {
+      "name": "constant.language",
+      "match": "\\b(?:true|false)\\b"
+    },
+    {
+      "name": "support.function",
+      "match": "\\b(?:math|query|q)\\.[\\w.]+"
+    },
+    {
+      "name": "variable.other",
+      "match": "\\b(?:v|variable|temp|t|context|c|array|geometry|texture|material)\\.[\\w.]+"
+    },
+    {
+      "name": "constant.numeric",
+      "match": "(?<![\\w.])-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)\\b"
+    },
+    {
+      "name": "keyword.operator",
+      "match": "[-+*/%?:=!<>&|]+"
+    }
+  ]
+}

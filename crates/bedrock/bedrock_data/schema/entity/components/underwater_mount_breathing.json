@@ -1,0 +1,7 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Underwater Mount Breathing",
+	"type": "object",
+	"properties": {},
+	"additionalProperties": false
+}

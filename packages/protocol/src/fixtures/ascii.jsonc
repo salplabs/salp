@@ -1,0 +1,18 @@
+// Minecraft entity
+{
+  "format_version": "1.20.0",
+  /* block
+     comment */
+  "minecraft:entity": {
+    "description": { "identifier": "demo:pig", "is_spawnable": true },
+    "components": {
+      "minecraft:scale": { "value": 1.5 },
+      "minecraft:health": { "value": 10, "max": 10 },
+      "esc\"aped": "line\nnext \u00e9",
+      "dup": 1,
+      "dup": [0, -2, 3e2, null, false],
+    },
+  },
+  "list": [[], {}, [1, [2, [3]]]],
+  "k0": 0, "k1": 1, "k2": 2, "k3": 3, "k4": 4, "k5": 5, "k6": 6, "k7": 7, "k8": 8, "k9": 9
+}

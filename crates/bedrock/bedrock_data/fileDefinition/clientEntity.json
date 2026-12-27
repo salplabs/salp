@@ -1,0 +1,47 @@
+{
+	"id": "clientEntity",
+	"molangContext": "molang/contexts.json#/definitions/clientEntity",
+	"icon": "mdi-minecraft",
+	"detect": {
+		"packType": "resourcePack",
+		"scope": "entity/",
+		"matcher": ["entity/**/*", "entity/*"],
+		"fileContent": ["minecraft:client_entity"],
+		"fileExtensions": [".json"]
+	},
+
+	"schema": "file:///data/packages/minecraftBedrock/schema/clientEntity/main.json",
+	"lightningCache": "clientEntity.json",
+
+
+	"documentation": {
+		"baseUrl": "https://bedrock.dev/docs/stable/Entities#Client%20Entity%20Documentation",
+		"supportsQuerying": false
+	},
+	"highlighterConfiguration": {
+		"variables": ["description"],
+		"typeIdentifiers": ["format_version"],
+		"definitions": [
+			"animations",
+			"scripts",
+			"render_controllers",
+			"materials",
+			"textures",
+			"geometry",
+			"spawn_egg",
+			"particle_effects",
+			"particle_emitters",
+			"sound_effects"
+		]
+	},
+	"packSpiderSeed": false,
+	"feature": {
+		"parts": ["clientAnimation", "clientAnimationController", "geometry", "itemTexture", "particle", "renderController", "soundDefinition", "texture"],
+		"sameAs": ["entity"]
+	},
+	"featureView": {
+		"category": "Client Entities",
+		"label": "Client",
+		"folderLabel": "Client Definitions"
+	}
+}

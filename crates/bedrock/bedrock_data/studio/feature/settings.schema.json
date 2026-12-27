@@ -1,0 +1,191 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://salp.app/schemas/studio/feature/settings.schema.json",
+  "title": "Feature settings",
+  "description": "Values Create Feature offers to change when it copies a feature, per member kind (a file definition). A feature's settings are those of every member it owns.",
+  "type": "object",
+  "required": [
+    "kinds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "kinds": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/kind"
+      }
+    }
+  },
+  "definitions": {
+    "kind": {
+      "type": "object",
+      "required": [
+        "scopes",
+        "settings"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scopes": {
+          "description": "Objects that hold components, such as the base components, component groups and permutations.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "pointer",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Stable key of an occurrence here, after `@` in a setting key (`health@minecraft:pig_baby`). `{key}` is the matched `*`; `{<labelFrom>}` reads a string beside it. The first scope is where a setting the base lacks is added.",
+                "type": "string",
+                "minLength": 1
+              },
+              "pointer": {
+                "description": "JSON Pointer to a components object; `*` matches every key or array item.",
+                "type": "string"
+              },
+              "label": {
+                "description": "Shown beside a value found here. `{key}` is the matched `*`; `{<labelFrom>}` reads a string beside it.",
+                "type": "string"
+              },
+              "labelFrom": {
+                "description": "Property of the object `*` matched whose string fills the label.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/setting"
+          }
+        }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "group",
+        "type"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "component",
+            "paths"
+          ]
+        },
+        {
+          "required": [
+            "pointer"
+          ]
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9]*$",
+          "description": "Setting key: applies to every occurrence of the setting."
+        },
+        "label": {
+          "type": "string"
+        },
+        "group": {
+          "description": "Section the setting is shown in, such as `Combat`, `Movement`, `Physics`, `Drops` or `Appearance`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "component": {
+          "description": "Component name looked up in every scope.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Pointers inside the component, tried in order; the first value of the setting's type is used. An empty string is the component value itself.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "linked": {
+          "description": "Pointers inside the component that receive the same value when they exist, such as a maximum beside a current value.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "template": {
+          "description": "The component a copy gets when the base lacks it; the setting value replaces the first path and its linked paths. Without one, the component is built from those paths alone."
+        },
+        "pointer": {
+          "description": "An absolute JSON Pointer for a value outside components.",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "number",
+            "boolean",
+            "text",
+            "resource",
+            "color"
+          ],
+          "description": "`resource` is a pack-relative path of `resource.fileType`; `color` is a `#rrggbb` string."
+        },
+        "resource": {
+          "type": "object",
+          "required": [
+            "fileType"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "fileType": {
+              "description": "File type the value names, such as `lootTable`.",
+              "type": "string"
+            }
+          }
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "resource"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "resource"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

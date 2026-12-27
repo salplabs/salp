@@ -1,0 +1,61 @@
+# Solid rules
+
+Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses Solid 2, which behaves differently from Solid 1.
+
+## State
+
+- **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.
+- **Set the initial value when you create a signal or store.** Don't write to it later in the same setup.
+- **Effects have two parts**, `createEffect(compute, apply)`. Read every value in `compute`. If you return a whole store and read its fields in `apply`, the effect won't run when they change.
+- **Clean up in `onSettled`.** Return a cleanup function for every listener, timer and observer.
+- **Read a JSX slot once.** To check whether a slot is filled and also render it, use `children(() => props.children)`. Each read can create the content again.
+- **Load data with `createMemo(() => promise)`**, and show it inside `Loading` and `Errored`. Use `refresh` to try again. Give the memo a `loadingValue` if setup code reads it straight away.
+- **After an `await`, check that the project and file are still the same**, or use `CapturedOperation`. An answer for a closed file must never show up in the next one.
+- **Use `createOptimistic` only for state you can undo.** Never show a file as saved before it is.
+- Solid freezes objects in stores. Wrap class instances and other data you don't want tracked in `markRaw`.
+- Never hide a Solid warning. It points to a bug.
+
+## Loading
+
+- Studios load when someone opens one. `apps/ide/build/check_web_build.mjs` fails the build if one ends up in the startup code.
+- Show a loading state only where something is loading, not over the whole app.
+
+## Components
+
+- Look in the gallery (`pnpm dev:ui`) before you build something new. If two places need the same thing, add it to `packages/ui` and the gallery.
+- `packages/ui` handles looks and interaction only. Commands, files and storage belong to the app.
+- Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words. Put explanations in visible text.
+- In menus, pass icons by name (`iconName`). Icons created in an event handler don't work.
+- When you add your own ref to a trigger button, keep the one it already has: `[ownRef, attributes.ref]`. Otherwise the menu opens in the wrong place.
+- Put related menu buttons in a `MenuGroup`, so that hovering switches between open menus.
+- A dialog or menu gives focus back when it closes. Open the next one in `onAfterClose`.
+- Use `FilePicker` instead of a hidden `<input type="file">`.
+- Scroll lists with their own `scrollToItem`. The browser's `scrollIntoView` can scroll the whole page.
+- A `Tree` needs `rowDisabled` as well as `disabled` on its `TreeRow`.
+- A tab or list must not call `onValueChange` because its items changed, only when the user picks one.
+- To stop an image from being dragged, write `draggable="false"`. The boolean `false` does nothing.
+
+## Styling
+
+- Use Tailwind classes and the `--salp-*` colors. `packages/ui/src/styles.css` holds only theme values and animations. Don't import `@ui-sdk/core/web.css`.
+- Use the text sizes and corner radii listed in the [UI README](../packages/ui/README.md#sizes), not pixel values.
+- Hovered rows get a light fill and selected rows a subtle orange one. Selected text doesn't become bold or orange.
+- Show keyboard focus with the shared focus colors, not an outline or a glow.
+- Each group of editor tabs is its own floating `Surface`. Don't put several groups on one.
+- Labels are in sentence case. Don't use spaced-out capitals.
+- Prefer CSS for animations and respect `prefers-reduced-motion`. A command must never wait for an animation. Dragging and resizing follow the pointer without any animation.
+
+## Check
+
+```sh
+pnpm -C apps/ide typecheck
+pnpm -C apps/ide test <file>
+pnpm -C apps/ide test:solid-lint      # wrong use of Solid 2
+pnpm -C apps/ide test:attribution     # slow or stuck async updates
+pnpm -C packages/ui check:architecture
+```
+
+## Update Solid or ui-sdk
+
+- Solid's signals, renderer and compiler must have the same version, and `@ui-sdk/solid` must support it.
+- Update `@ui-sdk/core` and `@ui-sdk/solid` together. Then try pickers, menus inside dialogs, and tooltips in the gallery.

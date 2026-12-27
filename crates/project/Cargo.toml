@@ -1,0 +1,80 @@
+[package]
+name = "salp_project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Salp build engine: config, module graph, and orchestration"
+
+[features]
+default = ["native", "build"]
+# Nonexecuting project utilities are available without the build engine.
+build = ["dep:salp_pipeline", "dep:salp_cache", "dep:salsa", "dep:salp_source", "dep:salp_bundler", "dep:web-time"]
+native = [
+    "salp_fs/native",
+    "salp_workspace/native",
+    "dep:tokio",
+    "dep:rayon",
+]
+wasm = ["salp_fs/wasm", "salp_workspace/wasm"]
+
+[dependencies]
+salp_bedrock_data.workspace = true
+salp_protocol.workspace = true
+salp_export = { workspace = true }
+salp_project_config = { workspace = true }
+salp_pipeline = { workspace = true, optional = true }
+salp_source = { workspace = true, optional = true }
+salp_bundler = { workspace = true, optional = true }
+salp_workspace = { workspace = true }
+salp_cache = { workspace = true, optional = true }
+salsa = { workspace = true, optional = true }
+salp_fs = { workspace = true }
+salp_json = { workspace = true }
+camino = { workspace = true }
+globset = { workspace = true }
+icu_normalizer = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+futures-util = { workspace = true }
+thiserror = { workspace = true }
+miette = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+web-time = { workspace = true, optional = true }
+uuid = { workspace = true }
+tokio = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+salp_fs = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+criterion = { workspace = true }
+salp_std = { workspace = true, features = ["native-quickjs"] }
+tempfile = "3.27.0"
+
+[[bench]]
+name = "build_pipeline"
+harness = false
+required-features = ["build", "native"]
+
+[[bench]]
+name = "disk"
+harness = false
+required-features = ["build", "native"]
+
+[[bench]]
+name = "generated"
+harness = false
+required-features = ["build", "native"]
+
+[[bench]]
+name = "config_rollback"
+harness = false
+required-features = ["build", "native"]
+
+[[bench]]
+name = "source_capture"
+harness = false
+required-features = ["build"]

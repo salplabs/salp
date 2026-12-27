@@ -1,0 +1,35 @@
+/*
+ * First paint before the workbench mounts. There is no splash: the page shows the
+ * shell's own backdrop until the shell renders over it, so the hand-off is seamless.
+ * The canvas values mirror --salp-canvas in solid/app-shell.tokens.css.
+ */
+:root {
+  --salp-shell-glow: color-mix(in oklab, #efaa22 26%, transparent);
+  --salp-shell-glow-far: color-mix(in oklab, #db3828 12%, transparent);
+  --salp-startup-canvas: oklch(94.5% 0.006 36);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --salp-shell-glow: color-mix(in oklab, #efaa22 13%, transparent);
+  --salp-shell-glow-far: color-mix(in oklab, #db3828 11%, transparent);
+  --salp-startup-canvas: oklch(14.7% 0.004 49.3);
+}
+
+html {
+  background: var(--salp-startup-canvas);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(72rem 26rem at 12% 0, var(--salp-shell-glow), transparent 70%),
+    radial-gradient(64rem 30rem at 92% 100%, var(--salp-shell-glow-far), transparent 70%),
+    var(--salp-startup-canvas);
+}
+
+.salp-startup-drag {
+  position: fixed;
+  inset: 0;
+}

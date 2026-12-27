@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Salp browser host example</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem;
+        max-width: 40rem;
+        line-height: 1.5;
+      }
+      button {
+        margin-right: 0.5rem;
+      }
+      pre {
+        background: #f4f4f4;
+        padding: 1rem;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Salp browser host</h1>
+    <p>
+      Requires a browser with the File System Access API. Pack
+      <code>@salpland/salp-wasm</code> locally with
+      <code>pnpm package:wasm</code>, then serve the repository root and open
+      <code>/examples/browser-host/</code>.
+    </p>
+    <button id="build">Open folder and build (release)</button>
+    <pre id="out">Ready.</pre>
+    <script type="module">
+      const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+      const button = document.getElementById("build");
+      const out = document.getElementById("out");
+      const log = (value) => {
+        out.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+      };
+      worker.onmessage = ({ data }) => {
+        log(data);
+        button.disabled = false;
+      };
+      worker.onerror = (error) => {
+        log(error.message);
+        button.disabled = false;
+      };
+      if (!window.showDirectoryPicker) {
+        button.disabled = true;
+        log("This browser does not support the File System Access API. Try Chromium.");
+      }
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const root = await window.showDirectoryPicker({ mode: "readwrite" });
+          worker.postMessage({ root });
+        } catch (error) {
+          log(error?.message ?? String(error));
+          button.disabled = false;
+        }
+      };
+    </script>
+  </body>
+</html>

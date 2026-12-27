@@ -1,0 +1,34 @@
+{
+	"allOf": [
+		{
+			"$ref": "./projectile.json"
+		},
+		{
+			"properties": {
+				"on_hit": {
+					"properties": {
+						"impact_damage": {
+							"properties": {
+								"scale_damage_with_difficulty": {
+									"type": "boolean",
+									"default": true,
+									"description": "Scales impact damage dealt to players by mob-fired projectiles with world difficulty."
+								},
+								"death_message_override": {
+									"type": "string",
+									"minLength": 1,
+									"description": "Localization key for a lethal impact. %1$s is the victim and %2$s is the projectile's owner or the projectile."
+								}
+							}
+						}
+					}
+				}
+			},
+			"dependencies": {
+				"on_expire": [
+					"lifetime"
+				]
+			}
+		}
+	]
+}

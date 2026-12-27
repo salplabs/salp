@@ -1,0 +1,498 @@
+//! The compiled index walk gives the same values as the original walker, which
+//! re-resolved references and re-read schema keywords at every instance node.
+use super::*;
+use crate::schema_keywords::IndexDeclaration;
+use crate::SchemaIndexValue;
+use serde_json::json;
+
+/// The walker `IndexSchemaGraph` replaced, kept verbatim except that its
+/// per-document reach answers live in `reach` instead of a catalog cache.
+struct Legacy<'c> {
+    catalog: &'c BedrockCatalog,
+    reach: HashMap<String, bool>,
+}
+
+impl Legacy<'_> {
+    fn values(
+        catalog: &BedrockCatalog,
+        definition_id: &str,
+        instance: &Value,
+    ) -> Vec<SchemaIndexValue> {
+        let definition = catalog
+            .definitions
+            .iter()
+            .find(|definition| definition.id == definition_id)
+            .unwrap();
+        let schema = catalog.schemas.raw(&definition.schema).unwrap().to_value();
+        let mut legacy = Legacy {
+            catalog,
+            reach: HashMap::new(),
+        };
+        let mut output = Vec::new();
+        let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
+        legacy.walk(
+            &schema,
+            &definition.schema,
+            definition_id,
+            instance,
+            "",
+            &mut HashSet::new(),
+            &mut budget,
+            &mut output,
+        );
+        output.sort_by(|a, b| {
+            (&a.cache_key, &a.path, &a.value).cmp(&(&b.cache_key, &b.path, &b.value))
+        });
+        output.dedup();
+        output
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        &mut self,
+        schema: &Value,
+        schema_path: &str,
+        kind: &str,
+        value: &Value,
+        pointer: &str,
+        visited: &mut HashSet<String>,
+        budget: &mut usize,
+        output: &mut Vec<SchemaIndexValue>,
+    ) {
+        if *budget == 0 || pointer.split('/').count() > MAX_SCHEMA_PROPERTY_TRAVERSAL_DEPTH {
+            return;
+        }
+        *budget -= 1;
+        if let Some(marker) = schema.get("x-salp-index") {
+            if let Ok(declaration) = IndexDeclaration::deserialize(marker) {
+                if declaration
+                    .kind
+                    .as_deref()
+                    .is_none_or(|declared| declared == kind)
+                {
+                    if let Some(value) = value.as_str() {
+                        output.push(SchemaIndexValue {
+                            range: None,
+                            cache_key: declaration.key.into_owned(),
+                            path: pointer.into(),
+                            value: value.into(),
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+            if let Some((path, _, target)) = self.catalog.resolve_schema_ref(schema_path, reference)
+            {
+                let fragment = reference
+                    .split_once('#')
+                    .map_or("", |(_, fragment)| fragment);
+                let id = format!("{path}#{fragment}");
+                if self.reference_may_index(&id) && visited.insert(format!("{id}@{pointer}")) {
+                    self.walk(
+                        &target.to_value(),
+                        path,
+                        kind,
+                        value,
+                        pointer,
+                        visited,
+                        budget,
+                        output,
+                    );
+                }
+            }
+        }
+        if let Some(object) = value.as_object() {
+            for (name, value) in object {
+                let child_pointer =
+                    format!("{pointer}/{}", name.replace('~', "~0").replace('/', "~1"));
+                if let Some(names) = schema.get("propertyNames") {
+                    self.walk(
+                        names,
+                        schema_path,
+                        kind,
+                        &Value::String(name.clone()),
+                        &child_pointer,
+                        visited,
+                        budget,
+                        output,
+                    );
+                }
+                let mut matched = false;
+                if let Some(child) = schema
+                    .get("properties")
+                    .and_then(|properties| properties.get(name))
+                {
+                    matched = true;
+                    self.walk(
+                        child,
+                        schema_path,
+                        kind,
+                        value,
+                        &child_pointer,
+                        visited,
+                        budget,
+                        output,
+                    );
+                }
+                if let Some(patterns) = schema.get("patternProperties").and_then(Value::as_object) {
+                    for (pattern, child) in patterns {
+                        if self.catalog.pattern_matches(pattern, name) {
+                            matched = true;
+                            self.walk(
+                                child,
+                                schema_path,
+                                kind,
+                                value,
+                                &child_pointer,
+                                visited,
+                                budget,
+                                output,
+                            );
+                        }
+                    }
+                }
+                if !matched {
+                    if let Some(child) = schema.get("additionalProperties") {
+                        self.walk(
+                            child,
+                            schema_path,
+                            kind,
+                            value,
+                            &child_pointer,
+                            visited,
+                            budget,
+                            output,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(items) = value.as_array() {
+            if let Some(schema_items) = schema.get("items") {
+                for (index, value) in items.iter().enumerate() {
+                    let child = schema_items
+                        .as_array()
+                        .and_then(|schemas| schemas.get(index))
+                        .unwrap_or(schema_items);
+                    self.walk(
+                        child,
+                        schema_path,
+                        kind,
+                        value,
+                        &format!("{pointer}/{index}"),
+                        visited,
+                        budget,
+                        output,
+                    );
+                }
+            }
+        }
+        for keyword in ["allOf", "anyOf", "oneOf"] {
+            for branch in schema
+                .get(keyword)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                self.walk(
+                    branch,
+                    schema_path,
+                    kind,
+                    value,
+                    pointer,
+                    visited,
+                    budget,
+                    output,
+                );
+            }
+        }
+        if let Some(condition) = schema.get("if") {
+            let condition = SchemaArc::from_value(condition);
+            let branches: &[&str] = match schema_condition_matches(condition.get(), Some(value)) {
+                Some(true) => &["then"],
+                Some(false) => &["else"],
+                None => &["then", "else"],
+            };
+            for keyword in branches {
+                if let Some(branch) = schema.get(*keyword) {
+                    self.walk(
+                        branch,
+                        schema_path,
+                        kind,
+                        value,
+                        pointer,
+                        visited,
+                        budget,
+                        output,
+                    );
+                }
+            }
+        }
+    }
+
+    fn reference_may_index(&mut self, id: &str) -> bool {
+        let document = id.split_once('#').map_or(id, |(document, _)| document);
+        if let Some(known) = self.reach.get(document) {
+            return *known;
+        }
+        let mut visited = HashSet::from([document.to_owned()]);
+        let mut queue = std::collections::VecDeque::from([document.to_owned()]);
+        while let Some(key) = queue.pop_front() {
+            let known = self.reach.get(&key).copied();
+            if known == Some(false) {
+                continue;
+            }
+            if known == Some(true) || self.catalog.schemas.declares_index(&key) {
+                self.reach.insert(document.to_owned(), true);
+                return true;
+            }
+            let Ok(raw) = self.catalog.schemas.raw(&key).map(|raw| raw.to_value()) else {
+                continue;
+            };
+            let mut references = Vec::new();
+            index_graph::collect_document_references(&raw, &mut references);
+            for reference in references {
+                let target = schema_reference_key(&key, reference);
+                if visited.insert(target.clone()) {
+                    queue.push_back(target);
+                }
+            }
+        }
+        for key in visited {
+            self.reach.insert(key, false);
+        }
+        false
+    }
+}
+
+fn large_entity() -> Value {
+    let groups = (0..250)
+        .map(|index| {
+            (
+                format!("group_{index}"),
+                json!({"minecraft:scale":{"value":index}}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    json!({
+        "format_version": "1.20.0",
+        "minecraft:entity": {
+            "description": {"identifier": "demo:bench", "is_spawnable": true},
+            "component_groups": groups,
+            "components": {"minecraft:movement": {"value": 0.25}},
+            "events": {"demo:grow": {"add": {"component_groups": ["group_1"]}}}
+        }
+    })
+}
+
+fn sample_documents() -> Vec<Value> {
+    let mut documents = vec![large_entity()];
+    let roots = [
+        "minecraft:entity",
+        "minecraft:item",
+        "minecraft:block",
+        "minecraft:client_entity",
+        "minecraft:client_biome",
+        "minecraft:biome",
+        "minecraft:jigsaw",
+        "minecraft:template_pool",
+        "minecraft:structure_set",
+        "minecraft:processor_list",
+        "minecraft:color_grading_settings",
+        "minecraft:water_settings",
+        "minecraft:lighting_settings",
+        "minecraft:atmosphere_settings",
+        "minecraft:voxel_shape",
+        "particle_effect",
+    ];
+    for version in ["1.16.0", "1.20.80", "1.21.70", "1.26.20"] {
+        for root in roots {
+            documents.push(json!({
+                "format_version": version,
+                root: {
+                    "description": {"identifier": "demo:sample", "basic_render_parameters": {}},
+                    "identifier": "demo:inline",
+                    "components": {"minecraft:geometry": "geometry.sample", "minecraft:scale": {"value": 1}},
+                    "permutations": [{"condition": "q.block_state('demo:on')", "components": {}}],
+                    "states": {"demo:on": [false, true]}
+                }
+            }));
+        }
+    }
+    documents.push(
+        json!({"format_version": "1.26.40", "minecraft:poi_block": {"identifier": "demo:poi"}}),
+    );
+    documents.push(json!({"identifier": "demo:root", "tags": ["a", "b"]}));
+    documents.push(json!("demo:string"));
+    documents
+}
+
+#[test]
+fn compiled_index_walk_matches_the_original_walker_on_bundled_schemas() {
+    let catalog = BedrockCatalog::bundled().unwrap();
+    let documents = sample_documents();
+    let mut nonempty = BTreeSet::new();
+    for definition in catalog.definitions.iter() {
+        if catalog.schemas.raw(&definition.schema).is_err() {
+            continue;
+        }
+        for document in &documents {
+            let expected = Legacy::values(&catalog, &definition.id, document);
+            let parsed = salp_json::JsonDocument::parse(document.to_string());
+            let actual = catalog.schema_index_values(&definition.id, parsed.root().unwrap());
+            assert_eq!(actual, expected, "{} on {document}", definition.id);
+            if !actual.is_empty() {
+                nonempty.insert(definition.id.clone());
+            }
+        }
+    }
+    for kind in ["entity", "item", "block"] {
+        assert!(nonempty.contains(kind), "no {kind} values in {nonempty:?}");
+    }
+}
+
+#[test]
+fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
+    let mut catalog = BedrockCatalog::bundled().unwrap();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "entity/main.json".into(),
+        json!({
+            "definitions": {
+                "tree": {
+                    "properties": {
+                        "name": {"x-salp-index": {"key": "name"}},
+                        "children": {"items": {"$ref": "#/definitions/tree"}}
+                    }
+                }
+            },
+            "properties": {
+                "identifier": {"x-salp-index": {"kind": "entity", "key": "identifier"}},
+                "other": {"x-salp-index": {"kind": "item", "key": "other"}},
+                "events": {"propertyNames": {"x-salp-index": {"key": "event"}}},
+                "a~b/c": {"x-salp-index": {"key": "escaped"}},
+                "tree": {"$ref": "#/definitions/tree"},
+                "pair": {"items": [{"x-salp-index": {"key": "first"}}, {}]},
+                "mode": {
+                    "if": {"properties": {"kind": {"const": "a"}}},
+                    "then": {"properties": {"value": {"x-salp-index": {"key": "a"}}}},
+                    "else": {"properties": {"value": {"x-salp-index": {"key": "b"}}}}
+                }
+            },
+            "patternProperties": {"^tag_": {"x-salp-index": {"key": "tag"}}},
+            "additionalProperties": {"anyOf": [{"x-salp-index": {"key": "extra"}}]}
+        }),
+    )]));
+    let document = json!({
+        "identifier": "demo:example",
+        "other": "demo:other",
+        "events": {"demo:tick": {}, "demo:tock": {}},
+        "a~b/c": "escaped",
+        "tree": {"name": "root", "children": [{"name": "leaf", "children": [{"name": "deep"}]}]},
+        "pair": ["first", "second"],
+        "mode": {"kind": "a", "value": "chosen"},
+        "tag_one": "tagged",
+        "loose": "extra"
+    });
+    let expected = Legacy::values(&catalog, "entity", &document);
+    assert_eq!(expected.len(), 11, "{expected:#?}");
+    let parsed = salp_json::JsonDocument::parse(document.to_string());
+    assert_eq!(
+        catalog.schema_index_values("entity", parsed.root().unwrap()),
+        expected
+    );
+}
+
+#[test]
+fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
+    let mut catalog = BedrockCatalog::bundled().unwrap();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "entity/main.json".into(),
+        json!({
+            "properties": {
+                "ignored": {},
+                "a~/b": {"x-salp-index": {"key": "name"}},
+                "other": {"x-salp-index": {"kind": "item", "key": "other"}}
+            }
+        }),
+    )]));
+    let parsed =
+        salp_json::JsonDocument::parse(r#"{"a~/b":"old","ignored":"skip","a~\u002fb":"new"}"#);
+    let values = catalog.schema_index_values("entity", parsed.root().unwrap());
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].path, "/a~0~1b");
+    assert_eq!(values[0].value, "new");
+}
+
+#[test]
+fn nested_pattern_matches_keep_the_parent_walks_remaining_children() {
+    let mut catalog = BedrockCatalog::bundled().unwrap();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "entity/main.json".into(),
+        json!({
+            "patternProperties": {
+                "^branch": {
+                    "properties": {"x": {"x-salp-index": {"key": "named"}}},
+                    "patternProperties": {".*": {"x-salp-index": {"key": "inner"}}}
+                },
+                ".*": {
+                    "anyOf": [
+                        {"x-salp-index": {"key": "outer"}},
+                        {"properties": {"x": {"x-salp-index": {"key": "second"}}}}
+                    ]
+                }
+            }
+        }),
+    )]));
+    let document = json!({"branch_one": {"x": "one", "y": "two"}, "branch_two": {"x": "three"}, "tail": "four"});
+    let expected = Legacy::values(&catalog, "entity", &document);
+    assert!(expected
+        .iter()
+        .any(|value| value.cache_key == "second" && value.value == "three"));
+    let parsed = salp_json::JsonDocument::parse(document.to_string());
+    assert_eq!(
+        catalog.schema_index_values("entity", parsed.root().unwrap()),
+        expected
+    );
+}
+
+#[test]
+fn source_references_match_the_parsed_bundled_schemas() {
+    let mut scratch = String::new();
+    let mut compared = 0;
+    for (key, text) in crate::compiled::json_sources() {
+        let Ok(value) = super::sources::parse(key, text) else {
+            continue;
+        };
+        let text = std::str::from_utf8(text).unwrap();
+        let mut parsed = Vec::new();
+        index_graph::collect_document_references(&value, &mut parsed);
+        let mut parsed = parsed.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let mut scanned = Vec::new();
+        schema_reach::for_each_document_reference(text, &mut scratch, |document| {
+            scanned.push(document.to_owned());
+        });
+        parsed.sort_unstable();
+        scanned.sort_unstable();
+        assert_eq!(scanned, parsed, "{key}");
+        compared += 1;
+    }
+    assert!(compared > 1000, "{compared} documents");
+}
+
+#[test]
+fn reachability_matches_the_original_search_on_bundled_schemas() {
+    let catalog = BedrockCatalog::bundled().unwrap();
+    let reach = catalog.schemas.reach();
+    let mut legacy = Legacy {
+        catalog: &catalog,
+        reach: HashMap::new(),
+    };
+    let mut reaching = 0;
+    for key in catalog.schemas.keys() {
+        let reaches = reach.reaches(reach.id(&key).unwrap());
+        assert_eq!(reaches, legacy.reference_may_index(&key), "{key}");
+        reaching += usize::from(reaches);
+    }
+    assert!(reaching > 0);
+}

@@ -1,0 +1,20 @@
+{
+	"id": "lang",
+	"shared": true,
+	"type": "text",
+	"icon": "mdi-web",
+	"detect": {
+		"packType": ["behaviorPack", "resourcePack", "skinPack"],
+		"scope": "texts/",
+		"matcher": "texts/**/*",
+		"fileExtensions": [".lang"]
+	},
+
+	"formatOnSaveCapable": false,
+	"lightningCache": "lang.json",
+	"featureView": {
+		"category": "Translations",
+		"label": "Translation",
+		"folderLabel": "Translations"
+	}
+}

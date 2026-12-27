@@ -1,0 +1,113 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "array",
+	"items": {
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"wants": {
+				"type": "array",
+				"maxItems": 2,
+				"minItems": 1,
+				"items": {
+					"$ref": "#/definitions/tradeItem"
+				}
+			},
+			"gives": {
+				"type": "array",
+				"maxItems": 1,
+				"minItems": 1,
+				"items": {
+					"$ref": "#/definitions/tradeItem"
+				}
+			},
+			"trader_exp": {
+				"type": "number"
+			},
+			"max_uses": {
+				"type": "integer"
+			},
+			"reward_exp": {
+				"type": "boolean"
+			}
+		}
+	},
+	"definitions": {
+		"tradeItem": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"item": {
+					"$ref": "../general/reference/identifiers.json#/definitions/item_identifiers"
+				},
+				"quantity": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "object",
+							"properties": {
+								"min": {
+									"type": "integer"
+								},
+								"max": {
+									"type": "integer"
+								}
+							}
+						}
+					]
+				},
+				"functions": {
+					"$ref": "../lootTable/functions.json"
+				},
+				"price_multiplier": {
+					"type": "number"
+				},
+				"filters": {
+					"$ref": "../entity/general/filter.json"
+				},
+				"choice": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"additionalProperties": false,
+						"properties": {
+							"item": {
+								"$ref": "../general/reference/identifiers.json#/definitions/item_identifiers"
+							},
+							"quantity": {
+								"anyOf": [
+									{
+										"type": "integer"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"min": {
+												"type": "integer"
+											},
+											"max": {
+												"type": "integer"
+											}
+										}
+									}
+								]
+							},
+							"functions": {
+								"$ref": "../lootTable/functions.json"
+							},
+							"price_multiplier": {
+								"type": "number"
+							},
+							"filters": {
+								"$ref": "../entity/general/filter.json"
+							}
+						}
+					},
+					"minItems": 1
+				}
+			}
+		}
+	}
+}

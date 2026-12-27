@@ -1,0 +1,48 @@
+{
+  "name": "@salpland/salp-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Salp browser build API over the File System Access API",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/salpland/salp"
+  },
+  "files": [
+    "generated/workspace",
+    "generated/world",
+    "generated/data",
+    "deferred.js",
+    "generated/frame.js",
+    "wasm-urls.js",
+    "wasm-urls.d.ts"
+  ],
+  "type": "module",
+  "exports": {
+    "./workspace": {
+      "types": "./generated/workspace/salp_wasm_workspace.d.ts",
+      "import": "./generated/workspace/salp_wasm_workspace.js"
+    },
+    "./world": {
+      "types": "./generated/world/salp_wasm_world.d.ts",
+      "import": "./generated/world/salp_wasm_world.js"
+    },
+    "./frame": "./generated/frame.js",
+    "./bedrock-data": "./generated/data/bedrock-data.js",
+    "./wasm-urls": {
+      "types": "./wasm-urls.d.ts",
+      "import": "./wasm-urls.js"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs build",
+    "test": "vp test --project unit",
+    "verify": "node scripts/build.mjs verify",
+    "package": "node scripts/build.mjs package"
+  },
+  "devDependencies": {
+    "adm-zip": "^0.6.1",
+    "cross-spawn": "^8.0.0",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

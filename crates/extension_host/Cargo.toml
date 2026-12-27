@@ -1,0 +1,33 @@
+[package]
+name = "salp_extension_host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Runs Salp language extensions: linked Rust or WebAssembly guests"
+
+[features]
+# `testing::yaml_guest`, for tests in other crates.
+testing = []
+
+[dependencies]
+salp_extension.workspace = true
+salp_json.workspace = true
+salp_project_config.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+salp_host.workspace = true
+salp_protocol.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+wasmtime = { version = "52.0.1", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.108"
+wasm-bindgen = "0.2.131"
+
+[dev-dependencies]
+salp_extension_host = { path = ".", features = ["testing"] }
+salp_extension_yaml = { workspace = true, features = ["language"] }
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["macros", "rt"] }

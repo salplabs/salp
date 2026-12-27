@@ -1,0 +1,10 @@
+[package]
+name = "salp_syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared source spans, typed indices, issues and trivia for Salp language parsers"
+
+[dependencies]
+memchr.workspace = true

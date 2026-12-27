@@ -1,0 +1,159 @@
+---
+title: Custom block
+headline: How to make a custom block in Minecraft Bedrock
+description: 'Make a custom Minecraft Bedrock block in Salp, free in your browser: model it, paint it, make it glow, turn it to the player and build the add-on.'
+download: lure-lamp
+---
+
+This is the Lure Lamp: an anglerfish's lantern on a slab of deepslate. It glows in the dark, and it always looks at whoever put it down. In this guide you make it in Salp, from an empty project to an add-on (or "addon", as most people type it) that opens in Minecraft.
+
+You need nothing but [the web app](https://edit.salp.app). There is nothing to install, no account, and your project stays on your device.
+
+## Start a project
+
+1. Open [Salp](https://edit.salp.app) and choose **Create a new project**, or **New project** if you already have one.
+2. Name it. This one is called Strange Depths.
+3. Under **More options**, set the **Namespace** to `depths`, or to a short word of your own. It goes in front of every name in your add-on, so your block becomes `depths:lure_lamp`.
+4. Choose **Create project**.
+
+If you already made [a custom mob](/guides/custom-mob), use that project. One add-on can hold both.
+
+<Scene guide="custom-block">
+<Step still="custom-block/shape.webp" alt="The unpainted Lure Lamp in grey, with its base, stalk and lantern floating apart">
+
+## Shape it in Model Studio
+
+Select `RP` in the Explorer, choose **New File…** and type `models/blocks/lure_lamp.geo.json`. It opens in [Model Studio](/docs/app/studios/model-studio) as an empty model.
+
+![Model Studio with the Lure Lamp's bones on the left, the model in the middle and the settings of the lantern on the right](./studio-shape.webp)
+
+**+** in the Parts panel adds a **Bone** or a **Cube**. Cubes are the shape, and bones are the groups they sit in. The Lure Lamp has three bones and five cubes:
+
+- `base`: one flat cube.
+- `stalk`: the post and the hook at its top.
+- `lantern`: the socket and the bulb.
+
+The bones stand side by side, none inside another. A block doesn't move, so they only keep the list tidy.
+
+While you build, two things matter:
+
+- **Stay on the grid.** 16 units make one block, and the block stands on 0. From −8 to 8 on **X** and **Z** is the space it owns.
+- **Build the front toward north**, the side marked **−Z**. You need to know where the front is to turn it to the player.
+
+A model without a texture is drawn in red. That is about to change.
+
+### Turn the model into a block
+
+The card at the top of Parts connects your shape to the game:
+
+<div class="small-shot">
+
+![The card Use this model in the game, with Block selected and the identifier depths:lure_lamp](./studio-setup.webp)
+
+</div>
+
+Select **Block** and choose **Create block**. Salp writes the block file, makes a texture and names that texture in `terrain_texture.json`, the list that blocks take their textures from.
+
+</Step>
+<Step still="custom-block/paint.webp" alt="The Lure Lamp painted in dark teal, with an amber bulb and two sleepy eyes in its base">
+
+## Paint it
+
+Your block now wears a template with a different color for each side. Select the texture in Parts, turn on **Paint on model** and draw where you want the color to be.
+
+![The Lure Lamp's texture selected in Model Studio, with its UV map and the brush on the right](./studio-paint.webp)
+
+Three habits make a block look at home in Minecraft:
+
+- **Use few colors.** Three or four shades of teal are enough for the whole stalk.
+- **Shift the hue as well as the brightness.** The teal turns blue in the shadows, and the amber turns orange.
+- **Keep one pixel the same size everywhere.** One unit of the model is one pixel of the texture.
+
+You can paint the whole texture right here. If you miss layers or palettes, **Edit Texture** opens the same image in [Texture Studio](/docs/app/studios/texture-studio).
+
+</Step>
+<Step still="custom-block/glow.webp" alt="The Lure Lamp with warm light around its bulb">
+
+## Make it glow
+
+A glowing block needs two things: a bulb that ignores shadows, and light that reaches the blocks around it.
+
+### Light up the bulb
+
+Select **Placed** under **Visuals** in Parts. Its **Materials** decide how each face is drawn, and `*` stands for all of them. Type `glow` in the empty field and choose **Add**. Then set it to `alpha_test` like the first one, open its options and turn off **Ambient occlusion** and **Face dimming**:
+
+![The materials of the Lure Lamp on the right: the default one, and glow with ambient occlusion and face dimming turned off](./studio-glow.webp)
+
+Now tell the bulb to use it. Click the bulb, select the texture in Parts again, and set **Material** to `glow` for each of its six faces. Hold Shift on the UV map to pick several at once:
+
+<div class="small-shot">
+
+![The Face settings with the west face selected and its material set to glow](./studio-face.webp)
+
+</div>
+
+### Light up the room
+
+Open `BP/blocks/lure_lamp.block.json` from the Explorer. Salp wrote this file when you chose **Create block**. Add two lines at the end of `components`, with a comma after the entry before them:
+
+<PackFile file="custom-block/pack/BP/blocks/lure_lamp.block.json" from='"minecraft:light_emission"' to='"minecraft:destructible_by_mining"' />
+
+- `light_emission` is how bright the lamp is. A torch has 14, and 15 is the brightest.
+- `destructible_by_mining` is how many seconds it takes to break.
+
+Salp completes these names as you type and marks a wrong one before the game sees it.
+
+If you don't like JSON, choose **Open Visual Editor** above the text. It shows the same file as a form. Use the one you prefer; you never need both.
+
+</Step>
+<Step still="custom-block/turn.webp" alt="The Lure Lamp facing you with its two sleepy eyes">
+
+## Turn it to the player
+
+Without help, every lamp looks north. Two more entries in the block file fix that.
+
+The first goes into `description`, after `menu_category`. This trait makes Minecraft remember which way the player looked. The offset of 180 turns that around, so the lamp looks back:
+
+<PackFile file="custom-block/pack/BP/blocks/lure_lamp.block.json" from='"traits"' />
+
+The second goes after `components`. Each permutation is a rule: when the block faces this way, turn the model this far. North needs no rule, because that is how you built it:
+
+<PackFile file="custom-block/pack/BP/blocks/lure_lamp.block.json" from='"permutations"' />
+
+</Step>
+</Scene>
+
+## Give it a name, a sound and a recipe
+
+The name goes into `RP/texts/en_US.lang`:
+
+<PackFile file="custom-block/pack/RP/texts/en_US.lang" />
+
+`RP/blocks.json` decides how it sounds when you walk on it, place it or break it:
+
+<PackFile file="custom-block/pack/RP/blocks.json" />
+
+And `BP/recipes/lure_lamp.json` lets players craft it. Each letter in the pattern stands for an item, and each line for a row of the grid: three pieces of string around a glow ink sac, on two cobbled deepslate.
+
+<PackFile file="custom-block/pack/BP/recipes/lure_lamp.json" from='"tags"' to='"result"' />
+
+## Build it and light it
+
+Check the **Problems** panel first. It lists mistakes with their file and line, such as a misspelled texture, before Minecraft sees them. Then press **Build**.
+
+- **In the browser**, you get an `.mcaddon` file. Open it, and Minecraft imports both packs. This works on a phone too.
+- **In the [desktop app](/docs/getting-started/installation)**, Salp can build straight into Minecraft, onto a [test server](/docs/app/dedicated-server), or to your phone [with a QR code](/docs/app/exporting#send-to-device).
+
+Create a new world, turn on your behavior pack in its settings and allow cheats. Then run `/give @s depths:lure_lamp`, or look in the **Construction** tab of the creative inventory. Wait for the night, place four of them around you, and see who is watching whom.
+
+## Make it yours
+
+Three changes that are quick to try:
+
+- Set the light to 4, for a lamp that only just shows where it is.
+- Add **Collision Box** and **Selection Box** to the block, so players bump into the lamp and not into the air around it.
+- Paint a second texture and make a red one. The model can stay the same.
+
+You can also skip the empty project. [Download the finished Lure Lamp](/downloads/lure-lamp.mcaddon) and drop the file onto Salp to take it apart. It is under the MIT license, so you may change it, share it and use it in your own add-ons, as long as you keep the license file.
+
+Or begin with a block from the game: [Create Feature](/docs/app/create-feature) copies one under your own name, with everything it needs to work.

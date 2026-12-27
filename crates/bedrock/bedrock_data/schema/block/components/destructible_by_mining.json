@@ -1,0 +1,156 @@
+{
+	"title": "Destructible By Mining",
+	"oneOf": [
+		{
+			"x-salp-requires": {
+				"formatVersion": { "minimum": "1.21.50", "exclusiveMaximum": "1.26.70" }
+			},
+			"type": "object",
+			"properties": {
+				"seconds_to_destroy": {
+					"title": "Seconds to Destroy",
+					"description": "Sets the number of seconds it takes to destroy the block with base equipment. Greater numbers result in greater mining times.",
+					"type": "number",
+					"default": 0.0
+				},
+				"item_specific_speeds": { "$ref": "#/definitions/item_specific_speeds" }
+			}
+		},
+		{
+			"x-salp-requires": {
+				"formatVersion": { "minimum": "1.21.30", "exclusiveMaximum": "1.21.50" }
+			},
+			"allOf": [
+				{
+					"type": "object",
+					"properties": {
+						"seconds_to_destroy": {
+							"title": "Seconds to Destroy",
+							"description": "Sets the number of seconds it takes to destroy the block with base equipment. Greater numbers result in greater mining times.",
+							"type": "number",
+							"default": 0.0
+						}
+					}
+				},
+				{
+					"if": {
+						"x-salp-requires": { "experimentalGameplay": ["upcomingCreatorFeatures"] }
+					},
+					"then": {
+						"type": "object",
+						"properties": {
+							"item_specific_speeds": { "$ref": "#/definitions/item_specific_speeds" }
+						}
+					}
+				}
+			]
+		},
+		{
+			"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.21.30" } },
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"seconds_to_destroy": {
+					"description": "Sets the number of seconds it takes to destroy the block with base equipment. Greater numbers result in greater mining times.",
+					"type": "number",
+					"default": 0.0
+				}
+			}
+		},
+		{ "type": "boolean" },
+		{
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.70", "includeBeta": true } },
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"base_time_to_destroy": {
+					"type": "number",
+					"minimum": 0,
+					"description": "Base mining time in server simulation ticks."
+				},
+				"item_specific_speeds": {
+					"$ref": "./destructible_by_mining.json#/definitions/item_specific_speeds_2"
+				}
+			},
+			"required": ["base_time_to_destroy"]
+		}
+	],
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"description": "Describes the destructible by mining properties for this block. If set to true, the block will take the default number of seconds to destroy. If set to false, this block is indestructible by mining. If the component is omitted, the block will take the default number of seconds to destroy.",
+	"definitions": {
+		"item_specific_speeds": {
+			"title": "Item Specific Speeds",
+			"description": "Defines the destroy time of this block when mined by specific items.",
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"destroy_speed": {
+						"title": "Destroy Speed",
+						"description": "The speed modifier of this block's destroy time.",
+						"type": "number"
+					},
+					"item": {
+						"title": "Item",
+						"description": "The items for the speed modifier.",
+						"allOf": [
+							{
+								"if": {
+									"x-salp-requires": {
+										"formatVersion": {
+											"minimum": "1.21.30",
+											"exclusiveMaximum": "1.21.50"
+										}
+									}
+								},
+								"then": { "$ref": "#/definitions/item_descriptor" }
+							},
+							{
+								"if": {
+									"x-salp-requires": {
+										"formatVersion": {
+											"minimum": "1.21.50",
+											"exclusiveMaximum": "1.26.70"
+										}
+									}
+								},
+								"then": { "$ref": "../../general/itemDescriptor.json" }
+							}
+						]
+					}
+				}
+			}
+		},
+		"item_descriptor": {
+			"oneOf": [
+				{ "$ref": "../../general/reference/identifiers.json#/definitions/item_identifiers" },
+				{
+					"type": "object",
+					"properties": {
+						"tags": { "$ref": "../../molang/contexts.json#/definitions/itemTags" }
+					}
+				}
+			]
+		},
+		"item_specific_speeds_2": {
+			"title": "Item Specific Speeds",
+			"description": "Defines the destroy time of this block when mined by specific items.",
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"destroy_speed": {
+						"title": "Destroy Speed",
+						"description": "The speed modifier of this block's destroy time.",
+						"type": "number"
+					},
+					"item": {
+						"title": "Item",
+						"description": "The items for the speed modifier.",
+						"$ref": "../../general/itemDescriptor.json"
+					}
+				}
+			}
+		}
+	}
+}

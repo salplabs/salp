@@ -1,0 +1,23 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Feature",
+	"required": ["format_version"],
+	"allOf": [
+		{
+			"properties": {
+				"format_version": {
+					"title": "Format Version",
+					"x-salp-version": { "target": true }
+				}
+			}
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.30" } } },
+			"then": { "$ref": "./features/_main.json" }
+		},
+		{
+			"if": { "x-salp-requires": { "formatVersion": { "minimum": "1.26.30" } } },
+			"then": { "allOf": [{ "$ref": "./features/_main.json" }, { "$ref": "./overlay.json" }] }
+		}
+	]
+}

@@ -1,0 +1,33 @@
+{
+  "scopeName": "source.mcfunction",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign",
+      "match": "^\\s*#.*$"
+    },
+    {
+      "name": "keyword.control",
+      "match": "^\\s*/?[\\w:]+"
+    },
+    {
+      "name": "string.quoted.double",
+      "match": "\"(?:\\\\.|[^\"\\\\])*\""
+    },
+    {
+      "name": "variable.language",
+      "match": "@[pares]\\b"
+    },
+    {
+      "name": "entity.name.type",
+      "match": "\\b[\\w.-]+:[\\w./-]+"
+    },
+    {
+      "name": "keyword.operator",
+      "match": "[~^]"
+    },
+    {
+      "name": "constant.numeric",
+      "match": "(?<![\\w.])-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)\\b"
+    }
+  ]
+}

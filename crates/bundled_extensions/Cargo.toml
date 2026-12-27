@@ -1,0 +1,17 @@
+[package]
+name = "salp_bundled_extensions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The extensions Salp ships: manifests, build hook files and linked languages"
+
+[features]
+# The linked language implementations. Without it, only manifest metadata.
+languages = ["dep:salp_extension_host", "salp_extension_yaml/language"]
+
+[dependencies]
+salp_extension_host = { workspace = true, optional = true }
+salp_extension_yaml.workspace = true
+salp_extension_blockbench.workspace = true
+salp_project_config.workspace = true

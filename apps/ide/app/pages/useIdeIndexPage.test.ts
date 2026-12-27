@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
+import { OBSERVE } from 'solid-js'
+import { expect, it, vi } from 'vitest'
+import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/runtime/settled'
+import { setKeybindOverride } from '~/utils/actions'
+import { useIdeIndexPage } from './useIdeIndexPage'
+
+// This regression constructs the real page graph; no editor, diagnostics or
+// controller owner is replaced. Background WASM prefetch is outside this test.
+vi.mock('@salpland/ide-runtime/browser/hub', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser/hub')>()),
+  scheduleIdleBuildWasmPrefetch: vi.fn()
+}))
+
+it('constructs the empty IDE page before publishing its eager diagnostics and library projections', async () => {
+  localStorage.clear()
+  const diagnostics = OBSERVE!.diagnostics.capture()
+  const scope = createLifetime()
+  const page = scope.run(useIdeIndexPage)
+  try {
+    await vi.waitFor(() => expect(page.library.visible).toBe(true))
+    expect(page.shell.hasProject).toBe(false)
+    expect(page.status.problems).toEqual({ errors: 0, warnings: 0, infos: 0 })
+    expect(page.editor.documents.groupStore.listTabs()).toEqual([])
+    expect(
+      diagnostics.events.filter(
+        event =>
+          event.severity === 'error' ||
+          /STRICT_READ|PRIMITIVE_IN|REACTIVE_WRITE|UNTRACKED_READ/.test(event.code)
+      )
+    ).toEqual([])
+  } finally {
+    scope.dispose()
+    await page.editor.documents.dispose()
+    diagnostics.stop()
+  }
+})
+
+it('runs app chords from the page but not from form fields, and leaves editor chords to the editor', async () => {
+  localStorage.clear()
+  const scope = createLifetime()
+  const page = scope.run(useIdeIndexPage)
+  const input = document.createElement('input')
+  const editor = document.createElement('div')
+  editor.className = 'cm-editor'
+  editor.innerHTML = '<div class="cm-content" tabindex="0"></div><input>'
+  document.body.append(input, editor)
+  const content = editor.querySelector('.cm-content')!
+  const press = (target: Element, key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const run = vi.fn()
+  const chord = { key: 'k', primary: true, second: { key: 'x' } }
+  try {
+    page.shell.ideActions.registry.registerSource('test.chord', {
+      actions: () => [
+        {
+          id: 'test.chord',
+          title: 'Chord',
+          defaultKeybind: chord,
+          run
+        }
+      ]
+    })
+    await vi.waitFor(() => expect(page.library.visible).toBe(true))
+
+    expect(press(document.body, 'k', { ctrlKey: true })).toBe(true)
+    await whenSettled()
+    expect(page.shell.pendingChord).toMatchObject({ key: 'k', primary: true })
+    press(document.body, 'x')
+    await whenSettled()
+    expect(run).toHaveBeenCalledOnce()
+    expect(page.shell.pendingChord).toBeNull()
+
+    expect(press(input, 'k', { ctrlKey: true })).toBe(false)
+    expect(press(input, 'x')).toBe(false)
+    expect(run).toHaveBeenCalledOnce()
+
+    // As with single shortcuts, the focused editor's own command comes first.
+    setKeybindOverride('editor.foldAll', [chord, { ...chord, second: { key: 'y' } }])
+    const editorCommand = vi.fn((event: Event) => event.preventDefault())
+    content.addEventListener('keydown', editorCommand)
+    press(content, 'k', { ctrlKey: true })
+    press(content, 'x')
+    expect(editorCommand).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
+    // The editor runs no commands from its search field, so the key must not land there as text.
+    const field = editor.querySelector('input')!
+    press(field, 'k', { ctrlKey: true })
+    expect(press(field, 'y')).toBe(true)
+
+    scope.dispose()
+    expect(press(document.body, 'k', { ctrlKey: true })).toBe(false)
+  } finally {
+    setKeybindOverride('editor.foldAll', null)
+    input.remove()
+    editor.remove()
+    scope.dispose()
+    await page.editor.documents.dispose()
+  }
+})
+
+it('initializes eager page projections after the canonical owners they read', () => {
+  const path = join(dirname(fileURLToPath(import.meta.url)), 'useIdeIndexPage.ts')
+  const contents = readFileSync(path, 'utf8')
+  const forwardReadsIn = (contents: string) => {
+    const options: ts.CompilerOptions = { noResolve: true, target: ts.ScriptTarget.ESNext }
+    const host = ts.createCompilerHost(options)
+    const read = host.readFile.bind(host)
+    host.readFile = file => (file === path ? contents : read(file))
+    const program = ts.createProgram([path], options, host)
+    const checker = program.getTypeChecker()
+    const source = program.getSourceFile(path)!
+    const scope = (node: ts.Node): ts.Node => {
+      let parent = node.parent
+      while (parent && !ts.isSourceFile(parent) && !ts.isFunctionLike(parent))
+        parent = parent.parent
+      return parent ?? source
+    }
+    const forwardReads: string[] = []
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isCallExpression(node) &&
+        /^(createMemo|createSignal|createStore)$/.test(node.expression.getText(source))
+      ) {
+        const read = node.arguments[0]
+        if (read && ts.isArrowFunction(read)) {
+          const enclosing = scope(node)
+          const refs = (child: ts.Node) => {
+            // Deferred event/command callbacks do not execute during construction.
+            if (child !== read && ts.isFunctionLike(child)) return
+            if (ts.isIdentifier(child)) {
+              const declaration = checker.getSymbolAtLocation(child)?.valueDeclaration
+              if (
+                declaration &&
+                declaration.getSourceFile() === source &&
+                ts.isVariableDeclaration(declaration) &&
+                declaration.pos > node.pos &&
+                scope(declaration) === enclosing
+              )
+                forwardReads.push(child.text)
+            }
+            ts.forEachChild(child, refs)
+          }
+          refs(read)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    return forwardReads
+  }
+  expect(forwardReadsIn(contents)).toEqual([])
+  // Negative control: this is the original production-only startup failure.
+  const summary =
+    '  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.problems()))\n'
+  const beforeOwner = contents
+    .replace(summary, '')
+    .replace('  function openGitDiff(', `${summary}  function openGitDiff(`)
+  expect(forwardReadsIn(beforeOwner)).toContain('projectDiagnostics')
+})

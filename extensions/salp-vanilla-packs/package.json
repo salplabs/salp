@@ -1,0 +1,27 @@
+{
+  "name": "@salpland/extension-salp-vanilla-packs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./extension.tsx",
+    "./manifest.json": "./manifest.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@salpland/ide-extension-api": "workspace:*",
+    "@salpland/ui": "workspace:*",
+    "@solidjs/web": "2.0.4",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "solid-js": "2.0.4",
+    "vite-plus": "catalog:vite-plus"
+  },
+  "peerDependencies": {
+    "@salpland/ide-extension-api": "workspace:*",
+    "@salpland/ui": "workspace:*",
+    "@solidjs/web": "2.0.4",
+    "solid-js": "2.0.4"
+  }
+}

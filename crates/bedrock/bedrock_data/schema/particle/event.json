@@ -1,0 +1,142 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"additionalProperties": false,
+	"properties": {
+		"expression": {
+			"title": "Expression",
+			"description": "Molang evaluated when this event response runs.",
+			"$ref": "../molang/embedded.json"
+		},
+		"sequence": {
+			"title": "Sequence",
+			"description": "Runs these event responses in order.",
+			"type": "array",
+			"items": { "$ref": "#" }
+		},
+		"randomize": {
+			"title": "Randomize",
+			"description": "Chooses one event response using the weights of the alternatives.",
+			"type": "array",
+			"items": { "$ref": "#/definitions/weightedEvent" }
+		},
+		"particle_effect": {
+			"title": "Particle Effect",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"effect": {
+					"title": "Effect",
+					"description": "The particle effect identifier to spawn.",
+					"$ref": "../general/reference/identifiers.json#/definitions/particle_identifiers"
+				},
+				"type": {
+					"title": "Type",
+					"description": "Controls whether the spawned effect is independent, emitter-bound, or attached to a particle.",
+					"type": "string",
+					"enum": ["emitter", "emitter_bound", "particle", "particle_with_velocity"]
+				},
+				"pre_effect_expression": {
+					"title": "Pre Effect Expression",
+					"description": "Molang evaluated immediately before the particle effect is spawned.",
+					"$ref": "../molang/embedded.json"
+				}
+			}
+		},
+		"sound_effect": {
+			"title": "Sound Effect",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"event_name": {
+					"title": "Event Name",
+					"description": "The sound event identifier to play.",
+					"$ref": "../general/reference/soundEvent.json"
+				}
+			}
+		},
+		"components": { "title": "Components", "$ref": "./components/_main.json" },
+		"log": {
+			"title": "Log",
+			"description": "A message written to the content log when this response runs.",
+			"type": "string"
+		}
+	},
+	"definitions": {
+		"weightedEvent": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"expression": {
+					"title": "Expression",
+					"description": "Molang evaluated when this event response runs.",
+					"$ref": "../molang/embedded.json"
+				},
+				"sequence": {
+					"title": "Sequence",
+					"description": "Runs these event responses in order.",
+					"type": "array",
+					"items": { "$ref": "#" }
+				},
+				"randomize": {
+					"title": "Randomize",
+					"description": "Chooses one event response using the weights of the alternatives.",
+					"type": "array",
+					"items": { "$ref": "#/definitions/weightedEvent" }
+				},
+				"particle_effect": {
+					"title": "Particle Effect",
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"effect": {
+							"title": "Effect",
+							"description": "The particle effect identifier to spawn.",
+							"$ref": "../general/reference/identifiers.json#/definitions/particle_identifiers"
+						},
+						"type": {
+							"title": "Type",
+							"description": "Controls whether the spawned effect is independent, emitter-bound, or attached to a particle.",
+							"type": "string",
+							"enum": [
+								"emitter",
+								"emitter_bound",
+								"particle",
+								"particle_with_velocity"
+							]
+						},
+						"pre_effect_expression": {
+							"title": "Pre Effect Expression",
+							"description": "Molang evaluated immediately before the particle effect is spawned.",
+							"$ref": "../molang/embedded.json"
+						}
+					}
+				},
+				"sound_effect": {
+					"title": "Sound Effect",
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"event_name": {
+							"title": "Event Name",
+							"description": "The sound event identifier to play.",
+							"$ref": "../general/reference/soundEvent.json"
+						}
+					}
+				},
+				"components": { "title": "Components", "$ref": "./components/_main.json" },
+				"log": {
+					"title": "Log",
+					"description": "A message written to the content log when this response runs.",
+					"type": "string"
+				},
+				"weight": {
+					"title": "Weight",
+					"description": "The relative probability of selecting this response.",
+					"type": "number",
+					"minimum": 0
+				}
+			}
+		}
+	}
+}

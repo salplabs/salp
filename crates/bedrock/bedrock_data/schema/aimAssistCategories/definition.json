@@ -1,0 +1,79 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"properties": {
+		"minecraft:aim_assist_categories": {
+			"title": "Aim Assist Categories Definition",
+			"type": "object",
+			"properties": {
+				"categories": {
+					"title": "Categories",
+					"type": "array",
+					"items": { "$ref": "#/definitions/category" }
+				},
+				"identifier": {
+					"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.21.60" } },
+					"title": "Identifier",
+					"$ref": "../general/reference/prefixedFileIdentifier.json",
+					"description": "The identifier for this aim assist category list. The name must include a namespace and must not use the Minecraft namespace."
+				}
+			},
+			"additionalProperties": false,
+			"allOf": [
+				{
+					"if": {
+						"x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.21.60" } }
+					},
+					"then": { "required": ["identifier"] }
+				}
+			]
+		}
+	},
+	"definitions": {
+		"category": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"title": "Name",
+					"allOf": [
+						{
+							"if": {
+								"x-salp-requires": { "formatVersion": { "minimum": "1.21.60" } }
+							},
+							"then": { "pattern": ".+:.+" }
+						},
+						{
+							"if": {
+								"x-salp-requires": {
+									"formatVersion": { "exclusiveMaximum": "1.21.60" }
+								}
+							},
+							"then": { "type": "string" }
+						}
+					]
+				},
+				"entity_default": { "title": "Entity Default", "type": "integer", "minimum": 0 },
+				"block_default": { "title": "Block Default", "type": "integer", "minimum": 0 },
+				"priorities": {
+					"title": "Priorities",
+					"type": "object",
+					"properties": {
+						"blocks": {
+							"propertyNames": {
+								"$ref": "../general/reference/identifiers.json#/definitions/block_identifiers"
+							},
+							"patternProperties": { ".*": { "type": "integer", "minimum": 0 } }
+						},
+						"entities": {
+							"propertyNames": {
+								"$ref": "../general/reference/identifiers.json#/definitions/entity_identifiers"
+							},
+							"patternProperties": { ".*": { "type": "integer", "minimum": 0 } }
+						}
+					}
+				}
+			},
+			"additionalProperties": false
+		}
+	}
+}

@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Snaggletooth behavior",
+    "description": "What the Snaggletooth does",
+    "uuid": "53b84640-5062-427a-83e3-eee5a1a1471b",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "c1e91ef3-1a32-4af8-b679-66f7ff60e546",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "63a06940-ba7d-4b63-8be9-ff1dc77b80c5",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/custom-sword"
+  }
+}

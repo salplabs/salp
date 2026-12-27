@@ -1,0 +1,54 @@
+{
+  "$schema": "https://salp.app/schemas/theme.v1.schema.json",
+  "schemaVersion": 1,
+  "mode": "dark",
+  "ui": {
+    "background": "#242424",
+    "backgroundMuted": "#1a1a1a",
+    "backgroundElevated": "#303030",
+    "backgroundAccented": "#3a3a3a",
+    "backgroundInverted": "#ffffff",
+    "border": "#303030",
+    "borderMuted": "#1a1a1a",
+    "borderAccented": "#424242",
+    "borderInverted": "#ffffff",
+    "text": "#ffffff",
+    "textMuted": "#bdbdbd",
+    "textToned": "#e0e0e0",
+    "textHighlighted": "#ffffff",
+    "textInverted": "#242424",
+    "primary": "#ef6f6c",
+    "secondary": "#ef6f6c",
+    "success": "#90be6d",
+    "info": "#577590",
+    "warning": "#ffba08",
+    "error": "#dc2626"
+  },
+  "editor": {
+    "background": "#242424",
+    "foreground": "#ffffff",
+    "selection": "#ef6f6c33",
+    "activeLine": "#242424",
+    "cursor": "#ffffff",
+    "gutter": "#bdbdbd",
+    "syntax": {
+      "comment": "#ffba08",
+      "name": "#ffffff",
+      "type": "#90be6d",
+      "property": "#90be6d",
+      "function": "#fd971f",
+      "string": "#faa307",
+      "number": "#43aa8b",
+      "keyword": "#e85d04",
+      "operator": "#e0e0e0",
+      "punctuation": "#bdbdbd",
+      "meta": "#ffffff",
+      "invalid": "#ef5350"
+    },
+    "brackets": ["#ffba08", "#ef6f6c", "#43aa8b"]
+  },
+  "chrome": {
+    "glow": "#ef6f6c38",
+    "glowFar": "#ffba0829"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@salpland/editor-model",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./sourceCommands": "./src/sourceCommands.ts"
+  },
+  "scripts": {
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@salpland/json-source": "workspace:*",
+    "@salpland/model-viewer": "workspace:*",
+    "@salpland/molang": "workspace:*"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

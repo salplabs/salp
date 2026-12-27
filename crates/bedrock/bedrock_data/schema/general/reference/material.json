@@ -1,0 +1,22 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"definitions": {
+		"project": {
+			"type": "string",
+			"x-salp-reference": {
+				"kind": "material",
+				"key": "identifier",
+				"symbolKey": "materialIdentifier"
+			}
+		}
+	},
+	"type": "string",
+	"anyOf": [
+		{
+			"$ref": "../vanilla/material.json"
+		},
+		{
+			"$ref": "#/definitions/project"
+		}
+	]
+}

@@ -1,0 +1,152 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "Particle Appearance Billboard",
+	"description": "Controls billboard orientation, dimensions, UV coordinates, and flipbook animation.",
+	"additionalProperties": false,
+	"type": "object",
+	"properties": {
+		"size": {
+			"title": "Size",
+			"description": "Specifies the x/y size of the billboard evaluated every frame",
+			"type": "array",
+			"minItems": 2,
+			"maxItems": 2,
+			"items": { "$ref": "../../molang/embedded.json" }
+		},
+		"facing_camera_mode": {
+			"title": "Facing Camera Mode",
+			"description": "Used to orient the billboard",
+			"type": "string",
+			"anyOf": [
+				{
+					"enum": [
+						"rotate_xyz",
+						"rotate_y",
+						"lookat_xyz",
+						"lookat_y",
+						"direction_x",
+						"direction_y",
+						"direction_z",
+						"emitter_transform_xy",
+						"emitter_transform_xz",
+						"emitter_transform_yz",
+						"lookat_direction"
+					]
+				}
+			]
+		},
+		"direction": {
+			"title": "Direction",
+			"description": "Specifies how to calculate the direction of a particle, this will be used by facing modes that require a direction as input (for instance: lookat_direction and direction)",
+			"additionalProperties": false,
+			"type": "object",
+			"properties": {
+				"mode": {
+					"title": "Mode",
+					"description": "Chooses whether the particle direction is derived from velocity or supplied explicitly.",
+					"type": "string",
+					"enum": ["derive_from_velocity", "custom"]
+				},
+				"min_speed_threshold": {
+					"title": "Minimum Speed Threshold",
+					"description": "only used in 'derive_from_velocity' mode. The direction is set if the speed of the particle is above the threshold. The default is 0.01",
+					"type": "number"
+				},
+				"custom_direction": {
+					"title": "Custom Direction",
+					"description": "The three-component direction used when the direction mode is custom.",
+					"type": "array",
+					"minItems": 3,
+					"maxItems": 3,
+					"items": { "$ref": "../../molang/embedded.json" }
+				}
+			}
+		},
+		"uv": {
+			"title": "UV",
+			"description": "Specifies the UVs for the particle",
+			"additionalProperties": false,
+			"type": "object",
+			"properties": {
+				"texture_height": {
+					"title": "Texture Height",
+					"description": "The source texture height in pixels used to normalize UV coordinates.",
+					"type": "number"
+				},
+				"texture_width": {
+					"title": "Texture Width",
+					"description": "The source texture width in pixels used to normalize UV coordinates.",
+					"type": "number"
+				},
+				"uv": {
+					"title": "UV",
+					"description": "The starting UV coordinates within the texture.",
+					"type": "array",
+					"minItems": 2,
+					"maxItems": 2,
+					"items": { "$ref": "../../molang/embedded.json" }
+				},
+				"uv_size": {
+					"title": "UV Size",
+					"description": "The width and height of the UV rectangle sampled for the particle.",
+					"type": "array",
+					"minItems": 2,
+					"maxItems": 2,
+					"items": { "$ref": "../../molang/embedded.json" }
+				},
+				"flipbook": {
+					"title": "Flipbook",
+					"description": "A flipbook animation uses pieces of the texture to animate, by stepping over time from one 'frame' to another",
+					"additionalProperties": false,
+					"type": "object",
+					"properties": {
+						"base_UV": {
+							"title": "UV Base",
+							"description": "The starting UV coordinate for the flipbook animation.",
+							"type": "array",
+							"minItems": 2,
+							"maxItems": 2,
+							"items": { "$ref": "../../molang/embedded.json" }
+						},
+						"size_UV": {
+							"title": "UV Size",
+							"description": "The UV dimensions of one flipbook frame.",
+							"type": "array",
+							"minItems": 2,
+							"maxItems": 2,
+							"items": { "type": "number" }
+						},
+						"step_UV": {
+							"title": "UV Step",
+							"description": "The UV offset applied when advancing to the next flipbook frame.",
+							"type": "array",
+							"minItems": 2,
+							"maxItems": 2,
+							"items": { "type": "number" }
+						},
+						"frames_per_second": {
+							"title": "Frames Per Second",
+							"description": "The playback speed of the flipbook animation.",
+							"type": "number"
+						},
+						"max_frame": {
+							"title": "Maximum Frame",
+							"description": "The highest frame index available to the flipbook animation.",
+							"$ref": "../../molang/embedded.json"
+						},
+						"stretch_to_lifetime": {
+							"title": "Stretch To Lifetime",
+							"description": "Optional, adjust fps to match lifetime of particle. default=false",
+							"type": "boolean"
+						},
+						"loop": {
+							"title": "Loop",
+							"description": "Optional, makes the animation loop when it reaches the end",
+							"type": "boolean"
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,46 @@
+name: Question
+description: Ask for help using or contributing to Salp.
+labels: ["type: question"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: What is your question about?
+      options:
+        - Not sure
+        - IDE and workspace
+        - Visual editors
+        - Desktop app
+        - Command-line tools
+        - Build pipeline
+        - Language support
+        - Minecraft formats and catalogs
+        - Worlds and structures
+        - VS Code extension
+        - Website and documentation
+        - CI and releases
+      default: 0
+    validations:
+      required: false
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What would you like to know?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Describe what you are trying to do, what you have tried, and any relevant examples.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and environment
+      description: Salp version and operating system, browser, or editor, if relevant.
+    validations:
+      required: false

@@ -1,0 +1,36 @@
+{
+  "name": "@salpland/codemirror-lsp",
+  "version": "6.2.5",
+  "private": true,
+  "description": "Typed Salp CodeMirror language-client facade, based on @codemirror/lsp-client 6.2.5",
+  "keywords": [
+    "codemirror",
+    "lsp"
+  ],
+  "license": "MIT",
+  "author": "Marijn Haverbeke <marijn@haverbeke.berlin> and others",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
+    "marked": "18.4.4",
+    "vscode-languageserver-protocol": "^3.18.7"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

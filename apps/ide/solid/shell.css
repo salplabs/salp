@@ -1,0 +1,28 @@
+/* Native browser titlebar geometry is supplied by environment variables at runtime. */
+@media (display-mode: window-controls-overlay) {
+  .salp-shell-titlebar {
+    position: fixed;
+    inset-inline-start: env(titlebar-area-x, var(--titlebar-area-x, 0px));
+    top: env(titlebar-area-y, 0px);
+    z-index: 50;
+    width: env(titlebar-area-width, var(--titlebar-area-width, 100%));
+    height: calc(env(titlebar-area-height, 33px) + 1px);
+    min-height: 0;
+    padding-inline: 10px;
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .salp-solid-shell {
+    padding-top: calc(env(titlebar-area-height, 33px) + 1px);
+  }
+  .salp-shell-titlebar button {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}
+
+/* The file intake marks the one region that will accept an OS file drop. */
+[data-drop-active] {
+  outline: 2px dashed var(--salp-border-accented);
+  outline-offset: -4px;
+}

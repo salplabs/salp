@@ -1,0 +1,40 @@
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+salp.bundle.js
+target/
+**/salp/.local/
+
+# JavaScript
+node_modules/
+.pnpm-store/
+.corepack/
+apps/ide/.nuxt/
+apps/ide/.vite/
+apps/site/.nuxt/
+dist/
+.output/
+pkg/
+salp-wasm-npm.tar.gz
+packages/salp-wasm/generated/
+TODO.md
+
+# Rust
+**/target/
+*.pdb
+# Tauri regenerates this platform copy of the tracked desktop capability schema.
+/apps/desktop/src-tauri/gen/schemas/macOS-schema.json
+# Optional local Cargo overrides (sccache, etc.). See .cargo/local.toml.example
+.cargo/local.toml
+rust_out
+
+# Standalone Molang compiler embedded by Node build tooling.
+packages/molang/src/generated/
+
+# Local Void CLI state and generated Cloudflare config
+.void/
+.void-wrangler.jsonc

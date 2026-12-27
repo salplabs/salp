@@ -1,0 +1,816 @@
+import {
+  children,
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+  useContext
+} from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import {
+  animateMorphBox,
+  createMorphMotion,
+  measureMorphBox,
+  morphBorders,
+  morphTimings,
+  type MorphBox,
+  type MorphPreset
+} from './animation'
+import { prefersReducedMotion } from '../motion'
+import { createMorphPresence } from './presence'
+import { morphOriginTransform, type MorphOrigin } from './origin'
+import { assertPhase } from '@salpland/task-queue'
+
+export type MorphPhase =
+  | 'collapsed'
+  | 'opening-main'
+  | 'opening-companion'
+  | 'expanded'
+  | 'closing-companion'
+  | 'closing-main'
+
+const MORPH_PHASES = [
+  'collapsed',
+  'opening-main',
+  'opening-companion',
+  'expanded',
+  'closing-companion',
+  'closing-main'
+] as const satisfies readonly MorphPhase[]
+
+function transitionMorphPhase(current: MorphPhase, next: MorphPhase, event: string): MorphPhase {
+  assertPhase(current, MORPH_PHASES, event)
+  assertPhase(next, MORPH_PHASES, `${event}:target`)
+  return next
+}
+/** `expanded` keeps the open header layout until the main has folded; `folding` lets expanded-only chrome fade first. */
+export type MorphSurfaceState = {
+  readonly phase: MorphPhase
+  readonly expanded: boolean
+  readonly folding: boolean
+}
+const MorphContext = createContext<MorphSurfaceState>()
+export function useMorphSurface(): MorphSurfaceState {
+  return useContext(MorphContext)
+}
+const MorphFitContext = createContext<(measure: () => void) => () => void>(() => () => {})
+/** Run `measure` synchronously before each expanded measurement, so content sized from its own layout is final in the morph's target. Outside a surface it never runs. */
+export function useMorphFit(measure: () => void): void {
+  onCleanup(useContext(MorphFitContext)(measure))
+}
+export type MorphSurfaceProps = {
+  expanded: boolean
+  /** Set false to withdraw an expanded surface by fading it out in place instead of folding it into its pill first. */
+  foldOnClose?: boolean
+  /** Withdraw the entire surface after its close sequence, including a loading pill. */
+  visible?: boolean
+  /** Delay entry while a positioned host is establishing stable geometry. */
+  ready?: boolean
+  collapsed?: JSX.Element
+  /** One header owner is shared by the compact and expanded surface. */
+  header?: JSX.Element
+  children: JSX.Element
+  companion?: JSX.Element
+  preset?: MorphPreset
+  /** `top-center` grows symmetrically down from a centered pill, such as a title bar search; `bottom-start` grows up and right from a status bar pill. */
+  anchor?: 'top-start' | 'top-center' | 'bottom-start' | 'bottom-center'
+  /** Select the vertical entry edge and scale anchor; pills never travel horizontally. */
+  origin?: MorphOrigin
+  width?: number
+  collapsedWidth?: number
+  companionWidth?: number
+  maxHeight?: string
+  class?: JSX.ClassValue
+  companionClass?: JSX.ClassValue
+  ref?: (element: HTMLDivElement) => void
+  onPhaseChange?: (phase: MorphPhase) => void
+  onExpanded?: () => void
+  onCollapsed?: () => void
+  onHidden?: () => void
+}
+const SURFACE =
+  'salp-morph-surface relative z-10 flex min-h-0 min-w-0 flex-col overflow-hidden transition-[background-color,border-color,box-shadow] duration-[var(--salp-motion-fast)] ease-out motion-reduce:transition-none border border-[var(--salp-floating-border)] bg-[var(--salp-floating-surface)] shadow-[var(--salp-floating-shadow)]'
+const COMPANION =
+  'salp-morph-companion relative overflow-hidden rounded-xl border border-[var(--salp-floating-border)] bg-[var(--salp-floating-surface)] shadow-[var(--salp-floating-shadow)]'
+
+/** A single measured surface owns both shapes. Panels keep their fixed natural width during the morph. */
+export function MorphSurface(props: MorphSurfaceProps) {
+  const [phase, setPhase] = createSignal<MorphPhase>('collapsed')
+  const [displayExpanded, setDisplayExpanded] = createSignal(false)
+  const fits = new Set<() => void>()
+  const state: MorphSurfaceState = {
+    get phase() {
+      return phase()
+    },
+    get expanded() {
+      return displayExpanded()
+    },
+    get folding() {
+      return phase() === 'closing-companion' || phase() === 'closing-main'
+    }
+  }
+  const fit = (measure: () => void) => {
+    fits.add(measure)
+    return () => {
+      fits.delete(measure)
+    }
+  }
+  return (
+    <MorphContext value={state}>
+      <MorphFitContext value={fit}>
+        <MorphSurfaceContent
+          {...props}
+          controller={{ phase, setPhase, displayExpanded, setDisplayExpanded, fits }}
+        />
+      </MorphFitContext>
+    </MorphContext>
+  )
+}
+
+type Controller = {
+  phase: () => MorphPhase
+  setPhase: (value: MorphPhase) => unknown
+  displayExpanded: () => boolean
+  setDisplayExpanded: (value: boolean) => unknown
+  fits: ReadonlySet<() => void>
+}
+function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller }) {
+  const { phase, setPhase, displayExpanded, setDisplayExpanded, fits } = untrack(
+    () => props.controller
+  )
+  const [panelPresent, setPanelPresent] = createSignal(false)
+  const [prepared, setPrepared] = createSignal(false)
+  const [panelTop, setPanelTop] = createSignal(0)
+  let lastCollapsed: JSX.Element
+  const [companionVisible, setCompanionVisible] = createSignal(false)
+  const collapsed = children(() => props.collapsed)
+  const header = children(() => props.header)
+  const companion = children(() => props.companion)
+  const hasCollapsed = createMemo(() => collapsed() != null && collapsed() !== false)
+  const hasCompanion = createMemo(() => companion() != null && companion() !== false)
+  const morphing = createMemo(() => phase() === 'opening-main' || phase() === 'closing-main')
+  const width = createMemo(() => `min(${props.width ?? 320}px, calc(100vw - 2rem))`)
+  const centered = () => props.anchor === 'bottom-center' || props.anchor === 'top-center'
+  const bottom = () => props.anchor === 'bottom-center' || props.anchor === 'bottom-start'
+  const motion = createMorphMotion()
+  let surface: HTMLDivElement | undefined
+  let headerElement: HTMLDivElement | undefined
+  let compactElement: HTMLDivElement | undefined
+  let panelElement: HTMLDivElement | undefined
+  let companionElement: HTMLElement | undefined
+  // Header height in its compact form; the fold targets it while the expanded header stays laid out.
+  let collapsedHeader = 0
+  let revision = 0
+  let resizeRevision = 0
+  let resizing = false
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let release: (() => void) | undefined
+  let previousBox: MorphBox | undefined
+  let observer: ResizeObserver | undefined
+  let compactObserver: ResizeObserver | undefined
+  // Last settled pill box; a pill whose label changes springs from it to its new size.
+  let compactBox: MorphBox | undefined
+  let mutations: MutationObserver | undefined
+  const watchContent = () => {
+    mutations?.disconnect()
+    for (const element of [panelElement, headerElement])
+      if (element)
+        mutations?.observe(element, { childList: true, subtree: true, characterData: true })
+  }
+  const presence = createMorphPresence({
+    expanded: () => props.expanded,
+    enabled: () => props.ready !== false,
+    active: () => phase() !== 'collapsed',
+    compact: () => hasCollapsed() || !!header(),
+    visible: () => props.visible !== false,
+    element: () => surface,
+    motion,
+    origin: () => props.origin ?? props.anchor ?? 'top-start',
+    ready: () => setPrepared(true),
+    onHidden: () => {
+      setPrepared(false)
+      untrack(() => props.onHidden)?.()
+    }
+  })
+  const paintedCollapsed = createMemo(() => {
+    const current = collapsed()
+    if (current != null && current !== false) {
+      lastCollapsed = current
+      return current
+    }
+    return presence.present() && phase() === 'collapsed' ? lastCollapsed : undefined
+  })
+  const changePhase = (next: MorphPhase) => {
+    const current = untrack(phase)
+    const resolved = transitionMorphPhase(current, next, 'morph')
+    setPhase(resolved)
+    untrack(() => props.onPhaseChange)?.(resolved)
+  }
+  const cancelWait = () => {
+    clearTimeout(timer)
+    timer = undefined
+    release?.()
+    release = undefined
+  }
+  const wait = (duration: number, animated: boolean) =>
+    !animated
+      ? Promise.resolve()
+      : new Promise<void>(resolve => {
+          release = resolve
+          timer = setTimeout(() => {
+            timer = undefined
+            release = undefined
+            resolve()
+          }, duration)
+        })
+  const box = (expanded: boolean): MorphBox =>
+    untrack(() => {
+      const element = surface!
+      const edge = morphBorders(element)
+      if (expanded) {
+        for (const fit of fits) fit()
+        // The panel flexes inside the animated frame. Measure its natural bounds
+        // synchronously outside that height constraint, including a filled native
+        // animation; restore before paint so ResizeObserver cannot feed the old
+        // pinned height back into the next resize target.
+        const height = element.style.getPropertyValue('height')
+        const priority = element.style.getPropertyPriority('height')
+        element.style.setProperty('height', 'auto', 'important')
+        try {
+          return {
+            width:
+              (panelElement?.getBoundingClientRect().width ||
+                Math.min(props.width ?? 320, innerWidth - 32)) + edge.x,
+            height: (headerElement?.offsetHeight ?? 0) + (panelElement?.offsetHeight ?? 0) + edge.y,
+            radius: props.preset === 'summon' ? 16 : 12,
+            opacity: 1,
+            lift: 0
+          }
+        } finally {
+          if (height) element.style.setProperty('height', height, priority)
+          else element.style.removeProperty('height')
+        }
+      }
+      const height =
+        (displayExpanded() ? collapsedHeader : (headerElement?.offsetHeight ?? 0)) +
+        (hasCollapsed() ? (compactElement?.offsetHeight ?? 0) : header() ? 0 : 32) +
+        edge.y
+      return {
+        width: props.collapsedWidth ?? (compactElement?.offsetWidth || 160) + edge.x,
+        height,
+        radius: hasCollapsed() || header() ? height / 2 : 16,
+        opacity: hasCollapsed() || header() ? 1 : 0,
+        lift: !hasCollapsed() && !header() && bottom() ? 8 : 0
+      }
+    })
+  async function transition(expanded: boolean, preset: MorphPreset, hasActions: boolean) {
+    const current = ++revision
+    const previousPhase = untrack(phase)
+    const reversing = previousPhase !== 'collapsed' && previousPhase !== 'expanded'
+    const visual = (element: HTMLElement | undefined) =>
+      element
+        ? {
+            opacity: Number(getComputedStyle(element).opacity || 1),
+            transform: getComputedStyle(element).transform || 'none'
+          }
+        : undefined
+    const panelFrame = visual(panelElement),
+      compactFrame = visual(compactElement),
+      sideFrame = visual(companionElement)
+    const sideWasVisible = untrack(companionVisible)
+    compactBox = undefined
+    if (!untrack(displayExpanded)) collapsedHeader = headerElement?.offsetHeight ?? 0
+    const from =
+      surface && (untrack(phase) !== 'collapsed' || untrack(hasCollapsed) || untrack(header))
+        ? measureMorphBox(surface)
+        : undefined
+    resizeRevision++
+    resizing = false
+    cancelWait()
+    motion.stop()
+    if (surface && from && untrack(prepared))
+      motion.pin(surface, {
+        width: `${from.width}px`,
+        height: `${from.height}px`,
+        'border-radius': `${from.radius}px`,
+        opacity: `${from.opacity}`,
+        transform: from.transform ?? 'none'
+      })
+    const valid = () => !disposed && current === revision
+    // Let the controlled presence and branch owners mount before measuring their natural bounds.
+    if (expanded) {
+      setPanelPresent(true)
+      setDisplayExpanded(true)
+      changePhase('opening-main')
+    } else if (!panelPresent()) {
+      motion.restore()
+      changePhase('collapsed')
+      untrack(() => props.onCollapsed)?.()
+      return
+    }
+    await Promise.resolve()
+    if (!valid() || !surface) return
+    // Absolute flex children otherwise use the container's static position,
+    // overlapping the header until they return to flow at the end of the morph.
+    if (expanded) setPanelTop(headerElement?.offsetHeight ?? 0)
+    const animated = !prefersReducedMotion() && typeof surface.animate === 'function'
+    const timing = morphTimings[preset]
+    // A surface that leaves without folding fades and settles toward its origin from the open shape.
+    if (!expanded && untrack(() => props.foldOnClose === false && props.visible === false)) {
+      changePhase('closing-main')
+      if (animated) {
+        const style = getComputedStyle(surface)
+        await motion.play(
+          surface,
+          {
+            opacity: [Number(style.opacity || 1), 0],
+            transform: [
+              style.transform === 'none' ? 'translate(0px, 0px) scale(1, 1)' : style.transform,
+              morphOriginTransform(
+                surface,
+                untrack(() => props.origin ?? props.anchor ?? 'top-start')
+              )
+            ]
+          },
+          { duration: 0.14, ease: 'easeIn' }
+        )
+      }
+      if (!valid()) return
+      setCompanionVisible(false)
+      setPanelPresent(false)
+      setDisplayExpanded(false)
+      changePhase('collapsed')
+      untrack(() => props.onCollapsed)?.()
+      presence.hide()
+      // Restore inline styles only after the surface has unmounted, so it never flashes opaque.
+      await Promise.resolve()
+      motion.stop()
+      motion.restore()
+      return
+    }
+    if (!expanded && untrack(companionVisible)) {
+      changePhase('closing-companion')
+      const side = companionElement
+      if (side) {
+        const mainBounds = surface.getBoundingClientRect(),
+          bounds = side.getBoundingClientRect()
+        void motion.play(
+          side,
+          {
+            opacity: [sideFrame?.opacity ?? 1, 0],
+            transform: [
+              sideFrame?.transform ?? 'none',
+              `translate(${mainBounds.x - bounds.x}px,${mainBounds.y - bounds.y}px) scale(${mainBounds.width / (bounds.width || 1)},${mainBounds.height / (bounds.height || 1)})`
+            ]
+          },
+          { type: 'spring', duration: 0.16, bounce: 0.06 }
+        )
+      }
+      await wait(timing.fold + timing.settle, animated)
+      if (!valid()) return
+      setCompanionVisible(false)
+    }
+    if (!expanded) {
+      changePhase('closing-main')
+      await Promise.resolve()
+    }
+    if (!valid() || !surface) return
+    const start = from && from.width > 0 ? from : box(!expanded)
+    const target = box(expanded)
+    if (!untrack(prepared)) {
+      start.opacity = 0
+      start.transform =
+        preset === 'summon' && start.lift
+          ? `translateY(${start.lift}px) scale(0.96)`
+          : morphOriginTransform(
+              surface,
+              untrack(() => props.origin ?? props.anchor ?? 'top-start')
+            )
+    }
+    if (animated)
+      motion.pin(surface, {
+        width: `${start.width}px`,
+        height: `${start.height}px`,
+        'border-radius': `${start.radius}px`,
+        opacity: `${start.opacity}`,
+        transform: start.transform ?? 'none'
+      })
+    setPrepared(true)
+    void animateMorphBox(motion, surface, start, target, preset, expanded)
+    if (panelElement)
+      void motion.play(
+        panelElement,
+        {
+          opacity: [
+            expanded ? (reversing ? (panelFrame?.opacity ?? 0) : 0) : (panelFrame?.opacity ?? 1),
+            expanded ? 1 : 0
+          ],
+          ...(preset === 'summon'
+            ? {
+                transform: expanded
+                  ? [
+                      reversing
+                        ? (panelFrame?.transform ?? 'translateY(10px)')
+                        : 'translateY(10px)',
+                      'translateY(0px)'
+                    ]
+                  : [panelFrame?.transform ?? 'translateY(0px)', 'translateY(10px)']
+              }
+            : {})
+        },
+        {
+          duration:
+            preset === 'summon'
+              ? (timing[expanded ? 'open' : 'close'] / 1000) * (expanded ? 0.55 : 0.4)
+              : 0.14,
+          delay: expanded && !reversing ? (preset === 'summon' ? 0.095 : 0.06) : 0,
+          ease: [0.32, 0.72, 0, 1]
+        }
+      )
+    if (compactElement)
+      void motion.play(
+        compactElement,
+        {
+          opacity: [
+            expanded ? (compactFrame?.opacity ?? 1) : reversing ? (compactFrame?.opacity ?? 0) : 0,
+            expanded ? 0 : 1
+          ]
+        },
+        {
+          duration: (timing[expanded ? 'open' : 'close'] / 1000) * 0.3,
+          delay: expanded || reversing ? 0 : (timing.close / 1000) * 0.6
+        }
+      )
+    await wait(timing[expanded ? 'open' : 'close'] + timing.settle, animated)
+    if (!valid()) return
+    // Async children can grow while the opening frame is pinned. Finish against
+    // their current natural bounds before returning to flow, otherwise releasing
+    // the original target produces a visible height jump.
+    let settled = target
+    if (expanded) {
+      while (valid() && surface) {
+        const next = box(true)
+        if (
+          Math.abs(next.height - settled.height) <= 0.5 &&
+          Math.abs(next.width - settled.width) <= 0.5
+        )
+          break
+        const from = measureMorphBox(surface)
+        motion.stop()
+        await animateMorphBox(motion, surface, from, next, preset, true)
+        if (!valid()) return
+        settled = next
+      }
+    }
+    previousBox = settled
+    if (expanded) changePhase(hasActions && companionElement ? 'opening-companion' : 'expanded')
+    else {
+      setPanelPresent(false)
+      setDisplayExpanded(false)
+    }
+    // Return to natural flow before releasing the committed main frame.
+    await Promise.resolve()
+    if (!valid()) return
+    motion.stop()
+    motion.restore()
+    if (expanded && hasActions && companionElement) {
+      setCompanionVisible(true)
+      changePhase('opening-companion')
+      await Promise.resolve()
+      if (!valid() || !surface || !companionElement) return
+      const main = surface.getBoundingClientRect(),
+        side = companionElement.getBoundingClientRect()
+      void motion.play(
+        companionElement,
+        {
+          opacity: [reversing && sideWasVisible ? (sideFrame?.opacity ?? 0) : 0, 1],
+          transform: [
+            reversing && sideWasVisible
+              ? (sideFrame?.transform ?? 'none')
+              : `translate(${main.x - side.x}px,${main.y - side.y}px) scale(${main.width / (side.width || 1)},${main.height / (side.height || 1)})`,
+            'none'
+          ]
+        },
+        { type: 'spring', duration: 0.2, bounce: 0.06 }
+      )
+      await wait(timing.companion + timing.settle, animated)
+      if (!valid()) return
+      motion.stop()
+      motion.restore()
+    }
+    if (expanded) {
+      changePhase('expanded')
+      untrack(() => props.onExpanded)?.()
+    } else {
+      changePhase('collapsed')
+      untrack(() => props.onCollapsed)?.()
+      if (untrack(() => !hasCollapsed() && !header())) presence.hide()
+    }
+  }
+  // A settled pill records its box so the next label change can spring from it.
+  createEffect(
+    () => phase() === 'collapsed' && prepared() && presence.stage() === 'present',
+    settled => {
+      if (settled)
+        queueMicrotask(() =>
+          untrack(() => {
+            if (!disposed && surface && phase() === 'collapsed' && !compactBox)
+              compactBox = box(false)
+          })
+        )
+      else compactBox = undefined
+    }
+  )
+  createEffect(
+    () => ({
+      expanded: props.expanded,
+      preset: props.preset ?? 'panel',
+      companion: hasCompanion(),
+      entered: presence.entered()
+    }),
+    next => {
+      if (next.entered) void untrack(() => transition(next.expanded, next.preset, next.companion))
+    }
+  )
+  onSettled(() => {
+    const resized = () =>
+      untrack(() => {
+        if (disposed || !surface || phase() !== 'expanded') return
+        const target = box(true)
+        setPanelTop(headerElement?.offsetHeight ?? 0)
+        // A live drag (any ResizeHandle or SplitterHandle inside the panel) follows the pointer 1:1. Springing to each target
+        // would move both edges and reflow the content mid-drag; the anchored natural layout keeps one edge fixed.
+        if (panelElement?.querySelector('[data-resizing], .salp-resize-handle[data-dragging]')) {
+          resizeRevision++
+          resizing = false
+          motion.stop()
+          motion.restore()
+          previousBox = target
+          return
+        }
+        if (
+          previousBox &&
+          (Math.abs(target.height - previousBox.height) > 0.5 ||
+            Math.abs(target.width - previousBox.width) > 0.5)
+        ) {
+          const current = ++resizeRevision
+          const from = resizing ? measureMorphBox(surface) : previousBox
+          motion.stop()
+          resizing = true
+          void animateMorphBox(motion, surface, from, target, props.preset ?? 'panel', true).then(
+            () => {
+              if (!disposed && current === resizeRevision && untrack(phase) === 'expanded') {
+                resizing = false
+                motion.restore()
+              }
+            }
+          )
+        }
+        previousBox = target
+      })
+    const compactResized = () =>
+      untrack(() => {
+        if (
+          disposed ||
+          !surface ||
+          phase() !== 'collapsed' ||
+          !prepared() ||
+          !presence.present() ||
+          presence.stage() !== 'present'
+        ) {
+          compactBox = undefined
+          return
+        }
+        const target = box(false)
+        const from = compactBox
+        compactBox = target
+        if (
+          !from ||
+          (Math.abs(from.width - target.width) <= 0.5 &&
+            Math.abs(from.height - target.height) <= 0.5)
+        )
+          return
+        const current = ++resizeRevision
+        motion.stop()
+        void animateMorphBox(
+          motion,
+          surface,
+          { ...from, opacity: 1, lift: 0, transform: undefined },
+          { ...target, opacity: 1, lift: 0 },
+          'panel',
+          true
+        ).then(() => {
+          if (!disposed && current === resizeRevision && untrack(phase) === 'collapsed')
+            motion.restore()
+        })
+      })
+    compactObserver =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(compactResized) : undefined
+    if (compactElement) compactObserver?.observe(compactElement)
+    observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resized) : undefined
+    // Text/branch publication precedes the next rendering frame. Start its
+    // measured resize here so an already-expanded surface never paints the
+    // larger natural box before rewinding to the animation's first frame.
+    mutations = typeof MutationObserver === 'function' ? new MutationObserver(resized) : undefined
+    watchContent()
+    if (panelElement) observer?.observe(panelElement)
+    if (headerElement) observer?.observe(headerElement)
+    return () => {
+      disposed = true
+      revision++
+      cancelWait()
+      observer?.disconnect()
+      compactObserver?.disconnect()
+      mutations?.disconnect()
+      motion.stop()
+      motion.restore()
+    }
+  })
+  return (
+    <Show when={presence.present()}>
+      <div
+        class={[
+          'salp-morph flex min-w-0 items-start gap-1.5 max-sm:flex-col',
+          { 'items-end': bottom(), 'justify-center': centered() }
+        ]}
+        data-morph-phase={phase()}
+        data-morph-presence={presence.stage()}
+        inert={props.visible === false}
+      >
+        <div
+          class={['min-w-0 shrink-0', { 'flex justify-center': centered() }]}
+          style={{ width: width() }}
+        >
+          <div
+            ref={element => {
+              surface = element
+              props.ref?.(element)
+            }}
+            class={[SURFACE, props.class]}
+            data-variant="floating"
+            data-morph-surface=""
+            data-expanded={displayExpanded() ? '' : undefined}
+            style={{
+              '--morph-width': displayExpanded()
+                ? width()
+                : props.collapsedWidth
+                  ? `${props.collapsedWidth}px`
+                  : 'max-content',
+              width: 'var(--morph-width)',
+              '--morph-radius': displayExpanded()
+                ? props.preset === 'summon'
+                  ? '16px'
+                  : '12px'
+                : '20px',
+              'border-radius': 'var(--morph-radius)',
+              'max-height': props.maxHeight,
+              visibility: prepared() ? 'visible' : 'hidden',
+              'transform-origin':
+                props.anchor === 'bottom-center'
+                  ? 'bottom center'
+                  : props.anchor === 'bottom-start'
+                    ? 'bottom left'
+                    : props.anchor === 'top-center'
+                      ? 'top center'
+                      : 'top left'
+            }}
+          >
+            <div
+              ref={element => {
+                if (headerElement && headerElement !== element) observer?.unobserve(headerElement)
+                headerElement = element
+                observer?.observe(element)
+                watchContent()
+              }}
+              data-morph-header=""
+              class="shrink-0"
+            >
+              {header()}
+            </div>
+            <div
+              ref={element => {
+                if (compactElement && compactElement !== element)
+                  compactObserver?.unobserve(compactElement)
+                compactElement = element
+                compactObserver?.observe(element)
+              }}
+              inert={displayExpanded() || !hasCollapsed()}
+              aria-hidden={displayExpanded() || !hasCollapsed() ? 'true' : undefined}
+              class={[
+                'w-max',
+                {
+                  'invisible absolute': displayExpanded() && !morphing(),
+                  absolute: morphing(),
+                  'bottom-0 left-1/2 -translate-x-1/2':
+                    morphing() && props.anchor === 'bottom-center',
+                  'bottom-0 left-0': morphing() && props.anchor === 'bottom-start',
+                  'left-1/2 -translate-x-1/2': morphing() && props.anchor === 'top-center'
+                }
+              ]}
+              style={{
+                top: morphing() && !bottom() ? `${collapsedHeader}px` : undefined,
+                left: morphing() && props.anchor === 'top-start' ? '0px' : undefined
+              }}
+            >
+              {paintedCollapsed()}
+            </div>
+            <Show when={panelPresent()}>
+              <MorphPanel
+                expanded={props.expanded}
+                morphing={morphing()}
+                anchor={props.anchor ?? 'top-start'}
+                top={panelTop()}
+                width={`calc(${width()} - 2px)`}
+                register={element => {
+                  panelElement = element
+                  observer?.observe(element)
+                  watchContent()
+                  return () => {
+                    observer?.unobserve(element)
+                    if (panelElement === element) panelElement = undefined
+                    watchContent()
+                  }
+                }}
+              >
+                {props.children}
+              </MorphPanel>
+            </Show>
+          </div>
+        </div>
+        <Show when={hasCompanion()}>
+          <div
+            class="grid min-w-0 shrink-0 max-sm:w-full!"
+            style={{ width: `${props.companionWidth ?? 192}px` }}
+            inert={
+              !props.expanded ||
+              !companionVisible() ||
+              phase() === 'opening-main' ||
+              phase() === 'closing-companion'
+            }
+            aria-hidden={!companionVisible() ? 'true' : undefined}
+          >
+            <aside
+              ref={element => {
+                companionElement = element
+              }}
+              class={[COMPANION, props.companionClass]}
+              data-morph-companion=""
+              style={{
+                visibility: companionVisible() ? 'visible' : 'hidden',
+                'transform-origin': 'top left'
+              }}
+            >
+              {companion()}
+            </aside>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  )
+}
+
+function MorphPanel(props: {
+  expanded: boolean
+  morphing: boolean
+  anchor: NonNullable<MorphSurfaceProps['anchor']>
+  top: number
+  width: string
+  register: (element: HTMLDivElement) => () => void
+  children: JSX.Element
+}) {
+  let element!: HTMLDivElement
+  const content = children(() => props.children)
+  const bottom = () => props.anchor === 'bottom-center' || props.anchor === 'bottom-start'
+  const centered = () => props.anchor === 'bottom-center' || props.anchor === 'top-center'
+  onSettled(() => untrack(() => props.register)(element))
+  return (
+    <div
+      ref={node => {
+        element = node
+      }}
+      data-morph-panel=""
+      inert={!props.expanded}
+      aria-hidden={!props.expanded ? 'true' : undefined}
+      class={[
+        'flex min-h-0 flex-1 flex-col overflow-hidden',
+        {
+          absolute: props.morphing,
+          'bottom-0': props.morphing && bottom(),
+          'left-1/2 -translate-x-1/2': props.morphing && centered()
+        }
+      ]}
+      style={{
+        width: props.width,
+        top: props.morphing && !bottom() ? `${props.top}px` : undefined,
+        left: props.morphing && !centered() ? '0px' : undefined
+      }}
+    >
+      {content()}
+    </div>
+  )
+}

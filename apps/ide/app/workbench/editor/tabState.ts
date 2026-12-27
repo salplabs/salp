@@ -1,0 +1,193 @@
+import { createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
+import { createLifetime, type Lifetime } from '~/runtime/owner'
+import { createRetainedViewState } from './retainedViewState'
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+type TabStateDefinition<T> = {
+  version: number
+  create: () => T
+  serialize?: (value: T) => JsonValue
+  restore?: (value: unknown, version: number) => T
+}
+export type SerializedTabState = { version: number; value: JsonValue }
+type Entry = {
+  lifetime: Lifetime
+  object: boolean
+  read: Accessor<unknown>
+  snapshot(): unknown
+  replace(value: unknown): void
+}
+
+/** Retained canonical drafts and native publications outlive the panes borrowing them. */
+export class TabStateStore {
+  private readonly lifetime = createLifetime()
+  private readonly entries = new Map<string, Entry>()
+  private readonly definitions = new Map<string, TabStateDefinition<unknown>>()
+  private readonly pending = new Map<string, SerializedTabState>()
+  private version = 0
+  private readonly versionState = this.lifetime.run(() => createSignal(0))
+  readonly revision = this.versionState[0]
+  private readonly inventory = this.lifetime.run(() =>
+    createSignal<ReadonlyMap<string, Entry>>(new Map())
+  )
+  readonly read = this.inventory[0]
+
+  private publish(): void {
+    const entries = new Map(this.entries)
+    const version = ++this.version
+    runWithOwner(null, () => {
+      this.versionState[1](version)
+      this.inventory[1](entries)
+    })
+  }
+
+  private createEntry(create: () => unknown): Entry {
+    const lifetime = createLifetime(this.lifetime.owner)
+    try {
+      return lifetime.run(() => {
+        const initial = create()
+        if (initial !== null && typeof initial === 'object') {
+          const retained = createRetainedViewState(() => initial as Record<string, unknown>)
+          return {
+            lifetime,
+            object: true,
+            read: () => retained.state,
+            snapshot: retained.snapshot,
+            replace: next => retained.replace(next as Record<string, unknown>)
+          }
+        }
+        let draft = initial
+        const [read, publish] = createSignal(initial)
+        return {
+          lifetime,
+          object: false,
+          read,
+          snapshot: () => draft,
+          replace: next => {
+            draft = next
+            runWithOwner(null, () => publish(() => next))
+          }
+        }
+      })
+    } catch (error) {
+      lifetime.dispose()
+      throw error
+    }
+  }
+
+  /** Native query. Command code reads current() before the next graph settlement. */
+  get<T>(tabId: string): T | undefined {
+    return this.read().get(tabId)?.read() as T | undefined
+  }
+  current<T>(tabId: string): T | undefined {
+    return this.entries.get(tabId)?.snapshot() as T | undefined
+  }
+
+  snapshotReader<T>(tabId: string): () => Readonly<T> | undefined {
+    const entry = this.entries.get(tabId)
+    return () => entry?.snapshot() as Readonly<T> | undefined
+  }
+
+  getOrCreate<T>(tabId: string, definition: TabStateDefinition<T>): T {
+    const existing = this.entries.get(tabId)
+    if (existing) return existing.read() as T
+    const serialized = this.pending.get(tabId)
+    this.pending.delete(tabId)
+    const entry = this.createEntry(() =>
+      serialized
+        ? definition.restore
+          ? definition.restore(structuredClone(serialized.value), serialized.version)
+          : structuredClone(serialized.value)
+        : definition.create()
+    )
+    this.entries.set(tabId, entry)
+    this.definitions.set(tabId, definition as TabStateDefinition<unknown>)
+    this.publish()
+    return entry.read() as T
+  }
+
+  set<T>(tabId: string, value: T): void {
+    const existing = this.entries.get(tabId)
+    const object = value !== null && typeof value === 'object'
+    if (existing && existing.object === object) existing.replace(value)
+    else {
+      const entry = this.createEntry(() => value)
+      this.entries.set(tabId, entry)
+      existing?.lifetime.dispose()
+    }
+    this.publish()
+  }
+
+  mutate<T>(tabId: string, edit: (draft: T) => void): void {
+    const entry = this.entries.get(tabId)
+    if (!entry) return
+    // Portable drafts are copied by the retained owner; opaque handles stay borrowed.
+    const current = entry.snapshot()
+    if (entry.object) {
+      const next = copy(current) as T
+      edit(next)
+      entry.replace(next)
+    } else {
+      const next = current as T
+      edit(next)
+      entry.replace(next)
+    }
+    this.publish()
+  }
+
+  remove(tabId: string): void {
+    const entry = this.entries.get(tabId)
+    this.entries.delete(tabId)
+    this.pending.delete(tabId)
+    this.definitions.delete(tabId)
+    this.publish()
+    entry?.lifetime.dispose()
+  }
+  clear(): void {
+    const entries = [...this.entries.values()]
+    this.entries.clear()
+    this.pending.clear()
+    this.definitions.clear()
+    this.publish()
+    const errors: unknown[] = []
+    for (const entry of entries) {
+      try {
+        entry.lifetime.dispose()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length) throw new AggregateError(errors, 'Could not release tab state')
+  }
+  serialize(tabId: string): SerializedTabState | null {
+    const entry = this.entries.get(tabId),
+      definition = this.definitions.get(tabId)
+    if (!entry || !definition) return null
+    const value = entry.snapshot()
+    return {
+      version: definition.version,
+      value: definition.serialize ? definition.serialize(value) : (value as JsonValue)
+    }
+  }
+
+  snapshot(): Record<string, SerializedTabState> {
+    const result = Object.fromEntries(this.pending)
+    for (const id of this.entries.keys()) {
+      const value = this.serialize(id)
+      if (value) result[id] = value
+    }
+    return result
+  }
+  seed(snapshot: Record<string, SerializedTabState>): void {
+    for (const [id, value] of Object.entries(snapshot)) this.pending.set(id, value)
+    this.publish()
+  }
+}
+
+function copy<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copy) as T
+  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
+    return value
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)])) as T
+}

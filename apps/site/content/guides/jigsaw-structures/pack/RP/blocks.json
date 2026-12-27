@@ -1,0 +1,6 @@
+{
+  "format_version": "1.21.40",
+  "depths:outpost_bricks": { "sound": "deepslate_bricks" },
+  "depths:outpost_floor": { "sound": "deepslate_bricks" },
+  "depths:outpost_lamp": { "sound": "lantern" }
+}

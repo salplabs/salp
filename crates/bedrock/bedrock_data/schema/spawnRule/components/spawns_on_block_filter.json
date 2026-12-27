@@ -1,0 +1,7 @@
+{
+	"title": "Spawns On Block Filter",
+	"anyOf": [
+		{ "$ref": "../../general/blockDescriptor.json" },
+		{ "type": "array", "items": { "$ref": "../../general/blockDescriptor.json" } }
+	]
+}

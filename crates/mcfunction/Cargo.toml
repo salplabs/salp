@@ -1,0 +1,39 @@
+[package]
+name = "salp_mcfunction"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Minecraft Bedrock mcfunction command parser, validator, and LSP adapter"
+
+[dependencies]
+salp_bedrock_catalog.workspace = true
+salp_bedrock_data.workspace = true
+salp_language_analysis.workspace = true
+salp_fs = { workspace = true }
+lsp-types = { workspace = true }
+salp_text = { workspace = true }
+salp_json = { workspace = true }
+salp_molang = { workspace = true }
+salp_project_config = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "json_arguments"
+harness = false
+
+[[bench]]
+name = "catalog_context"
+harness = false
+
+[[bench]]
+name = "selector_candidates"
+harness = false
+
+[[bench]]
+name = "document"
+harness = false

@@ -1,0 +1,34 @@
+---
+import BaseLayout from './BaseLayout.astro'
+import DocsNav from '../components/DocsNav.astro'
+import Header from '../components/Header.astro'
+import Footer from '../components/Footer.astro'
+import type { DocsNavItem } from '../lib/docs'
+import DocsSearch from '../components/solid/DocsSearch'
+
+interface Props {
+  title: string
+  description: string
+  data?: object
+  navigation: DocsNavItem[]
+  search: { title: string, href: string, section: string, description?: string }[]
+}
+const { title, description, data, navigation, search } = Astro.props
+---
+<BaseLayout title={title} description={description} data={data}>
+  <div class="flex min-h-svh flex-col">
+    <Header docs={navigation} />
+    <div class="mx-auto flex w-full max-w-[90rem] flex-1 px-5 sm:px-8">
+      <aside class="hidden w-60 shrink-0 lg:block">
+        <nav class="sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto -ml-2.5 py-8 pr-6 text-[0.9rem]" aria-label="Documentation">
+          <DocsNav navigation={navigation} />
+        </nav>
+      </aside>
+      <main class="min-w-0 flex-1 lg:pl-12">
+        <slot />
+      </main>
+    </div>
+    <Footer />
+  </div>
+  <DocsSearch client:only="solid-js" entries={search} />
+</BaseLayout>

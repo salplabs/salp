@@ -1,0 +1,48 @@
+[package]
+name = "salp_lint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Project linter shared by the Salp CLI and IDE"
+
+[features]
+default = ["native", "language", "plugins"]
+# Platform backends.
+native = [
+    "salp_fs/native",
+    "salp_workspace/native",
+    "salp_analysis?/native",
+    "salp_std?/native-quickjs",
+]
+wasm = ["salp_fs/wasm", "salp_workspace/wasm", "salp_analysis?/wasm", "salp_std?/wasm"]
+# Rule families. Browser artifacts link the language engine and the plugin
+# runtime separately, so each family is optional.
+language = ["dep:salp_analysis", "dep:salp_typescript"]
+plugins = ["dep:salp_std", "dep:salp_language_analysis", "dep:salp_syntax"]
+
+[dependencies]
+salp_protocol = { workspace = true }
+salp_project_config = { workspace = true }
+salp_fs = { workspace = true, default-features = false }
+salp_workspace = { workspace = true, default-features = false }
+salp_analysis = { workspace = true, default-features = false, optional = true }
+salp_typescript = { workspace = true, optional = true }
+salp_std = { workspace = true, default-features = false, optional = true }
+salp_language_analysis = { workspace = true, optional = true }
+salp_syntax = { workspace = true, optional = true }
+salp_cache = { workspace = true }
+salp_json = { workspace = true }
+salp_text = { workspace = true }
+camino = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+futures-util = { workspace = true }
+web-time = { workspace = true }
+
+[dev-dependencies]
+salp_fs = { workspace = true, features = ["native"] }
+salp_analysis = { workspace = true, features = ["native"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tempfile = "3.27.0"

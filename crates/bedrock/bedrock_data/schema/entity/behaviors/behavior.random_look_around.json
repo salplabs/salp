@@ -1,0 +1,60 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"additionalProperties": false,
+	"description": "Allows the mob to randomly look around.",
+	"type": "object",
+	"title": "Random Look Around",
+	"properties": {
+		"turn_speed_vertical": {
+			"x-salp-requires": {
+				"targetVersion": [">=", "1.27.0"],
+				"formatVersion": { "minimum": "1.26.30", "includeBeta": true }
+			},
+			"title": "Turn Speed Vertical",
+			"description": "Maximum vertical (pitch) speed at which the mob turns its head while this goal runs.",
+			"type": "number",
+			"minimum": 0
+		},
+		"turn_speed_horizontal": {
+			"x-salp-requires": {
+				"targetVersion": [">=", "1.27.0"],
+				"formatVersion": { "minimum": "1.26.30", "includeBeta": true }
+			},
+			"title": "Turn Speed Horizontal",
+			"description": "Maximum horizontal (yaw) speed at which the mob turns its head while this goal runs.",
+			"type": "number",
+			"minimum": 0
+		},
+		"priority": { "$ref": "../general/behaviorPriority.json" },
+		"look_time": {
+			"title": "Look Time",
+			"type": "array",
+			"maxItems": 2,
+			"minItems": 2,
+			"items": [{ "type": "integer", "default": 2 }, { "type": "integer", "default": 4 }]
+		},
+		"look_distance": { "title": "Look Distance", "type": "number" },
+		"max_angle_of_view_horizontal": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.19.50", "includeBeta": true } },
+			"title": "Maximum Angle Of View Horizontal",
+			"type": "integer",
+			"description": "The rightmost angle a mob can look at on the horizontal plane with respect to its initial facing direction.",
+			"default": 30
+		},
+		"min_angle_of_view_horizontal": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.19.50", "includeBeta": true } },
+			"title": "Minimum Angle Of View Horizontal",
+			"type": "integer",
+			"description": "The leftmost angle a mob can look at on the horizontal plane with respect to its initial facing direction.",
+			"default": -30
+		},
+		"probability": {
+			"x-salp-requires": { "formatVersion": { "minimum": "1.26.30", "includeBeta": true } },
+			"title": "Probability",
+			"default": 0.019999999552965164,
+			"description": "The probability of randomly looking around.",
+			"type": "number"
+		},
+		"control_flags": { "$ref": "../general/controlFlag.json" }
+	}
+}

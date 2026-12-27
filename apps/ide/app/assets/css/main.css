@@ -1,0 +1,48 @@
+/* First, so ui-sdk's runtime CSS ranks below ours. */
+@layer ui-sdk;
+@import 'tailwindcss' source(none) theme(static);
+@import '@salpland/ui/tailwind.css';
+@source "../..";
+@source "../../../solid";
+@source "../../../sidecar";
+@source not "../../../sidecar/**/*.{test,spec}.{ts,tsx}";
+@source "../../../../../packages/*/src/**/*.{ts,tsx}";
+@source "../../../node_modules/@salpland/extension-*/*.{ts,tsx}";
+@source not "../../**/*.{test,spec}.{ts,tsx}";
+@source not "../../../solid/**/*.{test,spec}.{ts,tsx}";
+@source not "../../../../../packages/**/*.{test,spec}.{ts,tsx}";
+@source not "../../../../../packages/example-ui-extension";
+
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Text stays selectable. Text fields and the code editor opt in explicitly so a
+   select-none ancestor (a tab, tree row, or graph) cannot block them. Range,
+   choice, and color inputs stay out of this rule so their own select-none wins. */
+input:not([type='button']):not([type='checkbox']):not([type='color']):not([type='file']):not(
+    [type='hidden']
+  ):not([type='image']):not([type='radio']):not([type='range']):not([type='reset']):not(
+    [type='submit']
+  ),
+textarea,
+.cm-editor,
+.cm-editor * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+input::selection,
+textarea::selection,
+.cm-content::selection {
+  background-color: var(--salp-editor-selection, rgb(249 115 22 / 0.28));
+}
+
+:root {
+  --salp-pack-behavior: #d76845;
+  --salp-pack-resource: #658c9b;
+  --salp-pack-skin: #be8b44;
+  --salp-pack-world: #6e9273;
+}

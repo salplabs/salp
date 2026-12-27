@@ -1,0 +1,99 @@
+[
+	{
+		"cacheKey": "sceneTag",
+		"path": "minecraft:npc_dialogue/scenes/*/scene_tag"
+	},
+	{
+		"cacheKey": "entityTag",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": {
+				"equals": "entityTag"
+			},
+			"isDefinition": { "equals": "true" }
+		}
+	},
+	{
+		"cacheKey": "scoreboardObjective",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": {
+				"equals": "scoreboardObjective"
+			},
+			"isDefinition": { "equals": "true" }
+		}
+	},
+	{
+		"cacheKey": "functionPath",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": {
+				"equals": "functionReference"
+			}
+		},
+		"transform": [
+			{
+				"op": "prefix",
+				"value": "functions/"
+			},
+			{
+				"op": "ensureSuffix",
+				"value": ".mcfunction"
+			},
+			{
+				"op": "resolvePackPath",
+				"pack": "behaviorPack"
+			}
+		]
+	},
+	{
+		"cacheKey": "entityEvent",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": {
+				"equals": "entityEvent"
+			}
+		}
+	},
+	{
+		"cacheKey": "structure",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": { "equals": "structure" },
+			"isDefinition": { "equals": "true" }
+		}
+	},
+	{
+		"cacheKey": "lootTablePath",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": { "equals": "lootTableReference" }
+		},
+		"transform": [
+			{ "op": "prefix", "value": "loot_tables/" },
+			{ "op": "ensureSuffix", "value": ".json" },
+			{ "op": "resolvePackPath", "pack": "behaviorPack" }
+		]
+	},
+	{
+		"cacheKey": "structurePath",
+		"source": "mcfunction.arguments",
+		"in": "embedded",
+		"where": {
+			"role": { "equals": "structureReference" }
+		},
+		"transform": [
+			{ "op": "replace", "from": "mystructure:", "to": "" },
+			{ "op": "replace", "from": ":", "to": "/" },
+			{ "op": "prefix", "value": "structures/" },
+			{ "op": "ensureSuffix", "value": ".mcstructure" },
+			{ "op": "resolvePackPath", "pack": "behaviorPack" }
+		]
+	}
+]

@@ -1,0 +1,29 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": "minecraft:aim_assist_preset/identifier"
+	},
+	{
+		"cacheKey": "categoriesIdentifier",
+		"path": "minecraft:aim_assist_preset/categories"
+	},
+	{
+		"cacheKey": "categoryName",
+		"path": [
+			"minecraft:aim_assist_preset/default_item_settings",
+			"minecraft:aim_assist_preset/hand_settings",
+			"minecraft:aim_assist_preset/item_settings/*"
+		]
+	},
+	{
+		"cacheKey": "itemIdentifier",
+		"path": [
+			"minecraft:aim_assist_preset/item_settings",
+			"minecraft:aim_assist_preset/liquid_targeting_list"
+		]
+	},
+	{
+		"cacheKey": "excludedTargetIdentifier",
+		"path": "minecraft:aim_assist_preset/exclusion_list"
+	}
+]

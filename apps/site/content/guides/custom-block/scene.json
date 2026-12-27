@@ -1,0 +1,25 @@
+{
+  "geometry": "pack/RP/models/blocks/lure_lamp.geo.json",
+  "texture": "pack/RP/textures/blocks/lure_lamp.png",
+  "glow": { "bone": "lantern", "y": -5, "color": "#ffb238" },
+  "apart": 3,
+  "anchor": 7,
+  "size": 28,
+  "tracks": {
+    "built": [{ "at": 0, "value": 0 }, { "at": 0.8, "value": 1 }],
+    "painted": [{ "at": 1, "value": 0 }, { "at": 1.8, "value": 1 }],
+    "lit": [{ "at": 2.1, "value": 0 }, { "at": 2.6, "value": 1 }],
+    "turn": [
+      { "at": 0, "value": 2.2 },
+      { "at": 2.85, "value": 2.6 },
+      { "at": 3, "value": 4.17 },
+      { "at": 3.1, "value": 4.17 },
+      { "at": 3.22, "value": 5.74 },
+      { "at": 3.32, "value": 5.74 },
+      { "at": 3.44, "value": 7.31 },
+      { "at": 3.52, "value": 7.31 },
+      { "at": 3.65, "value": 9.25 }
+    ],
+    "tilt": [{ "at": 0, "value": 0.35 }, { "at": 3.5, "value": 0.25 }]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "snaggletooth",
+  "namespace": "depths",
+  "authors": ["Salp contributors"],
+  "targetVersion": "1.21.90",
+  "packs": { "behaviorPack": "./BP", "resourcePack": "./RP" }
+}

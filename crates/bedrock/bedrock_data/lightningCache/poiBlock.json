@@ -1,0 +1,14 @@
+[
+	{
+		"cacheKey": "identifier",
+		"path": "minecraft:poi_block/description/identifier"
+	},
+	{
+		"cacheKey": "blockIdentifier",
+		"path": "minecraft:poi_block/blocks"
+	},
+	{
+		"cacheKey": "poiTagIdentifier",
+		"path": "minecraft:poi_block/tags"
+	}
+]

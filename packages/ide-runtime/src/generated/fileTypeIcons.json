@@ -1,0 +1,1192 @@
+[
+  {
+    "id": "aimAssistCategories",
+    "icon": "mdi-crosshairs",
+    "packType": "behaviorPack",
+    "matchers": [
+      "aim_assist/categories/**/*",
+      "aim_assist/categories/*"
+    ],
+    "scopes": [
+      "aim_assist/categories/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "aimAssistPreset",
+    "icon": "mdi-crosshairs",
+    "packType": "behaviorPack",
+    "matchers": [
+      "aim_assist/presets/**/*",
+      "aim_assist/presets/*"
+    ],
+    "scopes": [
+      "aim_assist/presets/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "animation",
+    "icon": "mdi-movie-open-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "animations/**/*",
+      "animations/*"
+    ],
+    "scopes": [
+      "animations/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "animationController",
+    "icon": "mdi-movie-search-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "animation_controllers/**/*",
+      "animation_controllers/*"
+    ],
+    "scopes": [
+      "animation_controllers/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "atmosphereSettings",
+    "icon": "mdi-weather-dust",
+    "packType": "resourcePack",
+    "matchers": [
+      "atmospherics/**/*",
+      "atmospherics/*"
+    ],
+    "scopes": [
+      "atmospherics/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "attachable",
+    "icon": "mdi-hat-fedora",
+    "packType": "resourcePack",
+    "matchers": [
+      "attachables/**/*",
+      "attachables/*"
+    ],
+    "scopes": [
+      "attachables/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Attachable"
+  },
+  {
+    "id": "biome",
+    "icon": "mdi-island",
+    "packType": "behaviorPack",
+    "matchers": [
+      "biomes/**/*",
+      "biomes/*"
+    ],
+    "scopes": [
+      "biomes/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Biome"
+  },
+  {
+    "id": "biomesClient",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "biomes_client.json"
+    ],
+    "scopes": [
+      "biomes_client.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "block",
+    "icon": "mdi-cube-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "blocks/**/*",
+      "blocks/*"
+    ],
+    "scopes": [
+      "blocks/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Block"
+  },
+  {
+    "id": "blockCulling",
+    "icon": "mdi-cube-scan",
+    "packType": "resourcePack",
+    "matchers": [
+      "block_culling/**/*",
+      "block_culling/*"
+    ],
+    "scopes": [
+      "block_culling/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "bridgeConfig",
+    "icon": "mdi-cog-outline",
+    "packType": null,
+    "matchers": [
+      "config.json"
+    ],
+    "scopes": [],
+    "extensions": []
+  },
+  {
+    "id": "cameraPreset",
+    "icon": "mdi-camera",
+    "packType": "behaviorPack",
+    "matchers": [
+      "cameras/presets/**/*",
+      "cameras/presets/*"
+    ],
+    "scopes": [
+      "cameras/presets/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientAnimation",
+    "icon": "mdi-movie-open-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "animations/**/*",
+      "animations/*"
+    ],
+    "scopes": [
+      "animations/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientAnimationController",
+    "icon": "mdi-movie-search-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "animation_controllers/**/*",
+      "animation_controllers/*"
+    ],
+    "scopes": [
+      "animation_controllers/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientBiome",
+    "icon": "mdi-island",
+    "packType": "resourcePack",
+    "matchers": [
+      "biomes/**/*",
+      "biomes/*"
+    ],
+    "scopes": [
+      "biomes/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientBlock",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "blocks.json"
+    ],
+    "scopes": [
+      "blocks.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientEntity",
+    "icon": "mdi-minecraft",
+    "packType": "resourcePack",
+    "matchers": [
+      "entity/**/*",
+      "entity/*"
+    ],
+    "scopes": [
+      "entity/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientItem",
+    "icon": "mdi-sword",
+    "packType": "resourcePack",
+    "matchers": [
+      "items/**/*",
+      "items/*"
+    ],
+    "scopes": [
+      "items/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "clientSound",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "sounds.json"
+    ],
+    "scopes": [
+      "sounds.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "colorGradingSettings",
+    "icon": "mdi-palette",
+    "packType": "resourcePack",
+    "matchers": [
+      "color_grading/**/*",
+      "color_grading/*"
+    ],
+    "scopes": [
+      "color_grading/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "craftingItemCatalog",
+    "icon": "mdi-table-search",
+    "packType": "behaviorPack",
+    "matchers": [
+      "item_catalog/crafting_item_catalog.json"
+    ],
+    "scopes": [
+      "item_catalog/crafting_item_catalog.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "cubemapSettings",
+    "icon": "mdi-cube-unfolded",
+    "packType": "resourcePack",
+    "matchers": [
+      "cubemaps/**/*",
+      "cubemaps/*"
+    ],
+    "scopes": [
+      "cubemaps/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "customCommand",
+    "icon": "mdi-script-text-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "commands/*",
+      "commands/**/*"
+    ],
+    "scopes": [
+      "commands/"
+    ],
+    "extensions": [
+      ".js",
+      ".ts"
+    ]
+  },
+  {
+    "id": "dialogue",
+    "icon": "mdi-forum",
+    "packType": "behaviorPack",
+    "matchers": [
+      "dialogue/**/*",
+      "dialogue/*"
+    ],
+    "scopes": [
+      "dialogue/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "dimension",
+    "icon": "mdi-earth-box",
+    "packType": "behaviorPack",
+    "matchers": [
+      "dimensions/**/*",
+      "dimensions/*"
+    ],
+    "scopes": [
+      "dimensions/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "entity",
+    "icon": "mdi-minecraft",
+    "packType": "behaviorPack",
+    "matchers": [
+      "entities/**/*",
+      "entities/*"
+    ],
+    "scopes": [
+      "entities/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Entity"
+  },
+  {
+    "id": "extensionManifest",
+    "icon": "mdi-file-outline",
+    "packType": null,
+    "matchers": [
+      ".bridge/extensions/*/manifest.json"
+    ],
+    "scopes": [],
+    "extensions": []
+  },
+  {
+    "id": "feature",
+    "icon": "mdi-flower",
+    "packType": "behaviorPack",
+    "matchers": [
+      "features/**/*",
+      "features/*"
+    ],
+    "scopes": [
+      "features/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "featureRule",
+    "icon": "mdi-map-plus",
+    "packType": "behaviorPack",
+    "matchers": [
+      "feature_rules/**/*",
+      "feature_rules/*"
+    ],
+    "scopes": [
+      "feature_rules/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Feature Rule"
+  },
+  {
+    "id": "flipbookTexture",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "textures/flipbook_textures.json"
+    ],
+    "scopes": [
+      "textures/flipbook_textures.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "fog",
+    "icon": "mdi-weather-fog",
+    "packType": "resourcePack",
+    "matchers": [
+      "fogs/**/*",
+      "fogs/*"
+    ],
+    "scopes": [
+      "fogs/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "fontLayout",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "font/**/*.json"
+    ],
+    "scopes": [
+      "font/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "function",
+    "icon": "mdi-function",
+    "packType": "behaviorPack",
+    "matchers": [
+      "functions/**/*",
+      "functions/*"
+    ],
+    "scopes": [
+      "functions/"
+    ],
+    "extensions": [
+      ".mcfunction"
+    ]
+  },
+  {
+    "id": "functionTick",
+    "icon": "mdi-timer",
+    "packType": "behaviorPack",
+    "matchers": [
+      "functions/tick.json"
+    ],
+    "scopes": [
+      "functions/tick.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "generatorScript",
+    "icon": "mdi-cogs",
+    "packType": [
+      "behaviorPack",
+      "resourcePack",
+      "skinPack",
+      "worldTemplate"
+    ],
+    "matchers": [
+      "**/*",
+      "!scripts/**/*",
+      "!scripts/*",
+      "!components/**/*",
+      "!components/*",
+      "!commands/**/*",
+      "!commands/*",
+      "!preprocessor_scripts/**/*",
+      "!preprocessor_scripts/*"
+    ],
+    "scopes": [],
+    "extensions": [
+      ".js",
+      ".ts"
+    ]
+  },
+  {
+    "id": "geometry",
+    "icon": "mdi-cube-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "models/entity/**/*",
+      "models/blocks/**/*",
+      "models/entity/*",
+      "models/blocks/*",
+      "models/mobs.json"
+    ],
+    "scopes": [
+      "models/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "item",
+    "icon": "mdi-sword",
+    "packType": "behaviorPack",
+    "matchers": [
+      "items/**/*",
+      "items/*"
+    ],
+    "scopes": [
+      "items/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Item"
+  },
+  {
+    "id": "itemTexture",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "textures/item_texture.json"
+    ],
+    "scopes": [
+      "textures/item_texture.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "jigsawStructure",
+    "icon": "mdi-puzzle",
+    "packType": "behaviorPack",
+    "matchers": [
+      "worldgen/structures/**/*",
+      "worldgen/structures/*"
+    ],
+    "scopes": [
+      "worldgen/structures/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Jigsaw Structure"
+  },
+  {
+    "id": "lang",
+    "icon": "mdi-web",
+    "packType": [
+      "behaviorPack",
+      "resourcePack",
+      "skinPack"
+    ],
+    "matchers": [
+      "texts/**/*"
+    ],
+    "scopes": [
+      "texts/"
+    ],
+    "extensions": [
+      ".lang"
+    ]
+  },
+  {
+    "id": "langDef",
+    "icon": "mdi-file-outline",
+    "packType": [
+      "behaviorPack",
+      "resourcePack",
+      "skinPack"
+    ],
+    "matchers": [
+      "texts/languages.json"
+    ],
+    "scopes": [
+      "texts/languages.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "lightingSettings",
+    "icon": "mdi-lightbulb",
+    "packType": "resourcePack",
+    "matchers": [
+      "lighting/**/*",
+      "lighting/*"
+    ],
+    "scopes": [
+      "lighting/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "localLightSettings",
+    "icon": "mdi-spotlight",
+    "packType": "resourcePack",
+    "matchers": [
+      "local_lighting/local_lighting.json"
+    ],
+    "scopes": [
+      "local_lighting/local_lighting.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "lootTable",
+    "icon": "mdi-skull-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "loot_tables/**/*",
+      "loot_tables/*"
+    ],
+    "scopes": [
+      "loot_tables/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "manifest",
+    "icon": "mdi-alpha-m-box-outline",
+    "packType": [
+      "behaviorPack",
+      "resourcePack",
+      "skinPack",
+      "worldTemplate"
+    ],
+    "matchers": [
+      "manifest.json"
+    ],
+    "scopes": [
+      "manifest.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "material",
+    "icon": "mdi-texture",
+    "packType": "resourcePack",
+    "matchers": [
+      "materials/**/*",
+      "materials/*"
+    ],
+    "scopes": [
+      "materials/"
+    ],
+    "extensions": [
+      ".material"
+    ]
+  },
+  {
+    "id": "mcstructure",
+    "icon": "mdi-castle",
+    "packType": "behaviorPack",
+    "matchers": [
+      "structures/**/*",
+      "structures/*"
+    ],
+    "scopes": [
+      "structures/"
+    ],
+    "extensions": [
+      ".mcstructure"
+    ]
+  },
+  {
+    "id": "molang",
+    "icon": "mdi-alpha-m",
+    "packType": [
+      "behaviorPack",
+      "resourcePack"
+    ],
+    "matchers": [
+      "molang/**/*",
+      "molang/*"
+    ],
+    "scopes": [
+      "molang/"
+    ],
+    "extensions": [
+      ".molang"
+    ]
+  },
+  {
+    "id": "molangAstScript",
+    "icon": "mdi-alpha-m",
+    "packType": "behaviorPack",
+    "matchers": [
+      "scripts/molang/**/*",
+      "scripts/molang/*"
+    ],
+    "scopes": [
+      "scripts/molang/"
+    ],
+    "extensions": [
+      ".js",
+      ".ts"
+    ]
+  },
+  {
+    "id": "musicDefinition",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "sounds/music_definitions.json"
+    ],
+    "scopes": [
+      "sounds/music_definitions.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "particle",
+    "icon": "mdi-snowflake",
+    "packType": "resourcePack",
+    "matchers": [
+      "particles/**/*",
+      "particles/*"
+    ],
+    "scopes": [
+      "particles/"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "duplicate": "Particle"
+  },
+  {
+    "id": "pbrFallbackSettings",
+    "icon": "mdi-texture",
+    "packType": "resourcePack",
+    "matchers": [
+      "pbr/global.json"
+    ],
+    "scopes": [
+      "pbr/global.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "poiBlock",
+    "icon": "mdi-map-marker",
+    "packType": "behaviorPack",
+    "matchers": [
+      "poi/blocks/**/*",
+      "poi/blocks/*"
+    ],
+    "scopes": [
+      "poi/blocks/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "poiTag",
+    "icon": "mdi-tag-multiple",
+    "packType": "behaviorPack",
+    "matchers": [
+      "poi/tags/**/*",
+      "poi/tags/*"
+    ],
+    "scopes": [
+      "poi/tags/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "pointLightSettings",
+    "icon": "mdi-spotlight",
+    "packType": "resourcePack",
+    "matchers": [
+      "point_lights/global.json"
+    ],
+    "scopes": [
+      "point_lights/global.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "presetManifest",
+    "icon": "mdi-file-outline",
+    "packType": null,
+    "matchers": [
+      ".bridge/extensions/*/presets/*/manifest.json"
+    ],
+    "scopes": [],
+    "extensions": []
+  },
+  {
+    "id": "processorList",
+    "icon": "mdi-view-list",
+    "packType": "behaviorPack",
+    "matchers": [
+      "worldgen/processors/**/*",
+      "worldgen/processors/*"
+    ],
+    "scopes": [
+      "worldgen/processors/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "recipe",
+    "icon": "mdi-book-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "recipes/**/*",
+      "recipes/*"
+    ],
+    "scopes": [
+      "recipes/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "renderController",
+    "icon": "mdi-pentagon-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "render_controllers/**/*",
+      "render_controllers/*"
+    ],
+    "scopes": [
+      "render_controllers/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "salpExtensionManifest",
+    "icon": "mdi-alpha-m-box-outline",
+    "packType": null,
+    "matchers": [
+      "salp/extensions/*/manifest.json"
+    ],
+    "scopes": [],
+    "extensions": []
+  },
+  {
+    "id": "script",
+    "icon": "mdi-script-text-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "scripts/*",
+      "scripts/**/*"
+    ],
+    "scopes": [
+      "scripts/"
+    ],
+    "extensions": [
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".cjs",
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts"
+    ]
+  },
+  {
+    "id": "serverSoundDefinition",
+    "icon": "mdi-file-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "sounds/sound_definitions.json"
+    ],
+    "scopes": [
+      "sounds/sound_definitions.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "shadowSettings",
+    "icon": "mdi-spotlight-beam",
+    "packType": "resourcePack",
+    "matchers": [
+      "shadows/global.json"
+    ],
+    "scopes": [
+      "shadows/global.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "skins",
+    "icon": "mdi-file-outline",
+    "packType": "skinPack",
+    "matchers": [
+      "skins.json"
+    ],
+    "scopes": [
+      "skins.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "sound",
+    "icon": "mdi-file-music-outline",
+    "packType": "resourcePack",
+    "matchers": [],
+    "scopes": [
+      "sounds/"
+    ],
+    "extensions": [
+      ".ogg",
+      ".wav",
+      ".fsb",
+      ".mp3"
+    ]
+  },
+  {
+    "id": "soundDefinition",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "sounds/sound_definitions.json"
+    ],
+    "scopes": [
+      "sounds/sound_definitions.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "spawnRule",
+    "icon": "mdi-egg-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "spawn_rules/**/*",
+      "spawn_rules/*"
+    ],
+    "scopes": [
+      "spawn_rules/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "splashes",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "splashes.json"
+    ],
+    "scopes": [
+      "splashes.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "structureSet",
+    "icon": "mdi-castle",
+    "packType": "behaviorPack",
+    "matchers": [
+      "worldgen/structure_sets/**/*",
+      "worldgen/structure_sets/*"
+    ],
+    "scopes": [
+      "worldgen/structure_sets/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "templatePool",
+    "icon": "mdi-library-shelves",
+    "packType": "behaviorPack",
+    "matchers": [
+      "worldgen/template_pools/**/*",
+      "worldgen/template_pools/*"
+    ],
+    "scopes": [
+      "worldgen/template_pools/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "terrainTexture",
+    "icon": "mdi-file-outline",
+    "packType": "resourcePack",
+    "matchers": [
+      "textures/terrain_texture.json"
+    ],
+    "scopes": [
+      "textures/terrain_texture.json"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "texture",
+    "icon": "mdi-file-image-outline",
+    "packType": "resourcePack",
+    "matchers": [],
+    "scopes": [
+      "textures/"
+    ],
+    "extensions": [
+      ".png",
+      ".jpeg",
+      ".jpg",
+      ".tga"
+    ]
+  },
+  {
+    "id": "textureSet",
+    "icon": "mdi-format-list-bulleted",
+    "packType": "resourcePack",
+    "matchers": [
+      "textures/blocks/**/*",
+      "textures/items/**/*",
+      "textures/entity/**/*",
+      "textures/particle/**/*",
+      "*.texture_set.json"
+    ],
+    "scopes": [],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "theme",
+    "icon": "mdi-file-outline",
+    "packType": null,
+    "matchers": [
+      ".bridge/extensions/*/themes/*.json"
+    ],
+    "scopes": [],
+    "extensions": []
+  },
+  {
+    "id": "tradeTable",
+    "icon": "mdi-store-outline",
+    "packType": "behaviorPack",
+    "matchers": [
+      "trading/**/*",
+      "trading/*"
+    ],
+    "scopes": [
+      "trading/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "ui",
+    "icon": "mdi-window-maximize",
+    "packType": "resourcePack",
+    "matchers": [
+      "ui/**/*",
+      "ui/*"
+    ],
+    "scopes": [
+      "ui/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "volume",
+    "icon": "mdi-shape-rectangle-plus",
+    "packType": [
+      "behaviorPack",
+      "worldTemplate"
+    ],
+    "matchers": [
+      "volumes/**/*",
+      "volumes/*"
+    ],
+    "scopes": [
+      "volumes/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "voxelShape",
+    "icon": "mdi-shape",
+    "packType": "behaviorPack",
+    "matchers": [
+      "shapes/**/*",
+      "shapes/*"
+    ],
+    "scopes": [
+      "shapes/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  },
+  {
+    "id": "waterSettings",
+    "icon": "mdi-waves",
+    "packType": "resourcePack",
+    "matchers": [
+      "water/**/*",
+      "water/*"
+    ],
+    "scopes": [
+      "water/"
+    ],
+    "extensions": [
+      ".json"
+    ]
+  }
+]

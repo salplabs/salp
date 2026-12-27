@@ -1,0 +1,20 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "depths:overbite",
+      "materials": { "default": "entity_alphatest" },
+      "textures": { "default": "textures/entity/overbite" },
+      "geometry": { "default": "geometry.overbite" },
+      "animations": { "bite": "animation.overbite.bite", "walk": "animation.overbite.walk" },
+      "scripts": {
+        "animate": [
+          { "bite": "!query.is_moving" },
+          { "walk": "query.is_moving" }
+        ]
+      },
+      "render_controllers": ["controller.render.default"],
+      "spawn_egg": { "base_color": "#c65a1e", "overlay_color": "#f2e2b0" }
+    }
+  }
+}

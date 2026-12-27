@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Lull's breath behavior",
+    "description": "Turns on the Lull's breath",
+    "uuid": "8445fe6e-2ecc-4c5e-9a0f-6d6e1c05926f",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "bd4cdc38-c6c9-4395-8cc6-fd2a9c39ffbe",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "8d3cc699-c3ce-49d2-82f9-e600d0e27d63",
+      "version": [1, 0, 0]
+    }
+  ],
+  "metadata": {
+    "authors": [
+      "Salp contributors"
+    ],
+    "license": "MIT",
+    "url": "https://salp.app/guides/custom-particles"
+  }
+}

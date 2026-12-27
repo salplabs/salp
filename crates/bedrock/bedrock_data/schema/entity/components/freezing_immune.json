@@ -1,0 +1,7 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"type": "object",
+	"title": "Freezing Immune",
+	"description": "Makes the entity immune to freezing from Powder Snow.",
+	"additionalProperties": false
+}

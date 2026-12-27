@@ -1,0 +1,121 @@
+/* Import after Tailwind. Semantic utilities and components share one color owner. */
+@import './styles.css';
+@custom-variant dark (&:where(.dark, .dark *));
+@theme inline {
+  --color-primary-50: var(--salp-color-primary-50);
+  --color-primary-100: var(--salp-color-primary-100);
+  --color-primary-200: var(--salp-color-primary-200);
+  --color-primary-300: var(--salp-color-primary-300);
+  --color-primary-400: var(--salp-color-primary-400);
+  --color-primary-500: var(--salp-color-primary-500);
+  --color-primary-600: var(--salp-color-primary-600);
+  --color-primary-700: var(--salp-color-primary-700);
+  --color-primary-800: var(--salp-color-primary-800);
+  --color-primary-900: var(--salp-color-primary-900);
+  --color-primary-950: var(--salp-color-primary-950);
+  --color-neutral-50: var(--salp-color-neutral-50);
+  --color-neutral-100: var(--salp-color-neutral-100);
+  --color-neutral-200: var(--salp-color-neutral-200);
+  --color-neutral-300: var(--salp-color-neutral-300);
+  --color-neutral-400: var(--salp-color-neutral-400);
+  --color-neutral-500: var(--salp-color-neutral-500);
+  --color-neutral-600: var(--salp-color-neutral-600);
+  --color-neutral-700: var(--salp-color-neutral-700);
+  --color-neutral-800: var(--salp-color-neutral-800);
+  --color-neutral-900: var(--salp-color-neutral-900);
+  --color-neutral-950: var(--salp-color-neutral-950);
+  --color-primary: var(--salp-accent);
+  --color-error: var(--salp-danger);
+  --color-success: var(--salp-success);
+  --color-warning: var(--salp-warning);
+  --color-info: var(--salp-info);
+  --text-color-dimmed: var(--salp-text-dimmed);
+  --text-color-muted: var(--salp-text-muted);
+  --text-color-toned: var(--salp-text-toned);
+  --text-color-default: var(--salp-text);
+  --text-color-highlighted: var(--salp-text-highlighted);
+  --text-color-inverted: var(--salp-text-inverted);
+  --background-color-default: var(--salp-surface);
+  --background-color-muted: var(--salp-surface-muted);
+  --background-color-elevated: var(--salp-surface-elevated);
+  --background-color-accented: var(--salp-surface-accented);
+  --background-color-inverted: var(--salp-surface-inverted);
+  --border-color-default: var(--salp-border);
+  --border-color-muted: var(--salp-border-muted);
+  --border-color-accented: var(--salp-border-accented);
+  --border-color-inverted: var(--salp-border-inverted);
+  --border-color-bg: var(--salp-surface);
+  --ring-color-default: var(--salp-border);
+  --ring-color-muted: var(--salp-border-muted);
+  --ring-color-accented: var(--salp-border-accented);
+  --ring-color-inverted: var(--salp-border-inverted);
+  --ring-color-bg: var(--salp-surface);
+  --ring-offset-color-default: var(--salp-border);
+  --ring-offset-color-muted: var(--salp-border-muted);
+  --ring-offset-color-accented: var(--salp-border-accented);
+  --ring-offset-color-inverted: var(--salp-border-inverted);
+  --ring-offset-color-bg: var(--salp-surface);
+  --divide-color-default: var(--salp-border);
+  --divide-color-muted: var(--salp-border-muted);
+  --divide-color-accented: var(--salp-border-accented);
+  --divide-color-inverted: var(--salp-border-inverted);
+  --divide-color-bg: var(--salp-surface);
+  --outline-color-default: var(--salp-border);
+  --outline-color-muted: var(--salp-border-muted);
+  --outline-color-accented: var(--salp-border-accented);
+  --outline-color-inverted: var(--salp-border-inverted);
+  --outline-color-bg: var(--salp-surface);
+  /* Radius roles: xs markers, sm chips and menu rows, md controls, lg popovers and alerts, xl cards, islands and dialogs. */
+  --radius-md: var(--salp-radius);
+  /* Elevation roles follow the theme, so stock shadow utilities stay consistent in dark mode. */
+  --shadow-sm: var(--salp-shadow-sm);
+  --shadow-md: var(--salp-shadow-raised);
+  --shadow-lg: var(--salp-shadow-overlay);
+  --shadow-xl: var(--salp-shadow-overlay);
+}
+
+@theme static {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* Dense IDE type scale: 4xs canvas annotations, 3xs counts and badges, 2xs metadata,
+     xs secondary text, ui default interface text, sm emphasis, base prominent input. */
+  --text-4xs: 0.5625rem;
+  --text-4xs--line-height: 0.75rem;
+  --text-3xs: 0.625rem;
+  --text-3xs--line-height: 0.875rem;
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+
+  --color-green-50: #effdf5;
+  --color-green-100: #d9fbe8;
+  --color-green-200: #b3f5d1;
+  --color-green-300: #75edae;
+  --color-green-400: #00dc82;
+  --color-green-500: #00c16a;
+  --color-green-600: #00a155;
+  --color-green-700: #007f45;
+  --color-green-800: #016538;
+  --color-green-900: #0a5331;
+  --color-green-950: #052e16;
+}
+
+/* Each unhovered scope hides only its own descendants. Keep open and pressed
+   actions visible, and leave controls with their own transition list alone. */
+@utility salp-hover-actions {
+  @layer base {
+    transition: opacity var(--salp-motion-fast) ease-out;
+  }
+  @media (hover: hover) {
+    .salp-hover-scope:not(:hover, :focus-within)
+      &:not(
+        [data-visible],
+        [aria-expanded='true'],
+        [aria-pressed='true'],
+        :has([aria-expanded='true'], [aria-pressed='true'])
+      ) {
+      opacity: 0;
+    }
+  }
+}

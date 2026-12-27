@@ -1,0 +1,72 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  # Extensions with app UI are packages; build-hook-only folders have no package.json.
+  - 'extensions/*'
+
+# Keep the IDE and authored packages on one project-local toolchain.
+catalogs:
+  vite-plus:
+    vite-plus: 1.12.0
+    vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+    vitest: 5.1.2
+
+overrides:
+  # Keep one Solid 2 release across ui-sdk, the compiler and runtime.
+  solid-js: 2.0.4
+  '@solidjs/web': 2.0.4
+  '@solidjs/signals': 2.0.4
+  '@solidjs/compiler': 2.0.3
+  '@solidjs/babel-plugin': 2.0.3
+  # Keep one Three.js instance for the particle renderer and model-viewer scene graph.
+  # It decides which version is installed, so raise it with the manifests; Dependabot doesn't.
+  three: 0.188.0
+  # CodeMirror extensions rely on shared state/view class identity.
+  '@codemirror/state': 6.7.6
+  '@codemirror/view': 6.44.5
+  # Lezer node properties and syntax trees also require one shared identity.
+  '@lezer/common': 1.5.7
+  # Patched releases of transitive dependencies (pnpm audit).
+  cross-spawn@7: 7.1.2
+  body-parser@2: 2.4.0
+  fast-uri@3: 3.1.9
+  hono@4: 4.13.24
+  '@hono/node-server@2': 2.1.11
+  terser@5: 5.51.4
+  '@vscode/vsce>minimatch': ^11.0.10
+
+# Vite+ core carries its toolchain version; 8.4.5000 (Vite+ 1.12.0) bundles Vite 8.4.5 and Rolldown 1.5.1.
+peerDependencyRules:
+  allowedVersions:
+    vite: '8.4.5'
+
+onlyBuiltDependencies:
+  - esbuild
+  - sharp
+  - unrs-resolver
+
+allowBuilds:
+  # Only signs extensions; publishing uses registry tokens.
+  '@vscode/vsce-sign': false
+  keytar: false
+  esbuild: true
+  sharp: true
+  unrs-resolver: true
+  workerd: false
+  # Only Void's local database features need it; our sites are static.
+  better-sqlite3: false
+
+minimumReleaseAgeExclude:
+  - '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.358'
+  - '@anthropic-ai/claude-agent-sdk@0.3.358'
+  - '@ui-sdk/core@0.1.0-beta.26'
+  - '@ui-sdk/solid@0.1.0-beta.26'
+  - '@solidjs/vite-plugin@3.0.1'
+  - tar@8.2.1

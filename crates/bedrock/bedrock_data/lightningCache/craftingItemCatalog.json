@@ -1,0 +1,13 @@
+[
+	{
+		"cacheKey": "itemGroup",
+		"path": "minecraft:crafting_items_catalog/categories/*/groups/*/group_identifier/name"
+	},
+	{
+		"cacheKey": "itemIdentifier",
+		"path": [
+			"minecraft:crafting_items_catalog/categories/*/groups/*/items",
+			"minecraft:crafting_items_catalog/categories/*/groups/*/group_identifier/icon"
+		]
+	}
+]

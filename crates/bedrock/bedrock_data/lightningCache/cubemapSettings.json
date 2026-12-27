@@ -1,0 +1,11 @@
+[
+        {
+                "cacheKey": "identifier",
+                "path": "minecraft:cubemap_settings/description/identifier"
+        },
+        {
+                "cacheKey": "identifier",
+                "path": "minecraft:cubemap_settings/description",
+                "scalarsOnly": true
+        }
+]
