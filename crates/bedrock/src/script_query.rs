@@ -1431,7 +1431,7 @@ mod tests {
         for (invalid, message) in [
             (
                 entry(&format!(
-                    r#"{{"contentMediaType":"text/x-molang","match":{call},"select":"arguments.0.value"}}"#
+                    r#"{{"contentMediaType":"text/x-unknown","match":{call},"select":"arguments.0.value"}}"#
                 )),
                 "unsupported contentMediaType",
             ),
