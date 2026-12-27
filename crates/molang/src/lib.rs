@@ -24,7 +24,7 @@ mod execution;
 mod format;
 pub mod json_host;
 pub mod language_service;
-pub mod lexer;
+pub use salp_molang_syntax::lexer;
 mod math_builtin;
 pub mod minifier;
 pub mod parser;

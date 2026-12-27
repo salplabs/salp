@@ -24,7 +24,7 @@ use thiserror::Error;
 
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 use salp_bundler::prepare_script_source;
-use salp_bundler::{transpile_typescript, SourceMapMode};
+use salp_bundler::{transpile_with_literals, SourceMapMode};
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 use salp_pipeline::stringify_json_text_raw;
 
@@ -130,8 +130,14 @@ pub(crate) fn load_unbundled_script(
 ) -> Result<LoadOutput, LoaderError> {
     let source = std::str::from_utf8(bytes).map_err(|e| LoaderError::Message(e.to_string()))?;
     let (minify, source_map) = script_output(Some(options), mode);
-    let result = transpile_typescript(path.as_str(), source, minify, source_map)
-        .map_err(|e| LoaderError::Message(e.to_string()))?;
+    let result = transpile_with_literals(
+        path.as_str(),
+        source,
+        minify,
+        source_map,
+        crate::embedded::script_rules(mode, minify),
+    )
+    .map_err(|e| LoaderError::Message(e.to_string()))?;
     let mut output = path.to_owned();
     if let Some(stem) = path.file_stem() {
         output = path

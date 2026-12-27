@@ -220,6 +220,17 @@ pub trait Encoder: Send + Sync {
 ///
 /// Dispatch, cancellation, and profiling all go through [`Self::registry`].
 pub trait BuildPipeline: Send + Sync {
+    /// Builtin output after transforms and finalizers. Plugin encoders
+    /// and byte-for-byte copies follow their own paths.
+    fn encode_builtin(
+        &self,
+        _path: &Utf8Path,
+        content: &ModuleContent,
+        mode: BuildMode,
+    ) -> Arc<[u8]> {
+        crate::encode_content_shared(content, mode)
+    }
+
     fn registry(&self) -> &PluginRegistry;
 
     /// `(hits, misses)` of the script preparation cache, for build profiles.

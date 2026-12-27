@@ -37,6 +37,7 @@ project module. The shared source crate keeps input definitions independent.
 | `analysis` | `salp_analysis` | Documents, project language queries, editor features and neutral findings |
 | `lsp` | `salp_lsp` | JSON-RPC lifecycle, scheduling, cancellation and analysis publication |
 | `lint` | `salp_lint` | Shared project, language and plugin lint rules, fixes and caching |
+| `molang_syntax` | `salp_molang_syntax` | Shared Molang lexer and whitespace minification |
 | `molang` | `salp_molang` | Molang parser, evaluator, minifier and language features |
 | `molang_compiler` | `salp_molang_compiler` | Import-free WASM build of the Molang frontend for live previews |
 | `mcfunction` | `salp_mcfunction` | Command indexing, validation and language features |

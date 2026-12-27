@@ -27,7 +27,7 @@ pub(crate) fn encode_module(
 ) -> Result<Option<Arc<[u8]>>, BuildError> {
     pipeline.registry().check_cancelled()?;
     if pipeline.registry().uses_builtin_encoder(loader) {
-        Ok(Some(salp_pipeline::encode_content_shared(content, mode)))
+        Ok(Some(pipeline.encode_builtin(output, content, mode)))
     } else {
         pipeline
             .registry()

@@ -486,7 +486,7 @@ impl BuildHost {
                 let node = graph
                     .node_at(input.source)
                     .expect("encode inputs are graph modules");
-                let bytes = salp_pipeline::encode_content_shared(&node.content, mode);
+                let bytes = pipeline.encode_builtin(&node.output_path, &node.content, mode);
                 let record = parallel.then(|| crate::cache::CachedOutput::from_bytes(&bytes));
                 *encoding = Encoding::Done(bytes, record);
             }

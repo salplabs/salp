@@ -18,11 +18,41 @@ pub struct JsonWriteOptions {
     pub omit_root_schema: bool,
 }
 
+/// A path cursor carried through the existing writer. Copies descend
+/// independently, so siblings need no path restoration or allocation.
+pub trait StringWriter: Copy {
+    fn key(self, key: &str) -> Self;
+    fn index(self, index: usize) -> Self;
+    fn active(self) -> bool;
+    /// Append a quoted replacement, or return false to keep the literal.
+    fn replace(self, value: &str, out: &mut String) -> bool;
+}
+
+impl StringWriter for () {
+    fn key(self, _: &str) -> Self {}
+    fn index(self, _: usize) -> Self {}
+    fn active(self) -> bool {
+        false
+    }
+    fn replace(self, _: &str, _: &mut String) -> bool {
+        false
+    }
+}
+
 impl JsonNode<'_> {
     /// Append this value as JSON text.
     pub fn write_json(self, out: &mut String, options: JsonWriteOptions) {
+        self.write_with_strings(out, options, ());
+    }
+
+    pub fn write_with_strings(
+        self,
+        out: &mut String,
+        options: JsonWriteOptions,
+        strings: impl StringWriter,
+    ) {
         out.reserve(self.span().len() as usize + BLOCK);
-        write_node(self, out, options, 0, options.omit_root_schema);
+        write_node(self, out, options, 0, options.omit_root_schema, strings);
     }
 
     /// This value as JSON text.
@@ -72,13 +102,15 @@ pub(super) fn write_node(
     options: JsonWriteOptions,
     depth: usize,
     omit_schema: bool,
+    strings: impl StringWriter,
 ) {
     let document = node.document();
     let raw = document.raw(node.id());
     match raw.kind() {
         JsonKind::Object | JsonKind::Array => {
-            write_container(node, out, options, depth, omit_schema);
+            write_container(node, out, options, depth, omit_schema, strings);
         }
+        JsonKind::String if strings.active() && strings.replace(node.decoded_text(), out) => {}
         JsonKind::Missing => out.push_str("null"),
         _ if document.is_projected() => write_projected(node, out),
         // Strict documents hold only valid literals; copy them as written.
@@ -105,18 +137,19 @@ fn write_container(
     options: JsonWriteOptions,
     depth: usize,
     omit_schema: bool,
+    strings: impl StringWriter,
 ) {
     let mut first = true;
     if let Some(array) = node.as_array() {
         out.push('[');
-        for item in array {
+        for (index, item) in array.iter().enumerate() {
             if !first {
                 out.push(',');
             }
             if options.pretty {
                 newline(out, depth + 1);
             }
-            write_node(item, out, options, depth + 1, false);
+            write_node(item, out, options, depth + 1, false, strings.index(index));
             first = false;
         }
         if options.pretty && !first {
@@ -136,9 +169,16 @@ fn write_container(
         if options.pretty {
             newline(out, depth + 1);
         }
-        write_node(member.key.node(), out, options, depth + 1, false);
+        write_node(member.key.node(), out, options, depth + 1, false, ());
         out.push_str(if options.pretty { ": " } else { ":" });
-        write_node(member.value, out, options, depth + 1, false);
+        write_node(
+            member.value,
+            out,
+            options,
+            depth + 1,
+            false,
+            strings.key(member.key.as_str()),
+        );
         first = false;
     }
     if options.pretty && !first {

@@ -5051,6 +5051,8 @@ dependencies = [
  "oxc_sourcemap",
  "rquickjs",
  "salp_fs",
+ "salp_language_analysis",
+ "salp_molang_syntax",
  "salp_script",
  "serde_json",
  "sha2 0.11.3",
@@ -5409,6 +5411,7 @@ dependencies = [
  "miette",
  "salp_editor_types",
  "salp_json",
+ "salp_molang_syntax",
  "salp_project_config",
  "salp_syntax",
  "salp_text",
@@ -5422,6 +5425,13 @@ name = "salp_molang_compiler"
 version = "0.1.0"
 dependencies = [
  "salp_molang",
+]
+
+[[package]]
+name = "salp_molang_syntax"
+version = "0.1.0"
+dependencies = [
+ "salp_syntax",
 ]
 
 [[package]]
@@ -5599,6 +5609,7 @@ dependencies = [
  "globset",
  "oxc",
  "salp_bedrock_catalog",
+ "salp_bedrock_data",
  "salp_bundled_extensions",
  "salp_bundler",
  "salp_cache",
@@ -5606,6 +5617,8 @@ dependencies = [
  "salp_extension_host",
  "salp_fs",
  "salp_json",
+ "salp_language_analysis",
+ "salp_molang_syntax",
  "salp_pipeline",
  "salp_project",
  "salp_project_config",

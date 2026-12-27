@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::maps::SharedSourceMap;
+use crate::LiteralRule;
 
 #[derive(Debug, Error)]
 #[error("typescript transpile failed: {0}")]
@@ -46,7 +47,15 @@ const CACHE_SHARDS: usize = 16;
 /// most 31, so 128 sources spread over the shards stay cached while a single
 /// shard can take twice its share; all shards together hold under 500.
 const GENERATION_CAPACITY: usize = 16;
-type CacheKey = (String, [u8; 32], bool, SourceMapMode, bool, bool);
+type CacheKey = (
+    String,
+    [u8; 32],
+    bool,
+    SourceMapMode,
+    bool,
+    bool,
+    &'static [LiteralRule],
+);
 type CacheMap = HashMap<CacheKey, Arc<TranspileOutput>>;
 
 /// Approximate LRU in constant time per call: hits move to `recent`, and a
@@ -118,6 +127,7 @@ pub(crate) struct TranspileOutput {
 }
 
 struct SalpTsCompiler {
+    literals: &'static [LiteralRule],
     minify: bool,
     compress: bool,
     source_map: SourceMapMode,
@@ -127,6 +137,13 @@ struct SalpTsCompiler {
 }
 
 impl CompilerInterface for SalpTsCompiler {
+    fn parse<'a>(&self, source: oxc::parser::Source<'a>) -> oxc::parser::ParserReturn<'a> {
+        let allocator = source.allocator();
+        let mut parsed = source.parse_with_options(self.parse_options());
+        crate::embedded::compact(allocator, &mut parsed.program, self.literals);
+        parsed
+    }
+
     fn handle_errors(&mut self, errors: Diagnostics) {
         self.errors.extend(errors);
     }
@@ -178,7 +195,17 @@ pub fn transpile_typescript(
     minify: bool,
     source_map: SourceMapMode,
 ) -> Result<TranspileResult, TypescriptError> {
-    let out = transpile_typescript_impl(path, source, minify, source_map, false, true)?;
+    transpile_with_literals(path, source, minify, source_map, &[])
+}
+
+pub fn transpile_with_literals(
+    path: &str,
+    source: &str,
+    minify: bool,
+    source_map: SourceMapMode,
+    literals: &'static [LiteralRule],
+) -> Result<TranspileResult, TypescriptError> {
+    let out = transpile_typescript_impl(path, source, minify, source_map, false, true, literals)?;
     Ok(TranspileResult {
         code: out.code,
         map: out.map.map(|map| map.to_json_string()),
@@ -195,7 +222,7 @@ pub fn transpile_typescript_module(
     minify: bool,
     source_map: SourceMapMode,
 ) -> Result<TranspileResult, TypescriptError> {
-    let out = transpile_typescript_impl(path, source, minify, source_map, true, true)?;
+    let out = transpile_typescript_impl(path, source, minify, source_map, true, true, &[])?;
     Ok(TranspileResult {
         code: out.code,
         map: out.map.map(|map| map.to_json_string()),
@@ -213,6 +240,7 @@ pub(super) fn transpile_bundle(
     minify: bool,
     source_map: SourceMapMode,
     compress: bool,
+    literals: &'static [LiteralRule],
 ) -> Result<TranspileOutput, TypescriptError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
@@ -226,6 +254,7 @@ pub(super) fn transpile_bundle(
         return Err(TypescriptError(msg));
     }
     let mut program = parsed.program;
+    crate::embedded::compact(&allocator, &mut program, literals);
     if minify && compress {
         let semantic = SemanticBuilder::new()
             .with_check_syntax_error(true)
@@ -276,6 +305,7 @@ fn transpile_typescript_impl(
     source_map: SourceMapMode,
     script_mode: bool,
     compress: bool,
+    literals: &'static [LiteralRule],
 ) -> Result<TranspileOutput, TypescriptError> {
     let source_hash: [u8; 32] = Sha256::digest(source.as_bytes()).into();
     let key = (
@@ -285,6 +315,7 @@ fn transpile_typescript_impl(
         source_map,
         script_mode,
         compress,
+        literals,
     );
     let cache = cache_shard(&source_hash);
     let (cached, _evicted) = cache.lock().expect("typescript cache lock").get(&key);
@@ -300,6 +331,7 @@ fn transpile_typescript_impl(
     });
 
     let mut compiler = SalpTsCompiler {
+        literals,
         minify,
         compress,
         source_map,
@@ -447,7 +479,7 @@ mod tests {
 
     #[test]
     fn cache_shards_stay_bounded_and_keep_recently_used_entries() {
-        let key = |index: usize| {
+        let key = |index: usize| -> CacheKey {
             (
                 index.to_string(),
                 [0; 32],
@@ -455,6 +487,7 @@ mod tests {
                 SourceMapMode::Off,
                 false,
                 false,
+                &[],
             )
         };
         let result = || {
