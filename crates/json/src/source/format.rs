@@ -74,7 +74,7 @@ pub fn format_jsonc_with_tokens(
         spans: &spans,
         indent,
         tab_size: tab_size.max(1),
-        out: String::new(),
+        out: String::with_capacity(source.len()),
         depth: 0,
         line_start: true,
     }
@@ -169,6 +169,7 @@ struct JsonFormatter<'a> {
 
 impl<'a> JsonFormatter<'a> {
     fn format(mut self) -> String {
+        let mut compact = String::new();
         let mut index = 0;
         while index < self.tokens.len() {
             let token = &self.tokens[index];
@@ -176,8 +177,14 @@ impl<'a> JsonFormatter<'a> {
                 JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::OpenArray => {
                     if let Some(span) = self.spans[index] {
                         if !span.has_nested_container && !span.has_comment {
-                            if let Some(compact) =
-                                compact_container(self.source, self.tokens, index, span)
+                            if compact_container(
+                                self.source,
+                                self.tokens,
+                                index,
+                                span,
+                                &mut compact,
+                            )
+                            .is_some()
                             {
                                 // Splitting an empty container would not shorten its line.
                                 let empty = index + 1 == span.close;
@@ -205,21 +212,21 @@ impl<'a> JsonFormatter<'a> {
                 }
                 JsonSourceTokenKind::Comment => {
                     if self.line_start {
-                        self.out.push_str(&self.indent.repeat(self.depth));
+                        self.write_indent();
                     }
-                    let text = self.token_text(index).trim().to_owned();
-                    self.out.push_str(&text);
+                    let text = self.token_text(index).trim();
+                    self.out.push_str(text);
                     self.out.push('\n');
                     self.line_start = true;
                 }
                 _ if self.glued(index) => {
                     // Content that is not JSON keeps the text it touches.
-                    let text = self.token_text(index).to_owned();
-                    self.out.push_str(&text);
+                    let text = self.token_text(index);
+                    self.out.push_str(text);
                 }
                 _ => {
-                    let text = self.token_text(index).to_owned();
-                    self.append_inline(&text);
+                    let text = self.token_text(index);
+                    self.append_inline(text);
                 }
             }
             index += 1;
@@ -245,18 +252,28 @@ impl<'a> JsonFormatter<'a> {
         })
     }
 
-    fn token_text(&self, index: usize) -> &str {
+    fn token_text(&self, index: usize) -> &'a str {
         &self.source[self.tokens[index].range.clone()]
+    }
+
+    fn write_indent(&mut self) {
+        let width = self.indent.len() * self.depth;
+        if width > 0 {
+            self.out.extend(std::iter::repeat_n(
+                self.indent.as_bytes()[0] as char,
+                width,
+            ));
+        }
     }
 
     fn open_container(&mut self, index: usize) {
         if self.line_start {
-            self.out.push_str(&self.indent.repeat(self.depth));
+            self.write_indent();
         } else if !self.out.ends_with([' ', '\n']) {
             self.out.push(' ');
         }
-        let text = self.token_text(index).to_owned();
-        self.out.push_str(&text);
+        let text = self.token_text(index);
+        self.out.push_str(text);
         self.depth += 1;
         self.out.push('\n');
         self.line_start = true;
@@ -267,15 +284,15 @@ impl<'a> JsonFormatter<'a> {
             self.out.push('\n');
         }
         self.depth = self.depth.saturating_sub(1);
-        self.out.push_str(&self.indent.repeat(self.depth));
-        let text = self.token_text(index).to_owned();
-        self.out.push_str(&text);
+        self.write_indent();
+        let text = self.token_text(index);
+        self.out.push_str(text);
         self.line_start = false;
     }
 
     fn append_inline(&mut self, text: &str) {
         if self.line_start {
-            self.out.push_str(&self.indent.repeat(self.depth));
+            self.write_indent();
             self.line_start = false;
         } else if !self.out.ends_with([' ', '\n']) {
             self.out.push(' ');
@@ -314,12 +331,13 @@ fn compact_container(
     tokens: &[JsonSourceToken],
     open: usize,
     span: ContainerSpan,
-) -> Option<String> {
-    let mut output = String::new();
+    output: &mut String,
+) -> Option<()> {
+    output.clear();
     output.push_str(&source[tokens[open].range.clone()]);
     if open + 1 == span.close {
         output.push_str(&source[tokens[span.close].range.clone()]);
-        return Some(output);
+        return Some(());
     }
 
     let spaced = span.kind == JsonSourceTokenKind::OpenObject;
@@ -382,7 +400,7 @@ fn compact_container(
         output.push(' ');
     }
     output.push_str(&source[tokens[span.close].range.clone()]);
-    Some(output)
+    Some(())
 }
 
 #[derive(Clone, Copy)]

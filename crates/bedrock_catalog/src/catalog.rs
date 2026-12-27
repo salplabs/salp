@@ -453,6 +453,9 @@ pub struct FeatureDuplication {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct PreparedDefinitions {
+    #[serde(skip)]
+    #[cfg(any(test, feature = "compile"))]
+    pub(crate) numeric_key_order: Vec<String>,
     definitions: Vec<PreparedDefinition>,
     file_type_meta: BTreeMap<String, FileTypeMeta>,
     feature_presentation: BTreeMap<String, FeaturePresentation>,
@@ -490,6 +493,8 @@ struct PreparedDefinition {
 #[cfg(any(test, feature = "compile"))]
 #[derive(Debug, Deserialize)]
 struct RawDefinition {
+    #[serde(default, rename = "numericKeyOrder")]
+    numeric_key_order: Vec<String>,
     #[cfg(any(test, feature = "compile"))]
     #[serde(default, rename = "molangContext")]
     molang_context: Option<String>,
@@ -2285,6 +2290,7 @@ impl BedrockCatalog {
 
     #[cfg(any(test, feature = "compile"))]
     pub(crate) fn prepare_definitions() -> Result<PreparedDefinitions, BedrockSchemaError> {
+        let mut numeric_key_order = Vec::new();
         let definition_files = BedrockDataHandle::current()?.files("fileDefinition/")?;
         let mut definitions = Vec::new();
         let mut file_type_meta = BTreeMap::new();
@@ -2306,6 +2312,7 @@ impl BedrockCatalog {
             let raw: RawDefinition = salp_json::from_str(text).map_err(|error| {
                 BedrockSchemaError::Data(format!("{}: {error}", file.path().display()))
             })?;
+            numeric_key_order.extend(raw.numeric_key_order);
             if raw.lightning_cache.is_some()
                 || raw.feature != FeatureMembership::default()
                 || raw.shared
@@ -2444,6 +2451,7 @@ impl BedrockCatalog {
         // share the same file name.
         definitions.sort_by(|a, b| (a.id != "manifest", &a.id).cmp(&(b.id != "manifest", &b.id)));
         Ok(PreparedDefinitions {
+            numeric_key_order,
             definitions,
             file_type_meta,
             feature_presentation,

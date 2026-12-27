@@ -1,5 +1,7 @@
 //! Host-neutral source formatting shared by editors and command-line tools.
 
+mod order;
+
 /// Format a supported source without creating a project, language server or
 /// Bedrock catalog. JSON comments and command semantics are preserved by the
 /// same formatters used for document formatting in [`crate::Analysis`].
@@ -14,23 +16,32 @@ pub fn format_source(
     let (tab_size, insert_spaces) = (indent.tab_size(), indent.insert_spaces());
     let formatted = match camino::Utf8Path::new(path).extension() {
         Some("json" | "jsonc" | "material") => {
-            // One parse checks the document and records the formatter's
-            // tokens; only legacy-tolerant input is scanned again.
             let (document, tokens) = salp_json::JsonDocument::parse_with_tokens(source);
             if !document.is_tolerant() {
                 return Err(salp_json::JsonParseError::from_document(&document, None)
                     .expect("a non-tolerant document has an error"));
             }
-            Some(if document.is_strict() {
-                salp_json::format_jsonc_with_tokens(source, &tokens, tab_size, insert_spaces)
-            } else {
-                salp_json::format_jsonc(source, tab_size, insert_spaces)
-            })
+            Some(format_json(
+                &document,
+                tokens.into(),
+                tab_size,
+                insert_spaces,
+            ))
         }
         Some("mcfunction") => Some(salp_mcfunction::format_document(source)),
         _ => None,
     };
     Ok(formatted)
+}
+
+pub(crate) fn format_json(
+    document: &salp_json::JsonDocument,
+    tokens: std::borrow::Cow<'_, [salp_json::JsonSourceToken]>,
+    tab_size: usize,
+    insert_spaces: bool,
+) -> String {
+    let tokens = order::ordered(document, tokens);
+    salp_json::format_jsonc_with_tokens(document.source(), &tokens, tab_size, insert_spaces)
 }
 
 #[cfg(test)]

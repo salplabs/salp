@@ -2,6 +2,13 @@
 	"id": "clientAnimation",
 	"molangContext": "molang/contexts.json#/definitions/clientAnimation",
 	"icon": "mdi-movie-open-outline",
+	"numericKeyOrder": [
+		"/animations/*/sound_effects",
+		"/animations/*/particle_effects",
+		"/animations/*/bones/*/rotation",
+		"/animations/*/bones/*/position",
+		"/animations/*/bones/*/scale"
+	],
 	"detect": {
 		"packType": "resourcePack",
 		"scope": "animations/",

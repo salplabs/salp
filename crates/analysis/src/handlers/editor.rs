@@ -107,7 +107,9 @@ impl Analysis {
                 let Some(bad) = first_unclosed_token(&d.text, tokens) else {
                     return range_format_edit_with_index(
                         &d.text,
-                        &snapshot.cached_formatting(tab_size, insert_spaces),
+                        // Range edits map tokens by position. Moving a member
+                        // across a selection boundary would duplicate or lose it.
+                        &format_document_text(&d.text, Some(tokens), tab_size, insert_spaces),
                         params.range,
                         index,
                         Some(tokens),
