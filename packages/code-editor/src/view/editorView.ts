@@ -1,4 +1,4 @@
-import { columnAt, offsetAt, snapToCharacter } from '../model/commands'
+import { characterAt, columnAt, offsetAt } from '../model/commands'
 import type { EditorModel, Update } from '../model/editorModel'
 import { runEnd } from '../language/tokens'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
@@ -463,7 +463,7 @@ export class EditorView {
           'salp-code-active-line',
           -this.gutterWidth,
           this.topOf(line),
-          this.canvasWidth,
+          Math.max(this.canvasWidth, this.width),
           lineHeight
         )
     }
@@ -528,16 +528,13 @@ export class EditorView {
     let low = 0
     let high = row.text.length
     while (low < high) {
-      const middle = (low + high) >> 1
-      if (this.xOf(row.line, row.start + middle) < x) low = middle + 1
-      else high = middle
+      const middle = (low + high + 1) >> 1
+      if (this.xOf(row.line, row.start + middle) <= x) low = middle
+      else high = middle - 1
     }
-    if (low > 0) {
-      const after = this.xOf(row.line, row.start + low)
-      const before = this.xOf(row.line, row.start + low - 1)
-      if (x - before < after - x) low--
-    }
-    return snapToCharacter(row.text, low)
+    const [from, to] = characterAt(row.text, low)
+    const left = this.xOf(row.line, row.start + from)
+    return x - left < this.xOf(row.line, row.start + to) - x ? from : to
   }
 }
 

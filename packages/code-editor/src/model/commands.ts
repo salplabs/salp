@@ -33,14 +33,13 @@ export function moveByCharacter(text: Text, position: number, direction: -1 | 1)
   return position + direction * length
 }
 
-/** The closest offset in a line that does not split a visible character. */
-export function snapToCharacter(line: string, offset: number): number {
-  if (PLAIN.test(line.slice(Math.max(0, offset - 1), offset + 1))) return offset
+/** Start and end of the character at an offset, which can consist of several code points. */
+export function characterAt(line: string, offset: number): [from: number, to: number] {
+  if (offset >= line.length) return [line.length, line.length]
+  if (PLAIN.test(line.slice(offset, offset + 2))) return [offset, offset + 1]
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  const character = segmenter.segment(line).containing(offset)
-  if (!character) return offset
-  const { index, segment } = character
-  return offset - index < segment.length / 2 ? index : index + segment.length
+  const { index, segment } = segmenter.segment(line).containing(offset)!
+  return [index, index + segment.length]
 }
 
 type CharKind = 'space' | 'word' | 'symbol'

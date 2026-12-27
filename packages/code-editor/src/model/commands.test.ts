@@ -1,6 +1,7 @@
 import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import {
+  characterAt,
   deleteBackward,
   deleteTo,
   indentSelection,
@@ -83,4 +84,15 @@ it('indents and outdents selected lines', () => {
   expect(model.text.toString()).toBe('  a\n  b\nc')
   indentSelection(model, '  ', true)
   expect(model.text.toString()).toBe('a\nb\nc')
+})
+
+it('finds the whole character at an offset', () => {
+  const line = 'a👩‍👩‍👧é'
+  expect([0, 1, 5, line.length - 1, line.length].map(offset => characterAt(line, offset))).toEqual([
+    [0, 1],
+    [1, 9],
+    [1, 9],
+    [9, line.length],
+    [line.length, line.length]
+  ])
 })
