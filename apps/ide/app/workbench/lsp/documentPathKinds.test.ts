@@ -14,5 +14,7 @@ describe('documentPathKinds', () => {
     expect(isMcfunctionDocumentPath('BP/functions/tick.mcfunction')).toBe(true)
     expect(isFormattableDocumentPath('RP/texts/en_US.lang')).toBe(false)
     expect(isFormattableDocumentPath('BP/functions/tick.mcfunction')).toBe(true)
+    for (const ext of ['js', 'ts', 'jsx', 'tsx', 'cjs', 'mjs', 'cts', 'mts'])
+      expect(isFormattableDocumentPath(`BP/scripts/main.${ext}`)).toBe(true)
   })
 })

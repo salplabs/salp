@@ -148,6 +148,7 @@ pub(crate) struct ScriptCommandEmbedding {
     select: String,
     leading_slash: EmbeddedMcfunctionLeadingSlash,
     queries: CompiledScriptQueries,
+    formatting: CompiledScriptQueries,
 }
 
 impl ScriptCommandEmbedding {
@@ -164,8 +165,24 @@ impl ScriptCommandEmbedding {
         };
         let entries: Vec<RawScriptEmbedding> = salp_json::from_node(entries)
             .map_err(|error| format!("fileDefinition/script.json embeddedLanguages: {error}"))?;
+        // One Oxc walk for all formatting hosts. Command-only consumers
+        // still run just the command patterns.
+        let formatting = CompiledScriptQueries::compile(entries.iter().flat_map(|entry| {
+            let language = if entry.content_media_type == MCFUNCTION_MEDIA_TYPE {
+                COMMAND_QUERY
+            } else {
+                0
+            };
+            entry
+                .patterns
+                .iter()
+                .map(move |pattern| (language, pattern, entry.select.as_str()))
+        }))?;
         let mut commands = None;
         for entry in entries {
+            if entry.content_media_type == "text/x-molang" {
+                continue;
+            }
             if entry.content_media_type != MCFUNCTION_MEDIA_TYPE {
                 return Err(format!(
                     "fileDefinition/script.json embeddedLanguages: unsupported contentMediaType {}",
@@ -189,14 +206,15 @@ impl ScriptCommandEmbedding {
                     .map(|pattern| (COMMAND_QUERY, pattern, entry.select.as_str())),
             )
             .map_err(|error| format!("fileDefinition/script.json embeddedLanguages: {error}"))?;
-            commands = Some(Self {
-                patterns: entry.patterns,
-                select: entry.select,
-                leading_slash: entry.options.leading_slash,
-                queries,
-            });
+            commands = Some((entry, queries));
         }
-        Ok(commands)
+        Ok(commands.map(|(entry, queries)| Self {
+            patterns: entry.patterns,
+            select: entry.select,
+            leading_slash: entry.options.leading_slash,
+            queries,
+            formatting,
+        }))
     }
 
     /// The command calls as queries, to join a file's other script queries.
@@ -275,6 +293,41 @@ impl ScriptCommandLiteral {
     pub fn is_plain(&self, source: &str) -> bool {
         source.get(self.range.clone()) == Some(self.value.as_str())
     }
+}
+
+/// Static strings selected by the script definition, in source order.
+pub enum ScriptLanguage {
+    Molang,
+    Command,
+}
+
+pub fn script_format_literals(path: &str, source: &str) -> Vec<(ScriptLanguage, ScriptQueryHit)> {
+    let Some(embedding) = bundled_script_command_embedding() else {
+        return Vec::new();
+    };
+    let queries = &embedding.formatting;
+    // A missing literal property rules out a call without constructing
+    // an AST. Escaped identifiers and non-literal patterns need the parser.
+    if !source.contains("\\u") && queries.queries.iter().all(|query| {
+        let callee = queries.calls.callee[query.root.index()];
+        !callee.is_none() && matches!(&queries.properties[callee.index()], NameTest::Exact(name) if !source.contains(name.as_ref()))
+    }) { return Vec::new(); }
+    let mut literals = Vec::new();
+    for (index, hits) in queries.execute(path, source).into_iter().enumerate() {
+        let command = queries.instruction_index(index) == COMMAND_QUERY as usize;
+        literals.extend(hits.into_iter().map(|hit| {
+            (
+                if command {
+                    ScriptLanguage::Command
+                } else {
+                    ScriptLanguage::Molang
+                },
+                hit,
+            )
+        }));
+    }
+    literals.sort_unstable_by_key(|(_, hit)| hit.range.start);
+    literals
 }
 
 /// Every command literal of the script `source`, in source order.

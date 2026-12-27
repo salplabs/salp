@@ -219,6 +219,27 @@ impl BedrockCatalog {
         }
     }
 
+    /// Reuse the validating parse and the immutable bundled classification
+    /// tables. Formatting also accepts trailing commas.
+    pub fn formatting_languages(
+        path: &str,
+        doc: &salp_json::JsonDocument,
+        definition: Option<&str>,
+    ) -> Option<EmbeddedLanguages> {
+        let catalog = Self::bundled_ref().ok()?;
+        let id = definition.or_else(|| match catalog.classify_scoped_path(path) {
+            FileClassification::Definition(id) => Some(id),
+            FileClassification::JsonContent { pack_type, jsonc } => {
+                catalog.classify_content(pack_type, jsonc, doc.root()?)
+            }
+            FileClassification::Unknown => None,
+        })?;
+        catalog
+            .embedded_languages(id)
+            .ok()
+            .filter(|rules| !rules.is_empty())
+    }
+
     fn classify_scoped_path(&self, path: &str) -> FileClassification<'_> {
         if let Some(scope) = &self.classification_roots {
             let (root, roots) = scope.as_ref();

@@ -88,8 +88,10 @@ pub async fn run(args: FormatArgs) -> Result<()> {
             if kind.is_dir() {
                 found.extend(children(&project, &path)?);
             } else if matches!(
-                path.extension(),
-                Some("json" | "jsonc" | "material" | "mcfunction")
+                salp_analysis::Language::detect(path.as_str(), ""),
+                salp_analysis::Language::Json
+                    | salp_analysis::Language::Script
+                    | salp_analysis::Language::Mcfunction
             ) {
                 files.insert(path);
             }

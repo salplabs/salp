@@ -58,7 +58,10 @@ impl Analysis {
     pub fn format_document(&self, params: lsp_types::DocumentFormattingParams) -> Vec<TextEdit> {
         let uri = params.text_document.uri.to_string();
         let Some(document) = self.document(&uri).filter(|document| {
-            document.language == Language::Mcfunction || document.language == Language::Json
+            matches!(
+                document.language,
+                Language::Mcfunction | Language::Json | Language::Script
+            )
         }) else {
             return Vec::new();
         };

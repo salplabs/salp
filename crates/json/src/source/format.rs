@@ -62,6 +62,19 @@ pub fn format_jsonc_with_tokens(
     tab_size: usize,
     insert_spaces: bool,
 ) -> String {
+    format_jsonc_with_strings(source, tokens, tab_size, insert_spaces, |_| None)
+}
+
+/// Like [`format_jsonc_with_tokens`], with already quoted replacements for
+/// string values by opening-quote offset. Measure the same bytes we emit,
+/// even when a containing object has moved.
+pub fn format_jsonc_with_strings<'a>(
+    source: &'a str,
+    tokens: &[JsonSourceToken],
+    tab_size: usize,
+    insert_spaces: bool,
+    replacement: impl Fn(usize) -> Option<&'a str>,
+) -> String {
     let indent = if insert_spaces {
         " ".repeat(tab_size.max(1))
     } else {
@@ -69,6 +82,7 @@ pub fn format_jsonc_with_tokens(
     };
     let spans = container_spans(tokens);
     JsonFormatter {
+        replacement,
         source,
         tokens,
         spans: &spans,
@@ -156,8 +170,9 @@ fn container_spans(tokens: &[JsonSourceToken]) -> Vec<Option<ContainerSpan>> {
     spans
 }
 
-struct JsonFormatter<'a> {
-    source: &'a str,
+struct JsonFormatter<'a, 's, F> {
+    replacement: F,
+    source: &'s str,
     tokens: &'a [JsonSourceToken],
     spans: &'a [Option<ContainerSpan>],
     indent: String,
@@ -167,7 +182,7 @@ struct JsonFormatter<'a> {
     line_start: bool,
 }
 
-impl<'a> JsonFormatter<'a> {
+impl<'s, F: Fn(usize) -> Option<&'s str>> JsonFormatter<'_, 's, F> {
     fn format(mut self) -> String {
         let mut compact = String::new();
         let mut index = 0;
@@ -183,6 +198,7 @@ impl<'a> JsonFormatter<'a> {
                                 index,
                                 span,
                                 &mut compact,
+                                |index| self.token_text(index),
                             )
                             .is_some()
                             {
@@ -252,8 +268,14 @@ impl<'a> JsonFormatter<'a> {
         })
     }
 
-    fn token_text(&self, index: usize) -> &'a str {
-        &self.source[self.tokens[index].range.clone()]
+    fn token_text(&self, index: usize) -> &'s str {
+        let token = &self.tokens[index];
+        if token.kind == JsonSourceTokenKind::String {
+            if let Some(text) = (self.replacement)(token.range.start) {
+                return text;
+            }
+        }
+        &self.source[token.range.clone()]
     }
 
     fn write_indent(&mut self) {
@@ -326,12 +348,13 @@ impl<'a> JsonFormatter<'a> {
     }
 }
 
-fn compact_container(
+fn compact_container<'s>(
     source: &str,
     tokens: &[JsonSourceToken],
     open: usize,
     span: ContainerSpan,
     output: &mut String,
+    token_text: impl Fn(usize) -> &'s str,
 ) -> Option<()> {
     output.clear();
     output.push_str(&source[tokens[open].range.clone()]);
@@ -351,7 +374,7 @@ fn compact_container(
     };
 
     for (index, token) in tokens.iter().enumerate().take(span.close).skip(open + 1) {
-        let text = &source[token.range.clone()];
+        let text = token_text(index);
         match (span.kind, expect, token.kind) {
             (
                 JsonSourceTokenKind::OpenObject,

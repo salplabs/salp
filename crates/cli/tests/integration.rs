@@ -1991,6 +1991,49 @@ fn a_profile_listing_several_exports_makes_them_all() {
 }
 
 #[test]
+fn formatting_embedded_scripts_and_animation_strings() {
+    let cwd = unique_test_dir("format-embedded");
+    support::write(
+        &cwd,
+        "config.json",
+        r#"{"name":"format","packs":{"behaviorPack":"BP"}}"#,
+    );
+    support::write(
+        &cwd,
+        "BP/scripts/main.ts",
+        "player.runCommand('tag  @s  add test');",
+    );
+    support::write(
+        &cwd,
+        "BP/animations/demo.json",
+        r#"{"animations":{"animation.demo":{"timeline":{"0":"v.demo=1+2;"}}}}"#,
+    );
+    let run = |args: &[&str]| {
+        let output = isolated(Command::new(binary_path()))
+            .args(args)
+            .current_dir(&cwd)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["fmt", "BP"]);
+    let animation = cwd.join("BP/animations/demo.json");
+    assert!(fs::read_to_string(&animation)
+        .unwrap()
+        .contains("v.demo = 1 + 2;"));
+    assert_eq!(
+        fs::read_to_string(cwd.join("BP/scripts/main.ts")).unwrap(),
+        "player.runCommand('tag @s add test');"
+    );
+    run(&["fmt", "--check", "BP"]);
+    fs::remove_dir_all(cwd).unwrap();
+}
+
+#[test]
 fn formatting_checks_without_writing_and_preserves_comments() {
     let cwd = unique_test_dir("format-check");
     fs::create_dir_all(cwd.join("BP")).unwrap();

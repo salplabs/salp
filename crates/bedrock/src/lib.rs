@@ -64,7 +64,10 @@ pub use reference_graph::{
     file_references, reference_sites, FileReferences, ReferenceGraph, ReferenceLink, ReferenceSite,
 };
 pub use script_query::computed::{ScriptConstantUse, ScriptText, ScriptTextPart, ScriptTextUse};
-pub use script_query::{renamed_script_import, script_command_literals, ScriptCommandLiteral};
+pub use script_query::{
+    renamed_script_import, script_command_literals, script_format_literals, ScriptCommandLiteral,
+    ScriptLanguage, ScriptQueryHit,
+};
 pub use unused_files::{UnusedFile, CHECKED_KINDS as UNUSED_CHECKED_KINDS};
 pub use world_blocks::{
     WorldBlockDefinition, WorldBlockDiagnostic, WorldBlockError, WorldBlockLibrary,

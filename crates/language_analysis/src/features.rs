@@ -572,6 +572,59 @@ pub fn function_name_from_path(path: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Normalize argument separators inside a single embedded command.
+/// The caller lends a reusable buffer. Returns whether the text changed.
+pub fn format_embedded_command(value: &str, out: &mut String) -> bool {
+    use crate::{command_name, CommandSyntax};
+    out.clear();
+    if value.contains(['\n', '\r'])
+        || !(value.starts_with(' ')
+            || value.ends_with(' ')
+            || value.contains('\t')
+            || value.contains("  "))
+    {
+        return false;
+    }
+    let syntax = CommandSyntax::parse(value);
+    if !syntax.issues().is_empty() {
+        return false;
+    }
+    // Only collapse separators between complete arguments. Keep
+    // selectors, quoted values, JSON and free-form message tails.
+    let mut remaining = usize::MAX;
+    for (id, node) in syntax.nodes() {
+        if node.kind == SyntaxKind::Comment {
+            return false;
+        }
+        if node.kind == SyntaxKind::Command
+            || !node
+                .parent
+                .is_some_and(|p| syntax.node(p).kind == SyntaxKind::Command)
+        {
+            continue;
+        }
+        let word = syntax.text(id);
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if node.kind == SyntaxKind::CommandName {
+            remaining = match command_name(word) {
+                "say" | "me" => 0,
+                "tell" | "msg" | "w" | "scriptevent" => 1,
+                "title" => 2,
+                _ => usize::MAX,
+            };
+        } else if remaining == 0 {
+            out.push_str(value[node.range().start..].trim_end_matches([' ', '\t']));
+            break;
+        } else {
+            remaining -= 1;
+        }
+        out.push_str(word);
+    }
+    !out.is_empty() && out != value
+}
+
 pub fn format_document(source: &str) -> String {
     CommandDocument::new(source).formatted()
 }
