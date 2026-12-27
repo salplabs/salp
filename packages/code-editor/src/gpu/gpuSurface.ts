@@ -1,16 +1,21 @@
 import { runEnd, runRole } from '../language/tokens'
 import type { Row } from '../view/rows'
-import { PALETTE, type Surface, type SurfaceMetrics } from '../view/surface'
+import { BACKGROUND, PALETTE, type Surface, type SurfaceMetrics } from '../view/surface'
 import { GLYPH_OFFSET, GlyphAtlas, SUBPIXELS } from './atlas'
-import { SHADER, UNIFORM_SIZE } from './shader'
+import { FRAME_HEADER, FRAME_SIZE, MAX_ROWS, SETTINGS_SIZE, SHADER, WIDEST_GLYPH } from './shader'
 
-/**
- * 16-bit numbers per rectangle: left, top, width, height, then the place in the atlas, the color
- * and the kind of glyph, with 0 for a plain box.
- */
-const FIELDS = 8
-const SOLID = 0
+/** Bytes per box: left, top, width and height with 16 bits each, then the glyph and color. */
+const BOX_SIZE = 12
+/** 32-bit numbers per glyph: where it is in its row, then the glyph and color. */
+const GLYPH_FIELDS = 2
+/** Rows up to this length are prepared whole; longer ones only around the visible columns. */
+const LONGEST_WHOLE_ROW = 256
+/** Columns that are prepared on both sides of those that are visible. */
+const COLUMNS_AHEAD = 64
+/** Where rows are that the frame does not show. */
+const HIDDEN = -32_768
 const TAB = 9
+const SPACE = 32
 const ZERO = 48
 
 /** The clusters of a row whose characters differ in width. */
@@ -22,20 +27,53 @@ interface RowLayout {
   readonly lefts: Float64Array
 }
 
-/** Draws the editor with WebGPU: one draw call per frame, with one small record per character. */
+/**
+ * Draws the editor with WebGPU.
+ *
+ * Every row has a slot in a buffer on the GPU, where its glyphs stay for as long as its text does.
+ * So scrolling only sends the places of the rows, and typing only the glyphs of one row.
+ */
 export class GpuSurface implements Surface {
   readonly element = document.createElement('canvas')
   scale = 0
 
   private readonly context: GPUCanvasContext
-  private readonly pipeline: GPURenderPipeline
-  private readonly uniforms: GPUBuffer
-  private readonly bindings: GPUBindGroup
+  private readonly layout: GPUBindGroupLayout
+  private readonly boxPipeline: GPURenderPipeline
+  private readonly glyphPipeline: GPURenderPipeline
+  private readonly settings: GPUBuffer
   private readonly atlas: GlyphAtlas
-  private records = new Int16Array(4096 * FIELDS)
-  private buffer: GPUBuffer
-  private count = 0
+  private readonly target: GPURenderPassColorAttachment
+  private readonly pass: GPURenderPassDescriptor
   private isDisposed = false
+
+  /** Everything that changes with a frame, sent at once: the places of the rows, then the boxes. */
+  private frame = new Int32Array((FRAME_SIZE + 512 * BOX_SIZE) / 4)
+  /** The same memory for the 16-bit numbers of boxes. */
+  private frame16 = new Int16Array(this.frame.buffer)
+  private frameBuffer: GPUBuffer
+  private bindings: GPUBindGroup
+  private boundTexture: GPUTexture | undefined
+  private boxes = 0
+  private boxesBelowText = 0
+  /** Slots up to the last one that the frame shows. */
+  private slots = 0
+  private left = 0
+
+  private glyphs: Int32Array<ArrayBuffer>
+  private glyphBuffer: GPUBuffer
+  private slotCapacity = 64
+  private glyphsPerRow = 96
+  /** Slots whose glyphs changed since the last frame. */
+  private changedFrom = Infinity
+  private changedTo = 0
+  /** By slot: how many glyphs it has, and which part of the row they cover, in device pixels. */
+  private readonly counts = new Int32Array(MAX_ROWS)
+  private readonly coveredFrom = new Float64Array(MAX_ROWS)
+  private readonly coveredTo = new Float64Array(MAX_ROWS)
+  /** Rows that were prepared in another generation have outdated glyphs. */
+  private generation = 1
+
   private metrics: SurfaceMetrics = {
     width: 0,
     height: 0,
@@ -43,7 +81,7 @@ export class GpuSurface implements Surface {
     lineHeight: 20,
     tabSize: 4
   }
-  private readonly layouts = new WeakMap<Row, RowLayout>()
+  private layouts = new WeakMap<Row, RowLayout>()
   private readonly segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
   /** Returns null where WebGPU is not available. `onLost` runs when the GPU stops working. */
@@ -65,48 +103,61 @@ export class GpuSurface implements Surface {
     const format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format, alphaMode: 'opaque' })
     this.atlas = new GlyphAtlas(device)
-    const module = device.createShaderModule({ code: SHADER })
-    this.pipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module,
-        buffers: [
-          {
-            arrayStride: FIELDS * 2,
-            stepMode: 'instance',
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'sint16x4' },
-              { shaderLocation: 1, offset: 8, format: 'uint16x4' }
-            ]
-          }
-        ]
-      },
-      fragment: {
-        module,
-        targets: [
-          {
-            format,
-            blend: {
-              color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-            }
-          }
-        ]
-      },
-      primitive: { topology: 'triangle-strip' }
-    })
-    this.uniforms = device.createBuffer({
-      size: UNIFORM_SIZE,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-    })
-    this.bindings = device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
+    const { VERTEX, FRAGMENT } = GPUShaderStage
+    this.layout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, resource: { buffer: this.uniforms } },
-        { binding: 1, resource: this.atlas.texture.createView() }
+        { binding: 0, visibility: VERTEX, buffer: {} },
+        { binding: 1, visibility: FRAGMENT, texture: {} },
+        { binding: 2, visibility: VERTEX, buffer: {} }
       ]
     })
-    this.buffer = this.createBuffer()
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] })
+    const module = device.createShaderModule({ code: SHADER })
+    const createPipeline = (
+      entryPoint: string,
+      arrayStride: number,
+      attributes: GPUVertexAttribute[]
+    ) =>
+      device.createRenderPipeline({
+        layout,
+        vertex: {
+          module,
+          entryPoint,
+          buffers: [{ arrayStride, stepMode: 'instance', attributes }]
+        },
+        fragment: {
+          module,
+          targets: [
+            {
+              format,
+              blend: {
+                color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+                alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+              }
+            }
+          ]
+        },
+        primitive: { topology: 'triangle-strip' }
+      })
+    this.boxPipeline = createPipeline('box', BOX_SIZE, [
+      { shaderLocation: 0, offset: 0, format: 'sint16x4' },
+      { shaderLocation: 1, offset: 8, format: 'uint32' }
+    ])
+    this.glyphPipeline = createPipeline('glyph', GLYPH_FIELDS * 4, [
+      { shaderLocation: 0, offset: 0, format: 'sint32' },
+      { shaderLocation: 1, offset: 4, format: 'uint32' }
+    ])
+    this.settings = device.createBuffer({
+      size: SETTINGS_SIZE,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    })
+    this.frameBuffer = this.createBuffer(this.frame)
+    this.bindings = this.bind()
+    this.glyphs = this.createGlyphs()
+    this.glyphBuffer = this.createBuffer(this.glyphs)
+    // Reused for every frame, with the view that the frame draws to.
+    this.target = { view: this.atlas.texture.createView(), loadOp: 'clear', storeOp: 'store' }
+    this.pass = { colorAttachments: [this.target] }
   }
 
   configure(host: HTMLElement, metrics: SurfaceMetrics): void {
@@ -118,19 +169,30 @@ export class GpuSurface implements Surface {
     element.width = Math.max(1, Math.round(metrics.width * scale))
     element.height = Math.max(1, Math.round(metrics.height * scale))
     this.atlas.configure(getComputedStyle(host), metrics.lineHeight, scale)
-    const uniforms = new Float32Array(UNIFORM_SIZE / 4)
-    uniforms[0] = element.width
-    uniforms[1] = element.height
+    // Widths and glyphs depend on the font.
+    this.layouts = new WeakMap()
+    this.generation++
+    const settings = new Float32Array(SETTINGS_SIZE / 4)
+    settings[0] = element.width
+    settings[1] = element.height
+    settings[2] = this.atlas.height
     PALETTE.forEach((name, index) => {
-      if (name) uniforms.set(readColor(host, `--salp-code-${name}`), 4 + index * 4)
+      if (name) settings.set(readColor(host, `--salp-code-${name}`), 4 + index * 4)
     })
-    this.device.queue.writeBuffer(this.uniforms, 0, uniforms)
+    this.device.queue.writeBuffer(this.settings, 0, settings)
+    const [r, g, b, a] = settings.subarray(4 + BACKGROUND * 4)
+    this.target.clearValue = { r: r!, g: g!, b: b!, a: a! }
   }
 
-  begin(): void {
+  begin(left: number): void {
     // Glyphs of the last frame did not fit. Those of this one get the whole atlas.
-    if (this.atlas.overflowed) this.atlas.reset()
-    this.count = 0
+    if (this.atlas.overflowed) {
+      this.atlas.reset()
+      this.generation++
+    }
+    this.left = left * this.scale
+    this.frame.fill(HIDDEN, FRAME_HEADER, FRAME_HEADER + this.slots)
+    this.boxes = this.boxesBelowText = this.slots = 0
   }
 
   box(color: number, left: number, top: number, width: number, height: number): void {
@@ -140,80 +202,77 @@ export class GpuSurface implements Surface {
     const y = Math.max(0, Math.round(top * scale))
     const right = Math.min(element.width, Math.round((left + width) * scale))
     const bottom = Math.min(element.height, Math.round((top + height) * scale))
-    if (right > x && bottom > y) this.record(x, y, right - x, bottom - y, 0, 0, color, SOLID)
+    if (right > x && bottom > y) this.addBox(x, y, right - x, bottom - y, color)
   }
 
-  row(row: Row, left: number, top: number): void {
-    const { scale, atlas, metrics } = this
-    const { text, painted } = row
-    const y = Math.round(top * scale)
-    const visibleEnd = this.element.width
-    let run = 0
-    let runEndsAt = painted.length ? runEnd(painted.data[0]!) : 0
-    if (!row.measurable) {
-      const { clusters, offsets, lefts } = this.layoutOf(row)
-      for (let index = 0; index < clusters.length; index++) {
-        while (offsets[index]! >= runEndsAt && run + 1 < painted.length)
-          runEndsAt = runEnd(painted.data[++run]!)
-        const x = (left + lefts[index]!) * scale
-        if (x > visibleEnd) return
-        const cluster = clusters[index]!
-        if (cluster > ' ')
-          this.glyph(atlas.cluster(cluster), Math.round(x), y, runRole(painted.data[run]!))
-      }
-      return
-    }
-    const advance = metrics.charWidth * scale
-    const origin = left * scale
-    // Without tabs, the first visible character can be computed.
-    let at = row.hasTabs ? 0 : Math.max(0, Math.floor(-origin / advance) - 1)
-    let column = at
-    for (; at < text.length; at++) {
-      const code = text.charCodeAt(at)
-      if (code === TAB) {
-        column += metrics.tabSize - (column % metrics.tabSize)
-        continue
-      }
-      const x = origin + column++ * advance
-      if (x > visibleEnd) return
-      if (code === 32) continue
-      while (at >= runEndsAt) runEndsAt = runEnd(painted.data[++run]!)
-      this.character(code, x, y, runRole(painted.data[run]!))
-    }
+  row(row: Row, top: number): void {
+    const { slot } = row
+    // Only a screen with more than a thousand lines would get here.
+    if (slot >= MAX_ROWS) return
+    this.boxesBelowText = this.boxes
+    const from = -this.left - row.start * this.metrics.charWidth * this.scale
+    const to = from + this.element.width
+    if (
+      row.prepared !== this.generation ||
+      from < this.coveredFrom[slot]! ||
+      to > this.coveredTo[slot]!
+    )
+      this.prepare(row, from, to)
+    this.frame[FRAME_HEADER + slot] = Math.round(top * this.scale)
+    if (slot >= this.slots) this.slots = slot + 1
   }
 
   number(value: number, right: number, top: number, color: number): void {
+    const { atlas } = this
     const advance = this.metrics.charWidth * this.scale
     const y = Math.round(top * this.scale)
     for (let x = right * this.scale - advance; value > 0; x -= advance) {
-      this.character(ZERO + (value % 10), x, y, color)
-      value = Math.floor(value / 10)
+      const place = Math.round(x * SUBPIXELS)
+      const digit = value % 10
+      const glyph = atlas.character(ZERO + digit, place % SUBPIXELS)
+      const left = Math.floor(place / SUBPIXELS) + GLYPH_OFFSET
+      if (glyph) this.addBox(left, y, (glyph >> 4) & WIDEST_GLYPH, atlas.height, glyph | color)
+      value = (value - digit) / 10
     }
   }
 
   end(): void {
-    const { device, records, count } = this
-    if (this.buffer.size < records.byteLength) {
-      this.buffer.destroy()
-      this.buffer = this.createBuffer()
+    const { device, frame, glyphs, target, slots, boxes, boxesBelowText } = this
+    const { queue } = device
+    this.atlas.flush()
+    frame[0] = Math.round(this.left)
+    frame[1] = this.glyphsPerRow
+    const isLarger = this.frameBuffer.size < frame.byteLength
+    if (isLarger) {
+      this.frameBuffer.destroy()
+      this.frameBuffer = this.createBuffer(frame)
     }
-    device.queue.writeBuffer(this.buffer, 0, records, 0, count * FIELDS)
+    if (isLarger || this.boundTexture !== this.atlas.texture) this.bindings = this.bind()
+    queue.writeBuffer(this.frameBuffer, 0, frame, 0, (FRAME_SIZE + boxes * BOX_SIZE) / 4)
+    if (this.changedTo > this.changedFrom) {
+      const rowSize = this.glyphsPerRow * GLYPH_FIELDS
+      const from = this.changedFrom * rowSize
+      queue.writeBuffer(this.glyphBuffer, from * 4, glyphs, from, this.changedTo * rowSize - from)
+      this.changedFrom = Infinity
+      this.changedTo = 0
+    }
+    target.view = this.context.getCurrentTexture().createView()
     const encoder = device.createCommandEncoder()
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.context.getCurrentTexture().createView(),
-          loadOp: 'clear',
-          storeOp: 'store'
-        }
-      ]
-    })
-    pass.setPipeline(this.pipeline)
+    const pass = encoder.beginRenderPass(this.pass)
     pass.setBindGroup(0, this.bindings)
-    pass.setVertexBuffer(0, this.buffer)
-    pass.draw(4, count)
+    if (boxesBelowText) {
+      pass.setPipeline(this.boxPipeline)
+      pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
+      pass.draw(4, boxesBelowText)
+    }
+    pass.setPipeline(this.glyphPipeline)
+    pass.setVertexBuffer(0, this.glyphBuffer)
+    pass.draw(4, slots * this.glyphsPerRow)
+    pass.setPipeline(this.boxPipeline)
+    pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
+    pass.draw(4, boxes - boxesBelowText, 0, boxesBelowText)
     pass.end()
-    device.queue.submit([encoder.finish()])
+    queue.submit([encoder.finish()])
   }
 
   /** Whether the frame lacks glyphs and has to be drawn again. */
@@ -234,60 +293,128 @@ export class GpuSurface implements Surface {
     this.device.destroy()
   }
 
-  private createBuffer(): GPUBuffer {
+  private createBuffer(content: Int32Array): GPUBuffer {
     return this.device.createBuffer({
-      size: this.records.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+      size: content.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     })
   }
 
-  private character(code: number, x: number, y: number, color: number): void {
-    // The closest of the positions in a pixel that the atlas has.
-    const position = Math.round(x * SUBPIXELS)
-    const pixel = Math.floor(position / SUBPIXELS)
-    this.glyph(this.atlas.character(code, position - pixel * SUBPIXELS), pixel, y, color)
+  private bind(): GPUBindGroup {
+    this.boundTexture = this.atlas.texture
+    return this.device.createBindGroup({
+      layout: this.layout,
+      entries: [
+        { binding: 0, resource: { buffer: this.settings } },
+        { binding: 1, resource: this.boundTexture.createView() },
+        { binding: 2, resource: { buffer: this.frameBuffer, size: FRAME_SIZE } }
+      ]
+    })
   }
 
-  private glyph(glyph: number, x: number, y: number, color: number): void {
-    if (glyph < 0) return
-    const { left, top, width, height, kind } = this.atlas
-    this.record(
-      x + GLYPH_OFFSET,
-      y,
-      width[glyph]!,
-      height,
-      left[glyph]!,
-      top[glyph]!,
-      color,
-      kind[glyph]!
-    )
-  }
-
-  private record(
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    u: number,
-    v: number,
-    color: number,
-    kind: number
-  ): void {
-    let at = this.count++ * FIELDS
-    if (at === this.records.length) {
-      const larger = new Int16Array(at * 2)
-      larger.set(this.records)
-      this.records = larger
+  private addBox(x: number, y: number, width: number, height: number, glyph: number): void {
+    const at = FRAME_SIZE + this.boxes++ * BOX_SIZE
+    if (at + BOX_SIZE > this.frame.byteLength) {
+      const larger = new Int32Array(this.frame.length * 2)
+      larger.set(this.frame)
+      this.frame = larger
+      this.frame16 = new Int16Array(larger.buffer)
     }
-    const { records } = this
-    records[at++] = x
-    records[at++] = y
-    records[at++] = width
-    records[at++] = height
-    records[at++] = u
-    records[at++] = v
-    records[at++] = color
-    records[at] = kind
+    const { frame16 } = this
+    const at16 = at >> 1
+    frame16[at16] = x
+    frame16[at16 + 1] = y
+    frame16[at16 + 2] = width
+    frame16[at16 + 3] = height
+    this.frame[(at >> 2) + 2] = glyph
+  }
+
+  private createGlyphs(): Int32Array<ArrayBuffer> {
+    return new Int32Array(this.slotCapacity * this.glyphsPerRow * GLYPH_FIELDS)
+  }
+
+  /** Makes room for more slots, or for more glyphs in each. */
+  private enlarge(slotCapacity: number, glyphsPerRow: number): void {
+    const { glyphs: old, slotCapacity: oldCapacity } = this
+    const oldSize = this.glyphsPerRow * GLYPH_FIELDS
+    const size = glyphsPerRow * GLYPH_FIELDS
+    this.slotCapacity = slotCapacity
+    this.glyphsPerRow = glyphsPerRow
+    this.glyphs = this.createGlyphs()
+    for (let slot = 0; slot < oldCapacity; slot++)
+      this.glyphs.set(old.subarray(slot * oldSize, (slot + 1) * oldSize), slot * size)
+    this.glyphBuffer.destroy()
+    this.glyphBuffer = this.createBuffer(this.glyphs)
+    this.changedFrom = 0
+    this.changedTo = slotCapacity
+  }
+
+  /** Writes the glyphs of a row to its slot, at least those between two places in the row. */
+  private prepare(row: Row, visibleFrom: number, visibleTo: number): void {
+    const { scale, atlas, metrics } = this
+    const { slot, text, painted } = row
+    if (slot >= this.slotCapacity) this.enlarge(this.slotCapacity * 2, this.glyphsPerRow)
+    const advance = metrics.charWidth * scale
+    const isWhole = text.length <= LONGEST_WHOLE_ROW
+    const from = isWhole ? -Infinity : visibleFrom - COLUMNS_AHEAD * advance
+    const to = isWhole ? Infinity : visibleTo + COLUMNS_AHEAD * advance
+    row.prepared = this.generation
+    this.coveredFrom[slot] = from
+    this.coveredTo[slot] = to
+    this.changedFrom = Math.min(this.changedFrom, slot)
+    this.changedTo = Math.max(this.changedTo, slot + 1)
+
+    // Places in long lines may exceed 32 bits. They wrap around, and so does the subtraction of
+    // the scroll position on the GPU, which makes the result right again.
+    const origin = Math.round(row.start * advance) + GLYPH_OFFSET
+    const { glyphs } = this
+    const first = slot * this.glyphsPerRow * GLYPH_FIELDS
+    let at = first
+    const end = first + this.glyphsPerRow * GLYPH_FIELDS
+    const runs = painted.data
+    let run = 0
+    let runEndsAt = painted.length ? runEnd(runs[0]!) : 0
+    const layout = row.measurable ? undefined : this.layoutOf(row)
+    const length = layout ? layout.clusters.length : text.length
+    // Without tabs, the first character in the range can be computed.
+    let index = layout || row.hasTabs || isWhole ? 0 : Math.max(0, Math.floor(from / advance))
+    for (let column = index; index < length; index++) {
+      let glyph: number
+      let left: number
+      let offset = index
+      if (layout) {
+        const cluster = layout.clusters[index]!
+        left = Math.round(layout.lefts[index]! * scale)
+        if (left > to) break
+        if (left < from || cluster <= ' ') continue
+        offset = layout.offsets[index]!
+        glyph = atlas.cluster(cluster)
+      } else {
+        const code = text.charCodeAt(index)
+        if (code === TAB) {
+          column += metrics.tabSize - (column % metrics.tabSize)
+          continue
+        }
+        // The closest of the positions in a pixel that the atlas has.
+        const place = Math.round(column++ * advance * SUBPIXELS)
+        left = Math.floor(place / SUBPIXELS)
+        if (left > to) break
+        if (code === SPACE || left < from) continue
+        glyph = atlas.character(code, place % SUBPIXELS)
+      }
+      if (!glyph) continue
+      while (offset >= runEndsAt) runEndsAt = runEnd(runs[++run]!)
+      if (at === end) {
+        // Starts over, which is rare enough to be simple.
+        this.enlarge(this.slotCapacity, this.glyphsPerRow * 2)
+        return this.prepare(row, visibleFrom, visibleTo)
+      }
+      glyphs[at++] = origin + left
+      glyphs[at++] = glyph | runRole(runs[run]!)
+    }
+    const count = at - first
+    if (count < this.counts[slot]!) glyphs.fill(0, at, first + this.counts[slot]!)
+    this.counts[slot] = count
   }
 
   private layoutOf(row: Row): RowLayout {

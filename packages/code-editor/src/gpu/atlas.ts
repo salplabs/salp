@@ -1,53 +1,72 @@
+import { MOST_LINES, OWN_COLOR, packGlyph, WIDEST_GLYPH } from './shader'
+
 const WIDTH = 2048
+/** Height at first, for some thousand glyphs, and at most. Chinese text needs the most. */
 const HEIGHT = 1024
+const LARGEST_HEIGHT = 4096
 /** Glyphs may reach a little beyond their advance, for example in italics. */
 const PADDING = 2
 /** Text is not aligned to whole pixels, so ASCII glyphs exist at this many positions in a pixel. */
 export const SUBPIXELS = 4
 const ASCII = 128
-const MISSING = -1
+/** Only these can have colors of their own. Digits count as emoji, but not as pictographs. */
+const PICTOGRAPH = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u
 
-/** Mask glyphs take the color of their token. Emoji bring their own. */
-export const MASK = 1
-export const COLORED = 2
+/** A place that no glyph has, because a glyph is never empty. */
+export const NO_GLYPH = 0
 
 /**
- * Every glyph that was drawn so far, in one texture. A glyph is an index into the arrays below,
- * and ASCII characters find theirs with one array lookup.
+ * Every glyph that was drawn so far, in one texture. A glyph is one integer with its place in the
+ * texture, ready for the GPU once a color is added to it. ASCII characters find theirs with one
+ * array lookup.
  */
 export class GlyphAtlas {
-  readonly texture: GPUTexture
-  left = new Uint16Array(1024)
-  top = new Uint16Array(1024)
-  width = new Uint16Array(1024)
-  kind = new Uint8Array(1024)
+  /** Replaced by a larger one when it is full. */
+  texture: GPUTexture
   height = 0
-  /** Set when a glyph did not fit, which means that the frame has to be drawn again. */
+  /** Set when a glyph did not fit the largest texture, which means that the frame has to be drawn again. */
   overflowed = false
 
-  private count = 0
   private readonly ascii = new Int32Array(ASCII * SUBPIXELS)
   private readonly clusters = new Map<string, number>()
   private readonly advances = new Map<string, number>()
   private nextLeft = 0
-  private nextTop = 0
+  private nextLine = 0
+  /** Glyphs of the current line that start before this are in the texture already. */
+  private sentLeft = 0
   private baseline = 0
   private scale = 1
+  /** The line of the texture that is being filled. */
   private readonly canvas = document.createElement('canvas')
   private readonly context = this.canvas.getContext('2d', { willReadFrequently: true })!
 
   constructor(private readonly device: GPUDevice) {
-    this.texture = device.createTexture({
-      size: [WIDTH, HEIGHT],
+    this.texture = this.createTexture(HEIGHT)
+  }
+
+  private createTexture(height: number): GPUTexture {
+    const { TEXTURE_BINDING, COPY_DST, COPY_SRC } = GPUTextureUsage
+    return this.device.createTexture({
+      size: [WIDTH, height],
       format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+      usage: TEXTURE_BINDING | COPY_DST | COPY_SRC
     })
+  }
+
+  /** Continues in a larger texture, where all glyphs keep their places. */
+  private enlarge(): void {
+    const { device, texture } = this
+    this.texture = this.createTexture(texture.height * 2)
+    const encoder = device.createCommandEncoder()
+    encoder.copyTextureToTexture({ texture }, { texture: this.texture }, [WIDTH, texture.height])
+    device.queue.submit([encoder.finish()])
+    texture.destroy()
   }
 
   configure(style: CSSStyleDeclaration, lineHeight: number, scale: number): void {
     this.scale = scale
     this.height = Math.round(lineHeight * scale)
-    this.canvas.width = this.height * 4
+    this.canvas.width = WIDTH
     this.canvas.height = this.height
     const { context } = this
     context.font = `${parseFloat(style.fontSize) * scale}px ${style.fontFamily}`
@@ -61,18 +80,19 @@ export class GlyphAtlas {
   }
 
   reset(): void {
-    this.count = this.nextLeft = this.nextTop = 0
+    this.nextLeft = this.nextLine = this.sentLeft = 0
     this.overflowed = false
-    this.ascii.fill(MISSING)
+    this.ascii.fill(NO_GLYPH)
     this.clusters.clear()
   }
 
-  character(code: number, subpixel: number): number {
-    const slot = code * SUBPIXELS + subpixel
-    const glyph = this.ascii[slot]!
-    return glyph === MISSING
-      ? (this.ascii[slot] = this.rasterize(String.fromCharCode(code), subpixel / SUBPIXELS))
-      : glyph
+  /** `position` counts from 0 to {@link SUBPIXELS} within a pixel. */
+  character(code: number, position: number): number {
+    const slot = code * SUBPIXELS + position
+    return (
+      this.ascii[slot]! ||
+      (this.ascii[slot] = this.rasterize(String.fromCharCode(code), position / SUBPIXELS))
+    )
   }
 
   /** The glyph of a character that can consist of several code points. */
@@ -92,49 +112,46 @@ export class GlyphAtlas {
     return advance
   }
 
-  private rasterize(cluster: string, shift: number): number {
-    const { context, canvas, height } = this
-    const width = Math.min(
-      canvas.width,
-      Math.ceil(context.measureText(cluster).width + shift) + PADDING * 2
-    )
-    if (this.nextLeft + width > WIDTH) {
-      this.nextLeft = 0
-      this.nextTop += height
-    }
-    if (this.nextTop + height > HEIGHT) {
-      this.overflowed = true
-      return MISSING
-    }
-    context.clearRect(0, 0, canvas.width, height)
-    context.fillText(cluster, PADDING + shift, this.baseline)
-    const { data } = context.getImageData(0, 0, width, height)
+  /** Sends new glyphs to the GPU, all at once because reading the canvas back is slow. */
+  flush(): void {
+    const { sentLeft: left, height } = this
+    const width = this.nextLeft - left
+    if (!width) return
     this.device.queue.writeTexture(
-      { texture: this.texture, origin: [this.nextLeft, this.nextTop] },
-      data,
+      { texture: this.texture, origin: [left, this.nextLine * height] },
+      this.context.getImageData(left, 0, width, height).data,
       { bytesPerRow: width * 4 },
       [width, height]
     )
-    const glyph = this.count++
-    if (glyph === this.left.length) this.grow()
-    this.left[glyph] = this.nextLeft
-    this.top[glyph] = this.nextTop
-    this.width[glyph] = width
-    this.kind[glyph] = isColored(data) ? COLORED : MASK
-    this.nextLeft += width
-    return glyph
+    this.sentLeft = this.nextLeft
   }
 
-  private grow(): void {
-    const enlarge = <T extends Uint16Array | Uint8Array>(old: T, larger: T): T => {
-      larger.set(old)
-      return larger
+  private rasterize(cluster: string, shift: number): number {
+    const { context, height } = this
+    const width = Math.min(
+      height * 4,
+      WIDEST_GLYPH,
+      Math.ceil(this.advance(cluster) * this.scale + shift) + PADDING * 2
+    )
+    if (this.nextLeft + width > WIDTH) {
+      this.flush()
+      this.nextLeft = this.sentLeft = 0
+      this.nextLine++
     }
-    const size = this.left.length * 2
-    this.left = enlarge(this.left, new Uint16Array(size))
-    this.top = enlarge(this.top, new Uint16Array(size))
-    this.width = enlarge(this.width, new Uint16Array(size))
-    this.kind = enlarge(this.kind, new Uint8Array(size))
+    if ((this.nextLine + 1) * height > this.texture.height && this.texture.height < LARGEST_HEIGHT)
+      this.enlarge()
+    if (this.nextLine >= MOST_LINES || (this.nextLine + 1) * height > this.texture.height) {
+      this.overflowed = true
+      return NO_GLYPH
+    }
+    const left = this.nextLeft
+    this.nextLeft += width
+    // Also cuts off what the glyph before drew beyond its own place.
+    context.clearRect(left, 0, width, height)
+    context.fillText(cluster, left + PADDING + shift, this.baseline)
+    const hasColors =
+      PICTOGRAPH.test(cluster) && isColored(context.getImageData(left, 0, width, height).data)
+    return packGlyph(left, this.nextLine, width) | (hasColors ? OWN_COLOR : 0)
   }
 }
 

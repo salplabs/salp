@@ -17,10 +17,10 @@ export interface Painter {
 /** Filled anew for each painted row. */
 const runs = new TokenRuns()
 
-function tokenize({ text, state }: Row, language: Language): void {
+function tokenize(row: Row, language: Language): void {
   runs.reset()
-  language.tokenize(text, state, runs)
-  runs.finish(text.length)
+  row.nextState = language.tokenize(row.text, row.state, runs)
+  runs.finish(row.text.length)
 }
 
 const roleClass = (role: number) => `salp-code-${TOKEN_ROLES[role]!}`
@@ -118,13 +118,13 @@ class SpanPainter implements Painter {
 
   paint(row: Row, language: Language): void {
     const { element, nodes, painted, paintedText, text } = row
+    tokenize(row, language)
     if (!text) {
       this.clear(row)
       element.append(document.createElement('br'))
       return
     }
     if (!painted.length) element.textContent = ''
-    tokenize(row, language)
     // Runs that lie in the shared start or end of both texts have not changed.
     const shorter = Math.min(text.length, paintedText.length)
     let start = 0
@@ -198,6 +198,7 @@ export class SurfacePainter implements Painter {
     if (row.element.parentNode) row.nodes[0] = writeText(row, composing)
     tokenize(row, language)
     row.painted.copy(runs)
+    row.prepared = 0
   }
 
   clear({ painted, nodes, element }: Row): void {

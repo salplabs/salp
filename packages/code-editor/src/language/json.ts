@@ -124,8 +124,9 @@ function endOfString(text: string, from: number): number {
   return text.length
 }
 
-function tokenize(text: string, state: number, runs: TokenRuns): void {
+function tokenize(text: string, state: number, runs: TokenRuns): number {
   let at = 0
+  let nextLine = CODE
   const finish = (to: number, role: number) => {
     runs.add(at, to, role)
     at = to
@@ -136,6 +137,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): void {
   }
   const finishBlockComment = (contentFrom: number) => {
     const end = text.indexOf('*/', contentFrom)
+    if (end === -1) nextLine = BLOCK_COMMENT
     finish(end === -1 ? text.length : end + 2, COMMENT)
   }
 
@@ -143,7 +145,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): void {
   if (state === IN_STRING) finishString(0)
   else if (state === ESCAPE) finishString(1)
   else if (state === LINE_COMMENT || (state === SLASH && first === SLASH_CHAR))
-    return finish(text.length, COMMENT)
+    finish(text.length, COMMENT)
   else if (state === STAR && first === SLASH_CHAR) finish(1, COMMENT)
   else if (state === BLOCK_COMMENT || state === STAR || (state === SLASH && first === ASTERISK))
     finishBlockComment(0)
@@ -152,7 +154,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): void {
     const char = text.charCodeAt(at)
     if (char === QUOTE) finishString(at + 1)
     else if (char === SLASH_CHAR && text.charCodeAt(at + 1) === SLASH_CHAR)
-      return finish(text.length, COMMENT)
+      finish(text.length, COMMENT)
     else if (char === SLASH_CHAR && text.charCodeAt(at + 1) === ASTERISK) finishBlockComment(at + 2)
     else if (isWord(char)) {
       let end = at + 1
@@ -161,6 +163,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): void {
       finish(end, isNumber ? NUMBER : CONSTANT)
     } else at++
   }
+  return nextLine
 }
 
 /** JSON with comments, as Minecraft reads it. */

@@ -42,10 +42,14 @@ export interface Surface {
   readonly scale: number
   /** Reads the font and colors of `host`. */
   configure(host: HTMLElement, metrics: SurfaceMetrics): void
-  begin(): void
+  /**
+   * Starts a frame. `left` is where the first column of the text is. Boxes that are drawn before
+   * the rows are below the text.
+   */
+  begin(left: number): void
   box(color: number, left: number, top: number, width: number, height: number): void
-  /** Draws a row's text. `left` is where its first rendered character starts. */
-  row(row: Row, left: number, top: number): void
+  /** Draws a row's text. Costs next to nothing if the row was not painted since the last frame. */
+  row(row: Row, top: number): void
   /** Draws a number that ends at `right`. */
   number(value: number, right: number, top: number, color: number): void
   end(): void

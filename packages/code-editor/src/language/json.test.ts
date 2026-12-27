@@ -40,3 +40,20 @@ it('ends an unclosed string and line comment with their line', () => {
   expect(jsonStateAfter('// "open /*\n')).toBe(0)
   expect(jsonStateAfter('"/*" 1')).toBe(0)
 })
+
+it('knows the state of the next line for any line', () => {
+  const pieces = ['/', '*', '"', '\\', 'a', ' ', '/*', '*/']
+  let seed = 1
+  for (let round = 0; round < 5000; round++) {
+    let line = ''
+    for (let length = round % 9; length > 0; length--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      line += pieces[seed >>> 29]!
+    }
+    // Lines start in code or in a block comment.
+    for (const before of ['', '/*\n']) {
+      const state = json.tokenize(line, jsonStateAfter(before), new TokenRuns())
+      expect(state, before + line).toBe(jsonStateAfter(`${before + line}\n`))
+    }
+  }
+})

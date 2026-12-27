@@ -42,7 +42,7 @@ const surface = await GpuSurface.create(() => {
 new EditorView(parent, model, { surface: surface ?? undefined })
 ```
 
-Each frame is one draw call with 16 bytes per character, and glyphs come from a texture that the browser's own text renderer fills. The page keeps only the rows that hold the selection, invisibly, so that keyboards and IMEs work as usual.
+Every row has a slot in a buffer on the GPU, with 8 bytes per character, where it stays until its text changes. So scrolling only sends where the rows are, and typing sends one row. Glyphs come from a texture that the browser's own text renderer fills. The page keeps only the rows that hold the selection, invisibly, so that keyboards and IMEs work as usual.
 
 It is an option beside the page renderer, which has to stay:
 
@@ -50,6 +50,7 @@ It is an option beside the page renderer, which has to stay:
 - Touch devices ignore the surface, because their selection handles need the text in the page.
 - Screen readers only get the rows that hold the selection, and the browser's search finds nothing else either.
 - The underline of a running IME composition is not drawn.
+- Joined scripts like Arabic show as separate letters.
 - Call `measure()` after a theme change that is not a change of the system's color scheme.
 
 ## What is missing

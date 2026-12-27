@@ -23,6 +23,8 @@ export class Row {
   text = ''
   /** The lexer state where the rendered part starts. */
   state = 0
+  /** The lexer state where the next line starts, if the whole line is rendered. */
+  nextState = 0
   /** Whether positions can be computed without asking the browser. */
   measurable = true
   hasTabs = false
@@ -35,8 +37,11 @@ export class Row {
   readonly nodes: globalThis.Text[] = []
   readonly ranges: (AbstractRange | null)[] = []
   paintedText = ''
+  /** Which preparation by the surface is current. Painting sets it to 0. */
+  prepared = 0
 
-  constructor() {
+  /** `slot` is a small number that no other row of the editor has. */
+  constructor(readonly slot: number) {
     this.element.className = 'salp-code-row'
   }
 
@@ -68,6 +73,7 @@ export class Rows {
   /** The array that `live` was before, to be filled for the next frame. */
   private previous: Row[] = []
   private readonly spare: Row[] = []
+  private created = 0
   /** Columns of the longest line seen so far, for the width of the canvas. */
   widestColumn = 0
   /** While an IME edits a row, its nodes must stay as they are. */
@@ -165,7 +171,7 @@ export class Rows {
       let isPlaced = true
       if (row?.line === line) kept--
       else {
-        row = spare.pop() ?? new Row()
+        row = spare.pop() ?? new Row(this.created++)
         row.line = line
         row.stale = true
         isPlaced = false
@@ -186,16 +192,19 @@ export class Rows {
 
     // If a row starts in the same lexer state as before, so do the unchanged rows right below it.
     let recheck = textChanged
-    let lineAbove = -1
+    let rowAbove: Row | undefined
     for (let index = 0; index < live.length; index++) {
       const row = live[index]!
-      if (row.line !== lineAbove + 1) recheck = textChanged
-      lineAbove = row.line
-      if (row.stale) {
-        this.fill(row, text, window)
+      if (rowAbove?.line !== row.line - 1) {
+        rowAbove = undefined
         recheck = textChanged
-      } else if (row.length > LONGEST_WHOLE_LINE) this.fill(row, text, window)
-      else if (recheck) recheck = this.recolor(row, text)
+      }
+      if (row.stale) {
+        this.fill(row, rowAbove, text, window)
+        recheck = textChanged
+      } else if (row.length > LONGEST_WHOLE_LINE) this.fill(row, rowAbove, text, window)
+      else if (recheck) recheck = this.recolor(row, rowAbove, text)
+      rowAbove = row
     }
     // Rows that were not needed again leave the page. Those from earlier frames already have.
     for (let index = spare.length - 1; index >= 0; index--) {
@@ -217,16 +226,21 @@ export class Rows {
     for (const row of this.live) this.painter.clear(row)
   }
 
+  /** The lexer state where a line starts. The row above it already knows, unless it is partial. */
+  private stateBelow(above: Row | undefined, text: DocumentText, lineStart: number): number {
+    return above && above.length <= LONGEST_WHOLE_LINE ? above.nextState : text.stateAt(lineStart)
+  }
+
   /** Returns whether the lexer state changed. */
-  private recolor(row: Row, text: DocumentText): boolean {
-    const state = text.stateAt(text.lineStart(row.line))
+  private recolor(row: Row, above: Row | undefined, text: DocumentText): boolean {
+    const state = this.stateBelow(above, text, text.lineStart(row.line))
     if (state === row.state) return false
     row.state = state
     this.painter.paint(row, this.language, this.composing)
     return true
   }
 
-  private fill(row: Row, text: DocumentText, window: RowWindow): void {
+  private fill(row: Row, above: Row | undefined, text: DocumentText, window: RowWindow): void {
     const from = text.lineStart(row.line)
     const length = text.lineEnd(row.line) - from
     let start = 0
@@ -237,7 +251,7 @@ export class Rows {
       start = Math.min(first * PART_SIZE, Math.max(0, length - PART_SIZE))
       end = Math.min(length, last * PART_SIZE)
     }
-    const state = text.stateAt(from + start)
+    const state = start ? text.stateAt(from + start) : this.stateBelow(above, text, from)
     if (!row.stale && start === row.start && end - start === row.text.length && state === row.state)
       return
     const content = text.slice(from + start, from + end)

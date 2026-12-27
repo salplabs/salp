@@ -8,13 +8,14 @@ export interface Language {
   readonly scan: FlowScanner
   /**
    * Adds the tokens in part of a line. `state` is the lexer state where the part starts, which can
-   * be in the middle of a token.
+   * be in the middle of a token. Returns the state at the start of the next line, provided that the
+   * part goes to the end of its line.
    */
-  tokenize(text: string, state: number, runs: TokenRuns): void
+  tokenize(text: string, state: number, runs: TokenRuns): number
 }
 
 export const plainText: Language = {
   name: 'Plain text',
   scan: scanNothing,
-  tokenize() {}
+  tokenize: () => 0
 }

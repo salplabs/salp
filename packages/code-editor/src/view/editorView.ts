@@ -360,15 +360,18 @@ export class EditorView {
     for (const row of this.rows.all) this.placeRow(row)
     if (this.rows.widestColumn > widestColumn) this.resizeCanvas()
     this.renderSelection(window)
-    if (this.surface) this.draw(this.surface, window)
-    else this.renderNumbers(window)
+    if (this.surface) {
+      if (this.caretMoved || !this.input.focused) this.blink()
+      this.draw(this.surface, window)
+      if (this.surface.incomplete) this.draw(this.surface, window)
+    } else this.renderNumbers(window)
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
     this.options.onRender?.(performance.now() - start)
   }
 
   private resizeCanvas(): void {
-    const { lines } = this.model.text
+    const { lines, length } = this.model.text
     if (lines !== this.lineCount || !this.gutterWidth) {
       this.lineCount = lines
       const loaded = length ? Math.min(1, length / this.model.expectedLength) : 1
@@ -548,21 +551,15 @@ export class EditorView {
   }
 
   private draw(surface: Surface, { firstLine, lastLine }: RowWindow): void {
-    const { gutterWidth, lineHeight, charWidth, vertical, horizontal } = this
-    if (this.caretMoved || !this.input.focused) this.blink()
+    const { gutterWidth, lineHeight, vertical, horizontal } = this
     // Rows, selections and carets are placed on the scrolled canvas.
     const top = vertical.base - vertical.offset
     const left = gutterWidth + horizontal.base - horizontal.offset
-    surface.begin()
-    surface.box(BACKGROUND, 0, 0, this.width, this.height)
+    surface.begin(gutterWidth - horizontal.offset)
     ;(this.shapes as BoxList).draw(surface, left, top)
     for (const row of this.rows.all)
       if (row.line >= firstLine && row.line <= lastLine)
-        surface.row(
-          row,
-          gutterWidth + row.start * charWidth - horizontal.offset,
-          row.line * lineHeight - vertical.offset
-        )
+        surface.row(row, row.line * lineHeight - vertical.offset)
     if (this.input.focused && this.isCaretShown) (this.carets as BoxList).draw(surface, left, top)
     surface.box(BACKGROUND, 0, 0, gutterWidth, this.height)
     const active = this.model.text.lineAt(mainRange(this.model.selection).head)
@@ -574,7 +571,6 @@ export class EditorView {
         line === active ? PLAIN : GUTTER_TEXT
       )
     surface.end()
-    if (surface.incomplete) this.requestRender()
   }
 
   /** Shows the caret and starts blinking anew, or stops without focus. */
