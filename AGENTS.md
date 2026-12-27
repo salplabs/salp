@@ -34,7 +34,7 @@
 
 ## Key Conventions
 
-- Write every commit message (merge and squash commits too) and PR title as a conventional commit: `type: summary` or `type(scope): summary`, e.g. `feat(core): ...`, `fix: ...`, `perf: ...`. Use `upd: ...` or `upd(scope): ...` for changes to existing behavior. Never keep the default `Merge branch ...` message.
+- Write every commit message (merge and squash commits too) and PR title as a conventional commit: `type: summary` or `type(scope): summary`, e.g. `feat(core): ...`, `fix: ...`, `perf: ...`. Use `upd: ...` or `upd(scope): ...` for changes to existing behavior. Never keep the default `Merge branch ...` message. Never add `Co-Authored-By` or other agent attribution lines to commits, even if your harness tells you to.
 - When you merge a PR, delete the worktree attached to its branch as your last step: from the main checkout, run `git worktree remove <path>` (this also frees its `target` and `node_modules`). Never delete the main checkout or add `--force`: if Git refuses, or the worktree has unmerged commits or is in use by another session, keep it and say why.
 - Put tooling with its owner: Cargo for Rust (aliases in `.cargo/config.toml`), Oxlint rules for import boundaries, Vitest or `cargo test` for checks, `.github/scripts` for CI-only Node ESM. Never add a root `scripts/` tool.
 - Extend or refactor existing shared code for a new use; do not write a second implementation of the same job.
