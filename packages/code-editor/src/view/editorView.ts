@@ -13,6 +13,9 @@ import { ACTIVE_LINE, BACKGROUND, CARET, GUTTER_TEXT, SELECTION, type Surface } 
 const ROWS_AHEAD = 24
 const ROWS_BEHIND = 6
 const GUTTER_PADDING = 32
+/** The gutter has room for this many digits, so lines rarely shift. Phones have less to spare. */
+const DIGITS = 5
+const DIGITS_ON_TOUCH = 3
 /** Free space after the longest line, and around the caret when scrolling to it. */
 const COLUMN_MARGIN = 4
 /** The canvas grows in steps, so typing at the end of the longest line does not resize it. */
@@ -75,6 +78,7 @@ export class EditorView {
   width = 0
   height = 0
   private gutterWidth = 0
+  private digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
   private scrollDirection: -1 | 1 = 1
   private activeLine = -1
   private canvasWidth = 0
@@ -172,6 +176,8 @@ export class EditorView {
     if (lineHeight) this.lineHeight = lineHeight
     this.width = this.dom.clientWidth
     this.height = this.dom.clientHeight
+    // The gutter depends on the font as well.
+    this.lineCount = 0
     for (const row of this.rows.all) row.top = row.left = NaN
     this.numberTops.fill(NaN)
     if (!this.surface) return this.requestRender()
@@ -365,8 +371,10 @@ export class EditorView {
     const { lines } = this.model.text
     if (lines !== this.lineCount || !this.gutterWidth) {
       this.lineCount = lines
-      const digits = Math.max(3, Math.floor(Math.log10(lines)) + 1)
-      const gutterWidth = Math.ceil(digits * this.charWidth) + GUTTER_PADDING
+      const loaded = length ? Math.min(1, length / this.model.expectedLength) : 1
+      // Never shrinks, because deleting and undoing would move the text back and forth.
+      this.digits = Math.max(this.digits, Math.floor(Math.log10(lines / loaded)) + 1)
+      const gutterWidth = Math.ceil(this.digits * this.charWidth) + GUTTER_PADDING
       if (gutterWidth !== this.gutterWidth) {
         this.gutterWidth = gutterWidth
         const left = `${gutterWidth}px`

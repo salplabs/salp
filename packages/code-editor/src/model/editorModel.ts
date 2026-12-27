@@ -36,6 +36,11 @@ export class EditorModel {
   private currentSelection = singleSelection(0)
   private undoSteps: HistoryStep[] = []
   private redoSteps: HistoryStep[] = []
+  /**
+   * Length that the text will have once it is loaded, or 0. Views reserve room for its line
+   * numbers, so lines do not shift while a file grows.
+   */
+  expectedLength = 0
   private readonly listeners = new Set<(update: Update) => void>()
 
   constructor(

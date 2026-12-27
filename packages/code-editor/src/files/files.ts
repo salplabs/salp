@@ -26,6 +26,7 @@ export async function loadFile(
   const read = (offset: number) => file.slice(offset, offset + READ_SIZE).arrayBuffer()
   // The next part is read while this one is taken in.
   let next = read(0)
+  model.expectedLength = file.size
   for (let offset = 0; offset < file.size; offset += READ_SIZE) {
     const bytes = await next
     signal?.throwIfAborted()
@@ -44,6 +45,7 @@ export async function loadFile(
     appendText(model, part)
     onProgress?.(Math.min(file.size, offset + READ_SIZE), file.size)
   }
+  model.expectedLength = 0
   return ending ?? '\n'
 }
 

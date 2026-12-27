@@ -19,9 +19,9 @@ export const SAMPLES: Record<string, Sample> = {
   line: { name: 'One line of 100 MB', size: 100 * PART, singleLine: true }
 }
 
-const HEAD = `// A sample. Try typing /* here: everything below turns into a comment.
+const HEAD = `// A sample. Type /* in the line below: everything after it turns into a comment.
 {
-  /* Characters of other widths: 日本語, emoji 👩‍👩‍👧 and tabs. */
+  // Characters of other widths: 日本語, emoji 👩‍👩‍👧 and tabs.
   "text": "日本語 👩‍👩‍👧 é",
 \t"tab":\t"after a tab",
 `
@@ -34,6 +34,7 @@ export async function loadSample(
   onProgress: (loaded: number, total: number) => void
 ): Promise<void> {
   let index = 0
+  model.expectedLength = size
   if (!singleLine) appendText(model, HEAD)
   while (model.text.length < size) {
     const lines: string[] = []
