@@ -41,6 +41,7 @@ import {
 import { languageFromPath, type EditorLanguage } from './editorLanguage'
 import './editorTheme.css'
 import { attachKeys } from './keys'
+import { followGpuPreference } from './gpu'
 import { LanguageCommands } from './languageCommands'
 import { codeLanguage } from './languages'
 import { editorMenu } from './menus'
@@ -143,6 +144,8 @@ export class CodeEditor {
     if (saved.selection) this.model.select(saved.selection)
     this.applyFontSize(parent)
     this.view = new EditorView(parent, this.model, this.viewOptions())
+    // The few characters of a field are not worth a surface of their own.
+    if (!input.isField) followGpuPreference(this.view)
     this.panels = new EditorPanels(this.view, publish)
     this.commands = new LanguageCommands(this)
     if (saved.scroll) this.showScroll(saved.scroll)
@@ -166,13 +169,19 @@ export class CodeEditor {
           if (changes.length && !this.isReplacing) options.onModelValue!(after.toString())
         })
       )
-    this.updateSticky()
-    this.updateDirectives()
-    if (options.texturePreview) this.cleanups.push(texturePreview(options.texturePreview)(this))
-    this.startFeatures()
-    // Its keys come before all others, because its popups are above everything else.
-    this.attachClient()
-    this.updateHover()
+    try {
+      this.updateSticky()
+      this.updateDirectives()
+      if (options.texturePreview) this.cleanups.push(texturePreview(options.texturePreview)(this))
+      this.startFeatures()
+      // Its keys come before all others, because its popups are above everything else.
+      this.attachClient()
+      this.updateHover()
+    } catch (error) {
+      // Nobody else can, without an editor.
+      this.dispose()
+      throw error
+    }
   }
 
   dispose(): void {

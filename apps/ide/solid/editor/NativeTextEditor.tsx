@@ -28,6 +28,8 @@ export function NativeTextEditor(props: {
   target: HTMLElement | undefined
   load?: () => Promise<EditorModule>
 }) {
+  if ('gpu' in navigator)
+    void import('../../app/workbench/codeEditor/gpu').then(({ prepareGpu }) => prepareGpu())
   const { value: services } = useEditorServices(() => props.services)
   const [pane, setPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
   createEffect(services, service => {

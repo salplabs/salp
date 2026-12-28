@@ -9,9 +9,13 @@ import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { commitDocumentTransaction } from '../resources/resourceCollection'
 import { textureCardMarkdown, texturePreview, textureReferenceAt } from './texturePreview'
 
+const drawWithGpu = vi.hoisted(() => vi.fn())
+vi.mock('@salpland/code-editor/gpu', () => ({ connectGpu: vi.fn(), drawWithGpu }))
+
 afterEach(() => {
   closeEditors()
   vi.restoreAllMocks()
+  drawWithGpu.mockReset()
 })
 
 function openFile(path: string, content: string) {
@@ -357,5 +361,26 @@ describe('texture previews', () => {
     expect(found!.media!.querySelector('img')!.src).toBe('blob:stone')
     expect(await explain!(34)).toBeNull()
     expect(textureCardMarkdown('textures/stone', '16 × 16 px')).toContain('**`stone`**')
+  })
+})
+
+describe('the GPU', () => {
+  afterEach(() => resetPreference('editorGpuRendering'))
+
+  it('draws files, but not fields, for as long as the user wants', () => {
+    const stop = vi.fn()
+    drawWithGpu.mockReturnValue(stop)
+    openEditor({ isField: true })
+    expect(drawWithGpu).not.toHaveBeenCalled()
+    const { editor, host } = openEditor()
+    expect(drawWithGpu.mock.calls).toEqual([[editor.view]])
+    updatePreference('editorGpuRendering', false)
+    expect(stop).toHaveBeenCalledOnce()
+    openEditor()
+    expect(drawWithGpu).toHaveBeenCalledOnce()
+    host.dispose()
+    updatePreference('editorGpuRendering', true)
+    // Only the editor that is still open.
+    expect(drawWithGpu).toHaveBeenCalledTimes(2)
   })
 })
