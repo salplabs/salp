@@ -1,5 +1,8 @@
 import type { Text } from '@salpland/code-editor/document'
 
+/** Members, and the paths of imports. */
+const SCRIPT_TRIGGERS = '."\'`/@#'
+
 /**
  * Characters that open suggestions besides letters. Brackets in JSON do not, so Enter behind one
  * starts a line instead of accepting something. The others there refine values: paths, Molang and
@@ -9,7 +12,9 @@ const TRIGGERS: Record<string, string> = {
   json: '"@<./:=!',
   jsonc: '"@<./:=!',
   mcfunction: ' @,[{=:"<!~^-/.',
-  molang: '.'
+  molang: '.',
+  javascript: SCRIPT_TRIGGERS,
+  typescript: SCRIPT_TRIGGERS
 }
 const NO_WORD = /[\s"'{}[\],:]/
 const LETTER = /[a-zA-Z_]/

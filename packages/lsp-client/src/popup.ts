@@ -23,10 +23,10 @@ const CSS_TEXT = `
   border-radius:4px;white-space:pre;contain:strict;cursor:default;font:12px/24px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace
 }
 .salp-list-row[aria-selected=true]{background:var(--salp-popup-selected,light-dark(#e0e7ff,#3b3f63))}
-.salp-list-label{overflow:hidden;text-overflow:ellipsis}
+.salp-list-label{flex-shrink:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .salp-list-label mark{background:none;color:var(--salp-popup-match,light-dark(#1d4ed8,#93c5fd));font-weight:600}
 .salp-list-deprecated .salp-list-label{text-decoration:line-through}
-.salp-list-detail{margin-left:auto;overflow:hidden;text-overflow:ellipsis;color:var(--salp-popup-faded,light-dark(#78716c,#a8a29e))}
+.salp-list-detail{flex:1 1 0;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;color:var(--salp-popup-faded,light-dark(#78716c,#a8a29e))}
 `
 const GAP = 4
 

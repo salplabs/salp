@@ -14,24 +14,40 @@ const SEVERITIES = ['error', 'warning', 'info', 'hint']
 export interface HoverSection {
   readonly from: number
   readonly to: number
+  /** Shown on its own, above everything else. */
+  readonly element?: HTMLElement
   /** Used if the server says nothing. */
   readonly markdown?: string
+  /** Shown in the explanation, below its heading. */
   readonly media?: HTMLElement
 }
 
 export interface HoverHost {
   renderMarkup(content: lsp.Hover['contents']): Promise<HTMLElement>
-  sections?(position: number): Promise<HoverSection | null> | HoverSection | null
+  sections?(position: number): Promise<readonly HoverSection[]> | readonly HoverSection[]
   /** Offers to fix a problem. */
   quickFix?(from: number, to: number): void
   openPage(url: string): void
   openLocations(locations: readonly lsp.Location[]): void
 }
 
+/** What a popup says about a part of the text. */
+export interface Explanation {
+  readonly from: number
+  readonly to: number
+  readonly parts: readonly HTMLElement[]
+}
+
+/** Knows something about positions in the text. */
+export interface HoverSource {
+  ask(position: number): Promise<Explanation | null>
+  /** The last answer is not needed any more. */
+  cancel?(): void
+}
+
 /** Explains what the pointer rests on. */
 export class Hover {
   private readonly popup: Popup
-  private call: Call<'textDocument/hover'> | null = null
   private timer: ReturnType<typeof setTimeout> | undefined
   private pointer: PointerEvent | undefined
   private movedAt = 0
@@ -44,10 +60,7 @@ export class Hover {
 
   constructor(
     private readonly view: EditorView,
-    private readonly file: OpenDocument,
-    private readonly connection: LspConnection,
-    private readonly diagnostics: FileDiagnostics,
-    private readonly host: HoverHost
+    private readonly source: HoverSource
   ) {
     this.popup = new Popup(view, 'salp-hover')
     const options = { signal: this.abort.signal }
@@ -71,8 +84,7 @@ export class Hover {
     this.question++
     clearTimeout(this.timer)
     this.timer = this.pointer = undefined
-    this.call?.cancel()
-    this.call = null
+    this.source.cancel?.()
     this.popup.hide()
   }
 
@@ -118,39 +130,64 @@ export class Hover {
 
   private async ask(position: number): Promise<void> {
     const question = ++this.question
+    const found = await this.source.ask(position)
+    if (!found?.parts.length || question !== this.question) return
+    for (const part of found.parts) part.classList.add('salp-popup-text')
+    this.from = found.from
+    this.to = found.to
+    this.popup.element.replaceChildren(...found.parts)
+    this.popup.show(this.from, true)
+  }
+}
+
+/** Joins what the server, its problems and the application say about a position. */
+export class ServerHover implements HoverSource {
+  private call: Call<'textDocument/hover'> | null = null
+
+  constructor(
+    private readonly file: OpenDocument,
+    private readonly connection: LspConnection,
+    private readonly diagnostics: FileDiagnostics,
+    private readonly host: HoverHost,
+    private readonly hide: () => void
+  ) {}
+
+  cancel(): void {
+    this.call?.cancel()
+    this.call = null
+  }
+
+  async ask(position: number): Promise<Explanation | null> {
     const { text } = this.file.document
     const problems = this.diagnostics.at(position, position)
-    this.call = this.connection.capabilities?.hoverProvider
+    const call = (this.call = this.connection.capabilities?.hoverProvider
       ? this.connection.request('textDocument/hover', {
           textDocument: { uri: this.file.uri },
           position: positionOf(text, position)
         })
-      : null
-    const [answer, section] = await Promise.all([
-      this.call?.orNull(),
+      : null)
+    const [answer, sections = []] = await Promise.all([
+      call?.orNull(),
       this.host.sections?.(position)
     ])
-    if (question !== this.question) return
+    if (call !== this.call) return null
     this.call = null
-    const contents = answer?.contents ?? section?.markdown
-    const explanation = contents ? await this.host.renderMarkup(contents) : undefined
-    if (question !== this.question) return
-    if (section?.media) {
-      const parent = explanation ?? document.createElement('div')
-      const title = parent.querySelector(':scope>h3')
-      if (title) title.after(section.media)
-      else parent.prepend(section.media)
-    }
-    const parts = problems.map(problem => this.renderProblem(problem))
-    if (explanation) parts.push(explanation)
-    if (!parts.length) return
-    for (const part of parts) part.classList.add('salp-popup-text')
+    const own = await explainSections(sections, answer?.contents, content =>
+      this.host.renderMarkup(content)
+    )
+    // What the application adds on top is about this moment. Problems come before the rest.
+    const parts = [
+      ...own.elements,
+      ...problems.map(problem => this.renderProblem(problem)),
+      ...(own.explanation ? [own.explanation] : [])
+    ]
     const range = answer?.range
-    const [first] = problems
-    this.from = range ? offsetOf(text, range.start) : (first?.from ?? section?.from ?? position)
-    this.to = range ? offsetOf(text, range.end) : (first?.to ?? section?.to ?? position)
-    this.popup.element.replaceChildren(...parts)
-    this.popup.show(this.from, true)
+    const place = problems[0] ?? sections[0]
+    return {
+      from: range ? offsetOf(text, range.start) : (place?.from ?? position),
+      to: range ? offsetOf(text, range.end) : (place?.to ?? position),
+      parts
+    }
   }
 
   private renderProblem({ from, to, diagnostic }: Problem): HTMLElement {
@@ -194,4 +231,38 @@ export class Hover {
     }
     return element
   }
+}
+
+/** Only shows what the application knows, for an editor without a server. */
+export function sectionHover({
+  renderMarkup,
+  sections
+}: Pick<HoverHost, 'renderMarkup'> & Required<Pick<HoverHost, 'sections'>>): HoverSource {
+  return {
+    async ask(position) {
+      const found = await sections(position)
+      if (!found.length) return null
+      const { elements, explanation } = await explainSections(found, undefined, renderMarkup)
+      const [{ from, to }] = found as [HoverSection]
+      return { from, to, parts: explanation ? [...elements, explanation] : elements }
+    }
+  }
+}
+
+async function explainSections(
+  sections: readonly HoverSection[],
+  answer: lsp.Hover['contents'] | undefined,
+  renderMarkup: HoverHost['renderMarkup']
+): Promise<{ elements: HTMLElement[]; explanation: HTMLElement | undefined }> {
+  const elements = sections.flatMap(({ element }) => element ?? [])
+  const contents = answer ?? sections.find(({ markdown }) => markdown)?.markdown
+  let explanation = contents ? await renderMarkup(contents) : undefined
+  for (const { media } of sections) {
+    if (!media) continue
+    explanation ??= document.createElement('div')
+    const title = explanation.querySelector(':scope>h3')
+    if (title) title.after(media)
+    else explanation.prepend(media)
+  }
+  return { elements, explanation }
 }

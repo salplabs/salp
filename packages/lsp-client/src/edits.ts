@@ -1,4 +1,14 @@
-import { mainRange, rangeFrom, rangeTo, type Changes, type EditorView } from '@salpland/code-editor'
+import {
+  changesTo,
+  mainRange,
+  rangeFrom,
+  rangeTo,
+  wordAt,
+  type Change,
+  type Changes,
+  type EditorView,
+  type Text
+} from '@salpland/code-editor'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
@@ -22,6 +32,83 @@ export function changesFrom(
     .toSorted((a, b) => a.from - b.from || a.to - b.to)
 }
 
+export type FormatOptions = Pick<lsp.FormattingOptions, 'tabSize' | 'insertSpaces'>
+
+/** What formatting a file or a part of it changes, or null if there is nothing to do. */
+export async function requestFormat(
+  connection: LspConnection,
+  file: OpenDocument,
+  options: FormatOptions,
+  range?: lsp.Range
+): Promise<Changes | null> {
+  const textDocument = { uri: file.uri }
+  const about = file.snapshot()
+  const answer = await (
+    range
+      ? connection.request('textDocument/rangeFormatting', { textDocument, options, range })
+      : connection.request('textDocument/formatting', { textDocument, options })
+  ).orNull()
+  // What the user typed meanwhile is worth more than the format.
+  if (!answer?.length || file.document.version !== about.version) return null
+  const changes = changesFrom(file, about, answer)
+  const isLarge = changes?.some(({ from, to, insert }) => to > from && insert.length > 1)
+  return isLarge ? changes!.flatMap(change => whitespaceChanges(about.text, change)) : changes
+}
+
+/**
+ * Formatters usually answer with all of the text. Only the white space between words is different,
+ * and changing no more than that keeps carets, folds and problems where they are.
+ */
+export function whitespaceChanges(text: Text, change: Change): Change[] {
+  const { from, to } = change
+  const before = text.slice(from, to)
+  const after = change.insert.toString()
+  const changes: Change[] = []
+  let beforeEnd = 0
+  let afterEnd = 0
+  for (;;) {
+    const beforeStart = skipWhitespace(before, beforeEnd)
+    const afterStart = skipWhitespace(after, afterEnd)
+    const isDone = beforeStart === before.length
+    if (
+      isDone !== (afterStart === after.length) ||
+      (!isDone && before.charCodeAt(beforeStart) !== after.charCodeAt(afterStart))
+    )
+      // Characters changed as well, so this replaces everything between what stays the same.
+      return [...changesTo(text, text.slice(0, from) + after + text.slice(to, text.length))]
+    if (!isSameSpan(before, beforeEnd, beforeStart, after, afterEnd, afterStart))
+      changes.push({
+        from: from + beforeEnd,
+        to: from + beforeStart,
+        insert: text.create(after.slice(afterEnd, afterStart))
+      })
+    if (isDone) return changes
+    beforeEnd = beforeStart + 1
+    afterEnd = afterStart + 1
+  }
+}
+
+function skipWhitespace(text: string, offset: number): number {
+  for (; offset < text.length; offset++) {
+    const code = text.charCodeAt(offset)
+    if (code !== 32 && !(code >= 9 && code <= 13)) break
+  }
+  return offset
+}
+
+function isSameSpan(
+  a: string,
+  from: number,
+  to: number,
+  b: string,
+  fromInB: number,
+  toInB: number
+): boolean {
+  if (to - from !== toInB - fromInB) return false
+  while (from < to) if (a.charCodeAt(from++) !== b.charCodeAt(fromInB++)) return false
+  return true
+}
+
 export interface Rename {
   readonly from: number
   readonly to: number
@@ -42,22 +129,14 @@ export class FileCommands {
 
   /** Formats the file or the selected part. Returns false if nothing was done. */
   async format(view: EditorView, onlySelection: boolean): Promise<boolean> {
-    const { file, connection, textDocument } = this
-    const about = file.snapshot()
-    const options = { tabSize: view.tabSize, insertSpaces: view.indentUnit !== '\t' }
+    const { file, connection } = this
     const main = mainRange(view.model.selection)
-    const answer = await (
-      onlySelection
-        ? connection.request('textDocument/rangeFormatting', {
-            textDocument,
-            options,
-            range: rangeOf(about.text, rangeFrom(main), rangeTo(main))
-          })
-        : connection.request('textDocument/formatting', { textDocument, options })
-    ).orNull()
-    // What the user typed meanwhile is worth more than the format.
-    if (!answer?.length || file.document.version !== about.version) return false
-    const changes = changesFrom(file, about, answer)
+    const changes = await requestFormat(
+      connection,
+      file,
+      { tabSize: view.tabSize, insertSpaces: view.indentUnit !== '\t' },
+      onlySelection ? rangeOf(file.document.text, rangeFrom(main), rangeTo(main)) : undefined
+    )
     if (!changes) return false
     const { selection } = view.model
     const keep = (position: number) => positionAfterFormat(position, changes)
@@ -76,23 +155,19 @@ export class FileCommands {
   /** The name at a position, if it can have another one. */
   async prepareRename(position: number): Promise<Rename | null> {
     const { text } = this.file.document
+    const provider = this.connection.capabilities?.renameProvider
+    if (!provider) return null
+    if (typeof provider !== 'object' || !provider.prepareProvider) return nameAt(text, position)
     const answer = await this.connection.request('textDocument/prepareRename', {
       textDocument: this.textDocument,
       position: positionOf(text, position)
     }).answer
-    if (!answer || 'defaultBehavior' in answer) return null
+    if (!answer) return null
+    if ('defaultBehavior' in answer) return nameAt(text, position)
     const range = 'range' in answer ? answer.range : answer
     const from = offsetOf(text, range.start)
     const to = offsetOf(text, range.end)
     return { from, to, name: 'placeholder' in answer ? answer.placeholder : text.slice(from, to) }
-  }
-
-  rename(position: number, newName: string): Promise<lsp.WorkspaceEdit | null> {
-    return this.connection.request('textDocument/rename', {
-      textDocument: this.textDocument,
-      position: positionOf(this.file.document.text, position),
-      newName
-    }).answer
   }
 
   references(position: number): Promise<lsp.Location[] | null> {
@@ -110,6 +185,14 @@ export class FileCommands {
       context: { diagnostics: this.diagnostics.forServer(from, to) }
     }).answer
   }
+}
+
+function nameAt(text: Text, position: number): Rename | null {
+  const word = wordAt(text, position)
+  const from = rangeFrom(word)
+  const to = rangeTo(word)
+  const name = text.slice(from, to)
+  return /[\p{L}\p{N}_]/u.test(name) ? { from, to, name } : null
 }
 
 /** A caret in white space that is replaced stays behind the character that it was behind. */

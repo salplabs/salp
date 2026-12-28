@@ -56,8 +56,7 @@ async function open(text: string, { languageId = 'json', caret = text.length } =
   const host: LanguageHost = {
     openFile: vi.fn(),
     openPage: vi.fn(),
-    openLink: vi.fn(),
-    openLocations: vi.fn()
+    openLink: vi.fn()
   }
   const client = new LanguageClient({ rootUri: null }, host)
   const server = new TestServer(true, CAPABILITIES)
@@ -65,7 +64,7 @@ async function open(text: string, { languageId = 'json', caret = text.length } =
   const model = new EditorModel(new EditorDocument(text, languageId === 'json' ? json : plainText))
   const view = new EditorView(document.body, model, { paint: 'spans' })
   model.select(singleSelection(caret))
-  const features = client.attach(view, URI, languageId)
+  const features = client.attach(view, URI, languageId, { openLocations: vi.fn() })
   const type = (typed: string) => {
     for (const character of typed) {
       if (!view.textHandlers.some(handle => handle(character))) typeText(model, character)
@@ -271,4 +270,24 @@ it('marks the characters of a name that were typed', () => {
   expect(matchOffsets('minecraft:addrider', 'add')).toEqual([10, 11, 12])
   expect(matchOffsets('getBlockState', 'gbs')).toEqual([0, 3, 8])
   expect(matchOffsets('getBlockState', 'xyz')).toEqual([])
+})
+
+it('changes only the white space that a formatter changed', async () => {
+  const { features, view, model, server } = await open('{"a":1,"b":[2]}', { caret: 8 })
+  const start = { line: 0, character: 0 }
+  const format = async (newText: string, end: number) => {
+    const isDone = features.commands.format(view, false)
+    const range = { start, end: { line: 0, character: end } }
+    server.answer('textDocument/formatting', [{ range, newText }])
+    return isDone
+  }
+  const problems = vi.fn()
+  model.document.subscribe(({ changes }) => problems(changes.length))
+  expect(await format('{\n  "a": 1,\n  "b": [2]\n}\n', 15)).toBe(true)
+  expect(model.text.toString()).toBe('{\n  "a": 1,\n  "b": [2]\n}\n')
+  expect(problems).toHaveBeenLastCalledWith(6)
+  // Still before the `b`.
+  expect(mainRange(model.selection).head).toBe(model.text.toString().indexOf('b"'))
+  model.undo()
+  expect(model.text.toString()).toBe('{"a":1,"b":[2]}')
 })

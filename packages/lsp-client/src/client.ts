@@ -5,21 +5,26 @@ import { LspConnection, type ConnectionOptions, type Transport } from './connect
 import { Diagnostics } from './diagnostics'
 import { renderDocumentation, type DocumentationHost } from './documentation'
 import { LspDocuments, type OpenDocument } from './documents'
-import { FileCommands } from './edits'
-import { Hover, type HoverHost } from './hover'
+import { positionOf } from './positions'
+import { FileCommands, requestFormat, type FormatOptions } from './edits'
+import { Hover, ServerHover, type HoverHost } from './hover'
 import { ServerLabels } from './labels'
-import { Links, type LinkHost } from './links'
+import { Links } from './links'
 import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
 import { Snippets } from './snippet'
 
 /** What the application does for the features. */
 export interface LanguageHost
-  extends DocumentationHost, LinkHost, Omit<CompletionOptions, 'renderMarkup' | 'extra'> {}
+  extends DocumentationHost, Omit<CompletionOptions, 'renderMarkup' | 'extra'> {
+  openLink(target: string): void
+}
 
 /** What only one editor needs. */
 export interface AttachOptions
-  extends Pick<CompletionOptions, 'extra'>, Pick<HoverHost, 'sections' | 'quickFix'> {}
+  extends
+    Pick<CompletionOptions, 'extra'>,
+    Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {}
 
 /** A language server, the files it knows, and the editors that show them. */
 export class LanguageClient {
@@ -66,7 +71,7 @@ export class LanguageClient {
     view: EditorView,
     uri: string,
     languageId: string,
-    options: AttachOptions = {}
+    options: AttachOptions
   ): LanguageFeatures {
     const file = this.documents.acquire(uri, languageId, view.model.document)
     const features = new LanguageFeatures(this, view, file, options, () => {
@@ -86,6 +91,26 @@ export class LanguageClient {
       if (isOpen) this.documents.release(file)
       isOpen = false
     }
+  }
+
+  /** Where the name at a position comes from. */
+  async findDefinition(file: OpenDocument, position: number): Promise<readonly lsp.Location[]> {
+    const answer = await this.connection
+      .request('textDocument/definition', {
+        textDocument: { uri: file.uri },
+        position: positionOf(file.document.text, position)
+      })
+      .orNull()
+    const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
+    return list.map(found =>
+      'targetUri' in found ? { uri: found.targetUri, range: found.targetSelectionRange } : found
+    )
+  }
+
+  /** Formats an open file without an editor. Returns false if nothing was done. */
+  async format(file: OpenDocument, options: FormatOptions): Promise<boolean> {
+    const changes = await requestFormat(this.connection, file, options)
+    return !!changes && file.document.edit({ changes })
   }
 }
 
@@ -122,14 +147,25 @@ export class LanguageFeatures {
       renderMarkup
     })
     this.signature = new SignatureHelp(view, file, connection, renderMarkup)
-    this.hover = new Hover(view, file, connection, problems, {
-      renderMarkup,
-      sections: options.sections,
-      quickFix: options.quickFix,
-      openPage: url => host.openPage(url),
-      openLocations: locations => host.openLocations(locations)
+    const explanations = new ServerHover(
+      file,
+      connection,
+      problems,
+      {
+        renderMarkup,
+        sections: options.sections,
+        quickFix: options.quickFix,
+        openPage: url => host.openPage(url),
+        openLocations: locations => options.openLocations(locations)
+      },
+      () => this.hover.hide()
+    )
+    this.hover = new Hover(view, explanations)
+    this.links = new Links(view, file, connection, {
+      openLink: target => host.openLink(target),
+      openLocations: options.openLocations,
+      findDefinition: position => client.findDefinition(file, position)
     })
-    this.links = new Links(view, file, connection, host)
     this.hideProblems = diagnostics.show(view, file)
     view.keyHandlers.push(this.onKey)
     view.textHandlers.push(this.onText)

@@ -23,6 +23,7 @@ export interface Requests {
   'textDocument/colorPresentation': [lsp.ColorPresentationParams, lsp.ColorPresentation[] | null]
   'textDocument/inlayHint': [lsp.InlayHintParams, lsp.InlayHint[] | null]
   'textDocument/codeAction': [lsp.CodeActionParams, (lsp.CodeAction | lsp.Command)[] | null]
+  'codeAction/resolve': [lsp.CodeAction, lsp.CodeAction]
   'textDocument/prepareRename': [At, lsp.PrepareRenameResult | null]
   'textDocument/rename': [lsp.RenameParams, lsp.WorkspaceEdit | null]
   'textDocument/prepareCallHierarchy': [At, lsp.CallHierarchyItem[] | null]
@@ -57,6 +58,7 @@ export interface Notifications {
 /** What the features here can do with an answer. */
 export const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
   workspace: {
+    symbol: { resolveSupport: { properties: [] } },
     workspaceEdit: {
       documentChanges: true,
       resourceOperations: ['create', 'rename', 'delete'],

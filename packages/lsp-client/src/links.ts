@@ -13,7 +13,7 @@ import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'
 import type { OpenDocument } from './documents'
 import { LONGEST_EXAMINED } from './labels'
-import { offsetOf, positionOf } from './positions'
+import { offsetOf } from './positions'
 
 const DELAY = 400
 const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
@@ -24,6 +24,7 @@ export interface LinkHost {
   openLink(target: string): void
   /** Shows a place in a file, or lets the user choose if there are several. */
   openLocations(locations: readonly lsp.Location[]): void
+  findDefinition(position: number): Promise<readonly lsp.Location[]>
 }
 
 /** Opens links and definitions with a click while the command key is held. */
@@ -69,21 +70,9 @@ export class Links {
 
   /** Goes to where the name at a position comes from. Returns whether that is known. */
   async openDefinition(position: number): Promise<boolean> {
-    const { file, connection, host } = this
-    const answer = await connection
-      .request('textDocument/definition', {
-        textDocument: { uri: file.uri },
-        position: positionOf(file.document.text, position)
-      })
-      .orNull()
-    const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
-    if (!list.length) return false
-    host.openLocations(
-      list.map(found =>
-        'targetUri' in found ? { uri: found.targetUri, range: found.targetSelectionRange } : found
-      )
-    )
-    return true
+    const locations = await this.host.findDefinition(position)
+    if (locations.length) this.host.openLocations(locations)
+    return locations.length > 0
   }
 
   private show(isShown: boolean): void {
