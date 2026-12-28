@@ -57,6 +57,7 @@ export default defineConfig({
       'no-unassigned-vars': 'off',
       // Every match strips or rejects control characters on purpose (terminals, paths, storage keys).
       'no-control-regex': 'off',
+      'salp/no-class-list': 'error',
       'no-unused-vars': [
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }

@@ -371,7 +371,7 @@ function SetupStep(props: {
         <Show when={props.active || props.done || props.error} fallback={props.number}>
           <Icon
             name={props.active ? 'loader-circle' : props.error ? 'x' : 'check'}
-            class={{ 'animate-spin': props.active }}
+            class={classes({ 'animate-spin': props.active })}
             size={12}
           />
         </Show>

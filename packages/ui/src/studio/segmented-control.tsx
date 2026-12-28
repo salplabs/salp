@@ -1,3 +1,4 @@
+import { classes } from '../classes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import {
   SegmentedControl as UiSegmentedControl,
@@ -172,14 +173,14 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
         }}
         disabled={props.disabled}
         loop
-        class={[
+        class={classes(
           'items-center gap-0.5 rounded-md bg-[var(--salp-surface-muted)] p-0.5 align-middle',
           // Truncating, the options share the whole row; otherwise the track is as wide as they are.
           truncating()
             ? 'flex w-full overflow-hidden'
             : 'inline-flex max-w-full overflow-x-auto [scrollbar-width:none]',
-          props.class ?? ''
-        ].join(' ')}
+          props.class
+        )}
       >
         <For each={shown()}>
           {option => {

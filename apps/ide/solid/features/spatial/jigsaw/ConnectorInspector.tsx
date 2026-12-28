@@ -1,5 +1,5 @@
 import { Show, untrack } from 'solid-js'
-import { Button, Icon, SegmentedControl } from '@salpland/ui'
+import { Button, classes, Icon, SegmentedControl } from '@salpland/ui'
 import type {
   FaceDirection,
   JigsawConnectorData,
@@ -95,11 +95,11 @@ export function ConnectorInspector(props: { scope: InspectorScope }) {
                     ? 'plug'
                     : 'triangle-alert'
               }
-              class={{
+              class={classes({
                 'text-[var(--salp-success)]': check().tone === 'success',
                 'text-[var(--salp-warning)]': check().tone === 'warning',
                 'text-[var(--salp-danger)]': check().tone === 'danger'
-              }}
+              })}
             />
             {check().text}
           </p>

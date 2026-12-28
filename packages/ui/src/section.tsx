@@ -249,12 +249,12 @@ export function SectionHeader(props: SectionHeaderProps) {
           <Icon
             name={props.icon!}
             size={14}
-            class={{
+            class={classes({
               'text-[var(--salp-accent)]': props.tone === 'primary',
               'text-[var(--salp-success)]': props.tone === 'success',
               'text-[var(--salp-warning)]': props.tone === 'warning',
               'text-[var(--salp-danger)]': props.tone === 'error'
-            }}
+            })}
           />
         </Show>
       )}{' '}

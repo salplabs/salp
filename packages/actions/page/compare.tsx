@@ -1,4 +1,5 @@
 import {
+  classes,
   Badge,
   ComparisonSlider,
   Empty,
@@ -53,22 +54,22 @@ export function Compare(props: {
   }
   return (
     <div
-      class={[
+      class={classes(
         'relative flex min-h-0 flex-1 flex-col gap-px overflow-hidden bg-[var(--salp-border)] sm:flex-row',
         { [BACKDROP]: sliding() }
-      ]}
+      )}
     >
       <For each={props.sides}>
         {side => (
           <section
             aria-label={side === 'before' ? 'Before' : 'After'}
-            class={[
+            class={classes(
               'min-h-0 min-w-0 overflow-hidden',
               sliding() ? 'absolute inset-0' : `relative flex-1 ${BACKDROP}`
-            ]}
+            )}
             style={{ 'clip-path': clip(side) }}
           >
-            <div class={['absolute inset-0', props.checkerboard && CHECKERBOARD]}>
+            <div class={classes('absolute inset-0', props.checkerboard && CHECKERBOARD)}>
               {props.children(side)}
             </div>
             <ViewportSlot
@@ -248,7 +249,7 @@ const COLORS = {
 /** The letter that Git and editors use. */
 export function ChangeLetter(props: { change: Change }) {
   return (
-    <span role="img" aria-label={props.change} class={['font-mono', COLORS[props.change]]}>
+    <span role="img" aria-label={props.change} class={classes('font-mono', COLORS[props.change])}>
       {LETTERS[props.change]}
     </span>
   )

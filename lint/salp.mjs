@@ -31,7 +31,23 @@ const noEagerDesktopImport = defineRule({
   }
 })
 
+// Solid splits a list into its names each time it applies the element's attributes.
+const noClassList = defineRule({
+  meta: {
+    messages: { list: 'Join class names with `classes(...)` from @salpland/ui instead of a list.' }
+  },
+  create(context) {
+    return {
+      JSXAttribute(node) {
+        const type = node.name.name === 'class' && node.value?.expression?.type
+        if (type === 'ArrayExpression' || type === 'ObjectExpression')
+          context.report({ node, messageId: 'list' })
+      }
+    }
+  }
+})
+
 export default definePlugin({
   meta: { name: 'salp' },
-  rules: { 'no-eager-desktop-import': noEagerDesktopImport }
+  rules: { 'no-class-list': noClassList, 'no-eager-desktop-import': noEagerDesktopImport }
 })

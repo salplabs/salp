@@ -1,5 +1,5 @@
 import { For, Show, untrack } from 'solid-js'
-import { Button, Icon } from '@salpland/ui'
+import { Button, classes, Icon } from '@salpland/ui'
 import {
   shortIdentifier,
   structureLocation
@@ -150,14 +150,14 @@ export function PieceInspector(props: { scope: InspectorScope }) {
                 >
                   <Icon
                     name={connectorIcon(e.model()!.checkConnector(entry()).status)}
-                    class={{
+                    class={classes({
                       'text-[var(--salp-success)]':
                         checkMessage(e.model()!.checkConnector(entry())).tone === 'success',
                       'text-[var(--salp-warning)]':
                         checkMessage(e.model()!.checkConnector(entry())).tone === 'warning',
                       'text-[var(--salp-danger)]':
                         checkMessage(e.model()!.checkConnector(entry())).tone === 'danger'
-                    }}
+                    })}
                   />
                   <span class="min-w-0 flex-1">
                     <span class="block truncate">{entry().data.name || 'Unnamed'}</span>

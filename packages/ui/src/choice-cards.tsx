@@ -1,3 +1,4 @@
+import { classes } from './classes'
 import { createUniqueId, For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Checkbox, CheckboxGroup } from '@ui-sdk/solid/checkbox'
@@ -37,11 +38,8 @@ const columns = {
 /** Accessible single- or multiple-choice cards for presets and rich options. */
 export function ChoiceCards(props: ChoiceCardsProps) {
   const id = createUniqueId()
-  const classes = (): JSX.ClassValue => [
-    'salp-choice-cards grid min-w-0 gap-2.5',
-    columns[props.columns ?? 2],
-    props.class
-  ]
+  const cardClass = () =>
+    classes('salp-choice-cards grid min-w-0 gap-2.5', columns[props.columns ?? 2], props.class)
   const selected = (value: string) =>
     props.multiple ? props.value.includes(value) : props.value === value
   const card = (option: () => ChoiceCardOption, index: () => number) => (attributes: object) => (
@@ -56,10 +54,10 @@ export function ChoiceCards(props: ChoiceCardsProps) {
       class="salp-choice-card group/choice relative flex min-w-0 cursor-pointer select-none items-start gap-3 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] p-3 pe-9 text-start text-[var(--salp-text)] transition-[background-color,box-shadow,border-color] hover:border-[var(--salp-border-accented)] hover:bg-[var(--salp-state-hover)] hover:shadow-[var(--salp-shadow-raised)] data-selected:border-[color-mix(in_srgb,var(--salp-accent)_70%,var(--salp-border))] data-selected:bg-[color-mix(in_srgb,var(--salp-accent)_5%,var(--salp-surface))] data-selected:shadow-[0_0_0_1px_color-mix(in_srgb,var(--salp-accent)_70%,transparent)] outline-none focus-visible:bg-[var(--salp-state-focus)] focus-visible:shadow-[var(--salp-shadow-raised)] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
     >
       <span
-        class={[
+        class={classes(
           'grid size-9 shrink-0 place-items-center overflow-hidden rounded-md bg-[color-mix(in_srgb,var(--salp-color)_10%,var(--salp-surface))] text-[var(--salp-color)]',
           TONE[option().tone ?? 'primary']
-        ]}
+        )}
         aria-hidden="true"
       >
         <Show
@@ -109,7 +107,7 @@ export function ChoiceCards(props: ChoiceCardsProps) {
           }}
           disabled={props.disabled}
           loop
-          class={classes()}
+          class={cardClass()}
         >
           <For each={props.options} keyed={option => option.value}>
             {(option, index) => (
@@ -130,7 +128,7 @@ export function ChoiceCards(props: ChoiceCardsProps) {
           if (props.multiple) props.onValueChange(value)
         }}
         disabled={props.disabled}
-        class={classes()}
+        class={cardClass()}
       >
         <For each={props.options} keyed={option => option.value}>
           {(option, index) => (

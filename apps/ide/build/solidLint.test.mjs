@@ -194,6 +194,18 @@ test('desktop transport imports must be dynamic outside tests', async () => {
     assert.deepEqual(await lint(source, 'app/lintProbe.ts'), [])
 })
 
+test('class names are joined with the helper', async () => {
+  const rule = 'salp/no-class-list'
+  const probe = value => `export const Example = props => <p class={${value}} />`
+  for (const list of ["['a', props.class]", '{ a: props.isA }'])
+    assert.ok(
+      (await lint(probe(list))).some(message => message.ruleId === rule),
+      list
+    )
+  const good = "import { classes } from '@salpland/ui'; " + probe("classes('a', props.class)")
+  assert.deepEqual(await lint(good), [])
+})
+
 test('feature models may import other feature models and libraries', async () => {
   const source =
     "import { a } from '../../other/model/a'; import { b } from './b'; import { c } from '@salpland/protocol'; export { a, b, c }"
