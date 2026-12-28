@@ -92,6 +92,7 @@ pub fn compact(source: &str, out: &mut String) -> bool {
     let mut issues = Vec::new();
     let mut previous = Eof;
     let mut end = 0;
+    let mut copied = 0;
     while end < source.len() {
         let token = lexer::next_runtime(source, end, &mut issues);
         if !issues.is_empty() {
@@ -103,8 +104,11 @@ pub fn compact(source: &str, out: &mut String) -> bool {
         let range = token.span.range();
         // Removing the gap must not turn a pair of signs into a postfix
         // operator, or combine a keyword with the following identifier.
-        if range.start != end
-            && (matches!(previous, Ident | Number) && matches!(token.kind, Ident | Number)
+        if range.start != end {
+            // Copy complete runs of tokens, skipping only separator bytes.
+            out.push_str(&source[copied..end]);
+            copied = range.start;
+            if matches!(previous, Ident | Number) && matches!(token.kind, Ident | Number)
                 || matches!(
                     (previous, token.kind),
                     (Plus, Plus | PlusPlus)
@@ -113,15 +117,19 @@ pub fn compact(source: &str, out: &mut String) -> bool {
                         | (Bang | Eq | Lt | Gt, Eq)
                         | (Number, Dot)
                         | (Dot, Number)
-                ))
-        {
-            out.push(' ');
+                )
+            {
+                out.push(' ');
+            }
         }
-        out.push_str(&source[range.clone()]);
         previous = token.kind;
         end = range.end;
     }
-    !out.is_empty() && out != source
+    if end == 0 || (copied == 0 && end == source.len()) {
+        return false;
+    }
+    out.push_str(&source[copied..end]);
+    out != source
 }
 
 #[cfg(test)]
@@ -135,5 +143,8 @@ mod tests {
         ));
         assert_eq!(out, "v.shared=q.property('a  b')- -1;return v.shared;");
         assert!(!super::compact("v.foo = 'unfinished", &mut out));
+        assert!(!super::compact("q.property('a  b')", &mut out));
+        assert!(super::compact("q.a+v.b  ", &mut out));
+        assert_eq!(out, "q.a+v.b");
     }
 }

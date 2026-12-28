@@ -235,6 +235,73 @@ criterion_group!(
     bench_typescript,
     bench_bundle_module,
     bench_encode_lang,
-    bench_yaml
+    bench_yaml,
+    bench_embedded
 );
 criterion_main!(benches);
+
+/// Measure the production loader and encoder together. Vary the script
+/// outside the timer so every iteration runs Oxc instead of a cache hit.
+fn bench_embedded(c: &mut Criterion) {
+    use camino::Utf8Path;
+    use salp_project_config::builtins::BuiltinLoader;
+    use salp_std::{BuildPipeline, BuiltinPipeline};
+    let pipeline = BuiltinPipeline::new();
+    let entries = (0..256)
+        .map(|i| format!(r#""{i}":["v.x = q.life_time * {i} + 1;", "/tag  @s   add demo"]"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!(r#"{{"animations":{{"animation.demo":{{"timeline":{{{entries}}}}}}}}}"#);
+    let script = "p.runCommand('tag  @s   add demo');p.playAnimation('demo',{stopExpression:'q.life_time > 1'});\n".repeat(256);
+    let mut group = c.benchmark_group("production_minify");
+    for (name, loader, path, source, expected) in [
+        (
+            "timeline",
+            BuiltinLoader::Json,
+            "BP/animations/demo.json",
+            json,
+            "v.x=q.life_time*0+1;",
+        ),
+        (
+            "script",
+            BuiltinLoader::UnbundledScript,
+            "BP/scripts/main.ts",
+            script,
+            "q.life_time>1",
+        ),
+    ] {
+        let path = Utf8Path::new(path);
+        let run = |text: &str| {
+            let loaded = pipeline
+                .registry()
+                .load(
+                    loader.name(),
+                    path,
+                    text.as_bytes(),
+                    BuildMode::Production,
+                    &BTreeMap::new(),
+                )
+                .unwrap();
+            pipeline.encode_builtin(&loaded.output_path, &loaded.content, BuildMode::Production)
+        };
+        let result = run(&source);
+        let text = std::str::from_utf8(&result).unwrap();
+        assert!(text.contains(expected) && text.contains("tag @s add demo"));
+        group.throughput(Throughput::Bytes(source.len() as u64));
+        let mut n = 0u64;
+        group.bench_function(name, |b| {
+            if name == "script" {
+                b.iter_batched_ref(
+                    || {
+                        n += 1;
+                        format!("{source}// {n}")
+                    },
+                    |s| run(s),
+                    criterion::BatchSize::PerIteration,
+                );
+            } else {
+                b.iter(|| run(black_box(&source)));
+            }
+        });
+    }
+}
