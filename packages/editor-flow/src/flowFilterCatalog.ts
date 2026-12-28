@@ -45,16 +45,3 @@ export function flowFilterCatalog(model: JsonEditorModel | null): FlowEventRespo
     }))
   return [...tests, ...groups].sort((a, b) => a.label.localeCompare(b.label))
 }
-
-/** Every source field is visible on the card; grouped children have their own cards. */
-export function flowFilterDetails(value: unknown): Array<{ label: string; value: string }> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return [{ label: 'value', value: JSON.stringify(value) ?? '' }]
-  return Object.entries(value as Record<string, unknown>).map(([label, value]) => ({
-    label,
-    value:
-      (FLOW_FILTER_GROUP_KEYS as readonly string[]).includes(label) && Array.isArray(value)
-        ? `${value.length} filters: ${value.map(flowFilterLabel).join(', ')}`
-        : (JSON.stringify(value) ?? '')
-  }))
-}

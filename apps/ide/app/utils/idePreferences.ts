@@ -885,3 +885,11 @@ export function subscribePreferences(
 ) {
   return preferenceStore().subscribe(listener)
 }
+
+/** Tells whether the GPU may draw, now and whenever the user changes that. */
+export function watchGpuPreference(update: (isWanted: boolean) => void): () => void {
+  update(preferenceSnapshot().editorGpuRendering)
+  return subscribePreferences((_, changed) => {
+    if (changed === 'editorGpuRendering') update(preferenceSnapshot().editorGpuRendering)
+  })
+}

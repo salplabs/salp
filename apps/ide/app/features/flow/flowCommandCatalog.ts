@@ -44,71 +44,66 @@ export const FLOW_SHORTCUT_GROUPS: ReadonlyArray<{
   items: readonly FlowShortcutItem[]
 }> = [
   {
-    label: 'Find and select',
+    label: 'Add and connect',
     items: [
-      { id: 'flow.search', label: 'Search the library and graph', keybind: FLOW_KEYBINDS.search },
+      { id: 'flow.quickAddSpace', label: 'Add something here', keys: ['Space'] },
+      { id: 'flow.quickAdd', label: 'Add something', keybind: FLOW_KEYBINDS.quickAdd },
+      { id: 'flow.wireDrop', label: 'Connect, or add and connect', keys: ['Drag pin'] },
+      { id: 'flow.wireMove', label: 'Move a connection', keys: ['Mod', 'Drag pin'] },
       {
-        id: 'flow.nextSearch',
-        label: 'Jump to the next graph match',
-        keybind: FLOW_KEYBINDS.nextSearch
+        id: 'flow.wireBreak',
+        label: 'Delete the connections of a pin',
+        keys: ['Alt', 'Click pin']
       },
-      {
-        id: 'flow.selectAll',
-        label: 'Select every visible node',
-        keybind: FLOW_KEYBINDS.selectAll
-      },
-      {
-        id: 'flow.fitSelection',
-        label: 'Focus the selection',
-        keybind: FLOW_KEYBINDS.focusSelection
-      },
-      { id: 'flow.fit', label: 'Fit the complete graph', keybind: FLOW_KEYBINDS.fitView },
-      { id: 'flow.clearSelection', label: 'Clear selection or cancel', keys: ['Esc'] }
+      { id: 'flow.wireRemove', label: 'Remove a group instead', keys: ['Alt', 'Release'] }
     ]
   },
   {
     label: 'Edit',
     items: [
-      { id: 'flow.quickAdd', label: 'Add a node at the cursor', keybind: FLOW_KEYBINDS.quickAdd },
-      { id: 'flow.quickAddSpace', label: 'Add a node (canvas focused)', keys: ['Space'] },
-      {
-        id: 'flow.wireDrop',
-        label: 'Create and connect a node',
-        keys: ['Drag port', 'Release on canvas']
-      },
-      { id: 'flow.copy', label: 'Copy selected node', keybind: FLOW_KEYBINDS.copy },
-      { id: 'flow.paste', label: 'Paste into the selected target', keybind: FLOW_KEYBINDS.paste },
-      { id: 'flow.duplicate', label: 'Duplicate selected node', keybind: FLOW_KEYBINDS.duplicate },
-      {
-        id: 'flow.delete',
-        label: 'Delete selected nodes or connection',
-        keybind: FLOW_KEYBINDS.delete
-      },
-      { id: 'flow.navigate', label: 'Move the selection along the graph', keys: ['Arrow keys'] },
-      { id: 'flow.nudge', label: 'Nudge selected nodes', keys: ['Alt', 'Arrow keys'] },
-      { id: 'flow.nudgeLarge', label: 'Nudge by 10 pixels', keys: ['Alt', 'Shift', 'Arrow keys'] }
+      { id: 'flow.edit', label: 'Edit a value or a name', keys: ['Double-click'] },
+      { id: 'flow.enter', label: 'Go into a card, then edit', keys: ['Enter'] },
+      { id: 'flow.rename', label: 'Edit the name', keys: ['F2'] },
+      { id: 'flow.nextValue', label: 'Go to the next value', keys: ['Tab'] },
+      { id: 'flow.copy', label: 'Copy', keybind: FLOW_KEYBINDS.copy },
+      { id: 'flow.paste', label: 'Paste at the pointer', keybind: FLOW_KEYBINDS.paste },
+      { id: 'flow.duplicate', label: 'Duplicate', keybind: FLOW_KEYBINDS.duplicate },
+      { id: 'flow.delete', label: 'Delete', keybind: FLOW_KEYBINDS.delete }
     ]
   },
   {
-    label: 'Canvas',
+    label: 'Select and move',
     items: [
-      {
-        id: 'flow.relayout',
-        label: 'Re-layout the graph or selection',
-        keybind: FLOW_KEYBINDS.relayout
-      },
-      { id: 'flow.zoomOut', label: 'Zoom out', keybind: FLOW_KEYBINDS.zoomOut },
-      { id: 'flow.zoomIn', label: 'Zoom in', keybind: FLOW_KEYBINDS.zoomIn },
-      { id: 'flow.resetZoom', label: 'Reset zoom to 100%', keybind: FLOW_KEYBINDS.resetZoom },
-      { id: 'flow.minimap', label: 'Toggle the minimap', keybind: FLOW_KEYBINDS.minimap },
-      { id: 'flow.pan', label: 'Pan the canvas', keys: ['Drag'] },
-      { id: 'flow.marquee', label: 'Add nodes with a marquee', keys: ['Shift', 'Drag'] },
+      { id: 'flow.marquee', label: 'Select an area', keys: ['Drag'] },
+      { id: 'flow.selectAll', label: 'Select everything', keybind: FLOW_KEYBINDS.selectAll },
+      { id: 'flow.navigate', label: 'Go to the next card', keys: ['Arrow keys'] },
+      { id: 'flow.clearSelection', label: 'Cancel, or select nothing', keys: ['Esc'] },
       { id: 'flow.freeDrag', label: 'Move without snapping', keys: ['Alt', 'Drag'] },
+      { id: 'flow.nudge', label: 'Move by a pixel', keys: ['Alt', 'Arrow keys'] },
+      { id: 'flow.nudgeLarge', label: 'Move by 10 pixels', keys: ['Alt', 'Shift', 'Arrow keys'] }
+    ]
+  },
+  {
+    label: 'View',
+    items: [
+      { id: 'flow.pan', label: 'Move the canvas', keys: ['Right-drag'] },
+      { id: 'flow.search', label: 'Find a card', keybind: FLOW_KEYBINDS.search },
       {
-        id: 'flow.contextMenu',
-        label: 'Actions for the item under the cursor',
-        keys: ['Right-click']
-      }
+        id: 'flow.nextSearch',
+        label: 'Go to the next one found',
+        keybind: FLOW_KEYBINDS.nextSearch
+      },
+      { id: 'flow.fit', label: 'Show everything', keybind: FLOW_KEYBINDS.fitView },
+      {
+        id: 'flow.fitSelection',
+        label: 'Show the selection',
+        keybind: FLOW_KEYBINDS.focusSelection
+      },
+      { id: 'flow.zoomIn', label: 'Zoom in', keybind: FLOW_KEYBINDS.zoomIn },
+      { id: 'flow.zoomOut', label: 'Zoom out', keybind: FLOW_KEYBINDS.zoomOut },
+      { id: 'flow.resetZoom', label: 'Zoom to 100%', keybind: FLOW_KEYBINDS.resetZoom },
+      { id: 'flow.minimap', label: 'Show or hide the minimap', keybind: FLOW_KEYBINDS.minimap },
+      { id: 'flow.relayout', label: 'Arrange all cards', keybind: FLOW_KEYBINDS.relayout }
     ]
   }
 ]
