@@ -84,7 +84,7 @@ export class MarkSet {
 
   private changed(): void {
     this.version++
-    for (const listener of this.listeners) listener()
+    for (let index = 0; index < this.listeners.length; index++) this.listeners[index]!()
   }
 
   /** Replaces all marks. They have to be sorted by their start. */

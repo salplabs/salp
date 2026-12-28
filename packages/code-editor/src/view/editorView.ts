@@ -1042,7 +1042,7 @@ export class EditorView {
     }
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
-    for (const listener of this.scrollListeners) listener()
+    this.scrollListeners.forEach(listener => listener())
     options.onRender?.(performance.now() - start)
   }
 

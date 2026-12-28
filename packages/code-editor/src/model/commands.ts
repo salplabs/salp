@@ -17,6 +17,11 @@ const WINDOW = 256
 
 let segmenter: Intl.Segmenter | undefined
 const PLAIN = /^[\x20-\x7e]*$/
+const SPACE = /\s/
+const LETTER = /[\p{L}\p{N}\p{M}_]/u
+/** What may follow and precede a pair that closes itself. */
+const BEHIND_PAIR = /^[\s,;:>)}\]]?$/
+const BEFORE_QUOTE = /["'`\w\\]/
 
 /** The next position that does not split a visible character. */
 export function moveByCharacter(text: Text, position: number, direction: -1 | 1): number {
@@ -43,7 +48,7 @@ export function characterAt(line: string, offset: number): [from: number, to: nu
 
 type CharKind = 'space' | 'word' | 'symbol'
 const kindOf = (char: string): CharKind =>
-  /\s/.test(char) ? 'space' : /[\p{L}\p{N}\p{M}_]/u.test(char) ? 'word' : 'symbol'
+  SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
 
 /** Skips characters of one kind, without leaving the line. */
 function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
@@ -177,8 +182,8 @@ export function typeText(model: EditorModel, typed: string, closesPairs = true):
   const closes = ranges.every(
     ({ anchor, head }) =>
       anchor === head &&
-      /^[\s,;:>)}\]]?$/.test(charBeside(text, head, 1)) &&
-      (typed !== closer || !/["'`\w\\]/.test(charBeside(text, head, -1)))
+      BEHIND_PAIR.test(charBeside(text, head, 1)) &&
+      (typed !== closer || !BEFORE_QUOTE.test(charBeside(text, head, -1)))
   )
   if (!closes) return insertText(model, typed)
   replaceSelections(model, () => ({ insert: typed + closer, caret: 1 }), 'type')

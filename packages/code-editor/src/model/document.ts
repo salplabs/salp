@@ -112,12 +112,13 @@ export class EditorDocument {
     const before = this.currentText
     this.currentText = applyChanges(before, changes)
     this.version++
-    for (const marks of this.marks.keys()) marks.apply(changes)
+    this.marks.forEach((_, marks) => marks.apply(changes))
     this.notify({ before, after: this.currentText, changes })
   }
 
   private notify(update: Update): void {
-    for (const listener of this.listeners) listener(update)
+    // Unlike an iterator, this makes no object for each listener.
+    this.listeners.forEach(listener => listener(update))
   }
 }
 

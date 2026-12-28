@@ -119,17 +119,19 @@ export class Rows {
       const first = before.lineAt(from)
       const last = from === to ? first : before.lineAt(to)
       const added = insert.lines - 1 - (last - first)
+      const { live } = this
       let kept = 0
-      for (const row of this.live) {
+      for (let at = 0; at < live.length; at++) {
+        const row = live[at]!
         if (row.line > first && row.line <= last) {
           this.spare.push(row)
           continue
         }
         if (row.line === first) row.stale = true
         else if (row.line > last) row.line += added
-        this.live[kept++] = row
+        live[kept++] = row
       }
-      this.live.length = kept
+      if (kept < live.length) live.length = kept
     }
   }
 
@@ -184,7 +186,7 @@ export class Rows {
         below = element
       } else if (element.parentNode) element.remove()
     }
-    old.length = 0
+    // It keeps its rows until the next frame, so that it need not grow again then.
     this.live = live
     this.previous = old
     this.paintRows(text, plan, textChanged || this.isOutdated)

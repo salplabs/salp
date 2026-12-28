@@ -116,7 +116,7 @@ export class EditorModel {
   }
 
   private notify(update: Update): void {
-    for (const listener of this.listeners) listener(update)
+    this.listeners.forEach(listener => listener(update))
   }
 }
 

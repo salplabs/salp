@@ -101,7 +101,8 @@ export function sumPiece(
   }
   const sums = blocks[at + 2]!
   rise = sums >> 16
-  lowest = -(sums & (HALF - 1))
+  // Not negated, because -0 would be an allocated number.
+  lowest = 0 - (sums & (HALF - 1))
   return blocks[at + 1]!
 }
 
