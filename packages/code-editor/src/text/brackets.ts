@@ -1,18 +1,5 @@
-import { stateAfter } from './flow'
-import { CHUNK_SIZE, isLeaf, type Leaf, type Tree } from './tree'
-
-/**
- * Finds the brackets between two offsets, where the lexer starts in `state`, but not those in
- * strings and comments. Writes how far each is from the start to `found`, times two, plus one for
- * those that close. Returns their number.
- */
-export type BracketFinder = (
-  text: string,
-  from: number,
-  to: number,
-  state: number,
-  found: Uint16Array
-) => number
+import type { BracketFinder, Lexer } from './lexer'
+import { CHUNK_SIZE, isLeaf, stateBehind, type Leaf, type Tree } from './tree'
 
 /**
  * What the brackets of a piece of text add up to. With these numbers, whole branches of the text
@@ -64,20 +51,20 @@ function readLeaf(leaf: Leaf, state: number, find: BracketFinder): Reading {
 let budget = 0
 
 /** Returns undefined if the budget is used up. What was read until then stays known. */
-function sumOf(tree: Tree, state: number, find: BracketFinder): BracketSum | undefined {
+function sumOf(tree: Tree, state: number, lexer: Lexer): BracketSum | undefined {
   if (tree.brackets?.state === state) return tree.brackets
   let rise = 0
   let lowest = 0
   if (isLeaf(tree)) {
     if (budget-- <= 0) return undefined
-    const { count, found } = readLeaf(tree, state, find)
+    const { count, found } = readLeaf(tree, state, lexer.findBrackets!)
     for (let index = 0; index < count; index++) {
       rise += found[index]! & 1 ? -1 : 1
       if (rise < lowest) lowest = rise
     }
   } else {
-    const left = sumOf(tree.left, state, find)
-    const right = left && sumOf(tree.right, stateAfter(tree.left.flow, state), find)
+    const left = sumOf(tree.left, state, lexer)
+    const right = left && sumOf(tree.right, stateBehind(tree.left, state, lexer), lexer)
     if (!right) return undefined
     rise = left.rise + right.rise
     lowest = Math.min(left.lowest, left.rise + right.lowest)
@@ -86,13 +73,13 @@ function sumOf(tree: Tree, state: number, find: BracketFinder): BracketSum | und
 }
 
 /** Reads the brackets of up to `leaves` pieces of the text. Returns whether all are known. */
-export function readBrackets(tree: Tree | null, find: BracketFinder, leaves: number): boolean {
+export function readBrackets(tree: Tree | null, lexer: Lexer, leaves: number): boolean {
   budget = leaves
-  return !tree || !!sumOf(tree, 0, find)
+  return !tree || !!sumOf(tree, 0, lexer)
 }
 
 /** The following questions are only answered for trees whose brackets are all known. */
-export function depthAt(tree: Tree, position: number, find: BracketFinder): number {
+export function depthAt(tree: Tree, position: number, lexer: Lexer): number {
   let state = 0
   let depth = 0
   while (!isLeaf(tree)) {
@@ -100,11 +87,11 @@ export function depthAt(tree: Tree, position: number, find: BracketFinder): numb
     else {
       position -= tree.left.length
       depth += tree.left.brackets!.rise
-      state = stateAfter(tree.left.flow, state)
+      state = stateBehind(tree.left, state, lexer)
       tree = tree.right
     }
   }
-  const { count, found } = readLeaf(tree, state, find)
+  const { count, found } = readLeaf(tree, state, lexer.findBrackets!)
   for (let index = 0; index < count && found[index]! >> 1 < position; index++)
     depth += found[index]! & 1 ? -1 : 1
   return depth
@@ -114,9 +101,9 @@ export function depthAt(tree: Tree, position: number, find: BracketFinder): numb
 let depth = 0
 
 /** The last bracket before a position that is still open there, or -1. */
-export function openerBefore(tree: Tree, position: number, find: BracketFinder): number {
+export function openerBefore(tree: Tree, position: number, lexer: Lexer): number {
   depth = 0
-  return searchBack(tree, 0, position, 0, find)
+  return searchBack(tree, 0, position, 0, lexer)
 }
 
 function searchBack(
@@ -124,7 +111,7 @@ function searchBack(
   start: number,
   before: number,
   state: number,
-  find: BracketFinder
+  lexer: Lexer
 ): number {
   if (before <= start) return -1
   if (before >= start + tree.length) {
@@ -136,7 +123,7 @@ function searchBack(
     }
   }
   if (isLeaf(tree)) {
-    const { count, found } = readLeaf(tree, state, find)
+    const { count, found } = readLeaf(tree, state, lexer.findBrackets!)
     for (let index = count - 1; index >= 0; index--) {
       const at = start + (found[index]! >> 1)
       if (at >= before) continue
@@ -146,30 +133,30 @@ function searchBack(
     return -1
   }
   const middle = start + tree.left.length
-  const inRight = searchBack(tree.right, middle, before, stateAfter(tree.left.flow, state), find)
-  return inRight < 0 ? searchBack(tree.left, start, before, state, find) : inRight
+  const inRight = searchBack(
+    tree.right,
+    middle,
+    before,
+    stateBehind(tree.left, state, lexer),
+    lexer
+  )
+  return inRight < 0 ? searchBack(tree.left, start, before, state, lexer) : inRight
 }
 
 /** The first bracket at or after a position that closes what is open there, or -1. */
-export function closerAfter(tree: Tree, position: number, find: BracketFinder): number {
+export function closerAfter(tree: Tree, position: number, lexer: Lexer): number {
   depth = 0
-  return searchOn(tree, 0, position, 0, find)
+  return searchOn(tree, 0, position, 0, lexer)
 }
 
-function searchOn(
-  tree: Tree,
-  start: number,
-  from: number,
-  state: number,
-  find: BracketFinder
-): number {
+function searchOn(tree: Tree, start: number, from: number, state: number, lexer: Lexer): number {
   if (from >= start + tree.length) return -1
   if (from <= start && depth + tree.brackets!.lowest >= 0) {
     depth += tree.brackets!.rise
     return -1
   }
   if (isLeaf(tree)) {
-    const { count, found } = readLeaf(tree, state, find)
+    const { count, found } = readLeaf(tree, state, lexer.findBrackets!)
     for (let index = 0; index < count; index++) {
       const at = start + (found[index]! >> 1)
       if (at < from) continue
@@ -178,8 +165,14 @@ function searchOn(
     }
     return -1
   }
-  const inLeft = searchOn(tree.left, start, from, state, find)
+  const inLeft = searchOn(tree.left, start, from, state, lexer)
   return inLeft < 0
-    ? searchOn(tree.right, start + tree.left.length, from, stateAfter(tree.left.flow, state), find)
+    ? searchOn(
+        tree.right,
+        start + tree.left.length,
+        from,
+        stateBehind(tree.left, state, lexer),
+        lexer
+      )
     : inLeft
 }

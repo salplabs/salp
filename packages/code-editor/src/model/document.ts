@@ -57,8 +57,7 @@ export class EditorDocument {
     readonly history: History = new UndoHistory()
   ) {
     this.currentLanguage = language
-    this.currentText =
-      typeof text === 'string' ? Text.of(text, language.scan) : text.rescan(language.scan)
+    this.currentText = typeof text === 'string' ? Text.of(text, language) : text.rescan(language)
   }
 
   get text(): Text {
@@ -74,7 +73,7 @@ export class EditorDocument {
     if (language === this.currentLanguage) return
     this.currentLanguage = language
     const before = this.currentText
-    this.currentText = before.rescan(language.scan)
+    this.currentText = before.rescan(language)
     this.notify({ before, after: this.currentText, changes: [] })
   }
 

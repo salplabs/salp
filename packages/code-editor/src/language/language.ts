@@ -1,13 +1,12 @@
-import type { BracketFinder } from '../text/brackets'
-import { scanNothing, type FlowScanner } from '../text/flow'
+import { noLexer, type Lexer } from '../text/lexer'
 import type { TokenRuns } from './tokens'
 
-export interface Language {
+export interface Language extends Lexer {
   readonly name: string
   readonly lineComment?: string
-  /** Maintains the lexer state in the text tree. */
-  readonly scan: FlowScanner
-  readonly findBrackets?: BracketFinder
+  readonly blockComment?: readonly [open: string, close: string]
+  /** Brackets and quotes that are closed when they are typed, each followed by its closing one. */
+  readonly pairs?: string
   /**
    * Adds the tokens in part of a line. `state` is the lexer state where the part starts, which can
    * be in the middle of a token. Returns the state at the start of the next line, provided that the
@@ -17,7 +16,8 @@ export interface Language {
 }
 
 export const plainText: Language = {
+  ...noLexer,
   name: 'Plain text',
-  scan: scanNothing,
+  pairs: '(){}[]""',
   tokenize: () => 0
 }

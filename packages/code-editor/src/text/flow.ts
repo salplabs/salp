@@ -30,8 +30,3 @@ export function composeFlow(first: Flow, second: Flow): Flow {
     flow |= ((second >> (((first >> shift) & 7) * 3)) & 7) << shift
   return flow
 }
-
-/** Computes the flow of a piece of text. It may start and end anywhere, even inside a token. */
-export type FlowScanner = (text: string) => Flow
-
-export const scanNothing: FlowScanner = () => UNCHANGED

@@ -76,25 +76,24 @@ it.runIf(isEnabled)('line heights', () => {
 it.runIf(isEnabled)(
   'brackets',
   () => {
-    const find = json.findBrackets!
     const entry =
       '  "minecraft:thing": { "value": [1, 2], "name": "entry", "on": { "a": true } },\n'
     for (const megabytes of [1, 100]) {
-      let text = Text.of(`{\n${entry.repeat((megabytes * 1e6) / entry.length)}}\n`, json.scan)
+      let text = Text.of(`{\n${entry.repeat((megabytes * 1e6) / entry.length)}}\n`, json)
       const start = performance.now()
-      text.readBrackets(find, Infinity)
+      text.readBrackets(Infinity)
       const name = `${megabytes} MB: `
       console.log(`${name}read all brackets once, in idle time   ${performance.now() - start} ms`)
       const middle = text.lineStart(text.lines >> 1)
       const typed = text.create('x')
       measure(`${name}both ends of the outermost pair`, () => {
-        text.openerBefore(middle, find)
-        text.closerAfter(middle, find)
+        text.openerBefore(middle)
+        text.closerAfter(middle)
       })
       measure(`${name}type a character, then ask for the depth`, () => {
         text = text.replace(middle + 3, middle + 3, typed)
-        text.readBrackets(find, 4)
-        text.depthAt(middle, find)
+        text.readBrackets(4)
+        text.depthAt(middle)
       })
       measure(`${name}type a character without asking`, () => {
         text = text.replace(middle + 3, middle + 3, typed)

@@ -538,14 +538,14 @@ export class EditorView {
   /** How many lines below a line belong to it: up to the bracket that closes, or by indentation. */
   foldableBelow(line: number): number {
     const { text, language } = this.model
-    const find = language.findBrackets
-    if (find && text.readBrackets(find, PIECES_WHEN_IDLE)) {
+    if (!language.findBrackets) return indentedBelow(this.model, line)
+    if (text.readBrackets(PIECES_WHEN_IDLE)) {
       const end = text.lineEnd(line)
-      if (text.openerBefore(end, find) < text.lineStart(line)) return 0
-      const closer = text.closerAfter(end, find)
+      if (text.openerBefore(end) < text.lineStart(line)) return 0
+      const closer = text.closerAfter(end)
       return closer < 0 ? 0 : Math.max(0, text.lineAt(closer) - line - 1)
     }
-    return find ? 0 : indentedBelow(this.model, line)
+    return 0
   }
 
   private keepCaretsVisible(line: number, hidden: number): void {
@@ -844,10 +844,14 @@ export class EditorView {
 
   /** Reads the brackets of new text bit by bit. Until all are known, they have no colors. */
   private readBrackets(): void {
-    const find = this.model.language.findBrackets
-    if (this.areBracketsKnown || !find || this.options.bracketColors === false) return
+    if (
+      this.areBracketsKnown ||
+      !this.model.language.findBrackets ||
+      this.options.bracketColors === false
+    )
+      return
     const { text } = this.model
-    if (text.readBrackets(find, PIECES_PER_FRAME)) {
+    if (text.readBrackets(PIECES_PER_FRAME)) {
       this.areBracketsKnown = true
       this.rows.isOutdated ||= !this.hadBrackets
       this.hadBrackets = true
@@ -857,7 +861,7 @@ export class EditorView {
     this.hadBrackets = false
     const readMore = () => {
       this.idle = 0
-      if (this.model.text.readBrackets(find, PIECES_WHEN_IDLE)) this.requestRender()
+      if (this.model.text.readBrackets(PIECES_WHEN_IDLE)) this.requestRender()
       else this.idle = window.setTimeout(readMore)
     }
     this.idle ||= window.setTimeout(readMore)

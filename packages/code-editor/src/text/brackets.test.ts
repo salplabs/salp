@@ -11,14 +11,14 @@ it('finds pairs through random edits, ignoring strings and comments', () => {
     return (seed >>> 8) % limit
   }
   const pieces = ['{', '}', '[', ']', '"', '/*', '*/', '\n', 'a', '{"b": [1, 2]}', '// {\n']
-  let text = Text.of('', json.scan)
+  let text = Text.of('', json)
   for (let round = 0; round < 1500; round++) {
     const from = next(text.length + 1)
     const to = Math.min(text.length, from + next(4))
     const insert = pieces[next(pieces.length)]!.repeat(next(9) ? 1 : 600)
     text = text.replace(from, to, text.create(insert))
     if (text.length > 20_000) text = text.cut(0, 5000)
-    expect(text.readBrackets(find, Infinity)).toBe(true)
+    expect(text.readBrackets(Infinity)).toBe(true)
 
     const source = text.toString()
     const found = new Uint16Array(source.length)
@@ -32,12 +32,12 @@ it('finds pairs through random edits, ignoring strings and comments', () => {
       if (bracket & 1) open.pop()
       else open.push(bracket >> 1)
     }
-    expect(text.depthAt(position, find)).toBe(depth)
-    expect(text.openerBefore(position, find)).toBe(open.at(-1) ?? -1)
+    expect(text.depthAt(position)).toBe(depth)
+    expect(text.openerBefore(position)).toBe(open.at(-1) ?? -1)
     let inside = 0
     const closer = all.find(
       bracket => bracket >> 1 >= position && (inside += bracket & 1 ? -1 : 1) < 0
     )
-    expect(text.closerAfter(position, find)).toBe(closer === undefined ? -1 : closer >> 1)
+    expect(text.closerAfter(position)).toBe(closer === undefined ? -1 : closer >> 1)
   }
 })

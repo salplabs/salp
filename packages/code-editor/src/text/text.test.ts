@@ -39,7 +39,7 @@ describe('Text', () => {
       const next = random(seed)
       // Start across several chunks, so edits cut and join them.
       let plain = '{"key": "value"}, // note\n'.repeat(seed % 3 ? 20 : 4000)
-      let text = Text.of(plain, json.scan)
+      let text = Text.of(plain, json)
       for (let round = 0; round < 400; round++) {
         const from = next(plain.length + 1)
         const to = Math.min(plain.length, from + (next(4) ? next(6) : next(3000)))

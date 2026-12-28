@@ -1,5 +1,5 @@
-import { closerAfter, depthAt, openerBefore, readBrackets, type BracketFinder } from './brackets'
-import { scanNothing, stateAfter, type FlowScanner } from './flow'
+import { closerAfter, depthAt, openerBefore, readBrackets } from './brackets'
+import { noLexer, type Lexer } from './lexer'
 import {
   breaksBefore,
   editLeaf,
@@ -9,6 +9,7 @@ import {
   rescanTree,
   sliceTree,
   split,
+  stateBehind,
   treeOf,
   type MaybeTree,
   type Tree
@@ -34,15 +35,15 @@ export class Text {
 
   private constructor(
     private readonly root: MaybeTree,
-    private readonly scan: FlowScanner,
+    private readonly lexer: Lexer,
     empty?: Text
   ) {
     this.empty = empty ?? this
   }
 
-  static of(text: string, scan: FlowScanner = scanNothing): Text {
-    const empty = new Text(null, scan)
-    return text ? new Text(treeOf(text, scan), scan, empty) : empty
+  static of(text: string, lexer: Lexer = noLexer): Text {
+    const empty = new Text(null, lexer)
+    return text ? new Text(treeOf(text, lexer), lexer, empty) : empty
   }
 
   get length(): number {
@@ -54,31 +55,31 @@ export class Text {
     return (this.root?.breaks ?? 0) + 1
   }
 
-  /** A text that this one can take in cheaply, because the same scanner built it. */
+  /** A text that this one can take in cheaply, because the same lexer built it. */
   create(text: string): Text {
-    return text ? new Text(treeOf(text, this.scan), this.scan, this.empty) : this.empty
+    return text ? new Text(treeOf(text, this.lexer), this.lexer, this.empty) : this.empty
   }
 
   /** The same text for another lexer, sharing the characters. */
-  rescan(scan: FlowScanner): Text {
-    if (scan === this.scan) return this
-    const empty = new Text(null, scan)
-    return this.root ? new Text(rescanTree(this.root, scan), scan, empty) : empty
+  rescan(lexer: Lexer): Text {
+    if (lexer === this.lexer) return this
+    const empty = new Text(null, lexer)
+    return this.root ? new Text(rescanTree(this.root, lexer), lexer, empty) : empty
   }
 
   replace(from: number, to: number, insert: Text): Text {
     this.checkRange(from, to)
-    insert = insert.rescan(this.scan)
+    insert = insert.rescan(this.lexer)
     if (this.root && insert.length < MERGE_SIZE) {
       const text = insert.root ? sliceTree(insert.root, 0, insert.length) : ''
-      const edited = editLeaf(this.root, from, to, text, this.scan)
-      if (edited) return new Text(edited, this.scan, this.empty)
+      const edited = editLeaf(this.root, from, to, text, this.lexer)
+      if (edited) return new Text(edited, this.lexer, this.empty)
     }
-    const [before, rest] = split(this.root, from, this.scan)
-    const [, after] = split(rest, to - from, this.scan)
+    const [before, rest] = split(this.root, from, this.lexer)
+    const [, after] = split(rest, to - from, this.lexer)
     return new Text(
-      joinMerging(joinMerging(before, insert.root, this.scan), after, this.scan),
-      this.scan,
+      joinMerging(joinMerging(before, insert.root, this.lexer), after, this.lexer),
+      this.lexer,
       this.empty
     )
   }
@@ -92,8 +93,8 @@ export class Text {
     this.checkRange(from, to)
     // Copying a few characters is cheaper than cutting the tree.
     if (to - from <= MERGE_SIZE) return this.create(this.slice(from, to))
-    const [, rest] = split(this.root, from, this.scan)
-    return new Text(split(rest, to - from, this.scan)[0], this.scan, this.empty)
+    const [, rest] = split(this.root, from, this.lexer)
+    return new Text(split(rest, to - from, this.lexer)[0], this.lexer, this.empty)
   }
 
   slice(from: number, to: number): string {
@@ -176,13 +177,13 @@ export class Text {
     let tree = this.root
     let state = 0
     while (tree) {
-      if (position >= tree.length) return stateAfter(tree.flow, state)
+      if (position >= tree.length) return stateBehind(tree, state, this.lexer)
       if (position === 0) return state
       if (isLeaf(tree))
-        return stateAfter(this.scan(tree.chunk.text.slice(tree.from, tree.from + position)), state)
+        return this.lexer.advance(tree.chunk.text, tree.from, tree.from + position, state)
       if (position < tree.left.length) tree = tree.left
       else {
-        state = stateAfter(tree.left.flow, state)
+        state = stateBehind(tree.left, state, this.lexer)
         position -= tree.left.length
         tree = tree.right
       }
@@ -194,26 +195,26 @@ export class Text {
    * Reads the brackets of up to `pieces` parts of the text that are not known yet. The questions
    * below need all of them, so ask only once this returned true.
    */
-  readBrackets(find: BracketFinder, pieces: number): boolean {
-    return readBrackets(this.root, find, pieces)
+  readBrackets(pieces: number): boolean {
+    return readBrackets(this.root, this.lexer, pieces)
   }
 
   /** How many brackets are open at a position. Negative after more closing than opening ones. */
-  depthAt(position: number, find: BracketFinder): number {
+  depthAt(position: number): number {
     this.checkRange(position, position)
-    return this.root ? depthAt(this.root, position, find) : 0
+    return this.root ? depthAt(this.root, position, this.lexer) : 0
   }
 
   /** The last bracket before a position that is still open there, or -1. */
-  openerBefore(position: number, find: BracketFinder): number {
+  openerBefore(position: number): number {
     this.checkRange(position, position)
-    return this.root ? openerBefore(this.root, position, find) : -1
+    return this.root ? openerBefore(this.root, position, this.lexer) : -1
   }
 
   /** The first bracket at or after a position that closes what is open there, or -1. */
-  closerAfter(position: number, find: BracketFinder): number {
+  closerAfter(position: number): number {
     this.checkRange(position, position)
-    return this.root ? closerAfter(this.root, position, find) : -1
+    return this.root ? closerAfter(this.root, position, this.lexer) : -1
   }
 
   /** The whole text. Fails in browsers whose strings cannot hold it; prefer {@link chunks}. */

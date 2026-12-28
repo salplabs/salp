@@ -243,7 +243,7 @@ export class Rows {
   private depthBelow(above: Row | undefined, text: DocumentText, row: Row): number {
     const { findBrackets } = this.options.language()
     if (!findBrackets || !this.options.colorsBrackets()) return 0
-    return above ? above.nextDepth : text.depthAt(row.from, findBrackets)
+    return above ? above.nextDepth : text.depthAt(row.from)
   }
 
   /** Returns whether the lexer state or depth changed. */

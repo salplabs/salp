@@ -120,7 +120,7 @@ function decorate(view: EditorView): void {
 it.each([1, 20])('draws fast in %i MB with every feature on', megabytes => {
   const { model, view } = open(MEGABYTE.repeat(megabytes))
   decorate(view)
-  model.text.readBrackets(json.findBrackets!, Infinity)
+  model.text.readBrackets(Infinity)
   const middle = model.text.lineStart(model.text.lines >> 1) + 34
   model.select(singleSelection(middle))
   view.reveal()
@@ -162,7 +162,7 @@ it('needs little more memory than the text', () => {
   const before = heap()
   // Not a string that this file keeps in memory anyway.
   const { model, view } = open(MEGABYTE.replaceAll('entry', 'thing'))
-  model.text.readBrackets(json.findBrackets!, Infinity)
+  model.text.readBrackets(Infinity)
   const size = heap() - before
   console.log(`Memory with 1 MB open: ${size.toFixed(2)} MB`)
   expect(size).toBeGreaterThan(0.5)

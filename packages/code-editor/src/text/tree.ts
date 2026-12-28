@@ -1,4 +1,5 @@
-import { composeFlow, scanNothing, UNCHANGED, type Flow, type FlowScanner } from './flow'
+import { composeFlow, stateAfter, UNCHANGED, type Flow } from './flow'
+import type { Lexer } from './lexer'
 import type { BracketSum } from './brackets'
 
 /** Characters per loaded chunk. Newline offsets inside a chunk fit 16 bits. */
@@ -18,6 +19,9 @@ export interface Leaf {
   readonly length: number
   readonly breaks: number
   readonly flow: Flow
+  /** For lexers without `scan`: the last state this was read in, and the state after it. */
+  entered: number
+  leaves: number
   readonly chunk: Chunk
   readonly from: number
   /** Read when it is first needed. */
@@ -29,6 +33,9 @@ export interface Branch {
   readonly length: number
   readonly breaks: number
   readonly flow: Flow
+  /** For lexers without `scan`: the last state this was read in, and the state after it. */
+  entered: number
+  leaves: number
   readonly left: Tree
   readonly right: Tree
   brackets: BracketSum | undefined
@@ -60,14 +67,16 @@ export function breaksBefore(chunk: Chunk, offset: number): number {
   return low
 }
 
-function cutLeaf(chunk: Chunk, from: number, length: number, scan: FlowScanner): Leaf {
+function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer): Leaf {
   return {
     height: 0,
     length,
     breaks: breaksBefore(chunk, from + length) - breaksBefore(chunk, from),
-    flow: scan === scanNothing ? UNCHANGED : scan(chunk.text.slice(from, from + length)),
+    flow: lexer.scan ? lexer.scan(chunk.text.slice(from, from + length)) : UNCHANGED,
     chunk,
     from,
+    entered: -1,
+    leaves: -1,
     brackets: undefined
   }
 }
@@ -80,6 +89,8 @@ function branch(left: Tree, right: Tree): Branch {
     flow: composeFlow(left.flow, right.flow),
     left,
     right,
+    entered: -1,
+    leaves: -1,
     brackets: undefined
   }
 }
@@ -120,20 +131,20 @@ function joinTrees(left: Tree, right: Tree): Tree {
   return branch(left, right)
 }
 
-export function split(tree: MaybeTree, at: number, scan: FlowScanner): [MaybeTree, MaybeTree] {
+export function split(tree: MaybeTree, at: number, lexer: Lexer): [MaybeTree, MaybeTree] {
   if (!tree || at <= 0) return [null, tree]
   if (at >= tree.length) return [tree, null]
   if (isLeaf(tree))
     return [
-      cutLeaf(tree.chunk, tree.from, at, scan),
-      cutLeaf(tree.chunk, tree.from + at, tree.length - at, scan)
+      cutLeaf(tree.chunk, tree.from, at, lexer),
+      cutLeaf(tree.chunk, tree.from + at, tree.length - at, lexer)
     ]
   if (at === tree.left.length) return [tree.left, tree.right]
   if (at < tree.left.length) {
-    const [before, after] = split(tree.left, at, scan)
+    const [before, after] = split(tree.left, at, lexer)
     return [before, join(after, tree.right)]
   }
-  const [before, after] = split(tree.right, at - tree.left.length, scan)
+  const [before, after] = split(tree.right, at - tree.left.length, lexer)
   return [join(tree.left, before), after]
 }
 
@@ -145,15 +156,15 @@ function edgeLeaf(tree: Tree, side: 'left' | 'right'): Leaf {
 export const leafText = (leaf: Leaf) => leaf.chunk.text.slice(leaf.from, leaf.from + leaf.length)
 
 /** Joins trees and merges the two leaves that meet when both are small. */
-export function joinMerging(left: MaybeTree, right: MaybeTree, scan: FlowScanner): MaybeTree {
+export function joinMerging(left: MaybeTree, right: MaybeTree, lexer: Lexer): MaybeTree {
   if (!left || !right) return left ?? right
   const last = edgeLeaf(left, 'right')
   const first = edgeLeaf(right, 'left')
   if (last.length + first.length > MERGE_SIZE) return joinTrees(left, right)
   const text = leafText(last) + leafText(first)
-  const merged = cutLeaf(createChunk(text), 0, text.length, scan)
-  const [before] = split(left, left.length - last.length, scan)
-  const [, after] = split(right, first.length, scan)
+  const merged = cutLeaf(createChunk(text), 0, text.length, lexer)
+  const [before] = split(left, left.length - last.length, lexer)
+  const [, after] = split(right, first.length, lexer)
   return join(join(before, merged), after)
 }
 
@@ -180,7 +191,7 @@ export function editLeaf(
   from: number,
   to: number,
   insert: string,
-  scan: FlowScanner
+  lexer: Lexer
 ): Tree | null {
   if (isLeaf(tree)) {
     const length = tree.length - (to - from) + insert.length
@@ -190,17 +201,17 @@ export function editLeaf(
       text.slice(tree.from, tree.from + from) +
       insert +
       text.slice(tree.from + to, tree.from + tree.length)
-    return cutLeaf(createChunk(edited), 0, length, scan)
+    return cutLeaf(createChunk(edited), 0, length, lexer)
   }
   const { left, right } = tree
   if (to <= left.length) {
-    const edited = editLeaf(left, from, to, insert, scan)
+    const edited = editLeaf(left, from, to, insert, lexer)
     if (edited) return branch(edited, right)
     // At a boundary, the leaf on the other side can take the text as well.
     if (from < left.length) return null
   }
   if (from < left.length) return null
-  const edited = editLeaf(right, from - left.length, to - left.length, insert, scan)
+  const edited = editLeaf(right, from - left.length, to - left.length, insert, lexer)
   return edited && branch(left, edited)
 }
 
@@ -211,17 +222,29 @@ function buildTree(leaves: readonly Tree[], from: number, to: number): MaybeTree
   return branch(buildTree(leaves, from, middle)!, buildTree(leaves, middle, to)!)
 }
 
-export function treeOf(text: string, scan: FlowScanner): MaybeTree {
+export function treeOf(text: string, lexer: Lexer): MaybeTree {
   const leaves: Leaf[] = []
   for (let from = 0; from < text.length; from += CHUNK_SIZE) {
     const chunk = createChunk(text.slice(from, from + CHUNK_SIZE))
-    leaves.push(cutLeaf(chunk, 0, chunk.text.length, scan))
+    leaves.push(cutLeaf(chunk, 0, chunk.text.length, lexer))
   }
   return buildTree(leaves, 0, leaves.length)
 }
 
-export function rescanTree(tree: Tree, scan: FlowScanner): Tree {
+export function rescanTree(tree: Tree, lexer: Lexer): Tree {
   return isLeaf(tree)
-    ? cutLeaf(tree.chunk, tree.from, tree.length, scan)
-    : branch(rescanTree(tree.left, scan), rescanTree(tree.right, scan))
+    ? cutLeaf(tree.chunk, tree.from, tree.length, lexer)
+    : branch(rescanTree(tree.left, lexer), rescanTree(tree.right, lexer))
+}
+
+/** The state of the lexer after a tree that starts in `state`. */
+export function stateBehind(tree: Tree, state: number, lexer: Lexer): number {
+  if (lexer.scan) return stateAfter(tree.flow, state)
+  if (tree.entered === state) return tree.leaves
+  const after = isLeaf(tree)
+    ? lexer.advance(tree.chunk.text, tree.from, tree.from + tree.length, state)
+    : stateBehind(tree.right, stateBehind(tree.left, state, lexer), lexer)
+  tree.entered = state
+  tree.leaves = after
+  return after
 }

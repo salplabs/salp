@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./document": "./src/document.ts",
+    "./languages": "./src/language/index.ts",
     "./gpu": "./src/gpu/index.ts"
   },
   "scripts": {
