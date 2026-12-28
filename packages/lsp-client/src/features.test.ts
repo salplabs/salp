@@ -160,6 +160,42 @@ it('asks again for incomplete lists and for characters that start something', as
   })
 })
 
+it.each([
+  ['left things out', [{ label: 'minecraft:a' }], true],
+  ['has nothing that matches', [{ label: 'minecraft:a' }], false],
+  ['is empty', [], false]
+])('asks again when an answer comes late and %s', async (_, items, isIncomplete) => {
+  const { type, answer, requests, server, shown } = await open('{ "event":  }', { caret: 11 })
+  type('"seal')
+  expect(requests()).toBe(1)
+  await answer(items, { isIncomplete })
+  expect(requests()).toBe(2)
+  expect(server.last('textDocument/completion').position.character).toBe(16)
+  await answer([{ label: 'blightbound:seal_wound' }])
+  expect(shown()).toEqual(['blightbound:seal_wound'])
+  expect(requests()).toBe(2)
+})
+
+it('asks again when nothing in a list matches any more, and keeps it for deleting', async () => {
+  const { type, answer, requests, shown, model } = await open('{ "event":  }', { caret: 11 })
+  type('"')
+  await answer([])
+  type('s')
+  await answer([{ label: 'seek_shelter' }])
+  type('e')
+  expect(requests()).toBe(2)
+  type('a')
+  expect(shown()).toBeNull()
+  expect(requests()).toBe(3)
+  await answer([])
+  const { head } = mainRange(model.selection)
+  model.edit({ changes: [{ from: head - 1, to: head, insert: model.text.create('') }] })
+  expect(shown()).toEqual(['seek_shelter'])
+  type('a')
+  await answer([{ label: 'blightbound:seal_wound' }])
+  expect(shown()).toEqual(['blightbound:seal_wound'])
+})
+
 it('closes the menu when the caret goes elsewhere, and at Escape', async () => {
   const { type, answer, shown, press, model, requests } = await open('{ "" }', { caret: 3 })
   type('a')

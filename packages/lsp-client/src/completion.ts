@@ -120,8 +120,10 @@ export class Completion {
     }
     const { list } = this
     if (list?.isIncomplete) return this.ask({ triggerKind: INCOMPLETE })
-    // An answer that is on its way, or a list, stays right while a word gets longer.
-    if (kind === 'word' && !list && !this.call) this.ask({ triggerKind: INVOKED })
+    // An answer that is on its way stays right while a word gets longer, and so does a list. When
+    // nothing in it matches any more, the server may still know something: many match a single
+    // letter with less than a whole word.
+    if (kind === 'word' && !this.isShown && !this.call) this.ask({ triggerKind: INVOKED })
   }
 
   /** Handles a key while the menu is open. */
@@ -207,8 +209,21 @@ export class Completion {
     if (this.call !== call) return
     this.call = null
     const list = Array.isArray(answer) ? { isIncomplete: false, items: answer } : answer
-    if (list?.items.length) this.show(list, about, position)
-    else this.close()
+    const isOld = about.text !== this.view.model.text
+    if (list?.items.length) {
+      this.show(list, about, position)
+      // What was typed in the meantime can match something that the server left out.
+      if (isOld && this.list && (list.isIncomplete || !this.isShown))
+        this.ask({ triggerKind: INCOMPLETE })
+    } else if (isOld && this.isInWord()) this.ask({ triggerKind: INVOKED })
+    // A list without matches stays, because deleting a character can bring it back.
+    else if (!this.list || this.isShown) this.close()
+  }
+
+  private isInWord(): boolean {
+    const { text, selection } = this.view.model
+    const typed = text.slice(this.from, Math.max(this.from, mainRange(selection).head))
+    return !!typed && continuesList(this.file.languageId, typed, false)
   }
 
   private show(answer: lsp.CompletionList, about: Snapshot, position: number): void {
