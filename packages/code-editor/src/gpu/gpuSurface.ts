@@ -42,6 +42,8 @@ interface RowLayout {
   readonly lefts: Float64Array
 }
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 /**
  * Draws the editor with WebGPU.
  *
@@ -115,7 +117,6 @@ export class GpuSurface implements Surface, Canvas {
   private host: HTMLElement | undefined
   /** Colors that are not in the palette, by their CSS. */
   private readonly colors = new Map<string, number>()
-  private readonly segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
   constructor(private readonly gpu: Gpu) {
     const { device } = gpu
@@ -274,7 +275,7 @@ export class GpuSurface implements Surface, Canvas {
 
   text(text: string, left: number, top: number, color: number): void {
     const { scale, atlas } = this
-    for (const { segment } of this.segmenter.segment(text)) {
+    for (const { segment } of segmenter.segment(text)) {
       const glyph = atlas.cluster(segment)
       const x = Math.round(left * scale) + GLYPH_OFFSET
       if (glyph && segment !== ' ')
@@ -488,7 +489,7 @@ export class GpuSurface implements Surface, Canvas {
           for (let next = label; next < labels.length && labelOffsets[next]! <= place; next++)
             left -= labelColumns(labels[next]!) * advance
         }
-        for (const { segment } of this.segmenter.segment(content)) {
+        for (const { segment } of segmenter.segment(content)) {
           const glyph = segment === ' ' ? 0 : atlas.cluster(segment)
           if (glyph && at === end) return this.prepareLarger(row, visibleFrom, visibleTo)
           if (glyph) {
@@ -554,7 +555,7 @@ export class GpuSurface implements Surface, Canvas {
       for (; label < row.labels.length && row.labelOffsets[label]! <= offset; label++)
         left += labelColumns(row.labels[label]!) * charWidth
     }
-    for (const { segment, index } of this.segmenter.segment(row.text)) {
+    for (const { segment, index } of segmenter.segment(row.text)) {
       skipLabels(index)
       clusters.push(segment)
       offsets.push(index)

@@ -389,3 +389,32 @@ it('makes no more room for a line with tabs than it takes up', () => {
   const line = '"event": "minecraft:remove_raid_trigger",'.repeat(2)
   expect(widthOf(`\t\t\t${line}`)).toBe(widthOf(' '.repeat(12) + line))
 })
+
+const rowOf = (view: EditorView, line: number) =>
+  view.domNode(view.model.text.lineStart(line))?.parentElement?.closest('.salp-code-row')
+    ?.textContent
+
+it('adds rows in batches while it scrolls, and always has those on the screen', () => {
+  const { view } = create(Array.from({ length: 2000 }, (_, line) => `line ${line}`).join('\n'))
+  let scrolls = 0
+  let offset = 0
+  view.onRendered(() => (offset = view.scrollTop))
+  const observer = new MutationObserver(() => {})
+  observer.observe(view.content, { childList: true, subtree: true, attributes: true })
+  let changes = 0
+  for (const step of [20, 20, 7, 45, -20, -20, -90, 20, 300, -300, 1500, 20, -1500, 20]) {
+    for (let index = 0; index < 20; index++) {
+      view.dom.scrollTop = Math.max(0, view.dom.scrollTop + step)
+      view.dom.dispatchEvent(new Event('scroll'))
+      scrolls++
+      if (observer.takeRecords().length) changes++
+      expect(offset).toBe(view.dom.scrollTop)
+      const first = Math.floor(view.scrollTop / 20)
+      const last = Math.ceil((view.scrollTop + view.dom.clientHeight) / 20) - 1
+      expect(rowOf(view, first)).toBe(`line ${first}`)
+      expect(rowOf(view, last)).toBe(`line ${last}`)
+    }
+  }
+  expect(changes).toBeLessThan(scrolls / 2)
+  view.dispose()
+})

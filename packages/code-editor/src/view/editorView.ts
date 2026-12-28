@@ -41,6 +41,8 @@ import type { Surface } from './surface'
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
 const ROWS_AHEAD = 24
 const ROWS_BEHIND = 6
+/** When fewer than this are left ahead, more are added. Until then, scrolling writes nothing. */
+const FEWEST_ROWS_AHEAD = 14
 /** How long nothing moves after a jump before they are added. */
 const AHEAD_DELAY_MS = 30
 /** Room for icons in front of the line numbers. */
@@ -228,8 +230,9 @@ export class EditorView {
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
+      if (!this.gutterPartAt(event.clientX)) return this.hoverGutter(-1)
       const y = event.clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
-      this.hoverGutter(this.gutterPartAt(event.clientX) ? this.layout.lineAt(y) : -1)
+      this.hoverGutter(this.layout.lineAt(y))
     })
     this.canvas.addEventListener('pointerleave', () => this.hoverGutter(-1))
     this.resizeObserver.observe(this.dom)
@@ -433,12 +436,13 @@ export class EditorView {
     probe.textContent = '0'.repeat(200)
     const charWidth = probe.getBoundingClientRect().width / 200
     const lineHeight = Math.round(parseFloat(getComputedStyle(this.dom).lineHeight))
+    // Before the page changes again, because it would work out its layout once more for them.
+    this.width = this.dom.clientWidth
+    this.height = this.dom.clientHeight
     probe.remove()
     if (charWidth) this.charWidth = charWidth
     if (lineHeight) this.lineHeight = lineHeight
     this.fitHeight()
-    this.width = this.dom.clientWidth
-    this.height = this.dom.clientHeight
     if (this.lineHeight !== this.layout.lineHeight) {
       const part = this.anchorTop / this.layout.lineHeight
       this.layout.reset(this.lineHeight)
@@ -842,7 +846,37 @@ export class EditorView {
     // The last frame scrolled here itself, for example to follow the caret, and shows it already.
     else if (this.horizontal.offset === oldLeft && !this.frame) return
     // Scroll events arrive right before the frame that shows them.
-    this.render()
+    if (this.frame || this.surface || this.horizontal.offset !== oldLeft || !this.isPrepared)
+      return this.render()
+    this.keepPlace()
+    this.scrollListeners.forEach(listener => listener())
+  }
+
+  /** The part of the document that has rows since the last frame. */
+  private preparedFrom = 0
+  private preparedTo = 0
+  private preparedBase = 0
+
+  /** Whether the page has the rows of the current place and enough of those ahead. */
+  private get isPrepared(): boolean {
+    const { offset, base } = this.vertical
+    const ahead = FEWEST_ROWS_AHEAD * this.lineHeight
+    const bottom = offset + this.height
+    return (
+      base === this.preparedBase &&
+      (this.scrollDirection < 0
+        ? bottom <= this.preparedTo && Math.max(0, offset - ahead) >= this.preparedFrom
+        : offset >= this.preparedFrom &&
+          Math.min(this.layout.height, bottom + ahead) <= this.preparedTo)
+    )
+  }
+
+  /** Remembers which line is at the top, so that it stays there when lines above it change. */
+  private keepPlace(): void {
+    const { offset } = this.vertical
+    this.anchorLine = this.layout.lineAt(offset)
+    this.anchorTop = this.layout.topOf(this.anchorLine)
+    this.shownOffset = offset
   }
 
   private scrollVertically(offset: number): void {
@@ -872,6 +906,9 @@ export class EditorView {
     const after = hasMargins ? (scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND) : 0
     const from = Math.max(0, offset - before * lineHeight)
     const to = offset + this.height + after * lineHeight
+    this.preparedFrom = from
+    this.preparedTo = to
+    this.preparedBase = this.vertical.base
     plan.clear()
     plan.firstColumn = Math.max(0, this.horizontal.offset / this.charWidth)
     plan.lastColumn = (this.horizontal.offset + this.width) / this.charWidth
@@ -1036,17 +1073,15 @@ export class EditorView {
       // The browser only does this after the frame, which would be drawn for the old place.
       this.scrollHorizontally(this.horizontal.offset)
     }
-    this.anchorLine = layout.lineAt(this.vertical.offset)
-    this.anchorTop = layout.topOf(this.anchorLine)
-    this.shownOffset = this.vertical.offset
+    this.keepPlace()
     clearTimeout(this.ahead)
     if (this.isFar && !this.surface)
       this.ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
     this.placeRows()
     this.renderBoxes()
     this.blocks.place(
-      this.vertical.offset - this.height / 2,
-      this.vertical.offset + this.height * 1.5,
+      Math.min(this.preparedFrom, this.vertical.offset - this.height / 2),
+      Math.max(this.preparedTo, this.vertical.offset + this.height * 1.5),
       this.vertical.base,
       this.horizontal.offset - this.horizontal.base,
       this.width - this.gutterWidth
@@ -1504,9 +1539,8 @@ export class EditorView {
     }
     const { scopedLine: line, scopeEnd, layout } = this
     if (line < 0 || layout.isHidden(line + 1)) return
-    const { offset } = this.vertical
-    const top = Math.max(offset, layout.topOf(line + 1))
-    const bottom = Math.min(offset + this.height, layout.topOf(scopeEnd))
+    const top = Math.max(this.preparedFrom, layout.topOf(line + 1))
+    const bottom = Math.min(this.preparedTo, layout.topOf(scopeEnd))
     if (bottom <= top) return
     const indent = Math.max(0, columnsOf(text, line, this.tabSize))
     const x = Math.round(Math.ceil(indent / step) * step * this.charWidth) - this.horizontal.base

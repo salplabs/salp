@@ -20,10 +20,10 @@ export const OWN_COLOR = 1
 export const WIDEST_GLYPH = 511
 export const MOST_LINES = 128
 
-/** Where a glyph is in the atlas, and in the lowest bit {@link OWN_COLOR}. */
+/** Where a glyph is in the atlas, and in the lowest bit {@link OWN_COLOR}. Fits in a 30-bit SMI. */
 export const packGlyph = (left: number, line: number, width: number): number =>
-  (left << 21) | (line << 14) | (width << 5)
-export const glyphWidth = (glyph: number): number => (glyph >> 5) & WIDEST_GLYPH
+  (left << 17) | (line << 10) | (width << 1)
+export const glyphWidth = (glyph: number): number => (glyph >> 1) & WIDEST_GLYPH
 
 /**
  * Two kinds of rectangles, one per instance:
@@ -62,7 +62,7 @@ fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: 
   result.kind = shape;
   result.size = size;
   if (glyph != 0) {
-    result.texel += vec2f(f32(glyph >> 21), f32((glyph >> 14) & 127) * settings.rowHeight);
+    result.texel += vec2f(f32(glyph >> 17), f32((glyph >> 10) & 127) * settings.rowHeight);
     result.kind = MASK + (glyph & 1);
   }
   return result;
@@ -86,7 +86,7 @@ fn place(index: u32, origin: vec2f, size: vec2f, glyph: u32, color: u32, shape: 
   let row = instance / frame.glyphsPerRow;
   let left = ((place_color & -256) + (frame.left << 8)) >> 8;
   let origin = vec2i(left, frame.tops[row >> 2][row & 3]);
-  let size = vec2f(f32((glyph >> 5) & 511), settings.rowHeight);
+  let size = vec2f(f32((glyph >> 1) & 511), settings.rowHeight);
   return place(index, vec2f(origin), size, glyph, u32(place_color & 255), 0);
 }
 
