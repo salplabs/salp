@@ -220,9 +220,10 @@ export function attachInput(view: EditorView): InputHandler {
         // Replaces a letter with its accented form, or a word with a suggestion.
         if (target && !isCaret(target))
           replaceSelections(model, () => ({ from: rangeFrom(target), to: rangeTo(target), insert }))
-        else if (inputType === 'insertText') typeText(model, insert)
-        else insertText(model, insert)
+        else if (inputType !== 'insertText') insertText(model, insert)
+        else if (!view.textHandlers.some(handle => handle(insert))) typeText(model, insert)
       })
+      if (inputType === 'insertText') view.onTyped?.(insert)
     } else if (inputType.startsWith('delete')) {
       const direction = inputType.endsWith('Forward') ? 1 : -1
       run(() => {
@@ -269,6 +270,7 @@ export function attachInput(view: EditorView): InputHandler {
         group: 'type'
       })
       if (!isAccepted) row.stale = true
+      else if (end + start < edited.length) view.onTyped?.(edited.slice(start, edited.length - end))
     }
     if (composed) composed = { from: composed.from, to: mainRange(model.selection).head }
     view.reveal()

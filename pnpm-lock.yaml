@@ -792,6 +792,9 @@ importers:
       '@salpland/code-editor':
         specifier: workspace:*
         version: link:../code-editor
+      marked:
+        specifier: 18.4.4
+        version: 18.4.4
       vscode-languageserver-protocol:
         specifier: ^3.18.7
         version: 3.18.7

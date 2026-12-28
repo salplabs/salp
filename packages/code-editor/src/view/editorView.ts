@@ -276,6 +276,10 @@ export class EditorView {
 
   /** What happens before the editor handles a key. Returning true means that it is done. */
   readonly keyHandlers: ((event: KeyboardEvent) => boolean)[] = []
+  /** What happens before typed text is inserted. Returning true means that it is done. */
+  readonly textHandlers: ((text: string) => boolean)[] = []
+  /** Called after text was typed, by whichever keyboard. */
+  onTyped: ((text: string) => void) | undefined
   /** Handles a click in the gutter. Returning true means that it is done. */
   onGutterClick: ((line: number, part: GutterPart, event: MouseEvent) => boolean) | undefined
 

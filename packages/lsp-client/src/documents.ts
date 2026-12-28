@@ -1,6 +1,7 @@
 import {
   mapPosition,
   type Change,
+  type Changes,
   type EditorDocument,
   type MarkSet,
   type Text,
@@ -10,11 +11,19 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import { offsetOf, positionOf } from './positions'
 
-/** Edits that are kept so that an answer about an older text can still be used. */
-const LONGEST_LOG = 64
+/** Edits that are kept so that an answer about an older text can still be used. They are small. */
+const LONGEST_LOG = 1024
+/** Texts that are kept until the server has examined them. Each may hold on to a chunk. */
+const MOST_TEXTS = 8
 /** An edit in many places is sent as one, unless that repeats more text than this per place. */
 const TEXT_PER_CHANGE = 128
 const FEW_CHANGES = 16
+
+/** A text that the server was asked about. */
+export interface Snapshot {
+  readonly version: number
+  readonly text: Text
+}
 
 /**
  * A file that the server gets every edit of. The version it knows is the one of the document, so
@@ -27,7 +36,9 @@ export class OpenDocument {
   /** Where the text of the last pending change ends, if typing on can extend it, or -1. */
   private typedTo = -1
   /** The last edits. The newest leads to the current version. */
-  private log: Update[] = []
+  private log: Changes[] = []
+  /** The texts that the server has, and may still say something about by itself. */
+  private sent: Snapshot[] = []
   private readonly unsubscribe: () => void
 
   constructor(
@@ -39,33 +50,37 @@ export class OpenDocument {
     this.unsubscribe = document.subscribe(this.updated)
   }
 
-  /** The text that an answer is about, or null if it is too old to be of use. */
-  textAt(version: number): Text | null {
-    const age = this.document.version - version
-    if (age === 0) return this.document.text
-    return this.log[this.log.length - age]?.before ?? null
+  /** What a request is about. Take it at the same time as the request is made. */
+  snapshot(): Snapshot {
+    return { version: this.document.version, text: this.document.text }
   }
 
-  /** Where a position in the text of a version is now, or -1 if that is unknown. */
-  offsetAt(version: number, position: lsp.Position, side: -1 | 1 = 1): number {
-    const text = this.textAt(version)
-    if (!text) return -1
+  /** The text of a version that the server knew, or else null. Older ones are forgotten. */
+  takeSent(version: number | undefined): Snapshot | null {
+    const index = version === undefined ? this.sent.length - 1 : this.indexOfSent(version)
+    if (index < 0) return null
+    this.sent.splice(0, index)
+    return this.sent[0]!
+  }
+
+  /** Whether a position in the text of a version can still be found. */
+  canCatchUp(version: number): boolean {
+    return this.document.version - version <= this.log.length
+  }
+
+  /** Where a position in a text is now, or -1 if that is unknown. */
+  offsetAt({ version, text }: Snapshot, position: lsp.Position, side: -1 | 1 = 1): number {
+    if (!this.canCatchUp(version)) return -1
     let offset = offsetOf(text, position)
     for (let index = this.firstSince(version); index < this.log.length; index++)
-      offset = mapPosition(offset, this.log[index]!.changes, side)
+      offset = mapPosition(offset, this.log[index]!, side)
     return offset
   }
 
   /** Moves marks that were made for the text of a version to where they are now. */
   catchUp(version: number, marks: MarkSet): void {
     for (let index = this.firstSince(version); index < this.log.length; index++)
-      marks.apply(this.log[index]!.changes)
-  }
-
-  /** Forgets the edits that led to a version, once nothing older is going to be answered. */
-  forgetBefore(version: number): void {
-    const first = this.firstSince(version)
-    if (first > 0) this.log.splice(0, first)
+      marks.apply(this.log[index]!)
   }
 
   /** @internal */
@@ -73,10 +88,12 @@ export class OpenDocument {
     this.pending = []
     this.typedTo = -1
     this.log = []
+    this.sent = []
     const { uri, languageId, document } = this
     connection.notify('textDocument/didOpen', {
       textDocument: { uri, languageId, version: document.version, text: document.text.toString() }
     })
+    if (connection.isReady) this.sent.push(this.snapshot())
   }
 
   /** @internal */
@@ -88,6 +105,8 @@ export class OpenDocument {
     })
     this.pending = []
     this.typedTo = -1
+    this.sent.push(this.snapshot())
+    if (this.sent.length > MOST_TEXTS) this.sent.shift()
   }
 
   /** @internal */
@@ -95,16 +114,21 @@ export class OpenDocument {
     this.unsubscribe()
     this.pending = []
     this.log = []
+    this.sent = []
+  }
+
+  private indexOfSent(version: number): number {
+    return this.sent.findIndex(snapshot => snapshot.version === version)
   }
 
   private firstSince(version: number): number {
-    return Math.max(0, this.log.length - (this.document.version - version))
+    return Math.max(0, this.log.length - this.document.version + version)
   }
 
   private readonly updated = (update: Update): void => {
     const { before, after, changes } = update
     if (!changes.length || !this.owner.connection.isReady) return
-    this.log.push(update)
+    this.log.push(changes)
     if (this.log.length > LONGEST_LOG) this.log.shift()
     if (!this.pending.length) this.owner.changed(this)
 
@@ -112,10 +136,7 @@ export class OpenDocument {
     if (changes.length > 1) {
       this.typedTo = -1
       const last = changes.at(-1)!
-      if (
-        changes.length > FEW_CHANGES &&
-        last.to - first.from < changes.length * TEXT_PER_CHANGE
-      ) {
+      if (changes.length > FEW_CHANGES && last.to - first.from < changes.length * TEXT_PER_CHANGE) {
         const to = last.to + after.length - before.length
         this.push(before, first.from, last.to, after.slice(first.from, to))
       }

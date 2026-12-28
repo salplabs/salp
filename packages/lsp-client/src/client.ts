@@ -1,0 +1,196 @@
+import type { EditorDocument, EditorView } from '@salpland/code-editor'
+import type * as lsp from 'vscode-languageserver-protocol'
+import { Completion, type CompletionOptions } from './completion'
+import { LspConnection, type ConnectionOptions, type Transport } from './connection'
+import { Diagnostics } from './diagnostics'
+import { renderDocumentation, type DocumentationHost } from './documentation'
+import { LspDocuments, type OpenDocument } from './documents'
+import { FileCommands } from './edits'
+import { Hover, type HoverHost } from './hover'
+import { ServerLabels } from './labels'
+import { Links, type LinkHost } from './links'
+import { SemanticColors } from './semanticColors'
+import { SignatureHelp } from './signature'
+import { Snippets } from './snippet'
+
+/** What the application does for the features. */
+export interface LanguageHost
+  extends DocumentationHost, LinkHost, Omit<CompletionOptions, 'renderMarkup' | 'extra'> {}
+
+/** What only one editor needs. */
+export interface AttachOptions
+  extends Pick<CompletionOptions, 'extra'>, Pick<HoverHost, 'sections' | 'quickFix'> {}
+
+/** A language server, the files it knows, and the editors that show them. */
+export class LanguageClient {
+  readonly connection: LspConnection
+  readonly documents: LspDocuments
+  readonly diagnostics: Diagnostics
+  private readonly editors = new Set<LanguageFeatures>()
+
+  constructor(
+    options: ConnectionOptions,
+    readonly host: LanguageHost
+  ) {
+    this.connection = new LspConnection({
+      ...options,
+      onNotification: (method, params) => {
+        if (method === 'textDocument/publishDiagnostics')
+          this.diagnostics.receive(params as lsp.PublishDiagnosticsParams)
+        else options.onNotification?.(method, params)
+      },
+      onRequest: (method, params) => {
+        if (method !== 'workspace/semanticTokens/refresh')
+          return options.onRequest?.(method, params)
+        for (const editor of this.editors) editor.refreshColors()
+        return null
+      }
+    })
+    this.documents = new LspDocuments(this.connection)
+    this.diagnostics = new Diagnostics(this.documents)
+  }
+
+  async connect(transport: Transport): Promise<void> {
+    await this.connection.connect(transport)
+    for (const editor of this.editors) editor.start()
+  }
+
+  disconnect(): void {
+    for (const editor of this.editors) editor.stop()
+    this.connection.disconnect()
+    this.diagnostics.clear()
+  }
+
+  /** Opens the file of an editor for the server, and gives the editor everything it knows. */
+  attach(
+    view: EditorView,
+    uri: string,
+    languageId: string,
+    options: AttachOptions = {}
+  ): LanguageFeatures {
+    const file = this.documents.acquire(uri, languageId, view.model.document)
+    const features = new LanguageFeatures(this, view, file, options, () => {
+      this.editors.delete(features)
+      this.documents.release(file)
+    })
+    this.editors.add(features)
+    if (this.connection.isReady) features.start()
+    return features
+  }
+
+  /** Opens a file without an editor, so that the server knows its text. */
+  open(uri: string, languageId: string, document: EditorDocument): () => void {
+    const file = this.documents.acquire(uri, languageId, document)
+    let isOpen = true
+    return () => {
+      if (isOpen) this.documents.release(file)
+      isOpen = false
+    }
+  }
+}
+
+/** Everything that a language server adds to one editor. */
+export class LanguageFeatures {
+  readonly commands: FileCommands
+  readonly snippets: Snippets
+  readonly completion: Completion
+  readonly signature: SignatureHelp
+  readonly hover: Hover
+  readonly links: Links
+  private readonly hideProblems: () => void
+  /** Only there while the server is. */
+  private colors: SemanticColors | undefined
+  private labels: ServerLabels | undefined
+
+  constructor(
+    private readonly client: LanguageClient,
+    readonly view: EditorView,
+    readonly file: OpenDocument,
+    options: AttachOptions,
+    private readonly onDispose: () => void
+  ) {
+    const { connection, diagnostics, host } = client
+    const problems = diagnostics.of(file)
+    const renderMarkup = (content: Parameters<typeof renderDocumentation>[0]) =>
+      renderDocumentation(content, host)
+    this.commands = new FileCommands(file, connection, problems)
+    this.snippets = new Snippets(view)
+    this.completion = new Completion(view, file, connection, this.snippets, {
+      extra: options.extra,
+      triggers: host.triggers,
+      renderIcon: host.renderIcon,
+      renderMarkup
+    })
+    this.signature = new SignatureHelp(view, file, connection, renderMarkup)
+    this.hover = new Hover(view, file, connection, problems, {
+      renderMarkup,
+      sections: options.sections,
+      quickFix: options.quickFix,
+      openPage: url => host.openPage(url),
+      openLocations: locations => host.openLocations(locations)
+    })
+    this.links = new Links(view, file, connection, host)
+    this.hideProblems = diagnostics.show(view, file)
+    view.keyHandlers.push(this.onKey)
+    view.textHandlers.push(this.onText)
+    view.onTyped = this.onTyped
+  }
+
+  /** @internal */
+  start(): void {
+    const { connection } = this.client
+    this.stop()
+    const { semanticTokensProvider } = connection.capabilities!
+    if (semanticTokensProvider)
+      this.colors = new SemanticColors(
+        this.view,
+        this.file,
+        connection,
+        semanticTokensProvider.legend.tokenTypes
+      )
+    this.labels = new ServerLabels(this.view, this.file, connection)
+    this.links.refresh()
+  }
+
+  /** @internal */
+  stop(): void {
+    this.colors?.dispose()
+    this.labels?.dispose()
+    this.colors = this.labels = undefined
+    this.completion.close()
+    this.signature.close()
+    this.hover.hide()
+  }
+
+  refreshColors(): void {
+    this.colors?.refresh()
+  }
+
+  dispose(): void {
+    this.stop()
+    const { keyHandlers, textHandlers } = this.view
+    keyHandlers.splice(keyHandlers.indexOf(this.onKey), 1)
+    textHandlers.splice(textHandlers.indexOf(this.onText), 1)
+    this.view.onTyped = undefined
+    for (const part of [this.completion, this.signature, this.hover, this.links, this.snippets])
+      part.dispose()
+    this.hideProblems()
+    this.onDispose()
+  }
+
+  private readonly onKey = (event: KeyboardEvent): boolean => {
+    const { key } = event
+    if (this.completion.onKey(event)) return true
+    if (this.signature.onKey(event)) return true
+    if (key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey)
+      return this.snippets.move(event.shiftKey ? -1 : 1)
+    return key === 'Escape' && this.snippets.leave()
+  }
+
+  private readonly onText = (text: string): boolean => this.completion.onText(text)
+
+  private readonly onTyped = (text: string): void => {
+    this.completion.onTyped(text)
+    this.signature.onTyped(text)
+  }
+}

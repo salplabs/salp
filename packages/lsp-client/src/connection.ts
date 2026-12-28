@@ -86,6 +86,8 @@ export interface ConnectionOptions {
   /** Milliseconds that a request may take. */
   readonly timeout?: number
   onNotification?(method: string, params: unknown): void
+  /** Answers a request of the server. Without an answer, it hears that this is not supported. */
+  onRequest?(method: string, params: unknown): object | null | undefined
   /** Called when a request failed whose caller goes on without an answer. */
   onError?(error: LspError, method: Method): void
 }
@@ -228,9 +230,15 @@ export class LspConnection {
     } else if (message.id === undefined) {
       this.options.onNotification?.(message.method, message.params)
     } else {
-      const { id, method } = message
-      const error = { code: METHOD_NOT_FOUND, message: `${method} is not supported` }
-      this.transport?.send(JSON.stringify({ jsonrpc: '2.0', id, error }), { method })
+      const { id, method, params } = message
+      const result = this.options.onRequest?.(method, params)
+      const error =
+        result === undefined
+          ? { code: METHOD_NOT_FOUND, message: `${method} is not supported` }
+          : undefined
+      this.transport?.send(JSON.stringify({ jsonrpc: '2.0', id, result, error }), {
+        method: 'response'
+      })
     }
   }
 }

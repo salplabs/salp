@@ -39,7 +39,8 @@ export class EditorDocument {
   private currentText: Text
   private currentLanguage: Language
   private readonly listeners = new Set<(update: Update) => void>()
-  private readonly marks = new Set<MarkSet>()
+  /** Every set of marks, and how many asked to have it moved. */
+  private readonly marks = new Map<MarkSet, number>()
   /** Goes up with every change of the text. Answers about an older version can be out of place. */
   version = 0
   /** Lets the application refuse edits, for example while it replaces the text itself. */
@@ -85,8 +86,15 @@ export class EditorDocument {
 
   /** Moves the marks with the text from now on, until the returned function is called. */
   track(marks: MarkSet): () => void {
-    this.marks.add(marks)
-    return () => this.marks.delete(marks)
+    this.marks.set(marks, (this.marks.get(marks) ?? 0) + 1)
+    let isTracked = true
+    return () => {
+      if (!isTracked) return
+      isTracked = false
+      const others = this.marks.get(marks)! - 1
+      if (others) this.marks.set(marks, others)
+      else this.marks.delete(marks)
+    }
   }
 
   /** Returns false if the application refuses edits at the moment. */
@@ -105,7 +113,7 @@ export class EditorDocument {
     const before = this.currentText
     this.currentText = applyChanges(before, changes)
     this.version++
-    for (const marks of this.marks) marks.apply(changes)
+    for (const marks of this.marks.keys()) marks.apply(changes)
     this.notify({ before, after: this.currentText, changes })
   }
 

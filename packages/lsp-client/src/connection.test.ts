@@ -76,7 +76,10 @@ describe('LspConnection', () => {
     document.edit({ changes: [{ from: 1, to: 1, insert: Text.of('-') }] })
     const next = new TestServer()
     await connection.connect(next)
-    expect(next.last('textDocument/didOpen').textDocument).toMatchObject({ text: 'a-b', version: 1 })
+    expect(next.last('textDocument/didOpen').textDocument).toMatchObject({
+      text: 'a-b',
+      version: 1
+    })
     expect(server.methods()).not.toContain('textDocument/didChange')
   })
 })
@@ -131,15 +134,16 @@ describe('LspDocuments', () => {
   })
 
   it('finds where an answer about an older text belongs', async () => {
-    const { opened, edit } = await open('one\ntwo')
+    const { opened, documents, edit } = await open('one\ntwo')
+    const asked = opened.snapshot()
     edit([0, 0, 'new\n'])
+    documents.flush()
     edit([4, 5, ''])
-    expect(opened.offsetAt(0, { line: 1, character: 1 })).toBe(8)
-    expect(opened.textAt(1)!.toString()).toBe('new\none\ntwo')
-    opened.forgetBefore(1)
-    expect(opened.textAt(0)).toBeNull()
-    expect(opened.offsetAt(0, { line: 0, character: 0 })).toBe(-1)
-    expect(opened.offsetAt(1, { line: 1, character: 1 })).toBe(4)
+    expect(opened.offsetAt(asked, { line: 1, character: 1 })).toBe(8)
+    expect(opened.takeSent(1)!.text.toString()).toBe('new\none\ntwo')
+    expect(opened.takeSent(0)).toBeNull()
+    for (let count = 0; count < 1025; count++) edit([0, 0, 'x'])
+    expect(opened.offsetAt(asked, { line: 0, character: 0 })).toBe(-1)
   })
 
   it('closes a file when its last user is gone', async () => {

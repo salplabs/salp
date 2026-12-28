@@ -1,6 +1,6 @@
 export { Text, type Line } from './text/text'
 export type { Language } from './language/language'
-export { TokenRuns, type TokenRole } from './language/tokens'
+export { TOKEN_ROLES, TokenRuns, type TokenRole } from './language/tokens'
 export { plainText } from './language/language'
 export { json } from './language/json'
 export {
@@ -8,6 +8,7 @@ export {
   applyChanges,
   changesTo,
   invertChanges,
+  mapPosition,
   type Change,
   type Changes
 } from './model/changes'
@@ -19,8 +20,18 @@ export {
   type Update
 } from './model/document'
 export { EditorModel, type Edit } from './model/editorModel'
-export { singleSelection, type Selection, type SelectionRange } from './model/selection'
-export { insertText, typeText } from './model/commands'
+export {
+  createSelection,
+  isCaret,
+  mainRange,
+  rangeFrom,
+  rangeTo,
+  sameSelection,
+  singleSelection,
+  type Selection,
+  type SelectionRange
+} from './model/selection'
+export { insertText, replaceSelections, typeText, wordAt } from './model/commands'
 export { MarkBuffer, MarkSet } from './marks/markSet'
 export {
   EditorView,
