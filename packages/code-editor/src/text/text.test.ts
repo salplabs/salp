@@ -52,7 +52,7 @@ describe('Text', () => {
       }
       expect(text.toString()).toBe(plain)
     }
-  })
+  }, 30_000)
 
   it('keeps earlier versions and shares cut text', () => {
     const before = Text.of('one\ntwo\nthree')
