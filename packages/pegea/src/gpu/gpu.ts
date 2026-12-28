@@ -1,29 +1,26 @@
+import { connectGpu as connectShared, type Gpu } from '@salpland/gpu'
 import { FONT_SMOOTHING, GlyphAtlas } from './atlas'
 import { installStyle } from '../view/style'
-import type { Screen } from './screen'
 import { BOX_SIZE, GLYPH_FIELDS, SHADER } from './shader'
 
-/** What all surfaces of the page share: the connection to the GPU, its programs and the glyphs. */
-export interface Gpu {
-  readonly device: GPUDevice
-  readonly format: GPUTextureFormat
+/** What all code editors of the page share: the connection to the GPU, their programs and glyphs. */
+export interface TextGpu {
+  readonly gpu: Gpu
   readonly layout: GPUBindGroupLayout
   readonly boxPipeline: GPURenderPipeline
   readonly glyphPipeline: GPURenderPipeline
   readonly atlases: Map<string, GlyphAtlas>
-  /** The last one that went out of use. Another editor takes it over, which a new one would delay. */
-  spareScreen?: Screen | undefined
 }
 
-let shared: Promise<Gpu | null> | undefined
+let shared: Promise<TextGpu | null> | undefined
 /** What {@link connectGpu} returned, for whoever cannot wait. */
-export let connected: Gpu | null = null
+export let connected: TextGpu | null = null
 
 /**
  * Connects to the GPU, or returns the connection there is. Null without WebGPU. An application that
  * calls it while it starts has nothing left to wait for when the first editor opens.
  */
-export function connectGpu(): Promise<Gpu | null> {
+export function connectGpu(): Promise<TextGpu | null> {
   return (shared ??= connect()
     .catch(error => {
       console.warn('The DOM draws the code editor, because the GPU did not start.', error)
@@ -32,17 +29,14 @@ export function connectGpu(): Promise<Gpu | null> {
     .then(gpu => (connected = gpu)))
 }
 
-async function connect(): Promise<Gpu | null> {
-  if (typeof navigator === 'undefined' || !navigator.gpu) return null
-  const adapter = await navigator.gpu.requestAdapter()
-  // Without a graphics card, the browser would compute every pixel in software.
-  if (!adapter || adapter.info?.isFallbackAdapter) return null
-  const device = await adapter.requestDevice()
+async function connect(): Promise<TextGpu | null> {
+  const gpu = await connectShared()
+  if (!gpu) return null
+  const { device, format } = gpu
   void device.lost.then(() => {
     shared = undefined
     connected = null
   })
-  const format = navigator.gpu.getPreferredCanvasFormat()
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const layout = device.createBindGroupLayout({
     entries: [
@@ -82,16 +76,16 @@ async function connect(): Promise<Gpu | null> {
   ])
   const atlases = new Map<string, GlyphAtlas>()
   // While the GPU compiles its programs, this has nothing else to do.
-  prepareGlyphs(device, atlases)
+  prepareGlyphs(gpu, atlases)
   const [boxPipeline, glyphPipeline] = await pipelines
-  return { device, format, layout, boxPipeline, glyphPipeline, atlases }
+  return { gpu, layout, boxPipeline, glyphPipeline, atlases }
 }
 
 /** The glyphs of the last connection. Fonts that finish loading change them. */
-let latest: Gpu['atlases'] | undefined
+let latest: TextGpu['atlases'] | undefined
 
 /** Has the browser load the font of an editor and draw it, which would delay the first one. */
-function prepareGlyphs(device: GPUDevice, atlases: Gpu['atlases']): void {
+function prepareGlyphs(gpu: Gpu, atlases: TextGpu['atlases']): void {
   installStyle()
   const editor = document.createElement('div')
   editor.className = 'salp-code'
@@ -99,7 +93,7 @@ function prepareGlyphs(device: GPUDevice, atlases: Gpu['atlases']): void {
   document.body.append(editor)
   const style = getComputedStyle(editor)
   const atlas = useAtlas(
-    { device, atlases },
+    { gpu, atlases },
     style,
     Math.round(parseFloat(style.lineHeight)),
     devicePixelRatio
@@ -117,7 +111,7 @@ function prepareGlyphs(device: GPUDevice, atlases: Gpu['atlases']): void {
 
 /** The glyphs of a font, for as long as a surface uses them. */
 export function useAtlas(
-  { device, atlases }: Pick<Gpu, 'device' | 'atlases'>,
+  { gpu, atlases }: Pick<TextGpu, 'gpu' | 'atlases'>,
   style: CSSStyleDeclaration,
   lineHeight: number,
   scale: number
@@ -128,13 +122,13 @@ export function useAtlas(
   const height = Math.round(lineHeight * scale)
   const key = `${height} ${scale} ${smoothing} ${font}`
   let atlas = atlases.get(key)
-  if (!atlas) atlases.set(key, (atlas = new GlyphAtlas(device, font, height, scale, smoothing)))
+  if (!atlas) atlases.set(key, (atlas = new GlyphAtlas(gpu.device, font, height, scale, smoothing)))
   atlas.users++
   return atlas
 }
 
 /** The glyphs that went out of use last are kept, because the next editor likely needs them. */
-export function releaseAtlas({ atlases }: Pick<Gpu, 'atlases'>, atlas: GlyphAtlas): void {
+export function releaseAtlas({ atlases }: Pick<TextGpu, 'atlases'>, atlas: GlyphAtlas): void {
   if (--atlas.users) return
   for (const [key, other] of atlases)
     if (!other.users && other !== atlas) {

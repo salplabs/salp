@@ -1,5 +1,5 @@
-import { isWebKit } from '../view/painter'
-import type { Gpu } from './gpu'
+import type { Gpu } from './connection'
+import { isWebKit } from './webKit'
 
 /** Sizes are multiples of this, so that hardly any step of resizing a window needs another canvas. */
 const STEP = 256
@@ -59,4 +59,23 @@ export class Screen {
     this.canvas.remove()
     this.context.unconfigure()
   }
+}
+
+/** A canvas of a size in device pixels: the spare one if it fits, because a new one starts empty. */
+export function takeScreen(gpu: Gpu, width: number, height: number): Screen {
+  const { spareScreen: spare } = gpu
+  if (!spare?.fits(width, height)) return new Screen(gpu, width, height)
+  gpu.spareScreen = undefined
+  return spare
+}
+
+/** Keeps a canvas for whoever opens next, in place of the one that was kept so far. */
+export function returnScreen(gpu: Gpu, screen: Screen): void {
+  if (!screen.isFilled) {
+    screen.dispose()
+    return
+  }
+  gpu.spareScreen?.dispose()
+  screen.canvas.remove()
+  gpu.spareScreen = screen
 }
