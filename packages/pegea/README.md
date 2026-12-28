@@ -23,20 +23,21 @@ _This is one file of 1 GB. The status line shows how long Pegea takes to draw: 0
 
 ## Faster than the editors you know
 
-A 120 Hz screen gives an editor 8.3 ms for a frame. **Pegea types a letter in 0.68 ms.** That's less than half of what Monaco needs, the editor in VS Code, and less than a quarter of CodeMirror. The bigger the file, the bigger the lead over CodeMirror.
+A 120 Hz screen gives an editor 8.3 ms for a frame. **Pegea types a letter in 0.67 ms.** That's less than half of what Monaco needs, the editor in VS Code, whether Monaco draws with WebGPU or the DOM. And it's less than a fifth of CodeMirror.
 
-| Milliseconds, lower is better | **Pegea** | CodeMirror 6 | Monaco |
-| ----------------------------- | --------: | -----------: | -----: |
-| Type a letter                 |  **0.68** |         2.99 |   1.56 |
-| Type in a 19 MB file          |  **0.90** |         5.51 |   1.79 |
-| Scroll by a line              |  **0.45** |         0.59 |   0.86 |
-| Jump three pages              |  **0.85** |         5.54 |   2.58 |
-| Open a 1 MB file              |   **3.1** |          5.1 |   11.6 |
-| Open a 19 MB file             |     **9** |           17 |     63 |
+| Milliseconds, lower is better | **Pegea WebGPU** | Pegea DOM | Monaco WebGPU | Monaco DOM | CodeMirror 6 |
+| ----------------------------- | ---------------: | --------: | ------------: | ---------: | -----------: |
+| Type a letter                 |         **0.67** |      1.14 |          2.06 |       1.51 |         3.91 |
+| Type in a 19 MB file          |         **1.09** |      1.65 |      **1.05** |       1.81 |         7.26 |
+| Scroll by a line              |         **0.69** |      0.74 |          1.86 |       0.94 |         0.79 |
+| Jump three pages              |         **0.97** |      3.19 |          2.01 |       2.71 |         7.28 |
+| Open the first 1 MB file      |          **8.6** |      11.2 |          34.3 |       34.2 |         24.1 |
+| Open another 1 MB file        |          **4.0** |       5.5 |          11.8 |       12.1 |          6.6 |
+| Open a 19 MB file             |           **11** |        16 |            63 |         65 |           23 |
 
-And there's hardly anything to download: **42 KB**, against 112 KB for CodeMirror and 813 KB for Monaco with all of its languages.
+And there's hardly anything to download: **44 KB** with WebGPU and 37 KB without. CodeMirror takes 112 KB, and Monaco 812 KB with all of its languages.
 
-We measured this on an M1 Mac in Edge, with WebGPU. Results vary from run to run, and scrolling is too close to CodeMirror to call. [All the numbers](docs/speed.md) also show where we don't win yet: without WebGPU, Monaco still types and jumps faster.
+We measured this on an M1 Mac in Edge. Results vary from run to run, and scrolling is too close to CodeMirror to call. [All the numbers](docs/speed.md) also show where we don't win yet: Monaco with WebGPU types just as fast in a large file and jumps through it a little faster. When both draw with the DOM, Monaco jumps a little faster, too.
 
 ## It only works on what you see
 
@@ -68,11 +69,12 @@ pnpm -C packages/pegea dev
 
 Open <http://localhost:5199>, pick the 1 GB sample and scroll. It works on a phone in the same network, too.
 
-Four lines put an editor on a page of your own in this repository:
+A few lines put an editor on a page of your own in this repository:
 
 ```ts
-import { EditorDocument, EditorModel, EditorView, json } from '@salpland/pegea'
+import { EditorDocument, EditorModel, EditorView } from '@salpland/pegea'
 import { drawWithGpu } from '@salpland/pegea/gpu'
+import { json } from '@salpland/pegea/languages'
 
 const model = new EditorModel(new EditorDocument('{ "hello": "world" }', json))
 const view = new EditorView(document.body, model)

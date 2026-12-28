@@ -14,11 +14,11 @@ const features = client.attach(view, uri, languageId)
 
 - **The server gets edits, never files.** A file crosses once, when it opens. After that, each edit becomes a change event at once, from the text before it. Typing on extends the last event. They leave when the key has been handled, or right before a request.
 - **The version of a document is the version for the server.** So each answer says by itself which text it is about. `OpenDocument` keeps the last 1024 edits, and `offsetAt` and `catchUp` move an answer to where its text is now.
-- **Never ask per key.** One request serves a word: the list is filtered here. Colors, hints and links move with the text and are asked for again after a pause.
+- **Never ask per key.** One request serves a word: the list is filtered here. Colors and hints move with the text and are asked for again after a pause. Links are only asked for while the command key is held.
 - **Only ask for what is visible** where the protocol allows it.
 - **Popups only have elements for visible rows**, and get their place in the frame that shows the text.
 - A request without an answer is `null` for features. Only a command that the user started reports a problem.
 
 ## Limits
 
-Tests fail when the client reaches 22 KB compressed, or when filtering 5,000 suggestions takes 0.7 ms. The Markdown parser is not part of that. It loads with the first text to show.
+Tests fail when the client reaches 21.5 KB compressed, or when filtering 5,000 suggestions takes 0.7 ms. What shows Markdown is not part of that. It loads with the first text to show.

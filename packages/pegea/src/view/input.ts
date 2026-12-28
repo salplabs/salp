@@ -29,14 +29,12 @@ import { offsetAt } from '../text/columns'
 
 export interface InputHandler {
   readonly focused: boolean
-  /** What has the keyboard: the rows, or a small field while a surface draws them. */
+  /** What has the keyboard: a small field, or on touch devices the rows. */
   readonly element: HTMLElement
   /** Whether an IME or keyboard suggestion is editing a row by itself. */
   readonly composing: boolean
   /** The text that the IME is still changing, which has to be underlined. */
   readonly composed: { readonly from: number; readonly to: number } | undefined
-  /** Tells whether a surface draws the rows from now on. */
-  setDrawn(isDrawn: boolean): void
   setReadOnly(readOnly: boolean): void
   /** Has the menu that is about to open belong to the text. */
   offerMenu(event: MouseEvent): void
@@ -56,9 +54,11 @@ const TEXTBOX = {
 }
 
 /**
- * Turns browser events into model edits. The browser never edits rows by itself, except while an
- * IME composes text; then the edited row is read back. While a surface draws the rows, all of this
- * happens in a field of its own.
+ * Turns browser events into model edits. The keyboard belongs to a field of its own, which only the
+ * system edits by itself, for example to compose text; that is read back.
+ *
+ * Touch devices need the text in place for their selection handles and magnifier, so there the
+ * rows are editable, and the edited one is read back.
  */
 export function attachInput(view: EditorView): InputHandler {
   const { model, content } = view
@@ -69,7 +69,7 @@ export function attachInput(view: EditorView): InputHandler {
   let composedLength = 0
   let isReading = false
   let readOnly = view.options.readOnly ?? false
-  let field: InputField | undefined
+  const field = view.nativeSelection ? undefined : new InputField(view)
   /** The browser selection that this handler set last, to recognize its own change events. */
   const written = {
     anchor: null as Node | null,
@@ -78,27 +78,21 @@ export function attachInput(view: EditorView): InputHandler {
     headOffset: 0
   }
 
-  const describe = (element: HTMLElement) => {
-    for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
-    element.setAttribute('aria-label', view.options.label ?? 'Code editor')
-  }
-  const setEditable = (isEditable: boolean) => {
-    if (!isEditable) {
-      for (const name of [...Object.keys(TEXTBOX), 'aria-label', 'role', 'contenteditable'])
-        content.removeAttribute(name)
-      // What the browser would give the focus goes on to the field.
-      content.tabIndex = -1
-      return
-    }
-    describe(content)
+  const element = field?.element ?? content
+  for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
+  element.setAttribute('aria-label', view.options.label ?? 'Code editor')
+  if (field) {
+    field.element.readOnly = readOnly
+    content.prepend(element)
+    // What the browser would give the focus goes on to the field.
+    content.tabIndex = -1
+  } else {
     content.setAttribute('role', 'textbox')
-    content.removeAttribute('tabindex')
     // Rejecting formatting is up to the browser where it can.
     content.contentEditable = 'true'
     content.setAttribute('contenteditable', 'plaintext-only')
     if (!content.isContentEditable) content.contentEditable = 'true'
   }
-  setEditable(true)
 
   const on = <K extends keyof HTMLElementEventMap>(
     type: K,
@@ -221,9 +215,9 @@ export function attachInput(view: EditorView): InputHandler {
   }
 
   /** Takes over what the browser changed in the field. */
-  const readField = (from: InputField) => {
-    const { isStale } = from
-    const change = from.read()
+  const readField = (field: InputField) => {
+    const { isStale } = field
+    const change = field.read()
     if (!change) return
     const { insert, caret } = change
     // Out of date, the field only knows what is new.
@@ -232,7 +226,7 @@ export function attachInput(view: EditorView): InputHandler {
       const changes = [{ from: change.from, to: change.to, insert: model.text.create(insert) }]
       const selection = singleSelection(caret)
       isReading = true
-      if (!model.edit({ changes, selection, group: 'type' })) from.invalidate()
+      if (!model.edit({ changes, selection, group: 'type' })) field.invalidate()
       isReading = false
     }
     if (composed) {
@@ -285,10 +279,10 @@ export function attachInput(view: EditorView): InputHandler {
     view.requestRender()
   }
   on('focusin', event => {
-    if (field && event.target === content) return field.element.focus({ preventScroll: true })
+    if (field && event.target === content) return element.focus({ preventScroll: true })
     setFocused(true)
     view.flush()
-    if (!view.nativeSelection) syncSelection()
+    if (field) syncSelection()
   })
   on('focusout', () => {
     composing = false
@@ -376,29 +370,12 @@ export function attachInput(view: EditorView): InputHandler {
     get focused() {
       return focused
     },
-    get element() {
-      return field?.element ?? content
-    },
+    element,
     get composing() {
       return composing
     },
     get composed() {
       return composed
-    },
-    setDrawn(isDrawn) {
-      if (isDrawn === !!field) return
-      const old = field
-      const wasFocused = focused
-      field = undefined
-      if (isDrawn) {
-        field = new InputField(view)
-        field.element.readOnly = readOnly
-        describe(field.element)
-        content.prepend(field.element)
-      } else setEditable(true)
-      if (wasFocused) this.element.focus({ preventScroll: true })
-      if (isDrawn) setEditable(false)
-      old?.dispose()
     },
     setReadOnly(value) {
       readOnly = value

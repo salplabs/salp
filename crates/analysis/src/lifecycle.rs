@@ -169,12 +169,10 @@ impl Analysis {
         }
         let document =
             self.new_document(&uri, language_id, version, text, incremental, Some(input));
-        // Analyze now unless a worker will: synchronous hosts, WASM (no worker
-        // thread) and Molang, whose parse is cheap enough that completion and
-        // signature help never have to wait for it.
-        let analyze_now =
-            !defer || cfg!(target_arch = "wasm32") || document.language == Language::Molang;
-        if analyze_now {
+        // Analyze now unless it can wait for a pause: synchronous hosts and
+        // Molang, whose parse is cheap enough that completion and signature
+        // help never have to wait for it.
+        if !defer || document.language == Language::Molang {
             document.ensure_analysis_with_db(&self.bedrock, Some(&self.db), Some(input.file));
         }
         self.documents.insert(uri, document);

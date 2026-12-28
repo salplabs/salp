@@ -23,6 +23,7 @@ impl Dispatcher {
         // its first diagnostics pass.
         self.forget_completions(&uri);
         self.diagnostics.cancel_in_flight(&uri);
+        let mut responses = self.semantic_tokens.cancel_document(&uri);
         self.workspace_diagnostics.yield_to_edit();
         self.analysis.open_document(
             uri.clone(),
@@ -33,10 +34,10 @@ impl Dispatcher {
         );
         if self.defer_diagnostics {
             self.diagnostics.schedule_immediate(uri, item.version);
-            Vec::new()
         } else {
-            self.publish_diagnostics_at(&uri, Some(item.version))
+            responses.extend(self.publish_diagnostics_at(&uri, Some(item.version)));
         }
+        responses
     }
 
     pub(crate) fn did_change(&mut self, params: DidChangeTextDocumentParams) -> Vec<Value> {
@@ -61,10 +62,11 @@ impl Dispatcher {
         else {
             return Vec::new();
         };
-        self.before_edit(&uri);
+        let mut responses = self.before_edit(&uri);
         self.analysis
             .apply_document_change(change, self.defer_diagnostics);
-        self.after_edit(uri, version)
+        responses.extend(self.after_edit(uri, version));
+        responses
     }
 
     pub(crate) fn did_save(&mut self, params: DidSaveTextDocumentParams) -> Vec<Value> {
@@ -91,11 +93,14 @@ impl Dispatcher {
         responses
     }
 
-    fn before_edit(&mut self, uri: &str) {
+    /// Stop what works on the text before the edit. The edit would wait for
+    /// the database handles of running jobs. Answers their requests.
+    fn before_edit(&mut self, uri: &str) -> Vec<Value> {
         self.forget_completions(uri);
         self.last_edit = Some(web_time::Instant::now());
         self.diagnostics.cancel_in_flight(uri);
         self.workspace_diagnostics.yield_to_edit();
+        self.semantic_tokens.cancel_document(uri)
     }
     fn update_document(
         &mut self,
@@ -104,7 +109,7 @@ impl Dispatcher {
         version: i32,
         text: String,
     ) -> Vec<Value> {
-        self.before_edit(&uri);
+        let mut responses = self.before_edit(&uri);
         self.analysis.open_document(
             uri.clone(),
             language_id,
@@ -112,7 +117,8 @@ impl Dispatcher {
             text,
             self.defer_diagnostics,
         );
-        self.after_edit(uri, version)
+        responses.extend(self.after_edit(uri, version));
+        responses
     }
     fn after_edit(&mut self, uri: String, version: i32) -> Vec<Value> {
         if self.defer_diagnostics {

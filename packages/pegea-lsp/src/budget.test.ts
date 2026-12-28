@@ -4,8 +4,8 @@ import { build } from 'vite-plus'
 import { expect, it } from 'vite-plus/test'
 import { Matcher } from './matching'
 
-/** A feature that does not fit has to become smaller. The Markdown parser loads on demand. */
-const LARGEST_CLIENT_KB = 22
+/** A feature that does not fit has to become smaller, or load on demand like Markdown does. */
+const LARGEST_CLIENT_KB = 21.5
 /** For a key that filters every item of a long list. A whole key may take 1 ms. */
 const LONGEST_FILTER_MS = 0.7
 
@@ -24,8 +24,12 @@ it('downloads little', async () => {
       rolldownOptions: { external: [/^@salpland\/pegea/, 'marked'] }
     }
   })
-  const [{ output: chunks }] = output as unknown as [{ output: { code?: string }[] }]
-  const kilobytes = gzipSync(chunks.map(({ code = '' }) => code).join('')).length / 1024
+  const [{ output: chunks }] = output as unknown as [
+    { output: { code?: string; isDynamicEntry?: boolean }[] }
+  ]
+  const kilobytes =
+    gzipSync(chunks.map(({ code = '', isDynamicEntry }) => (isDynamicEntry ? '' : code)).join(''))
+      .length / 1024
   console.log(`Language client: ${kilobytes.toFixed(1)} KB compressed`)
   expect(kilobytes).toBeGreaterThan(5)
   expect(kilobytes).toBeLessThan(LARGEST_CLIENT_KB)

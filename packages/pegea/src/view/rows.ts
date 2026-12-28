@@ -193,7 +193,8 @@ export class Rows {
       row.breaks = plan.breaks[index]!
       if (this.painter.inPage || row.isDomDrawn) {
         const { element } = row
-        // The page works out the styles of everything in an element that moves again.
+        // Screen readers and selection handles go by the order in the page, not on the screen. A
+        // row only moves when it has to, as the page then works out all of its styles again.
         if (!row.isInPage || (!isPlaced && element.nextSibling !== below)) {
           this.container.insertBefore(element, below)
           row.isInPage = true

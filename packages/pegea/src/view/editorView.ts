@@ -93,6 +93,8 @@ export interface EditorViewOptions {
   onRender?(duration: number): void
 }
 
+const ANYTHING = /^/
+
 /** What is at a point in the gutter. */
 export type GutterPart = 'stripe' | 'icon' | 'number' | 'fold'
 
@@ -138,7 +140,7 @@ export class EditorView {
     // It also calls once at the start, when nothing has changed yet.
     if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.measure()
   })
-  private readonly cleanups: (() => void)[] = []
+  private readonly cleanups = new Set<() => void>()
   private readonly scrollListeners = new Set<() => void>()
 
   charWidth = 8
@@ -231,7 +233,7 @@ export class EditorView {
     })
     parent.append(this.dom)
     this.input = attachInput(this)
-    this.cleanups.push(model.subscribe(update => this.updated(update)))
+    this.cleanups.add(model.subscribe(update => this.updated(update)))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
@@ -292,11 +294,6 @@ export class EditorView {
   setSurface(surface?: Surface): void {
     if (this.isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
     if (!surface && !this.surface) return
-    if (this.input.composing) {
-      // The IME would lose the text that it edits.
-      const wait = () => this.setSurface(surface)
-      return this.dom.addEventListener('compositionend', wait, { once: true })
-    }
     this.surface?.dispose()
     this.surface = surface
     this.dom.classList.toggle('salp-code-drawn', !!surface)
@@ -307,10 +304,7 @@ export class EditorView {
     this.rows.setPainter(this.painter)
     clearTimeout(this.blinkTimer)
     for (const row of this.rows.all) row.placedTop = row.left = NaN
-    // The selection of the page was in rows that are written again.
-    this.caretMoved = true
     this.configureSurface()
-    this.input.setDrawn(!!surface)
     // Waiting for the next frame would show an empty one, unless there was none yet.
     if (this.rows.all.length) this.render()
     else this.requestRender()
@@ -334,7 +328,7 @@ export class EditorView {
 
   /** Calls a listener when the view is disposed of. */
   onDispose(listener: () => void): void {
-    this.cleanups.push(listener)
+    this.cleanups.add(listener)
   }
 
   dispose(): void {
@@ -350,6 +344,8 @@ export class EditorView {
     this.blocks.dispose()
     this.surface?.dispose()
     this.dom.remove()
+    // The browser keeps the last text that was searched, and with a line of it the whole file.
+    ANYTHING.test('')
   }
 
   /** Changes how the editor looks and behaves. The renderer stays. */
@@ -405,13 +401,14 @@ export class EditorView {
     const hide = () => {
       if (!isShown) return
       isShown = false
+      this.cleanups.delete(hide)
       untrack()
       list.splice(list.indexOf(marks), 1)
       marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
       this.rows.isOutdated = true
       this.requestRender()
     }
-    this.cleanups.push(hide)
+    this.cleanups.add(hide)
     return hide
   }
 
@@ -939,7 +936,7 @@ export class EditorView {
     )
     let lastPin = -1
     // The page needs both ends of its own selection.
-    if (this.input.focused && !this.surface) {
+    if (this.nativeSelection && this.input.focused) {
       const main = mainRange(model.selection)
       const firstPin = rangeFrom(main)
       lastPin = isCaret(main) ? -1 : rangeTo(main)
@@ -1078,8 +1075,9 @@ export class EditorView {
     }
     this.readBrackets()
     const { widestColumn } = rows
-    // The browser owns the composed row until the composition ends, if it is in the DOM.
-    if (!this.input.composing || this.surface) rows.update(text, this.plan, this.textChanged)
+    // The browser owns the row that it edits until the composition ends.
+    if (!this.input.composing || !this.nativeSelection)
+      rows.update(text, this.plan, this.textChanged)
     this.textChanged = false
     if (rows.widestColumn !== widestColumn && !this.columns) {
       this.resizeCanvas()
@@ -1101,14 +1099,17 @@ export class EditorView {
       this.width - this.gutterWidth
     )
     if (this.caretMoved || !this.input.focused) this.blink()
-    if (this.surface) {
-      this.surface.draw(this)
-      if (this.surface.incomplete) this.surface.draw(this)
-    }
+    this.drawSurface()
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
     this.scrollListeners.forEach(listener => listener())
     options.onRender?.(performance.now() - start)
+  }
+
+  /** Draws again if the glyphs did not fit, which makes room for them. */
+  private drawSurface(): void {
+    this.surface?.draw(this)
+    if (this.surface?.incomplete) this.surface.draw(this)
   }
 
   /** @internal Whether brackets get colors by their depth, and it is known already. */
@@ -1299,7 +1300,7 @@ export class EditorView {
       const hinted = this.gutterHint && this.rows.get(this.hoveredLine)
       if (hinted) this.placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
       const composed = this.input.composed
-      if (composed && this.surface)
+      if (composed && !this.nativeSelection)
         this.placeRange(composed.from, composed.to, over, PLAIN, this.lineHeight - 3, 1, false)
     }
     under.finish()
@@ -1652,7 +1653,8 @@ export class EditorView {
     if (rest <= 1) {
       this.caretShownAt = performance.now()
       this.showCaret(!this.isCaretShown)
-      if (this.surface) this.requestRender()
+      // Nothing else changed, unless a frame is on its way already.
+      if (!this.frame) this.drawSurface()
     }
     this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }

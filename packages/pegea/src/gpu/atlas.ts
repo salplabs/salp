@@ -13,10 +13,23 @@ const ASCII = 128
 /** Only these can have colors of their own. Digits count as emoji, but not as pictographs. */
 const PICTOGRAPH = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u
 
+type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+
 export const FONT_SMOOTHING = '-webkit-font-smoothing'
 
 /** A place that no glyph has, because a glyph is never empty. */
 export const NO_GLYPH = 0
+
+/**
+ * A canvas for one line of glyphs. Chromium takes 50 ms to start the first canvas that could be in
+ * the page, and a tenth of that for any other one.
+ */
+function createContext(height: number): Context {
+  const canvas = isWebKit()
+    ? Object.assign(document.createElement('canvas'), { width: WIDTH, height })
+    : new OffscreenCanvas(WIDTH, height)
+  return canvas.getContext('2d', { willReadFrequently: true }) as Context
+}
 
 /**
  * Every glyph that was drawn so far, in one texture. A glyph is one integer with its place in the
@@ -41,11 +54,8 @@ export class GlyphAtlas {
   /** Glyphs of the current line that start before this are in the texture already. */
   private sentLeft = 0
   private baseline = 0
-  /**
-   * The line of the texture that is being filled. Chromium takes 50 ms to start the first canvas
-   * that could be in the page, and a tenth of that for any other one.
-   */
-  private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+  /** The line of the texture that is being filled. */
+  private readonly context: Context
 
   /** All sizes are in device pixels. */
   constructor(
@@ -56,10 +66,7 @@ export class GlyphAtlas {
     private readonly smoothing: string
   ) {
     this.texture = this.createTexture(HEIGHT)
-    const canvas = isWebKit()
-      ? Object.assign(document.createElement('canvas'), { width: WIDTH, height })
-      : new OffscreenCanvas(WIDTH, height)
-    this.context = canvas.getContext('2d', { willReadFrequently: true }) as typeof this.context
+    this.context = createContext(height)
     this.readFont()
   }
 
@@ -112,6 +119,13 @@ export class GlyphAtlas {
     this.generation++
     this.ascii.fill(NO_GLYPH)
     this.clusters.clear()
+  }
+
+  /** Draws what nearly every text consists of, so that the first frame does not have to. */
+  prepare(): void {
+    for (let slot = 33 * SUBPIXELS; slot < 127 * SUBPIXELS; slot++)
+      this.character(Math.floor(slot / SUBPIXELS), slot % SUBPIXELS)
+    this.flush()
   }
 
   /** `position` counts from 0 to {@link SUBPIXELS} within a pixel. */

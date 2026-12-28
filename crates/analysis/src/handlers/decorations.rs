@@ -38,14 +38,19 @@ impl Analysis {
         let line_index = &snapshot.line_index;
         let start = line_index.offset(source.len(), params.range.start);
         let end = line_index.offset(source.len(), params.range.end);
-        snapshot
-            .json_string_values(source)
-            .into_iter()
-            .filter(|(value, range)| {
-                range.end > start
-                    && range.start < end
-                    && value.contains('.')
-                    && !value.contains(char::is_whitespace)
+        let Some(strings) = snapshot.json_index() else {
+            return Vec::new();
+        };
+        strings
+            .string_values_in(start..end)
+            .filter_map(|range| {
+                let literal = source.get(range.clone())?;
+                // Most strings are no keys, which their bytes already tell.
+                if !literal.bytes().any(|byte| matches!(byte, b'.' | b'\\')) {
+                    return None;
+                }
+                let key = salp_json::decode_string_literal(literal)?;
+                (key.contains('.') && !key.contains(char::is_whitespace)).then_some((key, range))
             })
             .filter_map(|(key, range)| {
                 let matches = index.translation_matches(key.as_ref());
@@ -85,19 +90,23 @@ impl Analysis {
         let snapshot = document.effective_snapshot();
         let line_index = &snapshot.line_index;
         let mut colors = snapshot
-            .json_string_values(source)
+            .json_index()
             .into_iter()
-            .filter_map(|(value, range)| {
+            .flat_map(|strings| strings.string_values_in(0..source.len()))
+            .filter_map(|range| {
+                let literal = source.get(range.clone())?;
+                if !matches!(literal.as_bytes().get(1), Some(b'#' | b'\\')) {
+                    return None;
+                }
                 Some(ColorInformation {
+                    color: parse_hex(&salp_json::decode_string_literal(literal)?)?,
                     range: line_index.byte_range_to_lsp(source, range),
-                    color: parse_hex(&value)?,
                 })
             })
             .collect::<Vec<_>>();
         // The snapshot's parse of this text, recovering while it is being
         // typed; each color array's own span is its range.
-        let root = document
-            .effective_snapshot()
+        let root = snapshot
             .json_document_of(source)
             .and_then(salp_json::JsonDocument::root);
         if let Some(root) = root {
@@ -170,7 +179,15 @@ fn parse_hex(value: &str) -> Option<Color> {
     })
 }
 
-/// Arrays of 3 or 4 numbers under a key naming a color, in 0–1 or 0–255.
+fn names_color(key: &str) -> bool {
+    let contains = |word: &[u8]| {
+        key.as_bytes()
+            .windows(word.len())
+            .any(|part| part.eq_ignore_ascii_case(word))
+    };
+    contains(b"color") || contains(b"colour")
+}
+
 /// Arrays of 3–4 numbers under color-named keys, with their source ranges.
 fn collect_color_arrays(
     value: JsonNode<'_>,
@@ -179,9 +196,7 @@ fn collect_color_arrays(
 ) {
     if let Some(object) = value.as_object() {
         for member in object.members() {
-            let lower = member.key.as_str().to_ascii_lowercase();
-            let named = lower.contains("color") || lower.contains("colour");
-            collect_color_arrays(member.value, named, out);
+            collect_color_arrays(member.value, names_color(member.key.as_str()), out);
         }
     } else if let Some(items) = value.as_array() {
         if colorish {

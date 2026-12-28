@@ -1,4 +1,5 @@
-import { EditorDocument, EditorModel, EditorView, json, singleSelection } from '../../src/index'
+import { EditorDocument, EditorModel, EditorView, singleSelection } from '../../src/index'
+import { json } from '../../src/language/json'
 import { connectGpu, drawWithGpu } from '../../src/gpu'
 
 /** The page that `bench/browser.mjs` drives. */
@@ -60,6 +61,7 @@ const bench = {
   close(): void {
     view.dispose()
     model.dispose()
+    view = model = undefined!
   },
   forgetText: () => void (text = ''),
   async goToMiddle(): Promise<void> {
@@ -76,6 +78,26 @@ const bench = {
       actions[action](frame)
     }
     await nextFrame()
+  },
+  /**
+   * Milliseconds of the main thread for the frame that takes longer than 98 % of the others. Work
+   * that only some frames do hides in an average, but is what makes scrolling stutter.
+   */
+  async slowest(action: keyof typeof actions, frames: number): Promise<number> {
+    const times: number[] = []
+    const { port1, port2 } = new MessageChannel()
+    let start = 0
+    // The browser gets to a message once it has painted.
+    port1.onmessage = () => times.push(performance.now() - start)
+    for (let frame = 0; frame < frames; frame++) {
+      await nextFrame()
+      start = performance.now()
+      port2.postMessage(0)
+      actions[action](frame)
+    }
+    await nextFrame()
+    port1.close()
+    return times.sort((a, b) => a - b)[Math.floor(frames * 0.98)]!
   }
 }
 declare global {

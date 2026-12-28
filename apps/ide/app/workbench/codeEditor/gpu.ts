@@ -1,4 +1,5 @@
 import type { EditorView } from '@salpland/pegea'
+import './editorTheme.css'
 import { connectGpu, drawWithGpu } from '@salpland/pegea/gpu'
 import { preferenceSnapshot, subscribePreferences } from '~/utils/idePreferences'
 
