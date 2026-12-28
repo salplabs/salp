@@ -4,15 +4,16 @@ import { wrapLine } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import { characterAt } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
+import { mapPosition } from '../model/changes'
 import type { Update } from '../model/document'
 import type { Indentation } from '../model/newline'
 import { columnAt } from '../text/columns'
-import { INDENT_SAMPLE, indentStep } from '../text/indent'
+import { INDENT_SAMPLE, indentOf, indentStep } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import { Blocks, type BlockContent, type BlockHandle } from './blocks'
-import { Shapes, type Boxes } from './boxes'
+import { FOLD_WIDTH, Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
 import type { Label, LabelSet } from './labels'
 import {
@@ -22,7 +23,6 @@ import {
   CARET,
   GUIDE,
   GUIDE_ACTIVE,
-  GUTTER_TEXT,
   markStyle,
   OUTLINE,
   PALETTE,
@@ -33,15 +33,15 @@ import { createPainter, type Painter, type PaintMode } from './painter'
 import { LONGEST_WHOLE_LINE, RowPlan, type Row } from './row'
 import { Rows } from './rows'
 import { ScrollAxis } from './scrollAxis'
+import { keepsBlocks } from './structure'
 import { installStyle } from './style'
-import type { DrawnBoxes, Surface } from './surface'
+import type { Surface } from './surface'
 
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
 const ROWS_AHEAD = 24
 const ROWS_BEHIND = 6
-/** Room for icons in front of the line numbers, and for the fold buttons behind them. */
+/** Room for icons in front of the line numbers. */
 const ICON_WIDTH = 16
-const FOLD_WIDTH = 16
 const STRIPE_WIDTH = 3
 /** Free space on the left without a gutter. */
 const FIELD_PADDING = 8
@@ -118,11 +118,14 @@ export class EditorView {
   private readonly overLayer: HTMLElement
   private readonly caretLayer: HTMLElement
   private readonly layers: HTMLElement[] = []
-  private readonly rows: Rows
+  /** @internal */
+  readonly rows: Rows
   private painter: Painter
   private readonly input: InputHandler
-  private readonly vertical = new ScrollAxis()
-  private readonly horizontal = new ScrollAxis()
+  /** @internal */
+  readonly vertical = new ScrollAxis()
+  /** @internal */
+  readonly horizontal = new ScrollAxis()
   private readonly resizeObserver = new ResizeObserver(() => this.measure())
   private readonly cleanups: (() => void)[] = []
   private readonly scrollListeners = new Set<() => void>()
@@ -146,10 +149,14 @@ export class EditorView {
   /** How many colors the surface has. */
   private knownColors = 0
   /** Below the text, above it, and in the gutter. */
-  private under!: Boxes
-  private over!: Boxes
-  private carets!: Boxes
-  private icons!: Boxes
+  /** @internal */
+  under!: Boxes
+  /** @internal */
+  over!: Boxes
+  /** @internal */
+  carets!: Boxes
+  /** @internal */
+  icons!: Boxes
   /** Marks that are shown as boxes. */
   private readonly markSets: MarkSet[] = []
   /** The versions of all marks in rows added up. They only ever grow. */
@@ -158,7 +165,8 @@ export class EditorView {
   private readonly blocks: Blocks
   private blinkTimer = 0
   private isCaretShown = true
-  private readonly plan = new RowPlan()
+  /** @internal */
+  readonly plan = new RowPlan()
   /** Columns that lines wrap at, or 0. */
   private columns = 0
   /** The line that stays where it is when the height of those above it changes. */
@@ -758,8 +766,21 @@ export class EditorView {
     this.render()
   }
 
+  /**
+   * Goes up when a block of several lines may start or end elsewhere. Typing within a line rarely
+   * does that, so whoever shows blocks does not have to look for them with every key.
+   */
+  structure = 0
+
   private updated(update: Update): void {
     const { before, after, changes } = update
+    if (before !== after) {
+      if (!keepsBlocks(update, this.model.language)) this.structure++
+      else if (this.scopedText === before) {
+        this.scopedText = after
+        this.scopedAt = mapPosition(this.scopedAt, changes, 1)
+      }
+    }
     if (changes.length) {
       const [first] = changes
       const isAbove = before.lineAt(first!.from) < this.anchorLine
@@ -978,8 +999,8 @@ export class EditorView {
     )
     if (this.surface) {
       if (this.caretMoved || !this.input.focused) this.blink()
-      this.draw(this.surface)
-      if (this.surface.incomplete) this.draw(this.surface)
+      this.surface.draw(this)
+      if (this.surface.incomplete) this.surface.draw(this)
     }
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
@@ -1121,12 +1142,14 @@ export class EditorView {
   }
 
   /** Where a row is in the document. */
-  private rowTop(row: Row): number {
+  /** @internal */
+  rowTop(row: Row): number {
     return this.layout.topOf(row.line) + row.segment * this.lineHeight
   }
 
   /** A place on the canvas. Rows that are far away stay just outside of it. */
-  private onCanvas(top: number): number {
+  /** @internal */
+  onCanvas(top: number): number {
     return Math.max(-this.lineHeight, Math.min(top - this.vertical.base, this.vertical.elementSize))
   }
 
@@ -1506,49 +1529,9 @@ export class EditorView {
     }
   }
 
-  private draw(surface: Surface): void {
-    const { gutterWidth, vertical, horizontal, plan } = this
-    const { all } = this.rows
-    // Boxes are placed on the scrolled canvas.
-    const top = vertical.base - vertical.offset
-    const left = gutterWidth + horizontal.base - horizontal.offset
-    surface.begin(gutterWidth - horizontal.offset, gutterWidth)
-    ;(this.under as DrawnBoxes).draw(surface, left, top)
-    for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-      if (all[index]!.labels.length && !all[index]!.isPageDrawn)
-        this.drawSwatches(surface, all[index]!, left, top)
-    for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-      if (!all[index]!.isPageDrawn)
-        surface.row(all[index]!, this.rowTop(all[index]!) - vertical.offset)
-    ;(this.over as DrawnBoxes).draw(surface, left, top)
-    ;(this.carets as DrawnBoxes).draw(surface, left, top, this.input.focused && this.isCaretShown)
-    surface.gutter()
-    if (this.options.lineNumbers !== false) {
-      const active = this.model.text.lineAt(mainRange(this.model.selection).head)
-      for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
-        const row = all[index]!
-        if (row.segment) continue
-        const isActive = row.line === active
-        surface.number(
-          row.line + 1,
-          gutterWidth - FOLD_WIDTH,
-          this.rowTop(row) - vertical.offset,
-          isActive ? PLAIN : GUTTER_TEXT
-        )
-      }
-    }
-    ;(this.icons as DrawnBoxes).draw(surface, 0, top)
-    surface.end()
-  }
-
-  private drawSwatches(surface: Surface, row: Row, left: number, top: number): void {
-    row.labels.forEach(({ swatch }, index) => {
-      if (!swatch) return
-      const x = this.xOf(row, row.labelOffsets[index]!) + left
-      const size = Math.round(this.charWidth * 1.4)
-      const y = this.onCanvas(this.rowTop(row)) + top + Math.round((this.lineHeight - size) / 2)
-      surface.box(surface.color(swatch), x + 1, y, size, size)
-    })
+  /** @internal */
+  get showsCaret(): boolean {
+    return this.input.focused && this.isCaretShown
   }
 
   /** Shows the caret and starts blinking anew, or stops without focus. */
@@ -1564,7 +1547,8 @@ export class EditorView {
   }
 
   /** Horizontal place of an offset in a row, in front of labels there or `behind` them. */
-  private xOf(row: Row, offset: number, behind = false): number {
+  /** @internal */
+  xOf(row: Row, offset: number, behind = false): number {
     offset = Math.max(0, Math.min(offset, row.text.length))
     const start = row.firstColumn * this.charWidth
     if (!row.measurable && this.surface && !row.isPageDrawn)
@@ -1605,12 +1589,6 @@ const isPlacedBefore = (line: number, segment: number, other: number, otherSegme
 const MOST_INDENTED_LINES = 10_000
 /** This has to be found out whenever the caret moves, so farther than a few screens is too far. */
 const MOST_GUIDED_LINES = 300
-
-/** Characters in front of the first one that is not a space, or -1 without any. */
-function indentOf(text: Text, line: number): number {
-  const from = text.lineStart(line)
-  return text.slice(from, Math.min(text.lineEnd(line), from + 256)).search(/\S/)
-}
 
 /** Columns of white space at the start of a line. */
 function columnsOf(text: Text, line: number, tabSize: number): number {

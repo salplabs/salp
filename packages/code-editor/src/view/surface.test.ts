@@ -2,8 +2,8 @@
 import { beforeAll, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { singleSelection } from '../model/selection'
 import { createEditor, stubPage } from '../testPage'
-import { BoxList, SurfacePainter } from './drawn'
-import type { Surface } from './surface'
+import { BoxList, drawFrame, SurfacePainter } from './drawn'
+import type { Canvas, Surface } from './surface'
 
 beforeAll(() => stubPage())
 beforeEach(() => document.body.replaceChildren())
@@ -11,13 +11,16 @@ beforeEach(() => document.body.replaceChildren())
 /** Notes which rows it draws. */
 function createSurface() {
   const drawn: string[] = []
-  const surface: Surface = {
+  const surface: Surface & Canvas = {
     element: document.createElement('canvas'),
     scale: devicePixelRatio,
     incomplete: false,
     createPainter: page => new SurfacePainter(page),
     createBoxes: () => new BoxList(),
     configure: vi.fn(),
+    draw(view) {
+      drawFrame(this, view)
+    },
     begin: () => void (drawn.length = 0),
     box() {},
     row: ({ text }) => void drawn.push(text),

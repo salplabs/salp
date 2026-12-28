@@ -49,7 +49,7 @@ export function endOfPiece(leaf: Leaf, at: number, end: number): number {
 
 /** Fills {@link list} with the brackets of a piece and adds them up. Returns the state behind it. */
 export function readPiece(
-  leaf: Leaf,
+  leaf: { readonly from: number; readonly chunk: { readonly text: string } },
   from: number,
   to: number,
   state: number,

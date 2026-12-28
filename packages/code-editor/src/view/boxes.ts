@@ -1,5 +1,8 @@
 import { BLINKING, colorVariable, paintColor, paintOf, shapeName } from './palette'
 
+/** Room for the fold buttons behind the line numbers. */
+export const FOLD_WIDTH = 16
+
 /** A layer of rectangles and short texts. Starting and finishing it takes in what a frame has. */
 export interface Boxes {
   start(): void

@@ -49,6 +49,7 @@ export class StickyLines {
     ends: new Int32Array(DEEPEST)
   }))
   private text: Text | undefined
+  private structure = -1
   private top = -1
   private layoutVersion = -1
   private left = -1
@@ -103,7 +104,8 @@ export class StickyLines {
       layout.version === this.layoutVersion
     )
       return
-    if (!isSameText) {
+    if (view.structure !== this.structure) {
+      this.structure = view.structure
       this.indentedEnds.clear()
       for (const blocks of this.known) blocks.line = -1
     }

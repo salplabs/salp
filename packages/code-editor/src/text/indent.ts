@@ -35,3 +35,9 @@ export function indentStep(text: Text, tabSize: number): number {
   for (let step = 2; step <= WIDEST_STEP; step++) if (steps[step]! > steps[best]!) best = step
   return best
 }
+
+/** Characters in front of the first one that is not a space, or -1 without any. */
+export function indentOf(text: Text, line: number): number {
+  const from = text.lineStart(line)
+  return text.slice(from, Math.min(text.lineEnd(line), from + 256)).search(/\S/)
+}

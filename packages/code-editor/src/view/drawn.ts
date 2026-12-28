@@ -1,9 +1,11 @@
-import type { TokenRuns } from '../language/tokens'
-import { BOX_FIELDS } from './boxes'
+import { PLAIN, type TokenRuns } from '../language/tokens'
+import { mainRange } from '../model/selection'
+import { BOX_FIELDS, FOLD_WIDTH } from './boxes'
+import type { EditorView } from './editorView'
 import { writeText, type Painter } from './painter'
-import { BLINKING, paintColor, paintShape } from './palette'
+import { BLINKING, GUTTER_TEXT, paintColor, paintShape } from './palette'
 import type { Row } from './row'
-import type { DrawnBoxes, Surface } from './surface'
+import type { Canvas, DrawnBoxes } from './surface'
 
 /** Collects boxes for a surface. */
 export class BoxList implements DrawnBoxes {
@@ -40,18 +42,61 @@ export class BoxList implements DrawnBoxes {
 
   finish(): void {}
 
-  draw(surface: Surface, left: number, top: number, showsCarets = true): void {
+  draw(canvas: Canvas, left: number, top: number, showsCarets = true): void {
     const { values, texts, count } = this
     for (let index = 0, at = 0; index < count; index++, at += BOX_FIELDS) {
       const paint = values[at]!
       const x = values[at + 1]! + left
       const y = values[at + 2]! + top
       const text = texts[index]
-      if (text !== undefined) surface.text(text, x, y, paintColor(paint))
+      if (text !== undefined) canvas.text(text, x, y, paintColor(paint))
       else if (paintShape(paint) !== BLINKING)
-        surface.box(paint, x, y, values[at + 3]!, values[at + 4]!)
-      else if (showsCarets) surface.box(paintColor(paint), x, y, values[at + 3]!, values[at + 4]!)
+        canvas.box(paint, x, y, values[at + 3]!, values[at + 4]!)
+      else if (showsCarets) canvas.box(paintColor(paint), x, y, values[at + 3]!, values[at + 4]!)
     }
+  }
+}
+
+/** Draws all that a view with a surface shows. */
+export function drawFrame(canvas: Canvas, view: EditorView): void {
+  const { gutterWidth, vertical, horizontal, plan, options, model } = view
+  const { all } = view.rows
+  // Boxes are placed on the scrolled canvas.
+  const top = vertical.base - vertical.offset
+  const left = gutterWidth + horizontal.base - horizontal.offset
+  canvas.begin(gutterWidth - horizontal.offset, gutterWidth)
+  ;(view.under as DrawnBoxes).draw(canvas, left, top)
+  for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
+    if (all[index]!.labels.length && !all[index]!.isPageDrawn)
+      drawSwatches(canvas, view, all[index]!, left, top)
+  for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
+    if (!all[index]!.isPageDrawn)
+      canvas.row(all[index]!, view.rowTop(all[index]!) - vertical.offset)
+  ;(view.over as DrawnBoxes).draw(canvas, left, top)
+  ;(view.carets as DrawnBoxes).draw(canvas, left, top, view.showsCaret)
+  canvas.gutter()
+  if (options.lineNumbers !== false) {
+    const active = model.text.lineAt(mainRange(model.selection).head)
+    for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
+      const row = all[index]!
+      if (row.segment) continue
+      const color = row.line === active ? PLAIN : GUTTER_TEXT
+      const numberTop = view.rowTop(row) - vertical.offset
+      canvas.number(row.line + 1, gutterWidth - FOLD_WIDTH, numberTop, color)
+    }
+  }
+  ;(view.icons as DrawnBoxes).draw(canvas, 0, top)
+  canvas.end()
+}
+
+function drawSwatches(canvas: Canvas, view: EditorView, row: Row, left: number, top: number): void {
+  const size = Math.round(view.charWidth * 1.4)
+  const y = view.onCanvas(view.rowTop(row)) + top + Math.round((view.lineHeight - size) / 2)
+  for (let index = 0; index < row.labels.length; index++) {
+    const { swatch } = row.labels[index]!
+    if (!swatch) continue
+    const x = view.xOf(row, row.labelOffsets[index]!) + left
+    canvas.box(canvas.color(swatch), x + 1, y, size, size)
   }
 }
 

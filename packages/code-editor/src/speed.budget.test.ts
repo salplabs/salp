@@ -13,8 +13,8 @@ import { stubPage } from './testPage'
 import { EditorView } from './view/editorView'
 import { LabelSet } from './view/labels'
 import { defineColor, defineMark, markValue, OUTLINE, paintOf, WAVE } from './view/palette'
-import { BoxList, SurfacePainter } from './view/drawn'
-import type { Surface } from './view/surface'
+import { BoxList, drawFrame, SurfacePainter } from './view/drawn'
+import type { Canvas, Surface } from './view/surface'
 
 /**
  * A feature that does not fit has to become cheaper. The limits leave room for a busy computer;
@@ -27,13 +27,16 @@ const LARGEST_HEAP_MB = 3
 beforeAll(() => stubPage(1200, 1000))
 
 /** Stands in for the graphics card, whose part of a frame is not the editor's work. */
-const createSurface = (): Surface => ({
+const createSurface = (): Surface & Canvas => ({
   element: document.createElement('canvas'),
   scale: devicePixelRatio,
   incomplete: false,
   createPainter: page => new SurfacePainter(page),
   createBoxes: () => new BoxList(),
   configure() {},
+  draw(view) {
+    drawFrame(this, view)
+  },
   begin() {},
   gutter() {},
   box() {},

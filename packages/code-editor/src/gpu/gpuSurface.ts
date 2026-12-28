@@ -1,10 +1,11 @@
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
-import { BoxList, SurfacePainter } from '../view/drawn'
+import { BoxList, drawFrame, SurfacePainter } from '../view/drawn'
 import { labelColumns, type Label } from '../view/labels'
+import type { EditorView } from '../view/editorView'
 import type { Painter } from '../view/painter'
 import { BACKGROUND, LABEL, MOST_COLORS, PALETTE } from '../view/palette'
 import type { Row } from '../view/row'
-import type { Surface, SurfaceMetrics } from '../view/surface'
+import type { Canvas, Surface, SurfaceMetrics } from '../view/surface'
 import { GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
 import { releaseAtlas, useAtlas, type Gpu } from './gpu'
 import {
@@ -46,7 +47,7 @@ interface RowLayout {
  * Every row has a slot in a buffer on the GPU, where its glyphs stay for as long as its text does.
  * So scrolling only sends the places of the rows, and typing only the glyphs of one row.
  */
-export class GpuSurface implements Surface {
+export class GpuSurface implements Surface, Canvas {
   readonly element = document.createElement('canvas')
   scale = 0
 
@@ -167,6 +168,10 @@ export class GpuSurface implements Surface {
     this.target.clearValue = isOpaque ? { r: r!, g: g!, b: b!, a } : { r: 0, g: 0, b: 0, a: 0 }
     const { device, format } = this.gpu
     this.context.configure({ device, format, alphaMode: isOpaque ? 'opaque' : 'premultiplied' })
+  }
+
+  draw(view: EditorView): void {
+    drawFrame(this, view)
   }
 
   begin(left: number, visibleLeft: number): void {
