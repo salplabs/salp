@@ -15,6 +15,9 @@ const TerminalOutput = lazy(() =>
 const DebuggerOutput = lazy(() =>
   import('./DebuggerOutput').then(m => ({ default: m.DebuggerOutput }))
 )
+const PerformanceOutput = lazy(() =>
+  import('./PerformanceOutput').then(m => ({ default: m.PerformanceOutput }))
+)
 const ServerOutput = lazy(() => import('./ServerOutput').then(m => ({ default: m.ServerOutput })))
 
 export const preloadNativeOutputs = () =>
@@ -110,6 +113,14 @@ export function NativeOutput(props: {
                   </Loading>
                 </Show>
               </div>
+              <Show when={props.visible && props.activeTab === 'performance'}>
+                <Loading>
+                  <PerformanceOutput
+                    send={commands.debugger.performance}
+                    sessionId={props.state!.debugger.sessionId}
+                  />
+                </Loading>
+              </Show>
               <div
                 class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
                 hidden={props.activeTab !== 'server'}

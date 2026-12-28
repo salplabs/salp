@@ -41,12 +41,27 @@ pub fn set_up_minecraft() -> Result<MinecraftSetup> {
     ) {
         return Ok(setup);
     }
+    apply_options(&files, &wanted())
+}
+
+/// Opt in independently of auto-attach, even when another debugger owns the port.
+pub fn enable_client_diagnostics() -> Result<MinecraftSetup> {
+    apply_options(
+        &current_options_files(),
+        &[("serverbound_client_diagnostics_enabled", "1".into())],
+    )
+}
+
+fn apply_options(files: &[PathBuf], settings: &[(&str, String)]) -> Result<MinecraftSetup> {
+    if files.is_empty() {
+        return Ok(MinecraftSetup::Unknown);
+    }
     if minecraft_runs()? {
         return Ok(MinecraftSetup::Running);
     }
-    for file in &files {
+    for file in files {
         let options = std::fs::read(file)?;
-        if let Some(changed) = connected(&options) {
+        if let Some(changed) = updated(&options, settings) {
             replace(file, &changed)?;
         }
     }
@@ -150,12 +165,14 @@ fn options_in(com_mojang: &Path) -> Vec<PathBuf> {
 /// `options` with the settings Salp needs, or `None` if it has them. Everything
 /// else stays byte for byte.
 fn connected(options: &[u8]) -> Option<Vec<u8>> {
+    updated(options, &wanted())
+}
+fn updated(options: &[u8], wanted: &[(&str, String)]) -> Option<Vec<u8>> {
     let newline: &[u8] = if options.windows(2).any(|pair| pair == b"\r\n") {
         b"\r\n"
     } else {
         b"\n"
     };
-    let wanted = wanted();
     let mut missing: Vec<_> = wanted.iter().collect();
     let mut changed = false;
     let mut out = Vec::with_capacity(options.len() + 128);
@@ -231,6 +248,20 @@ fn minecraft_runs() -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn client_diagnostics_preserves_debugger_and_other_options() {
+        let settings = [("serverbound_client_diagnostics_enabled", "1".into())];
+        let result = super::updated(
+            b"script_debugger_port:1234\r\nserverbound_client_diagnostics_enabled:0\r\n",
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            b"script_debugger_port:1234\r\nserverbound_client_diagnostics_enabled:1\r\n"
+        );
+        assert!(super::updated(&result, &settings).is_none());
+    }
     use super::*;
 
     #[test]

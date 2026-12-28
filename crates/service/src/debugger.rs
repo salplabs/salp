@@ -66,6 +66,37 @@ impl DebuggerSessions {
         request: DebuggerRequest,
     ) -> Result<DebuggerResponse, HostError> {
         match request {
+            DebuggerRequest::EnableClientDiagnostics => {
+                #[cfg(feature = "world")]
+                {
+                    let setup = tokio::task::spawn_blocking(salp_world::enable_client_diagnostics)
+                        .await
+                        .map_err(internal)?
+                        .map_err(internal)?;
+                    Ok(DebuggerResponse::ClientDiagnostics { setup })
+                }
+                #[cfg(not(feature = "world"))]
+                Err(invalid("Minecraft settings are unavailable"))
+            }
+            DebuggerRequest::Diagnostics {
+                session_id,
+                collectors,
+                known_connection,
+            } => {
+                let game = session_id
+                    .as_deref()
+                    .and_then(|id| self.get(id).ok())
+                    .map(|op| op.session.clone())
+                    .or_else(|| self.link.only_game());
+                match game.filter(|game| game.connected() && game.configured()) {
+                    Some(game) => game.diagnostics(collectors, known_connection).await,
+                    None => Ok(DebuggerResponse::Diagnostics {
+                        connection: None,
+                        schema: None,
+                        frames: vec![],
+                    }),
+                }
+            }
             DebuggerRequest::Project { .. } | DebuggerRequest::LoadSources { .. } => Err(internal(
                 "project/source-map debugger requests stay on handle",
             )),
@@ -364,7 +395,9 @@ pub(crate) async fn handle<H: crate::Host>(
                 warnings,
             })
         }
-        request @ (DebuggerRequest::Configure { .. }
+        request @ (DebuggerRequest::Diagnostics { .. }
+        | DebuggerRequest::EnableClientDiagnostics
+        | DebuggerRequest::Configure { .. }
         | DebuggerRequest::Join { .. }
         | DebuggerRequest::Attach { .. }
         | DebuggerRequest::Command { .. }

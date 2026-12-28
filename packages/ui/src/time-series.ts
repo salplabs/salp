@@ -1,0 +1,132 @@
+export type TimeSeriesColumn = { label: string; samples: Float64Array }
+export type TimeSeriesData = {
+  columns: readonly TimeSeriesColumn[]
+  start: number
+  end: number
+  capacity: number
+}
+
+// Consecutive samples use their sequence number as the ring index. Columns
+// are resolved once per batch. A snapshot borrows the buffers until the next write.
+export class TimeSeriesBuffer {
+  private columns: TimeSeriesColumn[] = []
+  private start = 0
+  private end = -1
+  constructor(
+    readonly capacity: number,
+    readonly maxSeries = 32
+  ) {
+    if (!Number.isSafeInteger(capacity) || capacity <= 0)
+      throw new RangeError('Expected positive history capacity')
+  }
+  write(
+    end: number,
+    rows: readonly { label: string; values: readonly (string | number)[] }[],
+    scalar = 1
+  ) {
+    if (!Number.isSafeInteger(end) || end < 0 || end < this.end) return
+    let length = 0
+    for (const row of rows) length = Math.max(length, row.values.length)
+    if (!length) return
+    const first = Math.max(0, end - Math.min(this.capacity, length) + 1)
+    if (this.end < 0) this.start = first
+    this.start = Math.max(this.start, end - this.capacity + 1)
+    const begin = Math.max(this.start, this.end + 1)
+    if (end >= begin) {
+      const offset = begin % this.capacity
+      const limit = offset + end - begin + 1
+      for (const { samples } of this.columns) {
+        samples.fill(NaN, offset, limit)
+        if (limit > this.capacity) samples.fill(NaN, 0, limit - this.capacity)
+      }
+    }
+    this.end = end
+    for (const { label, values } of rows) {
+      let column: TimeSeriesColumn | undefined
+      for (const existing of this.columns)
+        if (existing.label === label) {
+          column = existing
+          break
+        }
+      if (!column) {
+        if (this.columns.length >= this.maxSeries) continue
+        column = { label, samples: new Float64Array(this.capacity).fill(NaN) }
+        this.columns.push(column)
+      }
+      const samples = column.samples
+      for (let tick = Math.max(this.start, end - values.length + 1); tick <= end; tick++) {
+        const value = values[values.length - 1 - end + tick]
+        if (typeof value === 'number' && Number.isFinite(value))
+          samples[tick % this.capacity] = value * scalar
+      }
+    }
+  }
+  snapshot(): TimeSeriesData {
+    return { start: this.start, end: this.end, capacity: this.capacity, columns: this.columns }
+  }
+}
+
+export type TimeSeriesStyle = 'line' | 'stacked-line' | 'stacked-bar'
+
+// Pick actual samples, including the other series at the time of a spike.
+// The same scratch space serves every refresh and resize.
+export class SeriesPlot {
+  readonly totals: Float64Array
+  readonly indices: Uint32Array
+  length = 0
+  max = 1
+  constructor(capacity: number) {
+    this.totals = new Float64Array(capacity)
+    this.indices = new Uint32Array(capacity)
+  }
+  prepare(
+    { start, end, columns, capacity }: TimeSeriesData,
+    style: TimeSeriesStyle,
+    width: number,
+    target = 0
+  ) {
+    const count = end - start + 1
+    const bins = Math.max(1, Math.min(count, Math.floor(width / (style === 'stacked-bar' ? 5 : 2))))
+    const { indices, totals } = this
+    totals.fill(NaN)
+    let peak = target
+    for (const { samples } of columns) {
+      for (let i = start; i <= end; i++) {
+        const slot = i % capacity
+        const value = samples[slot]!
+        if (!Number.isFinite(value)) continue
+        const sum =
+          style === 'line' ? Math.max(value, totals[slot]! || 0) : (totals[slot]! || 0) + value
+        totals[slot] = sum
+        if (sum > peak) peak = sum
+      }
+    }
+    const step = 10 ** Math.floor(Math.log10(peak || 1) - 0.6)
+    this.max = peak ? Math.ceil((peak * 1.04) / step) * step : 1
+    this.length = 0
+    if (!count) return
+    for (let bin = 0; bin < bins; bin++) {
+      const from = start + Math.floor((bin * count) / bins)
+      const to = start + Math.floor(((bin + 1) * count) / bins)
+      let low = from,
+        high = from
+      for (let i = from + 1; i < to; i++) {
+        if (
+          !Number.isFinite(totals[high % capacity]) ||
+          totals[i % capacity]! > totals[high % capacity]!
+        )
+          high = i
+        if (
+          !Number.isFinite(totals[low % capacity]) ||
+          totals[i % capacity]! <= totals[low % capacity]!
+        )
+          low = i
+      }
+      if (style === 'stacked-bar') indices[this.length++] = high - start
+      else {
+        indices[this.length++] = Math.min(low, high) - start
+        if (low !== high) indices[this.length++] = Math.max(low, high) - start
+      }
+    }
+  }
+}

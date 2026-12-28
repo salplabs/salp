@@ -999,7 +999,7 @@ impl MinecraftLink {
         self.pass_on(Ask::Leave);
         lock(&self.state).holder.is_some()
     }
-    fn only_game(&self) -> Option<Arc<Session>> {
+    pub(crate) fn only_game(&self) -> Option<Arc<Session>> {
         let state = lock(&self.state);
         let mut games = state
             .clients

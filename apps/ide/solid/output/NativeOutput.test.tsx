@@ -136,6 +136,7 @@ function fixture() {
       interrupt: vi.fn()
     },
     debugger: {
+      performance: vi.fn(),
       settings: vi.fn(),
       configure: vi.fn(),
       start: vi.fn(),
@@ -214,6 +215,50 @@ function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, in
   return { ...view, tab, publish, actions }
 }
 describe('native output presentation', () => {
+  it('subscribes only while Performance is visible and freezes samples on pause', async () => {
+    const { state, commands } = fixture()
+    const send = vi.mocked(commands.debugger.performance)
+    send.mockResolvedValue({
+      type: 'diagnostics',
+      connection: 1,
+      schema: {
+        event: { descriptors: [{ name: 'Custom', stat_group_id: 'new', display_type: 'table' }] }
+      },
+      frames: [
+        { event: { type: 'StatEvent2', tick: 1, stats: [{ name: 'entities', values: [42] }] } }
+      ]
+    })
+    const view = mount(state, commands, 'performance')
+    await view.findByText('42')
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collectors: expect.objectContaining({ entities: true, chunks: true, commands: false })
+      })
+    )
+    fireEvent.click(view.getByText('Pause'))
+    flush()
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          collectors: expect.objectContaining({ entities: false, chunks: false })
+        })
+      )
+    )
+    expect(view.getByText('42')).toBeTruthy()
+    fireEvent.click(view.getByText('Custom'))
+    flush()
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          collectors: expect.objectContaining({ new: true, entities: false })
+        })
+      )
+    )
+    view.tab('compiler')
+    flush()
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ collectors: null }))
+    view.unmount()
+  })
   it('preserves Problems filters across tab switches and opens real one-based locations', () => {
     const { state, commands } = fixture(),
       view = mount(state, commands, 'problems')
