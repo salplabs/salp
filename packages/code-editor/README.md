@@ -30,6 +30,7 @@ This opens a demo on port 5199, also for phones in the same network. It has samp
 
 Good to know:
 
+- After a jump, only the rows on the screen are drawn. Those around them follow once nothing moves.
 - Tokens are spans, not custom highlights. With those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.
 - Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
 - Code that runs per keystroke or frame avoids allocations: it reuses rows, buffers and the window object, and keeps numbers in typed arrays. Measure with Chromium's allocation profiler before and after you change it.
@@ -62,14 +63,14 @@ Whole main thread, at full speed, on an M1:
 
 | Work                  | WebGPU | Page   |
 | --------------------- | ------ | ------ |
-| Open 1 MB, first time | 11 ms  | 12 ms  |
-| Open 1 MB, next time  | 4 ms   | 3 ms   |
-| Open 20 MB, next time | 7 ms   | 7 ms   |
+| Open 1 MB, first time | 7 ms   | 11 ms  |
+| Open 1 MB, next time  | 2 ms   | 3 ms   |
+| Open 20 MB, next time | 4 ms   | 5 ms   |
 | Memory with 1 MB open | 1.5 MB | 1.5 MB |
-| Type                  | 0.6 ms | 1.7 ms |
-| Scroll by a line      | 0.7 ms | 2.3 ms |
-| Jump 3 pages          | 0.5 ms | 1.6 ms |
-| Jump 3 pages in 20 MB | 1.0 ms | 2.9 ms |
+| Type                  | 0.4 ms | 1.3 ms |
+| Scroll by a line      | 0.5 ms | 1.7 ms |
+| Jump 3 pages          | 0.3 ms | 1.2 ms |
+| Jump 3 pages in 20 MB | 0.7 ms | 2.6 ms |
 
 A computer that waits for keys runs up to 2.5 times slower than a busy one. So the benchmark also times some fixed work, and compares with the limits what is left without that.
 

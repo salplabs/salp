@@ -64,7 +64,7 @@ const UNUSUAL_PAINT = paintOf(INVALID, OUTLINE)
 const WAVE_HEIGHT = 4
 /** Parts of the text whose brackets are read at a time, about half a millisecond of work. */
 const PIECES_PER_FRAME = 2
-const PIECES_WHEN_IDLE = 8
+const PIECES_WHEN_IDLE = 16
 
 export interface EditorViewOptions {
   readonly tabSize?: number
