@@ -1,5 +1,6 @@
 import { createContext, useContext, type ParentProps } from 'solid-js'
 import type { JSX } from '@solidjs/web'
+import { classes } from './classes'
 
 /** Class for a region (panel, sidebar section, standalone header) whose hover or focus reveals its actions. */
 export const HOVER_SCOPE_CLASS = 'salp-hover-scope'
@@ -32,7 +33,7 @@ export function HoverActions(props: {
 }) {
   return (
     <span
-      class={[HOVER_ACTIONS_CLASS, 'flex shrink-0 items-center', props.class]}
+      class={classes(HOVER_ACTIONS_CLASS, 'flex shrink-0 items-center', props.class)}
       data-visible={props.visible ? '' : undefined}
     >
       {props.children}

@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { AgentStatus, Button, Icon } from '@salpland/ui'
+import { AgentStatus, Button, Icon, classes } from '@salpland/ui'
 import { useAgentUi } from './AgentContext'
 import { crispWhenSmall } from './AgentOutcome'
 import { THREAD_TONES } from './threadTone'
@@ -54,10 +54,10 @@ export function AgentTakes(props: { jobId: string }) {
               return (
                 <article
                   aria-label={`Take ${letter()}`}
-                  class={[
+                  class={classes(
                     'flex min-w-0 flex-col gap-2 rounded-lg border p-2',
                     picked(all()) ? 'border-[var(--salp-accent)]' : 'border-[var(--salp-border)]'
-                  ]}
+                  )}
                 >
                   <button
                     type="button"

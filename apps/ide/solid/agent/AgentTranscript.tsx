@@ -9,7 +9,8 @@ import {
   createCopyFeedback,
   Icon,
   LogViewport,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import {
   foldWork,
@@ -207,12 +208,12 @@ export function AgentTranscriptTurns(props: {
       <For each={turns()} keyed={turn => turn.id}>
         {(turn, index) => (
           <div
-            class={[
+            class={classes(
               'space-y-6',
               props.anchor === turn().id &&
                 index() === turns().length - 1 &&
                 'min-h-[calc(100cqh-1.5rem)]'
-            ]}
+            )}
           >
             <For each={turn().messages} keyed={message => message.id}>
               {message => (
@@ -429,12 +430,12 @@ function Parts(props: {
               {text => (
                 <p
                   role={text().type === 'error' ? 'alert' : undefined}
-                  class={[
+                  class={classes(
                     'flex min-w-0 items-start gap-1.5 text-xs leading-5 whitespace-pre-wrap',
                     text().type === 'error'
                       ? 'text-[var(--salp-danger)]'
                       : 'text-[var(--salp-text-muted)]'
-                  ]}
+                  )}
                 >
                   <Icon
                     name={text().type === 'error' ? 'circle-alert' : 'info'}

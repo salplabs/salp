@@ -19,6 +19,7 @@ import { Dialog } from './overlays'
 import { PanelListFrame, panelListStyles as p, PANEL_LIST_ROW_HEIGHT } from './panel-list'
 import { panelWindow } from './panel-window'
 import { Icon, Kbd, Spinner } from './primitives'
+import { classes } from './classes'
 
 export type CommandItem = {
   id: string
@@ -186,7 +187,10 @@ const COLLAPSED_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter'])
 export function CommandSearchField(props: CommandSearchFieldProps) {
   return (
     <div
-      class={['salp-command-search flex items-center text-[var(--salp-text-dimmed)]', props.class]}
+      class={classes(
+        'salp-command-search flex items-center text-[var(--salp-text-dimmed)]',
+        props.class
+      )}
       data-slot="search"
     >
       <Icon name={props.icon ?? 'search'} />
@@ -194,10 +198,10 @@ export function CommandSearchField(props: CommandSearchFieldProps) {
         ref={(element: HTMLInputElement) => props.inputRef?.(element)}
         aria-label={props.label}
         placeholder={props.placeholder}
-        class={[
+        class={classes(
           'min-w-0 w-0 flex-1 select-text bg-transparent font-sans text-[var(--salp-text)] outline-none placeholder:text-[var(--salp-text-dimmed)]',
           props.inputClass
-        ]}
+        )}
         render={(input: JSX.HTMLAttributes<HTMLInputElement>) => (
           <input
             {...input}
@@ -317,10 +321,10 @@ export function CommandResults<TItem extends CommandItem>(props: CommandResultsP
                   )}
                   <span class={p.text}>
                     <strong
-                      class={[
+                      class={classes(
                         p.label,
                         'group-data-[highlighted]/command:font-semibold group-data-[highlighted]/command:text-[var(--salp-state-text)]'
-                      ]}
+                      )}
                     >
                       {props.renderLabel ? props.renderLabel(row.item) : row.item.label}
                     </strong>

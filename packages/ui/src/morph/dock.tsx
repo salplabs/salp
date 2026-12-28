@@ -2,6 +2,7 @@ import { createEffect, createSignal, createUniqueId, onSettled, untrack } from '
 import type { JSX } from '@solidjs/web'
 import { bindLayer } from '@ui-sdk/core'
 import { MorphSurface, type MorphPhase, type MorphSurfaceProps } from './surface'
+import { classes } from '../classes'
 
 /** Folded flush with its bar: no surface until hovered, like the bar's other controls. */
 const FLUSH =
@@ -225,7 +226,7 @@ export function MorphDock(props: MorphDockProps) {
       }}
       {...dataAttributes(props)}
       tabindex={-1}
-      class={['outline-none', props.class]}
+      class={classes('outline-none', props.class)}
       data-morph-dock
       data-morph-folded={props.folded ?? 'flush'}
     >
@@ -238,7 +239,7 @@ export function MorphDock(props: MorphDockProps) {
         width={props.width}
         collapsedWidth={props.collapsedWidth}
         maxHeight={props.maxHeight}
-        class={[props.folded !== 'floating' && FLUSH, props.surfaceClass]}
+        class={classes(props.folded !== 'floating' && FLUSH, props.surfaceClass)}
         onPhaseChange={(phase: MorphPhase) => props.onPhaseChange?.(phase)}
         onExpanded={() => {
           settleFocus()

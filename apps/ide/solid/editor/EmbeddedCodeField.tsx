@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
-import { IconButton, Spinner } from '@salpland/ui'
+import { IconButton, Spinner, classes } from '@salpland/ui'
 import type {
   CodeEditorHost,
   CodeEditorInput,
@@ -199,10 +199,10 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
         <div class="relative pe-6" onPointerDown={event => event.stopPropagation()}>
           <div
             ref={setTarget}
-            class={[
+            class={classes(
               'py-[3px] ps-2 [--salp-editor-background:transparent] [--salp-editor-line-height:1.5]',
               expanded() ? '[&>.salp-code]:min-h-28' : 'min-h-6'
-            ]}
+            )}
             aria-label={props.label}
           />
           <Show when={!runtimeReady()}>

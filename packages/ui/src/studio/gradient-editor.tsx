@@ -3,6 +3,7 @@ import { bindDrag } from '@ui-sdk/core'
 import { ColorField } from '../controls/color-field'
 import { NumberScrubField } from '../controls/number-scrub-field'
 import { ToolbarButton } from '../toolbar'
+import { classes } from '../classes'
 
 /** `color` is CSS hex: `#rrggbb` or `#rrggbbaa`. `position` runs from 0 to 1. */
 export type GradientStop = { id: string; position: number; color: string }
@@ -166,10 +167,10 @@ export function GradientEditor(props: GradientEditorProps) {
             bar = element
           }}
           role="presentation"
-          class={[
+          class={classes(
             'h-6 touch-none select-none rounded-md border border-[var(--salp-border)] shadow-inner',
             !props.readOnly && 'cursor-copy'
-          ]}
+          )}
           style={{ background: CHECKER }}
           onPointerDown={event => {
             if (!props.readOnly && event.button === 0 && event.target === bar)
@@ -187,13 +188,13 @@ export function GradientEditor(props: GradientEditorProps) {
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(stop().position * 100)}
-              class={[
+              class={classes(
                 'absolute top-4 size-3.5 -translate-x-1/2 touch-none select-none rounded-full border-2 shadow outline-none transition-[box-shadow] focus-visible:ring-2 focus-visible:ring-[var(--salp-accent)]/50',
                 active()?.id === stop().id
                   ? 'z-10 border-[var(--salp-accent)] scale-110'
                   : 'border-[var(--salp-surface)]',
                 !props.readOnly && 'cursor-ew-resize'
-              ]}
+              )}
               style={{
                 left: `calc(0.375rem + ${stop().position} * (100% - 0.75rem))`,
                 background: `linear-gradient(${css(stop().color)}, ${css(stop().color)}), ${CHECKER}`

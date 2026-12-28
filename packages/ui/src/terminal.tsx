@@ -3,6 +3,7 @@ import type { ITerminalOptions, Terminal as XTerm } from '@xterm/xterm'
 import type { FitAddon as FitAddonType } from '@xterm/addon-fit'
 import { writeClipboardText } from './clipboard'
 import { LoadingState } from './loading'
+import { classes } from './classes'
 
 export type TerminalController = {
   write: (data: string | Uint8Array) => void
@@ -311,10 +312,10 @@ export function Terminal(props: TerminalProps) {
       aria-label={props.ariaLabel ?? 'Terminal'}
       data-salp-terminal
       data-status={status()}
-      class={[
+      class={classes(
         'salp-terminal relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--salp-surface)] py-1.5 ps-3 pe-1',
         props.class
-      ]}
+      )}
     >
       <Show when={status() === 'loading'}>
         <LoadingState

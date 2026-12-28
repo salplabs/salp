@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { AgentToolPath, AgentToolRow, Button, Icon, TooltipArea } from '@salpland/ui'
+import { AgentToolPath, AgentToolRow, Button, Icon, TooltipArea, classes } from '@salpland/ui'
 import type { ToolResultImage } from '@salpland/agent-host/toolResults'
 import {
   activityLine,
@@ -34,12 +34,12 @@ function AgentToolImages(props: { images: ToolResultImage[]; label: string }) {
           {(image, index) => (
             <button
               type="button"
-              class={[
+              class={classes(
                 'overflow-hidden rounded-lg border bg-[var(--salp-surface-muted)]',
                 expanded() === index()
                   ? 'border-[var(--salp-accent)]'
                   : 'border-[var(--salp-border)]'
-              ]}
+              )}
               aria-label={`${expanded() === index() ? 'Collapse' : 'Expand'} ${props.label}${props.images.length > 1 ? ` image ${index() + 1}` : ''}`}
               aria-expanded={expanded() === index() ? 'true' : 'false'}
               onClick={() => toggle(index())}

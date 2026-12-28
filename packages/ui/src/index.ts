@@ -1,3 +1,4 @@
+export { classes } from './classes'
 export * from './primitives'
 export * from './layout'
 export * from './controls'

@@ -9,7 +9,8 @@ import {
   Tree,
   TreeContextMenu,
   TreeRow,
-  type MenuHeader
+  type MenuHeader,
+  classes
 } from '@salpland/ui'
 import type { ExplorerEntryRow, ExplorerIcon, ExplorerRow } from './contracts'
 import type { SolidExplorerProps } from './types'
@@ -115,13 +116,10 @@ export function ExplorerFiles(props: SolidExplorerProps) {
           />
         </Show>
         <div
-          class={[
-            'relative flex min-h-0 flex-1 flex-col',
-            {
-              'bg-[var(--salp-state-selected)] shadow-[var(--salp-shadow-raised)]':
-                dropTarget() === ''
-            }
-          ]}
+          class={classes('relative flex min-h-0 flex-1 flex-col', {
+            'bg-[var(--salp-state-selected)] shadow-[var(--salp-shadow-raised)]':
+              dropTarget() === ''
+          })}
           data-salp-drop-zone="explorer"
           ref={setDropZone}
           onDragOver={onDragOver}

@@ -2,10 +2,7 @@ import { children as resolveChildren, createUniqueId, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from './primitives'
 import * as layoutStyles from './layout.styles'
-
-function classes(...values: JSX.ClassValue[]): JSX.ClassValue {
-  return values
-}
+import { classes } from './classes'
 
 export interface ToolbarRowProps extends JSX.HTMLAttributes<HTMLDivElement> {
   orientation?: 'horizontal' | 'vertical'

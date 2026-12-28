@@ -6,6 +6,7 @@ import {
   ColorPickerSlider,
   ColorPickerSliderThumb
 } from '@ui-sdk/solid/color-picker'
+import { classes } from './classes'
 
 export type ColorPlaneProps = {
   ariaLabel: string
@@ -32,7 +33,7 @@ const thumb =
 export function ColorPlane(props: ColorPlaneProps) {
   return (
     <UiColorPicker
-      class={['salp-color-plane flex gap-2 data-[disabled]:opacity-50', props.class]}
+      class={classes('salp-color-plane flex gap-2 data-[disabled]:opacity-50', props.class)}
       aria-label={props.ariaLabel}
       space="hsv"
       format="hex"

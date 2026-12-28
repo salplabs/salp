@@ -1,6 +1,7 @@
 import { createSignal, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { PanelSection } from '../section'
+import { classes } from '../classes'
 export type InspectorSectionProps = {
   label: string
   icon?: string
@@ -55,10 +56,10 @@ export function InspectorSection(props: InspectorSectionProps) {
     >
       <Show when={props.description}>
         <p
-          class={[
+          class={classes(
             'leading-relaxed text-[var(--salp-text-muted)]',
             dense() ? 'text-2xs' : 'text-xs'
-          ]}
+          )}
         >
           {props.description}
         </p>

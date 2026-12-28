@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, Spinner, ToolbarButton, useMorphSurface } from '@salpland/ui'
+import { Icon, Spinner, ToolbarButton, useMorphSurface, classes } from '@salpland/ui'
 
 type Props = {
   title: string
@@ -38,10 +38,10 @@ export function FeatureMenuHeader(props: Props) {
           <span
             role="heading"
             aria-level={3}
-            class={[
+            class={classes(
               'shrink-0 text-2xs text-[var(--salp-text-dimmed)] transition-opacity duration-[var(--salp-motion-fast)] motion-reduce:transition-none',
               { 'opacity-0': surface.folding }
-            ]}
+            )}
           >
             {props.subheader}
           </span>
@@ -59,10 +59,10 @@ export function FeatureMenuHeader(props: Props) {
         }
       >
         <span
-          class={[
+          class={classes(
             'flex items-center gap-0.5 transition-opacity duration-[var(--salp-motion-fast)] motion-reduce:transition-none',
             { 'opacity-0': surface.folding }
-          ]}
+          )}
         >
           <Show when={props.backLabel}>
             <ToolbarButton

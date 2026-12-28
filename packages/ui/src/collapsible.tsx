@@ -16,6 +16,7 @@ import {
 } from '@ui-sdk/solid/collapsible'
 import { Icon, Spinner } from './primitives'
 import { collapsibleStyles as c } from './collapsible.styles'
+import { classes } from './classes'
 
 export interface CollapsibleProps extends Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
@@ -105,7 +106,7 @@ export function Collapsible(props: CollapsibleProps) {
     <UiCollapsible
       {...(rest as Omit<typeof rest, 'style'>)}
       style={props.style || undefined}
-      class={[c.root, card() && c.card, props.class]}
+      class={classes(c.root, card() && c.card, props.class)}
       data-state={open() ? 'open' : 'closed'}
       aria-busy={props.busy ? 'true' : undefined}
       open={open()}
@@ -120,30 +121,30 @@ export function Collapsible(props: CollapsibleProps) {
       }
     >
       <div
-        class={[
+        class={classes(
           c.header,
           card() ? (props.density === 'compact' ? c.compactHeader : c.cardHeader) : c.plainHeader,
           props.headerClass
-        ]}
+        )}
       >
         <CollapsibleTrigger
           ref={(element: HTMLButtonElement) => {
             trigger = element
           }}
-          class={[
+          class={classes(
             c.trigger,
             card() ? c.cardTrigger : c.plainTrigger,
             card() &&
               (props.density === 'compact' ? c.compactTriggerPadding : c.cardTriggerPadding),
             props.triggerClass
-          ]}
+          )}
           aria-label={props.ariaLabel}
           aria-labelledby={props.ariaLabel ? undefined : labelId}
           aria-describedby={description() != null ? descriptionId : undefined}
           data-expanded={open() ? '' : undefined}
         >
           <span
-            class={[c.indicator, card() ? c.cardIndicator : c.plainIndicator]}
+            class={classes(c.indicator, card() ? c.cardIndicator : c.plainIndicator)}
             aria-hidden="true"
           >
             <Icon name={card() ? 'chevron-down' : 'chevron-right'} size={16} />
@@ -183,12 +184,12 @@ export function Collapsible(props: CollapsibleProps) {
           data-state={open() ? 'open' : 'closed'}
         >
           <div
-            class={[
+            class={classes(
               c.body,
               card() && c.cardBody,
               props.padding ? c.padding[props.padding] : card() ? c.padding.md : c.plainBody,
               props.contentClass
-            ]}
+            )}
           >
             {props.children}
           </div>

@@ -1,5 +1,5 @@
 import { createSignal, onSettled } from 'solid-js'
-import { Icon } from '@salpland/ui'
+import { Icon, classes } from '@salpland/ui'
 import { activityLine, formatElapsed } from '../../app/workbench/agent/outcomes'
 import type { AgentThreadView } from './contracts'
 
@@ -32,7 +32,10 @@ export function AgentActivity(props: { thread: AgentThreadView }) {
       <Icon
         name={waiting() ? 'hand' : 'loader-circle'}
         size={13}
-        class={['shrink-0 text-[var(--salp-accent)]', !waiting() && 'motion-safe:animate-spin']}
+        class={classes(
+          'shrink-0 text-[var(--salp-accent)]',
+          !waiting() && 'motion-safe:animate-spin'
+        )}
       />
       <span class="min-w-0 truncate">{threadActivity(props.thread)}</span>
       {props.thread.run && (

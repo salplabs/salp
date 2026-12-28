@@ -1,4 +1,5 @@
 import { For, createMemo } from 'solid-js'
+import { classes } from './classes'
 
 export type MinecraftFormatCode = {
   code: string
@@ -102,11 +103,11 @@ export function MinecraftText(props: { text: string; class?: string; base?: stri
       <For each={runs()} keyed={false}>
         {run => (
           <span
-            class={[
+            class={classes(
               run().bold && 'font-bold',
               run().italic && 'italic',
               run().obfuscated && 'salp-obfuscated tracking-tight blur-[0.5px]'
-            ]}
+            )}
             style={run().color ? { color: run().color } : undefined}
             aria-hidden={run().obfuscated ? 'true' : undefined}
           >

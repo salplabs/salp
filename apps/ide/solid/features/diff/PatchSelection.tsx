@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Button, Checkbox } from '@salpland/ui'
+import { Button, Checkbox, classes } from '@salpland/ui'
 import {
   toggleHunkSelection,
   type selectablePatchHunks
@@ -44,14 +44,14 @@ export function PatchSelection(props: Props) {
               <For each={hunk.lines}>
                 {line => (
                   <label
-                    class={[
+                    class={classes(
                       'flex gap-2 whitespace-pre px-2',
                       line.text.startsWith('+')
                         ? 'bg-[var(--salp-success)]/10'
                         : line.text.startsWith('-')
                           ? 'bg-[var(--salp-danger)]/10'
                           : ''
-                    ]}
+                    )}
                   >
                     <Show when={line.changed} fallback={<span class="w-3 shrink-0" />}>
                       <Checkbox

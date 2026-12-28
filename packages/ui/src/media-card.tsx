@@ -1,6 +1,7 @@
 import { children, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from './primitives'
+import { classes } from './classes'
 
 export type MediaThumbProps = {
   /** An image URL; without one the icon shows. */
@@ -18,10 +19,10 @@ export function MediaThumb(props: MediaThumbProps) {
   return (
     <div
       ref={props.ref}
-      class={[
+      class={classes(
         'salp-media-thumb grid place-items-center overflow-hidden rounded-md bg-[var(--salp-surface-muted)] text-[var(--salp-text-dimmed)]',
         props.class
-      ]}
+      )}
       aria-hidden="true"
       data-slot="media"
     >
@@ -30,7 +31,10 @@ export function MediaThumb(props: MediaThumbProps) {
           <img
             src={src()}
             alt=""
-            class={['size-full object-contain', props.pixelated && '[image-rendering:pixelated]']}
+            class={classes(
+              'size-full object-contain',
+              props.pixelated && '[image-rendering:pixelated]'
+            )}
             draggable="false"
           />
         )}
@@ -75,10 +79,10 @@ export function MediaCard(props: MediaCardProps) {
       </div>
       <span class="flex min-w-0 flex-1 flex-col" data-slot="content">
         <span
-          class={[
+          class={classes(
             'min-w-0 text-sm font-medium leading-snug text-[var(--salp-text-highlighted)]',
             layout() === 'grid' ? 'line-clamp-2' : 'truncate'
-          ]}
+          )}
           data-slot="title"
         >
           {props.title}

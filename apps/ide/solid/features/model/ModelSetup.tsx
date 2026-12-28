@@ -12,7 +12,8 @@ import {
   Input,
   SegmentedControl,
   Switch,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import {
   attachableIdentifierIssue,
@@ -84,10 +85,10 @@ function SetupFrame(props: {
     <section
       role="group"
       aria-label={props.label}
-      class={[
+      class={classes(
         HOVER_SCOPE_CLASS,
         'flex flex-col gap-2 rounded-md border border-[var(--salp-border)] bg-[var(--salp-surface)] p-2 text-2xs'
-      ]}
+      )}
     >
       <div class="flex items-start gap-2">
         <Icon name={props.icon} class="mt-0.5 size-3.5 shrink-0 text-[var(--salp-accent)]" />

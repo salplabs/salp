@@ -9,7 +9,8 @@ import {
   ReorderItem,
   ReorderList,
   Select,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import {
   arrayName,
@@ -149,10 +150,10 @@ function ArrayGallery(props: {
               value={key}
               aria-label={item().entry}
               aria-current={current() ? 'true' : undefined}
-              class={[
+              class={classes(
                 'salp-hover-scope flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 data-[dragging]:opacity-60',
                 current() ? 'bg-[var(--salp-state-selected)]' : 'hover:bg-[var(--salp-state-hover)]'
-              ]}
+              )}
             >
               <Show when={props.look.editable()}>
                 <ReorderHandle

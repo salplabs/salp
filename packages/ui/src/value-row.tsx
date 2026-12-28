@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Collapsible } from './collapsible'
 import { SettingRow } from './settings'
+import { classes } from './classes'
 
 export type ValueRowProps = {
   label: string
@@ -89,7 +90,7 @@ export type ValueGroupProps = {
 export function ValueGroup(props: ValueGroupProps) {
   const id = `salp-value-group-${createUniqueId()}`
   return (
-    <div role="group" aria-labelledby={id} class={['flex flex-col gap-1', props.class]}>
+    <div role="group" aria-labelledby={id} class={classes('flex flex-col gap-1', props.class)}>
       <h3
         id={id}
         class="px-1 text-2xs font-semibold uppercase tracking-wide text-[var(--salp-text-dimmed)]"

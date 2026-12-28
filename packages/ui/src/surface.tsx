@@ -1,5 +1,6 @@
 import { omit } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
+import { classes } from './classes'
 
 export interface SurfaceProps extends JSX.HTMLAttributes<HTMLElement> {
   as?: 'div' | 'section' | 'aside' | 'main'
@@ -20,11 +21,11 @@ export function Surface(props: SurfaceProps) {
       {...rest}
       component={props.as ?? 'div'}
       data-variant={props.variant ?? 'plain'}
-      class={[
+      class={classes(
         'salp-surface min-h-0 min-w-0',
         props.variant === 'floating' && floating,
         props.class
-      ]}
+      )}
     >
       {props.children}
     </NativeSurface>

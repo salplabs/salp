@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack }
 import { Icon, type Tone } from '../primitives'
 import { ToolbarButton } from '../toolbar'
 import { ViewportBar } from './viewport-overlay'
+import { classes } from '../classes'
 
 export type NodeMapNode = {
   id: string
@@ -331,12 +332,12 @@ export function NodeMap(props: NodeMapProps) {
               <button
                 type="button"
                 aria-pressed={props.selected === node().id ? 'true' : 'false'}
-                class={[
+                class={classes(
                   'absolute flex flex-col justify-center gap-0.5 rounded-lg border bg-[var(--salp-surface-elevated)] px-2.5 text-start shadow-sm outline-none transition-[border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-[var(--salp-accent)]/50',
                   props.selected === node().id
                     ? 'border-[var(--salp-accent)] ring-2 ring-[var(--salp-accent)]/25'
                     : `${RING[node().tone ?? 'default']} hover:border-[var(--salp-border-accented)]`
-                ]}
+                )}
                 style={{
                   left: `${node().x}px`,
                   top: `${node().y}px`,

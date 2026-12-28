@@ -10,7 +10,8 @@ import {
   Input,
   Kbd,
   RadioGroup,
-  Select
+  Select,
+  classes
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
 import { DebuggerConnection } from './DebuggerConnection'
@@ -358,14 +359,14 @@ function SetupStep(props: {
   return (
     <li class="flex min-w-0 items-start gap-2">
       <span
-        class={[
+        class={classes(
           'mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--salp-surface-elevated)] text-2xs tabular-nums',
           {
             'text-[var(--salp-accent)]': props.active,
             'text-[var(--salp-success)]': props.done,
             'text-[var(--salp-danger)]': props.error
           }
-        ]}
+        )}
       >
         <Show when={props.active || props.done || props.error} fallback={props.number}>
           <Icon

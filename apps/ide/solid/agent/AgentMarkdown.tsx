@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Loading, untrack } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Lexer, type Token, type Tokens, type TokensList } from 'marked'
-import { Button, createCopyFeedback, ToolbarToggleButton } from '@salpland/ui'
+import { Button, createCopyFeedback, ToolbarToggleButton, classes } from '@salpland/ui'
 import { browserStorage, readStored, writeStored } from '../../app/utils/persistentStorage'
 import { projectPath } from '../../app/workbench/agent/projectPaths'
 
@@ -209,10 +209,10 @@ function Code(props: { token: Tokens.Code }) {
         <feedback.Status />
       </div>
       <pre
-        class={[
+        class={classes(
           'overflow-auto p-3 leading-5 [&_code]:bg-transparent! [&_code]:p-0!',
           wrap() && 'whitespace-pre-wrap'
-        ]}
+        )}
       >
         <code>
           <Loading fallback={props.token.text}>{colored()}</Loading>

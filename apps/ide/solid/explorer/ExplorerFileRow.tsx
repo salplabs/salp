@@ -6,7 +6,12 @@ import {
   SidebarInlineInput as ExplorerInlineInput,
   TreeRow
 } from '@salpland/ui'
-import type { ExplorerEntryRow, ExplorerGitDecoration, ExplorerProblem } from './contracts'
+import type {
+  ExplorerEntryRow,
+  ExplorerGitDecoration,
+  ExplorerIcon,
+  ExplorerProblem
+} from './contracts'
 import type { SolidExplorerProps } from './types'
 import { showRowMenu } from './explorerMenus'
 
@@ -49,12 +54,15 @@ export function ExplorerFileRow(
   onSettled(() => {
     if (props.row.kind === 'file') props.commands.requestExplorerFileIcon(props.row.path)
   })
-  const appearance = () =>
-    props.row.icon ??
-    props.state.icons[props.row.path] ?? {
-      icon:
-        props.row.kind === 'directory' ? (props.row.expanded ? 'folder-open' : 'folder') : 'file'
-    }
+  const appearance = createMemo(
+    (): ExplorerIcon =>
+      props.row.icon ??
+      props.state.icons[props.row.path] ?? {
+        icon:
+          props.row.kind === 'directory' ? (props.row.expanded ? 'folder-open' : 'folder') : 'file'
+      },
+    { equals: (previous, next) => previous.icon === next.icon && previous.color === next.color }
+  )
   // Decorations change for few rows at a time. As memos, the others end here instead of
   // collecting and comparing all attributes of a row.
   const problem = createMemo(() => props.state.decorations.problems.get(props.row.path), {

@@ -8,6 +8,7 @@ import {
   untrack
 } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
+import { classes } from './classes'
 
 export type LogViewportProps = Omit<JSX.HTMLAttributes<HTMLElement>, 'children'> & {
   as?: 'div' | 'pre'
@@ -103,10 +104,10 @@ export function LogViewport(props: LogViewportProps) {
       role={props.role ?? 'log'}
       aria-label={props.ariaLabel ?? props['aria-label']}
       data-scrolled={props.fadeTop && scrolled() ? '' : undefined}
-      class={[
+      class={classes(
         'min-h-0 overflow-auto overscroll-contain data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)]',
         props.class
-      ]}
+      )}
     >
       {content()}
     </Viewport>

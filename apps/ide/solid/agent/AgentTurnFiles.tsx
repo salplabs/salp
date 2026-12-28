@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { Button } from '@salpland/ui'
+import { Button, classes } from '@salpland/ui'
 import type { AgentFileSummary } from '../../app/workbench/agent/threads'
 import { useAgentUi } from './AgentContext'
 import { AgentFileIcon } from './AgentFileIcon'
@@ -60,10 +60,10 @@ export function AgentTurnFiles(props: { thread: AgentThreadView; files: AgentFil
             >
               <AgentFileIcon path={file().path} />
               <span
-                class={[
+                class={classes(
                   'min-w-0 truncate text-[var(--salp-text-highlighted)]',
                   file().action === 'deleted' && 'line-through'
-                ]}
+                )}
               >
                 {file().path.split('/').pop()}
               </span>

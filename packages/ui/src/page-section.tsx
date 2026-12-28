@@ -1,5 +1,6 @@
 import { createUniqueId, omit, Show } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
+import { classes } from './classes'
 
 export interface PageSectionProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
   title: JSX.Element
@@ -34,34 +35,34 @@ export function PageSection(props: PageSectionProps) {
     <section
       {...rest}
       aria-labelledby={props['aria-labelledby'] ?? `${id}-title`}
-      class={['salp-page-section min-w-0', props.class]}
+      class={classes('salp-page-section min-w-0', props.class)}
     >
       <div
-        class={[
+        class={classes(
           'flex min-w-0 items-center',
           small() ? 'min-h-6 gap-1.5 px-2' : 'mb-2 min-h-7 gap-2'
-        ]}
+        )}
         data-slot="header"
       >
         <HeadingTag
           component={`h${props.headingLevel ?? 2}`}
           id={`${id}-title`}
-          class={[
+          class={classes(
             'truncate font-medium',
             small()
               ? 'text-2xs text-[var(--salp-text-muted)]'
               : 'text-sm text-[var(--salp-text-highlighted)]'
-          ]}
+          )}
           data-slot="title"
         >
           {props.title}
         </HeadingTag>
         <Show when={(props.count ?? 0) > 0}>
           <span
-            class={[
+            class={classes(
               small() ? 'text-2xs' : 'text-xs',
               'text-[var(--salp-text-dimmed)] tabular-nums'
-            ]}
+            )}
             data-slot="count"
           >
             {props.count}

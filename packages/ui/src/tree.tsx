@@ -20,6 +20,7 @@ import {
 } from './virtual-tree'
 import { treeStyles as t } from './tree.styles'
 import { HOVER_ACTIONS_CLASS, HOVER_SCOPE_CLASS } from './hover-actions'
+import { classes } from './classes'
 
 export type TreeProps<T> = VirtualTreeProps<T>
 export type TreeHandle<T> = VirtualTreeHandle<T>
@@ -28,7 +29,7 @@ export type TreeRenderContext<T> = VirtualTreeRow<T>
 /** Shared visual tree over the windowed keyboard and selection engine. */
 export function Tree<T>(props: TreeProps<T>) {
   const rest = omit(props, 'class')
-  return <VirtualTree {...rest} class={[t.root, props.class]} />
+  return <VirtualTree {...rest} class={classes(t.root, props.class)} />
 }
 
 type RowState = {
@@ -139,7 +140,11 @@ function TreeRowContent(props: TreeRowProps) {
   return (
     <div
       {...rest}
-      class={[props.variant === 'panel' ? t.panelRow : t.row, HOVER_SCOPE_CLASS, props.class]}
+      class={classes(
+        props.variant === 'panel' ? t.panelRow : t.row,
+        HOVER_SCOPE_CLASS,
+        props.class
+      )}
       data-slot="row"
       data-selected={props.selected ? '' : undefined}
       data-focused={props.focused ? '' : undefined}
@@ -203,7 +208,7 @@ export function TreeIndent(props: { depth: number; step?: number; class?: JSX.Cl
       <span
         aria-hidden="true"
         data-slot="indent"
-        class={[t.indent, props.class]}
+        class={classes(t.indent, props.class)}
         style={{
           width: `${depth() * step()}px`,
           'background-position-x': `${step() / 2 + 2}px`,
@@ -231,7 +236,7 @@ export function TreeIndicator(props: {
         aria-hidden="true"
         data-slot="indicator"
         data-sidebar-twistie=""
-        class={[t.indicator, props.class]}
+        class={classes(t.indicator, props.class)}
       >
         <Show
           when={state() === 'loading'}
@@ -240,10 +245,10 @@ export function TreeIndicator(props: {
               <Icon
                 name="chevron-right"
                 size={14}
-                class={[
+                class={classes(
                   'transition-transform duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none',
                   { 'rotate-90': state() === 'open' }
-                ]}
+                )}
               />
             </Show>
           }
@@ -276,7 +281,7 @@ export function TreeIcon(props: TreeIconProps) {
     <Icon
       {...rest}
       size={props.size ?? 16}
-      class={[t.icon, { [t.iconTone]: !customColor() }, props.class]}
+      class={classes(t.icon, { [t.iconTone]: !customColor() }, props.class)}
       style={style()}
       data-selected={selected() ? '' : undefined}
       data-focused={focused() ? '' : undefined}
@@ -334,7 +339,7 @@ export function TreeLabel(props: TreeLabelProps) {
     <span
       {...rest}
       data-slot="label"
-      class={[t.label, props.class]}
+      class={classes(t.label, props.class)}
       style={style()}
       data-selected={(props.selected ?? row?.selected) ? '' : undefined}
       data-focused={(props.focused ?? row?.focused) ? '' : undefined}
@@ -356,7 +361,7 @@ export function TreeContent(props: PartProps) {
   const rest = omit(props, 'class', 'children')
   const content = resolveChildren(() => props.children)
   return (
-    <span {...rest} data-slot="content" class={[t.content, props.class]}>
+    <span {...rest} data-slot="content" class={classes(t.content, props.class)}>
       {content()}
     </span>
   )
@@ -365,7 +370,7 @@ export function TreeDescription(props: PartProps) {
   const rest = omit(props, 'class', 'children')
   const content = resolveChildren(() => props.children)
   return (
-    <span {...rest} data-slot="description" class={[t.description, props.class]}>
+    <span {...rest} data-slot="description" class={classes(t.description, props.class)}>
       {content()}
     </span>
   )
@@ -374,7 +379,7 @@ export function TreeDecorations(props: PartProps) {
   const rest = omit(props, 'class', 'children')
   const content = resolveChildren(() => props.children)
   return (
-    <span {...rest} data-slot="decorations" class={[t.decorations, props.class]}>
+    <span {...rest} data-slot="decorations" class={classes(t.decorations, props.class)}>
       {content()}
     </span>
   )
@@ -412,7 +417,7 @@ export function TreeActions(
       data-slot="actions"
       data-tree-action=""
       inert={disabled()}
-      class={[t.actions, props.reveal === 'hover' && HOVER_ACTIONS_CLASS, props.class]}
+      class={classes(t.actions, props.reveal === 'hover' && HOVER_ACTIONS_CLASS, props.class)}
     >
       {content()}
     </span>
@@ -425,7 +430,7 @@ export type TreeActionButtonProps = ToolbarButtonProps & {
 }
 /** Holds the place of one row action that mounts later, so the row's label keeps its width. */
 export function TreeActionSpacer() {
-  return <span class={[t.actionSlot, t.actionSize.xs]} aria-hidden="true" />
+  return <span class={classes(t.actionSlot, t.actionSize.xs)} aria-hidden="true" />
 }
 
 /** The shared compact action slot keeps hover/focus revelation and dirty-status replacement aligned. */
@@ -434,7 +439,7 @@ export function TreeActionButton(props: TreeActionButtonProps) {
   const placeholder = resolveChildren(() => props.placeholder)
   const rest = omit(props, 'class', 'reveal', 'placeholder', 'disabled')
   return (
-    <span class={[t.actionSlot, t.actionSize[props.size ?? 'xs']]} data-tree-action="">
+    <span class={classes(t.actionSlot, t.actionSize[props.size ?? 'xs'])} data-tree-action="">
       <Show when={placeholder()}>
         <span class={t.actionPlaceholder} aria-hidden="true">
           {placeholder()}
@@ -446,7 +451,11 @@ export function TreeActionButton(props: TreeActionButtonProps) {
         size={props.size ?? 'xs'}
         variant={props.variant ?? 'ghost'}
         // The shared rule outranks the button's disabled opacity, so disabled actions hide too.
-        class={[t.actionButton, props.reveal !== 'always' && HOVER_ACTIONS_CLASS, props.class]}
+        class={classes(
+          t.actionButton,
+          props.reveal !== 'always' && HOVER_ACTIONS_CLASS,
+          props.class
+        )}
       />
     </span>
   )

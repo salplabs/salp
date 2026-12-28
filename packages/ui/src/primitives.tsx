@@ -8,16 +8,13 @@ import * as primitiveStyles from './primitives.styles'
 import { keyboardCombo, keyboardKey, type KeyboardPlatform } from './keyboard-key'
 import { builtinIcon, normalizeIconName, type IconData } from './icons'
 import { useIconRegistry } from './icon-registry'
+import { classes } from './classes'
 
 export type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 export type Tone = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
 /** Buttons add a status-bar density below the shared scale. */
 export type ButtonSize = '2xs' | Size
 export type ButtonVariant = 'solid' | 'soft' | 'outline' | 'subtle' | 'ghost' | 'link'
-
-function classes(...values: JSX.ClassValue[]): JSX.ClassValue {
-  return values
-}
 
 export interface IconProps extends JSX.HTMLAttributes<HTMLSpanElement> {
   name: string
@@ -702,11 +699,11 @@ export function ButtonGroup(props: {
     <div
       role="group"
       aria-label={props.ariaLabel}
-      class={[
+      class={classes(
         'salp-button-group flex min-w-0 items-stretch [&>*:not(:first-child)]:rounded-s-none [&>*:not(:last-child)]:rounded-e-none [&>*:not(:first-child)]:border-s [&>*:not(:first-child)]:border-s-black/15',
         props.block ? 'w-full [&>:first-child]:min-w-0 [&>:first-child]:flex-1' : 'inline-flex',
         props.class
-      ]}
+      )}
     >
       {props.children}
     </div>
@@ -716,7 +713,13 @@ export function ButtonGroup(props: {
 /** A tabular count that mutes itself at zero, e.g. inside filter chips. */
 export function Count(props: { value: number; class?: JSX.ClassValue }) {
   return (
-    <span class={['tabular-nums', { 'text-[var(--salp-text-dimmed)]': !props.value }, props.class]}>
+    <span
+      class={classes(
+        'tabular-nums',
+        { 'text-[var(--salp-text-dimmed)]': !props.value },
+        props.class
+      )}
+    >
       {props.value}
     </span>
   )
@@ -726,7 +729,7 @@ export function Count(props: { value: number; class?: JSX.ClassValue }) {
 export const MARK_CLASS =
   'salp-mark rounded-[3px] bg-[color-mix(in_oklab,var(--salp-accent)_24%,transparent)] px-px font-medium text-[var(--salp-text-highlighted)]'
 export function Mark(props: { children: JSX.Element; class?: JSX.ClassValue }) {
-  return <mark class={[MARK_CLASS, props.class]}>{props.children}</mark>
+  return <mark class={classes(MARK_CLASS, props.class)}>{props.children}</mark>
 }
 
 export function Kbd(props: KbdProps) {

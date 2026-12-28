@@ -10,6 +10,7 @@ import {
   ToastTitle,
   type ToastType
 } from '@ui-sdk/solid/toast'
+import { classes } from './classes'
 
 export type ToastId = string | number
 export type ToastPauseReason = 'pointer' | 'focus'
@@ -220,10 +221,10 @@ export function ToastViewport<TId extends ToastId>(props: ToastViewportProps<TId
       // F6 pauses the debugger.
       shortcut={null}
       aria-label="Notifications"
-      class={[
+      class={classes(
         'salp-toasts fixed inset-auto end-6 bottom-10 z-150 m-0 w-[min(23rem,calc(100vw-3rem))] overflow-visible border-0 bg-transparent p-0 [&>ol]:m-0 [&>ol]:flex [&>ol]:list-none [&>ol]:flex-col-reverse [&>ol]:gap-3 [&>ol]:p-0',
         props.class
-      ]}
+      )}
     >
       {(toast, item) => (
         <ToastItem

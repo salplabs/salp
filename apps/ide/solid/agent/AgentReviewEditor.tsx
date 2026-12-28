@@ -10,7 +10,8 @@ import {
   Tree,
   TreeActionButton,
   TreeIndent,
-  TreeRow
+  TreeRow,
+  classes
 } from '@salpland/ui'
 import { createEditorPanelLayout } from '../../app/workbench/panels/createEditorPanelLayout'
 import type { EditorPanelDescriptor } from '../../app/workbench/panels/editorPanels'
@@ -322,7 +323,9 @@ function ChangeList(props: {
                   }
                 >
                   <span class="flex min-w-0 flex-1 flex-col">
-                    <span class={['truncate', file().action === 'deleted' && 'line-through']}>
+                    <span
+                      class={classes('truncate', file().action === 'deleted' && 'line-through')}
+                    >
                       {file().path.split('/').pop()}
                     </span>
                     <span class="truncate text-2xs text-[var(--salp-text-muted)]">

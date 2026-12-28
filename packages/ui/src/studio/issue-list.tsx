@@ -1,6 +1,7 @@
 import { For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Button, Icon } from '../primitives'
+import { classes } from '../classes'
 
 export type IssueSeverity = 'error' | 'warning' | 'info'
 export type IssueListItem = {
@@ -68,18 +69,18 @@ export function IssueList(props: IssueListProps) {
         <For each={props.items} keyed={item => item.id}>
           {item => (
             <li
-              class={[
+              class={classes(
                 'relative flex items-start gap-2 rounded-lg border p-2 text-xs transition-colors',
                 FRAME[item().severity],
                 item().selected && 'ring-1 ring-[var(--salp-accent)]/50',
                 item().onSelect &&
                   'hover:bg-[var(--salp-state-hover)] transition-[background-color,border-color,color,box-shadow,opacity] duration-[var(--salp-motion-fast)] ease-out motion-reduce:transition-none'
-              ]}
+              )}
             >
               <Icon
                 name={ICON[item().severity]}
                 size="sm"
-                class={['mt-px shrink-0', TONE[item().severity]]}
+                class={classes('mt-px shrink-0', TONE[item().severity])}
                 aria-label={item().severity}
               />
               <div class="min-w-0 flex-1">

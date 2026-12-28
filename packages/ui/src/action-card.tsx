@@ -1,6 +1,7 @@
 import { omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, Spinner } from './primitives'
+import { classes } from './classes'
 
 export interface ActionCardProps extends Omit<
   JSX.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -48,13 +49,13 @@ export function ActionCard(props: ActionCardProps) {
       type={props.type ?? 'button'}
       disabled={props.disabled || props.loading}
       aria-busy={props.loading ? 'true' : props['aria-busy']}
-      class={[BASE, EMPHASIS[emphasis()], props.class]}
+      class={classes(BASE, EMPHASIS[emphasis()], props.class)}
       data-slot="base"
       data-emphasis={emphasis()}
       data-loading={props.loading ? '' : undefined}
     >
       <span
-        class={['grid size-8 shrink-0 place-items-center rounded-lg', ICON[emphasis()]]}
+        class={classes('grid size-8 shrink-0 place-items-center rounded-lg', ICON[emphasis()])}
         data-slot="icon"
       >
         <Show when={props.loading} fallback={<Icon name={props.icon} size={16} />}>
@@ -63,20 +64,19 @@ export function ActionCard(props: ActionCardProps) {
       </span>
       <span class="min-w-0" data-slot="content">
         <span
-          class={[
-            'block text-sm font-medium',
-            { 'text-[var(--salp-text-highlighted)]': emphasis() === 'default' }
-          ]}
+          class={classes('block text-sm font-medium', {
+            'text-[var(--salp-text-highlighted)]': emphasis() === 'default'
+          })}
           data-slot="title"
         >
           {props.title}
         </span>
         <Show when={props.description}>
           <span
-            class={[
+            class={classes(
               'mt-0.5 block text-xs leading-5',
               emphasis() === 'primary' ? 'opacity-85' : 'text-[var(--salp-text-muted)]'
-            ]}
+            )}
             data-slot="description"
           >
             {props.description}

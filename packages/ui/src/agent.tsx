@@ -7,6 +7,7 @@ import { agentStyles as s } from './agent.styles'
 import { ResizeHandle } from './resize-handle'
 import { useMorphFit } from './morph/surface'
 import { MorphDockPill } from './morph/dock-pill'
+import { classes } from './classes'
 
 export type AgentPillProps = Omit<
   JSX.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -167,7 +168,7 @@ export function AgentPanel(props: AgentPanelProps) {
       aria-modal="false"
       aria-label={props.ariaLabel ?? props['aria-label'] ?? 'Ask the agent'}
       tabindex={props.tabindex ?? -1}
-      class={[s.panel, props.class]}
+      class={classes(s.panel, props.class)}
     >
       <Show when={props.resizable && hasBody()}>
         <ResizeHandle
@@ -188,7 +189,7 @@ export function AgentPanel(props: AgentPanelProps) {
           ref={element => {
             scroller = element
           }}
-          class={[s.body, props.fitLastTurn && s.fitBody]}
+          class={classes(s.body, props.fitLastTurn && s.fitBody)}
           style={props.fitLastTurn && height() != null ? { height: `${height()}px` } : undefined}
           onWheel={() => {
             pinned = false
@@ -233,7 +234,7 @@ export type AgentComposerFrameProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, '
 export function AgentComposerFrame(props: AgentComposerFrameProps) {
   const rest = omit(props, 'class', 'children')
   return (
-    <div {...rest} class={[s.composer, props.class]}>
+    <div {...rest} class={classes(s.composer, props.class)}>
       {props.children}
     </div>
   )
@@ -245,7 +246,7 @@ export type AgentComposerToolbarProps = Omit<JSX.HTMLAttributes<HTMLDivElement>,
 export function AgentComposerToolbar(props: AgentComposerToolbarProps) {
   const rest = omit(props, 'class', 'children')
   return (
-    <div {...rest} class={[s.composerToolbar, props.class]}>
+    <div {...rest} class={classes(s.composerToolbar, props.class)}>
       {props.children}
     </div>
   )
@@ -263,7 +264,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const rest = omit(props, 'header', 'children', 'context', 'composer', 'class')
   const context = children(() => props.context)
   return (
-    <div {...rest} class={[s.workspace, props.class]}>
+    <div {...rest} class={classes(s.workspace, props.class)}>
       <header class={s.workspaceHeader}>{props.header}</header>
       <div class={s.workspaceTranscript}>{props.children}</div>
       <div class={s.workspaceDock}>
@@ -296,11 +297,11 @@ export function AgentStatus(props: { label: string; tone: AgentStatusTone; busy?
     <span class="inline-flex min-w-0 items-center gap-1.5">
       <span
         aria-hidden="true"
-        class={[
+        class={classes(
           s.statusDot,
           STATUS_TONES[props.tone],
           props.busy && 'motion-safe:animate-[salp-pulse_1.6s_ease-in-out_infinite]'
-        ]}
+        )}
       />
       <span class="truncate">{props.label}</span>
     </span>
@@ -312,7 +313,7 @@ export function AgentThreadHeader(props: AgentThreadHeaderProps) {
   const rest = omit(props, 'title', 'status', 'state', 'actions', 'class')
   const actions = children(() => props.actions)
   return (
-    <div {...rest} class={[s.header, props.class]}>
+    <div {...rest} class={classes(s.header, props.class)}>
       <div class={s.headerCopy}>
         <h2 class={s.headerTitle}>{props.title}</h2>
         <p class={s.headerStatus}>
@@ -346,7 +347,7 @@ export type AgentQueuedMessageProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, '
 export function AgentQueuedMessage(props: AgentQueuedMessageProps) {
   const rest = omit(props, 'text', 'children', 'actions', 'class')
   return (
-    <div {...rest} class={[s.queued, props.class]}>
+    <div {...rest} class={classes(s.queued, props.class)}>
       <Icon name="corner-down-right" size={13} class="shrink-0" />
       <div class="flex min-w-0 flex-1 flex-col gap-1">
         <p class="truncate">Next: {props.text}</p>
@@ -365,7 +366,7 @@ export type AgentPromptProps = Omit<JSX.HTMLAttributes<HTMLParagraphElement>, 'c
 export function AgentPrompt(props: AgentPromptProps) {
   const rest = omit(props, 'class', 'children')
   return (
-    <p {...rest} data-agent-prompt class={[s.prompt, props.class]}>
+    <p {...rest} data-agent-prompt class={classes(s.prompt, props.class)}>
       {props.children}
     </p>
   )
@@ -381,7 +382,7 @@ export function AgentTurn(props: AgentTurnProps) {
   const rest = omit(props, 'children', 'actions', 'class')
   const actions = children(() => props.actions)
   return (
-    <div {...rest} class={[s.turn, props.class]}>
+    <div {...rest} class={classes(s.turn, props.class)}>
       <div class={s.turnBody} data-agent-turn-body>
         {props.children}
       </div>
@@ -455,14 +456,14 @@ export function AgentToolRow(props: AgentToolRowProps) {
   return (
     <div
       {...rest}
-      class={[s.tool, props.class]}
+      class={classes(s.tool, props.class)}
       data-state={open() ? 'open' : 'closed'}
       data-tone={tone()}
     >
       <div class={s.toolRow}>
         <button
           type="button"
-          class={[s.toolTrigger, !canExpand() && 'cursor-default']}
+          class={classes(s.toolTrigger, !canExpand() && 'cursor-default')}
           aria-expanded={canExpand() ? (open() ? 'true' : 'false') : undefined}
           disabled={!canExpand()}
           onClick={toggle}
@@ -489,7 +490,7 @@ export type AgentToolPathProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement
 export function AgentToolPath(props: AgentToolPathProps) {
   const rest = omit(props, 'path', 'class', 'type')
   return (
-    <button {...rest} type={props.type ?? 'button'} class={[s.toolPath, props.class]}>
+    <button {...rest} type={props.type ?? 'button'} class={classes(s.toolPath, props.class)}>
       {props.path}
     </button>
   )
@@ -511,7 +512,7 @@ export type AgentContextChipProps = Omit<
 export function AgentContextChip(props: AgentContextChipProps) {
   const rest = omit(props, 'label', 'icon', 'leading', 'onRemove', 'removeLabel', 'class')
   return (
-    <span {...rest} class={[s.chip, props.class]}>
+    <span {...rest} class={classes(s.chip, props.class)}>
       <Show when={props.icon}>
         <Icon name={props.icon!} size={11} class="shrink-0 text-[var(--salp-text-dimmed)]" />
       </Show>
@@ -537,7 +538,7 @@ export type AgentContextRowProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'tit
 export function AgentContextRow(props: AgentContextRowProps) {
   const rest = omit(props, 'class', 'children')
   return (
-    <div {...rest} class={[s.chipRow, props.class]}>
+    <div {...rest} class={classes(s.chipRow, props.class)}>
       {props.children}
     </div>
   )
@@ -555,7 +556,7 @@ export type AgentWelcomeProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'
 export function AgentWelcome(props: AgentWelcomeProps) {
   const rest = omit(props, 'title', 'description', 'starters', 'onStarter', 'children', 'class')
   return (
-    <div {...rest} class={[s.welcome, props.class]}>
+    <div {...rest} class={classes(s.welcome, props.class)}>
       <h3 class={s.welcomeTitle}>{props.title}</h3>
       <Show when={props.description}>
         <p class={s.welcomeCopy}>{props.description}</p>
@@ -582,7 +583,7 @@ export type AgentRequestCardProps = Omit<JSX.HTMLAttributes<HTMLElement>, 'title
 export function AgentRequestCard(props: AgentRequestCardProps) {
   const rest = omit(props, 'class', 'children')
   return (
-    <section {...rest} class={[s.request, props.class]}>
+    <section {...rest} class={classes(s.request, props.class)}>
       {props.children}
     </section>
   )
@@ -594,7 +595,7 @@ export type AgentTranscriptFrameProps = Omit<JSX.HTMLAttributes<HTMLDivElement>,
 export function AgentTranscriptFrame(props: AgentTranscriptFrameProps) {
   const rest = omit(props, 'class', 'children')
   return (
-    <div {...rest} class={[s.transcript, props.class]}>
+    <div {...rest} class={classes(s.transcript, props.class)}>
       {props.children}
     </div>
   )
@@ -615,7 +616,7 @@ export function AgentMessage(props: AgentMessageProps) {
     <article
       {...rest}
       data-agent-message={props.role}
-      class={[s.message, props.role === 'user' && 'flex justify-end', props.class]}
+      class={classes(s.message, props.role === 'user' && 'flex justify-end', props.class)}
     >
       {props.children}
     </article>

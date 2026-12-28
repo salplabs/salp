@@ -17,6 +17,7 @@ import { usePopupContainer } from './placement'
 import { Tooltip } from './tooltip'
 import type { Size } from '../primitives'
 import type { MenuDensity, MenuHeader, MenuItem, MenuProps } from './menu-types'
+import { classes } from '../classes'
 
 export type ContextMenuProps = Omit<
   MenuProps,
@@ -69,7 +70,7 @@ export function ContextMenu(props: ContextMenuProps) {
           trigger = element
         }}
         disabled={props.disabled}
-        class={[o.contextTrigger, props.triggerClass]}
+        class={classes(o.contextTrigger, props.triggerClass)}
         tabindex={props.disabled ? undefined : (props.triggerTabIndex ?? 0)}
         role="group"
         aria-label={props.ariaLabel}

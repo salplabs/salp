@@ -13,6 +13,7 @@ import { Tabs as UiTabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from '@ui
 import { callEvent } from './events'
 import { TabActionContext } from './tab-chrome'
 import { tabStyles as t } from './tabs.styles'
+import { classes } from './classes'
 export { TabLabel, TabAction, TabStatus } from './tab-chrome'
 export { TabStrip, type TabStripProps } from './tab-strip'
 export { TabGroupHeader, type TabGroupHeaderProps } from './tab-group-header'
@@ -52,7 +53,7 @@ export function TabsRoot(props: TabsRootProps) {
       <UiTabs
         {...rest}
         style={props.style || undefined}
-        class={[t.root, props.class]}
+        class={classes(t.root, props.class)}
         value={props.value}
         onValueChange={(value, details) => {
           if (props.disabled || value === null) return details.cancel()
@@ -124,7 +125,7 @@ export function TabList(props: TabListProps) {
           if (props.keyboardNavigation === false && NAVIGATION_KEYS.has(event.key))
             event.preventDefault()
         }}
-        class={[
+        class={classes(
           t.list,
           appearance.variant === 'strip'
             ? t.stripList
@@ -132,7 +133,7 @@ export function TabList(props: TabListProps) {
               ? t.panelList
               : t.segmentedList,
           props.class
-        ]}
+        )}
       >
         {appearance.variant === 'segmented' && (
           <TabsIndicator
@@ -229,7 +230,7 @@ function TabTriggerContent(props: TabTriggerProps) {
           if (props.selectOnPointerDown === false) event.preventDefault()
         }}
         data-active-surface={appearance?.variant === 'panel' ? appearance.activeSurface : undefined}
-        class={[
+        class={classes(
           t.trigger,
           appearance?.variant === 'strip'
             ? t.stripTrigger
@@ -242,7 +243,7 @@ function TabTriggerContent(props: TabTriggerProps) {
               : t.panelNeutralTrigger),
           appearance?.size === 'sm' && t.small,
           props.class
-        ]}
+        )}
         render={attributes => (
           <NativeTab
             {...merge(attributes as JSX.HTMLAttributes<HTMLElement>, {
@@ -285,7 +286,7 @@ export function TabPanel(props: TabPanelProps) {
       style={props.style || undefined}
       value={props.value}
       keepMounted={props.keepMounted}
-      class={[t.panel, props.padded && t.panelPadded, props.class]}
+      class={classes(t.panel, props.padded && t.panelPadded, props.class)}
     >
       {props.children}
     </TabsPanel>

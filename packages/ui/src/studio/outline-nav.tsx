@@ -8,6 +8,7 @@ import type { MenuItem } from '../overlays/menu-types'
 import { mergeOverlayTriggerProps, ToolbarButton } from '../toolbar'
 import { SortableItem, SortableList } from '../sortable-list'
 import { outlineNav } from './outline-nav.primitive'
+import { classes } from '../classes'
 
 const { Root: NavRoot, Item: NavItem } = createParts(outlineNav, { root: 'nav', item: 'button' })
 
@@ -107,12 +108,12 @@ function OutlineRow(props: { item: OutlineNavItem; current: boolean; compact?: b
         <Icon
           name={props.item.icon!}
           size="sm"
-          class={[
+          class={classes(
             'shrink-0',
             props.current && !props.item.iconTone
               ? 'text-[var(--salp-accent)]'
               : TONE[props.item.iconTone ?? 'default']
-          ]}
+          )}
         />
       </Show>
       <span class={props.compact ? 'sr-only' : 'min-w-0 flex-1 truncate'}>
@@ -131,10 +132,10 @@ function OutlineRow(props: { item: OutlineNavItem; current: boolean; compact?: b
       </Show>
       <Show when={props.item.count !== undefined && props.item.count !== ''}>
         <span
-          class={[
+          class={classes(
             'shrink-0 rounded px-1 font-mono text-3xs leading-4 tabular-nums',
             CHIP[props.item.countTone ?? 'default']
-          ]}
+          )}
         >
           {props.item.count}
         </span>
@@ -299,11 +300,11 @@ function SortableOutline(props: OutlineNavProps) {
               data-outline-item=""
               data-outline-id={id}
               onKeyDown={(event: KeyboardEvent) => menu.onRowKeyDown(event)}
-              class={[
+              class={classes(
                 ROW,
                 props.value === id ? CURRENT : RESTING,
                 'touch-none data-[grabbed]:relative data-[grabbed]:z-10 data-[grabbed]:ring-2 data-[grabbed]:ring-inset data-[grabbed]:ring-[var(--salp-accent)]/60 data-[dragging]:bg-[var(--salp-surface-elevated)] data-[dragging]:[transform:translate(var(--drag-x,0),var(--drag-y,0))]'
-              ]}
+              )}
             >
               <OutlineRow item={current()} current={props.value === id} />
             </SortableItem>
@@ -353,11 +354,11 @@ export function OutlineNav(props: OutlineNavProps) {
                     data-outline-id={item().id}
                     disabled={item().disabled}
                     aria-current={current() ? 'page' : undefined}
-                    class={[
+                    class={classes(
                       ROW,
                       current() ? CURRENT : RESTING,
                       props.compact && 'h-8 justify-center px-0'
-                    ]}
+                    )}
                     onClick={() => props.onValueChange(item().id)}
                     onKeyDown={(event: KeyboardEvent) => menu.onRowKeyDown(event)}
                   >

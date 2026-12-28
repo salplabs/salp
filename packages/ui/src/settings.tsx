@@ -2,6 +2,7 @@ import { children, createMemo, createUniqueId, For, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, Mark } from './primitives'
 import { ToolbarButton } from './toolbar'
+import { classes } from './classes'
 
 /** Splits text into plain and matched parts for every whitespace-separated query term. */
 export function highlightParts(
@@ -117,7 +118,7 @@ export function SettingGroup(props: SettingGroupProps) {
     <section
       {...rest}
       aria-labelledby={props.title ? `${id}-title` : undefined}
-      class={['salp-setting-group min-w-0', props.class]}
+      class={classes('salp-setting-group min-w-0', props.class)}
       data-slot="base"
     >
       <Show when={props.title || actions()}>
@@ -261,26 +262,26 @@ export function SettingRow(props: SettingRowProps) {
       data-modified={props.modified ? '' : undefined}
       data-highlighted={props.highlighted ? '' : undefined}
       data-disabled={props.disabled ? '' : undefined}
-      class={[
+      class={classes(
         'salp-setting-row salp-hover-scope group/setting relative flex min-w-0 scroll-mt-4 transition-[background-color,box-shadow] duration-[var(--salp-motion-slow)] motion-reduce:transition-none',
         ROW_DENSITY[density()],
         wraps() ? 'flex-row' : stacked() ? 'flex-col' : 'flex-col sm:flex-row sm:items-center',
         footer() && !wraps() && 'flex-wrap',
         'data-highlighted:bg-[color-mix(in_srgb,var(--salp-accent)_9%,transparent)] data-highlighted:shadow-[inset_3px_0_0_var(--salp-accent)] data-disabled:opacity-60',
         props.class
-      ]}
+      )}
     >
       <Show when={density() !== 'nested'}>
         <span
           aria-hidden="true"
-          class={[
+          class={classes(
             'absolute start-0 w-0.5 rounded-full bg-[var(--salp-accent)] opacity-0 transition-opacity group-data-modified/setting:opacity-100',
             wraps() ? 'inset-y-2' : 'inset-y-3'
-          ]}
+          )}
           data-slot="marker"
         />
       </Show>
-      <div class={['min-w-0 flex-1', wraps() && 'basis-40']} data-slot="text">
+      <div class={classes('min-w-0 flex-1', wraps() && 'basis-40')} data-slot="text">
         <Show when={breadcrumb()}>
           <div
             class="mb-0.5 flex min-w-0 items-center gap-1 text-3xs text-[var(--salp-text-dimmed)]"
@@ -324,10 +325,10 @@ export function SettingRow(props: SettingRowProps) {
         <Show when={props.description}>
           <p
             id={`${id}-description`}
-            class={[
+            class={classes(
               'text-xs text-[var(--salp-text-muted)]',
               wraps() ? 'truncate' : 'mt-0.5 max-w-prose leading-5'
-            ]}
+            )}
             data-slot="description"
           >
             <HighlightText text={props.description!} query={props.query} />
@@ -341,10 +342,10 @@ export function SettingRow(props: SettingRowProps) {
       </div>
       <Show when={control()}>
         <div
-          class={[
+          class={classes(
             'flex min-w-0 items-center',
             wraps() ? 'gap-1' : stacked() ? 'w-full' : 'shrink-0 sm:max-w-[45%] sm:justify-end'
-          ]}
+          )}
           data-slot="control"
         >
           {control()}

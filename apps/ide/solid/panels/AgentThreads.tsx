@@ -7,7 +7,8 @@ import {
   TreeActionButton,
   TreeIcon,
   TreeIndent,
-  TreeRow
+  TreeRow,
+  classes
 } from '@salpland/ui'
 import { formatRelativeTime } from '~/utils/relativeTime'
 import { THREAD_ICONS, THREAD_TONES, TONE_COLORS } from '../agent/threadTone'
@@ -101,10 +102,10 @@ export function AgentThreads(props: {
                       <Icon
                         name="chevron-right"
                         size={13}
-                        class={[
+                        class={classes(
                           'transition-transform duration-[var(--salp-motion-normal)] motion-reduce:transition-none',
                           context.item.expanded && 'rotate-90'
-                        ]}
+                        )}
                       />
                     </button>
                   </Show>
@@ -206,12 +207,12 @@ export function AgentThreads(props: {
             fallback={
               <span class="flex min-w-0 flex-col leading-[18px]">
                 <span
-                  class={[
+                  class={classes(
                     'truncate',
                     // Bold until read, like a mail.
                     (context.item.status || context.item.review) &&
                       'font-medium text-[var(--salp-text-highlighted)]'
-                  ]}
+                  )}
                 >
                   {context.item.title}
                 </span>

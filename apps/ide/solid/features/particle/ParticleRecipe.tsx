@@ -4,7 +4,7 @@ import {
   type ParticleSectionDefinition
 } from '@salpland/editor-particle'
 import { uniqueKey } from '@salpland/json-source'
-import { Badge, Button, InspectorSection, Menu, ToolbarButton } from '@salpland/ui'
+import { Badge, Button, InspectorSection, Menu, ToolbarButton, classes } from '@salpland/ui'
 import { Dynamic } from '@solidjs/web'
 import { For, Show } from 'solid-js'
 import { useParticle } from './ParticleContext'
@@ -110,12 +110,12 @@ function RecipeSection(props: { definition: ParticleSectionDefinition }) {
         {problem => (
           <p
             role={problem().severity === 'error' ? 'alert' : 'status'}
-            class={[
+            class={classes(
               'text-2xs',
               problem().severity === 'error'
                 ? 'text-[var(--salp-danger)]'
                 : 'text-[var(--salp-warning)]'
-            ]}
+            )}
           >
             {problem().message}
           </p>

@@ -5,6 +5,7 @@ import { Field } from './field'
 import { FieldContext } from './shared'
 import { scrubPrecision, startNumberScrub } from './number-scrub'
 import { evaluateNumberExpression, formatStudioNumber } from './number-expression'
+import { classes } from '../classes'
 
 export type NumberScrubFieldProps = {
   /** Accessible name, for example `Origin X`; a visible `label` names the field instead. */
@@ -171,7 +172,7 @@ function AxisNumberControl(props: NumberScrubFieldProps) {
       data-size={size()}
       data-invalid={invalid() || undefined}
       data-scrubbing={scrubbing() || undefined}
-      class={[
+      class={classes(
         'group/scrub flex min-w-0 items-center overflow-hidden rounded-md border bg-[var(--salp-surface)] transition-colors',
         HEIGHT[size()],
         invalid() || field?.['aria-invalid']
@@ -181,18 +182,18 @@ function AxisNumberControl(props: NumberScrubFieldProps) {
             : 'border-[var(--salp-border)] hover:border-[var(--salp-border-accented)] focus-within:border-[var(--salp-accent)] transition-[background-color,border-color,color,box-shadow,opacity] duration-[var(--salp-motion-fast)] ease-out motion-reduce:transition-none',
         props.disabled && 'opacity-50',
         props.class
-      ]}
+      )}
     >
       <span
         aria-hidden="true"
         data-slot="scrub-handle"
-        class={[
+        class={classes(
           'flex h-full shrink-0 select-none items-center justify-center text-3xs font-semibold touch-none',
           HANDLE[size()],
           blocked()
             ? 'cursor-default'
             : 'cursor-ew-resize hover:bg-[var(--salp-state-hover)] transition-[background-color,border-color,color,box-shadow,opacity] duration-[var(--salp-motion-fast)] ease-out motion-reduce:transition-none'
-        ]}
+        )}
         style={{ color: props.color ?? 'var(--salp-text-muted)' }}
         onPointerDown={begin}
       >

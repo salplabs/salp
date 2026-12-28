@@ -1,6 +1,7 @@
 import { children, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { TabGroupHeader, type TabGroupHeaderProps } from './tab-group-header'
+import { classes } from './classes'
 
 type HeaderIdentity =
   | 'label'
@@ -50,11 +51,11 @@ export function TabGroup(props: TabGroupProps) {
       role={props.role ?? 'group'}
       aria-label={props['aria-label'] ?? props.label}
       data-tab-group-expanded={props.expanded}
-      class={[
+      class={classes(
         'relative inline-flex h-full shrink-0 items-stretch gap-px rounded-t-lg',
         { 'bg-[color-mix(in_srgb,var(--salp-accent)_5%,transparent)]': props.expanded },
         props.class
-      ]}
+      )}
     >
       <Show when={props.expanded} fallback={<GroupContents>{props.collapsed}</GroupContents>}>
         <TabGroupHeader

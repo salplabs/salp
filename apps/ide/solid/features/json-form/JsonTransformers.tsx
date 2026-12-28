@@ -7,7 +7,8 @@ import {
   DisclosureTrigger,
   Icon,
   Menu,
-  Textarea
+  Textarea,
+  classes
 } from '@salpland/ui'
 import type {
   JsonTransformers as TransformerState,
@@ -77,10 +78,9 @@ export function JsonTransformers(props: {
             <Icon
               name="chevron-right"
               size={12}
-              class={[
-                'shrink-0 text-[var(--salp-text-muted)] transition-transform',
-                { 'rotate-90': open() }
-              ]}
+              class={classes('shrink-0 text-[var(--salp-text-muted)] transition-transform', {
+                'rotate-90': open()
+              })}
             />
             <h3 class="shrink-0 text-xs font-medium text-[var(--salp-text-highlighted)]">
               Transformers

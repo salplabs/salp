@@ -3,6 +3,7 @@ import { For, Show } from 'solid-js'
 import { TooltipArea } from '../tooltip-area'
 import { ToolbarToggleButton } from '../toolbar'
 import { SegmentedControl } from './segmented-control'
+import { classes } from '../classes'
 
 export type ValueKindOption<T extends string> = {
   value: T
@@ -53,20 +54,20 @@ export function ValueKindField<T extends string>(props: ValueKindFieldProps<T>) 
     <div data-slot="value-kind-field" role="group" aria-label={props.label} class="min-w-0">
       <div class="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)_auto] items-start gap-x-1.5">
         <TooltipArea
-          class={[
+          class={classes(
             'truncate text-2xs leading-6 text-[var(--salp-text-muted)]',
             props.wide && 'col-span-2'
-          ]}
+          )}
           content={props.implied ? `${props.label} (Default)` : props.label}
         >
           {props.label}
         </TooltipArea>
         <div
-          class={[
+          class={classes(
             'flex min-w-0 flex-col gap-1',
             props.wide && 'order-last col-span-3',
             props.implied && 'opacity-60'
-          ]}
+          )}
         >
           {props.children}
           {props.preview}

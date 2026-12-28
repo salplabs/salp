@@ -5,7 +5,7 @@
  * entities whose scale or collision box changes.
  */
 import { createMemo, Loading, Show } from 'solid-js'
-import { MediaThumb, Skeleton } from '@salpland/ui'
+import { MediaThumb, Skeleton, classes } from '@salpland/ui'
 import type { FeatureVisual } from '@salpland/ide-runtime/protocol'
 import type { FeatureInspection, FeaturePlanResult } from '~/shared/featurePlanning'
 import { visualPaths } from '~/shared/preview/featureThumbnails'
@@ -67,7 +67,7 @@ export function DraftPreview(props: {
   )
   const name = () => studio.draft()?.name.trim() || props.inspection.base.displayName
   return (
-    <div class={['flex flex-col gap-2', props.class]}>
+    <div class={classes('flex flex-col gap-2', props.class)}>
       <Show when={preview()} fallback={<NoPreview icon={props.icon} />}>
         {current => (
           <Loading fallback={<Skeleton class="aspect-square w-full rounded-lg" />}>
