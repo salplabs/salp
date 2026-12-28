@@ -29,6 +29,8 @@ export class Glyphs {
       typeof OffscreenCanvas === 'undefined'
         ? document.createElement('canvas').getContext('2d')
         : new OffscreenCanvas(1, 1).getContext('2d')
+    // Some browsers round the widths of small text otherwise.
+    if (this.context) this.context.textRendering = 'geometricPrecision'
   }
 
   get count(): number {
@@ -59,9 +61,9 @@ export class Glyphs {
     }
     let width = cluster.length * FONT_SIZE * 0.55
     if (this.context) {
-      // Measured large, because browsers round the widths of small text.
-      this.context.font = fontOf(this.family, weight, FONT_SIZE * 8)
-      width = this.context.measureText(cluster).width / 8
+      // System fonts are wider in small sizes, so a large text would tell a wrong width.
+      this.context.font = fontOf(this.family, weight, FONT_SIZE)
+      width = this.context.measureText(cluster).width
     }
     this.advances[glyph] = width
     return glyph

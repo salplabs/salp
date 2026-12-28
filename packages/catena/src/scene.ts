@@ -84,6 +84,8 @@ export const HEADERS_SCALE = 0.22
 export interface Surface {
   readonly element: HTMLElement
   setTheme(theme: Theme): void
+  /** A font finished loading. */
+  readFont?(): void
   /** CSS pixels and device pixels per CSS pixel. */
   resize(width: number, height: number, density: number): void
   /** Returns whether it needs another frame, for example because glyphs are missing. */

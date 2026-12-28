@@ -1,27 +1,11 @@
-import type { Gpu, Screen as GpuScreen } from '@salpland/pegea/gpu'
-import { connectGpu, Screen } from '@salpland/pegea/gpu'
-import {
-  type Changes,
-  FRAME,
-  type Graph,
-  NONE,
-  SLOT_BITS,
-  FRAME_HEADER,
-  HEADER,
-  ROW
-} from '../graph'
+import { connectGpu, returnScreen, takeScreen, type Gpu, type Screen } from '@salpland/gpu'
+import { type Changes, FRAME, type Graph, NONE } from '../graph'
 import { nodesIn } from '../geometry'
-import {
-  FONT_SIZE,
-  HEADERS_SCALE,
-  type Scene,
-  type Surface,
-  TEXT_INSET,
-  type Theme
-} from '../scene'
-import { grown, Ranges, type SlotSet } from '../slots'
-import { BOLD, Glyphs } from '../text'
+import { FONT_SIZE, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
+import type { SlotSet } from '../slots'
+import { Glyphs } from '../text'
 import { Atlas } from './atlas'
+import { Letters } from './letters'
 import {
   ACCENT,
   ALARM,
@@ -32,12 +16,10 @@ import {
   HEAD,
   KINDS,
   MUTED,
-  PARTS,
   PINS,
   SCENE_SIZE,
   SETTINGS,
   SHADER,
-  SMALL,
   TEXT,
   WIRE_STEPS,
   WIRES
@@ -229,9 +211,9 @@ export class GpuSurface implements Surface {
 
   private readonly device: GPUDevice
   private readonly changes: Changes
-  private screen: GpuScreen | undefined
+  private screen: Screen | undefined
   /** Stays below the new one until that has something to show. */
-  private lastScreen: GpuScreen | undefined
+  private lastScreen: Screen | undefined
   private depth: GPUTexture | undefined
   private depthView: GPUTextureView | undefined
   private width = 0
@@ -258,14 +240,7 @@ export class GpuSurface implements Surface {
   private glyphGroup: GPUBindGroup | undefined
   private glyphRevision = -1
 
-  /** The glyphs of all texts. Every node has a range, and those of a header come first. */
-  private letter = new Int32Array(GLYPH * 1024)
-  private readonly letterRanges = new Ranges()
-  private firstLetter = new Int32Array(64)
-  private letterCount = new Int32Array(64)
-  private letterRoom = new Int32Array(64)
-  private readonly changedLetters = { first: Infinity, last: 0 }
-  private readonly line = new Int32Array(256)
+  private readonly texts: Letters
 
   private readonly attachment: GPURenderPassColorAttachment = {
     view: undefined as unknown as GPUTextureView,
@@ -306,7 +281,8 @@ export class GpuSurface implements Surface {
     this.rows = new Mirror(device, STORAGE, 4096)
     this.wires = new Mirror(device, VERTEX, 4096)
     this.visible = new Mirror(device, VERTEX, 4096)
-    this.letters = new Mirror(device, VERTEX, this.letter.byteLength)
+    this.texts = new Letters(graph)
+    this.letters = new Mirror(device, VERTEX, this.texts.data.byteLength)
   }
 
   setTheme(theme: Theme): void {
@@ -329,7 +305,13 @@ export class GpuSurface implements Surface {
       0
     )
     if (this.glyphs?.family === theme.font) return
-    this.glyphs = new Glyphs(theme.font)
+    this.readFont(theme.font)
+  }
+
+  /** Lays out all texts again, because the font changed. */
+  readFont(family = this.glyphs?.family): void {
+    if (!family) return
+    this.glyphs = new Glyphs(family)
     for (const atlas of this.atlases) atlas.dispose()
     this.atlases = []
     this.atlas = undefined
@@ -344,7 +326,7 @@ export class GpuSurface implements Surface {
     if (this.screen?.fits(this.width, this.height)) return
     if (this.lastScreen) this.screen?.dispose()
     else this.lastScreen = this.screen
-    const screen = (this.screen = new Screen(this.gpu, this.width, this.height))
+    const screen = (this.screen = takeScreen(this.gpu, this.width, this.height))
     const { canvas } = screen
     canvas.style.width = `${canvas.width / density}px`
     canvas.style.height = `${canvas.height / density}px`
@@ -361,7 +343,7 @@ export class GpuSurface implements Surface {
   draw(scene: Scene): boolean {
     const { screen, glyphs, device, programs, graph } = this
     if (!screen || !glyphs) return false
-    this.layoutTexts(glyphs)
+    this.texts.layout(this.changes.contents, glyphs)
     this.upload()
     const isSharp = this.pickAtlas(scene, glyphs)
     this.writeSettings(scene, isSharp)
@@ -418,7 +400,7 @@ export class GpuSurface implements Surface {
 
   dispose(): void {
     this.graph.unwatch(this.changes)
-    this.screen?.dispose()
+    if (this.screen) returnScreen(this.gpu, this.screen)
     this.lastScreen?.dispose()
     this.depth?.destroy()
     this.uniform.destroy()
@@ -493,18 +475,15 @@ export class GpuSurface implements Surface {
     }
     if (this.wires.fit(graph.wire)) queue.writeBuffer(this.wires.buffer, 0, graph.wire)
     else this.wires.send(graph.wire, wires, 2)
-    const { first, last } = this.changedLetters
-    if (this.letters.fit(this.letter)) queue.writeBuffer(this.letters.buffer, 0, this.letter)
-    else if (last > first)
-      queue.writeBuffer(
-        this.letters.buffer,
-        first * GLYPH * 4,
-        this.letter,
-        first * GLYPH,
-        (last - first) * GLYPH
-      )
-    this.changedLetters.first = Infinity
-    this.changedLetters.last = 0
+    const { data, changed } = this.texts
+    if (this.letters.fit(data)) queue.writeBuffer(this.letters.buffer, 0, data)
+    else
+      for (let at = 0; at < changed.length; at += 2) {
+        const first = changed[at]! * GLYPH
+        const size = changed[at + 1]! * GLYPH - first
+        queue.writeBuffer(this.letters.buffer, first * 4, data, first, size)
+      }
+    changed.length = 0
   }
 
   /** Returns whether the glyphs are in the size that they are shown in. */
@@ -578,7 +557,8 @@ export class GpuSurface implements Surface {
 
   /** One call to draw for all visible nodes whose glyphs are close to each other in memory. */
   private drawLetters(pass: GPURenderPassEncoder, count: number, scale: number): void {
-    const { shown, firstLetter, letterCount } = this
+    const { shown } = this
+    const { first: firstLetter, count: letterCount } = this.texts
     const end = scale < HEADERS_SCALE ? this.shownFrames : count
     // Nodes that were added together are next to each other, so sorting is not worth it.
     let start = 0
@@ -596,96 +576,6 @@ export class GpuSurface implements Surface {
       }
     }
     if (stop) pass.draw(4, stop - start, 0, start)
-  }
-
-  private layoutTexts(glyphs: Glyphs): void {
-    const { list, count } = this.changes.contents
-    for (let at = 0; at < count; at++) this.layoutText(list[at]!, glyphs)
-  }
-
-  private written = 0
-
-  private layoutText(node: number, glyphs: Glyphs): void {
-    const { graph } = this
-    if (node >= this.firstLetter.length) {
-      this.firstLetter = grown(this.firstLetter, node + 1)
-      this.letterCount = grown(this.letterCount, node + 1)
-      this.letterRoom = grown(this.letterRoom, node + 1)
-    }
-    const isLive = graph.isLive(node)
-    const rows = isLive ? graph.rowCount[node]! : 0
-    const firstRow = graph.firstRow[node]!
-    let needed = 0
-    for (let row = firstRow; row < firstRow + rows; row++)
-      needed +=
-        graph.strings.text(graph.label[row]!).length +
-        graph.strings.text(graph.detail[row]!).length +
-        2
-    const room = this.letterRoom[node]!
-    if (needed > room || !isLive) {
-      const next = needed ? Math.max(8, Ranges.sizeFor(needed)) : 0
-      if (room) this.letterRanges.release(this.firstLetter[node]!, room)
-      this.firstLetter[node] = next ? this.letterRanges.take(next) : 0
-      this.letterRoom[node] = next
-      if (this.letterRanges.end * GLYPH > this.letter.length)
-        this.letter = grown(this.letter, this.letterRanges.end * GLYPH)
-    }
-    const first = this.firstLetter[node]!
-    const before = needed > room ? 0 : this.letterCount[node]!
-    this.written = first
-    const isFrame = graph.hasFlag(node, FRAME)
-    const width = graph.box[node * 4 + 2]!
-    const header = isFrame ? FRAME_HEADER : HEADER
-    for (let index = 0; index < rows; index++) {
-      const row = firstRow + index
-      const top = index ? header + (index - 0.5) * ROW : header / 2
-      const small = index ? SMALL : 0
-      const label = graph.strings.text(graph.label[row]!)
-      const detail = graph.strings.text(graph.detail[row]!)
-      // Both get what they need, but the detail at most half of the row.
-      let used = 0
-      if (detail) {
-        const count = glyphs.layout(
-          detail,
-          0,
-          (width - TEXT_INSET * 2) * (label ? 0.55 : 1),
-          this.line
-        )
-        used = glyphs.width
-        this.write(node, count, width - TEXT_INSET - used, top, MUTED | small, glyphs)
-        used += 8
-      }
-      const weight = index ? 0 : BOLD
-      const count = glyphs.layout(label, weight, width - TEXT_INSET * 2 - used, this.line)
-      this.write(node, count, TEXT_INSET, top, (index ? MUTED : TEXT) | small, glyphs)
-    }
-    const count = this.written - first
-    if (before > count) this.letter.fill(0, this.written * GLYPH, (first + before) * GLYPH)
-    this.letterCount[node] = count
-    const { changedLetters } = this
-    changedLetters.first = Math.min(changedLetters.first, first)
-    changedLetters.last = Math.max(changedLetters.last, first + Math.max(count, before))
-  }
-
-  private write(
-    node: number,
-    count: number,
-    left: number,
-    middle: number,
-    paint: number,
-    glyphs: Glyphs
-  ): void {
-    const { letter, line } = this
-    const top = Math.round((middle + FONT_SIZE * 0.36) * PARTS) << 16
-    let at = this.written * GLYPH
-    for (let index = 0; index < count; index++) {
-      const glyph = line[index]!
-      letter[at++] = node | (paint << SLOT_BITS)
-      letter[at++] = Math.max(0, Math.round(left * PARTS)) | top
-      letter[at++] = glyph
-      left += glyphs.advances[glyph]!
-    }
-    this.written += count
   }
 }
 

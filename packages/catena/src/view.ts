@@ -13,7 +13,7 @@ import {
 } from './graph'
 import { nodeAt, nodesIn, pinAt, rowAt, wireAt } from './geometry'
 import { DomSurface } from './dom/domSurface'
-import { createGpuSurface } from './gpu/gpuSurface'
+import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
 import { Scene, type Surface, type Theme } from './scene'
 
 export const GRID_STEP = 20
@@ -29,6 +29,11 @@ const REST_MS = 120
 /** The canvas moves along when something is dragged this close to its edge, in CSS pixels. */
 const EDGE = 28
 const GLIDE_MS = 160
+/**
+ * A GPU that fails this soon is broken. One that was fine for longer, for example until the computer
+ * slept, is used again.
+ */
+const SHORTEST_LIFE_MS = 10_000
 
 /** What the owner of the graph decides. All positions are on the canvas. */
 export interface Host {
@@ -50,6 +55,8 @@ export interface Host {
   open?(node: number, row: number, x: number, y: number): void
   menu?(event: MouseEvent, node: number, pin: number, wire: number, x: number, y: number): void
   disconnect?(wire: number): void
+  /** Alt and a click on a pin with wires. */
+  disconnectPin?(pin: number): void
   /** One end of a wire was put on another pin. `from` and `to` are the pins it should have. */
   moveWire?(wire: number, from: number, to: number, event: PointerEvent): void
   /** The camera came to rest. */
@@ -77,9 +84,13 @@ export class GraphView {
   readonly scene: Scene
   isReadonly = false
   isSnapping = true
+  /** Shows all nodes as soon as there are some and the view has a size. */
+  shouldFit = false
   private surface: Surface
+  private wantsGpu = false
+  private densityQuery: MediaQueryList | undefined
   private theme: Theme | undefined
-  private density = 1
+  private density = devicePixelRatio || 1
   private frame = 0
   private restTimer: ReturnType<typeof setTimeout> | undefined
   private isDisposed = false
@@ -136,19 +147,51 @@ export class GraphView {
       this.resizes = new ResizeObserver(() => this.measure())
       this.resizes.observe(element)
     }
+    this.watchDensity()
+    document.fonts?.addEventListener('loadingdone', this.onFonts)
   }
 
-  /** Has the GPU draw from now on, if there is one. */
-  async useGpu(): Promise<boolean> {
-    const surface = await createGpuSurface(this.graph)
-    if (!surface) return false
-    if (this.isDisposed) {
-      surface.dispose()
+  /** The window moved to a display with other pixels, or the page was zoomed. */
+  private readonly watchDensity = (): void => {
+    this.densityQuery?.removeEventListener('change', this.watchDensity)
+    if (this.isDisposed || typeof matchMedia === 'undefined') return
+    this.densityQuery = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    this.densityQuery.addEventListener('change', this.watchDensity)
+    if (this.density !== devicePixelRatio) this.measure()
+  }
+
+  private readonly onFonts = (): void => {
+    this.surface.readFont?.()
+    this.invalidate()
+  }
+
+  /** Has the GPU draw from now on, if there is one, or the DOM. Resolves to whether the GPU does. */
+  async useGpu(isWanted = true): Promise<boolean> {
+    this.wantsGpu = isWanted
+    if (isWanted === this.isGpu) return isWanted
+    if (!isWanted) {
+      this.setSurface(new DomSurface(this.graph))
       return false
     }
-    this.setSurface(surface)
+    let surface: GpuSurface | null = null
+    try {
+      surface = await createGpuSurface(this.graph)
+      if (!surface) return false
+      if (this.isDisposed || !this.wantsGpu || this.isGpu) {
+        surface.dispose()
+        return this.isGpu
+      }
+      this.setSurface(surface)
+    } catch (error) {
+      console.warn('The DOM draws this graph, because the GPU could not.', error)
+      if (surface && this.surface === surface) this.setSurface(new DomSurface(this.graph))
+      return false
+    }
+    const startedAt = performance.now()
     void surface.lost.then(() => {
-      if (this.surface === surface && !this.isDisposed) this.setSurface(new DomSurface(this.graph))
+      if (this.surface !== surface || this.isDisposed) return
+      this.setSurface(new DomSurface(this.graph))
+      if (performance.now() - startedAt > SHORTEST_LIFE_MS) void this.useGpu()
     })
     return true
   }
@@ -195,6 +238,10 @@ export class GraphView {
   /** Does everything a frame does, now. */
   draw(): void {
     if (!this.scene.width || !this.scene.height) return
+    if (this.shouldFit && this.graph.nodeCount) {
+      this.shouldFit = false
+      this.fit(false, false)
+    }
     this.glide()
     this.forget()
     this.track()
@@ -378,11 +425,7 @@ export class GraphView {
     scene.selectedWire = scene.selectedRow = NONE
     if (hoveredPin !== NONE && !this.isReadonly) {
       if (event.altKey) {
-        while (graph.firstWire[hoveredPin] !== NONE && this.host.disconnect) {
-          const wire = graph.firstWire[hoveredPin]!
-          this.host.disconnect(wire)
-          if (graph.firstWire[hoveredPin] === wire) break
-        }
+        if (graph.firstWire[hoveredPin] !== NONE) this.host.disconnectPin?.(hoveredPin)
         this.invalidate()
         return
       }
@@ -788,6 +831,14 @@ export class GraphView {
     }
   }
 
+  /** Where the pointer is on the canvas, or the middle of the view if it is elsewhere. */
+  get pointerPlace(): { x: number; y: number } {
+    const { scene, isInside } = this
+    const x = isInside ? this.pointerX : scene.width / 2
+    const y = isInside ? this.pointerY : scene.height / 2
+    return { x: scene.x + x / scene.scale, y: scene.y + y / scene.scale }
+  }
+
   selectNone(): void {
     const { graph } = this
     for (let at = 0; at < graph.nodeCount; at++) graph.setFlag(graph.order[at]!, SELECTED, false)
@@ -798,6 +849,8 @@ export class GraphView {
     cancelAnimationFrame(this.frame)
     clearTimeout(this.restTimer)
     this.resizes?.disconnect()
+    this.watchDensity()
+    document.fonts?.removeEventListener('loadingdone', this.onFonts)
     this.surface.dispose()
     this.element.remove()
   }
