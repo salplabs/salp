@@ -166,6 +166,7 @@ pub(crate) fn range_format_edit_with_index(
     requested: Range,
     line_index: &LineIndex,
     source_tokens: Option<&[JsonSourceToken]>,
+    strings: Option<&crate::formatting::embedded::Strings>,
 ) -> Option<Vec<TextEdit>> {
     if source == formatted || requested.start > requested.end {
         return None;
@@ -211,7 +212,13 @@ pub(crate) fn range_format_edit_with_index(
         if !tokens[first..past]
             .iter()
             .zip(&mapped[first..past])
-            .all(|(a, b)| a.kind == b.kind && source[a.range.clone()] == formatted[b.range.clone()])
+            .all(|(a, b)| {
+                a.kind == b.kind
+                    && strings
+                        .and_then(|s| s.get(a.range.start))
+                        .unwrap_or(&source[a.range.clone()])
+                        == &formatted[b.range.clone()]
+            })
         {
             return None;
         }

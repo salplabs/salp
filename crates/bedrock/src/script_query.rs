@@ -318,7 +318,7 @@ pub fn script_format_literals(
     }) { return; }
     let allocator = Allocator::default();
     let mut literals = Vec::new();
-    queries.visit(&allocator, path, source, |index, hit| {
+    queries.visit(&allocator, path, source, true, |index, hit| {
         let language = if queries.instruction_index(index) == COMMAND_QUERY as usize {
             ScriptLanguage::Command
         } else {
@@ -576,7 +576,7 @@ impl CompiledScriptQueries {
     pub(crate) fn execute(&self, file_path: &str, source: &str) -> Vec<Vec<ScriptQueryHit>> {
         let mut hits = vec![Vec::new(); self.queries.len()];
         let allocator = Allocator::default();
-        self.visit(&allocator, file_path, source, |index, hit| {
+        self.visit(&allocator, file_path, source, false, |index, hit| {
             hits[index].push(ScriptQueryHit {
                 value: hit.value.to_owned(),
                 range: hit.range,
@@ -590,13 +590,21 @@ impl CompiledScriptQueries {
         allocator: &'a Allocator,
         file_path: &str,
         source: &'a str,
+        formatting: bool,
         hit: impl FnMut(usize, ScriptQueryHit<&'a str>),
     ) {
         if self.queries.is_empty() || source.is_empty() {
             return;
         }
         let parsed = Parser::new(allocator, source, source_type(file_path)).parse();
-        QueryCollector { program: self, hit }.visit_program(&parsed.program);
+        let objects =
+            formatting.then(|| salp_language_analysis::LocalObjects::collect(&parsed.program));
+        QueryCollector {
+            program: self,
+            hit,
+            objects,
+        }
+        .visit_program(&parsed.program);
     }
 
     fn bucket(&mut self, query_index: u16, root: PatternRef) {
@@ -804,9 +812,6 @@ impl CompiledScriptQueries {
             Expression::StaticMemberExpression(member) => {
                 self.match_member(pattern, member.property.name.as_str(), &member.object)
             }
-            Expression::PrivateFieldExpression(member) => {
-                self.match_member(pattern, member.field.name.as_str(), &member.object)
-            }
             _ => false,
         }
     }
@@ -1008,11 +1013,19 @@ fn compile_name(constraint: Option<&NameConstraint>) -> NameTest {
 
 struct QueryCollector<'a, F> {
     program: &'a CompiledScriptQueries,
+    objects: Option<salp_language_analysis::LocalObjects<'a>>,
     hit: F,
 }
 
 impl<'a, F: FnMut(usize, ScriptQueryHit<&'a str>)> Visit<'a> for QueryCollector<'_, F> {
     fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
+        if let (Some(objects), Expression::StaticMemberExpression(member)) =
+            (&self.objects, node.callee.get_inner_expression())
+        {
+            if objects.contains(&member.object) {
+                return walk::walk_call_expression(self, node);
+            }
+        }
         let len = self.program.call_queries.len();
         for offset in 0..len {
             let query_index = self.program.call_queries[offset];

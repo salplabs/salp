@@ -1996,7 +1996,7 @@ fn formatting_embedded_scripts_and_animation_strings() {
     support::write(
         &cwd,
         "config.json",
-        r#"{"name":"format","packs":{"behaviorPack":"BP"}}"#,
+        r#"{"name":"format","packs":{"behaviorPack":"BP","resourcePack":"assets"}}"#,
     );
     support::write(
         &cwd,
@@ -2020,7 +2020,15 @@ fn formatting_embedded_scripts_and_animation_strings() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    run(&["fmt", "BP"]);
+    support::write(
+        &cwd,
+        "assets/animations/a.json",
+        r#"{"animations":{"animation.a":{"blend_weight":"q.life_time>0"}}}"#,
+    );
+    run(&["fmt", "BP", "assets"]);
+    assert!(fs::read_to_string(cwd.join("assets/animations/a.json"))
+        .unwrap()
+        .contains("q.life_time > 0"));
     let animation = cwd.join("BP/animations/demo.json");
     assert!(fs::read_to_string(&animation)
         .unwrap()

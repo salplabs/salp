@@ -189,3 +189,34 @@ fn empty_object_and_array_values_place_the_cursor_inside() {
         assert_eq!(item["insertTextFormat"], 2);
     }
 }
+
+#[test]
+fn embedded_formatting_reaches_scripts_and_selected_literals() {
+    let mut server = Dispatcher::try_new().unwrap();
+    for (uri, language, source, expected) in [
+        (
+            "file:///workspace/BP/scripts/main.ts",
+            "typescript",
+            "player.runCommand('tag  @s add test');",
+            "tag @s add test",
+        ),
+        (
+            "file:///workspace/BP/animations/a.json",
+            "json",
+            r#"{"animations":{"animation.a":{"timeline":{"0":"v.x=1;"}}}}"#,
+            "v.x = 1;",
+        ),
+    ] {
+        server.handle(notification(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"languageId":language,"version":1,"text":source}}),
+        ));
+        for method in ["textDocument/formatting", "textDocument/rangeFormatting"] {
+            let result=server.handle(request(2,method,json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":source.len()}}})));
+            assert!(
+                result[0]["result"].to_string().contains(expected),
+                "{method} {result:?}"
+            );
+        }
+    }
+}

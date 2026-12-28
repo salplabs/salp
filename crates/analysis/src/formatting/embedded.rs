@@ -5,7 +5,7 @@ use salp_bedrock_catalog::{EmbeddedLanguages, EmbeddedRule};
 use salp_json::JsonDocument;
 
 #[derive(Default)]
-pub(super) struct Strings {
+pub(crate) struct Strings {
     // One word per 32 source bytes. High bits index the first edit
     // in the block, low bits mark opening quotes with replacements.
     blocks: Vec<u64>,
@@ -67,9 +67,24 @@ impl Strings {
 }
 
 pub(crate) fn script(path: &str, source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut copied = 0;
+    script_edits(path, source, |range, text| {
+        out.push_str(&source[copied..range.start]);
+        out.push_str(text);
+        copied = range.end;
+    });
+    out.push_str(&source[copied..]);
+    out
+}
+
+pub(crate) fn script_edits(
+    path: &str,
+    source: &str,
+    mut emit: impl FnMut(std::ops::Range<usize>, &str),
+) {
     let mut scratch = String::new();
     let mut molang = salp_molang::parser::ExpressionFormatter::default();
-    let mut out = String::with_capacity(source.len());
     let mut copied = 0;
     script_format_literals(path, source, |language, value, range| {
         if range.start <= copied || !rewrite(&mut molang, language, value, &mut scratch) {
@@ -79,17 +94,17 @@ pub(crate) fn script(path: &str, source: &str) -> String {
         if !matches!(quote, b'\'' | b'"') || source.as_bytes().get(range.end) != Some(&quote) {
             return;
         }
-        out.push_str(&source[copied..range.start]);
+        copied = range.end;
         if &source[range.clone()] == value {
             // Whitespace changes cannot introduce a quote or backslash.
-            out.push_str(&scratch);
+            emit(range, &scratch);
         } else {
-            out.push_str(&crate::documents::escaped_script_string(&scratch, quote));
+            emit(
+                range,
+                &crate::documents::escaped_script_string(&scratch, quote),
+            );
         }
-        copied = range.end;
     });
-    out.push_str(&source[copied..]);
-    out
 }
 
 fn rewrite(
@@ -175,6 +190,8 @@ mod tests {
     #[test]
     fn script_edits_only_static_arguments() {
         let source = r#"const untouched = 'say  hi';
+const logger = { runCommand(s) { console.log(s); } }; logger.runCommand("keep  spaces");
+class Local { #runCommand(s) {} f() { this.#runCommand('tag  @s add demo'); } }
 player.runCommand('tag  @s   add  demo');
 player.runCommandAsync("say  \"hello  world\"  ");
 player.playAnimation("demo", {stopExpression: "q.life_time> 2"});

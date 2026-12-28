@@ -1,6 +1,6 @@
 //! Host-neutral source formatting shared by editors and command-line tools.
 
-mod embedded;
+pub(crate) mod embedded;
 mod order;
 pub(crate) use embedded::script as format_script;
 
@@ -185,6 +185,7 @@ mod tests {
             range,
             &index,
             tokens.as_deref(),
+            None,
         ) {
             for edit in edits {
                 result.replace_range(
