@@ -1,7 +1,7 @@
 import { TOKEN_CSS } from './painter'
 
 const CSS_TEXT = `
-.salp-code{
+.salp-code,.salp-code-colors{
   --salp-code-property:light-dark(#0550ae,#93c5fd);
   --salp-code-string:light-dark(#116329,#75edae);
   --salp-code-number:light-dark(#0e7490,#67e8f9);
@@ -26,6 +26,7 @@ const CSS_TEXT = `
   --salp-code-bracket-unmatched:light-dark(#b91c1c,#f87171);
   --salp-code-faded:light-dark(#a8a29e,#78716c);
   --salp-code-guide:light-dark(#00000014,#ffffff14);
+  --salp-code-guide-active:light-dark(#0000004d,#ffffff4d);
   --salp-code-label:light-dark(#8f8783,#8f8783);
   --salp-code-bracket-pair:light-dark(#0000004d,#ffffff66);
   --salp-code-match:light-dark(#fde68a,#6b5312);
@@ -37,6 +38,8 @@ const CSS_TEXT = `
   --salp-code-link:light-dark(#2563eb,#93c5fd);
   --salp-code-field:light-dark(#0000000f,#ffffff14);
   --salp-code-field-active:light-dark(#2563eb33,#60a5fa40);
+}
+.salp-code{
   position:relative;overflow:auto;contain:strict;height:100%;
   overscroll-behavior:contain;overflow-anchor:none;
   background:var(--salp-code-background);color:var(--salp-code-punctuation);
@@ -73,6 +76,17 @@ const CSS_TEXT = `
 .salp-code-native .salp-code-caret{display:none}
 .salp-code-row [data-label]::before{
   content:attr(data-label);color:var(--salp-code-label);background:var(--salp-code-swatch,none) content-box
+}
+.salp-code-sticky{
+  position:sticky;left:0;top:0;z-index:3;overflow:hidden;background:var(--salp-code-background);cursor:pointer;user-select:none;-webkit-user-select:none
+}
+.salp-code-sticky[style*="height: 0px"]{visibility:hidden}
+.salp-code-sticky::after{content:'';position:absolute;inset:auto 0 0;z-index:99;border-bottom:1px solid var(--salp-code-guide)}
+.salp-code-sticky-row{position:absolute;left:0;right:0;top:0;height:1lh;background:inherit;overflow:hidden}
+.salp-code-sticky-row:hover{background-image:linear-gradient(var(--salp-code-active-line) 0 0)}
+.salp-code-sticky-code{position:absolute;white-space:pre}
+.salp-code-sticky-number{
+  position:absolute;left:0;top:0;box-sizing:border-box;padding-right:16px;text-align:right;color:var(--salp-code-gutter);background:var(--salp-code-background)
 }
 .salp-code-blocks{position:absolute;inset:0;z-index:1;pointer-events:none}
 .salp-code-block{position:absolute;pointer-events:auto;overflow:auto;contain:layout style}

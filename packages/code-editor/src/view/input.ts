@@ -8,6 +8,7 @@ import {
   typeText,
   wordAt
 } from '../model/commands'
+import { copySelection } from '../model/copy'
 import { alignCloser, insertNewline } from '../model/newline'
 import {
   createSelection,
@@ -23,9 +24,6 @@ import type { EditorView } from './editorView'
 import { runKey } from './keymap'
 import { LONGEST_WHOLE_LINE, type Row } from './row'
 import { offsetAt } from '../text/columns'
-
-/** Larger copies would not fit a string in every browser. */
-const LARGEST_COPY = 1 << 28
 
 export interface InputHandler {
   readonly focused: boolean
@@ -273,33 +271,12 @@ export function attachInput(view: EditorView): InputHandler {
 
   const copy = (event: ClipboardEvent, cut: boolean) => {
     event.preventDefault()
-    const { text, selection } = model
-    // Without a selection, copying takes the whole line.
-    const parts = selection.ranges.map(range => {
-      if (!isCaret(range)) return { from: rangeFrom(range), to: rangeTo(range), line: false }
-      const { from, to } = text.line(text.lineAt(range.head))
-      return { from, to: Math.min(to + 1, text.length), line: true }
-    })
-    if (parts.reduce((size, { from, to }) => size + to - from, 0) > LARGEST_COPY) return
-    const copied = parts.map(({ from, to, line }) => {
-      const part = text.slice(from, to)
-      return line && !part.endsWith('\n') ? `${part}\n` : part
-    })
-    event.clipboardData?.setData(
-      'text/plain',
-      copied.reduce(
-        (all, part) => (all && !all.endsWith('\n') ? `${all}\n${part}` : all + part),
-        ''
-      )
-    )
+    const copied = copySelection(model)
+    if (!copied) return
+    event.clipboardData?.setData('text/plain', copied.text)
     if (!cut || readOnly) return
     let index = 0
-    run(() =>
-      replaceSelections(model, () => {
-        const { from, to } = parts[index++]!
-        return { from, to, insert: '' }
-      })
-    )
+    run(() => replaceSelections(model, () => ({ ...copied.parts[index++]!, insert: '' })))
   }
   on('copy', event => copy(event, false))
   on('cut', event => copy(event, true))

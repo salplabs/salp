@@ -24,6 +24,7 @@ export const CARET = defineColor('caret')
 export const SELECTION = defineColor('selection')
 export const ACTIVE_LINE = defineColor('active-line')
 export const GUIDE = defineColor('guide')
+export const GUIDE_ACTIVE = defineColor('guide-active')
 export const LABEL = defineColor('label')
 export const BRACKET_PAIR = defineColor('bracket-pair')
 

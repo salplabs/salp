@@ -6,6 +6,8 @@ import { characterAt } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
 import type { Update } from '../model/document'
 import type { Indentation } from '../model/newline'
+import { columnAt } from '../text/columns'
+import { INDENT_SAMPLE, indentStep } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
@@ -19,6 +21,7 @@ import {
   BRACKET_PAIR,
   CARET,
   GUIDE,
+  GUIDE_ACTIVE,
   GUTTER_TEXT,
   markStyle,
   OUTLINE,
@@ -39,6 +42,8 @@ const ROWS_BEHIND = 6
 const ICON_WIDTH = 16
 const FOLD_WIDTH = 16
 const STRIPE_WIDTH = 3
+/** Free space on the left without a gutter. */
+const FIELD_PADDING = 8
 /** The gutter has room for this many digits, so lines rarely shift. Phones have less to spare. */
 const DIGITS = 5
 const DIGITS_ON_TOUCH = 3
@@ -70,6 +75,12 @@ export interface EditorViewOptions {
   readonly indentGuides?: boolean
   readonly folding?: boolean
   readonly closeBrackets?: boolean
+  /** Shows spaces and tabs. */
+  readonly whitespace?: boolean
+  /** Without a gutter, there are no line numbers, icons and folds. */
+  readonly gutter?: boolean
+  /** Makes the editor as high as its text, up to this many rows. */
+  readonly mostRows?: number
   /** For comparing renderers; by default the fastest one the browser supports. */
   readonly paint?: PaintMode
   /** Draws the editor instead of the page. The view disposes of it. Not used on touch devices. */
@@ -129,6 +140,10 @@ export class EditorView {
   width = 0
   height = 0
   gutterWidth = 0
+  /** Height at the top that something covers, so the caret is not shown below it. */
+  topInset = 0
+  /** The same for the lines that stay at the top. */
+  stickyHeight = 0
   private digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
   private scrollDirection: -1 | 1 = 1
   private canvasWidth = 0
@@ -157,6 +172,8 @@ export class EditorView {
   private idle = 0
   private textChanged = true
   private revealCaret = false
+  /** The position to show in the middle instead of the caret, or -1. */
+  private revealed = -1
   private caretMoved = true
   private hoversGutter = false
   private areBracketsKnown = false
@@ -271,7 +288,8 @@ export class EditorView {
     this.indentUnit = this.options.indentUnit ?? '  '
     this.dom.style.tabSize = String(this.tabSize)
     this.input.setReadOnly(this.options.readOnly ?? false)
-    this.gutterWidth = this.columns = 0
+    this.gutterWidth = this.columns = this.fittedHeight = 0
+    this.indentStep = -1
     this.areBracketsKnown = this.hadBrackets = false
     if (this.options.folding === false) this.layout.unfoldAll()
     this.layout.reset(this.lineHeight)
@@ -370,6 +388,7 @@ export class EditorView {
     probe.remove()
     if (charWidth) this.charWidth = charWidth
     if (lineHeight) this.lineHeight = lineHeight
+    this.fitHeight()
     this.width = this.dom.clientWidth
     this.height = this.dom.clientHeight
     if (this.lineHeight !== this.layout.lineHeight) {
@@ -386,11 +405,28 @@ export class EditorView {
     this.render()
   }
 
-  /** Scrolls the main caret into view with the next frame. */
-  reveal(): void {
+  /** Scrolls the main caret into view with the next frame, or a position into the middle. */
+  reveal(position = -1): void {
     this.revealCaret = true
+    this.revealed = position
     this.requestRender()
   }
+
+  /** The position to show and its line. */
+  private get target(): number {
+    const { text, selection } = this.model
+    return this.revealed < 0 ? mainRange(selection).head : Math.min(this.revealed, text.length)
+  }
+
+  private fitHeight(): void {
+    const { mostRows } = this.options
+    if (!mostRows) return
+    const height = Math.min(this.layout.height, mostRows * this.lineHeight)
+    if (height === this.fittedHeight) return
+    this.dom.style.height = `${height}px`
+    this.height = this.fittedHeight = height
+  }
+  private fittedHeight = 0
 
   /** Brings the page up to date now instead of with the next frame. */
   flush(): void {
@@ -405,6 +441,15 @@ export class EditorView {
   get scrollPosition(): { line: number; offset: number } {
     const line = this.layout.lineAt(this.vertical.offset)
     return { line, offset: this.vertical.offset - this.layout.topOf(line) }
+  }
+
+  /** How far the text is scrolled, in pixels of the document. */
+  get scrollTop(): number {
+    return this.vertical.offset
+  }
+
+  get scrollLeft(): number {
+    return this.horizontal.offset
   }
 
   scrollToLine(line: number, offset = 0): void {
@@ -459,7 +504,7 @@ export class EditorView {
 
   gutterPartAt(clientX: number): GutterPart | undefined {
     const x = clientX - this.dom.getBoundingClientRect().left
-    if (x < 0 || x >= this.gutterWidth) return undefined
+    if (x < 0 || x >= this.gutterWidth || this.options.gutter === false) return undefined
     return x < ICON_WIDTH ? 'icon' : x < this.gutterWidth - FOLD_WIDTH ? 'number' : 'fold'
   }
 
@@ -551,7 +596,7 @@ export class EditorView {
   }
 
   /** The closest line above that has another one inside of it, or -1. */
-  lineAround(line: number): number {
+  lineAround(line: number, mostLines = MOST_INDENTED_LINES): number {
     const { text, language } = this.model
     if (language.findBrackets) {
       if (!text.readBrackets(PIECES_WHEN_IDLE)) return -1
@@ -559,7 +604,7 @@ export class EditorView {
       return opener < 0 ? -1 : text.lineAt(opener)
     }
     const indent = indentOf(text, line)
-    for (let above = line - 1; above >= Math.max(0, line - MOST_INDENTED_LINES); above--) {
+    for (let above = line - 1; above >= Math.max(0, line - mostLines); above--) {
       const outer = indentOf(text, above)
       if (outer >= 0 && outer < indent) return above
     }
@@ -579,13 +624,13 @@ export class EditorView {
   }
 
   /** How many lines below a line belong to it: up to the bracket that closes, or by indentation. */
-  foldableBelow(line: number): number {
+  foldableBelow(line: number, mostLines = MOST_INDENTED_LINES): number {
     const { text, language } = this.model
     if (language.lineComment) {
       const comments = commentsBelow(text, line, language.lineComment)
       if (comments) return comments
     }
-    if (!language.findBrackets) return indentedBelow(text, line)
+    if (!language.findBrackets) return indentedBelow(text, line, mostLines)
     if (text.readBrackets(PIECES_WHEN_IDLE)) {
       const end = text.lineEnd(line)
       if (text.openerBefore(end) < text.lineStart(line)) return 0
@@ -691,6 +736,9 @@ export class EditorView {
           Math.min(this.anchorLine + after.lines - before.lines, after.lines - 1)
         )
     } else if (before !== after) this.rows.isOutdated = true
+    for (const { from, insert } of changes)
+      if (from < INDENT_SAMPLE && (insert.length > 1000 || (!this.indentStep && insert.lines > 1)))
+        this.indentStep = -1
     if (before !== after) {
       this.textChanged = true
       this.areBracketsKnown = false
@@ -847,13 +895,14 @@ export class EditorView {
     if (this.surface && this.surface.scale !== devicePixelRatio) return this.measure()
     const { text } = this.model
     const { rows, layout, options } = this
-    if (layout.isHidden(text.lineAt(mainRange(this.model.selection).head)) && this.revealCaret) {
-      layout.reveal(text.lineAt(mainRange(this.model.selection).head))
+    if (this.revealCaret && layout.isHidden(text.lineAt(this.target))) {
+      layout.reveal(text.lineAt(this.target))
       rows.isOutdated = true
     }
     this.readBrackets()
     this.resizeCanvas()
     this.updateColumns()
+    this.fitHeight()
     if (this.revealCaret) this.scrollToCaret()
     this.checkMarks()
     // Measuring lines above the anchor moves it, and the rows that are visible then may be new.
@@ -895,6 +944,7 @@ export class EditorView {
     const { text } = this.model
     if (text.readBrackets(PIECES_PER_FRAME)) {
       this.areBracketsKnown = true
+      this.scopedText = undefined
       this.rows.isOutdated ||= !this.hadBrackets
       this.hadBrackets = true
       return
@@ -941,7 +991,10 @@ export class EditorView {
       // Never shrinks, because deleting and undoing would move the text back and forth.
       this.digits = Math.max(this.digits, Math.floor(Math.log10(lines / loaded)) + 1)
       const numberWidth = this.options.lineNumbers === false ? 0 : this.digits * this.charWidth
-      const gutterWidth = Math.ceil(numberWidth) + ICON_WIDTH + FOLD_WIDTH
+      const gutterWidth =
+        this.options.gutter === false
+          ? FIELD_PADDING
+          : Math.ceil(numberWidth) + ICON_WIDTH + FOLD_WIDTH
       if (gutterWidth !== this.gutterWidth) {
         this.gutterWidth = gutterWidth
         const left = `${gutterWidth}px`
@@ -964,10 +1017,13 @@ export class EditorView {
   }
 
   private scrollToCaret(): void {
-    this.revealCaret = false
-    const { text, selection } = this.model
+    const { text } = this.model
     const { layout, lineHeight } = this
-    const { head } = mainRange(selection)
+    const topInset = Math.min(Math.max(this.topInset, this.stickyHeight), this.height / 2)
+    const head = this.target
+    const isCentered = this.revealed >= 0
+    this.revealCaret = false
+    this.revealed = -1
     const line = text.lineAt(head)
     const from = text.lineStart(line)
     if (this.columns) layout.setRows(line, this.rowCount(line))
@@ -978,8 +1034,8 @@ export class EditorView {
     const space = this.height - lineHeight
     const isFar = top < offset - this.height || top > offset + this.height * 2
     let newOffset = offset
-    if (isFar) newOffset = top - space / 2
-    else if (top < offset) newOffset = top
+    if (isFar || isCentered) newOffset = top - space / 2
+    else if (top < offset + topInset) newOffset = top - topInset
     else if (top > offset + space) newOffset = top - space
     if (newOffset !== offset) {
       // Lines in between may turn out to be higher, but the caret has to be on the screen.
@@ -1038,7 +1094,7 @@ export class EditorView {
         if (top !== row.top) row.element.style.top = `${(row.top = top)}px`
         if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
       }
-      if (!this.surface && this.options.lineNumbers !== false)
+      if (!this.surface && this.options.lineNumbers !== false && this.options.gutter !== false)
         this.placeNumber(row, isVisible && !row.segment ? top : -this.lineHeight, active)
     }
   }
@@ -1069,6 +1125,7 @@ export class EditorView {
       this.placeSelection()
       this.placeBracketPair()
       this.placeUnusual()
+      if (this.options.whitespace) this.placeWhitespace()
       this.placeFolds()
       const composed = this.input.composed
       if (composed && this.surface)
@@ -1242,11 +1299,30 @@ export class EditorView {
     }
   }
 
+  /** Shows a dot for every space and an arrow for every tab. */
+  private placeWhitespace(): void {
+    const { plan, over, lineHeight } = this
+    for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
+      const row = this.rows.all[index]!
+      const top = this.onCanvas(this.rowTop(row))
+      const { text } = row
+      for (let at = 0; at < text.length; at++) {
+        const code = text.charCodeAt(at)
+        if (code !== 32 && code !== 9) continue
+        const from = at
+        if (code === 32) while (text.charCodeAt(at + 1) === 32) at++
+        const shown = code === 9 ? '→' : '·'.repeat(at + 1 - from)
+        over.place(FADED, this.xOf(row, from, true), top, 0, lineHeight, shown)
+      }
+    }
+  }
+
   /** Vertical lines at each level of indentation. Lines next to each other share theirs. */
   private placeGuides(): void {
     const { plan, under, lineHeight, charWidth } = this
     const { all } = this.rows
-    const step = this.indentUnit.startsWith('\t') ? this.tabSize : this.indentUnit.length
+    if (this.indentStep < 0) this.indentStep = indentStep(this.model.text, this.tabSize)
+    const step = this.indentStep || this.tabSize
     const { guideTops } = this
     let open = 0
     let bottom = 0
@@ -1271,8 +1347,65 @@ export class EditorView {
       while (open < depth) guideTops[open++] = top
       bottom = top + lineHeight
     }
+    this.placeActiveGuide(step)
   }
   private readonly guideTops: number[] = []
+  /** Columns per level in this file, 0 without any, or -1 if that has to be found out. */
+  private indentStep = -1
+
+  /** Points out the guide of the block that the caret is in. */
+  private placeActiveGuide(step: number): void {
+    const { text, selection } = this.model
+    const { head } = mainRange(selection)
+    if (head !== this.scopedAt || text !== this.scopedText) {
+      this.scopedAt = head
+      this.scopedText = text
+      this.findScope(head)
+    }
+    const { scopedLine: line, scopeEnd, layout } = this
+    if (line < 0 || layout.isHidden(line + 1)) return
+    const { offset } = this.vertical
+    const top = Math.max(offset, layout.topOf(line + 1))
+    const bottom = Math.min(offset + this.height, layout.topOf(scopeEnd))
+    if (bottom <= top) return
+    const indent = Math.max(0, columnsOf(text, line, this.tabSize))
+    const x = Math.round(Math.ceil(indent / step) * step * this.charWidth) - this.horizontal.base
+    this.under.place(GUIDE_ACTIVE, x, this.onCanvas(top), 1, bottom - top)
+  }
+  private scopedAt = -1
+  private scopedText: Text | undefined
+  /** First and last line of the block around the caret, if there is more than one between them. */
+  private scopedLine = -1
+  private scopeEnd = -1
+
+  private findScope(head: number): void {
+    const { text, language } = this.model
+    this.scopedLine = -1
+    if (language.findBrackets) {
+      if (!this.areBracketsKnown) return
+      let opener = text.openerBefore(head)
+      let closer = text.closerAfter(head)
+      while (opener >= 0 && closer >= 0) {
+        const line = text.lineAt(opener)
+        const end = text.lineAt(closer)
+        if (end - line > 1) {
+          this.scopedLine = line
+          this.scopeEnd = end
+          return
+        }
+        opener = text.openerBefore(opener)
+        closer = text.closerAfter(closer + 1)
+      }
+      return
+    }
+    const line = text.lineAt(head)
+    const header = this.lineAround(line, MOST_GUIDED_LINES)
+    if (header < 0) return
+    const end = header + 1 + indentedBelow(text, header, line - header + MOST_GUIDED_LINES)
+    if (end - header < 2) return
+    this.scopedLine = header
+    this.scopeEnd = Math.min(end, text.lines - 1)
+  }
 
   private placeFolds(): void {
     if (this.options.folding === false) return
@@ -1449,11 +1582,20 @@ class MountedBlock implements Block, BlockHandle {
 
 /** Folding by indentation gives up behind this many lines. */
 const MOST_INDENTED_LINES = 10_000
+/** This has to be found out whenever the caret moves, so farther than a few screens is too far. */
+const MOST_GUIDED_LINES = 300
 
 /** Characters in front of the first one that is not a space, or -1 without any. */
 function indentOf(text: Text, line: number): number {
   const from = text.lineStart(line)
   return text.slice(from, Math.min(text.lineEnd(line), from + 256)).search(/\S/)
+}
+
+/** Columns of white space at the start of a line. */
+function columnsOf(text: Text, line: number, tabSize: number): number {
+  const from = text.lineStart(line)
+  const start = text.slice(from, Math.min(text.lineEnd(line), from + 256))
+  return columnAt(start, Math.max(0, start.search(/\S/)), tabSize)
 }
 
 /** How many comments follow the one in a line, if that is the first of them. */
@@ -1471,11 +1613,11 @@ function commentsBelow(text: Text, line: number, marker: string): number {
 }
 
 /** The lines that a line has below it with more indentation, for languages without brackets. */
-function indentedBelow(text: Text, line: number): number {
+function indentedBelow(text: Text, line: number, mostLines = MOST_INDENTED_LINES): number {
   const indent = indentOf(text, line)
   if (indent < 0) return 0
   let last = line
-  const end = Math.min(text.lines, line + MOST_INDENTED_LINES)
+  const end = Math.min(text.lines, line + mostLines)
   for (let next = line + 1; next < end; next++) {
     const inner = indentOf(text, next)
     if (inner < 0) continue

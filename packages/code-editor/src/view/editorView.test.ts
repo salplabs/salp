@@ -139,3 +139,24 @@ it('points out characters that cannot be seen', () => {
   expect(view.canvas.querySelectorAll('.salp-code-outline')).toHaveLength(1)
   view.dispose()
 })
+
+it('shows white space, and the guide of the block around the caret', () => {
+  const { model, view } = create('{\n  "a": {\n    "b": 1,\n    "c": 2\n  }\n}', { whitespace: true })
+  model.select(singleSelection(20))
+  view.flush()
+  const boxes = [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')]
+  expect(boxes.some(box => box.textContent === '····')).toBe(true)
+  const active = boxes.find(box => box.style.cssText.includes('guide-active'))!
+  expect(active.style.top).toBe('40px')
+  expect(active.style.height).toBe('40px')
+  expect(active.style.left).toBe('16px')
+})
+
+it('is as high as its text without a gutter', () => {
+  const { model, view } = create('a\nb', { gutter: false, mostRows: 3 })
+  expect(view.dom.style.height).toBe('40px')
+  expect(view.gutterWidth).toBeLessThan(10)
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('\n\n\n') }] })
+  view.flush()
+  expect(view.dom.style.height).toBe('60px')
+})

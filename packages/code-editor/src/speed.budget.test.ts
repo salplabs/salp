@@ -2,6 +2,7 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { beforeAll, expect, it } from 'vite-plus/test'
+import { Search, SelectionMatches, StickyLines } from './features'
 import { json } from './language/json'
 import { MarkSet } from './marks/markSet'
 import { typeText } from './model/commands'
@@ -41,8 +42,15 @@ const createSurface = (): Surface => ({
   dispose() {}
 })
 
+const BLOCK = 40
 const LINE = '    { "minecraft:entry": { "value": [1, 2.5], "color": "#ff8800", "on": true } },\n'
-const MEGABYTE = LINE.repeat(1e6 / LINE.length)
+/** Objects in objects, so that there are lines to keep at the top. */
+const MEGABYTE = Array.from({ length: 1e6 / LINE.length }, (_, line) => {
+  const at = line % BLOCK
+  const text =
+    at === 0 ? '  "block": {' : at === 1 ? '    "part": {' : at === BLOCK - 1 ? '  }},' : ''
+  return text ? `${text.padEnd(LINE.length - 1)}\n` : LINE
+}).join('')
 
 const median = (values: number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!
 
@@ -101,6 +109,10 @@ function decorate(view: EditorView): void {
     [...starts].map(() => ({ text: '  ', swatch: '#ff8800' }))
   )
   view.showLabels(labels)
+  new StickyLines(view)
+  new SelectionMatches(view)
+  const search = new Search(view)
+  search.query = { text: 'color' }
 }
 
 it.each([1, 20])('draws fast in %i MB with every feature on', megabytes => {
