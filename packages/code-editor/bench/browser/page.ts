@@ -8,7 +8,18 @@ let text = ''
 
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
+/** Always the same work. How long it takes says how fast the computer runs right now. */
+const numbers = new Int32Array(4096)
+function work(): void {
+  let hash = 1
+  for (let index = 0; index < 150_000; index++) {
+    hash = Math.imul(hash ^ index, 16_777_619)
+    numbers[(hash >>> 8) & 4095]! += hash
+  }
+}
+
 const actions = {
+  work,
   type(): void {
     const event = { inputType: 'insertText', data: 'x', cancelable: true, bubbles: true }
     view.content.dispatchEvent(new InputEvent('beforeinput', event))

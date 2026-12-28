@@ -8,7 +8,8 @@ import { build, preview } from 'vite-plus'
 
 /**
  * Measures the editor in a real browser, where layout, the graphics card and memory count as well.
- * Fails when something got slower than `limits.json` allows. Usage:
+ * Fails when something got slower than `limits.json` allows. An idle computer runs slower than a busy
+ * one, so each browser also does some fixed work, and its times count relative to that. Usage:
  *
  *   pnpm bench:browser [--dom] [--rounds=5]
  *
@@ -18,6 +19,9 @@ const root = fileURLToPath(new URL('browser', import.meta.url))
 const usesGpu = !process.argv.includes('--dom')
 const rounds = Number(process.argv.find(name => name.startsWith('--rounds='))?.slice(9) ?? 5)
 const MEGABYTE = 1 << 20
+/** How long the fixed work took on the computer that the limits are for, at full speed. */
+const FIXED_WORK_MS = 0.4
+const isTime = name => !name.startsWith('memory')
 
 const BROWSERS = [
   process.env.CHROME_PATH,
@@ -130,6 +134,7 @@ async function measure({ send, evaluate, load, metric }) {
   await pause(1500)
   results['memory with 1 MB open'] = (await heap()) - empty
   await evaluate('bench.goToMiddle()')
+  const slowdown = (await perFrame('work')) / FIXED_WORK_MS
   results['type'] = await perFrame('type')
   results['scroll by a line'] = await perFrame('scroll')
   results['jump 3 pages'] = await perFrame('jump')
@@ -142,7 +147,10 @@ async function measure({ send, evaluate, load, metric }) {
   await evaluate('bench.goToMiddle()')
   results['type in 20 MB'] = await perFrame('type')
   results['jump 3 pages in 20 MB'] = await perFrame('jump')
-  return results
+  const scaled = Object.fromEntries(
+    Object.entries(results).map(([name, value]) => [name, isTime(name) ? value / slowdown : value])
+  )
+  return { results, scaled }
 }
 
 const outDir = await mkdtemp(join(tmpdir(), 'salp-bench-page-'))
@@ -175,16 +183,18 @@ const limits = allLimits[usesGpu ? 'gpu' : 'dom'] ?? {}
 let failures = 0
 console.log(
   `${usesGpu ? 'WebGPU' : 'Page'}, median of ${rounds} browsers`.padEnd(44),
-  'measured   limit'
+  'measured   at full speed   limit'
 )
-for (const name of Object.keys(runs[0])) {
-  const value = median(runs.map(run => run[name]))
+for (const name of Object.keys(runs[0].results)) {
+  const measured = median(runs.map(({ results }) => results[name]))
+  const value = median(runs.map(({ scaled }) => scaled[name]))
   const limit = limits[name]
   const isOver = value > limit
   if (isOver) failures++
-  const unit = name.startsWith('memory') ? 'MB' : 'ms'
+  const unit = isTime(name) ? 'ms' : 'MB'
   console.log(
-    `${name.padEnd(42)}${value.toFixed(2).padStart(8)} ${unit}${limit === undefined ? '' : String(limit).padStart(8)}${isOver ? '  TOO MUCH' : ''}`
+    `${name.padEnd(42)}${measured.toFixed(2).padStart(8)} ${unit}${value.toFixed(2).padStart(12)} ${unit}` +
+      `${limit === undefined ? '' : String(limit).padStart(8)}${isOver ? '  TOO MUCH' : ''}`
   )
 }
 if (failures) process.exitCode = 1

@@ -1,6 +1,6 @@
 # Code editor
 
-A prototype of Salp's own text editor, meant to replace CodeMirror. It has no dependencies, and the IDE does not use it yet.
+Salp's own text editor. It has no dependencies. The IDE uses it for every text file, and puts its own panels, menus and preferences on top in `apps/ide/app/workbench/codeEditor`. `packages/lsp-client` connects it to a language server.
 
 ```sh
 pnpm -C packages/code-editor dev
@@ -31,6 +31,7 @@ This opens a demo on port 5199, also for phones in the same network. It has samp
 Good to know:
 
 - WebKit colors with spans, because its custom highlights drop frames until [bug 323171](https://bugs.webkit.org/show_bug.cgi?id=323171) is fixed in the versions we ship on. `defaultPaintMode` decides this.
+- Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
 - Code that runs per keystroke or frame avoids allocations: it reuses rows, buffers and the window object, and keeps numbers in typed arrays. Measure with Chromium's allocation profiler before and after you change it.
 - Touch devices keep the browser's own caret, selection handles and magnifier.
 
@@ -47,34 +48,30 @@ const hide = view.showMarks(problems)
 
 `showColors` changes text colors, for semantic tokens. `showLabels` puts text between characters, for inlay hints and color swatches. `addBlock` puts an element between two lines. Both renderers draw all of them. Add `?marks` or `?wrap` to the demo's URL to see them.
 
-## Measured
+## Speed
 
-`pnpm run bench` times the data structures. Script time per frame on an M1 with WebGPU and a 1 MB file, with other work running on the machine:
-
-| Work             | Plain        | With every decoration on |
-| ---------------- | ------------ | ------------------------ |
-| Type a character | 0.04–0.06 ms | 0.11–0.13 ms             |
-| Scroll a little  | 0.03–0.04 ms | 0.05–0.06 ms             |
-| Scroll a screen  | 0.09–0.12 ms | 0.17–0.19 ms             |
-
-This leaves out what the browser and GPU do afterwards. Compressed, the core is 29 KB and the WebGPU renderer 6 KB.
+`pnpm run bench` times the data structures.
 
 ### Limits
 
-Tests fail when typing, scrolling or jumping takes 1 ms with everything on, when opening a file of 1 MB takes 5 ms or 3 MB of memory, or when the core reaches 40 KB compressed.
+Tests fail when typing, scrolling or jumping takes 1 ms of script with everything on, when opening a file of 1 MB takes 5 ms or 3 MB of memory, or when the core reaches 40 KB compressed.
 
 `pnpm bench:browser` measures the same in a real browser, along with the first opening after a page loads, and fails beyond `bench/limits.json`. Run it before and after a change to a hot path; `--dom` measures the page renderer. Only raise a limit as a decision of its own.
 
-| WebGPU, whole main thread | Measured | Limit  |
-| ------------------------- | -------- | ------ |
-| Open 1 MB, first time     | 22 ms    | 30 ms  |
-| Open 1 MB, next time      | 3 ms     | 5 ms   |
-| Open 20 MB, next time     | 14 ms    | 20 ms  |
-| Memory with 1 MB open     | 1.5 MB   | 2.5 MB |
-| Type                      | 0.6 ms   | 1 ms   |
-| Scroll by a line          | 0.5 ms   | 1 ms   |
-| Jump 3 pages              | 0.5 ms   | 1 ms   |
-| Jump 3 pages in 20 MB     | 0.8 ms   | 1.2 ms |
+Whole main thread, at full speed, on an M1:
+
+| Work                  | WebGPU | Page   |
+| --------------------- | ------ | ------ |
+| Open 1 MB, first time | 11 ms  | 12 ms  |
+| Open 1 MB, next time  | 4 ms   | 3 ms   |
+| Open 20 MB, next time | 7 ms   | 7 ms   |
+| Memory with 1 MB open | 1.5 MB | 1.5 MB |
+| Type                  | 0.6 ms | 1.7 ms |
+| Scroll by a line      | 0.7 ms | 2.3 ms |
+| Jump 3 pages          | 0.5 ms | 1.6 ms |
+| Jump 3 pages in 20 MB | 1.0 ms | 2.9 ms |
+
+A computer that waits for keys runs up to 2.5 times slower than a busy one. So the benchmark also times some fixed work, and compares with the limits what is left without that.
 
 Call `connectGpu()` from `@salpland/code-editor/gpu` while the application starts, so the first editor does not wait for the GPU.
 
@@ -91,7 +88,7 @@ new EditorView(parent, model, { surface: surface ?? undefined })
 
 Every row has a slot in a buffer on the GPU, with 8 bytes per character, where it stays until its text changes. So scrolling only sends where the rows are, and typing sends one row. Glyphs come from a texture that the browser's own text renderer fills. The page keeps only the rows that hold the selection, invisibly, so that keyboards and IMEs work as usual.
 
-It is an option beside the page renderer, which has to stay:
+The IDE does not use it yet. It is an option beside the page renderer, which has to stay:
 
 - `create` returns null without WebGPU: in WebKitGTK, so in our Linux app, and on pages without HTTPS other than localhost.
 - Touch devices ignore the surface, because their selection handles need the text in the page.
@@ -101,10 +98,5 @@ It is an option beside the page renderer, which has to stay:
 
 ## What is missing
 
-The IDE needs all of these before it can switch:
-
-1. **Other languages**: JavaScript, Molang, `.mcfunction`, `.lang`, transformers and languages from extensions. The lexer state has at most eight values, which is too few for nested template strings.
-2. **Services**: completion, snippets, signature help, hover, search and replace, merge view, and the configurable shortcuts.
-3. **A document interface without whole strings in the IDE.** `commitSource(source: string)` and `documentChange` in `apps/ide/app/workbench/codemirror/runtime` copy or compare the whole file for each edit. The language server client, undo history and saving have to take `Changes` and `Text` instead.
-
-Not checked yet: 120 Hz displays, real phones, Linux and screen readers. Right-to-left text is not supported.
+- Right-to-left text.
+- Nobody has checked 120 Hz displays, real phones in the IDE, Linux or screen readers yet.
