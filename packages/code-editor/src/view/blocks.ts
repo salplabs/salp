@@ -1,0 +1,146 @@
+import type { Block, LineLayout } from '../layout/lineLayout'
+
+/** Something between two lines. It is as wide as the editor, and can have any height. */
+export interface BlockContent {
+  readonly line: number
+  readonly isAbove: boolean
+  /** Its height until it was on the screen for the first time. */
+  readonly height?: number
+  /** Creates the element whenever the block comes close to the screen. */
+  render(): HTMLElement
+}
+
+export interface BlockHandle {
+  /** Changes when lines above it come and go. */
+  readonly line: number
+  remove(): void
+}
+
+class MountedBlock implements Block, BlockHandle {
+  line: number
+  readonly isAbove: boolean
+  height: number
+  element: HTMLElement | undefined
+  /** The last frame that showed it. */
+  frame = 0
+  private top = NaN
+  private left = NaN
+  private width = NaN
+
+  constructor(
+    readonly content: BlockContent,
+    readonly remove: () => void
+  ) {
+    this.line = content.line
+    this.isAbove = content.isAbove
+    this.height = content.height ?? 0
+  }
+
+  mount(): HTMLElement {
+    const element = document.createElement('div')
+    element.className = 'salp-code-block'
+    element.append(this.content.render())
+    this.top = this.left = this.width = NaN
+    return (this.element = element)
+  }
+
+  place(top: number, left: number, width: number): void {
+    const { style } = this.element!
+    if (top !== this.top) style.top = `${(this.top = top)}px`
+    if (left !== this.left) style.left = `${(this.left = left)}px`
+    if (width !== this.width) style.width = `${(this.width = width)}px`
+  }
+}
+
+/** Keeps the blocks near the screen in the page. The others only take up room. */
+export class Blocks {
+  private readonly mounted: MountedBlock[] = []
+  private frame = 0
+  private readonly observer = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const block = this.mounted.find(({ element }) => element === target)
+      if (block) this.layout.resizeBlock(block, (target as HTMLElement).offsetHeight)
+    }
+    // The browser has not painted this frame yet, so nobody sees the wrong height.
+    this.changed(true)
+  })
+
+  constructor(
+    private readonly layer: HTMLElement,
+    private readonly layout: LineLayout,
+    private readonly changed: (isUrgent: boolean) => void
+  ) {}
+
+  add(contents: readonly BlockContent[]): BlockHandle[] {
+    const { layout } = this
+    const added = contents.map(content => {
+      const block: MountedBlock = new MountedBlock(content, () => this.remove([block]))
+      return block
+    })
+    // Blocks at the same place stay in the order in which they came.
+    layout.setBlocks([...layout.blocks, ...added].sort((a, b) => a.line - b.line))
+    this.changed(false)
+    return added
+  }
+
+  remove(handles: readonly BlockHandle[]): void {
+    const removed = new Set<Block>(handles as readonly MountedBlock[])
+    this.layout.setBlocks(this.layout.blocks.filter(block => !removed.has(block)))
+    this.changed(false)
+  }
+
+  /** Shows the blocks between two places in the document. */
+  place(from: number, to: number, base: number, left: number, width: number): void {
+    const { layout, mounted } = this
+    if (!layout.blocks.length && !mounted.length) return
+    this.frame++
+    const last = layout.lineAt(to)
+    for (let line = layout.lineAt(Math.max(0, from)); line <= last;) {
+      const block = layout.blocks[layout.blockFrom(line)]
+      if (!block || block.line > last) break
+      line = layout.visibleLine(block.line)
+      if (line === block.line) this.placeLine(line, base, left, width)
+      line = layout.moveBy(line, 1)
+    }
+    let kept = 0
+    for (const block of mounted) {
+      const element = block.element!
+      if (block.frame !== this.frame) {
+        // Whoever types in a block can scroll it away without losing anything.
+        const isUsed = element.contains(document.activeElement) && layout.blocks.includes(block)
+        if (isUsed && !layout.isHidden(block.line)) this.placeLine(block.line, base, left, width)
+        else {
+          this.observer.unobserve(element)
+          element.remove()
+          block.element = undefined
+          continue
+        }
+      }
+      mounted[kept++] = block
+    }
+    mounted.length = kept
+  }
+
+  dispose(): void {
+    this.observer.disconnect()
+  }
+
+  private placeLine(line: number, base: number, left: number, width: number): void {
+    const { layout } = this
+    const blocks = layout.blocks as readonly MountedBlock[]
+    let above = layout.outerTopOf(line) - base
+    let below = layout.topOf(line) + layout.rowsOf(line) * layout.lineHeight - base
+    for (let index = layout.blockFrom(line); blocks[index]?.line === line; index++) {
+      const block = blocks[index]!
+      block.frame = this.frame
+      if (!block.element) {
+        this.layer.append(block.mount())
+        this.observer.observe(block.element!)
+        this.mounted.push(block)
+      }
+      block.place(block.isAbove ? above : below, left, width)
+      if (block.isAbove) above += block.height
+      else below += block.height
+    }
+  }
+}

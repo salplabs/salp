@@ -162,3 +162,44 @@ it('is as high as its text without a gutter', () => {
   view.flush()
   expect(view.dom.style.height).toBe('60px')
 })
+
+it('only creates the blocks near the screen', () => {
+  const { view, model } = createEditor('x\n'.repeat(2000))
+  let rendered = 0
+  const blocks = view.addBlocks(
+    Array.from({ length: 1000 }, (_, index) => ({
+      line: index * 2,
+      isAbove: true,
+      height: 30,
+      render: () => {
+        rendered++
+        const element = document.createElement('p')
+        element.textContent = `Block ${index}`
+        return element
+      }
+    }))
+  )
+  view.flush()
+  const shown = () => [...view.blockLayer.children].map(block => block.textContent)
+  expect(shown().length).toBeLessThan(12)
+  expect(shown()[0]).toBe('Block 0')
+  const { height } = view.layout
+  expect(height).toBe(2001 * 20 + 1000 * 30)
+  view.scrollToLine(1000)
+  view.flush()
+  expect(shown()).toContain('Block 500')
+  expect(shown()).not.toContain('Block 0')
+  expect(rendered).toBeLessThan(30)
+
+  // Blocks move with their lines, and hide with them.
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('new\n') }] })
+  expect(blocks[500]!.line).toBe(1001)
+  view.fold(1000, 5)
+  view.flush()
+  expect(shown()).not.toContain('Block 500')
+  view.removeBlocks(blocks)
+  view.unfoldAll()
+  view.flush()
+  expect(shown()).toEqual([])
+  expect(view.layout.height).toBe(2002 * 20)
+})

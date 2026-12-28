@@ -1,5 +1,5 @@
 import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
-import { LineLayout, type Block } from '../layout/lineLayout'
+import { LineLayout } from '../layout/lineLayout'
 import { wrapLine } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import { characterAt } from '../model/commands'
@@ -11,6 +11,7 @@ import { INDENT_SAMPLE, indentStep } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
+import { Blocks, type BlockContent, type BlockHandle } from './blocks'
 import { BoxList, Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
 import type { Label, LabelSet } from './labels'
@@ -89,16 +90,8 @@ export interface EditorViewOptions {
   onRender?(duration: number): void
 }
 
-/** An element between two lines. */
-export interface BlockHandle {
-  readonly element: HTMLElement
-  /** Changes when lines above it come and go. */
-  readonly line: number
-  remove(): void
-}
-
 /** What is at a point in the gutter. */
-export type GutterPart = 'icon' | 'number' | 'fold'
+export type GutterPart = 'stripe' | 'icon' | 'number' | 'fold'
 
 const element = (className: string, parent: HTMLElement): HTMLElement => {
   const created = document.createElement('div')
@@ -159,7 +152,7 @@ export class EditorView {
   private readonly markSets: MarkSet[] = []
   private readonly markVersions = new Map<MarkSet, number>()
   private readonly marks = new MarkBuffer()
-  private blocks: MountedBlock[] = []
+  private readonly blocks: Blocks
   private blinkTimer = 0
   private isCaretShown = true
   private readonly plan = new RowPlan()
@@ -175,7 +168,8 @@ export class EditorView {
   /** The position to show in the middle instead of the caret, or -1. */
   private revealed = -1
   private caretMoved = true
-  private hoversGutter = false
+  /** The line whose gutter the pointer is in, or -1. */
+  private hoveredLine = -1
   private areBracketsKnown = false
 
   constructor(
@@ -198,6 +192,10 @@ export class EditorView {
     this.caretLayer = this.createLayer()
     this.blockLayer = this.createLayer()
     this.blockLayer.className = 'salp-code-blocks'
+    this.blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
+      this.requestRender()
+      if (isUrgent) this.flush()
+    })
     // Touch devices select text in the page, so it has to be there.
     if (this.nativeSelection) options.surface?.dispose()
     else this.surface = options.surface
@@ -223,27 +221,28 @@ export class EditorView {
       language: () => model.language,
       tabSize: () => this.tabSize,
       colorsBrackets: () => this.areBracketsKnown && this.options.bracketColors !== false,
-      hiddenBelow: line => this.layout.hiddenBelow(line)
+      hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line))
     })
     parent.append(this.dom)
     this.content.setAttribute('aria-label', options.label ?? 'Code editor')
     this.input = attachInput(this)
     this.cleanups.push(model.subscribe(update => this.updated(update)))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
-    if (options.folding !== false) {
-      const hover = (hovers: boolean) => () => {
-        this.hoversGutter = hovers
-        this.requestRender()
-      }
-      // A surface covers the gutter, so the canvas has to tell where the pointer is.
-      this.canvas.addEventListener('pointermove', event => {
-        const isInGutter = this.gutterPartAt(event.clientX) !== undefined
-        if (isInGutter !== this.hoversGutter) hover(isInGutter)()
-      })
-      this.canvas.addEventListener('pointerleave', () => this.hoversGutter && hover(false)())
-    }
+    // A surface covers the gutter, so the canvas has to tell where the pointer is.
+    this.canvas.addEventListener('pointermove', event => {
+      const y = event.clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
+      this.hoverGutter(this.gutterPartAt(event.clientX) ? this.layout.lineAt(y) : -1)
+    })
+    this.canvas.addEventListener('pointerleave', () => this.hoverGutter(-1))
     this.resizeObserver.observe(this.dom)
     this.measure()
+  }
+
+  private hoverGutter(line: number): void {
+    const { hoveredLine } = this
+    if (line === hoveredLine) return
+    this.hoveredLine = line
+    if (this.gutterHint || line < 0 !== hoveredLine < 0) this.requestRender()
   }
 
   private createLayer(): HTMLElement {
@@ -277,6 +276,7 @@ export class EditorView {
     this.resizeObserver.disconnect()
     this.input.dispose()
     this.rows.dispose()
+    this.blocks.dispose()
     this.surface?.dispose()
     this.dom.remove()
   }
@@ -309,8 +309,10 @@ export class EditorView {
   readonly textHandlers: ((text: string) => boolean)[] = []
   /** Called after text was typed, by whichever keyboard. */
   onTyped: ((text: string) => void) | undefined
-  /** Handles a click in the gutter. Returning true means that it is done. */
-  onGutterClick: ((line: number, part: GutterPart, event: MouseEvent) => boolean) | undefined
+  /** What happens on a click in the gutter. Returning true means that it is done. */
+  readonly gutterHandlers: ((line: number, part: GutterPart, event: MouseEvent) => boolean)[] = []
+  /** What a click on an icon would add, shown while the pointer is there. */
+  gutterHint: { readonly paint: number; readonly icon: string } | undefined
 
   /** Shows marks as boxes and icons. Their values come from `markValue`. */
   showMarks(marks: MarkSet): () => void {
@@ -346,30 +348,18 @@ export class EditorView {
     return hide
   }
 
-  /** Puts an element between two lines. It is as wide as the editor, and can have any height. */
+  /** Puts an element between two lines. */
   addBlock(line: number, isAbove: boolean, content: HTMLElement): BlockHandle {
-    const block = new MountedBlock(line, isAbove, content)
-    this.blockLayer.append(block.element)
-    const observer = new ResizeObserver(() => {
-      block.height = block.element.offsetHeight
-      this.placeBlocks()
-    })
-    observer.observe(block.element)
-    this.blocks.push(block)
-    this.placeBlocks()
-    block.remove = () => {
-      observer.disconnect()
-      block.element.remove()
-      this.blocks = this.blocks.filter(other => other !== block)
-      this.placeBlocks()
-    }
-    return block
+    return this.addBlocks([{ line, isAbove, render: () => content }])[0]!
   }
 
-  private placeBlocks(): void {
-    this.blocks.sort((a, b) => a.line - b.line)
-    this.layout.setBlocks([...this.blocks])
-    this.requestRender()
+  /** Puts elements between lines, of which only those near the screen are created. */
+  addBlocks(contents: readonly BlockContent[]): BlockHandle[] {
+    return this.blocks.add(contents)
+  }
+
+  removeBlocks(blocks: readonly BlockHandle[]): void {
+    this.blocks.remove(blocks)
   }
 
   /** Calls a listener after each frame in which something may have moved on the screen. */
@@ -505,6 +495,7 @@ export class EditorView {
   gutterPartAt(clientX: number): GutterPart | undefined {
     const x = clientX - this.dom.getBoundingClientRect().left
     if (x < 0 || x >= this.gutterWidth || this.options.gutter === false) return undefined
+    if (x < STRIPE_WIDTH * 2) return 'stripe'
     return x < ICON_WIDTH ? 'icon' : x < this.gutterWidth - FOLD_WIDTH ? 'number' : 'fold'
   }
 
@@ -926,7 +917,13 @@ export class EditorView {
     this.anchorTop = layout.topOf(this.anchorLine)
     this.placeRows()
     this.renderBoxes()
-    if (this.blocks.length) this.renderBlocks()
+    this.blocks.place(
+      this.vertical.offset - this.height / 2,
+      this.vertical.offset + this.height * 1.5,
+      this.vertical.base,
+      this.horizontal.offset - this.horizontal.base,
+      this.width - this.gutterWidth
+    )
     if (this.surface) {
       if (this.caretMoved || !this.input.focused) this.blink()
       this.draw(this.surface)
@@ -1127,6 +1124,8 @@ export class EditorView {
       this.placeUnusual()
       if (this.options.whitespace) this.placeWhitespace()
       this.placeFolds()
+      const hinted = this.gutterHint && this.rows.get(this.hoveredLine)
+      if (hinted) this.placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
       const composed = this.input.composed
       if (composed && this.surface)
         this.placeRange(composed.from, composed.to, over, PLAIN, this.lineHeight - 3, 1, false)
@@ -1177,14 +1176,23 @@ export class EditorView {
             if (place === 'line') this.placeLine(under, paint, row)
             else if (place === 'stripe')
               icons.place(paint, 0, this.onCanvas(this.rowTop(row)), STRIPE_WIDTH, lineHeight)
-            else if (row.from <= from && !row.segment) {
-              const top = this.onCanvas(this.rowTop(row))
-              icons.place(paint, STRIPE_WIDTH + 1, top, ICON_WIDTH, lineHeight, icon ?? '●')
+            else if (place === 'seam') {
+              const edge = row.from === from ? 0 : lineHeight
+              const top = this.onCanvas(this.rowTop(row)) + edge - STRIPE_WIDTH / 2
+              icons.place(paint, 0, top, STRIPE_WIDTH * 2, STRIPE_WIDTH)
+              break
+            } else if (row.from <= from && !row.segment) {
+              this.placeIcon(paint, icon ?? '●', row)
               break
             }
           }
       }
     }
+  }
+
+  private placeIcon(paint: number, icon: string, row: Row): void {
+    const top = this.onCanvas(this.rowTop(row))
+    this.icons.place(paint, STRIPE_WIDTH + 1, top, ICON_WIDTH, this.lineHeight, icon)
   }
 
   /** The first visible row that shows a position or something behind it. */
@@ -1411,14 +1419,15 @@ export class EditorView {
     if (this.options.folding === false) return
     const { layout, plan, icons, lineHeight } = this
     const { all } = this.rows
-    if (!this.hoversGutter && !layout.isFolded) return
+    const hoversGutter = this.hoveredLine >= 0
+    if (!hoversGutter && !layout.isFolded) return
     const hasBrackets = this.areBracketsKnown
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = all[index]!
       if (row.segment) continue
       const isFolded = layout.hiddenBelow(row.line) > 0
       if (!isFolded) {
-        if (!this.hoversGutter) continue
+        if (!hoversGutter) continue
         const below = all[index + 1]
         const isOpening = hasBrackets
           ? row.isOpening
@@ -1432,30 +1441,6 @@ export class EditorView {
         FOLD_WIDTH,
         lineHeight,
         isFolded ? '›' : '⌄'
-      )
-    }
-  }
-
-  private renderBlocks(): void {
-    const { layout, lineHeight } = this
-    let line = -1
-    let above = 0
-    let below = 0
-    for (const block of this.blocks) {
-      if (block.line !== line) {
-        line = block.line
-        above = layout.outerTopOf(line)
-        below = layout.topOf(line) + layout.rowsOf(line) * lineHeight
-      }
-      const isHidden = layout.isHidden(line)
-      const top = block.isAbove ? above : below
-      if (block.isAbove) above += block.height
-      else below += block.height
-      block.place(
-        isHidden,
-        top - this.vertical.base,
-        this.horizontal.offset - this.horizontal.base,
-        this.width - this.gutterWidth
       )
     }
   }
@@ -1552,33 +1537,6 @@ export class EditorView {
 /** Whether the row of a pin comes before another row. A pin at line -1 comes nowhere. */
 const isPlacedBefore = (line: number, segment: number, other: number, otherSegment: number) =>
   line >= 0 && other >= 0 && (line < other || (line === other && segment < otherSegment))
-
-class MountedBlock implements Block, BlockHandle {
-  height = 0
-  readonly element = document.createElement('div')
-  private top = NaN
-  private left = NaN
-  private width = NaN
-
-  constructor(
-    public line: number,
-    readonly isAbove: boolean,
-    content: HTMLElement
-  ) {
-    this.element.className = 'salp-code-block'
-    this.element.append(content)
-  }
-
-  remove(): void {}
-
-  place(isHidden: boolean, top: number, left: number, width: number): void {
-    const { style } = this.element
-    this.element.hidden = isHidden
-    if (top !== this.top) style.top = `${(this.top = top)}px`
-    if (left !== this.left) style.left = `${(this.left = left)}px`
-    if (width !== this.width) style.width = `${(this.width = width)}px`
-  }
-}
 
 /** Folding by indentation gives up behind this many lines. */
 const MOST_INDENTED_LINES = 10_000

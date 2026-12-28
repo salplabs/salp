@@ -22,6 +22,7 @@ export function stubPage(width = 400, height = 200): void {
     'ResizeObserver',
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     }
   )

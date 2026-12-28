@@ -40,7 +40,8 @@ export class LineLayout {
   private gap = 0
   private readonly folds = new Map<number, Hidden>()
   private lastFold = 0
-  private blocks: readonly Block[] = []
+  /** Sorted by line. */
+  blocks: readonly Block[] = []
   /** Height of all lines together. */
   height: number
   /** Changes whenever a line gets another height. */
@@ -75,11 +76,32 @@ export class LineLayout {
     return this.valueOf(line, ROWS)
   }
 
-  /** Call this again after the height of a block changed. */
+  /** Replaces all blocks. They have to be sorted by line. */
   setBlocks(blocks: readonly Block[]): void {
     for (const { line, isAbove } of this.blocks) this.set(line, isAbove ? ABOVE : BELOW, 0)
     this.blocks = blocks
     for (const block of blocks) this.place(block)
+  }
+
+  resizeBlock(block: Block, height: number): void {
+    const field = block.isAbove ? ABOVE : BELOW
+    const added = height - block.height
+    block.height = height
+    if (!this.isHidden(block.line))
+      this.set(block.line, field, this.valueOf(block.line, field) + added)
+  }
+
+  /** Index of the first block at or after a line. */
+  blockFrom(line: number): number {
+    const { blocks } = this
+    let low = 0
+    let high = blocks.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (blocks[middle]!.line < line) low = middle + 1
+      else high = middle
+    }
+    return low
   }
 
   /** Hides a number of lines below a line. */
@@ -94,9 +116,9 @@ export class LineLayout {
     hidden = next - line - 1
     if (hidden <= 0) return
     // Blocks can come and go while they are hidden, so the entries are kept without them.
-    for (const block of this.blocks)
-      if (block.line > line && block.line < next)
-        this.set(block.line, block.isAbove ? ABOVE : BELOW, 0)
+    const { blocks } = this
+    for (let at = this.blockFrom(line + 1); at < blocks.length && blocks[at]!.line < next; at++)
+      this.set(blocks[at]!.line, blocks[at]!.isAbove ? ABOVE : BELOW, 0)
     const last = this.indexOf(next)
     const top = this.outerTopOf(line + 1)
     const height = this.outerTopOf(next) - top
@@ -138,7 +160,9 @@ export class LineLayout {
     this.count += added
     this.height += height
     this.version++
-    for (const block of this.blocks) if (block.line > line && block.line < next) this.place(block)
+    const { blocks } = this
+    for (let at = this.blockFrom(line + 1); at < blocks.length && blocks[at]!.line < next; at++)
+      this.place(blocks[at]!)
   }
 
   /** How many lines are hidden below a line that is folded itself. */
@@ -180,12 +204,15 @@ export class LineLayout {
       this.lineCount += inserted - (last - first)
       this.height += inserted * this.lineHeight - (bottom - top)
       this.version++
-      for (const block of this.blocks)
+      const { blocks } = this
+      for (let at = this.blockFrom(first + 1); at < blocks.length; at++) {
+        const block = blocks[at]!
         if (block.line > last) block.line += inserted - (last - first)
-        else if (block.line > first) {
+        else {
           block.line = first
           this.place(block)
         }
+      }
     }
   }
 

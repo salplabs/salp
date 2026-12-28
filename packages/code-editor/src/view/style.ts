@@ -89,7 +89,7 @@ const CSS_TEXT = `
   position:absolute;left:0;top:0;box-sizing:border-box;padding-right:16px;text-align:right;color:var(--salp-code-gutter);background:var(--salp-code-background)
 }
 .salp-code-blocks{position:absolute;inset:0;z-index:1;pointer-events:none}
-.salp-code-block{position:absolute;pointer-events:auto;overflow:auto;contain:layout style}
+.salp-code-block{position:absolute;pointer-events:auto;contain:layout style}
 /* A surface shows everything, and the page only holds the text that the IME edits. */
 .salp-code-surface{position:sticky;left:0;top:0;display:block;pointer-events:none}
 .salp-code-drawn .salp-code-gutter,.salp-code-drawn .salp-code-layer{display:none}

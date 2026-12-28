@@ -33,12 +33,8 @@ export {
 } from './model/selection'
 export { insertText, replaceSelections, typeText, wordAt } from './model/commands'
 export { MarkBuffer, MarkSet } from './marks/markSet'
-export {
-  EditorView,
-  type BlockHandle,
-  type EditorViewOptions,
-  type GutterPart
-} from './view/editorView'
+export { EditorView, type EditorViewOptions, type GutterPart } from './view/editorView'
+export type { BlockContent, BlockHandle } from './view/blocks'
 export { LabelSet, type Label } from './view/labels'
 export {
   defineColor,

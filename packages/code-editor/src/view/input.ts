@@ -312,7 +312,8 @@ function handleGutter(view: EditorView, event: MouseEvent): boolean {
   const part = view.gutterPartAt(event.clientX)
   if (!part || event.button !== 0) return false
   const line = view.model.text.lineAt(view.positionAt(event.clientX, event.clientY))
-  if (view.onGutterClick?.(line, part, event)) return true
+  for (let index = view.gutterHandlers.length - 1; index >= 0; index--)
+    if (view.gutterHandlers[index]!(line, part, event)) return true
   return part === 'fold' && view.toggleFold(line)
 }
 

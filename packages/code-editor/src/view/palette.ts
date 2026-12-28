@@ -53,9 +53,10 @@ export interface MarkStyle {
    * - `through` is a line through the text.
    * - `line` fills the whole lines that a mark touches.
    * - `stripe` is a bar along those lines, on the outer edge of the gutter.
+   * - `seam` is a short bar there between two lines, above the one that the mark starts.
    * - `icon` is a character in front of the line number where a mark starts.
    */
-  readonly place: 'text' | 'under' | 'through' | 'line' | 'stripe' | 'icon'
+  readonly place: 'text' | 'under' | 'through' | 'line' | 'stripe' | 'seam' | 'icon'
   readonly icon?: string
 }
 
