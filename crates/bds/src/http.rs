@@ -15,6 +15,7 @@ fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::Agent::config_builder()
+            .tls_config(salp_host::tls_config())
             .user_agent(BROWSER_AGENT)
             .timeout_connect(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
@@ -132,6 +133,15 @@ fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn https_has_a_crypto_provider() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || drop(listener.accept()));
+        // An error, not the panic of a client without one.
+        assert!(get_bytes(&url, "test", 1).is_err());
+    }
 
     /// Answers each request with the next of `answers` and closes the connection.
     fn serve(answers: &'static [&'static str]) -> String {

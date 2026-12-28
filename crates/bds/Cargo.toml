@@ -23,7 +23,8 @@ tempfile = "3.27.0"
 thiserror = { workspace = true }
 zip = { workspace = true }
 flate2 = { workspace = true }
-ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip"] }
+# `salp_host::tls_config` supplies the crypto provider.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"

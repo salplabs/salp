@@ -8,7 +8,7 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod paths;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{block_on, blocking, follow_redirects, tree_size, write_atomic};
+pub use native::{block_on, blocking, follow_redirects, tls_config, tree_size, write_atomic};
 
 /// Let browser UI and progress requests run between CPU-bound archive batches.
 pub async fn yield_now() -> Result<(), String> {
