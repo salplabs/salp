@@ -257,7 +257,7 @@ export function attachInput(view: EditorView): InputHandler {
       // The row already shows this text, so only its description changes.
       row.setText(edited)
       const caret = view.positionFromDom(selection.focusNode, selection.focusOffset)
-      model.edit({
+      const isAccepted = model.edit({
         changes: [
           {
             from: from + start,
@@ -268,6 +268,7 @@ export function attachInput(view: EditorView): InputHandler {
         selection: singleSelection(caret ?? from + edited.length - end),
         group: 'type'
       })
+      if (!isAccepted) row.stale = true
     }
     if (composed) composed = { from: composed.from, to: mainRange(model.selection).head }
     view.reveal()

@@ -48,14 +48,15 @@ export class EditorModel {
     return () => this.listeners.delete(listener)
   }
 
-  edit(edit: Edit): void {
+  /** Returns false if the application refuses edits at the moment. */
+  edit(edit: Edit): boolean {
     if (!edit.changes.length) {
       if (edit.selection) this.select(edit.selection)
-      return
+      return true
     }
     this.nextSelection = edit.selection
     try {
-      this.document.edit({ ...edit, selection: this.currentSelection })
+      return this.document.edit({ ...edit, selection: this.currentSelection })
     } finally {
       this.nextSelection = undefined
     }

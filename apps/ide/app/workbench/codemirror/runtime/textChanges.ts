@@ -1,21 +1,6 @@
-import type { ViewUpdate } from '@codemirror/view'
-import type { StringPatch } from '../../editor/history'
-
 /** Match CodeMirror Text line-break normalization without touching LF-only ropes. */
 export function normalizeLineEndings(text: string): string {
   return text.indexOf('\r') === -1 ? text : text.replace(/\r\n?/g, '\n')
-}
-
-export function singleDocEdit(update: ViewUpdate): StringPatch | undefined {
-  const patches: StringPatch[] = []
-  update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    patches.push({
-      from: fromA,
-      deleted: update.startState.doc.sliceString(fromA, toA),
-      inserted: inserted.toString()
-    })
-  })
-  return patches.length === 1 ? patches[0] : undefined
 }
 
 /** Preserve unchanged prefixes/suffixes when a canonical source changes externally. */

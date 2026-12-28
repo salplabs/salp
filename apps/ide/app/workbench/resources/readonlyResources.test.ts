@@ -21,7 +21,7 @@ it('refuses text edits, transformations, transaction staging and saves until ado
     const update = vi.fn(() => '{"changed":true}')
     expect(await resource.transform(update)).toBe(false)
     expect(update).not.toHaveBeenCalled()
-    expect(resource.canStageSource(resource.snapshot().revision, 'changed')).toBe(false)
+    expect(resource.canStageSource(resource.snapshot().revision)).toBe(false)
     expect(await resource.save()).toBe(false)
     expect(resource.snapshot().source).toBe('{}')
     expect(resource.snapshot().dirty).toBe(false)

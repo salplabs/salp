@@ -1,10 +1,11 @@
 import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
-import { mapPosition } from './changes'
+import { applyChanges, changesTo, mapPosition } from './changes'
 import { EditorDocument, UndoHistory } from './document'
 import { EditorModel } from './editorModel'
 import { createSelection, singleSelection } from './selection'
+import { Text } from '../text/text'
 
 const insert = (model: EditorModel, at: number, text: string, group?: string) =>
   model.edit({
@@ -112,4 +113,54 @@ it('changes the language of a text and of what undoing brings back', () => {
   model.redo()
   expect(model.text.toString()).toBe('/* a b')
   expect(model.text.stateAt(6)).not.toBe(0)
+})
+
+it('undoes deleting in a row as one change', () => {
+  const model = new EditorModel(new EditorDocument('abcdef'))
+  const remove = (from: number) =>
+    model.edit({
+      changes: [{ from, to: from + 1, insert: model.text.create('') }],
+      group: 'delete'
+    })
+  remove(3)
+  remove(2)
+  remove(2)
+  expect(model.text.toString()).toBe('abf')
+  model.undo()
+  expect(model.text.toString()).toBe('abcdef')
+  model.redo()
+  expect(model.text.toString()).toBe('abf')
+})
+
+it('finds the change between a text and a string', () => {
+  const long = 'line of text\n'.repeat(10_000)
+  const cases = [
+    ['', ''],
+    ['', 'abc'],
+    ['abc', ''],
+    ['aaa', 'aa'],
+    ['aa', 'aaaa'],
+    ['abcabc', 'abc'],
+    [long, `${long.slice(0, 70_000)}TYPED${long.slice(70_000)}`],
+    [long, long.slice(0, 100) + long.slice(90_000)],
+    [long, `x${long}`],
+    [long, `${long}x`],
+    [long, long]
+  ] as const
+  for (const [before, after] of cases) {
+    const text = Text.of(before)
+    const changes = changesTo(text, after)
+    expect(applyChanges(text, changes).toString()).toBe(after)
+    expect(changes.length).toBe(before === after ? 0 : 1)
+  }
+  const [change] = changesTo(Text.of(long), `${long.slice(0, 70_000)}TYPED${long.slice(70_000)}`)
+  expect([change!.from, change!.to, change!.insert.toString()]).toEqual([70_000, 70_000, 'TYPED'])
+})
+
+it('changes nothing while the application refuses edits', () => {
+  const model = new EditorModel(new EditorDocument('ab'))
+  model.document.canEdit = () => false
+  expect(insert(model, 1, 'x')).toBe(false)
+  expect([model.text.toString(), model.selection]).toEqual(['ab', singleSelection(0)])
+  expect(model.undo()).toBe(false)
 })

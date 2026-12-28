@@ -434,7 +434,7 @@ export class PixelPatchHistory
     // Entries past the cursor are discarded by `record`; `current` already is
     // the state at the cursor, so the new entry applies directly to it.
     this.current = this.applyAfter(this.current, entry)
-    this.record(entry)
+    this.recordEntry(entry)
     if (this.pendingFloor) this.discardBefore(this.pendingFloor)
     return true
   }

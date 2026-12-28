@@ -4,7 +4,6 @@ import type { EditorLanguage } from '../editorLanguage'
 import type { EditorColorMode, EditorTheme } from '../editorTheme'
 import type { EditorPanelsSnapshot } from '../editorPanels'
 import type { FormatScope } from '../../lsp/lspFormatting'
-import type { StringPatch } from '../../editor/history'
 import type { CodeMirrorHistoryResource } from '../codeMirrorHistoryAdapter'
 
 export type CodeMirrorRuntimeInput = {
@@ -31,7 +30,6 @@ export type CodeMirrorRuntimeInput = {
 type CodeMirrorSourceCommit = {
   historyGroup?: string
   deferParse?: boolean
-  edit?: StringPatch
   /** CodeMirror selection JSON before and after this edit, restored by undo/redo. */
   selections?: { selectionBefore: unknown; selectionAfter: unknown }
 }

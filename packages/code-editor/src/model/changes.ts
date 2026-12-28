@@ -52,3 +52,63 @@ export function mapPosition(position: number, changes: Changes, side: -1 | 1): n
   }
   return position + shift
 }
+
+/**
+ * The change that turns a text into a string: everything between what both start and end with.
+ * Whole chunks are compared at once, and only the two that differ character by character.
+ */
+export function changesTo(text: Text, next: string): Changes {
+  const chunks = [...text.chunks()]
+  const shorter = Math.min(text.length, next.length)
+  let start = 0
+  let index = 0
+  while (index < chunks.length && next.startsWith(chunks[index]!, start))
+    start += chunks[index++]!.length
+  if (start === text.length && start === next.length) return []
+  const first = chunks[index]
+  for (let at = 0; first && start < shorter && next[start] === first[at]; at++) start++
+
+  let end = 0
+  index = chunks.length - 1
+  while (
+    index >= 0 &&
+    chunks[index]!.length <= shorter - start - end &&
+    next.endsWith(chunks[index]!, next.length - end)
+  )
+    end += chunks[index--]!.length
+  const last = chunks[index]
+  for (
+    let at = 1;
+    last && end < shorter - start && next[next.length - 1 - end] === last.at(-at);
+    at++
+  )
+    end++
+  const insert = text.create(next.slice(start, next.length - end))
+  return [{ from: start, to: text.length - end, insert }]
+}
+
+/**
+ * Adds the changes that revert an edit to those that revert the edits before it. Text typed or
+ * deleted in a row reverts as one change, however long it gets.
+ */
+export function addInverse(steps: Changes[], inverse: Changes): void {
+  const previous = steps.at(-1)
+  if (previous?.length === 1 && inverse.length === 1) {
+    const [earlier] = previous as [Change]
+    const [later] = inverse as [Change]
+    let merged: Change | undefined
+    if (!later.insert.length && !earlier.insert.length && later.from === earlier.to)
+      merged = { from: earlier.from, to: later.to, insert: later.insert }
+    else if (later.from === later.to && earlier.from === earlier.to) {
+      if (later.from === earlier.from - later.insert.length)
+        merged = { from: later.from, to: later.from, insert: later.insert.append(earlier.insert) }
+      else if (later.from === earlier.from)
+        merged = { from: later.from, to: later.from, insert: earlier.insert.append(later.insert) }
+    }
+    if (merged) {
+      steps[steps.length - 1] = [merged]
+      return
+    }
+  }
+  steps.push(inverse)
+}

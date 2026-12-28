@@ -122,6 +122,9 @@ importers:
       '@salpland/asset-source':
         specifier: workspace:*
         version: link:../../packages/asset-source
+      '@salpland/code-editor':
+        specifier: workspace:*
+        version: link:../../packages/code-editor
       '@salpland/codemirror-lsp':
         specifier: workspace:*
         version: link:../../packages/codemirror-lsp-client

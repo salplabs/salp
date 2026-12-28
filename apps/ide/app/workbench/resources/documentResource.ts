@@ -1,3 +1,10 @@
+import {
+  changesTo,
+  EditorDocument,
+  plainText,
+  type Changes,
+  type LineEnding
+} from '@salpland/code-editor/document'
 import { ResourceTransactions, type ResourceTransaction } from '@salpland/ide-core/workspace'
 import {
   createMemo,
@@ -9,7 +16,8 @@ import {
   untrack
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
-import { CompactStringHistory } from '../editor/compactStringHistory'
+import { DocumentHistory } from '../editor/documentHistory'
+import { readSource, SourceText } from '../editor/sourceText'
 import type {
   DocumentCommitOptions,
   DocumentTransformOptions,
@@ -20,6 +28,11 @@ import type {
 } from './editorResourceTypes'
 import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
+
+/** Parsing and publishing wait until typing pauses for this long. */
+const TYPING_PAUSE_MS = 50
+/** Everything around the editor learns about its edits after the frame that shows them. */
+const PUBLISH_DELAY_MS = 16
 
 /** Shared project-backed document adapter used by files and feature sessions. */
 export function createProjectDocumentResource<T>(
@@ -75,9 +88,33 @@ function createOwnedDocumentResource<T>(
 ): DocumentResource<T> {
   const owner = getOwner()!
   const sourcePath = options.sourcePath
+  // Editors change this text directly. It never changes without `draft` following in the same call.
+  const initial = readSource(options.initialSource ?? '')
+  const history = new DocumentHistory(
+    {
+      get document() {
+        return document
+      },
+      source: () => draft.source,
+      createTransaction: () => joinTransaction(transactionOwner.create()),
+      moveTransaction: direction => void move(direction).catch(() => undefined),
+      write,
+      moved: selection => {
+        historyRestore = { revision: draft.revision, selection }
+        noteEditorEdit()
+      }
+    },
+    {
+      limit: options.historyLimit ?? 100,
+      track: () => {
+        publication()
+      }
+    }
+  )
+  const document: EditorDocument = new EditorDocument(initial.normalized, plainText, history)
   // Commands own this plain draft. Only immutable publications enter Solid's graph.
   const draft = {
-    source: options.initialSource ?? '',
+    source: new SourceText(document.text, initial.ending, options.initialSource ?? ''),
     parsed: null as T | null,
     revision: 0,
     sourceError: null as string | null,
@@ -85,48 +122,60 @@ function createOwnedDocumentResource<T>(
     sourceConflict: false,
     externalSourceText: null as string | null,
     loading: false,
-    recovered: false,
-    historyRevision: 0
+    recovered: false
   }
-  const [publication, setPublication] = createSignal<
-    DocumentSnapshot<T> & { historyRevision: number }
-  >({
-    ...draft,
-    dirty: options.initialDirty === true,
-    error: null
-  })
-  const history = new CompactStringHistory({
-    limit: options.historyLimit ?? 100,
-    track: () => {
-      publication()
-    },
-    changed: version => {
-      draft.historyRevision = version
-      publish()
-    }
-  })
+  type Publication = DocumentSnapshot<T> & { readonly version: SourceText }
+  const [publication, setPublication] = createSignal<Publication>(
+    createSnapshot(options.initialDirty === true)
+  )
   /** Last disk contents observed by load/save/external apply; used for save conflict checks. */
   let observedDiskSource: string | null = options.initialSource ?? null
-  function snapshot(): DocumentSnapshot<T> & { historyRevision: number } {
-    return untrack(() => ({
-      ...draft,
-      // Undo can return to the saved position after the file on disk has changed.
-      dirty:
-        draft.recovered ||
-        lifecycle.failed ||
-        history.dirty ||
-        (observedDiskSource !== null && observedDiskSource !== draft.source),
-      error: draft.sourceError ?? draft.editError
-    }))
+  /** The last comparison with the disk, which has to read the whole file. */
+  let compared: { source: SourceText; disk: string; isSame: boolean } | undefined
+  function matchesDisk(): boolean {
+    const { source } = draft
+    if (observedDiskSource === null) return true
+    if (compared?.source !== source || compared.disk !== observedDiskSource)
+      compared = {
+        source,
+        disk: observedDiskSource,
+        isSame: observedDiskSource === source.toString()
+      }
+    return compared.isSame
   }
+  function createSnapshot(dirty: boolean): Publication {
+    const { source, ...rest } = draft
+    return {
+      ...rest,
+      version: source,
+      // Joins the text for the first one who asks.
+      get source() {
+        return source.toString()
+      },
+      dirty,
+      error: draft.sourceError ?? draft.editError
+    }
+  }
+  function snapshot(): Publication {
+    return untrack(() =>
+      createSnapshot(
+        // Undo can return to the saved position after the file on disk has changed.
+        draft.recovered || lifecycle.failed || history.dirty || !matchesDisk()
+      )
+    )
+  }
+  let publishTimer: ReturnType<typeof setTimeout> | undefined
   function publish(): void {
+    clearTimeout(publishTimer)
+    publishTimer = undefined
     const next = snapshot()
     // A command publishes into the graph; it never flushes the graph to read its own writes.
     runWithOwner(null, () => setPublication(next))
   }
   const dirtyRead = createMemo(() => publication().dirty)
   const errorRead = createMemo(() => publication().error)
-  function port<K extends keyof typeof draft>(key: K) {
+  const versionRead = createMemo(() => publication().version)
+  function port<K extends Exclude<keyof typeof draft, 'source'>>(key: K) {
     const readField = createMemo(() => publication()[key])
     return {
       get value() {
@@ -134,6 +183,50 @@ function createOwnedDocumentResource<T>(
       }
     }
   }
+  let isWriting = false
+  /** Changes the text without treating it as the edit of a user. */
+  function write(ending: LineEnding, apply: () => void, source?: string): void {
+    isWriting = true
+    try {
+      apply()
+    } finally {
+      isWriting = false
+      draft.source = new SourceText(document.text, ending, source)
+      draft.revision++
+    }
+  }
+  /** Replaces the text. Views keep their place, because only the difference changes. */
+  function writeString(source: string, record?: (changes: Changes) => void): void {
+    const { normalized, ending } = readSource(source)
+    const changes = changesTo(document.text, normalized)
+    if (changes.length || ending !== draft.source.ending) record?.(changes)
+    write(ending, () => document.apply(changes), source)
+  }
+  document.canEdit = () =>
+    !options.readonly?.() && lifecycle.isOpen() && !lifecycle.reserved && !isWriting
+  document.subscribe(({ after, changes }) => {
+    if (isWriting || !changes.length) {
+      // Another language only describes the same characters differently.
+      if (!isWriting && after !== draft.source.text) draft.source = draft.source.withText(after)
+      return
+    }
+    draft.source = new SourceText(after, draft.source.ending)
+    draft.revision++
+    noteEditorEdit()
+  })
+  /** Follows an edit that an editor made. Runs while a key is handled, so all else comes later. */
+  function noteEditorEdit(): void {
+    sourceIntent++
+    reloadIntent++
+    draft.sourceError = null
+    if (!lifecycle.failed) draft.editError = null
+    for (const listener of [...editListeners]) listener()
+    transactionOwner.changed()
+    isOverlayOutdated = true
+    scheduleDeferredParse()
+    publishTimer ??= setTimeout(publish, PUBLISH_DELAY_MS)
+  }
+
   type ParseRequest = {
     source: string
     controller: AbortController
@@ -151,11 +244,12 @@ function createOwnedDocumentResource<T>(
       .parse(request.source, request.controller.signal)
       .then(value => ({ request, value }))
   })
-  let lastHistoryGroup: string | null = null
   /** Latest undo/redo result, so the active view can restore its selection. */
   let historyRestore: { revision: number; selection?: unknown } | null = null
   let deferredParseTimer: ReturnType<typeof setTimeout> | null = null
-  let deferredParseSource: string | null = null
+  let isParseDue = false
+  /** Editors changed the text since it was last published to the project. */
+  let isOverlayOutdated = false
   let deferredParseTail: Promise<void> | null = null
   let resolveDeferredParse: (() => void) | null = null
   let deferredParseActive = 0
@@ -184,6 +278,7 @@ function createOwnedDocumentResource<T>(
       activeParse?.cancel()
       editListeners.clear()
       draft.loading = false
+      clearTimeout(publishTimer)
       if (deferredParseTimer) clearTimeout(deferredParseTimer)
       deferredParseTimer = null
       resolveDeferredParse?.()
@@ -243,8 +338,8 @@ function createOwnedDocumentResource<T>(
     }
   }
 
-  function scheduleDeferredParse(sourceValue: string): void {
-    deferredParseSource = sourceValue
+  function scheduleDeferredParse(): void {
+    isParseDue = true
     if (!deferredParseTail) {
       deferredParseTail = new Promise<void>(resolve => {
         resolveDeferredParse = resolve
@@ -253,15 +348,21 @@ function createOwnedDocumentResource<T>(
     if (deferredParseTimer) clearTimeout(deferredParseTimer)
     runDeferredParse = async () => {
       deferredParseTimer = null
-      const pendingSource = deferredParseSource
-      deferredParseSource = null
+      const isDue = isParseDue
+      isParseDue = false
       deferredParseActive++
       try {
-        if (pendingSource !== null && !lifecycle.isDisposed()) {
-          const result = await parseSource(pendingSource)
+        if (isDue && !lifecycle.isDisposed()) {
+          const { revision, source } = draft
+          if (isOverlayOutdated) {
+            isOverlayOutdated = false
+            // A failure stays visible as the error of the resource, and the file stays unsaved.
+            await emitOverlay(source.toString(), snapshot().dirty).catch(() => undefined)
+          }
+          const result = await parseSource(source.toString())
           if (
             !lifecycle.isDisposed() &&
-            draft.source === pendingSource &&
+            draft.revision === revision &&
             (result.ok || !result.aborted)
           ) {
             if (result.ok) {
@@ -280,7 +381,7 @@ function createOwnedDocumentResource<T>(
         // A newer commit may have scheduled another debounce timer while this
         // parse was running. Keep the shared flush promise alive until that
         // newest source has also been parsed.
-        if (!deferredParseActive && !deferredParseTimer && deferredParseSource === null) {
+        if (!deferredParseActive && !deferredParseTimer && !isParseDue) {
           const resolve = resolveDeferredParse
           resolveDeferredParse = null
           deferredParseTail = null
@@ -292,7 +393,7 @@ function createOwnedDocumentResource<T>(
       const run = runDeferredParse
       runDeferredParse = null
       void run?.()
-    }, 50)
+    }, TYPING_PAUSE_MS)
   }
 
   async function emitOverlay(sourceValue: string, dirtyValue: boolean): Promise<void> {
@@ -320,14 +421,15 @@ function createOwnedDocumentResource<T>(
     // when its timer fires. Drain that source before starting the next query.
     if (deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
+    const { revision } = draft
     const result = await parseSource(sourceValue)
-    if (lifecycle.isDisposed() || !isCurrent()) return false
+    // Someone who typed in the meantime must not lose it.
+    if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
     if (!result.ok) {
       if (result.aborted) return false
       // An external file is still the disk baseline while its JSON is incomplete.
       if (resetHistory) observedDiskSource = sourceValue
-      draft.source = sourceValue
-      draft.revision++
+      writeString(sourceValue, absorb)
       draft.sourceError = result.error
       publish()
       return false
@@ -342,14 +444,13 @@ function createOwnedDocumentResource<T>(
    * history and records it as the observed disk text (`null` = never on disk).
    */
   function replaceDraft(sourceValue: string, parsed: T | null, baseline?: string | null): void {
-    draft.source = sourceValue
+    writeString(sourceValue, absorb)
     draft.parsed = parsed
-    draft.revision++
     draft.sourceError = null
     draft.editError = null
     draft.sourceConflict = false
     draft.externalSourceText = null
-    lastHistoryGroup = null
+    history.close()
     if (baseline !== undefined) {
       draft.recovered = false
       history.reset()
@@ -370,7 +471,7 @@ function createOwnedDocumentResource<T>(
     sourceValue: string
   ): Promise<'applied' | 'conflict' | 'ignored'> {
     if (lifecycle.isDisposed()) return 'ignored'
-    if (sourceValue === draft.source) {
+    if (sourceValue === draft.source.toString()) {
       // A queued decision belongs to this conflict, not a future one.
       if (draft.sourceConflict) conflictGeneration++
       draft.sourceConflict = false
@@ -384,7 +485,12 @@ function createOwnedDocumentResource<T>(
       publish()
       return 'conflict'
     }
-    return (await loadNow(sourceValue, true)) ? 'applied' : 'ignored'
+    const { revision } = draft
+    if (await loadNow(sourceValue, true)) return 'applied'
+    // Typing got in the way of the new version, so now the two are in conflict.
+    if (!lifecycle.isDisposed() && draft.revision !== revision && snapshot().dirty)
+      return applyExternalNow(sourceValue)
+    return 'ignored'
   }
 
   async function resolveConflictNow(
@@ -407,83 +513,60 @@ function createOwnedDocumentResource<T>(
     result: { ok: true; value: T | null } | { ok: false; error: string },
     deferred: boolean
   ): void {
-    const previousSource = draft.source
-    draft.source = sourceValue
-    draft.revision++
+    const { addHistory = true, amend, historyGroup, selections, transaction } = commitOptions
+    if (historyGroup === undefined) history.close()
+    writeString(sourceValue, changes => {
+      if (!addHistory || (amend && history.dirty && history.position > 0)) absorb(changes)
+      else
+        history.add(document.text, changes, {
+          ...selections,
+          group: historyGroup,
+          transaction: transaction && joinTransaction(transaction)
+        })
+    })
+    if (!addHistory) history.close()
     if (result.ok && !deferred) draft.parsed = result.value
     draft.sourceError = result.ok ? null : result.error
     draft.editError = result.ok ? null : result.error
-    if (commitOptions.addHistory !== false && sourceValue !== previousSource) {
-      const edit = commitOptions.edit
-      const selections = commitOptions.selections
-      const merged = commitOptions.amend
-        ? history.amend(previousSource, sourceValue)
-        : commitOptions.historyGroup !== undefined &&
-          commitOptions.historyGroup === lastHistoryGroup &&
-          (edit
-            ? history.mergeLastEdit(previousSource, { ...edit, ...selections })
-            : history.mergeLast({ before: previousSource, after: sourceValue, ...selections }))
-      if (!merged) {
-        const transaction = commitOptions.transaction ?? transactionOwner.create()
-        transaction.members.add(resource)
-        if (edit) history.pushEdit(previousSource, { ...edit, ...selections, transaction })
-        else
-          history.push({ before: previousSource, after: sourceValue, ...selections, transaction })
-      }
-      lastHistoryGroup = commitOptions.historyGroup ?? null
-    } else {
-      lastHistoryGroup = null
-    }
     transactionOwner.changed()
-    if (deferred) scheduleDeferredParse(sourceValue)
+    if (deferred) scheduleDeferredParse()
     publish()
   }
 
-  function canStageSource(
-    expectedRevision: number,
-    next: string,
-    direction?: 'undo' | 'redo'
-  ): boolean {
-    if (options.readonly?.()) return false
-    if (
-      lifecycle.isDisposed() ||
-      (!lifecycle.isOpen() && !lifecycle.reserved) ||
-      (lifecycle.pendingMutation && !lifecycle.reserved) ||
-      deferredParseTail ||
-      draft.revision !== expectedRevision
+  function absorb(changes: Changes): void {
+    history.absorb(document.text, changes)
+  }
+
+  function joinTransaction(transaction: ResourceTransaction): ResourceTransaction {
+    transaction.members.add(resource)
+    return transaction
+  }
+
+  function canStageSource(expectedRevision: number): boolean {
+    return (
+      !options.readonly?.() &&
+      !lifecycle.isDisposed() &&
+      (lifecycle.isOpen() || lifecycle.reserved) &&
+      (!lifecycle.pendingMutation || lifecycle.reserved) &&
+      !deferredParseTail &&
+      draft.revision === expectedRevision
     )
-      return false
-    if (direction === 'undo') return history.peekUndo()?.before === next
-    if (direction === 'redo') return history.peekRedo()?.after === next
-    return true
   }
 
   // Workspace batches preflight every member, then stage all changes without awaiting.
   function stageSource(
     next: string,
     expectedRevision: number,
-    direction?: 'undo' | 'redo',
     transaction?: ResourceTransaction
   ): boolean {
-    if (!canStageSource(expectedRevision, next, direction)) return false
+    if (!canStageSource(expectedRevision)) return false
     reloadIntent++
-    const moved = direction ? history[direction]() : undefined
-    writeSource(
-      next,
-      { deferParse: true, addHistory: !direction, transaction },
-      { ok: true, value: draft.parsed },
-      true
-    )
-    if (moved)
-      historyRestore = {
-        revision: draft.revision,
-        selection: direction === 'undo' ? moved.selectionBefore : moved.selectionAfter
-      }
+    writeSource(next, { transaction }, { ok: true, value: draft.parsed }, true)
     return true
   }
 
   function publishSource(): Promise<void> {
-    const sourceValue = draft.source
+    const sourceValue = draft.source.toString()
     const changed = snapshot().dirty
     const version = draft.revision
     return enqueue(
@@ -508,10 +591,13 @@ function createOwnedDocumentResource<T>(
     const deferred = commitOptions.deferParse === true
     if (!deferred && deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
+    const { revision } = draft
     const result = deferred
       ? { ok: true as const, value: draft.parsed as T }
       : await parseSource(sourceValue)
-    if (lifecycle.isDisposed() || (!result.ok && result.aborted)) return false
+    // An editor may have changed the text that this commit was made for.
+    if (lifecycle.isDisposed() || draft.revision !== revision) return false
+    if (!result.ok && result.aborted) return false
     if (!result.ok && !allowInvalid) {
       draft.editError = result.error
       publish()
@@ -527,26 +613,26 @@ function createOwnedDocumentResource<T>(
 
   const reserveTransaction = () => lifecycle.reserve(flushParse)
 
+  const nextTransaction = (direction: 'undo' | 'redo') =>
+    (direction === 'undo' ? history.peekUndo() : history.peekRedo())?.transaction
+
   function canStageTransaction(
     transaction: ResourceTransaction,
     direction: 'undo' | 'redo'
   ): boolean {
-    const item = direction === 'undo' ? history.peekUndo() : history.peekRedo()
-    return (
-      item?.transaction === transaction &&
-      canStageSource(draft.revision, direction === 'undo' ? item.before : item.after, direction)
-    )
+    return nextTransaction(direction) === transaction && canStageSource(draft.revision)
   }
 
   function stageTransaction(transaction: ResourceTransaction, direction: 'undo' | 'redo'): void {
-    const item = direction === 'undo' ? history.peekUndo() : history.peekRedo()
-    if (
-      !item ||
-      item.transaction !== transaction ||
-      !stageSource(direction === 'undo' ? item.before : item.after, draft.revision, direction)
-    ) {
-      throw new Error('Resource transaction staging invariant failed.')
-    }
+    const moved = canStageTransaction(transaction, direction) ? history.move(direction) : null
+    if (!moved) throw new Error('Resource transaction staging invariant failed.')
+    reloadIntent++
+    draft.sourceError = null
+    draft.editError = null
+    historyRestore = { revision: draft.revision, selection: moved.selection }
+    transactionOwner.changed()
+    scheduleDeferredParse()
+    publish()
   }
 
   async function withLoading<R>(operation: () => Promise<R>): Promise<R> {
@@ -560,11 +646,11 @@ function createOwnedDocumentResource<T>(
     }
   }
 
-  function markClean(disk: string | null = draft.source) {
+  function markClean(disk: string | null = draft.source.toString()) {
     draft.recovered = false
     lifecycle.failed = false
+    history.close()
     history.markClean()
-    lastHistoryGroup = null
     observedDiskSource = disk
     publish()
   }
@@ -588,7 +674,7 @@ function createOwnedDocumentResource<T>(
    */
   function detectDiskConflict(diskSource: string): boolean {
     if (diskSource === observedDiskSource) return false
-    if (diskSource === draft.source && !snapshot().dirty) {
+    if (diskSource === draft.source.toString() && !snapshot().dirty) {
       observedDiskSource = diskSource
       return false
     }
@@ -678,13 +764,12 @@ function createOwnedDocumentResource<T>(
         if (deferredParseTail) await flushParse()
         if (lifecycle.isDisposed() || sourceIntent !== intent || options.isCurrent?.() === false)
           return false
-        const before = draft.source
+        const before = draft.source.toString()
         const beforeRevision = draft.revision
         const isCurrent = () =>
           !lifecycle.isDisposed() &&
           sourceIntent === intent &&
           draft.revision === beforeRevision &&
-          draft.source === before &&
           options.isCurrent?.() !== false
         const next = await lifecycle.prepare(() =>
           update(before, draft.sourceError ? null : draft.parsed)
@@ -717,8 +802,7 @@ function createOwnedDocumentResource<T>(
     if (!lifecycle.canAdmit()) return Promise.resolve(false)
     sourceIntent++
     reloadIntent++
-    const transaction = (direction === 'undo' ? history.peekUndo() : history.peekRedo())
-      ?.transaction
+    const transaction = nextTransaction(direction)
     return (transaction?.owner ?? transactionOwner).moveResource(
       resource,
       direction,
@@ -735,7 +819,7 @@ function createOwnedDocumentResource<T>(
   async function saveNow(): Promise<boolean> {
     if (lifecycle.isDisposed() || !lifecycle.isOpen()) return false
     if (draft.sourceConflict || !snapshot().dirty || !options.save) return false
-    const savedSource = draft.source
+    const savedSource = draft.source.toString()
     return lifecycle.save(async isCurrent => {
       await options.save!()
       if (!isCurrent()) observeWrite(savedSource)
@@ -816,7 +900,12 @@ function createOwnedDocumentResource<T>(
       }
     },
     history,
-    source: port('source'),
+    document,
+    source: {
+      get value() {
+        return versionRead().toString()
+      }
+    },
     parsed: parsedPort,
     sourceError: port('sourceError'),
     editError: port('editError'),
@@ -877,7 +966,7 @@ function createOwnedDocumentResource<T>(
           draft.sourceConflict = baseline === undefined || disk === undefined || baseline !== disk
           draft.externalSourceText = draft.sourceConflict ? (disk ?? null) : null
           publish()
-          return draft.source === draftSource
+          return draft.source.toString() === draftSource
         },
         false,
         true
@@ -919,15 +1008,8 @@ function createOwnedDocumentResource<T>(
   if (initialSource !== undefined) {
     const startsDirty = options.initialDirty === true
     if (startsDirty) {
-      history.push({
-        before: '',
-        after: initialSource,
-        transaction: (() => {
-          const transaction = transactionOwner.create()
-          transaction.members.add(resource)
-          return transaction
-        })()
-      })
+      const { text } = document
+      history.add(text.create(''), [{ from: 0, to: 0, insert: text }], {})
     }
     void load(initialSource, !startsDirty)
   }

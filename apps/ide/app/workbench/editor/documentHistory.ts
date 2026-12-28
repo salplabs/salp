@@ -1,0 +1,220 @@
+import {
+  addInverse,
+  applyChanges,
+  invertChanges,
+  singleSelection,
+  type Changes,
+  type DocumentEdit,
+  type EditorDocument,
+  type History,
+  type LineEnding,
+  type Selection,
+  type Text
+} from '@salpland/code-editor/document'
+import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import type { HistorySelections, RedoItem, ReversibleHistory, UndoItem } from './history'
+import { HistoryEntries } from './historyEntries'
+import { SourceText } from './sourceText'
+
+/** Typing pauses longer than this start a new undo step. */
+const GROUP_MS = 500
+
+type Entry = HistorySelections & {
+  /**
+   * Changes that lead to the other side of this entry, the last one first. Undoing or redoing
+   * replaces them with those that lead back.
+   */
+  steps: Changes[]
+  /** The line ending on the other side. */
+  ending: LineEnding
+  transaction?: ResourceTransaction
+}
+
+export interface RecordOptions extends HistorySelections {
+  /** Edits of the same group extend the last entry. */
+  readonly group?: string
+  readonly transaction?: ResourceTransaction
+}
+
+/** What the history needs to know of the resource that owns it. */
+export interface DocumentHistoryHost {
+  readonly document: EditorDocument
+  source(): SourceText
+  createTransaction(): ResourceTransaction
+  /** Moves over entries that other files take part in, which has to wait for them. */
+  moveTransaction(direction: 'undo' | 'redo'): void
+  /** Changes the text of the document in one or more steps that count as one. */
+  write(ending: LineEnding, apply: () => void): void
+  /** Runs after an editor undid or redid something by itself. */
+  moved(selection: unknown): void
+}
+
+export interface HistoryMove {
+  /** The selection that was saved with the entry. */
+  readonly selection: unknown
+  /** Where the last change ends, for entries from editors without a selection. */
+  readonly landing: number
+}
+
+/**
+ * Undoes the edits of a text file. Editors record theirs while they happen, and everything else
+ * goes through the resource. Entries hold only what changed, whatever the size of the file.
+ */
+export class DocumentHistory
+  extends HistoryEntries<Entry>
+  implements Omit<ReversibleHistory<string>, 'push' | 'mergeLast' | 'undo' | 'redo'>, History
+{
+  private group: string | undefined
+  private groupTime = 0
+
+  constructor(
+    private readonly host: DocumentHistoryHost,
+    private readonly options: {
+      limit?: number
+      changed?(revision: number): void
+      track?(): void
+    } = {}
+  ) {
+    super(options)
+  }
+
+  protected notifyChanged(revision: number): void {
+    this.options.changed?.(revision)
+  }
+
+  /** Records what an editor is about to do. */
+  record(document: EditorDocument, { changes, selection, group }: DocumentEdit): void {
+    const now = performance.now()
+    if (now - this.groupTime > GROUP_MS) this.close()
+    this.add(document.text, changes, { group, selectionBefore: selection })
+    this.groupTime = now
+  }
+
+  /** Adds an entry, or extends the last one. Runs before the text changes. */
+  add(text: Text, changes: Changes, options: RecordOptions): void {
+    const { group } = options
+    const inverse = invertChanges(text, changes)
+    const merged = group !== undefined && group === this.group ? this.mergeableEntry() : undefined
+    if (merged) {
+      addInverse(merged.steps, inverse)
+      merged.selectionBefore ??= options.selectionBefore
+      if (options.selectionAfter !== undefined) merged.selectionAfter = options.selectionAfter
+      this.changed()
+      return
+    }
+    this.group = group
+    const transaction = options.transaction ?? this.host.createTransaction()
+    this.recordEntry({
+      steps: [inverse],
+      ending: this.host.source().ending,
+      transaction,
+      selectionBefore: options.selectionBefore,
+      selectionAfter: options.selectionAfter
+    })
+  }
+
+  /**
+   * Takes in changes without an entry of their own: the entries around them first go back to the
+   * text that they know. Runs before the text changes.
+   */
+  absorb(text: Text, changes: Changes): void {
+    const inverse = invertChanges(text, changes)
+    const last = this.entries[this.cursor - 1]
+    if (last) addInverse(last.steps, inverse)
+    this.entries[this.cursor]?.steps.push(inverse)
+    this.close()
+    this.changed()
+  }
+
+  /** Ends the entry that typing was extending. */
+  close(): void {
+    this.group = undefined
+  }
+
+  undo(_document: EditorDocument, selection: Selection): Selection | null {
+    return this.moveNow('undo', selection)
+  }
+
+  redo(_document: EditorDocument, selection: Selection): Selection | null {
+    return this.moveNow('redo', selection)
+  }
+
+  /** Editors need no frame without the result, so entries of a single file move right away. */
+  private moveNow(direction: 'undo' | 'redo', selection: Selection): Selection | null {
+    const entry = this.entries[direction === 'undo' ? this.cursor - 1 : this.cursor]
+    if (!entry || !this.host.document.canEdit()) return null
+    const { transaction } = entry
+    if (transaction && (transaction.members.size > 1 || transaction.restore.size)) {
+      this.host.moveTransaction(direction)
+      return null
+    }
+    if (direction === 'undo') entry.selectionAfter ??= selection
+    const { selection: saved, landing } = this.move(direction)!
+    this.host.moved(saved)
+    return (saved as Selection | undefined) ?? singleSelection(landing)
+  }
+
+  /** Changes the text to the other side of the next entry, if there is one. */
+  move(direction: 'undo' | 'redo'): HistoryMove | null {
+    const isUndo = direction === 'undo'
+    const entry = this.entries[isUndo ? this.cursor - 1 : this.cursor]
+    if (!entry) return null
+    const { document } = this.host
+    const { steps, ending } = entry
+    let landing = 0
+    entry.steps = []
+    entry.ending = this.host.source().ending
+    this.cursor += isUndo ? -1 : 1
+    this.close()
+    this.changed()
+    this.host.write(ending, () => {
+      for (let step = steps.length - 1; step >= 0; step--) {
+        const changes = steps[step]!
+        entry.steps.push(invertChanges(document.text, changes))
+        document.apply(changes)
+        const [change] = changes
+        if (change) landing = change.from + change.insert.length
+      }
+    })
+    return { selection: isUndo ? entry.selectionBefore : entry.selectionAfter, landing }
+  }
+
+  peekUndo(): UndoItem<string> | undefined {
+    return this.peek('undo') as UndoItem<string> | undefined
+  }
+
+  peekRedo(): RedoItem<string> | undefined {
+    return this.peek('redo') as RedoItem<string> | undefined
+  }
+
+  private peek(direction: 'undo' | 'redo'): UndoItem<string> | RedoItem<string> | undefined {
+    const entry = this.entries[direction === 'undo' ? this.cursor - 1 : this.cursor]
+    if (!entry) return undefined
+    const source = this.host.source()
+    const other = () => {
+      let { text } = source
+      for (let step = entry.steps.length - 1; step >= 0; step--)
+        text = applyChanges(text, entry.steps[step]!)
+      return new SourceText(text, entry.ending).toString()
+    }
+    const { transaction, selectionBefore, selectionAfter } = entry
+    // Most callers only ask for the transaction, so the text waits until it is needed.
+    return {
+      get before() {
+        return direction === 'undo' ? other() : source.toString()
+      },
+      get after() {
+        return direction === 'undo' ? source.toString() : other()
+      },
+      transaction,
+      selectionBefore,
+      selectionAfter,
+      direction
+    }
+  }
+
+  override reset(): void {
+    this.close()
+    super.reset()
+  }
+}

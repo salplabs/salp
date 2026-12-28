@@ -44,6 +44,7 @@
     "@lunapaint/tga-codec": "^0.2.0",
     "@salpland/agent-host": "workspace:*",
     "@salpland/asset-source": "workspace:*",
+    "@salpland/code-editor": "workspace:*",
     "@salpland/codemirror-lsp": "workspace:*",
     "@salpland/editor-flow": "workspace:*",
     "@salpland/editor-json-form": "workspace:*",

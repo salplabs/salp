@@ -3,7 +3,14 @@ export type { Language } from './language/language'
 export { TokenRuns, type TokenRole } from './language/tokens'
 export { plainText } from './language/language'
 export { json } from './language/json'
-export type { Change, Changes } from './model/changes'
+export {
+  addInverse,
+  applyChanges,
+  changesTo,
+  invertChanges,
+  type Change,
+  type Changes
+} from './model/changes'
 export {
   EditorDocument,
   UndoHistory,

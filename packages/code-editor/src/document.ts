@@ -1,0 +1,14 @@
+/** Documents without anything that shows them, for code that also runs where there is no page. */
+export { Text } from './text/text'
+export { plainText, type Language } from './language/language'
+export {
+  addInverse,
+  applyChanges,
+  changesTo,
+  invertChanges,
+  type Change,
+  type Changes
+} from './model/changes'
+export { EditorDocument, type DocumentEdit, type History, type Update } from './model/document'
+export { singleSelection, type Selection, type SelectionRange } from './model/selection'
+export type { LineEnding } from './files/files'

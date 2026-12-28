@@ -6,7 +6,9 @@ import type {
 } from '@salpland/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
-import type { HistorySelections, ReversibleHistory, StringPatch } from '../editor/history'
+import type { EditorDocument } from '@salpland/code-editor/document'
+import type { DocumentHistory } from '../editor/documentHistory'
+import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 import type {
   JigsawPreviewInput,
@@ -124,11 +126,6 @@ export type DocumentCommitOptions = {
   isCurrent?: () => boolean
   /** Defer expensive parsing while a text editor is producing rapid updates. */
   deferParse?: boolean
-  /**
-   * Optional edit patch from the editor (avoids re-diffing full documents for
-   * history). When omitted, history diffs `previous` → `source` itself.
-   */
-  edit?: StringPatch
   /** Editor selections around this edit, restored by undo/redo. */
   selections?: HistorySelections
 }
@@ -177,7 +174,10 @@ export type DocumentResource<T> = Omit<
     readonly loading: ReadonlyPort<boolean>
     readonly dirty: ReadonlyPort<boolean>
     readonly error: ReadonlyPort<string | null>
-    readonly history: ReversibleHistory<string>
+    readonly history: Omit<DocumentHistory, 'record' | 'add' | 'absorb' | 'move' | 'undo' | 'redo'>
+    /** The text itself, for editors. They change it directly and share it with each other. */
+    readonly document: EditorDocument
+    /** The whole file in one string. Reading it takes longer the larger the file is. */
     readonly source: ReadonlyPort<string>
     readonly parsed: ReadonlyPort<T | null>
     readonly sourceError: ReadonlyPort<string | null>
@@ -201,13 +201,8 @@ export type DocumentResource<T> = Omit<
       update: (source: string, parsed: T | null) => string | null | Promise<string | null>,
       options?: DocumentTransformOptions
     ): Promise<boolean>
-    canStageSource(expectedRevision: number, next: string, direction?: 'undo' | 'redo'): boolean
-    stageSource(
-      next: string,
-      expectedRevision: number,
-      direction?: 'undo' | 'redo',
-      transaction?: ResourceTransaction
-    ): boolean
+    canStageSource(expectedRevision: number): boolean
+    stageSource(next: string, expectedRevision: number, transaction?: ResourceTransaction): boolean
     publishSource(): Promise<void>
     /** Set while the current source revision is the result of undo or redo. */
     historyRestore?(): DocumentHistoryRestore | undefined

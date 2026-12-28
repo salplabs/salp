@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./document": "./src/document.ts",
     "./gpu": "./src/gpu/index.ts"
   },
   "scripts": {

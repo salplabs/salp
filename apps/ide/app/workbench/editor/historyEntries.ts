@@ -73,7 +73,7 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
     }
   }
 
-  protected record(entry: Entry): boolean {
+  protected recordEntry(entry: Entry): boolean {
     this.entries = this.entries.slice(0, this.cursor)
     this.dropRedoCheckpoint()
     this.entries.push(entry)

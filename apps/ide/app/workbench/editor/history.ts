@@ -1,7 +1,5 @@
 import type { ResourceTransaction } from '@salpland/ide-core/workspace'
 import { HistoryEntries } from './historyEntries'
-export { CompactStringHistory } from './compactStringHistory'
-export { diffStrings, applyStringPatch, type StringPatch } from './stringPatch'
 
 export interface HistoryController {
   readonly canUndo: boolean
@@ -44,7 +42,7 @@ type HistoryOptions<T> = {
   track?(): void
 }
 
-/** Shared surface for generic and compact string histories. */
+/** Shared surface of the histories. */
 export interface ReversibleHistory<T> {
   readonly revision: { readonly value: number }
   readonly canUndo: boolean
@@ -139,7 +137,7 @@ export class History<T>
       const current = this.entries[this.cursor - 1]
       if (current && this.equals(current.after, transition.after)) return false
     }
-    return this.record(transition)
+    return this.recordEntry(transition)
   }
 
   /** Move one transition to the redo side. */

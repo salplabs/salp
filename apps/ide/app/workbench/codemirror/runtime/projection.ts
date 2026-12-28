@@ -1,9 +1,8 @@
 import type { ViewUpdate } from '@codemirror/view'
 import type { CodeMirrorHistoryAdapter } from '../codeMirrorHistoryAdapter'
-import type { StringPatch } from '../../editor/history'
 import type { CodeMirrorDocumentPort } from './types'
 import type { CodeMirrorContext } from './context'
-import { normalizeLineEndings, singleDocEdit } from './textChanges'
+import { normalizeLineEndings } from './textChanges'
 import { recordFocus, recordSelection } from './viewState'
 
 /** Frame-batched text projection; canonical resource history remains the owner. */
@@ -18,7 +17,6 @@ export function createTextProjection(
   let frame: number | null = null
   let pending = false
   let historyGroup: string | undefined
-  let edit: StringPatch | undefined
   let selectionBefore: unknown
   let selectionAfter: unknown
   let standalone = false
@@ -52,11 +50,10 @@ export function createTextProjection(
       const settled = () => publications.delete(publication)
       const selections = { selectionBefore, selectionAfter }
       void resource
-        .commitSource(source, { historyGroup, deferParse: true, edit, selections })
+        .commitSource(source, { historyGroup, deferParse: true, selections })
         .then(settled, settled)
     }
     historyGroup = undefined
-    edit = undefined
     selectionBefore = undefined
     selectionAfter = undefined
     resource = undefined
@@ -67,7 +64,6 @@ export function createTextProjection(
     pending = true
     standalone = context.standalone()
     historyGroup ??= group
-    edit = first ? singleDocEdit(update) : undefined
     // The selection the edit itself left, not one a later selection-only
     // update in the same frame moved to.
     selectionAfter = update.state.selection.toJSON()

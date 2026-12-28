@@ -1,7 +1,7 @@
 import { plainText, type Language } from '../language/language'
 import type { MarkSet } from '../marks/markSet'
 import { Text } from '../text/text'
-import { applyChanges, invertChanges, sortChanges, type Changes } from './changes'
+import { addInverse, applyChanges, invertChanges, sortChanges, type Changes } from './changes'
 import type { Selection } from './selection'
 
 /** Typing pauses longer than this start a new undo step. */
@@ -42,6 +42,8 @@ export class EditorDocument {
   private readonly marks = new Set<MarkSet>()
   /** Goes up with every change of the text. Answers about an older version can be out of place. */
   version = 0
+  /** Lets the application refuse edits, for example while it replaces the text itself. */
+  canEdit: () => boolean = () => true
   /**
    * Length that the text will have once it is loaded, or 0. Views reserve room for its line
    * numbers, so lines do not shift while a file grows.
@@ -87,11 +89,14 @@ export class EditorDocument {
     return () => this.marks.delete(marks)
   }
 
-  edit(edit: DocumentEdit): void {
-    if (!edit.changes.length) return
+  /** Returns false if the application refuses edits at the moment. */
+  edit(edit: DocumentEdit): boolean {
+    if (!this.canEdit()) return false
+    if (!edit.changes.length) return true
     const changes = sortChanges(edit.changes)
     if (edit.history !== false) this.history.record(this, { ...edit, changes })
     this.apply(changes)
+    return true
   }
 
   /** Changes the text without an undo step. The changes have to be sorted. */
@@ -129,21 +134,7 @@ export class UndoHistory implements History {
     const inverse = invertChanges(text, changes)
     const last = this.undoSteps.at(-1)
     if (last && group && last.group === group && time - last.time < UNDO_GROUP_MS) {
-      const previous = last.inverse.at(-1)!
-      const [typed] = inverse
-      const [earlier] = previous
-      // Text typed in a row reverts as one deletion, however long it gets.
-      if (
-        inverse.length === 1 &&
-        previous.length === 1 &&
-        !typed!.insert.length &&
-        !earlier!.insert.length &&
-        typed!.from === earlier!.to
-      )
-        last.inverse[last.inverse.length - 1] = [
-          { from: earlier!.from, to: typed!.to, insert: typed!.insert }
-        ]
-      else last.inverse.push(inverse)
+      addInverse(last.inverse, inverse)
       last.time = time
     } else this.undoSteps.push({ inverse: [inverse], selection, group, time })
   }
