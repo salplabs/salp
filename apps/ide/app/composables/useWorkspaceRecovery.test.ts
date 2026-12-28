@@ -1,7 +1,7 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, onTestFinished } from 'vitest'
 
 import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
 import { createIdeDocuments } from './useIdeDocuments'
@@ -825,6 +825,36 @@ describe('workspace recovery', () => {
     handle.release()
     await initial.close()
     await test.close()
+  })
+  it('comes back to where the text was when the page went away', async () => {
+    const left = new Map<string, string>()
+    const page = new EventTarget()
+    vi.stubGlobal('window', page)
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => left.get(key) ?? null,
+      setItem: (key: string, value: string) => void left.set(key, value),
+      removeItem: (key: string) => void left.delete(key)
+    })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    const first = fixture()
+    await first.recovery.open(first.project.currentProject()!)
+    const { tab } = first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
+    first.documents.tabHost.acquire(tab)
+    let line = 1
+    first.documents.tabState.connect(tab.id, () => ({ textScroll: { line, offset: 0, left: 0 } }))
+    await first.recovery.checkpoint()
+    // Nothing notices that the text was scrolled, until the page goes away.
+    line = 7
+    page.dispatchEvent(new Event('pagehide'))
+    const stored = structuredClone(first.snapshot()!)
+    expect(stored.viewStates[tab.id]!.value).toMatchObject({ textScroll: { line: 1 } })
+    const second = fixture({ load: async () => structuredClone(stored), save: vi.fn() })
+    await second.recovery.open(second.project.currentProject()!)
+    second.documents.tabHost.acquire(second.documents.tabs().find(({ id }) => id === tab.id)!)
+    expect(second.documents.tabState.current(tab.id)).toMatchObject({ textScroll: { line: 7 } })
+    expect(left.size).toBe(0)
+    await first.close()
+    await second.close()
   })
   it('restores unsaved source, groups, active tabs and view state without writing files', async () => {
     const first = fixture()

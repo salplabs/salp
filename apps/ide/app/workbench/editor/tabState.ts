@@ -14,6 +14,8 @@ type TabStateDefinition<T> = {
 /** Closed files whose place in the text is remembered. */
 const MOST_PLACES = 200
 export type SerializedTabState = { version: number; value: JsonValue }
+/** The part of a state that only the editor knows while it is open. */
+export type TextPlace = { textSelection?: unknown; textScroll: unknown }
 type Entry = {
   lifetime: Lifetime
   object: boolean
@@ -30,7 +32,7 @@ export class TabStateStore {
   private readonly pending = new Map<string, SerializedTabState>()
   private readonly editors = new Map<string, () => Record<string, unknown>>()
   /** The oldest is first. */
-  private readonly places = new Map<string, Record<string, unknown>>()
+  private readonly places = new Map<string, TextPlace>()
   private version = 0
   private readonly versionState = this.lifetime.run(() => createSignal(0))
   readonly revision = this.versionState[0]
@@ -142,13 +144,25 @@ export class TabStateStore {
     return left && value && typeof value === 'object' ? { ...value, ...left } : value
   }
 
+  /** Where the text of every tab is. Reads only that, so it is ready before the page is gone. */
+  textPlaces(): Record<string, TextPlace> {
+    const places: Record<string, TextPlace> = {}
+    const add = (id: string, value: unknown) => {
+      const place = placeIn(value)
+      if (place) places[id] = place
+    }
+    for (const [id, { value }] of this.pending) add(id, value)
+    for (const id of this.entries.keys()) add(id, this.snapshotOf(id))
+    return places
+  }
+
   private rememberPlace(tabId: string): void {
     const place = this.definitions.get(tabId)?.place
     if (!place) return
-    const { textSelection, textScroll } = (this.snapshotOf(tabId) ?? {}) as Record<string, unknown>
-    if (!textScroll) return
+    const left = placeIn(this.snapshotOf(tabId))
+    if (!left) return
     this.places.delete(place)
-    this.places.set(place, { textSelection, textScroll })
+    this.places.set(place, left)
     if (this.places.size > MOST_PLACES) this.places.delete(this.places.keys().next().value!)
   }
 
@@ -233,6 +247,11 @@ export class TabStateStore {
     for (const [id, value] of Object.entries(snapshot)) this.pending.set(id, value)
     this.publish()
   }
+}
+
+function placeIn(value: unknown): TextPlace | null {
+  const { textSelection, textScroll } = (value ?? {}) as Partial<TextPlace>
+  return textScroll ? { textSelection, textScroll } : null
 }
 
 function copy<T>(value: T): T {
