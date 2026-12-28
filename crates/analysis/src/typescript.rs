@@ -857,6 +857,12 @@ impl Analysis {
             {
                 return None;
             }
+            // `Analysis::hover` explains `salp-ignore` comments.
+            if method == "textDocument/hover"
+                && crate::ignore_hover::ignore_hover(self, document, position).is_some()
+            {
+                return None;
+            }
         }
         let mut result = self
             .script_snapshot(Some(uri))?
