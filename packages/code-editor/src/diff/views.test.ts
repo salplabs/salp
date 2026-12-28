@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+import { beforeAll, expect, it, vi } from 'vite-plus/test'
+import { json } from '../language/json'
+import { singleSelection } from '../model/selection'
+import { createEditor, stubPage } from '../testPage'
+import { Text } from '../text/text'
+import { ChangeMarkers } from './changeMarkers'
+import { DiffView } from './diffView'
+import { LineChanges } from './lineChanges'
+
+beforeAll(() => stubPage(600, 800))
+
+const press = (view: { content: HTMLElement }, key: string, options: KeyboardEventInit = {}) =>
+  view.content.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+  )
+
+function mark(base: string, text: string) {
+  const { model, view } = createEditor(text)
+  const changes = new LineChanges(model.document)
+  changes.base = Text.of(base)
+  const markers = new ChangeMarkers(view, changes)
+  view.flush()
+  const paints = () =>
+    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
+      .map(box => [/code-(\w+)\)/.exec(box.style.cssText)?.[1], box.style.top])
+      .filter(([paint]) => ['added', 'modified', 'deleted'].includes(paint!))
+  const card = () => {
+    view.flush()
+    return view.dom.querySelector<HTMLElement>('.salp-code-change')
+  }
+  return { model, view, changes, markers, paints, card }
+}
+
+it('marks changes next to their lines', () => {
+  const { model, view, paints, markers } = mark('a\nb\nc\nd\ne', 'a\nB\nc\ne\nf')
+  expect(paints()).toEqual([
+    ['modified', '20px'],
+    ['deleted', '58.5px'],
+    ['added', '80px']
+  ])
+  model.edit({ changes: [{ from: 0, to: 0, insert: Text.of('new\n') }] })
+  view.flush()
+  expect(paints()[0]).toEqual(['added', '0px'])
+  expect(paints()[1]).toEqual(['modified', '40px'])
+  markers.dispose()
+  view.flush()
+  expect(paints()).toEqual([])
+})
+
+it('goes from change to change', () => {
+  const { model, view, markers } = mark('a\nb\nc\nd\ne', 'a\nB\nc\ne\nf')
+  const line = () => model.text.lineAt(model.selection.ranges[0]!.head)
+  const lines = [1, 1, 1, -1].map(direction => {
+    markers.go(direction as 1 | -1)
+    return line()
+  })
+  expect(lines).toEqual([1, 3, 4, 3])
+  press(view, 'F5', { altKey: true })
+  press(view, 'F5', { altKey: true })
+  expect(line()).toBe(1)
+})
+
+it('shows what a change replaced, and takes it back', () => {
+  const { model, view, markers, card } = mark(
+    '{\n  "a": 10,\n  "b": 2\n}',
+    '{\n  "a": 25,\n  "b": 2\n}'
+  )
+  expect(markers.toggle()).toBe(false)
+  model.select(singleSelection(4))
+  expect(markers.toggle()).toBe(true)
+  expect(card()?.textContent).toContain('Modified1 of 1+1−1')
+  expect(card()?.querySelector('.salp-code-removed-line')?.textContent).toContain('"a": 10,')
+  expect(card()?.querySelector('mark')?.textContent).toBe('10')
+  // Typing inside of the change keeps it open.
+  model.edit({ changes: [{ from: 11, to: 11, insert: Text.of('7') }] })
+  expect(card()).not.toBeNull()
+  press(view, 'Escape')
+  expect(card()).toBeNull()
+  markers.toggle()
+  card()!.querySelector<HTMLElement>('[aria-label="Revert"]')!.click()
+  expect(model.text.toString()).toBe('{\n  "a": 10,\n  "b": 2\n}')
+  expect(card()).toBeNull()
+  model.undo()
+  expect(model.text.toString()).toContain('257')
+})
+
+function compare(old: string, next: string, onComment?: (line: number, text: string) => void) {
+  const diff = new DiffView(document.body, old, next, { language: json, paint: 'spans', onComment })
+  diff.view.measure()
+  diff.view.flush()
+  const { view } = diff
+  const flushed =
+    <T>(read: () => T) =>
+    () => {
+      view.flush()
+      return read()
+    }
+  return {
+    diff,
+    rows: flushed(() => [...view.content.children].map(row => row.textContent)),
+    removed: flushed(() =>
+      [...view.dom.querySelectorAll('.salp-code-removed-line')].map(row => row.textContent)
+    ),
+    divider: flushed(() => view.dom.querySelector<HTMLElement>('.salp-code-divider'))
+  }
+}
+
+it('compares two texts in one', () => {
+  const lines = Array.from({ length: 40 }, (_, at) => `line ${at}`)
+  const old = lines.join('\n')
+  const next = lines.with(20, 'changed 20').join('\n')
+  const { diff, rows, removed, divider } = compare(old, next)
+  expect(rows()).toEqual(['line 0', ...lines.slice(17, 20), 'changed 20', ...lines.slice(21, 24)])
+  expect(removed()).toEqual(['line 20line'])
+  expect(divider()?.textContent).toBe('⋯ 16 unchanged lines')
+  divider()!.click()
+  expect(rows().slice(0, 24)).toEqual([...lines.slice(0, 20), 'changed 20', ...lines.slice(21, 24)])
+
+  // What was opened stays open.
+  diff.update(old, lines.with(20, 'other').with(39, 'last').join('\n'))
+  expect(rows()).toContain('line 5')
+  expect(rows()).toContain('other')
+  expect(diff.view.model.text.toString()).toContain('last')
+  diff.update('', 'new\nfile')
+  expect(removed()).toEqual([])
+  expect(rows()).toEqual(['new', 'file'])
+  diff.dispose()
+})
+
+it('takes comments on lines', () => {
+  const onComment = vi.fn()
+  const { diff } = compare('a\nb', 'a\nc', onComment)
+  diff.view.gutterHandlers.at(-1)!(1, 'number', new MouseEvent('mousedown'))
+  const field = () => diff.view.dom.querySelector('textarea')
+  expect(document.activeElement).toBe(field())
+  field()!.value = ' Why? '
+  field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(onComment).toHaveBeenCalledWith(2, 'Why?')
+  diff.view.flush()
+  expect(field()).toBeNull()
+  diff.dispose()
+})

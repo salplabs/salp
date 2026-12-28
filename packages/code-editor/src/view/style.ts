@@ -96,12 +96,13 @@ const CSS_TEXT = `
 .salp-code-drawn .salp-code-row{color:transparent}
 ${TOKEN_CSS}`
 
-const styled = new WeakSet<Document>()
+const installed = new Set<string>()
 
-export function installStyle(document: Document): void {
-  if (styled.has(document)) return
-  styled.add(document)
+/** Adds the style of the editor, or of a feature, once. That of the application goes above it. */
+export function installStyle(css = CSS_TEXT): void {
+  if (installed.has(css)) return
+  installed.add(css)
   const style = document.createElement('style')
-  style.textContent = CSS_TEXT
+  style.textContent = css
   document.head.prepend(style)
 }

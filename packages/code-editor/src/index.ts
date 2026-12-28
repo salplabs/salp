@@ -47,6 +47,7 @@ export {
   WAVE,
   type MarkStyle
 } from './view/palette'
+export { installStyle } from './view/style'
 export type { Surface, SurfaceMetrics } from './view/surface'
 export { defaultPaintMode, supportsHighlights, type PaintMode } from './view/painter'
 export { appendText, loadFile, toBlob, type LineEnding } from './files/files'

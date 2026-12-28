@@ -8,6 +8,7 @@
     "./document": "./src/document.ts",
     "./languages": "./src/language/index.ts",
     "./features": "./src/features/index.ts",
+    "./diff": "./src/diff/index.ts",
     "./gpu": "./src/gpu/index.ts"
   },
   "scripts": {

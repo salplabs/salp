@@ -26,6 +26,7 @@ import {
   GUTTER_TEXT,
   markStyle,
   OUTLINE,
+  PALETTE,
   paintOf,
   SELECTION
 } from './palette'
@@ -143,6 +144,8 @@ export class EditorView {
   private canvasHeight = 0
   private lineCount = 0
   private readonly surface: Surface | undefined
+  /** How many colors the surface has. */
+  private knownColors = 0
   /** Below the text, above it, and in the gutter. */
   private readonly under: Boxes
   private readonly over: Boxes
@@ -180,7 +183,7 @@ export class EditorView {
     this.tabSize = options.tabSize ?? 4
     this.indentUnit = options.indentUnit ?? '  '
     this.layout = new LineLayout(this.lineHeight, model.text.lines)
-    installStyle(document)
+    installStyle()
     this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
     this.canvas = element('salp-code-canvas', this.dom)
@@ -390,6 +393,7 @@ export class EditorView {
     this.lineCount = 0
     for (const row of this.rows.all) row.top = row.left = row.numberTop = NaN
     if (!this.surface) return this.requestRender()
+    this.knownColors = PALETTE.length
     this.surface.configure(this.dom, this)
     // Resizing cleared the surface, so waiting for the next frame would flicker.
     this.render()
@@ -883,7 +887,12 @@ export class EditorView {
     cancelAnimationFrame(this.frame)
     this.frame = 0
     if (!this.height) return
-    if (this.surface && this.surface.scale !== devicePixelRatio) return this.measure()
+    // Features bring their own colors, and may load after the editor.
+    if (
+      this.surface &&
+      (this.surface.scale !== devicePixelRatio || this.knownColors !== PALETTE.length)
+    )
+      return this.measure()
     const { text } = this.model
     const { rows, layout, options } = this
     if (this.revealCaret && layout.isHidden(text.lineAt(this.target))) {

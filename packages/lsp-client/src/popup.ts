@@ -1,4 +1,4 @@
-import type { EditorView } from '@salpland/code-editor'
+import { installStyle, type EditorView } from '@salpland/code-editor'
 
 const CSS_TEXT = `
 .salp-popup{
@@ -28,16 +28,6 @@ const CSS_TEXT = `
 .salp-list-deprecated .salp-list-label{text-decoration:line-through}
 .salp-list-detail{margin-left:auto;overflow:hidden;text-overflow:ellipsis;color:var(--salp-popup-faded,light-dark(#78716c,#a8a29e))}
 `
-let isStyled = false
-
-function installStyle(): void {
-  if (isStyled) return
-  isStyled = true
-  const style = document.createElement('style')
-  style.textContent = CSS_TEXT
-  document.head.prepend(style)
-}
-
 const GAP = 4
 
 /** An element next to a position in the text. It follows when the text scrolls. */
@@ -56,7 +46,7 @@ export class Popup {
     private readonly view: EditorView,
     className = ''
   ) {
-    installStyle()
+    installStyle(CSS_TEXT)
     this.element.className = `salp-popup ${className}`
     this.element.hidden = true
     // A click must not take the focus away from the text.
