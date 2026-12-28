@@ -1007,6 +1007,14 @@ routes!(HubRequest => HubResponse {
     rename_all_fields = "camelCase"
 )]
 pub enum DebuggerRequest {
+    /// None releases the subscription. Each known collector is explicitly enabled or disabled.
+    Diagnostics {
+        session_id: Option<String>,
+        collectors: Option<BTreeMap<String, bool>>,
+        /// Suppress the schema when the client already has this stream revision.
+        known_connection: Option<u32>,
+    },
+    EnableClientDiagnostics,
     Project {
         root_path: String,
         mode: BuildMode,
@@ -1117,6 +1125,14 @@ impl DebuggerCommand {
     rename_all_fields = "camelCase"
 )]
 pub enum DebuggerResponse {
+    Diagnostics {
+        connection: Option<u32>,
+        schema: Option<RawJson>,
+        frames: Vec<RawJson>,
+    },
+    ClientDiagnostics {
+        setup: MinecraftSetup,
+    },
     Project {
         modules: Vec<DebuggerModule>,
     },
@@ -1156,6 +1172,8 @@ pub enum DebuggerResponse {
     Empty,
 }
 routes!(DebuggerRequest => DebuggerResponse {
+    Diagnostics => Diagnostics,
+    EnableClientDiagnostics => ClientDiagnostics,
     Project => Project,
     LoadSources => Sources,
     Configure => Empty,

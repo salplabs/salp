@@ -74,6 +74,12 @@ export function useOutputDebugger(
   const session = (ticket: number, id: string | null, operation: () => unknown) =>
     run(ticket, () => (id === debug.snapshot().sessionId ? operation() : undefined))
   const commands: DebuggerCommands = {
+    async performance(request) {
+      const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+      const result = await tauriServiceRequest({ domain: 'debugger', request })
+      if (result.type === 'diagnostics' || result.type === 'clientDiagnostics') return result
+      throw new Error('Unexpected diagnostics response')
+    },
     settings: (ticket, patch) =>
       run(ticket, () => {
         const accepted: Parameters<typeof debug.configureSettings>[0] = {}

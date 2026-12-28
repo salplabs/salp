@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js'
+import { createEffect, For, Show, onSettled } from 'solid-js'
 import { Icon, Spinner, TabsRoot, TabList, TabTrigger } from '@salpland/ui'
 import type { WorkbenchHost, WorkbenchPanelTab } from '../runtime/host'
 import { shellStyles as s } from './shell.styles'
@@ -8,6 +8,24 @@ export function OutputTabs(props: {
   active: string | null
   host: WorkbenchHost
 }) {
+  let list!: HTMLDivElement
+  // Panel actions mount after their tab and can shrink the visible strip.
+  const reveal = () => {
+    if (!list || list.scrollWidth <= list.clientWidth) return
+    const tab = list.querySelector('[aria-selected="true"]')
+    if (!tab) return
+    const bounds = list.getBoundingClientRect()
+    const active = tab.getBoundingClientRect()
+    if (active.left < bounds.left) list.scrollLeft += active.left - bounds.left
+    else if (active.right > bounds.right) list.scrollLeft += active.right - bounds.right
+  }
+  createEffect(() => props.active, reveal)
+  onSettled(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(list)
+    return () => observer.disconnect()
+  })
   return (
     <TabsRoot
       value={props.active ?? ''}
@@ -15,6 +33,7 @@ export function OutputTabs(props: {
       class="min-w-0 flex-1"
     >
       <TabList
+        ref={list}
         variant="panel"
         activeSurface="surface"
         size="sm"

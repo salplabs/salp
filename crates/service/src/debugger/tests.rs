@@ -1490,3 +1490,86 @@ async fn the_port_is_free_while_nothing_needs_it() {
     until(|| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
     status_is(&link, MinecraftLinkState::Connected, 1).await;
 }
+
+// Entity samples from Mojang/minecraft-debugger test/diagnostics-replay-{compressed,
+// uncompressed}.mcstats (3c5dc77). The recordings have no version metadata.
+// Replay them across both wire handshakes, including a world with no scripts.
+#[tokio::test]
+async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
+    let link = MinecraftLink::new(0, None);
+    let sessions = DebuggerSessions::new(link.clone());
+    let request = |known_connection| DebuggerRequest::Diagnostics {
+        session_id: None,
+        known_connection,
+        collectors: Some([("entities".into(), true), ("chunks".into(), false)].into()),
+    };
+    let mut previous = None;
+    for (version, tick, entities) in [(8, 5981562, 12), (11, 6058319, 14)] {
+        let mut game = Game::connect(&link, json!({"version":version})).await;
+        game.connects().await;
+        status_is(&link, MinecraftLinkState::Connected, 1).await;
+        let session = link.only_game().unwrap();
+        let event = json!({"type":"StatEvent2","tick":tick,"stats":[{"name":"entities","values":[entities]}]});
+        if version == 11 {
+            game.event(json!({"type":"SchemaEvent","descriptors":[{"name":"Custom","stat_group_id":"entities","display_type":"line_chart"}]})).await;
+        }
+        game.event(event.clone()).await;
+        session.follow();
+        game.event(json!({"type":"PrintEvent","message":"ready"}))
+            .await;
+        assert_eq!(session.poll(Duration::from_secs(2)).await.0.len(), 1);
+        let DebuggerResponse::Diagnostics {
+            connection,
+            schema,
+            frames,
+        } = sessions.handle_session(request(previous)).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_ne!(connection, previous);
+        previous = connection;
+        assert_eq!(schema.is_some(), version == 11);
+        assert!(frames.is_empty());
+        if version == 11 {
+            for (name, active) in [("chunks", false), ("entities", true)] {
+                assert_eq!(
+                    game.next().await,
+                    json!({"type":"diagnostics-set-active","collector_names":[name],"active":active})
+                );
+            }
+        }
+        for _ in 0..40 {
+            game.event(event.clone()).await;
+        }
+        game.event(json!({"type":"PrintEvent","message":"done"}))
+            .await;
+        assert_eq!(session.poll(Duration::from_secs(2)).await.0.len(), 1);
+        let DebuggerResponse::Diagnostics {
+            frames,
+            schema: None,
+            ..
+        } = sessions.handle_session(request(previous)).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(frames.len(), 32);
+        assert_eq!(serde_json::to_value(&frames[0]).unwrap()["event"], event);
+        sessions
+            .handle_session(DebuggerRequest::Diagnostics {
+                session_id: None,
+                collectors: None,
+                known_connection: connection,
+            })
+            .await
+            .unwrap();
+        if version == 11 {
+            assert_eq!(
+                game.next().await,
+                json!({"type":"diagnostics-set-active","collector_names":["entities"],"active":false})
+            );
+        }
+        game.quiet().await;
+        drop(game);
+        until(|| !session.connected()).await;
+    }
+}

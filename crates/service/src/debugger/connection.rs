@@ -200,7 +200,7 @@ struct Flow {
 }
 
 /// The parts of a message that say whether it matters here. Minecraft streams
-/// diagnostics all the time; those are never parsed further.
+/// diagnostics all the time. Keep their payloads out of the debugger queue.
 #[derive(Deserialize)]
 struct Head<'a> {
     #[serde(borrow, default, rename = "type")]
@@ -226,6 +226,7 @@ impl Head<'_> {
 /// The reading half's share of a session.
 #[derive(Clone)]
 struct Inbox {
+    samples: Arc<Samples>,
     events: Arc<Mutex<VecDeque<Value>>>,
     ready: Arc<Notify>,
     pending: Pending,
@@ -291,6 +292,9 @@ impl Inbox {
     }
 }
 
+mod diagnostics;
+use diagnostics::{Samples, Subscription};
+
 pub(crate) struct Session {
     pub(crate) peer: SocketAddr,
     pub(crate) loopback: bool,
@@ -307,6 +311,7 @@ pub(crate) struct Session {
     /// `None` once the connection was hung up.
     writer: tokio::sync::Mutex<Option<OwnedWriteHalf>>,
     inbox: Inbox,
+    subscription: tokio::sync::Mutex<Subscription>,
     sequence: AtomicU32,
     reader: JoinHandle<()>,
     find_world: OnceLock<FindWorld>,
@@ -373,6 +378,7 @@ impl Session {
             .collect::<Result<Vec<_>, HostError>>()?;
         let (mut half, writer) = socket.into_split();
         let inbox = Inbox {
+            samples: Arc::default(),
             events: Arc::default(),
             ready: Arc::default(),
             pending: Arc::default(),
@@ -392,7 +398,13 @@ impl Session {
             ),
         };
         for message in initial {
-            inbox.receive(message);
+            if message["event"]["type"] == "SchemaEvent" {
+                inbox
+                    .samples
+                    .store(true, serde_json::to_vec(&message).map_err(invalid)?);
+            } else {
+                inbox.receive(message);
+            }
         }
         let configured = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicBool::new(false));
@@ -409,7 +421,17 @@ impl Session {
                         accepted.store(true, Ordering::Release);
                     }
                     match serde_json::from_slice::<Head>(&body) {
-                        Ok(head) if !head.matters() => continue,
+                        Ok(head) if !head.matters() => {
+                            let kind = head.event.and_then(|event| event.kind);
+                            let schema = kind.as_deref() == Some("SchemaEvent");
+                            if schema
+                                || (kind.as_deref() == Some("StatEvent2")
+                                    && inbox.samples.enabled.load(Ordering::Acquire))
+                            {
+                                inbox.samples.store(schema, std::mem::take(&mut body));
+                            }
+                            continue;
+                        }
                         Ok(_) => {}
                         Err(error) => break invalid(error),
                     }
@@ -435,6 +457,7 @@ impl Session {
             breakpoints: tokio::sync::Mutex::default(),
             writer: tokio::sync::Mutex::new(Some(writer)),
             inbox,
+            subscription: Default::default(),
             sequence: AtomicU32::new(1),
             reader,
             find_world: OnceLock::new(),

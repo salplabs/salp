@@ -1,4 +1,6 @@
 import type {
+  DebuggerRequest,
+  DebuggerResponse,
   DebuggerModule,
   DebuggerPlugin,
   MinecraftLinkState
@@ -74,7 +76,11 @@ export type DebuggerSnapshot = DebuggerSettings &
     output: ConsoleEntry[]
     history: string[]
   }
+export type PerformanceRequest = (
+  request: Extract<DebuggerRequest, { type: 'diagnostics' | 'enableClientDiagnostics' }>
+) => Promise<Extract<DebuggerResponse, { type: 'diagnostics' | 'clientDiagnostics' }>>
 export type DebuggerCommands = {
+  performance: PerformanceRequest
   settings(ticket: OutputTicket, patch: Partial<DebuggerSettings>): void
   configure(
     ticket: OutputTicket,

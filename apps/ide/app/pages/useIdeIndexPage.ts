@@ -402,6 +402,12 @@ export function useIdeIndexPage() {
       available: workspace.runtimeKind() === 'tauri' && !!workspace.project()
     },
     {
+      id: 'performance',
+      label: 'Performance',
+      icon: 'i-lucide-activity',
+      available: workspace.runtimeKind() === 'tauri' && !!workspace.project()
+    },
+    {
       id: 'server',
       label: 'Server',
       icon: 'i-lucide-server',

@@ -136,6 +136,7 @@ function fixture() {
       interrupt: vi.fn()
     },
     debugger: {
+      performance: vi.fn(),
       settings: vi.fn(),
       configure: vi.fn(),
       start: vi.fn(),
@@ -214,6 +215,89 @@ function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, in
   return { ...view, tab, publish, actions }
 }
 describe('native output presentation', () => {
+  it('subscribes only while Performance is visible and freezes samples on pause', async () => {
+    const { state, commands } = fixture()
+    const send = vi.mocked(commands.debugger.performance)
+    send.mockResolvedValue({
+      type: 'diagnostics',
+      connection: 1,
+      schema: {
+        event: { descriptors: [{ name: 'Custom', stat_group_id: 'new', display_type: 'table' }] }
+      },
+      frames: [
+        { event: { type: 'StatEvent2', tick: 1, stats: [{ name: 'entities', values: [42] }] } }
+      ]
+    })
+    const view = mount(state, commands, 'performance')
+    await view.findByText('42')
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collectors: expect.objectContaining({ entities: true, chunks: true, commands: false })
+      })
+    )
+    expect(view.container.querySelector('[role=tablist]')).toBeNull()
+    const picker = screen.getByRole('combobox', { name: 'Performance category' })
+    expect(view.actions.contains(picker)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    flush()
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          collectors: expect.objectContaining({ entities: false, chunks: false })
+        })
+      )
+    )
+    expect(view.getByText('42')).toBeTruthy()
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'Custom' }))
+    flush()
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          collectors: expect.objectContaining({ new: true, entities: false })
+        })
+      )
+    )
+    view.tab('compiler')
+    flush()
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ collectors: null }))
+    expect(view.actions.contains(picker)).toBe(false)
+    view.actions.remove()
+    view.unmount()
+  })
+  it('restores a custom category when the schema arrives after reconnecting', async () => {
+    const { state, commands } = fixture()
+    const send = vi.mocked(commands.debugger.performance)
+    const schema = {
+      event: { descriptors: [{ name: 'Custom', stat_group_id: 'custom', display_type: 'table' }] }
+    }
+    const packet = { type: 'diagnostics' as const, connection: 1, schema, frames: [] }
+    send.mockResolvedValue(packet)
+    const view = mount(state, commands, 'performance')
+    const picker = await screen.findByRole('combobox', { name: 'Performance category' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'Custom' }))
+    flush()
+    expect(await view.findByRole('table', { name: 'Custom' })).toBeTruthy()
+    send
+      .mockResolvedValueOnce({ ...packet, connection: null, schema: null })
+      .mockResolvedValueOnce({ ...packet, connection: 2, schema: null })
+      .mockResolvedValue({ ...packet, connection: 3 })
+    await view.findByText('Connect a Minecraft world')
+    await view.findByRole('table', { name: 'Custom' }, { timeout: 2500 })
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          knownConnection: 3,
+          collectors: expect.objectContaining({ custom: true, entities: false })
+        })
+      )
+    )
+    view.unmount()
+    view.actions.remove()
+  })
   it('preserves Problems filters across tab switches and opens real one-based locations', () => {
     const { state, commands } = fixture(),
       view = mount(state, commands, 'problems')
