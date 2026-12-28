@@ -53,8 +53,8 @@ const DIGITS_ON_TOUCH = 3
 const COLUMN_MARGIN = 4
 /** The canvas grows in steps, so typing at the end of the longest line does not resize it. */
 const COLUMN_STEP = 32
-/** Lines wrap no narrower than this, however little space there is. */
-const FEWEST_COLUMNS = 20
+/** Lines wrap no narrower than this, so that a wide character always fits. */
+const FEWEST_COLUMNS = 4
 const CARET_WIDTH = 2
 const CARET_BLINK_MS = 550
 const UNDERLINE_HEIGHT = 1
@@ -988,7 +988,8 @@ export class EditorView {
   }
 
   private updateColumns(): void {
-    if (!this.options.wraps) return
+    // A hidden view has no width. Its rows stay as they are until it is back.
+    if (!this.options.wraps || (!this.width && this.columns)) return
     const space = this.width - this.gutterWidth - this.charWidth
     const columns = Math.max(FEWEST_COLUMNS, Math.floor(space / this.charWidth))
     if (columns === this.columns) return

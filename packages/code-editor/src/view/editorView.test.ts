@@ -25,6 +25,30 @@ it('places every row right after the width changed', () => {
   view.dispose()
 })
 
+it('wraps at the width of narrow fields, and keeps the rows while it is hidden', () => {
+  stubPage(100)
+  const text = `\t\tmath.sin(variable.emitter_age) 😀😀😀😀😀😀`
+  const { view, rows } = create(text, { wraps: true, gutter: false })
+  const { wrapColumns } = view
+  expect(wrapColumns * view.charWidth).toBeLessThanOrEqual(100)
+  expect(
+    rows()
+      .slice(1)
+      .every(row => row!.trimEnd().length <= wrapColumns)
+  ).toBe(true)
+  stubPage(0)
+  view.measure()
+  view.flush()
+  expect(view.wrapColumns).toBe(wrapColumns)
+  stubPage(10)
+  view.measure()
+  view.flush()
+  expect(view.wrapColumns).toBe(4)
+  expect(rows().length).toBeGreaterThan(5)
+  stubPage()
+  view.dispose()
+})
+
 it('keeps the number of the active line apart when numbers come back', () => {
   const { view } = create('a\nb')
   view.setOptions({ lineNumbers: false })
