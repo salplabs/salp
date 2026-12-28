@@ -126,7 +126,8 @@ function createOwnedDocumentResource<T>(
     editError: null as string | null,
     sourceConflict: false,
     externalSourceText: null as string | null,
-    loading: false,
+    // Whoever shows the text before it was read has to know that it is not empty.
+    loading: !!options.initialRead,
     recovered: false
   }
   type Publication = DocumentSnapshot<T> & { readonly version: SourceText }
@@ -1017,6 +1018,11 @@ function createOwnedDocumentResource<T>(
   onCleanup(lifecycle.dispose)
 
   if (options.initialRead) {
+    const finishRead = async () => {
+      if (lifecycle.isDisposed()) return
+      draft.loading = false
+      publish()
+    }
     const controller = new AbortController()
     const initialSourceRead = createMemo(() => {
       onCleanup(() => controller.abort())
@@ -1029,12 +1035,13 @@ function createOwnedDocumentResource<T>(
     )
       .then(async ({ source }) => {
         if (source !== undefined && !lifecycle.isDisposed()) await applyExternal(source)
+        else await enqueue(finishRead, undefined)
       })
       .catch(cause =>
         enqueue(async () => {
           if (!lifecycle.isDisposed() && !controller.signal.aborted) {
             draft.editError = cause instanceof Error ? cause.message : String(cause)
-            publish()
+            await finishRead()
           }
         }, undefined)
       )

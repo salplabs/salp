@@ -310,12 +310,10 @@ export class EditorGroupStore {
   }
 
   setActiveDocument(id: string): void {
-    try {
-      if (!this.documents.has(id)) throw new Error(`No editor document with id ${id}`)
-      this.activeDocumentIdValue = id
-    } finally {
-      this.publish()
-    }
+    if (!this.documents.has(id)) throw new Error(`No editor document with id ${id}`)
+    if (this.activeDocumentIdValue === id) return
+    this.activeDocumentIdValue = id
+    this.publish()
   }
 
   removeDocument(id: string): void {
