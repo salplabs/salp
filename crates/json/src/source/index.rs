@@ -8,7 +8,9 @@ struct ObjectKeys {
     /// Opening object token to logical path group. Duplicate property paths
     /// share a group, including those reached through arrays.
     owners: HashMap<u32, usize>,
-    groups: Vec<Vec<(usize, String)>>,
+    /// Each key with its token, whose place only changes with an edit that
+    /// adds or removes tokens.
+    groups: Vec<Vec<(u32, String)>>,
 }
 
 pub struct JsonSourceIndex {
@@ -194,12 +196,22 @@ impl JsonSourceIndex {
                 source: None,
             }),
             metadata: Arc::clone(&self.metadata),
-            object_keys: Arc::default(),
+            object_keys: Arc::clone(&self.object_keys),
         })
     }
 
     pub fn string_value_tokens(&self) -> &[usize] {
         &self.metadata().string_value_tokens
+    }
+
+    /// The string values that touch `range`, in order.
+    pub fn string_values_in(&self, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+        let tokens = self.tokens();
+        let first = tokens.partition_point(|token| token.range.end <= range.start);
+        (first..tokens.len())
+            .take_while(move |&index| tokens[index].range.start < range.end)
+            .filter(|&index| self.is_string_value(index))
+            .map(|index| tokens[index].range.clone())
     }
 
     pub fn is_string_value(&self, token_index: usize) -> bool {
@@ -327,7 +339,7 @@ impl JsonSourceIndex {
         &'a self,
         source: &str,
         offset: usize,
-    ) -> impl Iterator<Item = &'a (usize, String)> {
+    ) -> impl Iterator<Item = &'a (u32, String)> {
         let limit = offset.min(source.len());
         let keys = self
             .object_keys
@@ -348,7 +360,7 @@ impl JsonSourceIndex {
             .unwrap_or(0);
         keys.groups[group]
             .iter()
-            .take_while(move |(start, _)| *start < limit)
+            .take_while(move |(token, _)| self.tokens()[*token as usize].range.start < limit)
     }
 
     /// Intern one edge per logical path while traversing the tokens. Only
@@ -390,7 +402,7 @@ impl JsonSourceIndex {
                 .get(token.range.clone())
                 .and_then(crate::decode_string_literal)
             {
-                keys.groups[group].push((token.range.start, key.into_owned()));
+                keys.groups[group].push((index as u32, key.into_owned()));
             }
         }
         keys

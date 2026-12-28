@@ -1999,16 +1999,6 @@ pub(crate) fn json_string_values<'a>(
         .collect()
 }
 
-impl DocumentSnapshot {
-    /// [`json_string_values`] of this snapshot's text, from its retained parse.
-    pub(crate) fn json_string_values<'a>(
-        &'a self,
-        source: &'a str,
-    ) -> Vec<(std::borrow::Cow<'a, str>, std::ops::Range<usize>)> {
-        json_string_values(source, self.json_document_of(source), self.json_index())
-    }
-}
-
 pub(crate) fn byte_range_with_index(
     source: &str,
     range: std::ops::Range<usize>,
