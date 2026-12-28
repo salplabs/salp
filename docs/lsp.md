@@ -8,7 +8,7 @@ The CLI, the desktop app, the web app and the VS Code extension share one langua
 | Speaks the language server protocol       | `crates/lsp`                      |
 | Runs it for the app                       | `crates/service/src/lsp_sessions` |
 | Sends requests from the app               | `packages/ide-runtime`            |
-| Connects it to the code editor            | `packages/lsp-client`             |
+| Connects it to the code editor            | `packages/pegea-lsp`              |
 
 ## Opening a project
 
@@ -36,7 +36,7 @@ The options are explained in `crates/lsp/examples/typing_latency.rs`.
 - While the menu is open, or about to update, Enter and Tab accept an item. Tab moves to the next snippet field only when no menu is open. Escape closes the menu first and then leaves the snippet.
 - Brackets and line breaks don't open the menu, so Enter after `{` just starts a new line.
 - To open the menu again after an item is accepted, attach the command `editor.action.triggerSuggest` to it. No other command does this.
-- Snippets can be nested. `packages/lsp-client/src/snippet.ts` keeps one stack per editor.
+- Snippets can be nested. `packages/pegea-lsp/src/snippet.ts` keeps one stack per editor.
 - An item and its extra edits are one undo step.
 
 Choices in snippets (`${1|a,b|}`) insert the first one, and snippet variables insert their default text.
@@ -53,7 +53,7 @@ The server lists them in `capabilities.experimental.salpLanguages` when it start
 
 ```sh
 cargo test -p salp_lsp --lib --tests
-pnpm -C packages/lsp-client test
+pnpm -C packages/pegea-lsp test
 pnpm -C packages/pegea test
 pnpm -C packages/ide-runtime test
 ```

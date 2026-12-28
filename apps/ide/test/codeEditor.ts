@@ -1,5 +1,5 @@
 import { EditorDocument, singleSelection, Text } from '@salpland/pegea'
-import { TestServer } from '@salpland/lsp-client/testServer'
+import { TestServer } from '@salpland/pegea-lsp/testServer'
 import { vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'

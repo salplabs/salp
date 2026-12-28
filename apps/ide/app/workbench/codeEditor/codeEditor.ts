@@ -25,7 +25,7 @@ import {
   sectionHover,
   type LanguageFeatures,
   type OpenDocument
-} from '@salpland/lsp-client'
+} from '@salpland/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
   preferenceSnapshot,

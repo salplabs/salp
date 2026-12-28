@@ -50,7 +50,7 @@ const AREA_PATHS = [
   ['build', /^crates\/(?:project|project_config|pipeline|std|script|bundler|dash_compat|cache)\//],
   [
     'languages',
-    /^(?:crates\/(?:analysis|language_analysis|lint|lsp|json|molang|molang_compiler|mcfunction|typescript)\/|packages\/(?:lsp-client|json-source|molang)\/)/
+    /^(?:crates\/(?:analysis|language_analysis|lint|lsp|json|molang|molang_compiler|mcfunction|typescript)\/|packages\/(?:pegea-lsp|json-source|molang)\/)/
   ],
   ['bedrock', /^crates\/(?:bedrock|bedrock_catalog|bedrock_formats|bedrock_data)\//],
   [

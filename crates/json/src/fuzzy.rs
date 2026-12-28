@@ -1,5 +1,5 @@
 //! Which names completion finds for typed text, and which of them come first.
-//! `packages/lsp-client/src/matching.ts` has the same rules, and `fuzzy_cases.json`
+//! `packages/pegea-lsp/src/matching.ts` has the same rules, and `fuzzy_cases.json`
 //! tests both.
 
 const PREFIX: i32 = 4000;

@@ -1,5 +1,5 @@
 import type { Selection } from '@salpland/pegea'
-import type { HoverSection } from '@salpland/lsp-client'
+import type { HoverSection } from '@salpland/pegea-lsp'
 import type { ActionKeybind } from '../../utils/actions'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type { DocumentResource } from '../resources/editorResources'

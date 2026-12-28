@@ -1,4 +1,4 @@
-import type { HoverSection } from '@salpland/lsp-client'
+import type { HoverSection } from '@salpland/pegea-lsp'
 import { documentCardTexture } from '@salpland/ui/document-card'
 import type { TexturePreviewResolver } from './texturePreviewKey'
 import type { EditorFeature } from './types'

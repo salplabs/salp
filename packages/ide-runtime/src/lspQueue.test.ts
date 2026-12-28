@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { ServerMessage } from '@salpland/lsp-client'
+import type { ServerMessage } from '@salpland/pegea-lsp'
 import { LspSendQueue } from './lspQueue'
 
 /** What a client says about a message when it sends it. */

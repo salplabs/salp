@@ -1,7 +1,7 @@
 import type { EditorDocument } from '@salpland/pegea'
 import { openExternalUri } from '@salpland/ide-runtime/browser/shell'
 import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
-import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salpland/lsp-client'
+import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salpland/pegea-lsp'
 import { documentCardTheme } from '@salpland/ui/document-card'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {

@@ -8,7 +8,7 @@ import {
   Text,
   type EditorDocument
 } from '@salpland/pegea'
-import { offsetOf, positionOf, type Rename } from '@salpland/lsp-client'
+import { offsetOf, positionOf, type Rename } from '@salpland/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'

@@ -73,7 +73,7 @@ drawWithGpu(view) // Leave this out to draw with the page.
 ## What's in it
 
 - **Everything you expect from an editor.** Several carets, folding, search, bracket colors, sticky lines and comparisons of two versions.
-- **Help while you type.** Completions, errors and hints come from a language server, through [`packages/lsp-client`](../lsp-client).
+- **Help while you type.** Completions, errors and hints come from a language server, through [`packages/pegea-lsp`](../pegea-lsp).
 - **Room for your own ideas.** [Add highlights, hints or whole blocks](docs/decorations.md) between the lines. They move along as the text changes.
 - **A way out without WebGPU.** On phones and on Linux, [the page draws the text](docs/webgpu.md) instead. You'll hardly notice.
 

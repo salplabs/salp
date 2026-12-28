@@ -9,7 +9,7 @@ import {
   markValue,
   paintOf
 } from '@salpland/pegea'
-import type { HoverSection } from '@salpland/lsp-client'
+import type { HoverSection } from '@salpland/pegea-lsp'
 import type { EditorFeature } from '../codeEditor/types'
 import type { ScriptDebugger } from './scriptDebugger'
 

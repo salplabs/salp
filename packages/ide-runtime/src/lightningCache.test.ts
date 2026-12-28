@@ -12,7 +12,7 @@ import {
   requestWorldBlocks
 } from './lightningCache'
 import { worldBlockLibraryColumnsFromLibrary } from './worldBlockLibraryColumns.fixture'
-import type { ServerMessage } from '@salpland/lsp-client'
+import type { ServerMessage } from '@salpland/pegea-lsp'
 import { oneShotRequest } from './lspRequests'
 
 function mockConnection(respond: (query: LanguageQuery) => LanguageQueryResult) {

@@ -184,7 +184,7 @@ export default defineConfig(({ mode, command }) => ({
     exclude: ['@tauri-apps/plugin-opener', '@ui-sdk/core', ...workspacePackages],
     include: [
       '@lunapaint/tga-codec',
-      '@salpland/lsp-client > marked',
+      '@salpland/pegea-lsp > marked',
       'vscode-languageserver-protocol',
       '@tauri-apps/api/core',
       '@tauri-apps/api/event',

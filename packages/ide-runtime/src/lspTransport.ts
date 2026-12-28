@@ -1,4 +1,4 @@
-import type { MessageInfo, ServerMessage } from '@salpland/lsp-client'
+import type { MessageInfo, ServerMessage } from '@salpland/pegea-lsp'
 import { createGenerationGate } from '@salpland/task-queue'
 import { LspSendQueue } from './lspQueue'
 
