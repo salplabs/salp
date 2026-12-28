@@ -309,17 +309,17 @@ export function transposeCharacters(model: EditorModel): boolean {
   })
 }
 
-/** The bracket next to a position, and the one that it belongs to. */
+/** The bracket next to a position, and the one that it belongs to, or -1 if that is behind `end`. */
 export function bracketPair(
   text: Text,
-  position: number
+  position: number,
+  end = text.length
 ): { readonly from: number; readonly to: number } | undefined {
   for (const at of [position - 1, position]) {
     if (at < 0 || at >= text.length || !'{}[]()'.includes(text.slice(at, at + 1))) continue
-    const rise = text.depthAt(at + 1) - text.depthAt(at)
-    if (!rise) continue
-    const other = rise > 0 ? text.closerAfter(at + 1) : text.openerBefore(at)
-    return { from: at, to: other }
+    if (text.openerBefore(at + 1) === at)
+      return { from: at, to: text.closerAfter(at + 1, Math.max(at + 1, end)) }
+    if (text.closerAfter(at, at + 1) === at) return { from: at, to: text.openerBefore(at) }
   }
   return undefined
 }

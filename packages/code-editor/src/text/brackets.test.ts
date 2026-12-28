@@ -35,7 +35,9 @@ it.each([json, javascript])(
       const insert = pieces[next(pieces.length)]!.repeat(next(9) ? 1 : 3000)
       text = text.replace(from, to, text.create(insert))
       if (text.length > 80_000) text = text.cut(0, 20_000)
-      expect(text.readBrackets(Infinity)).toBe(true)
+      // Most answers have to come from parts that nobody read before.
+      const limit = next(text.length + 1)
+      if (!next(4)) while (!text.readBrackets(1, limit));
 
       const source = text.toString()
       const found = new BracketList()
@@ -51,13 +53,18 @@ it.each([json, javascript])(
         else open.push(bracket >> 1)
       }
       expect(text.stateAt(position)).toBe(language.advance(source, 0, position, 0))
-      expect(text.depthAt(position)).toBe(depth)
+      const isDepthFirst = !next(2)
+      if (isDepthFirst) expect(text.depthAt(position)).toBe(depth)
       expect(text.openerBefore(position)).toBe(open.at(-1) ?? -1)
       let inside = 0
       const closer = all.find(
         bracket => bracket >> 1 >= position && (inside += bracket & 1 ? -1 : 1) < 0
       )
-      expect(text.closerAfter(position)).toBe(closer === undefined ? -1 : closer >> 1)
+      const at = closer === undefined ? -1 : closer >> 1
+      const end = position + next(text.length - position + 1)
+      expect(text.closerAfter(position, end)).toBe(at < end ? at : -1)
+      expect(text.closerAfter(position)).toBe(at)
+      if (!isDepthFirst) expect(text.depthAt(position)).toBe(depth)
     }
   }
 )

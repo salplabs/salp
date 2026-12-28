@@ -192,11 +192,11 @@ export class Text {
   }
 
   /**
-   * Reads the brackets of up to `pieces` parts of the text that are not known yet. The questions
-   * below need all of them, so ask only once this returned true.
+   * Reads the brackets before a position, of up to `pieces` parts of the text that are not known
+   * yet. Once this returned true, asking for the depth there does not hold up a frame.
    */
-  readBrackets(pieces: number): boolean {
-    return readBrackets(this.root, this.lexer, pieces)
+  readBrackets(pieces: number, to = this.length): boolean {
+    return !this.root || readBrackets(this.root, to, this.lexer, pieces)
   }
 
   /** How many brackets are open at a position. Negative after more closing than opening ones. */
@@ -211,10 +211,13 @@ export class Text {
     return this.root ? openerBefore(this.root, position, this.lexer) : -1
   }
 
-  /** The first bracket at or after a position that closes what is open there, or -1. */
-  closerAfter(position: number): number {
-    this.checkRange(position, position)
-    return this.root ? closerAfter(this.root, position, this.lexer) : -1
+  /**
+   * The first bracket at or after a position that closes what is open there, or -1. Without `end`,
+   * that can be the whole rest of the text to read.
+   */
+  closerAfter(position: number, end = this.length): number {
+    this.checkRange(position, end)
+    return this.root ? closerAfter(this.root, position, end, this.lexer) : -1
   }
 
   /** The whole text. Fails in browsers whose strings cannot hold it; prefer {@link chunks}. */

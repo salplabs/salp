@@ -56,6 +56,7 @@ interface StickyRow {
 export class StickyLines {
   private readonly element = document.createElement('div')
   private readonly rows: StickyRow[] = []
+  private hasColors = false
   /** The blocks around the last lines that were at the top, because scrolling asks for them again. */
   private readonly known: Blocks[] = Array.from({ length: 8 }, () => ({
     line: -1,
@@ -118,10 +119,12 @@ export class StickyLines {
       left === this.left &&
       width === this.width &&
       gutterWidth === this.gutterWidth &&
-      layout.version === this.layoutVersion
+      layout.version === this.layoutVersion &&
+      view.colorsBrackets === this.hasColors
     )
       return
-    if (view.structure !== this.structure) {
+    const isRefolded = layout.isFolded && layout.version !== this.layoutVersion
+    if (view.structure !== this.structure || isRefolded) {
       this.structure = view.structure
       this.indentedEnds.clear()
       for (const blocks of this.known) blocks.line = -1
@@ -132,6 +135,8 @@ export class StickyLines {
       gutterWidth !== this.gutterWidth ||
       layout.version !== this.layoutVersion ||
       view.options !== this.options
+    const isRecolored = view.colorsBrackets !== this.hasColors
+    this.hasColors = view.colorsBrackets
     this.options = view.options
     this.text = text
     this.top = top
@@ -154,7 +159,7 @@ export class StickyLines {
       if (!isInside) break
       const end = layout.topOf(blocks.ends[count]!)
       if (end <= place) break
-      this.write(count++, blocks.headers[count - 1]!, isSameText)
+      this.write(count++, blocks.headers[count - 1]!, isSameText && !isRecolored)
       push = Math.max(0, place + lineHeight - end)
     }
     this.place(count, push, hasMoved)
@@ -184,17 +189,19 @@ export class StickyLines {
         header = view.lineAround(header, FARTHEST)
       )
         add(header, this.endOf(header))
-    } else if (text.readBrackets(1)) {
-      let opener = text.openerBefore(text.lineStart(line))
-      let closer = opener < 0 ? -1 : text.closerAfter(text.lineStart(line))
-      while (opener >= 0 && closer >= 0 && count < DEEPEST) {
-        add(this.headerOf(opener), text.lineAt(closer))
-        opener = text.openerBefore(opener)
-        if (opener >= 0) closer = text.closerAfter(closer + 1)
-      }
     } else {
-      // Looks again with the next frame, which comes once all brackets were read.
-      blocks.line = this.top = -1
+      let opener = text.openerBefore(text.lineStart(line))
+      let from = text.lineStart(line)
+      // Where a block ends only matters close to its header. Looking for the end of the outermost
+      // one would read the whole text.
+      const last = view.layout.moveBy(line, this.mostLines + FEWEST_LINES)
+      const to = last < text.lines ? text.lineEnd(last) : text.length
+      while (opener >= 0 && count < DEEPEST) {
+        const closer = from < 0 ? -1 : text.closerAfter(from, to)
+        add(this.headerOf(opener), closer < 0 ? text.lines : text.lineAt(closer))
+        opener = text.openerBefore(opener)
+        from = closer < 0 ? -1 : closer + 1
+      }
     }
     // They were found from the inside out.
     headers.subarray(0, count).reverse()
@@ -234,8 +241,7 @@ export class StickyLines {
     const from = text.lineStart(line)
     const content = text.slice(from, Math.min(text.lineEnd(line), from + LONGEST_LINE))
     const state = text.stateAt(from)
-    const depth =
-      language.findBrackets && view.options.bracketColors !== false ? text.depthAt(from) : -1
+    const depth = view.colorsBrackets ? text.depthAt(from) : -1
     if (row.line !== line) row.number.textContent = String(line + 1)
     row.line = line
     if (content === row.text && state === row.state && depth === row.depth) return

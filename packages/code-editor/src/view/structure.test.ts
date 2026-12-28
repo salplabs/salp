@@ -64,7 +64,6 @@ it('is never wrong about where the lines of a block are', () => {
   ]
   /** The lines of the brackets around each line. */
   const blocks = ({ text }: EditorDocument) => {
-    text.readBrackets(Infinity)
     return Array.from({ length: text.lines }, (_, line) => {
       const opener = text.openerBefore(text.lineStart(line))
       const closer = text.closerAfter(text.lineStart(line))

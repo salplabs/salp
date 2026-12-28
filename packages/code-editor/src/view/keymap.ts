@@ -126,7 +126,7 @@ const addCaret =
 const toMatchingBracket: Command = ({ model }, extend) => {
   const { text } = model
   const { anchor, head } = mainRange(model.selection)
-  const pair = text.readBrackets(Infinity) && bracketPair(text, head)
+  const pair = model.language.findBrackets && bracketPair(text, head)
   if (!pair || pair.to < 0) return false
   // The caret stays on the same side of the bracket.
   const target = pair.from < head ? pair.to + 1 : pair.to

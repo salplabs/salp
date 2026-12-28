@@ -65,6 +65,8 @@ const WAVE_HEIGHT = 4
 /** Parts of the text whose brackets are read at a time, about half a millisecond of work. */
 const PIECES_PER_FRAME = 2
 const PIECES_WHEN_IDLE = 16
+/** Enough for 2 MB, so that only jumps in larger files show brackets without colors for a moment. */
+const PIECES_AFTER_JUMP = 64
 
 export interface EditorViewOptions {
   readonly tabSize?: number
@@ -183,7 +185,7 @@ export class EditorView {
   private caretMoved = true
   /** The line whose gutter the pointer is in, or -1. */
   private hoveredLine = -1
-  private areBracketsKnown = false
+  private isDepthKnown = false
   private isDisposed = false
 
   constructor(
@@ -216,7 +218,7 @@ export class EditorView {
     this.rows = new Rows(this.content, this.painter, {
       language: () => model.language,
       tabSize: () => this.tabSize,
-      colorsBrackets: () => this.areBracketsKnown && this.options.bracketColors !== false,
+      colorsBrackets: () => this.colorsBrackets,
       hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line))
     })
     parent.append(this.dom)
@@ -350,7 +352,6 @@ export class EditorView {
     this.input.setReadOnly(this.options.readOnly ?? false)
     this.gutterWidth = this.columns = this.fittedHeight = 0
     this.indentStep = -1
-    this.areBracketsKnown = this.hadBrackets = false
     if (this.options.folding === false) this.layout.unfoldAll()
     this.layout.reset(this.lineHeight)
     this.rows.widestColumn = 0
@@ -658,7 +659,6 @@ export class EditorView {
   /** Folds everything that is not inside of something else. */
   foldAll(): void {
     const { text } = this.model
-    if (this.model.language.findBrackets) text.readBrackets(Infinity)
     for (let line = 0; line < text.lines; line++) {
       const hidden = this.layout.hiddenBelow(line) || this.foldableBelow(line)
       if (!hidden) continue
@@ -674,7 +674,6 @@ export class EditorView {
   lineAround(line: number, mostLines = MOST_INDENTED_LINES): number {
     const { text, language } = this.model
     if (language.findBrackets) {
-      if (!text.readBrackets(PIECES_WHEN_IDLE)) return -1
       const opener = text.openerBefore(text.lineStart(line))
       return opener < 0 ? -1 : text.lineAt(opener)
     }
@@ -706,13 +705,10 @@ export class EditorView {
       if (comments) return comments
     }
     if (!language.findBrackets) return indentedBelow(text, line, mostLines)
-    if (text.readBrackets(PIECES_WHEN_IDLE)) {
-      const end = text.lineEnd(line)
-      if (text.openerBefore(end) < text.lineStart(line)) return 0
-      const closer = text.closerAfter(end)
-      return closer < 0 ? 0 : Math.max(0, text.lineAt(closer) - line - 1)
-    }
-    return 0
+    const end = text.lineEnd(line)
+    if (text.openerBefore(end) < text.lineStart(line)) return 0
+    const closer = text.closerAfter(end)
+    return closer < 0 ? 0 : Math.max(0, text.lineAt(closer) - line - 1)
   }
 
   private keepCaretsVisible(line: number, hidden: number): void {
@@ -827,10 +823,7 @@ export class EditorView {
     for (const { from, insert } of changes)
       if (from < INDENT_SAMPLE && (insert.length > 1000 || (!this.indentStep && insert.lines > 1)))
         this.indentStep = -1
-    if (before !== after) {
-      this.textChanged = true
-      this.areBracketsKnown = false
-    }
+    if (before !== after) this.textChanged = true
     this.caretMoved = true
     this.requestRender()
   }
@@ -1014,7 +1007,6 @@ export class EditorView {
       layout.reveal(text.lineAt(this.target))
       rows.isOutdated = true
     }
-    this.readBrackets()
     this.resizeCanvas()
     this.updateColumns()
     this.fitHeight()
@@ -1031,6 +1023,7 @@ export class EditorView {
         this.scrollVertically(offset + moved)
       } else if (this.vertical.offset === offset) break
     }
+    this.readBrackets()
     const { widestColumn } = rows
     // The browser owns the composed row until the composition ends.
     rows.composing = this.input.composing
@@ -1069,27 +1062,36 @@ export class EditorView {
     options.onRender?.(performance.now() - start)
   }
 
-  /** Reads the brackets of new text bit by bit. Until all are known, they have no colors. */
+  /** @internal Whether brackets get colors by their depth, and it is known already. */
+  get colorsBrackets(): boolean {
+    return this.isDepthKnown
+  }
+
+  /**
+   * The depth of a bracket depends on all brackets before it. Those are read bit by bit, so that a
+   * jump to the end of an enormous file does not wait. Until then, brackets have no colors.
+   */
   private readBrackets(): void {
-    if (this.areBracketsKnown || !this.model.language.findBrackets) return
-    const { text } = this.model
-    if (text.readBrackets(PIECES_PER_FRAME)) {
-      this.areBracketsKnown = true
-      this.scopedText = undefined
-      this.rows.isOutdated ||= !this.hadBrackets
-      this.hadBrackets = true
+    const { plan, model } = this
+    if (!model.language.findBrackets || this.options.bracketColors === false) {
+      this.isDepthKnown = false
       return
     }
-    this.rows.isOutdated ||= this.hadBrackets
-    this.hadBrackets = false
+    const last = plan.length - 1
+    const to = model.text.lineStart(plan.lines[last]!) + plan.starts[last]!
+    const isKnown = model.text.readBrackets(this.isFar ? PIECES_AFTER_JUMP : PIECES_PER_FRAME, to)
+    if (isKnown !== this.isDepthKnown) this.rows.isOutdated = true
+    this.isDepthKnown = isKnown
+    if (isKnown) return
     const readMore = () => {
+      const { text } = this.model
       this.idle = 0
-      if (this.model.text.readBrackets(PIECES_WHEN_IDLE)) this.requestRender()
+      if (text.readBrackets(PIECES_WHEN_IDLE, Math.min(to, text.length))) this.requestRender()
       else this.idle = window.setTimeout(readMore)
     }
-    this.idle ||= window.setTimeout(readMore)
+    clearTimeout(this.idle)
+    this.idle = window.setTimeout(readMore)
   }
-  private hadBrackets = false
 
   private checkMarks(): void {
     const { colors, labels } = this.rows
@@ -1390,15 +1392,23 @@ export class EditorView {
   private placeBracketPair(): void {
     const { text, selection } = this.model
     const range = mainRange(selection)
-    if (!this.areBracketsKnown || !isCaret(range) || !this.input.focused) return
-    if (range.head !== this.pairedAt || text !== this.pairedText) {
+    if (!this.model.language.findBrackets || !isCaret(range) || !this.input.focused) return
+    const { pair } = this
+    // The other one may have come into view.
+    if (range.head !== this.pairedAt || text !== this.pairedText || (pair && pair.to < 0)) {
       this.pairedAt = range.head
       this.pairedText = text
-      this.pair = bracketPair(text, range.head)
+      this.pair = bracketPair(text, range.head, this.endOfView)
     }
-    if (!this.pair || this.pair.to < 0) return
+    if (!this.pair) return
     this.placeFrame(this.pair.from)
-    this.placeFrame(this.pair.to)
+    if (this.pair.to >= 0) this.placeFrame(this.pair.to)
+  }
+  /** What is farther away than this is not looked for, because that could be a lot to read. */
+  private get endOfView(): number {
+    const { text } = this.model
+    const line = this.layout.moveBy(this.plan.lines[this.plan.lastVisible]!, 2)
+    return line < text.lines ? text.lineEnd(line) : text.length
   }
   private pairedAt = -1
   private pairedText: Text | undefined
@@ -1486,7 +1496,8 @@ export class EditorView {
   private placeActiveGuide(step: number): void {
     const { text, selection } = this.model
     const { head } = mainRange(selection)
-    if (head !== this.scopedAt || text !== this.scopedText) {
+    // The end of the block may have come into view.
+    if (head !== this.scopedAt || text !== this.scopedText || this.scopeEnd === text.lines) {
       this.scopedAt = head
       this.scopedText = text
       this.findScope(head)
@@ -1509,21 +1520,21 @@ export class EditorView {
 
   private findScope(head: number): void {
     const { text, language } = this.model
-    this.scopedLine = -1
+    this.scopedLine = this.scopeEnd = -1
     if (language.findBrackets) {
-      if (!this.areBracketsKnown) return
-      let opener = text.openerBefore(head)
-      let closer = text.closerAfter(head)
-      while (opener >= 0 && closer >= 0) {
+      const to = Math.max(head, this.endOfView)
+      let from = head
+      for (let opener = text.openerBefore(head); opener >= 0; opener = text.openerBefore(opener)) {
+        const closer = text.closerAfter(from, to)
         const line = text.lineAt(opener)
-        const end = text.lineAt(closer)
+        const end = closer < 0 ? text.lines : text.lineAt(closer)
         if (end - line > 1) {
           this.scopedLine = line
           this.scopeEnd = end
           return
         }
-        opener = text.openerBefore(opener)
-        closer = text.closerAfter(closer + 1)
+        if (closer < 0) return
+        from = closer + 1
       }
       return
     }
@@ -1542,7 +1553,7 @@ export class EditorView {
     const { all } = this.rows
     const hoversGutter = this.hoveredLine >= 0
     if (!hoversGutter && !layout.isFolded) return
-    const hasBrackets = this.areBracketsKnown
+    const hasBrackets = this.colorsBrackets
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = all[index]!
       if (row.segment) continue

@@ -76,19 +76,20 @@ it('goes to a line that is clicked', () => {
   expect(rows()).toHaveLength(2)
 })
 
-it('appears without scrolling once the brackets of a large file were read', () => {
+it('shows the brackets of a large file in color once they were read', () => {
   const { view, model } = createEditor(
-    `{\n  "a": {\n${lines(60_000, '    "x": { "y": 1 },')}  }\n}\n`
+    `{\n  "a": {\n${lines(120_000, '    "x": { "y": 1 },')}  }\n}\n`
   )
-  view.dom.scrollTop = 1000
+  view.dom.scrollTop = 2_300_000
   view.dom.dispatchEvent(new Event('scroll'))
   const sticky = new StickyLines(view)
-  const count = () => view.dom.querySelectorAll('.salp-code-sticky-row').length
-  expect(count()).toBe(0)
+  const count = (part = '') => view.dom.querySelectorAll(`.salp-code-sticky-row ${part}`).length
+  expect(count()).toBeGreaterThan(0)
+  expect(count('.salp-code-bracket-1')).toBe(0)
   model.text.readBrackets(Infinity)
   view.requestRender()
   view.flush()
-  expect(count()).toBe(1)
+  expect(count('.salp-code-bracket-1')).toBe(1)
   sticky.dispose()
   view.dispose()
 })

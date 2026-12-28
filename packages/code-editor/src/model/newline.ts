@@ -6,8 +6,6 @@ import { mainRange, rangeFrom, rangeTo, type Replacement, type SelectionRange } 
 
 /** Farther than this, Enter does not look for the start or end of a comment. */
 const FARTHEST = 20_000
-/** Parts of the text whose brackets Enter may read, should they not be known yet. */
-const PIECES = 32
 const BRACKETS = '{}[]()'
 
 export interface Indentation {
@@ -21,7 +19,7 @@ const spaceAtStart = (line: string): string => /^[ \t]*/.exec(line)![0]
 /** Starts a new line in place of every selection, with the indentation that belongs there. */
 export function insertNewline(model: EditorModel, indentation: Indentation, isSmart = true): void {
   const { text, language } = model
-  const knowsBrackets = !!language.findBrackets && text.readBrackets(PIECES)
+  const knowsBrackets = !!language.findBrackets
   replaceSelections(
     model,
     range =>
@@ -63,7 +61,7 @@ function newline(
 /** Whether a bracket that counts closes at a position. */
 const closes = (text: Text, position: number): boolean =>
   '}])'.includes(charBeside(text, position, 1) || ' ') &&
-  text.depthAt(position + 1) < text.depthAt(position)
+  text.closerAfter(position, position + 1) === position
 
 /** The indentation of a new line at a position. */
 function indentAt(
@@ -86,7 +84,7 @@ function indentAt(
   // A line before it at the same depth knows better, whatever its indentation is.
   const indent = spaceAtStart(before)
   const closers = /^[\]})]*/.exec(before.slice(indent.length))![0].length
-  const isSibling = text.depthAt(lineFrom + indent.length + closers) === text.depthAt(position)
+  const isSibling = text.openerBefore(lineFrom + indent.length + closers) === opener
   return isSibling ? inUnits(indent, indentation) : nested
 }
 
@@ -104,7 +102,7 @@ function inUnits(indent: string, { unit, tabSize }: Indentation): string {
 
 /** The indentation of a line that starts with a closing bracket: that of the opening one. */
 function closerIndent(text: Text, position: number, indentation: Indentation): string | undefined {
-  if (!text.readBrackets(PIECES) || !closes(text, position)) return undefined
+  if (!closes(text, position)) return undefined
   const opener = text.openerBefore(position)
   return opener < 0 ? undefined : indentOfLine(text, opener, indentation)
 }

@@ -1,6 +1,5 @@
 import { composeFlow, stateAfter, UNCHANGED, type Flow } from './flow'
 import type { Lexer } from './lexer'
-import type { BracketSum } from './brackets'
 import { stateInLeaf, type ChunkIndex } from './reading'
 
 /** Characters per loaded chunk. Newline offsets inside a chunk fit 16 bits. */
@@ -27,8 +26,12 @@ export interface Leaf {
   leaves: number
   readonly chunk: Chunk
   readonly from: number
-  /** Read when it is first needed. */
-  brackets: BracketSum | undefined
+  /** The state that the brackets were last added up for. See `brackets.ts`. */
+  summed: number
+  /** How much deeper the text ends than it starts. */
+  rise: number
+  /** The least depth in it, at most 0. */
+  lowest: number
 }
 
 export interface Branch {
@@ -41,7 +44,9 @@ export interface Branch {
   leaves: number
   readonly left: Tree
   readonly right: Tree
-  brackets: BracketSum | undefined
+  summed: number
+  rise: number
+  lowest: number
 }
 
 export type Tree = Leaf | Branch
@@ -80,7 +85,9 @@ function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer): Leaf
     from,
     entered: -1,
     leaves: -1,
-    brackets: undefined
+    summed: -1,
+    rise: 0,
+    lowest: 0
   }
 }
 
@@ -94,7 +101,9 @@ function branch(left: Tree, right: Tree): Branch {
     right,
     entered: -1,
     leaves: -1,
-    brackets: undefined
+    summed: -1,
+    rise: 0,
+    lowest: 0
   }
 }
 
