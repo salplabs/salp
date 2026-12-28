@@ -50,7 +50,7 @@ export class Links {
     const show = (event: KeyboardEvent | MouseEvent) => this.show(isHeld(event))
     content.addEventListener('keydown', show, options)
     content.addEventListener('keyup', show, options)
-    content.addEventListener('blur', () => this.show(false), options)
+    content.addEventListener('focusout', () => this.show(false), options)
     canvas.addEventListener('pointermove', show, options)
     canvas.addEventListener('pointerleave', () => this.show(false), options)
     canvas.addEventListener('mousedown', this.clicked, { ...options, capture: true })

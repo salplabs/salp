@@ -36,7 +36,8 @@ export function copySelection({ text, selection }: EditorModel): Copy | null {
     copied += text.slice(from, to)
     if (isCaret(selection.ranges[index]!) && !copied.endsWith('\n')) copied += '\n'
   })
-  copiedLines = selection.ranges.every(isCaret) ? copied : undefined
+  // Joined and cut again it is a text of its own. A part of the file would keep all of it in memory.
+  copiedLines = selection.ranges.every(isCaret) ? ` ${copied}`.slice(1) : undefined
   return { text: copied, parts }
 }
 

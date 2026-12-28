@@ -59,11 +59,12 @@ const CAPABILITIES: ServerCapabilities = {
 interface OpenOptions extends Partial<AttachOptions> {
   languageId?: string
   caret?: number
+  capabilities?: ServerCapabilities
 }
 
 async function open(
   text: string,
-  { languageId = 'json', caret = text.length, ...options }: OpenOptions = {}
+  { languageId = 'json', caret = text.length, capabilities, ...options }: OpenOptions = {}
 ) {
   const host: LanguageHost = {
     openFile: vi.fn(),
@@ -71,7 +72,7 @@ async function open(
     openLink: vi.fn()
   }
   const client = new LanguageClient({ rootUri: null }, host)
-  const server = new TestServer(true, CAPABILITIES)
+  const server = new TestServer(true, { ...CAPABILITIES, ...capabilities })
   await client.connect(server)
   const model = new EditorModel(new EditorDocument(text, languageId === 'json' ? json : plainText))
   const view = new EditorView(document.body, model)
@@ -367,6 +368,26 @@ it('keeps labels when a request fails, and removes them when there are none', as
   server.answer(method, null)
   await vi.advanceTimersByTimeAsync(50)
   expect(labels()).toBe(false)
+})
+
+it('underlines links while the command key is held, and not without the focus', async () => {
+  const { server, view } = await open('one', { capabilities: { documentLinkProvider: {} } })
+  // The field that has the focus while a surface draws. Its events only bubble up.
+  const field = view.content.appendChild(document.createElement('textarea'))
+  const shown = () => {
+    view.flush()
+    return view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
+  }
+  await vi.advanceTimersByTimeAsync(1000)
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
+  server.answer('textDocument/documentLink', [{ range, target: 'file:///b.json' }])
+  await vi.advanceTimersByTimeAsync(50)
+  field.focus()
+  expect(shown()).toBe(0)
+  view.content.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, metaKey: true }))
+  expect(shown()).toBe(1)
+  field.blur()
+  expect(shown()).toBe(0)
 })
 
 it('releases everything with the editor', async () => {

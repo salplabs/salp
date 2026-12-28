@@ -93,6 +93,8 @@ export interface EditorViewOptions {
   onRender?(duration: number): void
 }
 
+const ANYTHING = /^/
+
 /** What is at a point in the gutter. */
 export type GutterPart = 'stripe' | 'icon' | 'number' | 'fold'
 
@@ -138,7 +140,7 @@ export class EditorView {
     // It also calls once at the start, when nothing has changed yet.
     if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.measure()
   })
-  private readonly cleanups: (() => void)[] = []
+  private readonly cleanups = new Set<() => void>()
   private readonly scrollListeners = new Set<() => void>()
 
   charWidth = 8
@@ -231,7 +233,7 @@ export class EditorView {
     })
     parent.append(this.dom)
     this.input = attachInput(this)
-    this.cleanups.push(model.subscribe(update => this.updated(update)))
+    this.cleanups.add(model.subscribe(update => this.updated(update)))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
@@ -334,7 +336,7 @@ export class EditorView {
 
   /** Calls a listener when the view is disposed of. */
   onDispose(listener: () => void): void {
-    this.cleanups.push(listener)
+    this.cleanups.add(listener)
   }
 
   dispose(): void {
@@ -350,6 +352,8 @@ export class EditorView {
     this.blocks.dispose()
     this.surface?.dispose()
     this.dom.remove()
+    // The browser keeps the last text that was searched, and with a line of it the whole file.
+    ANYTHING.test('')
   }
 
   /** Changes how the editor looks and behaves. The renderer stays. */
@@ -405,13 +409,14 @@ export class EditorView {
     const hide = () => {
       if (!isShown) return
       isShown = false
+      this.cleanups.delete(hide)
       untrack()
       list.splice(list.indexOf(marks), 1)
       marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
       this.rows.isOutdated = true
       this.requestRender()
     }
-    this.cleanups.push(hide)
+    this.cleanups.add(hide)
     return hide
   }
 
