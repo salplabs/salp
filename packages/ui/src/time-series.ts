@@ -166,35 +166,49 @@ export class SeriesPlot {
 
   /**
    * The tick to inspect at `position`, 0 to 1. A pixel covers several ticks, so
-   * this takes the one furthest from the average: a spike or drop is one tick wide.
+   * this takes the one that stands out most from those around it: a spike or a
+   * drop is one tick wide.
    */
-  tickAt({ start, end }: TimeSeriesData, position: number, width: number, bars: boolean) {
+  tickAt(
+    { start, end, columns }: TimeSeriesData,
+    position: number,
+    width: number,
+    style: TimeSeriesStyle
+  ) {
     if (end < start) return null
-    if (bars) return start + this.barIndex(position)
-    const { totals } = this
+    if (style === 'stacked-bar') return start + this.barIndex(position)
     const center = Math.round(start + position * (end - start))
     const reach = Math.ceil(((end - start) / Math.max(1, width)) * 1.5)
-    const valueAt = (tick: number) => totals[tick % totals.length]!
-    let sum = 0,
-      count = 0
-    for (let tick = start; tick <= end; tick++) {
-      const value = valueAt(tick)
-      if (!Number.isFinite(value)) continue
-      sum += value
-      count++
-    }
     let best = center,
-      furthest = -1
-    for (
-      let tick = Math.max(start, center - reach);
-      tick <= Math.min(end, center + reach);
-      tick++
-    ) {
-      const distance = Math.abs(valueAt(tick) - sum / count)
-      if (distance > furthest) {
-        best = tick
-        furthest = distance
+      furthest = 0
+    for (const samples of style === 'line'
+      ? columns.map(column => column.samples)
+      : [this.totals]) {
+      const around: number[] = []
+      for (
+        let tick = Math.max(start, center - reach * 8);
+        tick <= Math.min(end, center + reach * 8);
+        tick++
+      ) {
+        const value = samples[tick % samples.length]!
+        if (Number.isFinite(value)) around.push(value)
       }
+      const usual = around.sort((a, b) => a - b)[around.length >> 1]!
+      const distance = (tick: number) => Math.abs(samples[tick % samples.length]! - usual)
+      // Where nothing stands out, stay under the pointer.
+      if (distance(center) > furthest) {
+        best = center
+        furthest = distance(center)
+      }
+      for (
+        let tick = Math.max(start, center - reach);
+        tick <= Math.min(end, center + reach);
+        tick++
+      )
+        if (distance(tick) > furthest) {
+          best = tick
+          furthest = distance(tick)
+        }
     }
     return best
   }

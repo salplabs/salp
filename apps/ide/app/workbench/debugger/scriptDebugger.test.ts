@@ -699,9 +699,10 @@ describe('debugger races', () => {
     expect(mc.requests.at(-1)).toEqual({ type: 'detach', sessionId: 'session' })
   })
 
-  it('keeps the variables in place during a step until the new ones are here', async () => {
+  it('tells when the variables of a pause are read, also without its file or after a rejected step', async () => {
     vi.useFakeTimers()
     let value = 1
+    let rejects = false
     let release: (() => void) | undefined
     const mc = fakeMinecraft(
       {},
@@ -714,20 +715,25 @@ describe('debugger races', () => {
           if (value > 1) await new Promise<void>(resolve => (release = resolve))
           return [{ name: 'count', value: String(value) }]
         },
-        evaluate: () => ({ result: String(value), variablesReference: 8 })
+        evaluate: () => ({ result: String(value), variablesReference: 8 }),
+        next: () => {
+          if (rejects) throw new Error('rejected')
+        }
       }
     )
     const send = async (request: DebuggerRequest) => {
       const response = (await mc.send(request)) as { value?: unknown }
       return response && 'value' in response ? { value: await response.value } : response
     }
-    const debug = createScriptDebugger(send, vi.fn(), context())
+    const open = vi.fn().mockRejectedValue(new Error('not part of this project'))
+    const debug = createScriptDebugger(send, open, context())
     debug.addWatch('count')
     await debug.start()
     mc.push({ type: 'StoppedEvent', reason: 'breakpoint', thread: 1 })
     await vi.advanceTimersByTimeAsync(1600)
     expect(debug.snapshot()).toMatchObject({
       inspecting: false,
+      error: 'not part of this project',
       children: { 8: [{ value: '1' }] },
       watchResults: { count: { value: '1', reference: 8 } }
     })
@@ -737,10 +743,8 @@ describe('debugger races', () => {
     await vi.advanceTimersByTimeAsync(1600)
     expect(release).toBeDefined()
     expect(debug.snapshot()).toMatchObject({
-      inspecting: true,
-      scopes: [{ name: 'Local' }],
-      children: { 8: [{ value: '1' }] },
-      watchResults: { count: { value: '1' } }
+      status: 'paused',
+      inspecting: true
     })
     release!()
     await vi.advanceTimersByTimeAsync(10)
@@ -748,6 +752,21 @@ describe('debugger races', () => {
       inspecting: false,
       children: { 8: [{ value: '2' }] },
       watchResults: { count: { value: '2', reference: 8 } }
+    })
+    // Another step while they are read, which Minecraft refuses.
+    void debug.selectFrame(debug.snapshot().frames[0]!)
+    await vi.advanceTimersByTimeAsync(10)
+    rejects = true
+    const dropped = release!
+    await debug.control('next')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({ status: 'paused', inspecting: true })
+    dropped()
+    release!()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: false,
+      children: { 8: [{ value: '2' }] }
     })
     await debug.dispose()
   })

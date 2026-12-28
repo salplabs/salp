@@ -815,6 +815,42 @@ describe('paused debugger', () => {
     scopes: [{ name: 'Local', reference: 3 }]
   })
 
+  it('keeps the last variables during a step until the new ones are read, also expanded ones', () => {
+    const { state, commands } = fixture()
+    state.debugger = {
+      ...paused(state),
+      watches: [],
+      children: {
+        3: [{ name: 'player', value: '{…}', variablesReference: 4 }],
+        4: [{ name: 'health', value: '20' }]
+      }
+    }
+    const view = mount(state, commands, 'debugger')
+    fireEvent.click(view.getByRole('treeitem', { name: /player/ }))
+    flush()
+    const text = () => view.getByRole('tree', { name: 'Variables' }).textContent
+    const publish = (patch: Partial<NativeOutputSnapshot['debugger']>) => {
+      view.publish({ ...state, debugger: { ...state.debugger, inspection: 1, ...patch } })
+      flush()
+    }
+    expect(text()).toContain('health: 20')
+    publish({ inspecting: true, scopes: [], children: {} })
+    expect(text()).toContain('health: 20')
+    const scopes = [{ name: 'Local', reference: 5 }]
+    const local = [{ name: 'player', value: '{…}', variablesReference: 6 }]
+    publish({ inspecting: false, scopes, children: { 5: local } })
+    expect(text()).toContain('health: 20')
+    expect(commands.debugger.loadChildren).toHaveBeenLastCalledWith(expect.anything(), 1, 6)
+    publish({
+      inspecting: false,
+      scopes,
+      children: { 5: local, 6: [{ name: 'health', value: '19' }] }
+    })
+    expect(text()).toContain('health: 19')
+    view.unmount()
+    view.actions.remove()
+  })
+
   it('shows variables that could not be read and asks again when reopened', () => {
     const { state, commands } = fixture()
     state.debugger = paused(state)

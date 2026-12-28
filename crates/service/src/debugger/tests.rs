@@ -800,6 +800,31 @@ async fn the_dedicated_server_reloads_only_its_scripts() {
 }
 
 #[tokio::test]
+async fn another_pack_of_the_dedicated_server_needs_a_restart() {
+    let link = MinecraftLink::new(0, None);
+    let mut server = Game::with_packs(&link, &["one", "two"]).await;
+    assert_eq!(server.starts().await, "one");
+    link.only_game().unwrap().mark_server();
+    let sessions = DebuggerSessions::new(link.clone());
+    let error = sessions
+        .handle_session(DebuggerRequest::Join {
+            session_id: None,
+            target_module_uuids: vec!["two".into()],
+            remote: false,
+            rejoin: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("Restart the server"), "{error:?}");
+    server.quiet().await;
+    drop(server);
+    // The restarted server starts with the pack that was asked for.
+    until(|| link.only_game().is_none()).await;
+    let mut server = Game::with_packs(&link, &["one", "two"]).await;
+    assert_eq!(server.starts().await, "two");
+}
+
+#[tokio::test]
 async fn a_passcode_is_asked_for_once_and_forgotten_when_wrong() {
     let greeting = json!({"require_passcode":true,"plugins":[{"name":"One","module_uuid":"one"}]});
     let link = MinecraftLink::new(0, None);

@@ -325,6 +325,8 @@ pub(crate) enum Join {
 struct Obstacle {
     loaded_packs: Option<Vec<DebuggerPlugin>>,
     needs_rejoin: bool,
+    /// The Dedicated Server has it, but can't join its world again.
+    needs_restart: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1178,9 +1180,14 @@ impl MinecraftLink {
                 None => obstacle,
             });
         state.debuggers.insert(id.to_owned(), debugger);
-        if joined.is_err() {
+        if let Err(obstacle) = &joined {
             if let Some(error) = state.unsupported.take() {
                 return Err(error);
+            }
+            if obstacle.needs_restart {
+                return Err(invalid(
+                    "The Dedicated Server debugs another of its packs. Restart the server, then start debugging again.",
+                ));
             }
         }
         Ok(match joined {
@@ -1188,6 +1195,7 @@ impl MinecraftLink {
             Err(Obstacle {
                 loaded_packs,
                 needs_rejoin,
+                ..
             }) => Join::Waiting {
                 link,
                 loaded_packs,
@@ -1267,14 +1275,14 @@ impl Holder {
         } else if !loaded {
             return Obstacle {
                 loaded_packs: Some(games[0].plugins()),
-                needs_rejoin: false,
+                ..Obstacle::default()
             };
         } else if rejoin && !std::mem::replace(&mut self.asked_games, true) {
             let _ = self.ask.send(Ask::Yield { rejoin: true });
         }
         Obstacle {
-            loaded_packs: None,
             needs_rejoin: loaded && !self.asked_games,
+            ..Obstacle::default()
         }
     }
 }
@@ -1330,6 +1338,10 @@ fn attach(
             Ok(session)
         }
         // A connection debugs one pack for good; joining the world again opens another.
+        (None, Some(session)) if session.is_server() => Err(Obstacle {
+            needs_restart: true,
+            ..Obstacle::default()
+        }),
         (None, Some(session)) => {
             // Offered again when Minecraft waits with it.
             debugger.asked_rejoin &= !session.waits();
@@ -1337,13 +1349,13 @@ fn attach(
                 session.ask_reload(PackReload::Packs);
             }
             Err(Obstacle {
-                loaded_packs: None,
                 needs_rejoin: !debugger.asked_rejoin,
+                ..Obstacle::default()
             })
         }
         (None, None) => Err(Obstacle {
             loaded_packs: Some(loaded_packs),
-            needs_rejoin: false,
+            ..Obstacle::default()
         }),
     }
 }

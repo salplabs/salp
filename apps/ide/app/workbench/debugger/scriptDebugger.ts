@@ -326,7 +326,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     selectedFrame: null as Frame | null,
     sourcePath: null as string | null,
     scopes: [] as Scope[],
-    /** The variables shown are of the last pause or frame, until the new ones are here. */
+    /** The scopes and watches of the selected frame are being read. */
     inspecting: false,
     children: {} as Record<number, Variable[]>,
     /** Why the children of a reference couldn't be read, until they are asked for again. */
@@ -641,7 +641,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       reference: result?.variablesReference || undefined
     }
   }
-  async function refreshWatches() {
+  let watched: Promise<void> = Promise.resolve()
+  /** Resolves early when another refresh takes over, which is {@link watched} then. */
+  const refreshWatches = () => (watched = evaluateWatches())
+  async function evaluateWatches() {
     if (currentStatus() !== 'paused') return
     const run = execution
     const refresh = ++watchRefresh
@@ -686,68 +689,61 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const run = execution
     const selection = ++inspection
     watchRefresh++
-    const stale = () => !isCurrent(epoch) || run !== execution || selection !== inspection
-    // The last variables stay until all new ones are here, so the list holds still.
     commit(state => {
       state.inspecting = true
+      state.scopes = []
+    })
+    commit(state => {
+      state.children = {}
+      state.childErrors = {}
+    })
+    commit(state => {
+      state.watchResults = {}
+    })
+    commit(state => {
       state.selectedFrame = frame
+    })
+    commit(state => {
       state.sourcePath = null
     })
-    if (!frame.unmapped) {
-      const path = await openFile(frame.filename, frame.line, frame.column || 1)
-      if (stale()) return
-      commit(state => {
-        state.sourcePath = path ?? null
-      })
-    }
-    const replace = (scopes: Scope[], children: Record<number, Variable[]> = {}) => {
-      // References are reused, so answers to requests for the old ones don't count.
-      inspection++
-      commit(state => {
-        state.scopes = scopes
-        state.children = children
-        state.childErrors = {}
-        state.watchResults = Object.fromEntries(
-          Object.entries(draft.watchResults).map(([watch, { reference: _, ...result }]) => [
-            watch,
-            result
-          ])
-        )
-      })
-    }
     try {
-      const scopes = ((await command('scopes', { frameId: frame.id })) as Scope[] | null) ?? []
-      if (stale()) return
-      const first = scopes.find(scope => !scope.expensive)
-      const children: Record<number, Variable[]> = {}
-      let failed: { cause: unknown } | undefined
-      if (first?.reference)
-        try {
-          children[first.reference] =
-            ((await command('variables', { variablesReference: first.reference })) as
-              | Variable[]
-              | null) ?? []
-        } catch (cause) {
-          failed = { cause }
-        }
-      if (stale()) return
-      replace(scopes, children)
-      if (failed) {
-        commit(state => {
-          state.childErrors = { [first!.reference]: errorMessage(failed.cause) }
-        })
-        throw failed.cause
-      }
-      await refreshWatches()
-    } catch (cause) {
-      if (!stale()) replace([])
-      throw cause
+      await inspect(frame, () => isCurrent(epoch) && run === execution && selection === inspection)
+      // Someone may have changed the watches meanwhile.
+      for (let seen; seen !== watched;) await (seen = watched)
     } finally {
-      if (isCurrent(epoch) && run === execution && draft.selectedFrame === frame)
+      // After a rejected step, `control` inspects the frame again.
+      if (isCurrent(epoch) && run === execution && selection === inspection)
         commit(state => {
           state.inspecting = false
         })
     }
+  }
+  async function inspect(frame: Frame, current: () => boolean) {
+    const epoch = generation()
+    if (!frame.unmapped) {
+      let path: string | undefined
+      try {
+        path = await openFile(frame.filename, frame.line, frame.column || 1)
+      } catch (cause) {
+        // Its variables can be read without the file.
+        fail(epoch, cause)
+      }
+      if (!current()) return
+      commit(state => {
+        state.sourcePath = path ?? null
+      })
+    }
+    const result = (await command('scopes', { frameId: frame.id })) as Scope[]
+    if (!current()) return
+    commit(state => {
+      state.scopes = result ?? []
+    })
+    commit(state => {
+      state.children = {}
+      state.childErrors = {}
+    })
+    const first = draft.scopes.find(scope => !scope.expensive)
+    await Promise.all([first ? loadChildren(first.reference) : null, refreshWatches()])
   }
   async function onStopped(event: Record<string, unknown>, epoch: number) {
     session = enterDebuggerPaused(session)
@@ -1241,6 +1237,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         if (action !== 'pause') {
           session = enterDebuggerPaused(session)
           commitSession()
+          // What was still being read about it was dropped.
+          if (draft.selectedFrame) void selectFrame(draft.selectedFrame).catch(() => {})
         }
         fail(epoch, e)
       }

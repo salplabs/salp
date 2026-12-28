@@ -150,27 +150,28 @@ impl DebuggerSessions {
                         (id, None)
                     }
                 };
-                Ok(
-                    match self
-                        .link
-                        .join(&id, target_module_uuids, wait, rejoin)
-                        .await?
-                    {
-                        Join::Attached(session) => {
-                            attached(&session, id, self.link.needs_passcode(&session))
-                        }
-                        Join::Waiting {
-                            link,
-                            loaded_packs,
-                            needs_rejoin,
-                        } => DebuggerResponse::Waiting {
-                            session_id: id,
-                            link,
-                            loaded_packs,
-                            needs_rejoin,
-                        },
+                let joined = self.link.join(&id, target_module_uuids, wait, rejoin).await;
+                if joined.is_err() && !wait {
+                    // Whoever asked never learns its ID, so can't detach it.
+                    let session_id = id.clone();
+                    let detach = DebuggerRequest::Detach { session_id };
+                    let _ = Box::pin(self.handle_session(detach)).await;
+                }
+                Ok(match joined? {
+                    Join::Attached(session) => {
+                        attached(&session, id, self.link.needs_passcode(&session))
+                    }
+                    Join::Waiting {
+                        link,
+                        loaded_packs,
+                        needs_rejoin,
+                    } => DebuggerResponse::Waiting {
+                        session_id: id,
+                        link,
+                        loaded_packs,
+                        needs_rejoin,
                     },
-                )
+                })
             }
             DebuggerRequest::Configure {
                 session_id,

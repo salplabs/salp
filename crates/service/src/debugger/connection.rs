@@ -729,7 +729,7 @@ impl Session {
     /// Reload as soon as scripts run, also where Minecraft was asked already
     /// and waits: the user may have missed that, or it got lost.
     pub(crate) fn ask_reload(&self, mut reload: PackReload) {
-        if reload == PackReload::Packs && self.server.load(Ordering::Acquire) {
+        if reload == PackReload::Packs && self.is_server() {
             reload = PackReload::Scripts;
             self.inbox.tell(json!({"type":"event","event":{
                 "type":"NotificationEvent",
@@ -777,6 +777,9 @@ impl Session {
             .await?;
         self.tell_reload(reload, "sent");
         Ok(())
+    }
+    pub(crate) fn is_server(&self) -> bool {
+        self.server.load(Ordering::Acquire)
     }
     pub(crate) fn mark_server(&self) {
         self.server.store(true, Ordering::Release);

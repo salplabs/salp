@@ -69,7 +69,7 @@ export type DebuggerSnapshot = DebuggerSettings &
     frames: Frame[]
     selectedFrame: Frame | null
     scopes: Scope[]
-    /** The variables shown are the last ones, until the new ones are here. */
+    /** The scopes and watches of the selected frame are being read. */
     inspecting: boolean
     children: Record<number, Variable[]>
     /** Why the children of a reference couldn't be read. */
