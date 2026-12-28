@@ -1,9 +1,12 @@
 /**
- * Draws the pictures that the READMEs show: the animated heroes of Salp and its GitHub
- * Actions with a diagram for each. The docs share the one of the engine. Run
+ * Draws the pictures that the READMEs show: the heroes of Salp, its GitHub Actions and Pegea,
+ * the code editor, with a diagram for each. The docs share the one of the engine. Run
  * `pnpm -C apps/site art` after changing their text, or add names from `pictures` below to
  * draw only those (the heroes take minutes). Run it with `screenshots` after changing a
  * picture that a README shares with the site, as GitHub needs a copy with rounded corners.
+ * Pegea's screenshots come from its demo, which you build and serve first. Take them with
+ * Edge in dark mode at 2x (`?paint=gpu&sample=1gb` and a jump to line 9300000 for `big` and
+ * `hero`), put the PNGs in one folder and set `PEGEA_SHOTS`.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -16,6 +19,8 @@ import { at, box, fonts, INK, lilyPad, logo, NIGHT, ORANGE, site } from './art.m
 const readmeImages = fileURLToPath(new URL('../../../docs/images/readme/', import.meta.url))
 
 const actionsImages = fileURLToPath(new URL('../../../packages/actions/images/', import.meta.url))
+
+const pegeaImages = fileURLToPath(new URL('../../../packages/pegea/images/', import.meta.url))
 
 const MIST = '#9fb6b3'
 const LINE = '#2a3b3e'
@@ -434,6 +439,99 @@ async function drawActions() {
   await writeLoop(frames, (period * 1000) / frames.length, `${actionsImages}hero.webp`)
 }
 
+/** The editor with a gigabyte open, in the swamp's colors. A still, as nothing in it needs a loop. */
+async function drawPegea() {
+  const shots = process.env.PEGEA_SHOTS
+  if (!shots) throw new Error('Set PEGEA_SHOTS to the folder with the screenshots of the demo.')
+  const view = { left: 660, top: 120, width: 560, height: 402 }
+  const { width: shotWidth, height: shotHeight } = await sharp(`${shots}/hero.png`).metadata()
+  // Without the demo's buttons above the code, which wrap here, and its status line below.
+  const editor = await sharp(`${shots}/hero.png`)
+    .extract({ left: 0, top: 170, width: shotWidth, height: shotHeight - 230 })
+    .resize(px(view.width), px(view.height), { fit: 'cover', position: 'left top' })
+    .png()
+    .toBuffer()
+  const text = await raster(
+    await satori(
+      box(
+        { width: '100%', height: '100%', color: INK },
+        at(
+          66,
+          36,
+          { alignItems: 'center', fontSize: 40, fontWeight: 600, letterSpacing: '-0.03em' },
+          await logo(56),
+          box({ marginLeft: 16 }, 'Pegea')
+        ),
+        at(
+          64,
+          106,
+          {
+            flexDirection: 'column',
+            fontSize: 92,
+            fontWeight: 600,
+            letterSpacing: '-0.052em',
+            lineHeight: 0.98
+          },
+          box({}, 'Open a'),
+          box({}, 'gigabyte.'),
+          box({}, 'Keep typing.')
+        ),
+        at(
+          66,
+          458,
+          { fontSize: 33, fontWeight: 600, letterSpacing: '-0.02em' },
+          "Salp's own code editor."
+        ),
+        at(
+          66,
+          508,
+          {
+            flexDirection: 'column',
+            fontSize: 27,
+            fontWeight: 500,
+            lineHeight: 1.4,
+            color: '#a9c4c0'
+          },
+          box({}, 'No dependencies. WebGPU by default,'),
+          box({}, 'and the page when there is none.')
+        )
+      ),
+      { width, height, fonts }
+    )
+  )
+  const shape = `x="${view.left}" y="${view.top}" width="${view.width}" height="${view.height}" rx="18"`
+  const cut = await raster(svg(`<rect ${shape} fill="#fff"/>`))
+  const picture = await sharp({
+    create: { width: px(width), height: px(height), channels: 4, background: '#0000' }
+  })
+    .composite([
+      { input: editor, left: px(view.left), top: px(view.top) },
+      { input: cut, blend: 'dest-in' }
+    ])
+    .png()
+    .toBuffer()
+  const { water, edge } = swamp(0)
+  await mkdir(pegeaImages, { recursive: true })
+  await sharp(await nightSky())
+    .composite([
+      {
+        input: await raster(
+          svg(
+            `${WATER_SHADE}<path d="${water}" fill="#0c2b2f"/><path d="${water}" fill="url(#w)"/>${edge}`
+          )
+        )
+      },
+      { input: picture },
+      {
+        input: await raster(svg(`<rect ${shape} fill="none" stroke="#4f8f86" stroke-width="2"/>`))
+      },
+      { input: text },
+      { input: await roundCorners(), blend: 'dest-in' }
+    ])
+    .webp({ quality: 88, effort: 6 })
+    .toFile(`${pegeaImages}hero.webp`)
+}
+
 // The parts of the diagrams.
 const panel = (left, top, panelWidth, panelHeight, style, ...children) =>
   at(
@@ -793,6 +891,120 @@ async function drawActionsFlow() {
   )
 }
 
+/** What goes into the editor on the left, how it is kept in the middle, and what draws it. */
+async function drawPegeaFlow() {
+  const height = 664
+  const middle = { left: 318, top: 40, width: 644, height: 584 }
+  const inside = middle.left + 24
+  const stageLeft = index => inside + index * 208
+  const inputs = [
+    ['Keys and touch', 'Keyboard, IME', 'and a finger'],
+    ['A file', 'Read in parts,', 'up to a gigabyte'],
+    ['Language server', 'Colors and errors', 'as marks']
+  ]
+  const outputs = [
+    ['WebGPU', 'Rows in a buffer', 'on the graphics card'],
+    ['The page', 'Rows as spans, for', 'phones and Linux'],
+    ['Your app', 'Every change, to save', 'or to check']
+  ]
+  const stages = [
+    ['Text', 'A tree of chunks.', 'An edit copies', 'one path'],
+    ['Model', 'Selections,', 'changes and', 'undo'],
+    ['View', 'Only the rows', 'on screen, sized', 'by arithmetic']
+  ]
+  const tops = inputs.map((_, index) => 78 + index * 150)
+
+  const content = box(
+    { width: '100%', height: '100%', fontWeight: 500, whiteSpace: 'nowrap' },
+    label(40, 42, 'Comes in'),
+    label(1010, 42, 'Goes out'),
+    ...side(40, tops, inputs),
+    ...side(1010, tops, outputs),
+    at(middle.left, middle.top, {
+      boxSizing: 'border-box',
+      width: middle.width,
+      height: middle.height,
+      borderRadius: 20,
+      background: '#0d1d20',
+      border: '2px solid #4f8f86'
+    }),
+    at(
+      inside,
+      62,
+      { alignItems: 'center' },
+      await logo(42),
+      box(
+        {
+          marginLeft: 12,
+          alignItems: 'baseline',
+          fontSize: 34,
+          fontWeight: 600,
+          color: INK,
+          letterSpacing: '-0.03em'
+        },
+        'Pegea',
+        box(
+          { marginLeft: 16, fontSize: 21, fontWeight: 500, color: MIST, letterSpacing: 0 },
+          'no dependencies'
+        )
+      )
+    ),
+    ...stages.map(([title, ...text], index) =>
+      panel(
+        stageLeft(index),
+        128,
+        180,
+        142,
+        { ...teal, padding: '0 16px' },
+        heading(title),
+        ...lines(text)
+      )
+    ),
+    panel(
+      inside,
+      294,
+      596,
+      158,
+      teal,
+      heading('The rule', 27),
+      line('Work per key and per frame never grows with the file', { fontSize: 20 }),
+      box({ marginTop: 14 }, chip('type'), chip('scroll'), chip('jump'))
+    ),
+    panel(
+      inside,
+      476,
+      286,
+      124,
+      teal,
+      heading('Marks'),
+      ...lines(['Ranges that move with', 'the text, millions of them'])
+    ),
+    panel(
+      inside + 310,
+      476,
+      286,
+      124,
+      teal,
+      heading('Lexer state'),
+      ...lines(['Colors of any line', 'without the ones above'])
+    )
+  )
+  const right = middle.left + middle.width
+  await writeDiagram(
+    `${pegeaImages}flow.svg`,
+    'Keys, files and a language server go into the editor. A text tree, a model and a view turn them into rows, which WebGPU or the page draws',
+    { width, height },
+    content,
+    [
+      ...tops.map(top => `M271 ${top + 63}H${middle.left - 1}`),
+      ...tops.map(top => `M${right + 1} ${top + 63}H1009`),
+      ...stages
+        .slice(1)
+        .map((_, index) => `M${stageLeft(index) + 181} 199H${stageLeft(index + 1) - 1}`)
+    ]
+  )
+}
+
 /** How wide GitHub shows a picture that fills its README, half of it in a table, or a third. */
 const FULL = 838
 const HALF = 393
@@ -821,33 +1033,50 @@ const screenshots = [
 ]
 
 /**
- * Copies screenshots with corners as round as the heroes', however wide GitHub shows them.
+ * Copies a screenshot with corners as round as the heroes', however wide GitHub shows it.
  * GitHub removes styles from a README, and the site rounds the originals by itself.
+ * `input` is a path or the pixels of a picture.
  */
-async function roundScreenshots() {
-  for (const [source, target, shown] of screenshots) {
-    const { pages = 1, delay, ...original } = await sharp(`${site}${source}`).metadata()
-    // Sharp on screens with up to 2.5 pixels per point.
-    const size = Math.min(original.width, Math.round(shown * 2.5))
-    const radius = (22 / width) * FULL * (size / shown)
-    const frames = []
-    for (let page = 0; page < pages; page++) {
-      const { data, info } = await sharp(`${site}${source}`, { page })
-        .resize({ width: size })
-        .ensureAlpha()
+async function roundPicture(input, target, shown) {
+  const { pages = 1, delay, ...original } = await sharp(input).metadata()
+  // Sharp on screens with up to 2.5 pixels per point.
+  const size = Math.min(original.width, Math.round(shown * 2.5))
+  const radius = (22 / width) * FULL * (size / shown)
+  const frames = []
+  for (let page = 0; page < pages; page++) {
+    const { data, info } = await sharp(input, { page })
+      .resize({ width: size })
+      .ensureAlpha()
+      .png()
+      .toBuffer({ resolveWithObject: true })
+    const corners = `<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}"><rect width="100%" height="100%" rx="${radius}"/></svg>`
+    frames.push(
+      await sharp(data)
+        .composite([{ input: Buffer.from(corners), blend: 'dest-in' }])
         .png()
-        .toBuffer({ resolveWithObject: true })
-      const corners = `<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}"><rect width="100%" height="100%" rx="${radius}"/></svg>`
-      frames.push(
-        await sharp(data)
-          .composite([{ input: Buffer.from(corners), blend: 'dest-in' }])
-          .png()
-          .toBuffer()
-      )
-    }
-    if (pages > 1) await writeLoop(frames, delay, target)
-    else await sharp(frames[0]).webp({ quality: 88, effort: 6 }).toFile(target)
+        .toBuffer()
+    )
   }
+  if (pages > 1) await writeLoop(frames, delay, target)
+  else await sharp(frames[0]).webp({ quality: 88, effort: 6 }).toFile(target)
+}
+
+async function roundScreenshots() {
+  for (const [source, target, shown] of screenshots)
+    await roundPicture(`${site}${source}`, target, shown)
+}
+
+/** The demo's editor with its status line, but without the buttons above. */
+async function drawPegeaScreenshot() {
+  const shots = process.env.PEGEA_SHOTS
+  if (!shots) throw new Error('Set PEGEA_SHOTS to the folder with the screenshots of the demo.')
+  await mkdir(pegeaImages, { recursive: true })
+  const { width: shotWidth, height: shotHeight } = await sharp(`${shots}/big.png`).metadata()
+  const editor = await sharp(`${shots}/big.png`)
+    .extract({ left: 0, top: 100, width: shotWidth, height: shotHeight - 100 })
+    .png()
+    .toBuffer()
+  await roundPicture(editor, `${pegeaImages}gigabyte.webp`, FULL)
 }
 
 const pictures = {
@@ -855,7 +1084,10 @@ const pictures = {
   engine: drawEngine,
   actions: drawActions,
   'actions-flow': drawActionsFlow,
-  screenshots: roundScreenshots
+  screenshots: roundScreenshots,
+  pegea: drawPegea,
+  'pegea-flow': drawPegeaFlow,
+  'pegea-screenshot': drawPegeaScreenshot
 }
 const wanted = process.argv.slice(2)
 for (const name of wanted.length ? wanted : Object.keys(pictures)) {
