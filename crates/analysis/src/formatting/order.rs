@@ -103,14 +103,14 @@ fn permutation(
             separator = Some(&tokens[cursor]);
             cursor += 1;
         }
-        // A same-line // after a separator belongs to the preceding
+        // An end-of-line comment after a separator belongs to the preceding
         // value. Emit it with that entry's leading comments, so it
         // cannot become the next key's comment after another format.
         let after = cursor;
         if trailing_comma && tokens.get(cursor)?.kind == Kind::Comment {
             let comment = &tokens[cursor].range;
-            if source[comment.clone()].starts_with("//")
-                && !source[tokens[cursor - 1].range.end..comment.start].contains(['\n', '\r'])
+            if !source[tokens[cursor - 1].range.end..comment.start].contains(['\n', '\r'])
+                && source[comment.end..tokens.get(cursor + 1)?.range.start].contains(['\n', '\r'])
             {
                 cursor += 1;
             }
@@ -180,6 +180,17 @@ mod tests {
                 r#"{"animations":{"a":{"timeline":{"2":0,"1":1,"KEY":2}}}}"#.replace("KEY", key);
             assert_eq!(format(&source), salp_json::format_jsonc(&source, 4, false));
         }
+    }
+
+    #[test]
+    fn block_comments_at_line_end_follow_the_preceding_entry() {
+        let result = format(
+            r#"{"animations":{"a":{"timeline":{"2":2, /* late */
+            "1":1, /* early */ "0":0}}}}"#,
+        );
+        assert!(result.find("early").unwrap() < result.find("\"0\"").unwrap());
+        assert!(result.find("\"1\"").unwrap() < result.find("late").unwrap());
+        assert!(result.find("late").unwrap() < result.find("\"2\"").unwrap());
     }
 
     #[test]
