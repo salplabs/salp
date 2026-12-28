@@ -445,6 +445,56 @@ fn hover_property_paths_follow_the_document() {
 }
 
 #[test]
+fn hover_explains_only_the_property_under_the_pointer() {
+    use crate::json_document::json_property_at;
+    use salp_json::{JsonDocument, JsonSourceIndex};
+    let source = r#"{
+  "groups": { "a": { "b": 1 } }, // ignore "groups": here
+  "list": [{ "id": "x:y" }, "last", [true]],
+  "name" : /* no: "one" */ "demo:test",
+  "draft": tru,
+  bare: 7,
+  "typing"
+}"#;
+    let index = JsonSourceIndex::scan(source);
+    let document = JsonDocument::parse(source);
+    let at = |needle: &str| {
+        let offset = source.find(needle).unwrap() + 1;
+        json_property_at(source, offset, &index, Some(&document))
+            .map(|(path, name, range)| (path.len(), name, &source[range]))
+    };
+    for (needle, depth, name, text) in [
+        ("\"groups", 0, "groups", "\"groups\""),
+        (" 1 }", 2, "b", "1"),
+        ("x:y", 2, "id", "\"x:y\""),
+        ("last", 0, "list", "\"last\""),
+        ("true", 0, "list", "true"),
+        ("name", 0, "name", "\"name\""),
+        ("o:test", 0, "name", "\"demo:test\""),
+        ("tru,", 0, "draft", "tru"),
+    ] {
+        assert_eq!(at(needle), Some((depth, name.to_owned(), text)), "{needle}");
+    }
+    for nothing in [
+        "// ignore",
+        "\"groups\": here",
+        "\"one\"",
+        " { \"a\"",
+        "{ \"id",
+        "\" :",
+        " : /*",
+        "1 }",
+        "]],",
+        "bare",
+        " 7",
+        "typing",
+        "\n}",
+    ] {
+        assert_eq!(at(nothing), None, "{nothing}");
+    }
+}
+
+#[test]
 fn indexed_key_hover_preserves_value_and_comment_hover_dispatch() {
     use lsp_types::{HoverParams, TextDocumentIdentifier, TextDocumentPositionParams};
     let cases = [
@@ -464,6 +514,16 @@ fn indexed_key_hover_preserves_value_and_comment_hover_dispatch() {
             true,
         ),
         ("/* 😀 @import(./base.json) */\n{}", "import", true),
+        (
+            "{\"format_version\":\"1.21.0\",\"minecraft:entity\":{\"component_groups\":{},\n// ignore std/entity/unreferenced-event\n\"events\":{}}}",
+            "ignore",
+            false,
+        ),
+        (
+            r#"{"format_version":"1.21.0","minecraft:entity":{"component_groups":{}}}"#,
+            "component_groups",
+            true,
+        ),
         (r#"{"unknown":"value.with.dots"}"#, "value.with.dots", false),
         (
             r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:test"}},"unfinished":""#,

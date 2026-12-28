@@ -599,7 +599,7 @@ pub(crate) fn json_string_value_ranges(
 }
 
 /// The name of the member whose value starts at `before_value`.
-pub(crate) fn enclosing_property_name(
+fn enclosing_property_name(
     source: &str,
     before_value: usize,
     index: &JsonSourceIndex,
