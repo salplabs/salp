@@ -107,8 +107,8 @@ pub(crate) fn validate_query(pattern: &ScriptMatch, select: &str) -> Result<(), 
 }
 
 #[derive(Debug, Clone)]
-pub struct ScriptQueryHit {
-    pub value: String,
+pub struct ScriptQueryHit<T = String> {
+    pub value: T,
     pub range: Range<usize>,
 }
 
@@ -148,6 +148,7 @@ pub(crate) struct ScriptCommandEmbedding {
     select: String,
     leading_slash: EmbeddedMcfunctionLeadingSlash,
     queries: CompiledScriptQueries,
+    formatting: CompiledScriptQueries,
 }
 
 impl ScriptCommandEmbedding {
@@ -164,8 +165,24 @@ impl ScriptCommandEmbedding {
         };
         let entries: Vec<RawScriptEmbedding> = salp_json::from_node(entries)
             .map_err(|error| format!("fileDefinition/script.json embeddedLanguages: {error}"))?;
+        // One Oxc walk for all formatting hosts. Command-only consumers
+        // still run just the command patterns.
+        let formatting = CompiledScriptQueries::compile(entries.iter().flat_map(|entry| {
+            let language = if entry.content_media_type == MCFUNCTION_MEDIA_TYPE {
+                COMMAND_QUERY
+            } else {
+                0
+            };
+            entry
+                .patterns
+                .iter()
+                .map(move |pattern| (language, pattern, entry.select.as_str()))
+        }))?;
         let mut commands = None;
         for entry in entries {
+            if entry.content_media_type == "text/x-molang" {
+                continue;
+            }
             if entry.content_media_type != MCFUNCTION_MEDIA_TYPE {
                 return Err(format!(
                     "fileDefinition/script.json embeddedLanguages: unsupported contentMediaType {}",
@@ -189,14 +206,15 @@ impl ScriptCommandEmbedding {
                     .map(|pattern| (COMMAND_QUERY, pattern, entry.select.as_str())),
             )
             .map_err(|error| format!("fileDefinition/script.json embeddedLanguages: {error}"))?;
-            commands = Some(Self {
-                patterns: entry.patterns,
-                select: entry.select,
-                leading_slash: entry.options.leading_slash,
-                queries,
-            });
+            commands = Some((entry, queries));
         }
-        Ok(commands)
+        Ok(commands.map(|(entry, queries)| Self {
+            patterns: entry.patterns,
+            select: entry.select,
+            leading_slash: entry.options.leading_slash,
+            queries,
+            formatting,
+        }))
     }
 
     /// The command calls as queries, to join a file's other script queries.
@@ -274,6 +292,43 @@ impl ScriptCommandLiteral {
     /// command offsets are source offsets from `range.start`.
     pub fn is_plain(&self, source: &str) -> bool {
         source.get(self.range.clone()) == Some(self.value.as_str())
+    }
+}
+
+/// Static strings selected by the script definition, in source order.
+pub enum ScriptLanguage {
+    Molang,
+    Command,
+}
+
+/// Visit selected literals in source order while their decoded text is
+/// still borrowed from the Oxc arena. Nested calls can arrive out of order.
+pub fn script_format_literals(
+    path: &str,
+    source: &str,
+    mut emit: impl FnMut(ScriptLanguage, &str, Range<usize>),
+) {
+    let Some(embedding) = bundled_script_command_embedding() else {
+        return;
+    };
+    let queries = &embedding.formatting;
+    if !source.contains("\\u") && queries.queries.iter().all(|query| {
+        let callee = queries.calls.callee[query.root.index()];
+        !callee.is_none() && matches!(&queries.properties[callee.index()], NameTest::Exact(name) if !source.contains(name.as_ref()))
+    }) { return; }
+    let allocator = Allocator::default();
+    let mut literals = Vec::new();
+    queries.visit(&allocator, path, source, true, |index, hit| {
+        let language = if queries.instruction_index(index) == COMMAND_QUERY as usize {
+            ScriptLanguage::Command
+        } else {
+            ScriptLanguage::Molang
+        };
+        literals.push((language, hit));
+    });
+    literals.sort_unstable_by_key(|(_, hit)| hit.range.start);
+    for (language, hit) in literals {
+        emit(language, hit.value, hit.range);
     }
 }
 
@@ -520,17 +575,36 @@ impl CompiledScriptQueries {
     /// Parse `source` once and run every query against that AST.
     pub(crate) fn execute(&self, file_path: &str, source: &str) -> Vec<Vec<ScriptQueryHit>> {
         let mut hits = vec![Vec::new(); self.queries.len()];
-        if self.queries.is_empty() || source.is_empty() {
-            return hits;
-        }
         let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, source, source_type(file_path)).parse();
-        let mut collector = QueryCollector {
-            program: self,
-            hits: &mut hits,
-        };
-        collector.visit_program(&parsed.program);
+        self.visit(&allocator, file_path, source, false, |index, hit| {
+            hits[index].push(ScriptQueryHit {
+                value: hit.value.to_owned(),
+                range: hit.range,
+            });
+        });
         hits
+    }
+
+    fn visit<'a>(
+        &self,
+        allocator: &'a Allocator,
+        file_path: &str,
+        source: &'a str,
+        formatting: bool,
+        hit: impl FnMut(usize, ScriptQueryHit<&'a str>),
+    ) {
+        if self.queries.is_empty() || source.is_empty() {
+            return;
+        }
+        let parsed = Parser::new(allocator, source, source_type(file_path)).parse();
+        let objects =
+            formatting.then(|| salp_language_analysis::LocalObjects::collect(&parsed.program));
+        QueryCollector {
+            program: self,
+            hit,
+            objects,
+        }
+        .visit_program(&parsed.program);
     }
 
     fn bucket(&mut self, query_index: u16, root: PatternRef) {
@@ -738,9 +812,6 @@ impl CompiledScriptQueries {
             Expression::StaticMemberExpression(member) => {
                 self.match_member(pattern, member.property.name.as_str(), &member.object)
             }
-            Expression::PrivateFieldExpression(member) => {
-                self.match_member(pattern, member.field.name.as_str(), &member.object)
-            }
             _ => false,
         }
     }
@@ -940,13 +1011,22 @@ fn compile_name(constraint: Option<&NameConstraint>) -> NameTest {
     }
 }
 
-struct QueryCollector<'a> {
+struct QueryCollector<'a, F> {
     program: &'a CompiledScriptQueries,
-    hits: &'a mut [Vec<ScriptQueryHit>],
+    objects: Option<salp_language_analysis::LocalObjects>,
+    hit: F,
 }
 
-impl<'a> Visit<'a> for QueryCollector<'a> {
+impl<'a, F: FnMut(usize, ScriptQueryHit<&'a str>)> Visit<'a> for QueryCollector<'_, F> {
     fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
+        if let Some(objects) = &self.objects {
+            // Match the production visitor. Parenthesized chains can hide
+            // private fields or calls on unrelated local objects.
+            if !matches!(node.callee.get_inner_expression(), Expression::StaticMemberExpression(member) if !objects.contains(&member.object))
+            {
+                return walk::walk_call_expression(self, node);
+            }
+        }
         let len = self.program.call_queries.len();
         for offset in 0..len {
             let query_index = self.program.call_queries[offset];
@@ -954,7 +1034,7 @@ impl<'a> Visit<'a> for QueryCollector<'a> {
             let select = &self.program.queries[query_index as usize].select;
             if self.program.match_call(root, node) {
                 if let Some(hit) = select_call(node, select) {
-                    self.hits[query_index as usize].push(hit);
+                    (self.hit)(query_index as usize, hit);
                 }
             }
         }
@@ -991,7 +1071,7 @@ impl<'a> Visit<'a> for QueryCollector<'a> {
             let select = &self.program.queries[query_index as usize].select;
             if self.program.match_import_expression(root, node) {
                 if let Some(hit) = select_expression(&node.source, select) {
-                    self.hits[query_index as usize].push(hit);
+                    (self.hit)(query_index as usize, hit);
                 }
             }
         }
@@ -1005,8 +1085,11 @@ enum ModuleList {
     ExportAll,
 }
 
-impl QueryCollector<'_> {
-    fn collect_module(&mut self, list: ModuleList, source: &StringLiteral<'_>) {
+impl<F> QueryCollector<'_, F> {
+    fn collect_module<'a>(&mut self, list: ModuleList, source: &StringLiteral<'a>)
+    where
+        F: FnMut(usize, ScriptQueryHit<&'a str>),
+    {
         let len = match list {
             ModuleList::Import => self.program.import_queries.len(),
             ModuleList::ExportFrom => self.program.export_from_queries.len(),
@@ -1022,7 +1105,7 @@ impl QueryCollector<'_> {
             let select = &self.program.queries[query_index as usize].select;
             if self.program.match_import_source(root, source) {
                 if let Some(hit) = select_module(source, select) {
-                    self.hits[query_index as usize].push(hit);
+                    (self.hit)(query_index as usize, hit);
                 }
             }
         }
@@ -1057,7 +1140,7 @@ fn export_from_is_type_only(node: &ExportFromDeclaration<'_>) -> bool {
             .all(|specifier| specifier.export_kind == ImportOrExportKind::Type)
 }
 
-fn select_call(node: &CallExpression<'_>, select: &Select) -> Option<ScriptQueryHit> {
+fn select_call<'a>(node: &CallExpression<'a>, select: &Select) -> Option<ScriptQueryHit<&'a str>> {
     match select {
         Select::Argument(index) => string_argument_hit(node.arguments.get(*index as usize)?),
         Select::ArgumentProperty(index, name) => {
@@ -1092,14 +1175,20 @@ fn select_call(node: &CallExpression<'_>, select: &Select) -> Option<ScriptQuery
     }
 }
 
-fn select_module(literal: &StringLiteral<'_>, select: &Select) -> Option<ScriptQueryHit> {
+fn select_module<'a>(
+    literal: &StringLiteral<'a>,
+    select: &Select,
+) -> Option<ScriptQueryHit<&'a str>> {
     if !matches!(select, Select::Source) {
         return None;
     }
     string_literal_hit(literal)
 }
 
-fn select_expression(expression: &Expression<'_>, select: &Select) -> Option<ScriptQueryHit> {
+fn select_expression<'a>(
+    expression: &Expression<'a>,
+    select: &Select,
+) -> Option<ScriptQueryHit<&'a str>> {
     if !matches!(select, Select::Source) {
         return None;
     }
@@ -1109,7 +1198,7 @@ fn select_expression(expression: &Expression<'_>, select: &Select) -> Option<Scr
     }
 }
 
-fn string_argument_hit(argument: &Argument<'_>) -> Option<ScriptQueryHit> {
+fn string_argument_hit<'a>(argument: &Argument<'a>) -> Option<ScriptQueryHit<&'a str>> {
     match argument {
         Argument::StringLiteral(literal) => string_literal_hit(literal),
         _ => argument.as_expression().and_then(|expression| {
@@ -1121,8 +1210,8 @@ fn string_argument_hit(argument: &Argument<'_>) -> Option<ScriptQueryHit> {
     }
 }
 
-fn string_literal_hit(literal: &StringLiteral<'_>) -> Option<ScriptQueryHit> {
-    let value = literal.value.as_str()?.to_owned();
+fn string_literal_hit<'a>(literal: &StringLiteral<'a>) -> Option<ScriptQueryHit<&'a str>> {
+    let value = literal.value.as_str()?;
     Some(ScriptQueryHit {
         value,
         range: literal_content_range(literal),
@@ -1378,7 +1467,7 @@ mod tests {
         for (invalid, message) in [
             (
                 entry(&format!(
-                    r#"{{"contentMediaType":"text/x-molang","match":{call},"select":"arguments.0.value"}}"#
+                    r#"{{"contentMediaType":"text/x-unknown","match":{call},"select":"arguments.0.value"}}"#
                 )),
                 "unsupported contentMediaType",
             ),

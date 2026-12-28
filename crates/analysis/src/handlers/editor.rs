@@ -58,7 +58,10 @@ impl Analysis {
     pub fn format_document(&self, params: lsp_types::DocumentFormattingParams) -> Vec<TextEdit> {
         let uri = params.text_document.uri.to_string();
         let Some(document) = self.document(&uri).filter(|document| {
-            document.language == Language::Mcfunction || document.language == Language::Json
+            matches!(
+                document.language,
+                Language::Mcfunction | Language::Json | Language::Script
+            )
         }) else {
             return Vec::new();
         };
@@ -80,8 +83,36 @@ impl Analysis {
         }]
     }
 
+    pub(crate) fn script_format_edits(
+        &self,
+        uri: &str,
+        selection: Option<lsp_types::Range>,
+    ) -> Vec<TextEdit> {
+        let mut edits = Vec::new();
+        if let Some(d) = self
+            .document(uri)
+            .filter(|d| d.language == Language::Script)
+        {
+            let snapshot = d.effective_snapshot();
+            let position = |offset| snapshot.line_index.position(&d.text, offset);
+            crate::formatting::embedded::script_edits(uri, &d.text, |span, text| {
+                let range = lsp_types::Range::new(position(span.start), position(span.end));
+                if selection.is_none_or(|s| s.start <= range.start && range.end <= s.end) {
+                    edits.push(TextEdit::new(range, text.to_owned()));
+                }
+            });
+        }
+        edits
+    }
+
     pub fn format_range(&self, params: lsp_types::DocumentRangeFormattingParams) -> Vec<TextEdit> {
         let uri = params.text_document.uri.to_string();
+        if self
+            .document(&uri)
+            .is_some_and(|d| d.language == Language::Script)
+        {
+            return self.script_format_edits(&uri, Some(params.range));
+        }
         if let Some(document) = self
             .document(&uri)
             .filter(|document| document.language == Language::Mcfunction)
@@ -94,6 +125,7 @@ impl Analysis {
                 params.range,
                 &snapshot.line_index,
                 None,
+                None,
             )
             .unwrap_or_default();
         }
@@ -105,14 +137,41 @@ impl Analysis {
                 let tokens = snapshot.json_tokens()?;
                 let index = &snapshot.line_index;
                 let Some(bad) = first_unclosed_token(&d.text, tokens) else {
+                    let doc = snapshot.json_document_of(&d.text)?;
+                    let strings = doc
+                        .is_tolerant()
+                        .then(|| {
+                            salp_bedrock_catalog::BedrockCatalog::formatting_languages(
+                                "",
+                                doc,
+                                snapshot.schema_context(),
+                            )
+                        })
+                        .flatten()
+                        .map(|rules| {
+                            crate::formatting::embedded::Strings::collect(
+                                doc,
+                                &rules,
+                                index.offset(d.text.len(), params.range.start)
+                                    ..index.offset(d.text.len(), params.range.end),
+                            )
+                        });
+                    let replacement = |offset| strings.as_ref().and_then(|s| s.get(offset));
                     return range_format_edit_with_index(
                         &d.text,
                         // Range edits map tokens by position. Moving a member
                         // across a selection boundary would duplicate or lose it.
-                        &format_document_text(&d.text, Some(tokens), tab_size, insert_spaces),
+                        &salp_json::format_jsonc_with_strings(
+                            doc,
+                            tokens,
+                            tab_size,
+                            insert_spaces,
+                            replacement,
+                        ),
                         params.range,
                         index,
                         Some(tokens),
+                        strings.as_ref(),
                     );
                 };
 
@@ -126,8 +185,15 @@ impl Analysis {
                 let prefix = &tokens[..bad];
                 let formatted =
                     format_document_text(&d.text, Some(prefix), tab_size, insert_spaces);
-                range_format_edit_with_index(&d.text, &formatted, params.range, index, Some(prefix))
-                    .filter(|edits| edits.iter().all(|edit| edit.range.end <= limit))
+                range_format_edit_with_index(
+                    &d.text,
+                    &formatted,
+                    params.range,
+                    index,
+                    Some(prefix),
+                    None,
+                )
+                .filter(|edits| edits.iter().all(|edit| edit.range.end <= limit))
             })
             .unwrap_or_default()
     }

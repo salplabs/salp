@@ -23,6 +23,16 @@
 	"lightningCache": "script.json",
 	"embeddedLanguages": [
 		{
+			"contentMediaType": "text/x-molang",
+			"match": [
+				{
+					"type": "CallExpression",
+					"callee": { "type": "MemberExpression", "property": "playAnimation" }
+				}
+			],
+			"select": "arguments.1.stopExpression.value"
+		},
+		{
 			"contentMediaType": "text/x-mcfunction",
 			"x-salp-embedded-language": { "leadingSlash": "forbidden" },
 			"match": [

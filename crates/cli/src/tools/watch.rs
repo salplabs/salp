@@ -71,12 +71,17 @@ impl ProjectWatcher {
 /// Invalid configs are retried by watchers; keep their default output roots
 /// excluded even while they cannot be parsed.
 pub(crate) async fn source_exclusions(project: &ProjectRoot) -> Vec<Utf8PathBuf> {
+    let source = project.fs.read_to_string(&project.config_file).await.ok();
+    exclusions_from_config(source.as_deref())
+}
+
+pub(super) fn exclusions_from_config(source: Option<&str>) -> Vec<Utf8PathBuf> {
     let mut roots = vec![
         Utf8PathBuf::from("target"),
         Utf8PathBuf::from("node_modules"),
     ];
-    if let Ok(source) = project.fs.read_to_string(&project.config_file).await {
-        if let Ok(config) = salp_project_config::parse_project_config(&source) {
+    if let Some(source) = source {
+        if let Ok(config) = salp_project_config::parse_project_config(source) {
             roots.extend(salp_project_config::output::project_output_roots(&config));
         }
     }

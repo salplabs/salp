@@ -2207,8 +2207,12 @@ impl BedrockCatalog {
     /// shared process-wide. Each call returns an independent catalog with its
     /// own context-dependent projections, completion values, and validators.
     pub fn bundled() -> Result<Self, BedrockSchemaError> {
+        Self::bundled_ref().map(Self::fresh)
+    }
+
+    fn bundled_ref() -> Result<&'static Self, BedrockSchemaError> {
         if let Some(catalog) = BUNDLED.get() {
-            return catalog.as_ref().map(Self::fresh).map_err(Clone::clone);
+            return catalog.as_ref().map_err(Clone::clone);
         }
         // Missing data can be installed later. Decoding errors are final for
         // this process, since installed bytes are immutable.
@@ -2219,7 +2223,6 @@ impl BedrockCatalog {
                 Self::from_prepared_definitions(inputs)
             })
             .as_ref()
-            .map(Self::fresh)
             .map_err(Clone::clone)
     }
 

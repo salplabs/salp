@@ -183,7 +183,7 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Format JSON, JSONC, material and mcfunction source files
+    /// Format JSON, JSONC, material, mcfunction and embedded script literals
     Fmt {
         #[arg(long, default_value = "config.json")]
         config: String,

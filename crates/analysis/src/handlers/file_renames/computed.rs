@@ -350,23 +350,7 @@ fn edit_literal(source: &str, edit: &PartEdit<'_>, edits: &mut Edits) {
     }
 }
 
-/// `text` as the contents of a literal in `quote`s.
-fn escaped(text: &str, quote: u8) -> String {
-    let quote = quote as char;
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.chars().peekable();
-    while let Some(ch) = rest.next() {
-        if matches!(ch, '\n' | '\r') {
-            out.push_str(if ch == '\n' { "\\n" } else { "\\r" });
-            continue;
-        }
-        if ch == '\\' || ch == quote || quote == '`' && ch == '$' && rest.peek() == Some(&'{') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
+use crate::documents::escaped_script_string as escaped;
 
 #[cfg(test)]
 mod tests {

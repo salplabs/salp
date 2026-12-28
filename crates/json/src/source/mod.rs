@@ -23,7 +23,9 @@ mod tests;
 
 pub use crate::document::for_each_token;
 pub use document::{json_path_at, JsonSource};
-pub use format::{format_jsonc, format_jsonc_with_tokens, minify_json, Indent};
+pub use format::{
+    format_jsonc, format_jsonc_with_strings, format_jsonc_with_tokens, minify_json, Indent,
+};
 pub use index::JsonSourceIndex;
 pub use path::{json_pointer_at, json_pointer_at_with_tokens, JsonPathSegment};
 

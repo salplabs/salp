@@ -21,6 +21,7 @@ mod easing;
 pub mod engine;
 pub mod evaluator;
 mod execution;
+mod format;
 pub mod json_host;
 pub mod language_service;
 pub mod lexer;

@@ -1,9 +1,11 @@
 //! Host-neutral source formatting shared by editors and command-line tools.
 
+pub(crate) mod embedded;
 mod order;
+pub(crate) use embedded::script as format_script;
 
-/// Format a supported source without creating a project, language server or
-/// Bedrock catalog. JSON comments and command semantics are preserved by the
+/// Format a supported source without creating a project or language server.
+/// JSON comments and command semantics are preserved by the
 /// same formatters used for document formatting in [`crate::Analysis`].
 /// Unsupported file extensions return `Ok(None)`. Invalid JSONC returns its
 /// parse error before the editor formatter runs; comments and trailing
@@ -24,11 +26,13 @@ pub fn format_source(
             Some(format_json(
                 &document,
                 tokens.into(),
+                salp_bedrock_catalog::BedrockCatalog::formatting_languages(path, &document, None),
                 tab_size,
                 insert_spaces,
             ))
         }
         Some("mcfunction") => Some(salp_mcfunction::format_document(source)),
+        _ if salp_typescript::is_script(path) => Some(format_script(path, source)),
         _ => None,
     };
     Ok(formatted)
@@ -37,11 +41,24 @@ pub fn format_source(
 pub(crate) fn format_json(
     document: &salp_json::JsonDocument,
     tokens: std::borrow::Cow<'_, [salp_json::JsonSourceToken]>,
+    rules: Option<salp_bedrock_catalog::EmbeddedLanguages>,
     tab_size: usize,
     insert_spaces: bool,
 ) -> String {
     let tokens = order::ordered(document, tokens);
-    salp_json::format_jsonc_with_tokens(document.source(), &tokens, tab_size, insert_spaces)
+    if let Some(rules) = rules {
+        let strings = embedded::Strings::collect(document, &rules, 0..usize::MAX);
+        if !strings.is_empty() {
+            return salp_json::format_jsonc_with_strings(
+                document,
+                &tokens,
+                tab_size,
+                insert_spaces,
+                |offset| strings.get(offset),
+            );
+        }
+    }
+    salp_json::format_jsonc_with_strings(document, &tokens, tab_size, insert_spaces, |_| None)
 }
 
 #[cfg(test)]
@@ -168,6 +185,7 @@ mod tests {
             range,
             &index,
             tokens.as_deref(),
+            None,
         ) {
             for edit in edits {
                 result.replace_range(
