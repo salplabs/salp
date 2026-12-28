@@ -1,4 +1,4 @@
-import { GlyphAtlas } from './atlas'
+import { FONT_SMOOTHING, GlyphAtlas } from './atlas'
 import { BOX_SIZE, GLYPH_FIELDS, SHADER } from './shader'
 
 /** What all surfaces of the page share: the connection to the GPU, its programs and the glyphs. */
@@ -75,15 +75,17 @@ async function connect(): Promise<Gpu | null> {
 /** The glyphs of a font, for as long as a surface uses them. */
 export function useAtlas(
   { device, atlases }: Gpu,
-  { fontSize, fontFamily }: CSSStyleDeclaration,
+  style: CSSStyleDeclaration,
   lineHeight: number,
   scale: number
 ): GlyphAtlas {
+  const { fontSize, fontFamily } = style
+  const smoothing = style.getPropertyValue(FONT_SMOOTHING)
   const font = `${parseFloat(fontSize) * scale}px ${fontFamily}`
   const height = Math.round(lineHeight * scale)
-  const key = `${height} ${scale} ${font}`
+  const key = `${height} ${scale} ${smoothing} ${font}`
   let atlas = atlases.get(key)
-  if (!atlas) atlases.set(key, (atlas = new GlyphAtlas(device, font, height, scale)))
+  if (!atlas) atlases.set(key, (atlas = new GlyphAtlas(device, font, height, scale, smoothing)))
   atlas.users++
   return atlas
 }

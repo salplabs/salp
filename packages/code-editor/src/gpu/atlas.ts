@@ -12,6 +12,8 @@ const ASCII = 128
 /** Only these can have colors of their own. Digits count as emoji, but not as pictographs. */
 const PICTOGRAPH = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u
 
+export const FONT_SMOOTHING = '-webkit-font-smoothing'
+
 /** A place that no glyph has, because a glyph is never empty. */
 export const NO_GLYPH = 0
 
@@ -38,33 +40,37 @@ export class GlyphAtlas {
   /** Glyphs of the current line that start before this are in the texture already. */
   private sentLeft = 0
   private baseline = 0
-  /**
-   * The line of the texture that is being filled. The first canvas in the page would take over 20 ms
-   * to start, one outside of it takes 2.
-   */
-  private readonly context: OffscreenCanvasRenderingContext2D
+  /** The line of the texture that is being filled. */
+  private readonly context: CanvasRenderingContext2D
 
   /** All sizes are in device pixels. */
   constructor(
     private readonly device: GPUDevice,
     private readonly font: string,
     readonly height: number,
-    private readonly scale: number
+    private readonly scale: number,
+    smoothing: string
   ) {
     this.texture = this.createTexture(HEIGHT)
-    const context = new OffscreenCanvas(WIDTH, height).getContext('2d', {
-      willReadFrequently: true
-    })!
-    this.context = context
-    context.fontKerning = 'none'
-    context.fillStyle = '#fff'
+    const canvas = document.createElement('canvas')
+    canvas.width = WIDTH
+    canvas.height = height
+    canvas.style.position = 'absolute'
+    canvas.style.setProperty(FONT_SMOOTHING, smoothing)
+    this.context = canvas.getContext('2d', { willReadFrequently: true })!
     this.readFont()
   }
 
   /** Has to be called again when the font has loaded, because until then another one stands in. */
   readFont(): void {
     const { context, height } = this
+    // Only a canvas in the page follows this style. Any other one draws letters on macOS that are a
+    // third bolder than those of the page.
+    document.body.append(context.canvas)
     context.font = this.font
+    context.canvas.remove()
+    context.fontKerning = 'none'
+    context.fillStyle = '#fff'
     this.advances.clear()
     this.reset()
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
