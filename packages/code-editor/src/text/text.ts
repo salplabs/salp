@@ -1,5 +1,6 @@
 import { closerAfter, depthAt, openerBefore, readBrackets } from './brackets'
 import { noLexer, type Lexer } from './lexer'
+import { stateInLeaf } from './reading'
 import {
   breaksBefore,
   editLeaf,
@@ -179,8 +180,7 @@ export class Text {
     while (tree) {
       if (position >= tree.length) return stateBehind(tree, state, this.lexer)
       if (position === 0) return state
-      if (isLeaf(tree))
-        return this.lexer.advance(tree.chunk.text, tree.from, tree.from + position, state)
+      if (isLeaf(tree)) return stateInLeaf(tree, position, state, this.lexer)
       if (position < tree.left.length) tree = tree.left
       else {
         state = stateBehind(tree.left, state, this.lexer)

@@ -23,7 +23,7 @@ it('tells keys from string values', () => {
     'string "c"',
     'property "d"',
     'number -1.5e3',
-    'constant true',
+    'keyword true',
     'comment // end'
   ])
 })

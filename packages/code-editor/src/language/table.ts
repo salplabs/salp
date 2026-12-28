@@ -1,5 +1,6 @@
 import { packFlow, type Flow } from '../text/flow'
 import type { Lexer } from '../text/lexer'
+import type { BracketList } from '../text/reading'
 
 const STATES = 8
 /** Characters above this one all belong to class 0. */
@@ -119,19 +120,18 @@ export function createTableLexer({
     from: number,
     to: number,
     state: number,
-    found: Uint16Array
+    found: BracketList
   ): number {
-    let count = 0
     let base = state * KNOWN_CHARS
     for (let at = from; at < to; at++) {
       const char = text.charCodeAt(at)
       const event = char < KNOWN_CHARS ? events[base + char]! : otherEvents[state]!
       if (event === 0) continue
-      if (event > 1) found[count++] = ((at - from) << 1) | (event & 1)
+      if (event > 1) found.add(at - from, event & 1)
       state = next[(char < KNOWN_CHARS ? classes[char]! : 0) * STATES + state]!
       base = state * KNOWN_CHARS
     }
-    return count
+    return state
   }
 
   return { advance, scan, findBrackets: brackets && findBrackets }

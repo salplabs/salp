@@ -1,6 +1,6 @@
 import type { Language } from './language'
 import { createTableLexer } from './table'
-import { COMMENT, CONSTANT, NUMBER, PROPERTY, STRING, type TokenRuns } from './tokens'
+import { COMMENT, KEYWORD, NUMBER, PROPERTY, STRING, type TokenRuns } from './tokens'
 
 const CODE = 0
 /** After a `/` that may start a comment. */
@@ -98,7 +98,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): number {
       let end = at + 1
       while (end < text.length && isWord(text.charCodeAt(end))) end++
       const isNumber = isDigit(char) || (char < 48 && isDigit(text.charCodeAt(at + 1)))
-      finish(end, isNumber ? NUMBER : CONSTANT)
+      finish(end, isNumber ? NUMBER : KEYWORD)
     } else at++
   }
   return nextLine

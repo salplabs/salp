@@ -5,6 +5,7 @@ import {
   CONSTANT,
   FUNCTION,
   KEYWORD,
+  NAME,
   NUMBER,
   OPERATOR,
   PROPERTY,
@@ -186,8 +187,7 @@ const lexer: Lexer = {
     }
     return state
   },
-  findBrackets(text, from, to, state, found) {
-    let count = 0
+  findBrackets(text, from, to, state, found, first = from) {
     for (let at = from; at < to; at++) {
       const char = text.charCodeAt(at)
       const mode = state & MODE_MASK
@@ -201,11 +201,11 @@ const lexer: Lexer = {
         isBracket &&
         (mode <= VALUE || mode === DIVISION || (mode === DOLLAR && char === OPEN_BRACE))
       )
-        found[count++] = ((at - from) << 1) | (isBracket - 1)
+        found.add(at - from, isBracket - 1)
       else if (isStill[mode * 128 + (char < 128 ? char : 97)]) continue
-      state = char === SLASH_CHAR ? slashAfter(state, text, from, at) : step(state, char)
+      state = char === SLASH_CHAR ? slashAfter(state, text, first, at) : step(state, char)
     }
-    return count
+    return state
   }
 }
 
@@ -228,6 +228,8 @@ const CONTEXTUAL = new Set(
 )
 const TYPES = new Set('any bigint boolean never number object string symbol unknown'.split(' '))
 
+const DECLARES = /\b(?:const|let|var) $/
+
 function roleOfWord(text: string, from: number, end: number): number {
   const word = text.slice(from, end)
   const follows = endOfSpace(text, end)
@@ -246,8 +248,10 @@ function roleOfWord(text: string, from: number, end: number): number {
   if (isMember) return PROPERTY
   const first = text.charCodeAt(from)
   if (first >= 65 && first <= 90 && word !== word.toUpperCase()) return TYPE
-  if (after === 58 || (after === 63 && text.charCodeAt(follows + 1) === 58)) return PROPERTY
-  return TYPES.has(word) && before !== 40 ? TYPE : 0
+  if (after === 58 || (after === 63 && text.charCodeAt(follows + 1) === 58))
+    // The type of a variable or first parameter follows its name in the same way.
+    return before === 40 || DECLARES.test(text.slice(Math.max(0, from - 6), from)) ? NAME : PROPERTY
+  return TYPES.has(word) && before !== 40 ? TYPE : NAME
 }
 
 const isOperator = (char: number): boolean =>

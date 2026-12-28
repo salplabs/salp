@@ -1,4 +1,5 @@
 import { UNCHANGED, type Flow } from './flow'
+import type { BracketList } from './reading'
 
 /**
  * Reads text from left to right and remembers one integer, its state. The text tree knows that
@@ -14,9 +15,8 @@ export interface Lexer {
    */
   readonly scan?: (text: string) => Flow
   /**
-   * Finds the brackets between two offsets, but not those in strings and comments. Writes how far
-   * each is from the start to `found`, times two, plus one for those that close. Returns their
-   * number.
+   * Does what `advance` does, and adds the brackets on the way to `found`, but not those in strings
+   * and comments. `first` is where the text starts that a lexer may look back at.
    */
   readonly findBrackets?: BracketFinder
 }
@@ -26,7 +26,8 @@ export type BracketFinder = (
   from: number,
   to: number,
   state: number,
-  found: Uint16Array
+  found: BracketList,
+  first?: number
 ) => number
 
 /** For text that looks the same everywhere. */

@@ -11,7 +11,8 @@ import {
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import type { Update } from '../model/document'
 import { columnAt } from '../text/columns'
-import { CHUNK_SIZE, type Text as DocumentText } from '../text/text'
+import { BracketList } from '../text/reading'
+import type { Text as DocumentText } from '../text/text'
 import type { Label, LabelSet } from './labels'
 import type { Painter } from './painter'
 import { LONGEST_WHOLE_LINE, Row, type RowPlan } from './row'
@@ -25,7 +26,7 @@ const FOLD_LABEL: Label = { text: ' ⋯ ' }
 let runs = new TokenRuns()
 let spareRuns = new TokenRuns()
 const marks = new MarkBuffer()
-const brackets = new Uint16Array(CHUNK_SIZE)
+const brackets = new BracketList()
 
 function swapRuns(): void {
   spareRuns.endOverlay(runs)
@@ -185,7 +186,6 @@ export class Rows {
       row.line = -1
       row.element.remove()
       row.number?.remove()
-      row.number = undefined
       this.painter.clear(row)
     }
   }
@@ -314,13 +314,15 @@ export class Rows {
     row.nextState = language.tokenize(text, row.state, runs)
     runs.finish(text.length)
     if (language.findBrackets && this.options.colorsBrackets()) {
-      const count = language.findBrackets(text, 0, text.length, row.state, brackets)
+      brackets.count = 0
+      language.findBrackets(text, 0, text.length, row.state, brackets)
+      const { data, count } = brackets
       let { depth } = row
       let lowest = depth
       spareRuns.reset()
       for (let index = 0; index < count; index++) {
-        const at = brackets[index]! >> 1
-        const isClosing = brackets[index]! & 1
+        const at = data[index]! >> 1
+        const isClosing = data[index]! & 1
         if (isClosing) depth--
         if (depth < lowest) lowest = depth
         const role = depth < 0 ? BRACKET_UNMATCHED : BRACKET + (depth % BRACKET_COLORS)

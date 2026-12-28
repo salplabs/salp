@@ -1,4 +1,5 @@
 import type { Language } from '../language/language'
+import { BracketList } from '../text/reading'
 import {
   BRACKET,
   BRACKET_COLORS,
@@ -12,7 +13,7 @@ import {
 
 let runs = new TokenRuns()
 let spare = new TokenRuns()
-let brackets = new Uint16Array(1024)
+const brackets = new BracketList()
 
 /** Writes a line of code in color, outside of any editor. Returns the lexer state behind it. */
 export function renderLine(
@@ -27,12 +28,13 @@ export function renderLine(
   const nextState = language.tokenize(line, state, runs)
   runs.finish(line.length)
   if (depth !== undefined && language.findBrackets) {
-    if (brackets.length < line.length) brackets = new Uint16Array(line.length)
-    const count = language.findBrackets(line, 0, line.length, state, brackets)
+    brackets.count = 0
+    language.findBrackets(line, 0, line.length, state, brackets)
+    const { data, count } = brackets
     spare.reset()
     for (let index = 0; index < count; index++) {
-      const at = brackets[index]! >> 1
-      const isClosing = brackets[index]! & 1
+      const at = data[index]! >> 1
+      const isClosing = data[index]! & 1
       if (isClosing) depth--
       const role = depth < 0 ? BRACKET_UNMATCHED : BRACKET + (depth % BRACKET_COLORS)
       spare.overlay(runs, at, at + 1, role)

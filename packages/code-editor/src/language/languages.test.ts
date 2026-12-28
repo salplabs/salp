@@ -1,3 +1,4 @@
+import { BracketList } from '../text/reading'
 import { describe, expect, it } from 'vite-plus/test'
 import { Text } from '../text/text'
 import { javascript, json, lang, mcfunction, molang, type Language } from './index'
@@ -22,9 +23,9 @@ function tokens(language: Language, source: string): string[] {
 }
 
 function brackets(language: Language, source: string): string {
-  const found = new Uint16Array(source.length)
-  const count = language.findBrackets!(source, 0, source.length, 0, found)
-  return [...found.subarray(0, count)].map(bracket => source[bracket >> 1]).join('')
+  const found = new BracketList()
+  language.findBrackets!(source, 0, source.length, 0, found)
+  return [...found.data.subarray(0, found.count)].map(bracket => source[bracket >> 1]).join('')
 }
 
 describe('JavaScript', () => {
@@ -33,9 +34,10 @@ describe('JavaScript', () => {
       tokens(javascript, 'const cow: Entity = world.getEntity("cow", 1.5e+3) ?? null')
     ).toEqual([
       'keyword const',
-      'property cow',
+      'name cow',
       'type Entity',
       'operator =',
+      'name world',
       'function getEntity',
       'string "cow"',
       'number 1.5e+3',
@@ -46,15 +48,25 @@ describe('JavaScript', () => {
   })
 
   it('tells regular expressions from divisions', () => {
-    expect(tokens(javascript, 'a / b / c')).toEqual(['operator /', 'operator /'])
+    expect(tokens(javascript, 'a / b / c')).toEqual([
+      'name a',
+      'operator /',
+      'name b',
+      'operator /',
+      'name c'
+    ])
     expect(tokens(javascript, 'x = /[/`]\\//gi.test(y)')).toEqual([
+      'name x',
       'operator =',
       'string /[/`]\\//gi',
-      'function test'
+      'function test',
+      'name y'
     ])
     expect(tokens(javascript, 'return /`/')).toEqual(['keyword return', 'string /`/'])
     expect(tokens(javascript, '(a) /b/ 2 // c')).toEqual([
+      'name a',
       'operator /',
+      'name b',
       'operator /',
       'number 2',
       'comment // c'

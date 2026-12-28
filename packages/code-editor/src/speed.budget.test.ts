@@ -44,11 +44,22 @@ const createSurface = (): Surface => ({
 
 const BLOCK = 40
 const LINE = '    { "minecraft:entry": { "value": [1, 2.5], "color": "#ff8800", "on": true } },\n'
-/** Objects in objects, so that there are lines to keep at the top. */
-const MEGABYTE = Array.from({ length: 1e6 / LINE.length }, (_, line) => {
+const LINES = Math.floor(1e6 / LINE.length)
+/** Objects in objects, so that there are lines to keep at the top. The outer one is the file. */
+const MEGABYTE = Array.from({ length: LINES }, (_, line) => {
   const at = line % BLOCK
   const text =
-    at === 0 ? '  "block": {' : at === 1 ? '    "part": {' : at === BLOCK - 1 ? '  }},' : ''
+    line === 0
+      ? '{ "all": {'
+      : line === LINES - 1
+        ? '}}'
+        : at === 0
+          ? '  "block": {'
+          : at === 1
+            ? '    "part": {'
+            : at === BLOCK - 1
+              ? '  }},'
+              : ''
   return text ? `${text.padEnd(LINE.length - 1)}\n` : LINE
 }).join('')
 

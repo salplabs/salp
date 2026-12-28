@@ -1,6 +1,7 @@
 import { composeFlow, stateAfter, UNCHANGED, type Flow } from './flow'
 import type { Lexer } from './lexer'
 import type { BracketSum } from './brackets'
+import { stateInLeaf, type ChunkIndex } from './reading'
 
 /** Characters per loaded chunk. Newline offsets inside a chunk fit 16 bits. */
 export const CHUNK_SIZE = 32_768
@@ -12,6 +13,8 @@ interface Chunk {
   readonly text: string
   /** Offsets of the newlines in `text`. */
   readonly breaks: Uint16Array
+  /** Made when the chunk is first read. */
+  index: ChunkIndex | undefined
 }
 
 export interface Leaf {
@@ -52,7 +55,7 @@ function createChunk(text: string): Chunk {
   const breaks = new Uint16Array(count)
   for (let at = text.indexOf('\n'), index = 0; at !== -1; at = text.indexOf('\n', at + 1))
     breaks[index++] = at
-  return { text, breaks }
+  return { text, breaks, index: undefined }
 }
 
 /** Number of newlines in `chunk` before `offset`. */
@@ -242,7 +245,7 @@ export function stateBehind(tree: Tree, state: number, lexer: Lexer): number {
   if (lexer.scan) return stateAfter(tree.flow, state)
   if (tree.entered === state) return tree.leaves
   const after = isLeaf(tree)
-    ? lexer.advance(tree.chunk.text, tree.from, tree.from + tree.length, state)
+    ? stateInLeaf(tree, tree.length, state, lexer)
     : stateBehind(tree.right, stateBehind(tree.left, state, lexer), lexer)
   tree.entered = state
   tree.leaves = after
