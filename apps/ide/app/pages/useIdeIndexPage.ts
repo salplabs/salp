@@ -1309,10 +1309,7 @@ export function useIdeIndexPage() {
     lint: projectLint.problems,
     projectRoot: createMemo(() => workspace.project()?.locationKey ?? '')
   })
-  const problemSummaryByPath = createMemo(
-    () => summarizeProblemPaths(projectDiagnostics.problems()),
-    { equals: (previous, next) => previous.equals(next) }
-  )
+  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.tallied()))
   const webProjectRoot = (): Promise<FileSystemDirectoryHandle | null> => {
     const opened = workspace.project()
     if (!opened || opened.origin === 'native') return Promise.resolve(null)

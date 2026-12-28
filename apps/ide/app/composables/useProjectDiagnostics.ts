@@ -1,7 +1,7 @@
 import { createMemo, type Accessor } from '@solidjs/signals'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import type { BuildState } from './useBuildSession'
-import { tallyProblems, type ProblemDiagnostic } from '~/utils/problems'
+import { sameTallies, tallyProblems, type ProblemDiagnostic } from '~/utils/problems'
 
 const UNUSED_IGNORE_RULE = 'std/check/unused-ignore'
 
@@ -74,24 +74,17 @@ export function useProjectDiagnostics(options: {
     for (const [path, diagnostics] of options.minecraft()) add(path, diagnostics)
     return result
   })
-  const counts = createMemo(
-    () => {
-      const result = { errors: 0, warnings: 0, infos: 0 }
-      for (const diagnostics of problems().values()) {
-        const tally = tallyProblems(diagnostics)
-        result.errors += tally.errors
-        result.warnings += tally.warnings
-        result.infos += tally.infos
-      }
-      return result
-    },
-    {
-      // Problems move with nearly every key, but their number stays.
-      equals: (previous, next) =>
-        previous.errors === next.errors &&
-        previous.warnings === next.warnings &&
-        previous.infos === next.infos
+  /** The problems as they were when a file last had more or fewer of them. */
+  const tallied = createMemo(problems, { equals: sameTallies })
+  const counts = createMemo(() => {
+    const result = { errors: 0, warnings: 0, infos: 0 }
+    for (const diagnostics of tallied().values()) {
+      const tally = tallyProblems(diagnostics)
+      result.errors += tally.errors
+      result.warnings += tally.warnings
+      result.infos += tally.infos
     }
-  )
-  return { problems, counts }
+    return result
+  })
+  return { problems, tallied, counts }
 }

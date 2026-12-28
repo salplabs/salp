@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
-import { groupProblems, problemRows, summarizeProblemPaths, tallyProblems } from './problems'
+import {
+  groupProblems,
+  problemRows,
+  sameTallies,
+  summarizeProblemPaths,
+  tallyProblems
+} from './problems'
 
 function diagnostic(
   severity: 1 | 2 | 3 | 4,
@@ -115,17 +121,16 @@ describe('summarizeProblemPaths', () => {
     expect(summary.get('BP/functions/main.mcfunction')).toBeUndefined()
     expect(summary.get('BP/functions')).toBeUndefined()
   })
-  it('tells whether any badge is different', () => {
+  it('tells whether a file has more or fewer problems', () => {
     const one = diagnostic(1, 0, 'a')
-    const of = (...files: [string, ReturnType<typeof diagnostic>[]][]) =>
-      summarizeProblemPaths(new Map(files))
-    const before = of(['a.json', [one]], ['b.json', []])
-    expect(before.equals(of(['a.json', [diagnostic(1, 7, 'moved')]]))).toBe(true)
-    expect(before.equals(of(['a.json', [diagnostic(2, 0, 'a')]]))).toBe(false)
-    expect(before.equals(of(['a.json', [one, one]]))).toBe(false)
-    expect(before.equals(of(['b.json', [one]]))).toBe(false)
-    expect(before.equals(of(['a.json', [one]], ['b.json', [one]]))).toBe(false)
-    expect(before.equals(of())).toBe(false)
+    const of = (...files: [string, ReturnType<typeof diagnostic>[]][]) => new Map(files)
+    const before = of(['a.json', [one]])
+    expect(sameTallies(before, of(['a.json', [diagnostic(1, 7, 'moved')]]))).toBe(true)
+    expect(sameTallies(before, of(['a.json', [diagnostic(2, 0, 'a')]]))).toBe(false)
+    expect(sameTallies(before, of(['a.json', [one, one]]))).toBe(false)
+    expect(sameTallies(before, of(['b.json', [one]]))).toBe(false)
+    expect(sameTallies(before, of(['a.json', [one]], ['b.json', [one]]))).toBe(false)
+    expect(sameTallies(before, of())).toBe(false)
   })
 })
 

@@ -160,10 +160,7 @@ it('initializes eager page projections after the canonical owners they read', ()
   expect(forwardReadsIn(contents)).toEqual([])
   // Negative control: this is the original production-only startup failure.
   const summary =
-    '  const problemSummaryByPath = createMemo(\n' +
-    '    () => summarizeProblemPaths(projectDiagnostics.problems()),\n' +
-    '    { equals: (previous, next) => previous.equals(next) }\n' +
-    '  )\n'
+    '  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.tallied()))\n'
   expect(contents).toContain(summary)
   const beforeOwner = contents
     .replace(summary, '')

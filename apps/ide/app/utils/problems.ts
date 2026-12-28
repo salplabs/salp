@@ -180,13 +180,34 @@ export function tallyProblems(diagnostics: readonly ProblemDiagnostic[]): Proble
   return tally
 }
 
+/**
+ * Whether the same files have as many problems of each severity. Problems move with nearly every
+ * key, but whatever only counts them stays as it is.
+ */
+export function sameTallies(
+  before: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
+  after: ReadonlyMap<string, readonly ProblemDiagnostic[]>
+): boolean {
+  if (before.size !== after.size) return false
+  for (const [path, diagnostics] of after) {
+    const previous = before.get(path)
+    if (previous === diagnostics) continue
+    if (!previous) return false
+    const left = tallyProblems(previous)
+    const right = tallyProblems(diagnostics)
+    if (
+      left.errors !== right.errors ||
+      left.warnings !== right.warnings ||
+      left.infos !== right.infos
+    )
+      return false
+  }
+  return true
+}
+
 /** Explorer badge lookup: files read their cached tally on demand, folders sum their descendants. */
 export type ProblemPathSummary = {
   get(path: string): PathProblemSummary | undefined
-  /** Whether all badges are the same, so that problems which only moved draw no rows again. */
-  equals(other: ProblemPathSummary): boolean
-  /** Files with a badge, folders left out. */
-  readonly files: number
 }
 
 function badge(errors: number, warnings: number): PathProblemSummary | undefined {
@@ -198,14 +219,12 @@ export function summarizeProblemPaths(
 ): ProblemPathSummary {
   // Files vastly outnumber folders: bucket each file into its direct parent, then
   // fold the few parent totals into their ancestors. File badges are never materialized.
-  let files = 0
   const parents = new Map<string, { errors: number; warnings: number }>()
   for (const [path, diagnostics] of problems) {
     if (!path) continue
     // Only current errors and warnings decorate the explorer.
     const { errors, warnings } = tallyProblems(diagnostics)
     if (!errors && !warnings) continue
-    files++
     const slash = path.lastIndexOf('/')
     if (slash <= 0) continue
     const parent = path.slice(0, slash)
@@ -229,19 +248,6 @@ export function summarizeProblemPaths(
     }
   }
   return {
-    files,
-    equals(other) {
-      if (files !== other.files) return false
-      // As many files on both sides, so that none is missing here if all of these are there.
-      for (const [path, diagnostics] of problems) {
-        if (!path) continue
-        const { errors, warnings } = tallyProblems(diagnostics)
-        if (!errors && !warnings) continue
-        const badge = other.get(path)
-        if (badge?.count !== errors + warnings || badge.severity !== (errors ? 1 : 2)) return false
-      }
-      return true
-    },
     get(path) {
       if (!path) return undefined
       const diagnostics = problems.get(path)
