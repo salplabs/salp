@@ -28,6 +28,11 @@ export class ScrollAxis {
     return this.physical + this.base
   }
 
+  /** Where the browser should be scrolled to. */
+  get position(): number {
+    return this.physical
+  }
+
   /** Size that the scrolled element should have. */
   get elementSize(): number {
     return Math.min(this.total, this.limit)

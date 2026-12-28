@@ -25,6 +25,41 @@ it('places every row right after the width changed', () => {
   view.dispose()
 })
 
+it('goes back to a place near the end of wrapped lines, and stays there', () => {
+  const text = Array(40).fill(LINE).join('\n')
+  const { view } = create(text, { wraps: true })
+  view.scrollToLine(34, 5)
+  const place = view.scrollPosition
+  expect(place).toEqual({ line: 34, offset: 5 })
+  view.flush()
+  expect(view.scrollPosition).toEqual(place)
+  // As a tab that opens again does, before anything was drawn.
+  const { model } = view
+  const again = new EditorView(document.body, model, { wraps: true, paint: 'spans' })
+  again.scrollToLine(place.line, place.offset)
+  again.flush()
+  expect(again.scrollPosition).toEqual(place)
+  // Lines are measured again after these.
+  again.setOptions({ whitespace: true })
+  again.flush()
+  expect(again.scrollPosition).toEqual(place)
+  expect(again.dom.scrollTop).toBe(again.scrollTop)
+  view.dispose()
+  again.dispose()
+})
+
+it('stays where it is when it gets the focus', () => {
+  const { view } = create('line\n'.repeat(200))
+  view.scrollToLine(100)
+  view.flush()
+  // WebKit scrolls to the caret, although it should not.
+  view.content.addEventListener('focus', () => (view.dom.scrollTop = 0))
+  view.focus()
+  expect(view.hasFocus).toBe(true)
+  expect(view.dom.scrollTop).toBe(2000)
+  view.dispose()
+})
+
 it('wraps at the width of narrow fields, and keeps the rows while it is hidden', () => {
   stubPage(100)
   const text = `\t\tmath.sin(variable.emitter_age) 😀😀😀😀😀😀`

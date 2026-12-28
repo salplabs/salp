@@ -258,7 +258,18 @@ export class EditorView {
   }
 
   focus(): void {
+    // A scroll event that is still on its way must not get lost.
+    if (this.dom.scrollTop !== this.vertical.position) this.scrolled()
     this.content.focus({ preventScroll: true })
+    // WebKit scrolls to the caret all the same.
+    this.restoreScroll()
+  }
+
+  /** Undoes what the browser scrolled by itself. */
+  private restoreScroll(): void {
+    const { dom, vertical, horizontal } = this
+    if (dom.scrollTop !== vertical.position) dom.scrollTop = vertical.position
+    if (dom.scrollLeft !== horizontal.position) dom.scrollLeft = horizontal.position
   }
 
   /**
@@ -495,12 +506,31 @@ export class EditorView {
         Math.ceil((left + this.width) / this.charWidth)
       )
     this.resizeCanvas()
-    const scrollLeft = left === undefined ? null : this.horizontal.scrollTo(left)
-    if (scrollLeft !== null) this.dom.scrollLeft = scrollLeft
-    this.anchorLine = Math.min(line, this.layout.lineCount - 1)
-    this.anchorTop = this.layout.topOf(this.anchorLine)
-    this.scrollVertically(this.anchorTop + offset)
+    this.updateColumns()
+    if (left !== undefined) this.horizontal.scrollTo(left)
+    this.anchorAt(Math.min(line, this.layout.lineCount - 1), offset)
+    this.restoreScroll()
     this.requestRender()
+  }
+
+  /**
+   * Puts a line at the top. The lines that are visible then are measured first, because the
+   * document would seem to end too early to scroll there.
+   */
+  private anchorAt(line: number, offset: number): void {
+    const { layout } = this
+    if (this.columns) {
+      const end = offset + this.height
+      for (let next = line; next < layout.lineCount; next = layout.moveBy(next, 1)) {
+        const rows = this.rowCount(next)
+        layout.setRows(next, rows)
+        if (layout.topOf(next) + rows * this.lineHeight - layout.topOf(line) >= end) break
+      }
+    }
+    this.resizeCanvas()
+    this.anchorLine = line
+    this.anchorTop = layout.topOf(line)
+    this.scrollVertically(this.anchorTop + offset)
   }
 
   /** The document position closest to a point on the screen. */
@@ -1046,12 +1076,14 @@ export class EditorView {
     const space = this.width - this.gutterWidth - this.charWidth
     const columns = Math.max(FEWEST_COLUMNS, Math.floor(space / this.charWidth))
     if (columns === this.columns) return
+    const offset = this.vertical.offset - this.anchorTop
     this.columns = columns
     this.brokenLine = -1
     // Every line is measured again once it is visible.
     for (const row of this.rows.all) row.stale = true
     this.layout.reset(this.lineHeight)
-    this.resizeCanvas()
+    this.anchorAt(this.anchorLine, offset)
+    this.restoreScroll()
   }
 
   private resizeCanvas(): void {
@@ -1110,10 +1142,7 @@ export class EditorView {
     else if (top > offset + space) newOffset = top - space
     if (newOffset !== offset) {
       // Lines in between may turn out to be higher, but the caret has to be on the screen.
-      this.anchorLine = line
-      this.anchorTop = lineTop
-      this.resizeCanvas()
-      this.scrollVertically(newOffset)
+      this.anchorAt(line, newOffset - lineTop)
     }
     if (this.columns) return
 
