@@ -4,12 +4,16 @@
  * `pnpm -C apps/site art` after changing their text, or add names from `pictures` below to
  * draw only those (the heroes take minutes). Run it with `screenshots` after changing a
  * picture that a README shares with the site, as GitHub needs a copy with rounded corners.
- * Pegea's screenshots come from its demo, which you build and serve first. Take them with
- * Edge in dark mode at 2x (`?paint=gpu&sample=1gb` and a jump to line 9300000 for `big` and
- * `hero`), put the PNGs in one folder and set `PEGEA_SHOTS`.
+ * Pegea's hero needs a browser based on Chromium, which `CHROME_PATH` picks. Its screenshot
+ * comes from the demo, which you build and serve first: take it with Edge in dark mode at 2x
+ * (`?paint=gpu&sample=1gb` and a jump to line 9300000), and set `PEGEA_SHOTS` to the folder
+ * with it as `big.png`.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import satori from 'satori'
 import sharp from 'sharp'
@@ -439,32 +443,79 @@ async function drawActions() {
   await writeLoop(frames, (period * 1000) / frames.length, `${actionsImages}hero.webp`)
 }
 
-/** The editor with a gigabyte open, in the swamp's colors. A still, as nothing in it needs a loop. */
+/** Renders the scene of `pegea-hero` in a browser. Returns a PNG. */
+async function renderPegea() {
+  const browser = [
+    process.env.CHROME_PATH,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium'
+  ].find(path => path && existsSync(path))
+  if (!browser) throw new Error('No browser found. Set CHROME_PATH.')
+  const picture = Promise.withResolvers()
+  const vite = await createServer({
+    root: site,
+    configFile: false,
+    appType: 'mpa',
+    logLevel: 'error',
+    server: { hmr: false, host: '127.0.0.1' },
+    optimizeDeps: { entries: ['scripts/pegea-hero/index.html'] },
+    plugins: [
+      {
+        name: 'picture',
+        configureServer({ middlewares }) {
+          middlewares.use(async (request, response, next) => {
+            if (request.method !== 'POST') return next()
+            picture.resolve(Buffer.concat(await Array.fromAsync(request)))
+            response.end()
+          })
+        }
+      }
+    ]
+  })
+  const profile = await mkdtemp(join(tmpdir(), 'salp-art-'))
+  let child
+  let timeout
+  try {
+    await vite.listen()
+    const url = `http://127.0.0.1:${vite.httpServer.address().port}/scripts/pegea-hero/index.html`
+    child = spawn(
+      browser,
+      ['--headless=new', '--enable-gpu', `--user-data-dir=${profile}`, '--no-first-run', url],
+      { stdio: 'ignore' }
+    )
+    child.on('error', picture.reject)
+    child.on('exit', () => picture.reject(new Error('The browser closed too early.')))
+    const tooLong = () => picture.reject(new Error('The scene did not render. Open it to see why.'))
+    timeout = setTimeout(tooLong, 60_000)
+    return await picture.promise
+  } finally {
+    clearTimeout(timeout)
+    child?.removeAllListeners('exit')
+    child?.kill()
+    await vite.close()
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
+/** A chain of glowing salps above a sea of code. A still, as a loop of so much text takes 17 MB. */
 async function drawPegea() {
-  const shots = process.env.PEGEA_SHOTS
-  if (!shots) throw new Error('Set PEGEA_SHOTS to the folder with the screenshots of the demo.')
-  const view = { left: 660, top: 120, width: 560, height: 402 }
-  const { width: shotWidth, height: shotHeight } = await sharp(`${shots}/hero.png`).metadata()
-  // Without the demo's buttons above the code, which wrap here, and its status line below.
-  const editor = await sharp(`${shots}/hero.png`)
-    .extract({ left: 0, top: 170, width: shotWidth, height: shotHeight - 230 })
-    .resize(px(view.width), px(view.height), { fit: 'cover', position: 'left top' })
-    .png()
-    .toBuffer()
   const text = await raster(
     await satori(
       box(
         { width: '100%', height: '100%', color: INK },
         at(
           66,
-          36,
+          44,
           { alignItems: 'center', fontSize: 40, fontWeight: 600, letterSpacing: '-0.03em' },
           await logo(56),
           box({ marginLeft: 16 }, 'Pegea')
         ),
         at(
           64,
-          106,
+          126,
           {
             flexDirection: 'column',
             fontSize: 92,
@@ -472,62 +523,20 @@ async function drawPegea() {
             letterSpacing: '-0.052em',
             lineHeight: 0.98
           },
-          box({}, 'Open a'),
-          box({}, 'gigabyte.'),
+          box({}, 'Open a gigabyte.'),
           box({}, 'Keep typing.')
-        ),
-        at(
-          66,
-          458,
-          { fontSize: 33, fontWeight: 600, letterSpacing: '-0.02em' },
-          "Salp's own code editor."
-        ),
-        at(
-          66,
-          508,
-          {
-            flexDirection: 'column',
-            fontSize: 27,
-            fontWeight: 500,
-            lineHeight: 1.4,
-            color: '#a9c4c0'
-          },
-          box({}, 'No dependencies. WebGPU by default,'),
-          box({}, 'and the page when there is none.')
         )
       ),
       { width, height, fonts }
     )
   )
-  const shape = `x="${view.left}" y="${view.top}" width="${view.width}" height="${view.height}" rx="18"`
-  const cut = await raster(svg(`<rect ${shape} fill="#fff"/>`))
-  const picture = await sharp({
-    create: { width: px(width), height: px(height), channels: 4, background: '#0000' }
-  })
-    .composite([
-      { input: editor, left: px(view.left), top: px(view.top) },
-      { input: cut, blend: 'dest-in' }
-    ])
+  const picture = await sharp(await renderPegea())
+    .resize(px(width), px(height))
     .png()
     .toBuffer()
-  const { water, edge } = swamp(0)
   await mkdir(pegeaImages, { recursive: true })
-  await sharp(await nightSky())
-    .composite([
-      {
-        input: await raster(
-          svg(
-            `${WATER_SHADE}<path d="${water}" fill="#0c2b2f"/><path d="${water}" fill="url(#w)"/>${edge}`
-          )
-        )
-      },
-      { input: picture },
-      {
-        input: await raster(svg(`<rect ${shape} fill="none" stroke="#4f8f86" stroke-width="2"/>`))
-      },
-      { input: text },
-      { input: await roundCorners(), blend: 'dest-in' }
-    ])
+  await sharp(picture)
+    .composite([{ input: text }, { input: await roundCorners(), blend: 'dest-in' }])
     .webp({ quality: 88, effort: 6 })
     .toFile(`${pegeaImages}hero.webp`)
 }
@@ -589,8 +598,8 @@ const chip = (text, style = {}) =>
   )
 const teal = { background: '#0b2427', border: '2px solid #24565a' }
 
-/** Writes a diagram with dashes that move along `paths`. */
-async function writeDiagram(file, title, size, content, paths) {
+/** Writes a diagram with dashes that move along `paths`, and more SVG on top of its cards. */
+async function writeDiagram(file, title, size, content, paths, more = '') {
   const drawing = await satori(content, { ...size, fonts })
   const flow = paths
     .map(
@@ -601,7 +610,9 @@ async function writeDiagram(file, title, size, content, paths) {
   const base = `<title>${title}</title><style>.f{animation:f 1.4s linear infinite}@keyframes f{to{stroke-dashoffset:-24}}@media(prefers-reduced-motion:reduce){.f{animation:none}}</style><rect width="${size.width}" height="${size.height}" rx="22" fill="${NIGHT}"/>`
   await writeFile(
     file,
-    drawing.replace(/<svg[^>]*>/, open => open + base).replace(/<\/svg>\s*$/, `${flow}</svg>`)
+    drawing
+      .replace(/<svg[^>]*>/, open => open + base)
+      .replace(/<\/svg>\s*$/, `${flow}${more}</svg>`)
   )
 }
 
@@ -891,35 +902,67 @@ async function drawActionsFlow() {
   )
 }
 
-/** What goes into the editor on the left, how it is kept in the middle, and what draws it. */
+/** A long file on the left, the few rows of it that the editor works on, and what draws them. */
 async function drawPegeaFlow() {
-  const height = 664
-  const middle = { left: 318, top: 40, width: 644, height: 584 }
+  const height = 560
+  const middle = { left: 318, top: 40, width: 644, height: 480 }
   const inside = middle.left + 24
-  const stageLeft = index => inside + index * 208
-  const inputs = [
-    ['Keys and touch', 'Keyboard, IME', 'and a finger'],
-    ['A file', 'Read in parts,', 'up to a gigabyte'],
-    ['Language server', 'Colors and errors', 'as marks']
-  ]
+  const file = { left: 40, top: 78, width: 230, height: 442 }
+  const editor = { left: inside, top: 122, width: 596, height: 238 }
   const outputs = [
-    ['WebGPU', 'Rows in a buffer', 'on the graphics card'],
-    ['The page', 'Rows as spans, for', 'phones and Linux'],
-    ['Your app', 'Every change, to save', 'or to check']
+    ['WebGPU', 'Your graphics card', 'draws the rows'],
+    ['DOM', 'For phones, Linux', 'and older browsers']
   ]
-  const stages = [
-    ['Text', 'A tree of chunks.', 'An edit copies', 'one path'],
-    ['Model', 'Selections,', 'changes and', 'undo'],
-    ['View', 'Only the rows', 'on screen, sized', 'by arithmetic']
-  ]
-  const tops = inputs.map((_, index) => 78 + index * 150)
+  const outputTops = [138, 284]
+
+  const colors = ['#8ec5ff', '#5be3ef', '#7ee7a8', '#ff9aa8']
+  let seed = 5
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  /** A line of code as bars in the editor's colors. Returns where it ends, too. */
+  const code = (left, top, room, unit, thickness) => {
+    let x = left + Math.floor(random() * 3) * unit * 2
+    const until = left + room * (0.45 + random() * 0.4)
+    let bars = ''
+    while (x < until) {
+      const length = (2 + Math.floor(random() * 6)) * unit
+      bars += `<rect x="${x}" y="${top}" width="${length}" height="${thickness}" rx="${thickness / 2}" fill="${colors[Math.floor(random() * 4)]}"/>`
+      x += length + unit
+    }
+    return { bars, end: x - unit }
+  }
+
+  const seen = { top: 218, height: 46 }
+  const isSeen = top => top > seen.top && top < seen.top + seen.height - 4
+  let fileLines = ''
+  for (let top = file.top + 20; top < file.top + 344; top += 6)
+    fileLines += `<g opacity="${isSeen(top) ? 1 : 0.3}">${code(file.left + 24, top, 180, 5, 2.5).bars}</g>`
+
+  const rowHeight = 27
+  const typed = 4
+  const rowTop = row => editor.top + 20 + row * rowHeight
+  let rows = ''
+  let caret = 0
+  for (let row = 0; row < 8; row++) {
+    const { bars, end } = code(editor.left + 62, rowTop(row), 440, 11, 8)
+    rows += `<rect x="${editor.left + 22}" y="${rowTop(row)}" width="18" height="8" rx="4" fill="#2f5a5e"/>${bars}`
+    if (row === typed) caret = end + 11
+  }
+  const typedTop = rowTop(typed)
 
   const content = box(
     { width: '100%', height: '100%', fontWeight: 500, whiteSpace: 'nowrap' },
-    label(40, 42, 'Comes in'),
-    label(1010, 42, 'Goes out'),
-    ...side(40, tops, inputs),
-    ...side(1010, tops, outputs),
+    label(file.left, 42, 'Your file'),
+    label(1010, 102, 'On your screen'),
+    panel(
+      file.left,
+      file.top,
+      file.width,
+      file.height,
+      { padding: '0 18px 16px', justifyContent: 'flex-end' },
+      heading('12 million lines'),
+      line('1 GB of JSON', { fontSize: 18 })
+    ),
+    ...side(1010, outputTops, outputs),
     at(middle.left, middle.top, {
       boxSizing: 'border-box',
       width: middle.width,
@@ -930,7 +973,7 @@ async function drawPegeaFlow() {
     }),
     at(
       inside,
-      62,
+      60,
       { alignItems: 'center' },
       await logo(42),
       box(
@@ -945,63 +988,51 @@ async function drawPegeaFlow() {
         'Pegea',
         box(
           { marginLeft: 16, fontSize: 21, fontWeight: 500, color: MIST, letterSpacing: 0 },
-          'no dependencies'
+          'only works on the rows you see'
         )
       )
     ),
-    ...stages.map(([title, ...text], index) =>
-      panel(
-        stageLeft(index),
-        128,
-        180,
-        142,
-        { ...teal, padding: '0 16px' },
-        heading(title),
-        ...lines(text)
-      )
-    ),
+    panel(editor.left, editor.top, editor.width, editor.height, teal),
     panel(
       inside,
-      294,
-      596,
-      158,
-      teal,
-      heading('The rule', 27),
-      line('Work per key and per frame never grows with the file', { fontSize: 20 }),
-      box({ marginTop: 14 }, chip('type'), chip('scroll'), chip('jump'))
-    ),
-    panel(
-      inside,
-      476,
+      380,
       286,
-      124,
+      118,
       teal,
-      heading('Marks'),
-      ...lines(['Ranges that move with', 'the text, millions of them'])
+      heading('Typing'),
+      ...lines(['Updates only the row', 'with your cursor'])
     ),
     panel(
       inside + 310,
-      476,
+      380,
       286,
-      124,
+      118,
       teal,
-      heading('Lexer state'),
-      ...lines(['Colors of any line', 'without the ones above'])
+      heading('Scrolling'),
+      ...lines(['Reuses the rows that', 'leave the screen'])
     )
   )
   const right = middle.left + middle.width
+  // The rows of the file that the editor shows larger.
+  const beam = `M${file.left + file.width - 10} ${seen.top + 6}L${editor.left} ${editor.top + 12}V${editor.top + editor.height - 12}L${file.left + file.width - 10} ${seen.top + seen.height - 6}Z`
+  const steps = [0, 11, 22, 33, 44]
+  const frames = property =>
+    steps.map((step, index) => `${index * 20}%{${property(step)}}`).join('') +
+    `to{${property(steps.at(-1))}}`
   await writeDiagram(
     `${pegeaImages}flow.svg`,
-    'Keys, files and a language server go into the editor. A text tree, a model and a view turn them into rows, which WebGPU or the page draws',
+    'Of a file with 12 million lines, Pegea only works on the rows you see, and WebGPU or the DOM draws them',
     { width, height },
     content,
-    [
-      ...tops.map(top => `M271 ${top + 63}H${middle.left - 1}`),
-      ...tops.map(top => `M${right + 1} ${top + 63}H1009`),
-      ...stages
-        .slice(1)
-        .map((_, index) => `M${stageLeft(index) + 181} 199H${stageLeft(index + 1) - 1}`)
-    ]
+    outputTops.map(top => `M${right + 1} ${top + 63}H1009`),
+    `<style>.c,.k{animation:c 3s step-end infinite}.k{animation-name:k}@keyframes c{${frames(step => `transform:translateX(${step}px)`)}}@keyframes k{${frames(step => `width:${step}px`)}}@media(prefers-reduced-motion:reduce){.c,.k{animation:none}}</style>` +
+      `<linearGradient id="b"><stop offset="0" stop-color="${ORANGE}" stop-opacity=".5"/><stop offset="1" stop-color="${ORANGE}" stop-opacity=".08"/></linearGradient><path d="${beam}" fill="url(#b)"/>` +
+      fileLines +
+      `<rect x="${file.left + 10}" y="${seen.top}" width="${file.width - 20}" height="${seen.height}" rx="8" fill="none" stroke="${ORANGE}" stroke-width="2"/>` +
+      `<rect x="${editor.left + 2}" y="${typedTop - 9}" width="${editor.width - 4}" height="26" fill="#17393d"/>` +
+      rows +
+      `<rect class="k" x="${caret}" y="${typedTop}" width="0" height="8" rx="4" fill="${colors[2]}"/>` +
+      `<rect class="c" x="${caret + 3}" y="${typedTop - 7}" width="3" height="22" rx="1.5" fill="${ORANGE}"/>`
   )
 }
 
