@@ -146,7 +146,8 @@ export class Edits {
     }
   }
 
-  private print(value: unknown, indent: string): string {
+  /** A value as it would be written on a line with this indentation. */
+  print(value: unknown, indent: string): string {
     if (value instanceof Copy) return value.source.replaceAll(`\n${value.indent}`, `\n${indent}`)
     // Short lists of names stay on one line.
     if (Array.isArray(value) && value.every(isSimple))
