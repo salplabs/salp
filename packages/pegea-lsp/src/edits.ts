@@ -26,7 +26,9 @@ export function changesFrom(
   return edits
     .map(({ range, newText }) => {
       const from = file.offsetAt(about, range.start, 1)
-      const to = file.offsetAt(about, range.end, from === offsetOf(about.text, range.end) ? 1 : -1)
+      // What was typed right behind a range is not a part of it.
+      const isEmpty = offsetOf(about.text, range.start) === offsetOf(about.text, range.end)
+      const to = file.offsetAt(about, range.end, isEmpty ? 1 : -1)
       return { from, to: Math.max(from, to), insert: text.create(newText) }
     })
     .toSorted((a, b) => a.from - b.from || a.to - b.to)

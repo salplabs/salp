@@ -1,6 +1,6 @@
 import { EditorDocument, Text } from '@salpland/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { LspConnection, LspDocuments, type LspError } from '.'
+import { changesFrom, LspConnection, LspDocuments, type LspError } from '.'
 import { TestServer } from './testServer'
 
 beforeEach(() => void vi.useFakeTimers())
@@ -144,6 +144,16 @@ describe('LspDocuments', () => {
     expect(opened.takeSent(0)).toBeNull()
     for (let count = 0; count < 1025; count++) edit([0, 0, 'x'])
     expect(opened.offsetAt(asked, { line: 0, character: 0 })).toBe(-1)
+  })
+
+  it('keeps what was typed right behind the range of an edit', async () => {
+    const { opened, edit } = await open('abcdef')
+    const asked = opened.snapshot()
+    edit([0, 0, '12'])
+    edit([6, 6, '!'])
+    const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 4 } }
+    const [change] = changesFrom(opened, asked, [{ range, newText: 'CD' }])!
+    expect([change!.from, change!.to]).toEqual([4, 6])
   })
 
   it('closes a file when its last user is gone', async () => {

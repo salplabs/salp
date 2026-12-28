@@ -85,7 +85,8 @@ export class WorkspaceEdits {
 
   /**
    * Applies all of an edit, or nothing of it if some text does not fit any more. Files that only
-   * exist once the edit has created or moved them are read when it is their turn.
+   * exist once the edit has created or moved them are read when it is their turn. So is a file that
+   * the user changes while others move: if the edit no longer fits then, what came before stays.
    */
   async apply(edit: lsp.WorkspaceEdit, texts: Texts): Promise<boolean> {
     const steps = stepsOf(edit)

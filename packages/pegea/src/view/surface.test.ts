@@ -220,6 +220,24 @@ describe('the field that has the keyboard', () => {
     view.dispose()
   })
 
+  it('composes where the text is now if the document changes elsewhere', () => {
+    const { view, change, compose, model, text } = open('"": 1', singleSelection(1))
+    compose('compositionstart')
+    compose('compositionupdate', 'k')
+    change(1, 1, 'k', 'insertCompositionText')
+    const insert = (at: number, added: string) =>
+      model.document.edit({ changes: [{ from: at, to: at, insert: model.text.create(added) }] })
+    insert(0, 'xyz')
+    insert(text().length, '2')
+    compose('compositionupdate', 'か')
+    change(1, 2, 'か', 'insertCompositionText')
+    expect(view.input.composed).toEqual({ from: 4, to: 5 })
+    compose('compositionend', 'か')
+    expect(text()).toBe('xyz"か": 12')
+    expect(mainRange(model.selection).head).toBe(5)
+    view.dispose()
+  })
+
   it('takes over what else the browser changes or selects', () => {
     const { view, model, field, type, change, text } = open('one cafe two', singleSelection(8))
     // Holding a key down selects its letter before the accent replaces it.

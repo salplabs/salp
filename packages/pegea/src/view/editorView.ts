@@ -829,6 +829,7 @@ export class EditorView {
     if (changes.length) {
       const [first] = changes
       const isAbove = before.lineAt(first!.from) < this.anchorLine
+      this.input.follow(changes)
       this.layout.apply(update)
       this.rows.apply(update)
       // Edits above the screen, for example from another editor, must not move what is on it.

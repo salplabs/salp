@@ -1,4 +1,4 @@
-import { changesTo } from '../model/changes'
+import { changesTo, mapPosition, type Changes } from '../model/changes'
 import {
   deleteBackward,
   deleteTo,
@@ -40,6 +40,8 @@ export interface InputHandler {
   setReadOnly(readOnly: boolean): void
   /** Has the menu that is about to open belong to the text. */
   offerMenu(event: MouseEvent): void
+  /** Has a composition go on in the right place after a change of the document. */
+  follow(changes: Changes): void
   /** Moves the browser's selection to the model's. */
   syncSelection(): void
   dispose(): void
@@ -65,6 +67,7 @@ export function attachInput(view: EditorView): InputHandler {
   let composing = false
   let composed: { from: number; to: number } | undefined
   let composedLength = 0
+  let isReading = false
   let readOnly = view.options.readOnly ?? false
   let field: InputField | undefined
   /** The browser selection that this handler set last, to recognize its own change events. */
@@ -228,7 +231,9 @@ export function attachInput(view: EditorView): InputHandler {
     else {
       const changes = [{ from: change.from, to: change.to, insert: model.text.create(insert) }]
       const selection = singleSelection(caret)
+      isReading = true
       if (!model.edit({ changes, selection, group: 'type' })) from.invalidate()
+      isReading = false
     }
     if (composed) {
       const start = Math.min(composed.from, change.from)
@@ -406,6 +411,15 @@ export function attachInput(view: EditorView): InputHandler {
       view.focus()
       view.flush()
       field.offerMenu(event)
+    },
+    follow(changes) {
+      if (!field || !composing || isReading) return
+      field.follow(changes)
+      if (composed)
+        composed = {
+          from: mapPosition(composed.from, changes, -1),
+          to: mapPosition(composed.to, changes, -1)
+        }
     },
     syncSelection,
     dispose() {
