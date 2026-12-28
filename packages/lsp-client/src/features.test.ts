@@ -344,3 +344,60 @@ it('explains with the text of the application if the server says nothing', async
   await isShown
   expect(document.querySelector('.salp-hover')!.textContent).toContain('From the app')
 })
+
+it('keeps its rows while the browser scrolls beyond the ends', async () => {
+  const { type, answer, shown } = await open('{ "": 1 }', { caret: 3 })
+  type('a')
+  await answer(Array.from({ length: 30 }, (_, index) => ({ label: `a${index + 10}` })))
+  const list = document.querySelector<HTMLElement>('.salp-list')!
+  const first = shown()!
+  expect(first.length).toBeGreaterThan(10)
+  // Elements of tests can be scrolled anywhere.
+  Object.defineProperty(list, 'scrollTop', { value: -80, writable: true })
+  list.dispatchEvent(new Event('scroll'))
+  expect(shown()).toEqual(first)
+  list.scrollTop = 5000
+  list.dispatchEvent(new Event('scroll'))
+  expect(shown()!.at(-1)).toBe('a39')
+  expect(shown()!.length).toBeGreaterThan(10)
+})
+
+it('says a problem and its help once, and stays while the pointer comes to it', async () => {
+  const quickFix = vi.fn()
+  const { features, server, view } = await open(`{ "a": 1 }${'\n'.repeat(99)}`, { quickFix })
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  server.notify('textDocument/publishDiagnostics', {
+    uri: URI,
+    diagnostics: [
+      { range, message: 'Expected `,` here.', code: 'std/json/syntax', data: { help: 'Add `,`.' } }
+    ]
+  })
+  const show = async () => {
+    const isShown = features.hover.showAt(3)
+    server.answer('textDocument/hover', null)
+    await isShown
+  }
+  await show()
+  const popup = document.querySelector<HTMLElement>('.salp-hover')!
+  expect([...popup.querySelectorAll('p')].map(line => line.textContent)).toEqual([
+    'Expected , here.',
+    'Add ,.'
+  ])
+  expect([...popup.querySelectorAll('code')].map(code => code.textContent)).toEqual([',', ','])
+  expect(popup.querySelector('.salp-popup-footer')!.textContent).toBe('Quick fixstd/json/syntax')
+
+  view.canvas.dispatchEvent(new MouseEvent('pointerleave'))
+  await vi.advanceTimersByTimeAsync(200)
+  popup.dispatchEvent(new MouseEvent('pointerenter'))
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(popup.isConnected && !popup.hidden).toBe(true)
+  popup.querySelector('button')!.click()
+  expect(quickFix).toHaveBeenCalledWith(2, 5)
+  expect(popup.isConnected && !popup.hidden).toBe(false)
+
+  await show()
+  expect(popup.isConnected && !popup.hidden).toBe(true)
+  view.scrollToLine(50)
+  view.flush()
+  expect(popup.isConnected && !popup.hidden).toBe(false)
+})

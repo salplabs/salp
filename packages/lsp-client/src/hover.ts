@@ -1,4 +1,4 @@
-import type { EditorView, Update } from '@salpland/code-editor'
+import { wordAt, type EditorView, type Update } from '@salpland/code-editor'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics, Problem } from './diagnostics'
@@ -8,7 +8,17 @@ import { offsetOf, positionOf } from './positions'
 
 /** How long the pointer has to rest. */
 const REST = 300
+/** How long the pointer may be on its way back before the popup goes. */
+const GRACE = 300
 const SEVERITIES = ['error', 'warning', 'info', 'hint']
+/** A cross or an exclamation mark in a circle, a triangle, and a dot in a circle. */
+const CIRCLE = 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z'
+const ICONS = [
+  `${CIRCLE}M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4`,
+  'M8 2 1.6 13.5h12.8ZM8 6.5v3.2M8 11.6v.1',
+  `${CIRCLE}M8 7.4v3.8M8 4.8v.1`,
+  `${CIRCLE}M8 7.4v3.8M8 4.8v.1`
+]
 
 /** Something that the application adds to what the server says. */
 export interface HoverSection {
@@ -49,6 +59,9 @@ export interface HoverSource {
 export class Hover {
   private readonly popup: Popup
   private timer: ReturnType<typeof setTimeout> | undefined
+  private leaving: ReturnType<typeof setTimeout> | undefined
+  private scrollTop = 0
+  private scrollLeft = 0
   private pointer: PointerEvent | undefined
   private movedAt = 0
   private from = 0
@@ -67,10 +80,15 @@ export class Hover {
     view.canvas.addEventListener('pointermove', this.moved, { ...options, passive: true })
     view.canvas.addEventListener('pointerleave', this.left, options)
     view.canvas.addEventListener('pointerdown', () => this.hide(), options)
+    this.popup.element.addEventListener('pointerenter', this.entered, options)
     this.popup.element.addEventListener('pointerleave', this.left, options)
-    this.unsubscribe = view.model.subscribe(({ changes }: Update) => {
-      if (changes.length) this.hide()
-    })
+    const cleanups = [
+      view.onRendered(this.rendered),
+      view.model.subscribe(({ changes }: Update) => {
+        if (changes.length) this.hide()
+      })
+    ]
+    this.unsubscribe = () => cleanups.forEach(cleanup => cleanup())
   }
 
   dispose(): void {
@@ -83,7 +101,8 @@ export class Hover {
   hide(): void {
     this.question++
     clearTimeout(this.timer)
-    this.timer = this.pointer = undefined
+    clearTimeout(this.leaving)
+    this.timer = this.leaving = this.pointer = undefined
     this.source.cancel?.()
     this.popup.hide()
   }
@@ -96,17 +115,44 @@ export class Hover {
 
   private readonly moved = (event: PointerEvent): void => {
     if (event.pointerType === 'touch' || event.buttons) return
+    clearTimeout(this.leaving)
     this.pointer = event
     this.movedAt = event.timeStamp
     // One timer for all moves. It checks how long ago the last one was.
     this.timer ??= setTimeout(this.rested, REST)
   }
 
+  /** Whoever has reached the popup is done with the text that lies on the way to it. */
+  private readonly entered = (): void => {
+    this.question++
+    clearTimeout(this.timer)
+    clearTimeout(this.leaving)
+    this.timer = this.pointer = undefined
+  }
+
   private readonly left = (event: PointerEvent): void => {
     const to = event.relatedTarget as Node | null
     if (this.popup.element.contains(to)) return
     if (this.view.canvas.contains(to)) return
+    if (!this.popup.isShown) return this.hide()
+    clearTimeout(this.timer)
+    clearTimeout(this.leaving)
+    this.timer = this.pointer = undefined
+    this.leaving = setTimeout(() => this.hide(), GRACE)
+  }
+
+  /** Other text is under the pointer now, although the pointer has not moved. */
+  private readonly rendered = (): void => {
+    const { pointer, timer, view } = this
+    if (view.scrollTop === this.scrollTop && view.scrollLeft === this.scrollLeft) return
+    this.scrollTop = view.scrollTop
+    this.scrollLeft = view.scrollLeft
+    if (!this.popup.isShown && timer === undefined && !pointer) return
     this.hide()
+    if (!pointer) return
+    this.pointer = pointer
+    this.movedAt = performance.now()
+    this.timer = setTimeout(this.rested, REST)
   }
 
   private readonly rested = (): void => {
@@ -121,6 +167,7 @@ export class Hover {
     const position = view.positionAt(pointer.clientX, pointer.clientY)
     if (this.popup.isShown && position >= this.from && position <= this.to) return
     this.hide()
+    this.pointer = pointer
     const box = view.boxOf(position)
     // Behind the end of a line there is nothing to explain.
     if (!box || pointer.clientX > box.left + view.charWidth || pointer.clientY > box.bottom) return
@@ -182,10 +229,15 @@ export class ServerHover implements HoverSource {
       ...(own.explanation ? [own.explanation] : [])
     ]
     const range = answer?.range
-    const place = problems[0] ?? sections[0]
+    const word = wordAt(text, position)
+    const place = problems[0] ??
+      sections[0] ?? {
+        from: Math.min(word.anchor, word.head),
+        to: Math.max(word.anchor, word.head)
+      }
     return {
-      from: range ? offsetOf(text, range.start) : (place?.from ?? position),
-      to: range ? offsetOf(text, range.end) : (place?.to ?? position),
+      from: range ? offsetOf(text, range.start) : place.from,
+      to: range ? offsetOf(text, range.end) : place.to,
       parts
     }
   }
@@ -194,6 +246,7 @@ export class ServerHover implements HoverSource {
     const { host } = this
     const { message, severity = 1, source, code, codeDescription, relatedInformation } = diagnostic
     const element = document.createElement('div')
+    element.className = 'salp-popup-problem'
     const add = (tag: string, text: string, className = '') => {
       const part = document.createElement(tag)
       part.textContent = text
@@ -201,13 +254,18 @@ export class ServerHover implements HoverSource {
       element.append(part)
       return part
     }
-    const dot = add('span', '', 'salp-popup-severity')
-    dot.style.setProperty('--salp-popup-severity', `var(--salp-code-${SEVERITIES[severity - 1]!})`)
-    add('span', typeof message === 'string' ? message : (message as { value: string }).value)
-    const origin = [source, code].filter(part => part !== undefined).join(' · ')
-    if (origin) add('span', ` ${origin}`, 'salp-popup-source')
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    icon.setAttribute('viewBox', '0 0 16 16')
+    icon.setAttribute('aria-label', SEVERITIES[severity - 1]!)
+    icon.innerHTML = `<path d="${ICONS[severity - 1]!}"/>`
+    icon.style.color = `var(--salp-code-${SEVERITIES[severity - 1]!})`
+    element.append(icon)
+    addWithCode(
+      add('p', ''),
+      typeof message === 'string' ? message : (message as { value: string }).value
+    )
     const { help } = (diagnostic.data ?? {}) as { help?: unknown }
-    if (typeof help === 'string' && help.trim()) add('p', help)
+    if (typeof help === 'string' && help.trim()) addWithCode(add('p', '', 'salp-popup-help'), help)
     for (const { location, message: text } of relatedInformation ?? []) {
       const { uri, range } = location
       const name = decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1))
@@ -217,20 +275,46 @@ export class ServerHover implements HoverSource {
       button.onclick = () => host.openLocations([location])
       line.append(button, ` ${text}`)
     }
-    const href = codeDescription?.href
-    if (href && /^https?:/i.test(href)) {
-      element.append(' ')
-      add('button', 'Documentation').onclick = () => host.openPage(href)
-    }
+    const footer = add('div', '', 'salp-popup-footer')
     if (host.quickFix) {
-      element.append(' ')
-      add('button', 'Quick fix').onclick = () => {
+      const button = document.createElement('button')
+      button.textContent = 'Quick fix'
+      button.onclick = () => {
         this.hide()
         host.quickFix!(from, to)
       }
+      footer.append(button)
     }
+    const href = codeDescription?.href
+    if (href && /^https?:/i.test(href)) {
+      const button = document.createElement('button')
+      button.textContent = 'Documentation'
+      button.onclick = () => host.openPage(href)
+      footer.append(button)
+    }
+    // The name of a rule starts with where it comes from, a number does not.
+    const isRule = typeof code === 'string' && code.includes('/')
+    const origin = isRule ? code : [source, code].filter(part => part !== undefined).join(' ')
+    if (origin) {
+      const name = document.createElement('span')
+      name.className = 'salp-popup-source'
+      name.textContent = origin
+      footer.append(name)
+    }
+    if (!footer.childNodes.length) footer.remove()
     return element
   }
+}
+
+/** Shows what is between backticks as code. */
+function addWithCode(element: HTMLElement, text: string): void {
+  text.split(/`([^`\n]+)`/).forEach((part, index) => {
+    if (index % 2) {
+      const code = document.createElement('code')
+      code.textContent = part
+      element.append(code)
+    } else if (part) element.append(part)
+  })
 }
 
 /** Only shows what the application knows, for an editor without a server. */

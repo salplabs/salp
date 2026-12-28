@@ -15,13 +15,23 @@ const CSS_TEXT = `
 .salp-popup-text pre{margin:0 0 6px;white-space:pre-wrap}
 .salp-popup-text button{all:unset;cursor:pointer;color:var(--salp-popup-link,light-dark(#1d4ed8,#93c5fd))}
 .salp-popup-text button:focus-visible{outline:1px solid}
-.salp-popup-source{color:var(--salp-popup-faded,light-dark(#78716c,#a8a29e))}
-.salp-popup-severity{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--salp-popup-severity)}
-.salp-list{position:relative;width:min(420px,96vw);max-height:264px;overflow-y:auto;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
+.salp-hover::before{content:'';position:absolute;inset:-6px 0;z-index:-1}
+.salp-popup-problem{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;row-gap:4px}
+.salp-popup-problem>*{grid-column:2}
+.salp-popup-problem>svg{grid-column:1;width:16px;height:18px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.salp-popup-problem>p{margin:0}
+.salp-popup-problem code{padding:1px 4px;border-radius:4px;background:color-mix(in srgb,currentColor 9%,transparent);font-size:11px}
+.salp-popup-help,.salp-popup-source{color:var(--salp-popup-faded,light-dark(#78716c,#a8a29e))}
+.salp-popup-footer{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
+.salp-popup-footer button{font-weight:500}
+.salp-popup-footer button:hover{text-decoration:underline}
+.salp-popup-source{font-size:11px;margin-left:auto}
+.salp-list{position:relative;width:min(420px,96vw);max-height:272px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
 .salp-list-row{
   position:absolute;left:4px;right:4px;top:0;height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;box-sizing:border-box;
   border-radius:4px;white-space:pre;contain:strict;cursor:default;font:12px/24px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace
 }
+.salp-list-row:hover{background:var(--salp-popup-hovered,light-dark(#f5f5f4,#38332f))}
 .salp-list-row[aria-selected=true]{background:var(--salp-popup-selected,light-dark(#e0e7ff,#3b3f63))}
 .salp-list-label{flex-shrink:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .salp-list-label mark{background:none;color:var(--salp-popup-match,light-dark(#1d4ed8,#93c5fd));font-weight:600}

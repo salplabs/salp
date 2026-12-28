@@ -85,6 +85,7 @@
   --salp-popup-faded: var(--salp-text-muted);
   --salp-popup-border: light-dark(var(--salp-border), var(--salp-border-accented));
   --salp-popup-selected: var(--salp-surface-elevated);
+  --salp-popup-hovered: color-mix(in oklab, var(--salp-surface-elevated) 55%, transparent);
   --salp-popup-match: var(--salp-accent);
   --salp-popup-link: var(--salp-editor-link, var(--salp-info));
   /* It shows the severities of problems in the colors of the editor. */

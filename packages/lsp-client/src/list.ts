@@ -1,5 +1,7 @@
 const ROW_HEIGHT = 24
 const ROWS_SHOWN = 11
+/** Space above the first and below the last row. */
+const PADDING = 4
 let lastId = 0
 
 /** Fills a row. Its element is reused for other items. */
@@ -36,16 +38,19 @@ export class VirtualList {
     element.addEventListener(
       'scroll',
       () => {
-        if (this.top === element.scrollTop) return
-        this.top = element.scrollTop
+        // Some browsers scroll beyond the ends for a moment, where there are no rows.
+        const end = Math.max(0, this.contentHeight - this.height)
+        const top = Math.max(0, Math.min(element.scrollTop, end))
+        if (this.top === top) return
+        this.top = top
         this.draw()
       },
       { passive: true }
     )
     element.addEventListener('click', event => {
       const y = event.clientY - element.getBoundingClientRect().top + this.top
-      const index = Math.floor(y / ROW_HEIGHT)
-      if (index < this.count) this.onPick(index)
+      const index = Math.floor((y - PADDING) / ROW_HEIGHT)
+      if (index >= 0 && index < this.count) this.onPick(index)
     })
   }
 
@@ -58,11 +63,18 @@ export class VirtualList {
   reset(count: number): void {
     this.count = count
     this.selected = 0
-    const height = Math.min(count, ROWS_SHOWN) * ROW_HEIGHT
-    this.element.style.height = `${height}px`
-    this.spacer.style.height = `${count * ROW_HEIGHT}px`
+    this.element.style.height = `${this.height}px`
+    this.spacer.style.height = `${this.contentHeight}px`
     this.scrollTo(0)
     this.draw()
+  }
+
+  private get height(): number {
+    return Math.min(this.count, ROWS_SHOWN) * ROW_HEIGHT + 2 * PADDING
+  }
+
+  private get contentHeight(): number {
+    return this.count * ROW_HEIGHT + 2 * PADDING
   }
 
   /** Moves the selection. A single step goes around the ends. */
@@ -81,7 +93,8 @@ export class VirtualList {
   private select(index: number): void {
     this.selected = index
     const start = index * ROW_HEIGHT
-    this.scrollTo(Math.max(start - (ROWS_SHOWN - 1) * ROW_HEIGHT, Math.min(start, this.top)))
+    const lowest = start + ROW_HEIGHT + 2 * PADDING - this.height
+    this.scrollTo(Math.max(lowest, Math.min(start, this.top)))
     this.draw()
     this.onSelect(index)
   }
@@ -93,7 +106,7 @@ export class VirtualList {
   }
 
   private draw(): void {
-    const first = Math.floor(this.top / ROW_HEIGHT)
+    const first = Math.max(0, Math.floor((this.top - PADDING) / ROW_HEIGHT))
     // One more than fits, because the first and the last may both be cut off.
     const last = Math.min(this.count, first + ROWS_SHOWN + 1)
     while (this.rows.length < Math.min(this.count, ROWS_SHOWN + 1)) this.addRow()
@@ -101,7 +114,7 @@ export class VirtualList {
     for (let index = first; index < last; index++) {
       const row = this.rows[index % this.rows.length]!
       row.element.hidden = false
-      row.element.style.transform = `translateY(${index * ROW_HEIGHT}px)`
+      row.element.style.transform = `translateY(${index * ROW_HEIGHT + PADDING}px)`
       row.element.setAttribute('aria-selected', String(index === this.selected))
       this.render(row, index)
     }
