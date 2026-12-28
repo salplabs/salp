@@ -1,4 +1,5 @@
 import { it } from 'vite-plus/test'
+import { LineLayout } from '../src/layout/lineLayout'
 import { MarkBuffer, MarkSet } from '../src/marks/markSet'
 import { Text } from '../src/text/text'
 
@@ -42,3 +43,31 @@ it.runIf(isEnabled)(
   },
   60_000
 )
+
+it.runIf(isEnabled)('line heights', () => {
+  const text = Text.of(`${' '.repeat(23)}\n`.repeat(1_000_000))
+  const layout = new LineLayout(20, text.lines)
+  for (let line = 0; line < 1_000_000; line += 10) layout.setRows(line, 3)
+  const newline = [{ from: 12_000_000, to: 12_000_000, insert: Text.of('\n') }]
+  const letter = [{ from: 12_000_000, to: 12_000_000, insert: Text.of('x') }]
+  const name = '100,000 wrapped lines: '
+  let y = 0
+  const visit = () => {
+    y = layout.topOf(500_000)
+    for (let count = 0; count < 50; count++) y = layout.topOf(layout.lineAt(y) + 1)
+  }
+  visit()
+  measure(`${name}place those on a screen`, visit)
+  measure(`${name}type a character`, () => {
+    layout.apply({ before: text, after: text, changes: letter })
+    visit()
+  })
+  measure(
+    `${name}insert a line`,
+    () => {
+      layout.apply({ before: text, after: text, changes: newline })
+      visit()
+    },
+    5
+  )
+})
