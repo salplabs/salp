@@ -10,6 +10,8 @@ export interface Language extends Lexer {
   isBlockComment?(state: number): boolean
   /** Brackets and quotes that are closed when they are typed, each followed by its closing one. */
   readonly pairs?: string
+  /** What one level of indentation is, if the language does not leave that to the project. */
+  readonly indentUnit?: string
   /**
    * What Enter does at a caret or selection, or null for the usual new line. `isSmart` is false when
    * the user asks for nothing but a new line, with Shift.

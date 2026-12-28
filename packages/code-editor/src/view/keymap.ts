@@ -148,7 +148,7 @@ const setFold =
 const newline = editing((view, extend) => insertNewline(view.model, view.indentation, !extend))
 const indent = (isOutdent: boolean | undefined, always: boolean) =>
   editing((view, extend) =>
-    indentSelection(view.model, view.indentUnit, isOutdent ?? extend, always)
+    indentSelection(view.model, view.indentation.unit, isOutdent ?? extend, always)
   )
 
 /** Commands that an application can offer in menus and give other keys. */

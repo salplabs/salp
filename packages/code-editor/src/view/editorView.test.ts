@@ -141,7 +141,9 @@ it('points out characters that cannot be seen', () => {
 })
 
 it('shows white space, and the guide of the block around the caret', () => {
-  const { model, view } = create('{\n  "a": {\n    "b": 1,\n    "c": 2\n  }\n}', { whitespace: true })
+  const { model, view } = create('{\n  "a": {\n    "b": 1,\n    "c": 2\n  }\n}', {
+    whitespace: true
+  })
   model.select(singleSelection(20))
   view.flush()
   const boxes = [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')]

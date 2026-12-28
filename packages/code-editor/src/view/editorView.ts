@@ -253,7 +253,7 @@ export class EditorView {
   }
 
   get indentation(): Indentation {
-    return { unit: this.indentUnit, tabSize: this.tabSize }
+    return { unit: this.model.language.indentUnit ?? this.indentUnit, tabSize: this.tabSize }
   }
 
   /** Lines that fit on the screen, less one that stays visible when paging. */
