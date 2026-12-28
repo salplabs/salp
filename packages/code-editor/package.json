@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "vp dev --config demo/vite.config.mjs",
+    "bench": "VITE_BENCH=1 vp test --config ../../vite.config.ts core.bench.test --silent=false --disableConsoleIntercept",
     "build:demo": "vp build --config demo/vite.config.mjs",
     "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
     "typecheck": "tsc --noEmit"
