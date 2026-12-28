@@ -837,12 +837,15 @@ export class EditorView {
     const top = this.dom.scrollTop
     const left = this.dom.scrollLeft
     const { offset } = this.vertical
+    const { offset: oldLeft } = this.horizontal
     const newTop = this.vertical.scrolled(top)
     const newLeft = this.horizontal.scrolled(left)
     if (newTop !== null) this.dom.scrollTop = newTop
     if (newLeft !== null) this.dom.scrollLeft = newLeft
     if (this.vertical.offset !== offset)
       this.scrollDirection = this.vertical.offset > offset ? 1 : -1
+    // The last frame scrolled here itself, for example to follow the caret, and shows it already.
+    else if (this.horizontal.offset === oldLeft && !this.frame) return
     // Scroll events arrive right before the frame that shows them.
     this.render()
   }
