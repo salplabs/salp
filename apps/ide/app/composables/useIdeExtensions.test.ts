@@ -15,9 +15,12 @@ afterEach(() => {
 describe('applyIdeTheme', () => {
   it('cross-fades theme switches but applies repeats and the startup theme directly', () => {
     const transitions: Array<() => void> = []
+    let skipped = 0
     const transition = (update: () => void) => {
       transitions.push(update)
       update()
+      const running = new Promise<void>(() => {})
+      return { ready: running, finished: running, skipTransition: () => skipped++ }
     }
     Object.assign(document, { startViewTransition: transition })
     try {
@@ -28,6 +31,11 @@ describe('applyIdeTheme', () => {
       applyIdeTheme({ ...base, chrome: { glow: '#ef6f6c38' } })
       expect(transitions).toHaveLength(1)
       expect(root.style.getPropertyValue('--salp-shell-glow')).toBe('#ef6f6c38')
+      // Scrolling moves the live workbench away from the picture that fades.
+      expect(skipped).toBe(0)
+      document.body.dispatchEvent(new Event('scroll'))
+      document.body.dispatchEvent(new Event('scroll'))
+      expect(skipped).toBe(1)
       root.dataset.salpRestoring = ''
       applyIdeTheme(base)
       expect(transitions).toHaveLength(1)

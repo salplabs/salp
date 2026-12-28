@@ -170,8 +170,22 @@ export function applyIdeTheme(theme: ThemeDocument): void {
     !('salpRestoring' in document.documentElement.dataset) &&
     typeof document.startViewTransition === 'function'
   )
-    document.startViewTransition(apply)
+    crossFade(apply)
   else apply()
+}
+
+/**
+ * The fade shows a still picture of the old workbench over the live one. Once something scrolls,
+ * for example with momentum left from before, the two no longer match, so the fade ends there.
+ */
+function crossFade(apply: () => void): void {
+  const transition = document.startViewTransition(apply)
+  const stop = () => transition.skipTransition()
+  document.addEventListener('scroll', stop, { capture: true, once: true, passive: true })
+  const finish = () => document.removeEventListener('scroll', stop, true)
+  // Both promises fail when the fade is skipped, also by the browser, for example in a hidden window.
+  transition.ready.catch(() => {})
+  transition.finished.then(finish, finish)
 }
 
 function applyThemeScope(scope: ReturnType<typeof createThemeScope>, theme: ThemeDocument) {
