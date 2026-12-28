@@ -3,7 +3,8 @@ import {
   createActionRegistry,
   type ActionContext,
   type IdeAction,
-  type IdeActionGroup
+  type IdeActionGroup,
+  type PressedKeys
 } from '~/utils/actions'
 
 export function useIdeActions(options: {
@@ -42,8 +43,8 @@ export function useIdeActions(options: {
     })
   }
 
-  function keybindTargets(contextOverride?: Partial<ActionContext>) {
-    return registry.keybindTargets({
+  function keybindTargets(pressed: PressedKeys, contextOverride?: Partial<ActionContext>) {
+    return registry.keybindTargets(pressed, {
       ...(options.currentContext?.() ?? options.context()),
       ...contextOverride
     })

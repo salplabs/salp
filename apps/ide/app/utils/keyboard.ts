@@ -28,8 +28,17 @@ const KEYBOARD_CODE_KEYS: Record<string, string> = {
 
 export function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+  const platform = navigator.platform || navigator.userAgent
+  // Asked for every key, of the same string.
+  if (platform !== knownPlatform) {
+    knownPlatform = platform
+    isKnownMac = /Mac|iPhone|iPad|iPod/.test(platform)
+  }
+  return isKnownMac
 }
+
+let knownPlatform = ''
+let isKnownMac = false
 
 /** Native controls own their keyboard behavior instead of app shortcuts. */
 export function isNativeInputTag(tagName: string): boolean {
@@ -86,8 +95,8 @@ export function selectAllUiInput(target: EventTarget | null): boolean {
 }
 
 export function keyFromKeyboardCode(code: string): string | undefined {
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
-  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (code.length === 4 && code.startsWith('Key')) return code[3]!.toLowerCase()
+  if (code.length === 6 && code.startsWith('Digit')) return code[5]
   return KEYBOARD_CODE_KEYS[code]
 }
 
@@ -107,7 +116,8 @@ export function normalizeKeyboardShortcut(
 ): NormalizedKeyboardShortcut {
   const explicitAlt = hasAltModifier(event)
   const altGr = !mac && event.ctrlKey && explicitAlt
-  const codeKey = keyFromKeyboardCode(event.code)
+  // Events that scripts send often lack it.
+  const codeKey = event.code ? keyFromKeyboardCode(event.code) : undefined
 
   if (!codeKey || altGr || event.key.length !== 1) {
     return { key: event.key, alt: explicitAlt, changed: false }

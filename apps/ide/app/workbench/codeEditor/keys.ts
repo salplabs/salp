@@ -1,5 +1,10 @@
 import { editorCommands, runCommand, type EditorView } from '@salpland/code-editor'
-import { eventMatchesKeybind, onKeybindChange, type ActionKeybind } from '../../utils/actions'
+import {
+  onKeybindChange,
+  pressedKeys,
+  pressesKeybind,
+  type ActionKeybind
+} from '../../utils/actions'
 import { isMacPlatform, normalizedKeyboardEvent } from '../../utils/keyboard'
 import type { CodeEditor } from './codeEditor'
 import {
@@ -33,9 +38,10 @@ function boundCommands(): readonly BoundCommand[] {
 
 /** Runs the commands whose keys the user can change. */
 function runConfigured(view: EditorView, event: KeyboardEvent, mac: boolean): boolean {
+  const pressed = pressedKeys(event, mac)
   for (const { meta, name, keybinds } of boundCommands())
     for (const keybind of keybinds)
-      if (eventMatchesKeybind(event, keybind, mac))
+      if (pressesKeybind(pressed, keybind))
         // The second stroke of a chord is never text, even if the command has nothing to do.
         return runCommand(view, editorCommands[name]) || !!meta.preventDefault || !!keybind.second
   return false

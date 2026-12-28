@@ -2401,15 +2401,18 @@ export function useIdeIndexPage() {
   const stopEditorTargets = onKeybindChange(() => {
     editorTargets = undefined
   })
-  const chords = createKeybindChords((event, first) => {
+  const chords = createKeybindChords((event, pressed) => {
     const target = event.target instanceof Element ? event.target : null
-    return [
-      // The editor's text comes first, as with single strokes; its panels run no editor commands.
-      ...(target?.closest('.salp-code-content') ? (editorTargets ??= editorKeybindTargets()) : []),
-      ...(first || acceptsAppShortcut(event)
-        ? ideActions.keybindTargets(event, { editorFocused: isFocusedEditorTarget(target) })
-        : [])
-    ]
+    // The editor's text comes first, as with single strokes; its panels run no editor commands.
+    const inEditor = target?.closest('.salp-code-content')
+      ? (editorTargets ??= editorKeybindTargets())
+      : []
+    // Typing ends here.
+    if (!pressed.first && !acceptsAppShortcut(event)) return inEditor
+    const inApp = ideActions.keybindTargets(event, pressed, {
+      editorFocused: isFocusedEditorTarget(target)
+    })
+    return inApp.length ? [...inEditor, ...inApp] : inEditor
   })
   let stopChords: (() => void) | undefined
   async function onKeydown(event: KeyboardEvent) {

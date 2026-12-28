@@ -550,35 +550,63 @@ export function markChordEvent(event: KeyboardEvent, first: KeybindStroke) {
   ;(event as ChordEvent)[CHORD_START] = first
 }
 
+/** What an event presses, read once because every shortcut is compared with it. */
+export type PressedKeys = {
+  /** A shortcut with the same number has the same modifiers; `-1` equals none. */
+  readonly modifiers: number
+  readonly key: string
+  /** The stroke before this one if the tracker marked the event as the end of a chord. */
+  readonly first: KeybindStroke | undefined
+}
+
+export function pressedKeys(event: KeyboardEvent, mac = isMacPlatform()): PressedKeys {
+  // `primary` is the cross-platform application modifier: Command on Apple
+  // platforms, Control elsewhere. The other modifier must remain distinct;
+  // otherwise Ctrl+S would trigger a Cmd+S action on macOS.
+  const secondary = mac ? event.ctrlKey : event.metaKey
+  const { key, alt } = normalizeKeyboardShortcut(event, mac)
+  return {
+    modifiers: secondary
+      ? -1
+      : packModifiers(mac ? event.metaKey : event.ctrlKey, event.shiftKey, alt),
+    key: key.toLowerCase(),
+    first: (event as ChordEvent)[CHORD_START]
+  }
+}
+
+function packModifiers(primary: boolean, shift: boolean, alt: boolean): number {
+  return (primary ? 1 : 0) | (shift ? 2 : 0) | (alt ? 4 : 0)
+}
+
+/** Whether the keys are this one stroke, whatever came before it. */
+export function pressesStroke(pressed: PressedKeys, bind: KeybindStroke): boolean {
+  return (
+    packModifiers(!!bind.primary, !!bind.shift, !!bind.alt) === pressed.modifiers &&
+    bind.key.length === pressed.key.length &&
+    bind.key.toLowerCase() === pressed.key
+  )
+}
+
 /** Matches single strokes, and chords once the tracker marked the event as their second stroke. */
+export function pressesKeybind(pressed: PressedKeys, bind: ActionKeybind): boolean {
+  const { first } = pressed
+  if (!first || !bind.second) return !first && !bind.second && pressesStroke(pressed, bind)
+  return pressesStroke(pressed, bind.second) && sameStroke(first, bind)
+}
+
+/** For a single shortcut. Whoever compares several reads the keys once instead. */
 export function eventMatchesKeybind(
   event: KeyboardEvent,
   bind: ActionKeybind,
   mac = isMacPlatform()
 ): boolean {
-  const first = (event as ChordEvent)[CHORD_START]
-  if (!first || !bind.second) return !first && !bind.second && eventMatchesStroke(event, bind, mac)
-  return sameStroke(first, bind) && eventMatchesStroke(event, bind.second, mac)
+  return pressesKeybind(pressedKeys(event, mac), bind)
 }
 
-export function eventMatchesStroke(
-  event: KeyboardEvent,
-  bind: KeybindStroke,
-  mac = isMacPlatform()
-): boolean {
-  // `primary` is the cross-platform application modifier: Command on Apple
-  // platforms, Control elsewhere. The other modifier must remain distinct;
-  // otherwise Ctrl+S would trigger a Cmd+S action on macOS.
-  const primary = mac ? event.metaKey : event.ctrlKey
-  const secondary = mac ? event.ctrlKey : event.metaKey
-  const normalized = normalizeKeyboardShortcut(event, mac)
-  return (
-    !!bind.primary === primary &&
-    !secondary &&
-    !!bind.shift === event.shiftKey &&
-    !!bind.alt === normalized.alt &&
-    normalized.key.toLowerCase() === bind.key.toLowerCase()
-  )
+const titleOrder = new Intl.Collator()
+
+function byTitle(left: IdeAction, right: IdeAction): number {
+  return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
 }
 
 export function createActionRegistry() {
@@ -638,9 +666,7 @@ export function createActionRegistry() {
         unique.set(action.id, action)
       }
     })
-    return [...unique.values()].sort((a, b) =>
-      resolveActionValue(a.title, '').localeCompare(resolveActionValue(b.title, ''))
-    )
+    return [...unique.values()].sort(byTitle)
   }
 
   function enabled(ctx: ActionContext): IdeAction[] {
@@ -724,29 +750,39 @@ export function createActionRegistry() {
     return action ? invokeAction(action, ctx) : false
   }
 
-  /** Every available action with its shortcuts, for the chord tracker. */
-  function keybindTargets(ctx: ActionContext): KeybindTarget[] {
-    return enabled(ctx)
-      .filter(action => action.run)
-      .map(action => ({
-        keybinds: resolveKeybinds(action),
-        customized: hasKeybindOverride(action.keybindId ?? action.id),
-        run: () => void invokeAction(action, ctx)
-      }))
+  /**
+   * The available actions with a shortcut that `matches`, in the order of the list. Few do, so
+   * the others are neither asked whether they are available nor sorted by their titles.
+   */
+  function bound(ctx: ActionContext, matches: (bind: ActionKeybind) => boolean): IdeAction[] {
+    const seen = new Set<string>()
+    const found: IdeAction[] = []
+    visitCommandLeaves(action => {
+      if (action.surfaces?.command === false || seen.has(action.id)) return
+      seen.add(action.id)
+      if (action.run && resolveKeybinds(action).some(matches) && actionIsAvailable(action, ctx))
+        found.push(action)
+    })
+    return found.length > 1 ? found.sort(byTitle) : found
+  }
+
+  /** The available actions that `pressed` runs, or whose chord it begins, for the chord tracker. */
+  function keybindTargets(pressed: PressedKeys, ctx: ActionContext): KeybindTarget[] {
+    return bound(ctx, bind =>
+      pressed.first ? pressesKeybind(pressed, bind) : pressesStroke(pressed, bind)
+    ).map(action => ({
+      keybinds: resolveKeybinds(action),
+      customized: hasKeybindOverride(action.keybindId ?? action.id),
+      run: () => void invokeAction(action, ctx)
+    }))
   }
 
   async function handleKeydown(event: KeyboardEvent, ctx: ActionContext): Promise<boolean> {
-    const mac = isMacPlatform()
-    for (const action of enabled(ctx)) {
-      if (
-        !action.run ||
-        !resolveKeybinds(action).some(bind => eventMatchesKeybind(event, bind, mac))
-      )
-        continue
-      event.preventDefault()
-      return invokeAction(action, ctx)
-    }
-    return false
+    const pressed = pressedKeys(event)
+    const [action] = bound(ctx, bind => pressesKeybind(pressed, bind))
+    if (!action) return false
+    event.preventDefault()
+    return invokeAction(action, ctx)
   }
 
   return {
