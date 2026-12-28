@@ -59,7 +59,24 @@ const hide = view.showMarks(problems)
 
 This leaves out what the browser and GPU do afterwards. Compressed, the core is 29 KB and the WebGPU renderer 6 KB.
 
-Keep a keystroke below 1 ms with everything on, and the core below 40 KB compressed.
+### Limits
+
+Tests fail when typing, scrolling or jumping takes 1 ms with everything on, when opening a file of 1 MB takes 5 ms or 3 MB of memory, or when the core reaches 40 KB compressed.
+
+`pnpm bench:browser` measures the same in a real browser, along with the first opening after a page loads, and fails beyond `bench/limits.json`. Run it before and after a change to a hot path; `--dom` measures the page renderer. Only raise a limit as a decision of its own.
+
+| WebGPU, whole main thread | Measured | Limit  |
+| ------------------------- | -------- | ------ |
+| Open 1 MB, first time     | 22 ms    | 30 ms  |
+| Open 1 MB, next time      | 3 ms     | 5 ms   |
+| Open 20 MB, next time     | 14 ms    | 20 ms  |
+| Memory with 1 MB open     | 1.5 MB   | 2.5 MB |
+| Type                      | 0.6 ms   | 1 ms   |
+| Scroll by a line          | 0.5 ms   | 1 ms   |
+| Jump 3 pages              | 0.5 ms   | 1 ms   |
+| Jump 3 pages in 20 MB     | 0.8 ms   | 1.2 ms |
+
+Call `connectGpu()` from `@salpland/code-editor/gpu` while the application starts, so the first editor does not wait for the GPU.
 
 ## WebGPU
 

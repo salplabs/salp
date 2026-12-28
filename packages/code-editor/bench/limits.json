@@ -1,0 +1,24 @@
+{
+  "gpu": {
+    "open 1 MB, first time: total": 30,
+    "open 1 MB, next time": 5,
+    "open 20 MB, next time": 20,
+    "memory with 1 MB open": 2.5,
+    "type": 1,
+    "scroll by a line": 1,
+    "jump 3 pages": 1,
+    "type in 20 MB": 1,
+    "jump 3 pages in 20 MB": 1.2
+  },
+  "dom": {
+    "open 1 MB, first time: total": 30,
+    "open 1 MB, next time": 7,
+    "open 20 MB, next time": 22,
+    "memory with 1 MB open": 2.5,
+    "type": 4.5,
+    "scroll by a line": 5,
+    "jump 3 pages": 4.5,
+    "type in 20 MB": 4.5,
+    "jump 3 pages in 20 MB": 8
+  }
+}

@@ -1,3 +1,7 @@
+/** Bytes per box: left, top, width and height with 16 bits each, then the glyph and the paint. */
+export const BOX_SIZE = 16
+/** 32-bit numbers per glyph: where it is in its row and its color in the lowest byte, the glyph. */
+export const GLYPH_FIELDS = 2
 export const COLORS = 256
 /** Bytes of the settings: the size of the surface, the height of a row, the scale, the colors. */
 export const SETTINGS_SIZE = 16 + COLORS * 16

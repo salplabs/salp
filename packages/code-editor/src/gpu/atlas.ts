@@ -23,7 +23,10 @@ export const NO_GLYPH = 0
 export class GlyphAtlas {
   /** Replaced by a larger one when it is full. */
   texture: GPUTexture
-  height = 0
+  /** Surfaces that draw with these glyphs. */
+  users = 0
+  /** Goes up when all glyphs lose their places. */
+  generation = 1
   /** Set when a glyph did not fit the largest texture, which means that the frame has to be drawn again. */
   overflowed = false
 
@@ -34,14 +37,31 @@ export class GlyphAtlas {
   private nextLine = 0
   /** Glyphs of the current line that start before this are in the texture already. */
   private sentLeft = 0
-  private baseline = 0
-  private scale = 1
-  /** The line of the texture that is being filled. */
-  private readonly canvas = document.createElement('canvas')
-  private readonly context = this.canvas.getContext('2d', { willReadFrequently: true })!
+  private readonly baseline: number
+  /**
+   * The line of the texture that is being filled. The first canvas in the page would take over 20 ms
+   * to start, one outside of it takes 2.
+   */
+  private readonly context: OffscreenCanvasRenderingContext2D
 
-  constructor(private readonly device: GPUDevice) {
+  /** All sizes are in device pixels. */
+  constructor(
+    private readonly device: GPUDevice,
+    font: string,
+    readonly height: number,
+    private readonly scale: number
+  ) {
     this.texture = this.createTexture(HEIGHT)
+    const context = new OffscreenCanvas(WIDTH, height).getContext('2d', {
+      willReadFrequently: true
+    })!
+    this.context = context
+    context.font = font
+    context.fontKerning = 'none'
+    context.fillStyle = '#fff'
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
+      context.measureText('0')
+    this.baseline = Math.round((height - ascent - descent) / 2 + ascent)
   }
 
   private createTexture(height: number): GPUTexture {
@@ -63,25 +83,10 @@ export class GlyphAtlas {
     texture.destroy()
   }
 
-  configure(style: CSSStyleDeclaration, lineHeight: number, scale: number): void {
-    this.scale = scale
-    this.height = Math.round(lineHeight * scale)
-    this.canvas.width = WIDTH
-    this.canvas.height = this.height
-    const { context } = this
-    context.font = `${parseFloat(style.fontSize) * scale}px ${style.fontFamily}`
-    context.fontKerning = 'none'
-    context.fillStyle = '#fff'
-    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
-      context.measureText('0')
-    this.baseline = Math.round((this.height - ascent - descent) / 2 + ascent)
-    this.advances.clear()
-    this.reset()
-  }
-
   reset(): void {
     this.nextLeft = this.nextLine = this.sentLeft = 0
     this.overflowed = false
+    this.generation++
     this.ascii.fill(NO_GLYPH)
     this.clusters.clear()
   }

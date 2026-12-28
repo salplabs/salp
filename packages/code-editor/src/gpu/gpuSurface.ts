@@ -3,21 +3,19 @@ import { labelColumns, type Label } from '../view/labels'
 import { BACKGROUND, LABEL, MOST_COLORS, PALETTE } from '../view/palette'
 import type { Row } from '../view/row'
 import type { Surface, SurfaceMetrics } from '../view/surface'
-import { GLYPH_OFFSET, GlyphAtlas, SUBPIXELS } from './atlas'
+import { GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
+import { connectGpu, releaseAtlas, useAtlas, type Gpu } from './gpu'
 import {
+  BOX_SIZE,
   COLORS,
   FRAME_HEADER,
   FRAME_SIZE,
+  GLYPH_FIELDS,
   glyphWidth,
   MAX_ROWS,
-  SETTINGS_SIZE,
-  SHADER
+  SETTINGS_SIZE
 } from './shader'
 
-/** Bytes per box: left, top, width and height with 16 bits each, then the glyph and the paint. */
-const BOX_SIZE = 16
-/** 32-bit numbers per glyph: where it is in its row and its color in the lowest byte, the glyph. */
-const GLYPH_FIELDS = 2
 /** Rows up to this length are prepared whole; longer ones only around the visible columns. */
 const LONGEST_WHOLE_ROW = 256
 /** Columns that are prepared on both sides of those that are visible. */
@@ -49,13 +47,16 @@ export class GpuSurface implements Surface {
   scale = 0
 
   private readonly context: GPUCanvasContext
-  private readonly layout: GPUBindGroupLayout
-  private readonly boxPipeline: GPURenderPipeline
-  private readonly glyphPipeline: GPURenderPipeline
+  private readonly device: GPUDevice
   private readonly settings: GPUBuffer
-  private readonly atlas: GlyphAtlas
-  private readonly target: GPURenderPassColorAttachment
-  private readonly pass: GPURenderPassDescriptor
+  /** Shared with other surfaces. Set with the font, before the first frame. */
+  private atlas!: GlyphAtlas
+  /** Reused for every frame, with the texture that the frame draws to. */
+  private readonly target = {
+    loadOp: 'clear',
+    storeOp: 'store'
+  } as unknown as GPURenderPassColorAttachment
+  private readonly pass: GPURenderPassDescriptor = { colorAttachments: [this.target] }
   private isDisposed = false
 
   /** Everything that changes with a frame, sent at once: the places of the rows, then the boxes. */
@@ -63,7 +64,7 @@ export class GpuSurface implements Surface {
   /** The same memory for the 16-bit numbers of boxes. */
   private frame16 = new Int16Array(this.frame.buffer)
   private frameBuffer: GPUBuffer
-  private bindings: GPUBindGroup
+  private bindings: GPUBindGroup | undefined
   private boundTexture: GPUTexture | undefined
   private boxes = 0
   private boxesBelowText = 0
@@ -84,6 +85,7 @@ export class GpuSurface implements Surface {
   private readonly coveredTo = new Float64Array(MAX_ROWS)
   /** Rows that were prepared in another generation have outdated glyphs. */
   private generation = 1
+  private atlasGeneration = 0
 
   private metrics: SurfaceMetrics = {
     width: 0,
@@ -100,79 +102,27 @@ export class GpuSurface implements Surface {
 
   /** Returns null where WebGPU is not available. `onLost` runs when the GPU stops working. */
   static async create(onLost?: () => void): Promise<GpuSurface | null> {
-    if (typeof navigator === 'undefined' || !navigator.gpu) return null
-    const adapter = await navigator.gpu.requestAdapter()
-    if (!adapter) return null
-    const device = await adapter.requestDevice()
-    const surface = new GpuSurface(device)
-    // WebKit gives the same reason for a crash as for `destroy`, so the reason is no help.
-    void device.lost.then(() => surface.isDisposed || onLost?.())
+    const gpu = await connectGpu()
+    if (!gpu) return null
+    const surface = new GpuSurface(gpu)
+    void gpu.device.lost.then(() => surface.isDisposed || onLost?.())
     return surface
   }
 
-  private constructor(private readonly device: GPUDevice) {
+  private constructor(private readonly gpu: Gpu) {
+    const { device, format } = gpu
+    this.device = device
     this.element.className = 'salp-code-surface'
     this.element.setAttribute('aria-hidden', 'true')
     this.context = this.element.getContext('webgpu')!
-    const format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format, alphaMode: 'opaque' })
-    this.atlas = new GlyphAtlas(device)
-    const { VERTEX, FRAGMENT } = GPUShaderStage
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
-        { binding: 1, visibility: FRAGMENT, texture: {} },
-        { binding: 2, visibility: VERTEX, buffer: {} }
-      ]
-    })
-    const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] })
-    const module = device.createShaderModule({ code: SHADER })
-    const createPipeline = (
-      entryPoint: string,
-      arrayStride: number,
-      attributes: GPUVertexAttribute[]
-    ) =>
-      device.createRenderPipeline({
-        layout,
-        vertex: {
-          module,
-          entryPoint,
-          buffers: [{ arrayStride, stepMode: 'instance', attributes }]
-        },
-        fragment: {
-          module,
-          targets: [
-            {
-              format,
-              blend: {
-                color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-                alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-              }
-            }
-          ]
-        },
-        primitive: { topology: 'triangle-strip' }
-      })
-    this.boxPipeline = createPipeline('box', BOX_SIZE, [
-      { shaderLocation: 0, offset: 0, format: 'sint16x4' },
-      { shaderLocation: 1, offset: 8, format: 'uint32' },
-      { shaderLocation: 2, offset: 12, format: 'uint32' }
-    ])
-    this.glyphPipeline = createPipeline('glyph', GLYPH_FIELDS * 4, [
-      { shaderLocation: 0, offset: 0, format: 'sint32' },
-      { shaderLocation: 1, offset: 4, format: 'uint32' }
-    ])
     this.settings = device.createBuffer({
       size: SETTINGS_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     })
     this.frameBuffer = this.createBuffer(this.frame)
-    this.bindings = this.bind()
     this.glyphs = this.createGlyphs()
     this.glyphBuffer = this.createBuffer(this.glyphs)
-    // Reused for every frame, with the view that the frame draws to.
-    this.target = { view: this.atlas.texture.createView(), loadOp: 'clear', storeOp: 'store' }
-    this.pass = { colorAttachments: [this.target] }
   }
 
   configure(host: HTMLElement, metrics: SurfaceMetrics): void {
@@ -183,7 +133,9 @@ export class GpuSurface implements Surface {
     element.style.height = `${metrics.height}px`
     element.width = Math.max(1, Math.round(metrics.width * scale))
     element.height = Math.max(1, Math.round(metrics.height * scale))
-    this.atlas.configure(getComputedStyle(host), metrics.lineHeight, scale)
+    const { atlas: old } = this
+    this.atlas = useAtlas(this.gpu, getComputedStyle(host), metrics.lineHeight, scale)
+    if (old) releaseAtlas(this.gpu, old)
     // Widths and glyphs depend on the font.
     this.layouts = new WeakMap()
     this.generation++
@@ -192,9 +144,8 @@ export class GpuSurface implements Surface {
     settings[1] = element.height
     settings[2] = this.atlas.height
     settings[3] = Math.max(1, Math.round(scale))
-    PALETTE.forEach((name, index) =>
-      settings.set(readColor(host, `var(--salp-code-${name})`), 4 + index * 4)
-    )
+    const colors = PALETTE.map(name => `var(--salp-code-${name}, gray)`)
+    settings.set(readColors(host, colors), 4)
     this.host = host
     this.colors.clear()
     this.device.queue.writeBuffer(this.settings, 0, settings)
@@ -204,8 +155,9 @@ export class GpuSurface implements Surface {
 
   begin(left: number): void {
     // Glyphs of the last frame did not fit. Those of this one get the whole atlas.
-    if (this.atlas.overflowed) {
-      this.atlas.reset()
+    if (this.atlas.overflowed) this.atlas.reset()
+    if (this.atlasGeneration !== this.atlas.generation) {
+      this.atlasGeneration = this.atlas.generation
       this.generation++
     }
     this.left = left * this.scale
@@ -272,7 +224,7 @@ export class GpuSurface implements Surface {
     const color = MOST_COLORS + (this.colors.size % (COLORS - MOST_COLORS))
     for (const [old, index] of this.colors) if (index === color) this.colors.delete(old)
     this.colors.set(css, color)
-    const values = new Float32Array(readColor(this.host!, css))
+    const values = readColors(this.host!, [css])
     this.device.queue.writeBuffer(this.settings, 16 + color * 16, values)
     return color
   }
@@ -300,16 +252,16 @@ export class GpuSurface implements Surface {
     target.view = this.context.getCurrentTexture().createView()
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass(this.pass)
-    pass.setBindGroup(0, this.bindings)
+    pass.setBindGroup(0, this.bindings!)
     if (boxesBelowText) {
-      pass.setPipeline(this.boxPipeline)
+      pass.setPipeline(this.gpu.boxPipeline)
       pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
       pass.draw(4, boxesBelowText)
     }
-    pass.setPipeline(this.glyphPipeline)
+    pass.setPipeline(this.gpu.glyphPipeline)
     pass.setVertexBuffer(0, this.glyphBuffer)
     pass.draw(4, slots * this.glyphsPerRow)
-    pass.setPipeline(this.boxPipeline)
+    pass.setPipeline(this.gpu.boxPipeline)
     pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
     pass.draw(4, boxes - boxesBelowText, 0, boxesBelowText)
     pass.end()
@@ -337,7 +289,11 @@ export class GpuSurface implements Surface {
   dispose(): void {
     this.isDisposed = true
     this.element.remove()
-    this.device.destroy()
+    this.context.unconfigure()
+    this.settings.destroy()
+    this.frameBuffer.destroy()
+    this.glyphBuffer.destroy()
+    if (this.atlas) releaseAtlas(this.gpu, this.atlas)
   }
 
   private createBuffer(content: Int32Array): GPUBuffer {
@@ -350,7 +306,7 @@ export class GpuSurface implements Surface {
   private bind(): GPUBindGroup {
     this.boundTexture = this.atlas.texture
     return this.device.createBindGroup({
-      layout: this.layout,
+      layout: this.gpu.layout,
       entries: [
         { binding: 0, resource: { buffer: this.settings } },
         { binding: 1, resource: this.boundTexture.createView() },
@@ -542,18 +498,26 @@ export class GpuSurface implements Surface {
   }
 }
 
-const colorCanvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
-
-/** A color of the page with its red, green and blue multiplied by its alpha. */
-function readColor(host: HTMLElement, css: string): [number, number, number, number] {
+/** Colors of the page, each with its red, green and blue multiplied by its alpha. */
+function readColors(host: HTMLElement, colors: readonly string[]): Float32Array<ArrayBuffer> {
   const probe = document.createElement('i')
-  probe.style.color = css
+  // Mixing a color with itself turns any notation into numbers of sRGB, and one property can hold
+  // all colors. A canvas could convert them as well, but starting one takes longer than all else.
+  const mixes = colors.map(color => `color-mix(in srgb, ${color}, ${color})`)
+  probe.style.backgroundImage = `linear-gradient(${mixes.join()}, #000)`
   host.append(probe)
-  colorCanvas.clearRect(0, 0, 1, 1)
-  colorCanvas.fillStyle = getComputedStyle(probe).color
-  colorCanvas.fillRect(0, 0, 1, 1)
+  const { backgroundImage } = getComputedStyle(probe)
   probe.remove()
-  const [red, green, blue, alpha] = colorCanvas.getImageData(0, 0, 1, 1).data
-  const opacity = alpha! / 255
-  return [(red! / 255) * opacity, (green! / 255) * opacity, (blue! / 255) * opacity, opacity]
+  const values = new Float32Array(colors.length * 4)
+  let at = 0
+  for (const [, channels] of backgroundImage.matchAll(/color\(srgb ([^)]+)\)/g)) {
+    const [red, green, blue, alpha = 1] = channels!
+      .split(/[\s/]+/)
+      .map(channel => Math.min(1, Math.max(0, parseFloat(channel) || 0)))
+    values[at++] = red! * alpha
+    values[at++] = green! * alpha
+    values[at++] = blue! * alpha
+    values[at++] = alpha
+  }
+  return values
 }
