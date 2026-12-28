@@ -15,7 +15,7 @@ export function createAssetKindResolver() {
       return 'particle'
     }
     // Particle JSON is not required to live in a particles/ directory.
-    if (source && /["']?particle_effect["']?\s*:/i.test(source)) {
+    if (source?.includes('particle_effect') && /particle_effect["']?\s*:/.test(source)) {
       knownParticlePaths.add(path)
       return 'particle'
     }

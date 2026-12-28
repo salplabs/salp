@@ -9,6 +9,7 @@ import { MenuEntries } from './menu-entries'
 import { resolveMenuAction } from './menu-action'
 import { placementSide, usePopupContainer } from './placement'
 import type { MenuItem, MenuProps } from './menu-types'
+import { classes } from '../classes'
 
 /** ui-sdk's menu; inside a MenuGroup it joins the group's menubar. */
 export function Menu(props: MenuProps) {
@@ -97,7 +98,7 @@ export function Menu(props: MenuProps) {
               {...triggerAttributes(attributes as JSX.ButtonHTMLAttributes<HTMLButtonElement>)}
               variant="ghost"
               size="md"
-              class={[o.menuTrigger, props.triggerClass]}
+              class={classes(o.menuTrigger, props.triggerClass)}
               aria-label={props.ariaLabel}
             >
               {props.trigger ?? props.label}

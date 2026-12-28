@@ -218,7 +218,7 @@ export function useIdeFileIntake(options: {
   function hasFiles(event: DragEvent) {
     return !internalDrag && [...(event.dataTransfer?.types ?? [])].includes('Files')
   }
-  const dropZones = '[data-salp-drop-zone], [data-salp-editor-group], .cm-editor'
+  const dropZones = '[data-salp-drop-zone], [data-salp-editor-group], .salp-code'
   /** The element a drop belongs to: onboarding is not a target, so the page beneath it is. */
   function dropElement(event: DragEvent): Element | null {
     if (!(event.target instanceof Element)) return null
@@ -241,7 +241,7 @@ export function useIdeFileIntake(options: {
     if (!dropped || dropped.closest('[data-salp-drop-zone="composer"]')) return null
     const library = dropped.closest('[data-salp-drop-zone="library"]')
     if (library) return { element: library, zone: 'library' }
-    const editor = dropped.closest('[data-salp-editor-group], .cm-editor')
+    const editor = dropped.closest('[data-salp-editor-group], .salp-code')
     return editor ? { element: editor, zone: 'editor' } : null
   }
   function inExplorer(event: DragEvent) {

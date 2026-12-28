@@ -16,20 +16,18 @@ import { useWorkbenchEditorActivation } from './useWorkbenchEditorActivation'
 
 import { IdeDocumentsKey } from './ideInjectionKeys'
 import type { IdeDocuments as IdeDocumentsApi } from '~/composables/useIdeDocuments'
-import type { LSPClient } from '@salpland/codemirror-lsp'
 import type { LanguageServerConnection, OpenedProject } from '@salpland/ide-runtime/protocol'
 import { getAssetDocumentBytes } from '~/shared/preview/assetStore'
 import type { DocumentResource, ProjectResourceServices } from '../resources/editorResources'
 import { hasUnsavedResourceChanges } from '@salpland/ide-core/workspace'
-import type { EditorColorMode, EditorTheme } from '../codemirror/editorTheme'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { sameDocumentPath } from './documentIdentity'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { TabGroupsKey } from './tabGroups'
 import type { EditorDocument } from './ideGroups'
-import type { IdeLspWorkspace } from '../lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
-import { formatOnSaveEnabled, formatSnapshotIsCurrent, normalizeSaveSource } from './formatOnSave'
+import { formatOnSaveEnabled } from './formatOnSave'
 import { useHorizontalSplitSizes } from '../panels/useHorizontalSplitSizes'
 import { MAX_EDITOR_GROUPS } from './ideGroups'
 import { bindEditorDropTarget, installFileDropMonitor, type TabSplitDropHandlers } from './dnd'
@@ -45,15 +43,11 @@ type WorkspaceApi = ReturnType<typeof useIdeWorkspace>
 
 export type SalpEditorWorkspaceInput = {
   readonly: boolean
-  colorMode?: EditorColorMode
-  theme?: EditorTheme | null
   /** Optional externally owned workspace store (IDE shell). */
   documents: WorkspaceApi | null
   /** Connected LSP client for the active project. */
-  lspClient: LSPClient | null
+  lspClient: IdeLanguageClient | null
   lspConnection: LanguageServerConnection | null
-  /** Workspace used to drop documents on tab close. */
-  lspWorkspace: IdeLspWorkspace | null
   /** Map a project-relative path to a stable file URI. */
   toFileUri: ((path: string) => string) | null
   fontSize: number
@@ -176,7 +170,7 @@ export function useSalpEditorWorkspace(
         captured.projectResourceServices?.importExternalFile?.(path) ??
         Promise.reject(new Error('File import is unavailable')),
       authoredProject,
-      lspWorkspace: captured.lspWorkspace,
+      lspClient: captured.lspClient,
       getContext: (key: string) => props.editorContexts?.[key] ?? null,
       listFiles: () => captured.listProjectFiles?.() ?? owner.files().map(file => file.path),
       webProjectRoot: () => captured.webProjectRoot?.() ?? null,
@@ -273,9 +267,9 @@ export function useSalpEditorWorkspace(
   // definition-owned services object live so a tree tab mounted before LSP
   // startup can still acquire the shared headless document owner.
   createEffect(
-    () => props.lspWorkspace,
-    workspace => {
-      editorServices.lspWorkspace = workspace
+    () => props.lspClient,
+    client => {
+      editorServices.lspClient = client
     },
     { defer: true }
   )
@@ -418,14 +412,14 @@ export function useSalpEditorWorkspace(
   const fileMembership = () => fileRead().map(file => file.path)
   let previousFiles = fileMembership()
   createEffect(
-    () => ({ files: fileMembership(), toFileUri: props.toFileUri, workspace: props.lspWorkspace }),
-    ({ files: next, toFileUri, workspace }) => {
+    () => ({ files: fileMembership(), toFileUri: props.toFileUri, client: props.lspClient }),
+    ({ files: next, toFileUri, client }) => {
       const previous = previousFiles
       previousFiles = next
       // By path: a renamed file keeps its id, but its old path is gone.
       const nextPaths = new Set(next)
       for (const path of previous) {
-        if (!nextPaths.has(path) && toFileUri) untrack(() => workspace?.dropFile(toFileUri(path)))
+        if (!nextPaths.has(path) && toFileUri) untrack(() => client?.dropFile(toFileUri(path)))
       }
     }
   )
@@ -533,7 +527,7 @@ export function useSalpEditorWorkspace(
     } else {
       // Visual editors can originate from a model tab without an open text tab.
       // Materialize the source as a shared document so Save/Save All and
-      // Build overlays use the same path and document resource as CodeMirror.
+      // Build overlays use the same path and document resource as the code editor.
       const overlayDirty = payload.dirty ?? true
       owner.openInBackground({
         path: payload.path,
@@ -592,74 +586,18 @@ export function useSalpEditorWorkspace(
     if (!formatsOnSave(path)) return false
 
     try {
-      const file = docs.getByPath(path)
-      if (!file || !props.lspClient) return await formatResource(path)
-
-      // Prefer the live CodeMirror view. This preserves its mapping, selections,
-      // indentation facet, and dirty baseline exactly as a manual format does.
-      const activeGroupIndex = () =>
-        groups().findIndex(group => {
-          const tab = docs.groupStore.getActiveTab(group.id)
-          return tab?.kind === 'file' && sameDocumentPath(tab.path, path)
+      const { lspClient: client, indentSpaces } = props
+      const resource = docs.getResource(path)
+      const uri = props.toFileUri?.(path)
+      const file = uri ? client?.documents.get(uri) : undefined
+      // The server knows the text of open files already, and answers with an edit
+      // that editors show and undo like any other.
+      if (client && file && file.document === resource?.document)
+        return await client.format(file, {
+          tabSize: indentSpaces ?? props.tabSize,
+          insertSpaces: indentSpaces != null
         })
-      const activeIndex = activeGroupIndex()
-      if (activeIndex >= 0) {
-        const formatted = await groupRefs[activeIndex]?.getEditor?.()?.format?.('document')
-        if (formatted) {
-          // Formatting dispatches through CodeMirror first and projects into the
-          // shared resource on the next frame. Wait for both stages before save
-          // captures its revision; otherwise the formatted projection can land
-          // after save marks the pre-format source clean.
-          await groupRefs[activeIndex]?.flush?.()
-          await docs.getResource(path)?.flush()
-          return true
-        }
-      }
-
-      // A retained LSP document has no view after a tab switch, but it can still
-      // be formatted safely through the workspace's document mapping.
-      if (!props.toFileUri || !props.lspWorkspace) return await formatResource(path)
-      const uri = props.toFileUri(path)
-      const retained = props.lspWorkspace.getFile(uri)
-      const fileResource = docs.getResource(file.path)
-      if (
-        !fileResource ||
-        !retained ||
-        retained.doc.toString() !== normalizeSaveSource(fileResource.snapshot().source)
-      )
-        return await formatResource(path)
-      const source = retained.doc.toString()
-      // Defer the formatting module (CodeMirror + LSP client) until format-on-save runs.
-      const { formatDocumentSource } = await import('../lsp/lspFormatting')
-      const formatted = await formatDocumentSource({
-        client: props.lspClient,
-        uri,
-        source,
-        tabSize: props.tabSize
-      })
-      if (formatted === null) return false
-      // A reopened view can already contain edits that neither the LSP nor the
-      // shared resource has seen. updateFile dispatches directly to that view.
-      const view = retained.getView()
-      if (
-        props.lspWorkspace?.getFile(uri) !== retained ||
-        docs.getByPath(path)?.id !== file.id ||
-        docs.getResource(path) !== fileResource ||
-        (view && !view.state.doc.eq(retained.doc)) ||
-        !formatSnapshotIsCurrent(
-          source,
-          retained.doc.toString(),
-          normalizeSaveSource(fileResource.snapshot().source)
-        )
-      ) {
-        return false
-      }
-      props.lspWorkspace.updateFile(uri, {
-        changes: { from: 0, to: source.length, insert: formatted }
-      })
-      if (view) await groupRefs[activeGroupIndex()]?.flush?.()
-      await fileResource.flush()
-      return true
+      return await formatResource(path)
     } catch {
       // Formatting is best-effort and must never prevent the save itself.
       return false
@@ -751,7 +689,7 @@ export function useSalpEditorWorkspace(
     const result = docs.closeTab(tabId)
     if (tab) await tabHost[0]().close(tab.id)
     if (result?.documentOrphaned && isSourceDocumentTab(result.tab) && props.toFileUri) {
-      props.lspWorkspace?.dropFile(props.toFileUri(result.tab.path))
+      props.lspClient?.dropFile(props.toFileUri(result.tab.path))
     }
   }
 

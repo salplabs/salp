@@ -665,21 +665,19 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   function currentLocation(requireSelection = false): DocumentLocation | null {
     const tab = documents.groupStore.getActiveTab()
     if (!tab?.path) return null
-    const source = documents.getResource(tab.path)?.snapshot().source ?? ''
+    const text = documents.getResource(tab.path)?.document.text
     const state = documents.tabState.current<{
       textSelection?: { ranges?: Array<{ head?: number }>; main?: number }
     }>(tab.id)
     const selection = state?.textSelection
-    if (requireSelection && selection?.ranges?.[selection.main ?? 0]?.head == null) return null
-    const offset = Math.max(
-      0,
-      Math.min(source.length, selection?.ranges?.[selection.main ?? 0]?.head ?? 0)
-    )
-    const prefix = source.slice(0, offset)
+    const head = selection?.ranges?.[selection.main ?? 0]?.head
+    if (requireSelection && head == null) return null
+    const offset = Math.max(0, Math.min(text?.length ?? 0, head ?? 0))
+    const line = text?.lineAt(offset) ?? 0
     return {
       path: tab.path,
-      line: prefix.split('\n').length,
-      column: offset - prefix.lastIndexOf('\n'),
+      line: line + 1,
+      column: offset - (text?.lineStart(line) ?? 0) + 1,
       tabId: tab.id
     }
   }

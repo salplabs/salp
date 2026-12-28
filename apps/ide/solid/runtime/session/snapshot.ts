@@ -279,7 +279,6 @@ export function publishSession(context: SessionContext) {
         menus: models.menus().value,
         library: models.library(),
         output: models.output(),
-        status: models.status(),
         build: models.build(),
         connectMinecraft: models.connectMinecraft(),
         canLeaveWorld: models.canLeaveWorld(),
@@ -308,8 +307,10 @@ export function publishSession(context: SessionContext) {
           context.actions.navigation.set(id, action)
         priorNavigation = packet.navigation
       }
-      context.host.publish(packet.snapshot)
+      context.host.update(packet.snapshot)
     }
   )
+  // By itself, because the place of the caret changes with every key.
+  createEffect(models.status, status => context.host.update({ status }))
   return models
 }

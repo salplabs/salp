@@ -9,7 +9,8 @@ import {
   type MenuItem,
   TooltipArea,
   ToolbarToggleButton,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import type { ProjectCatalogEntry } from '@salpland/ide-runtime/protocol'
 import type { ProjectPackIcon } from '../../app/composables/useProjectPackIcons'
@@ -44,10 +45,10 @@ export function ProjectIcon(props: { name: string; icon?: ProjectPackIcon; class
     <span
       aria-hidden="true"
       style={{ '--project-hue': projectHue(props.name) }}
-      class={[
+      class={classes(
         'grid shrink-0 place-items-center overflow-hidden rounded-lg bg-[linear-gradient(135deg,oklch(0.64_0.17_var(--project-hue)),oklch(0.46_0.16_calc(var(--project-hue)+40)))] font-semibold text-white',
         props.class
-      ]}
+      )}
     >
       <Show when={props.icon} fallback={projectInitials(props.name)}>
         {icon => (
@@ -55,7 +56,9 @@ export function ProjectIcon(props: { name: string; icon?: ProjectPackIcon; class
             src={icon().url}
             alt=""
             draggable="false"
-            class={['size-full object-cover', { '[image-rendering:pixelated]': icon().pixelated }]}
+            class={classes('size-full object-cover', {
+              '[image-rendering:pixelated]': icon().pixelated
+            })}
           />
         )}
       </Show>

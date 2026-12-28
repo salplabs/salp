@@ -1,0 +1,551 @@
+// @vitest-environment jsdom
+import {
+  EditorDocument,
+  EditorModel,
+  EditorView,
+  json,
+  mainRange,
+  MarkBuffer,
+  plainText,
+  singleSelection,
+  typeText
+} from '@salpland/pegea'
+import type {
+  CompletionItem,
+  CompletionList,
+  ServerCapabilities
+} from 'vscode-languageserver-protocol'
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vite-plus/test'
+import cases from '../../../crates/json/src/fuzzy_cases.json'
+import { LanguageClient, type AttachOptions, type LanguageHost } from '.'
+import { matchOffsets, matchScore } from './matching'
+import { Popup } from './popup'
+import { TestServer } from './testServer'
+
+beforeAll(() => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {}
+  }))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 800 })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 400 })
+})
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  document.body.replaceChildren()
+})
+
+const URI = 'file:///a.json'
+const CAPABILITIES: ServerCapabilities = {
+  completionProvider: {},
+  semanticTokensProvider: {
+    legend: { tokenTypes: ['keyword', 'odd'], tokenModifiers: [] },
+    range: true
+  },
+  signatureHelpProvider: { triggerCharacters: ['('] },
+  hoverProvider: true,
+  inlayHintProvider: true
+}
+
+interface OpenOptions extends Partial<AttachOptions> {
+  languageId?: string
+  caret?: number
+}
+
+async function open(
+  text: string,
+  { languageId = 'json', caret = text.length, ...options }: OpenOptions = {}
+) {
+  const host: LanguageHost = {
+    openFile: vi.fn(),
+    openPage: vi.fn(),
+    openLink: vi.fn()
+  }
+  const client = new LanguageClient({ rootUri: null }, host)
+  const server = new TestServer(true, CAPABILITIES)
+  await client.connect(server)
+  const model = new EditorModel(new EditorDocument(text, languageId === 'json' ? json : plainText))
+  const view = new EditorView(document.body, model)
+  model.select(singleSelection(caret))
+  const features = client.attach(view, URI, languageId, {
+    openLocations: vi.fn(),
+    ...options
+  })
+  const type = (typed: string) => {
+    for (const character of typed) {
+      if (!view.textHandlers.some(handle => handle(character))) typeText(model, character)
+      view.onTyped!(character)
+    }
+  }
+  const press = (key: string, options: KeyboardEventInit = {}) =>
+    view.keyHandlers.some(handle => handle(new KeyboardEvent('keydown', { key, ...options })))
+  const answer = async (items: CompletionItem[], list: Partial<CompletionList> = {}) => {
+    server.answer('textDocument/completion', { isIncomplete: false, items, ...list })
+    await vi.advanceTimersByTimeAsync(20)
+  }
+  const shown = () =>
+    features.completion.isShown
+      ? [...document.querySelectorAll<HTMLElement>('.salp-list-row')]
+          .filter(row => !row.hidden)
+          .toSorted((a, b) => rowOf(a) - rowOf(b))
+          .map(row => row.querySelector('.salp-list-label')!.textContent)
+      : null
+  const requests = () => server.methods().filter(name => name === 'textDocument/completion').length
+  return { client, server, model, view, features, host, type, press, answer, shown, requests }
+}
+const rowOf = (row: HTMLElement) => parseInt(row.style.transform.slice('translateY('.length))
+
+it('asks once per word and filters the answer while typing goes on', async () => {
+  const { type, answer, shown, requests, press, model } = await open('{ "": 1 }', { caret: 3 })
+  type('a')
+  type('d')
+  await answer([
+    { label: 'minecraft:addrider' },
+    { label: 'minecraft:ride' },
+    { label: 'admire' },
+    { label: 'minecraft:blade' }
+  ])
+  expect(shown()).toEqual(['admire', 'minecraft:addrider', 'minecraft:blade'])
+  type('d')
+  expect(shown()).toEqual(['minecraft:addrider'])
+  expect(requests()).toBe(1)
+  expect(press('Enter')).toBe(true)
+  expect(model.text.toString()).toBe('{ "minecraft:addrider": 1 }')
+  expect(shown()).toBeNull()
+})
+
+it('replaces the range of an item where it is now, along with its other edits', async () => {
+  const { type, answer, press, model } = await open('import a\nfo', { languageId: 'javascript' })
+  type('o')
+  const line = { line: 1, character: 0 }
+  const item: CompletionItem = {
+    label: 'foobar',
+    textEdit: { range: { start: line, end: { line: 1, character: 3 } }, newText: 'foobar' },
+    additionalTextEdits: [
+      {
+        range: { start: { line: 0, character: 8 }, end: { line: 0, character: 8 } },
+        newText: ', foobar'
+      }
+    ]
+  }
+  type('b')
+  await answer([item])
+  press('Tab')
+  expect(model.text.toString()).toBe('import a, foobar\nfoobar')
+  expect(mainRange(model.selection).head).toBe(model.text.length)
+  model.undo()
+  expect(model.text.toString()).toBe('import a\nfoob')
+})
+
+it('puts the caret behind the text if another edit is right in front of it', async () => {
+  const { type, answer, press, model } = await open('', { languageId: 'javascript' })
+  type('f')
+  const start = { line: 0, character: 0 }
+  await answer([
+    {
+      label: 'foo',
+      additionalTextEdits: [{ range: { start, end: start }, newText: 'import foo\n' }]
+    }
+  ])
+  press('Tab')
+  expect(model.text.toString()).toBe('import foo\nfoo')
+  expect(mainRange(model.selection).head).toBe(model.text.length)
+})
+
+it('completes at every caret, and goes through the stops of all', async () => {
+  const { type, answer, press, model } = await open('a\n\tb\n', { languageId: 'javascript' })
+  const carets = [1, 4, 5].map(head => ({ anchor: head, head }))
+  model.select({ ranges: carets, main: 2 })
+  type('fo')
+  await answer([{ label: 'foo', insertText: 'foo($1);\n', insertTextFormat: 2 }])
+  press('Tab')
+  typeText(model, 'x')
+  expect(model.text.toString()).toBe('afoo(x);\n\n\tbfoo(x);\n\t\nfoo(x);\n')
+  press('Tab')
+  expect(model.selection.ranges.map(({ head }) => head)).toEqual([9, 21, 30])
+})
+
+it('asks again for incomplete lists and for characters that start something', async () => {
+  const { type, answer, requests, server, shown } = await open('{ "" }', { caret: 3 })
+  type('a')
+  await answer([{ label: 'ab' }], { isIncomplete: true })
+  type('b')
+  expect(requests()).toBe(2)
+  expect(server.last('textDocument/completion').context.triggerKind).toBe(3)
+  expect(shown()).toEqual(['ab'])
+  await answer([{ label: 'ab' }])
+  type('/')
+  expect(server.last('textDocument/completion').context).toEqual({
+    triggerKind: 2,
+    triggerCharacter: '/'
+  })
+})
+
+it.each([
+  ['left things out', [{ label: 'minecraft:a' }], true],
+  ['has nothing that matches', [{ label: 'minecraft:a' }], false],
+  ['is empty', [], false]
+])('asks again when an answer comes late and %s', async (_, items, isIncomplete) => {
+  const { type, answer, requests, server, shown } = await open('{ "event":  }', { caret: 11 })
+  type('"seal')
+  expect(requests()).toBe(1)
+  await answer(items, { isIncomplete })
+  expect(requests()).toBe(2)
+  expect(server.last('textDocument/completion').position.character).toBe(16)
+  await answer([{ label: 'blightbound:seal_wound' }])
+  expect(shown()).toEqual(['blightbound:seal_wound'])
+  expect(requests()).toBe(2)
+})
+
+it('asks again when nothing in a list matches any more, and keeps it for deleting', async () => {
+  const { type, answer, requests, shown, model } = await open('{ "event":  }', { caret: 11 })
+  type('"')
+  await answer([])
+  type('s')
+  await answer([{ label: 'seek_shelter' }])
+  type('e')
+  expect(requests()).toBe(2)
+  type('a')
+  expect(shown()).toBeNull()
+  expect(requests()).toBe(3)
+  await answer([])
+  const { head } = mainRange(model.selection)
+  model.edit({ changes: [{ from: head - 1, to: head, insert: model.text.create('') }] })
+  expect(shown()).toEqual(['seek_shelter'])
+  type('a')
+  await answer([{ label: 'blightbound:seal_wound' }])
+  expect(shown()).toEqual(['blightbound:seal_wound'])
+})
+
+it('closes the menu when the caret goes elsewhere, and at Escape', async () => {
+  const { type, answer, shown, press, model, requests } = await open('{ "" }', { caret: 3 })
+  type('a')
+  await answer([{ label: 'ab' }])
+  model.select(singleSelection(0))
+  expect(shown()).toBeNull()
+  model.select(singleSelection(4))
+  type('b')
+  await answer([{ label: 'ab' }])
+  expect(shown()).toEqual(['ab'])
+  expect(press('Escape')).toBe(true)
+  expect(shown()).toBeNull()
+  expect(press('Escape')).toBe(false)
+  expect(press(' ', { ctrlKey: true })).toBe(true)
+  expect(requests()).toBe(3)
+})
+
+it('only has elements for the visible items of a long list', async () => {
+  const { type, answer, press, shown } = await open('{ "" }', { caret: 3 })
+  type('a')
+  await answer(
+    Array.from({ length: 5000 }, (_, index) => ({ label: `a${index}`, sortText: `${1e6 + index}` }))
+  )
+  expect(document.querySelectorAll('.salp-list-row')).toHaveLength(12)
+  press('ArrowUp')
+  expect(shown()!.at(-1)).toBe('a4999')
+})
+
+it('leads through snippets inside of snippets', async () => {
+  const { features, model, press } = await open('  x', { languageId: 'javascript' })
+  features.snippets.insert([{ from: 2, to: 3 }], 'if ($1) {\n\t$2\n}$0')
+  expect(model.text.toString()).toBe('  if () {\n    \n  }')
+  const at = () => mainRange(model.selection).head
+  expect(at()).toBe(6)
+  features.snippets.insert([{ from: 6, to: 6 }], 'call(${1:a}, ${2:b})')
+  expect(model.selection).toEqual(singleSelection(11, 12))
+  expect(press('Tab')).toBe(true)
+  expect(model.selection).toEqual(singleSelection(14, 15))
+  press('Tab', { shiftKey: true })
+  typeText(model, 'long')
+  press('Tab')
+  expect(model.selection).toEqual(singleSelection(17, 18))
+  press('Tab')
+  expect(at()).toBe(19)
+  press('Tab')
+  expect(at()).toBe(model.text.toString().indexOf('\n  }'))
+  press('Tab')
+  expect(at()).toBe(model.text.length)
+  expect(press('Tab')).toBe(false)
+})
+
+it('puts problems where they are now, and gives them back to the server there', async () => {
+  const { client, server, model, features } = await open('one two', { languageId: 'javascript' })
+  const place = (from: number, to: number) => ({
+    start: { line: 0, character: from },
+    end: { line: 0, character: to }
+  })
+  const listener = vi.fn()
+  client.diagnostics.subscribe(listener)
+  const insert = (at: number, text: string) =>
+    model.edit({ changes: [{ from: at, to: at, insert: model.text.create(text) }] })
+  insert(0, 'a ')
+  await vi.advanceTimersByTimeAsync(1)
+  insert(0, 'b ')
+  const diagnostics = [
+    { range: place(6, 9), message: 'two' },
+    { range: place(2, 5), message: 'one', severity: 2 }
+  ]
+  server.notify('textDocument/publishDiagnostics', { uri: URI, version: 1, diagnostics })
+  const problems = client.diagnostics.of(features.file)
+  expect(
+    problems.at(0, 100).map(({ from, to, diagnostic }) => [from, to, diagnostic.message])
+  ).toEqual([
+    [4, 7, 'one'],
+    [8, 11, 'two']
+  ])
+  expect(problems.next(4, 1)!.from).toBe(8)
+  expect(problems.next(8, 1)!.from).toBe(4)
+  insert(0, 'c ')
+  expect(problems.forServer(6, 6)[0]!.range).toEqual(place(6, 9))
+  expect(listener).toHaveBeenCalledWith(URI, diagnostics)
+})
+
+it('colors what is visible, and moves the colors until there are new ones', async () => {
+  const { server, model, view, features } = await open('one\n'.repeat(1000), {
+    languageId: 'javascript',
+    caret: 0
+  })
+  await vi.advanceTimersByTimeAsync(50)
+  const asked = server.last('textDocument/semanticTokens/range').range
+  expect(asked.start.line).toBe(0)
+  expect(asked.end.line).toBeLessThan(120)
+  server.answer('textDocument/semanticTokens/range', { data: [0, 0, 3, 0, 0, 1, 0, 3, 0, 0] })
+  await vi.advanceTimersByTimeAsync(20)
+  const colors = (
+    features as unknown as { colors: { colors: { length: number; collect: Function } } }
+  ).colors.colors
+  expect(colors.length).toBe(2)
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('// \n') }] })
+  const found = new MarkBuffer()
+  colors.collect(0, 100, found)
+  expect([...found.from.subarray(0, 2)]).toEqual([4, 8])
+  await vi.advanceTimersByTimeAsync(200)
+  expect(server.methods().filter(name => name.includes('semanticTokens'))).toHaveLength(2)
+  view.dispose()
+})
+
+it('asks once more for colors that it got no answer for', async () => {
+  const { server, view } = await open('one', { languageId: 'javascript' })
+  const method = 'textDocument/semanticTokens/range'
+  const requests = () => server.methods().filter(name => name === method).length
+  await vi.advanceTimersByTimeAsync(50)
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(200)
+  expect(requests()).toBe(2)
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(requests()).toBe(2)
+  view.dispose()
+})
+
+it('keeps labels when a request fails, and removes them when there are none', async () => {
+  const { server, view, model } = await open('one', { languageId: 'javascript' })
+  const method = 'textDocument/inlayHint'
+  const labels = () => !!view.dom.querySelector('[data-label]')
+  const edit = async () => {
+    typeText(model, 'x')
+    await vi.advanceTimersByTimeAsync(1000)
+  }
+  await vi.advanceTimersByTimeAsync(1000)
+  server.answer(method, [{ position: { line: 0, character: 3 }, label: 'hint' }])
+  await vi.advanceTimersByTimeAsync(50)
+  expect(labels()).toBe(true)
+  await edit()
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(labels()).toBe(true)
+  await edit()
+  server.answer(method, null)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(labels()).toBe(false)
+})
+
+it('releases everything with the editor', async () => {
+  const { features, server, view, model } = await open('{}')
+  features.dispose()
+  view.dispose()
+  expect(server.methods().at(-1)).toBe('textDocument/didClose')
+  const { length } = server.sent
+  model.edit({ changes: [{ from: 0, to: 1, insert: model.text.create('') }] })
+  await vi.runAllTimersAsync()
+  expect(server.sent).toHaveLength(length)
+  expect(document.querySelector('.salp-popup')).toBeNull()
+})
+
+it('marks the characters of a name that were typed', () => {
+  expect(matchOffsets('minecraft:addrider', 'add')).toEqual([10, 11, 12])
+  expect(matchOffsets('getBlockState', 'gbs')).toEqual([0, 3, 8])
+  expect(matchOffsets('getBlockState', 'xyz')).toEqual([])
+  expect(matchOffsets('format_version', 'fvr')).toEqual([0, 7, 9])
+  expect(matchOffsets('on_interact', 'c')).toEqual([9])
+})
+
+it('finds and orders names like the server', () => {
+  const score = (name: string, typed: string) =>
+    matchScore(name, name.toLowerCase(), typed, typed.toLowerCase())
+  for (const { typed, found, missed } of cases) {
+    const scores = found.map(name => score(name, typed))
+    expect(Math.min(...scores), typed).toBeGreaterThanOrEqual(0)
+    expect(scores, typed).toEqual([...new Set(scores)].sort((a, b) => b - a))
+    for (const name of missed) expect(score(name, typed), `${typed} ${name}`).toBe(-1)
+    // Typing on only narrows a list.
+    for (const name of found) expect(score(name, typed.slice(0, -1))).toBeGreaterThanOrEqual(0)
+  }
+})
+
+it('changes only the white space that a formatter changed', async () => {
+  const { features, view, model, server } = await open('{"a":1,"b":[2]}', { caret: 8 })
+  const start = { line: 0, character: 0 }
+  const format = async (newText: string, end: number) => {
+    const isDone = features.commands.format(view, false)
+    const range = { start, end: { line: 0, character: end } }
+    server.answer('textDocument/formatting', [{ range, newText }])
+    return isDone
+  }
+  const problems = vi.fn()
+  model.document.subscribe(({ changes }) => problems(changes.length))
+  expect(await format('{\n  "a": 1,\n  "b": [2]\n}\n', 15)).toBe(true)
+  expect(model.text.toString()).toBe('{\n  "a": 1,\n  "b": [2]\n}\n')
+  expect(problems).toHaveBeenLastCalledWith(6)
+  // Still before the `b`.
+  expect(mainRange(model.selection).head).toBe(model.text.toString().indexOf('b"'))
+  model.undo()
+  expect(model.text.toString()).toBe('{"a":1,"b":[2]}')
+})
+
+it.each(['.', '"', "'", '/', '@'])('opens suggestions behind %s in scripts', async character => {
+  const { type, requests } = await open('', { languageId: 'typescript' })
+  type(character)
+  expect(requests()).toBe(1)
+})
+
+it('puts what the application knows around what the server says', async () => {
+  const note = document.createElement('b')
+  note.textContent = 'Now: 3'
+  const media = document.createElement('img')
+  const { features, server } = await open('{ "a": 1 }', {
+    sections: () => [{ from: 2, to: 5, element: note, media, markdown: 'Not needed' }]
+  })
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  server.notify('textDocument/publishDiagnostics', {
+    uri: URI,
+    diagnostics: [{ range, message: 'Wrong' }]
+  })
+  const isShown = features.hover.showAt(3)
+  server.answer('textDocument/hover', { contents: '### Name\n\nWhat it is', range })
+  await isShown
+  const popup = document.querySelector('.salp-hover')!
+  expect([...popup.children].map(part => part.textContent!.trim())).toEqual([
+    'Now: 3',
+    expect.stringContaining('Wrong'),
+    expect.stringContaining('What it is')
+  ])
+  expect(popup.querySelector('h3')!.nextElementSibling).toBe(media)
+  expect(popup.textContent).not.toContain('Not needed')
+})
+
+it('stays at the pointer if the server names another place', async () => {
+  const { features, server } = await open('{ "a": 1, "b": 2 }')
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  const show = vi.spyOn(Popup.prototype, 'show')
+  onTestFinished(() => show.mockRestore())
+  for (const [position, from] of [
+    [3, 2],
+    [11, 11]
+  ] as const) {
+    const isShown = features.hover.showAt(position)
+    server.answer('textDocument/hover', { contents: 'What it is', range })
+    await isShown
+    expect(show).toHaveBeenLastCalledWith(from, true)
+  }
+})
+
+it('explains with the text of the application if the server says nothing', async () => {
+  const { features, server } = await open('{ "a": 1 }', {
+    sections: () => [{ from: 2, to: 5, markdown: 'From the app' }]
+  })
+  const isShown = features.hover.showAt(3)
+  server.answer('textDocument/hover', null)
+  await isShown
+  expect(document.querySelector('.salp-hover')!.textContent).toContain('From the app')
+})
+
+it('keeps its rows while the browser scrolls beyond the ends', async () => {
+  const { type, answer, shown } = await open('{ "": 1 }', { caret: 3 })
+  type('a')
+  await answer(Array.from({ length: 30 }, (_, index) => ({ label: `a${index + 10}` })))
+  const list = document.querySelector<HTMLElement>('.salp-list')!
+  const first = shown()!
+  expect(first.length).toBeGreaterThan(10)
+  // Elements of tests can be scrolled anywhere.
+  Object.defineProperty(list, 'scrollTop', { value: -80, writable: true })
+  list.dispatchEvent(new Event('scroll'))
+  expect(shown()).toEqual(first)
+  list.scrollTop = 5000
+  list.dispatchEvent(new Event('scroll'))
+  expect(shown()!.at(-1)).toBe('a39')
+  expect(shown()!.length).toBeGreaterThan(10)
+})
+
+it('says a problem and its help once, and stays while the pointer comes to it', async () => {
+  const quickFix = vi.fn()
+  const { features, server, view } = await open(`{ "a": 1 }${'\n'.repeat(99)}`, { quickFix })
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  server.notify('textDocument/publishDiagnostics', {
+    uri: URI,
+    diagnostics: [
+      { range, message: 'Expected `,` here.', code: 'std/json/syntax', data: { help: 'Add `,`.' } }
+    ]
+  })
+  const show = async () => {
+    const isShown = features.hover.showAt(3)
+    server.answer('textDocument/hover', null)
+    await isShown
+  }
+  await show()
+  const popup = document.querySelector<HTMLElement>('.salp-hover')!
+  expect([...popup.querySelectorAll('p')].map(line => line.textContent)).toEqual([
+    'Expected , here.',
+    'Add ,.'
+  ])
+  expect([...popup.querySelectorAll('code')].map(code => code.textContent)).toEqual([',', ','])
+  expect(popup.querySelector('.salp-popup-footer')!.textContent).toBe('Quick fixstd/json/syntax')
+
+  popup.getBoundingClientRect = () => new DOMRect(0, 100, 300, 80)
+  const move = (y: number, type = 'pointermove') =>
+    view.canvas.dispatchEvent(new MouseEvent(type, { clientX: 700, clientY: y }))
+  // A stop on the way there is fine, but the other way closes it soon.
+  move(60)
+  await vi.advanceTimersByTimeAsync(100)
+  move(70)
+  move(75, 'pointerleave')
+  await vi.advanceTimersByTimeAsync(200)
+  expect(popup.hidden).toBe(false)
+  move(60)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(popup.hidden).toBe(true)
+  await show()
+  move(75, 'pointerleave')
+  await vi.advanceTimersByTimeAsync(200)
+  popup.dispatchEvent(new MouseEvent('pointerenter'))
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(popup.isConnected && !popup.hidden).toBe(true)
+  popup.querySelector('button')!.click()
+  expect(quickFix).toHaveBeenCalledWith(2, 5)
+  expect(popup.isConnected && !popup.hidden).toBe(false)
+
+  await show()
+  expect(popup.isConnected && !popup.hidden).toBe(true)
+  view.scrollToLine(50)
+  view.flush()
+  expect(popup.isConnected && !popup.hidden).toBe(false)
+})

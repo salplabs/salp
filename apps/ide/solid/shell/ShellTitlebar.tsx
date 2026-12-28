@@ -7,7 +7,8 @@ import {
   Spinner,
   Tooltip,
   type MenuItem,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import type { WorkbenchHost, WorkbenchShellSnapshot } from '../runtime/host'
 import { SolidCommandBar } from '../SolidCommandBar'
@@ -356,7 +357,7 @@ export function ShellTitlebar(props: { state: WorkbenchShellSnapshot; host: Work
               onClick={() => commands.windowControl('maximize')}
             />
             <ToolbarButton
-              class={[s.windowControl, s.windowClose]}
+              class={classes(s.windowControl, s.windowClose)}
               icon="x"
               label="Close window"
               size="xs"

@@ -127,7 +127,6 @@ export type {
 export type {
   LanguageServerConnection,
   OpenLanguageServerOptions,
-  Transport,
   WorkspaceFileChange,
   WorkspaceSnapshot
 } from './lsp'

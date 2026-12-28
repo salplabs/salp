@@ -6,6 +6,7 @@ import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Icon } from '../primitives'
 import { Divider } from '../layout'
+import { classes } from '../classes'
 
 export type DialogProps = {
   open: boolean
@@ -129,7 +130,7 @@ export function Dialog(props: DialogProps) {
           finalFocus={untrack(() => props.returnFocus) ? () => props.returnFocus?.() : undefined}
         >
           <div
-            class={[o.dialogHeader, props.headerSeparator && 'pb-4']}
+            class={classes(o.dialogHeader, props.headerSeparator && 'pb-4')}
             onPointerDown={(event: PointerEvent) => {
               // The close button stays a button.
               if (!(event.target instanceof Element) || !event.target.closest('button'))

@@ -5,6 +5,7 @@ import { callEvent } from './events'
 import { Tooltip } from './overlays/tooltip'
 import { mergeOverlayTriggerProps } from './toolbar'
 import { tabStyles as t } from './tabs.styles'
+import { classes } from './classes'
 
 export const TabActionContext = createContext<{ disabled: () => boolean } | null>(null)
 
@@ -20,7 +21,7 @@ export function TabLabel(
       {...rest}
       data-preview={props.preview || undefined}
       data-fade={props.fade ? '' : undefined}
-      class={[t.label, props.class]}
+      class={classes(t.label, props.class)}
     >
       {props.children}
     </span>
@@ -93,12 +94,12 @@ export function TabAction(
           disabled={disabled()}
           variant={props.variant ?? 'ghost'}
           size={props.size ?? 'xs'}
-          class={[
+          class={classes(
             'salp-icon-button',
             t.action,
             props.reveal === 'hover' && t.revealAction,
             props.class
-          ]}
+          )}
           data-tab-action=""
         />
       )}
@@ -109,7 +110,7 @@ export function TabAction(
 /** Occupies the action slot until hover/focus exposes a closing action. */
 export function TabStatus(props: { dirty?: boolean; label?: string; class?: JSX.ClassValue }) {
   return (
-    <span class={[t.status, props.class]}>
+    <span class={classes(t.status, props.class)}>
       <Show when={props.dirty}>
         <span class={t.dot} role="img" aria-label={props.label ?? 'Unsaved changes'} />
       </Show>

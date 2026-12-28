@@ -11,6 +11,7 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { SIDEBAR_ROW_HEIGHT } from './sidebar-types'
+import { classes } from './classes'
 
 type SectionEntry = {
   id: string
@@ -275,7 +276,10 @@ export function SidebarSections(
   return (
     <SectionsContext value={sections}>
       <div
-        class={['salp-sidebar-sections flex min-h-0 flex-1 flex-col overflow-hidden', props.class]}
+        class={classes(
+          'salp-sidebar-sections flex min-h-0 flex-1 flex-col overflow-hidden',
+          props.class
+        )}
       >
         {props.children}
       </div>

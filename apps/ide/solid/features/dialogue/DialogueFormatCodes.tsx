@@ -1,5 +1,12 @@
 import { createSignal, For } from 'solid-js'
-import { Button, MINECRAFT_FORMAT_CODES, Popover, ToolbarButton, Tooltip } from '@salpland/ui'
+import {
+  Button,
+  MINECRAFT_FORMAT_CODES,
+  Popover,
+  ToolbarButton,
+  Tooltip,
+  classes
+} from '@salpland/ui'
 
 const COLORS = MINECRAFT_FORMAT_CODES.filter(entry => entry.kind === 'color')
 const STYLES = MINECRAFT_FORMAT_CODES.filter(entry => entry.kind !== 'color')
@@ -57,7 +64,12 @@ export function DialogueFormatCodes(props: { disabled?: boolean; onInsert(code: 
                 aria-label={`Insert §${entry.code} (${entry.label})`}
                 disabled={props.disabled}
                 children={
-                  <span class={[entry.code === 'l' && 'font-bold', entry.code === 'o' && 'italic']}>
+                  <span
+                    class={classes(
+                      entry.code === 'l' && 'font-bold',
+                      entry.code === 'o' && 'italic'
+                    )}
+                  >
                     {entry.label}
                   </span>
                 }

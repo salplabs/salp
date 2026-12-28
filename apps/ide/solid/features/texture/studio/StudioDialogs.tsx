@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, untrack } from 'solid-js'
-import { Button, Dialog, NumberField, Slider } from '@salpland/ui'
+import { Button, Dialog, NumberField, Slider, classes } from '@salpland/ui'
 import type { TextureAdjustmentKind } from '@salpland/editor-texture'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 import {
@@ -156,12 +156,12 @@ export function StudioDialogs(props: { studio: TextureStudio; api(api: StudioDia
                   role="radio"
                   aria-checked={anchor().x === point.x && anchor().y === point.y ? 'true' : 'false'}
                   aria-label={anchorLabel(point)}
-                  class={[
+                  class={classes(
                     'size-5 rounded-sm border outline-none focus-visible:ring-2 focus-visible:ring-[var(--salp-focus-outline)]',
                     anchor().x === point.x && anchor().y === point.y
                       ? 'border-[var(--salp-accent)] bg-[var(--salp-accent)]'
                       : 'border-[var(--salp-border)] hover:bg-[var(--salp-surface-hover)]'
-                  ]}
+                  )}
                   onClick={() => setAnchor(point)}
                 />
               )}

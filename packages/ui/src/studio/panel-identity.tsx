@@ -2,6 +2,7 @@ import { createUniqueId, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Tooltip } from '../overlays/tooltip'
 import { Icon } from '../primitives'
+import { classes } from '../classes'
 
 export type PanelIdentityProps = {
   icon: string
@@ -34,10 +35,10 @@ export function PanelIdentity(props: PanelIdentityProps) {
         <span class="flex min-w-0 items-center gap-1.5">
           <span
             id={titleId}
-            class={[
+            class={classes(
               'truncate text-xs font-semibold text-[var(--salp-text-highlighted)]',
               props.mono && 'font-mono'
-            ]}
+            )}
           >
             {props.title}
           </span>

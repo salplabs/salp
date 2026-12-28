@@ -9,13 +9,13 @@ afterEach(() => {
 
 function editorWithHover() {
   const editor = document.createElement('div')
-  editor.className = 'cm-editor'
+  editor.className = 'salp-code'
   const content = document.createElement('div')
-  content.className = 'cm-content'
+  content.className = 'salp-code-content'
   content.tabIndex = 0
   content.textContent = 'editor text'
   const hover = document.createElement('div')
-  hover.className = 'cm-tooltip cm-tooltip-hover'
+  hover.className = 'salp-popup'
   hover.textContent = 'hover documentation'
   editor.append(content, hover)
   document.body.append(editor)
@@ -34,7 +34,7 @@ describe('native clipboard ownership', () => {
     expect(nativePasteTarget()).toBe(true)
   })
 
-  it('keeps selected CodeMirror document text with the editor clipboard', () => {
+  it('keeps selected code editor document text with the editor clipboard', () => {
     const { content } = editorWithHover()
     content.focus()
     const range = document.createRange()

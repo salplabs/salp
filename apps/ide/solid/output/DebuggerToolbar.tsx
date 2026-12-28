@@ -6,7 +6,8 @@ import {
   Popover,
   Switch,
   ToolbarButton,
-  TreeActionButton
+  TreeActionButton,
+  classes
 } from '@salpland/ui'
 import { DEBUG_STEPS } from '../../app/workbench/debugger/debuggerActions'
 import { baseName } from '../../app/workbench/debugger/debuggerView'
@@ -29,10 +30,10 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
           class="hidden shrink-0 items-center gap-1.5 pe-1 text-[11px] text-[var(--salp-text-muted)] @xl/output-header:flex"
         >
           <span
-            class={[
+            class={classes(
               'size-1.5 rounded-full',
               paused() ? 'bg-[var(--salp-warning)]' : 'bg-[var(--salp-success)]'
-            ]}
+            )}
           />
           {paused() ? 'Paused' : 'Running'}
         </span>
@@ -178,14 +179,14 @@ function Breakpoints() {
                     }}
                   >
                     <span
-                      class={[
+                      class={classes(
                         'size-2 shrink-0 rounded-full border',
                         !debug().breakpointsActive
                           ? 'border-[var(--salp-text-dimmed)]'
                           : entry().verified
                             ? 'border-[var(--salp-danger)] bg-[var(--salp-danger)]'
                             : 'border-[var(--salp-danger)]'
-                      ]}
+                      )}
                     />
                     <span class="min-w-0 flex-1">
                       <span class="block truncate text-[var(--salp-text-highlighted)]">

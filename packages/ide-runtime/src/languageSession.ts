@@ -152,10 +152,10 @@ export async function openLanguageSession(
     ready,
     toFileUri: projectPath => joinWorkspaceUri(opened.rootUri, projectPath),
     toProjectPath: fileUri => relativePathFromWorkspaceUri(opened.rootUri, fileUri),
-    send(message: string) {
-      if (acceptsWork(life) && !failure) transport.sendQueue.send(message)
-    },
     ...transport.handlers,
+    send(message, info) {
+      if (acceptsWork(life) && !failure) transport.sendQueue.send(message, info)
+    },
     async waitForDiagnostics() {
       ensureOpen()
       await ready

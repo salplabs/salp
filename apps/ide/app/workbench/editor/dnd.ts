@@ -127,7 +127,7 @@ export function bindEditorDropTarget(root: Element, handlers: TabSplitDropHandle
 
 /**
  * Tracks where OS files hovering an editor would open, for the file intake to read on drop.
- * Listening on `document` in the capture phase gets past CodeMirror, which swallows drag events.
+ * Listening on `document` in the capture phase gets past text fields, which handle drag events themselves.
  */
 export function installFileDropMonitor(
   handlers: Pick<TabSplitDropHandlers, 'canOpenExplorerBeside'>

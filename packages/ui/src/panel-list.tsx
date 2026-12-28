@@ -1,6 +1,7 @@
 import { children, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Tree, TreeRow, type TreeProps, type TreeRowProps } from './tree'
+import { classes } from './classes'
 
 /** Row parts shared by PanelList and command palette results so both lists read as one surface. */
 export const panelListStyles = {
@@ -23,7 +24,7 @@ export function PanelListFrame(props: {
 }) {
   return (
     <div
-      class={['salp-panel-list flex min-h-0 min-w-0 flex-col', props.class]}
+      class={classes('salp-panel-list flex min-h-0 min-w-0 flex-col', props.class)}
       style={{ 'max-height': props.maxHeight }}
     >
       {props.children}
@@ -80,10 +81,10 @@ export function PanelListRow(props: PanelListRowProps) {
       <span class={panelListStyles.text}>
         <span class="flex min-w-0 items-center gap-2">
           <span
-            class={[
+            class={classes(
               panelListStyles.label,
               'group-data-[selected]/tree-row:font-semibold group-data-[selected]/tree-row:text-[var(--salp-state-text)] [&>mark]:rounded-sm [&>mark]:bg-[color-mix(in_srgb,var(--salp-accent)_16%,transparent)] [&>mark]:text-inherit'
-            ]}
+            )}
           >
             {props.title ?? props.label}
           </span>

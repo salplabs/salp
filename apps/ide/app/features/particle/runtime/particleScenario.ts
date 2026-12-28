@@ -14,7 +14,7 @@ import {
   type SavedScenario
 } from '~/shared/scenario/scenario'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import type { ExpressionVariable } from '~/workbench/codemirror/expressionVariableModel'
+import type { ExpressionVariable } from '~/workbench/codeEditor/expressionVariableModel'
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
 import type { ParticlePreviewSettings } from '../types'
 import type { ParticleDocument } from './particleDocument'

@@ -14,6 +14,7 @@ import { HOVER_SCOPE_CLASS, HoverActions, HoverScope, useInHoverScope } from './
 import { IconToggleButton } from './toggle-button'
 import { Menu, Tooltip, type MenuItem, type OverlayPlacement } from './overlays'
 import type { SidebarAction, SidebarActionColor } from './sidebar-types'
+import { classes } from './classes'
 
 function actionTone(color?: SidebarActionColor) {
   return color === 'error' ? 'danger' : color === 'neutral' ? 'default' : color
@@ -129,10 +130,10 @@ export function SectionActions(props: SectionActionsProps) {
   )
   return (
     <div
-      class={[
+      class={classes(
         'salp-section-actions salp-sidebar-action-bar flex shrink-0 items-center gap-0.5',
         props.class
-      ]}
+      )}
     >
       <For each={inline()} keyed={action => action.id}>
         {action => (
@@ -237,10 +238,10 @@ export function SectionHeader(props: SectionHeaderProps) {
         <Icon
           name="chevron-right"
           size={12}
-          class={[
+          class={classes(
             'transition-transform duration-[var(--salp-motion-normal)] ease-[var(--salp-ease)] motion-reduce:transition-none',
             { 'rotate-90': expanded() }
-          ]}
+          )}
         />
       </Show>
       {leading() ?? (
@@ -248,16 +249,16 @@ export function SectionHeader(props: SectionHeaderProps) {
           <Icon
             name={props.icon!}
             size={14}
-            class={{
+            class={classes({
               'text-[var(--salp-accent)]': props.tone === 'primary',
               'text-[var(--salp-success)]': props.tone === 'success',
               'text-[var(--salp-warning)]': props.tone === 'warning',
               'text-[var(--salp-danger)]': props.tone === 'error'
-            }}
+            })}
           />
         </Show>
       )}{' '}
-      <span class={['salp-section-title truncate', !!extra() && 'max-w-[70%] shrink-0']}>
+      <span class={classes('salp-section-title truncate', !!extra() && 'max-w-[70%] shrink-0')}>
         {title()}
       </span>{' '}
       {extra()}
@@ -267,7 +268,7 @@ export function SectionHeader(props: SectionHeaderProps) {
     </>
   ))
   return (
-    <div class={[HEADER, ownScope && HOVER_SCOPE_CLASS, props.class]}>
+    <div class={classes(HEADER, ownScope && HOVER_SCOPE_CLASS, props.class)}>
       <Show
         when={expanded() !== undefined}
         fallback={
@@ -278,7 +279,7 @@ export function SectionHeader(props: SectionHeaderProps) {
       >
         <button
           type="button"
-          class={[HEADING, TOGGLE]}
+          class={classes(HEADING, TOGGLE)}
           aria-label={props.toggleLabel}
           aria-expanded={expanded() ? 'true' : 'false'}
           aria-controls={props.controlsId}
@@ -351,11 +352,11 @@ export function PanelSection(props: PanelSectionProps) {
       aria-label={props.ariaLabel}
       data-section-id={props.sectionId}
       style={props.style}
-      class={[
+      class={classes(
         'salp-panel-section relative flex flex-col [&:not(:first-child)]:border-t [&:not(:first-child)]:border-[var(--salp-divider-color)]',
         HOVER_SCOPE_CLASS,
         props.class
-      ]}
+      )}
     >
       {props.before}
       <HoverScope>

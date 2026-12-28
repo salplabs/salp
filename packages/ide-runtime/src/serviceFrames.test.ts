@@ -80,7 +80,7 @@ describe('service frames', () => {
     }
   })
 
-  it('restores typed-array JSON serialization after encoding', () => {
+  it('leaves the JSON of typed arrays outside of frames alone', () => {
     encodeFrame({ bytes: new Uint8Array([1]) })
     expect(JSON.stringify(new Uint8Array([1]))).toBe('{"0":1}')
     expect(Object.prototype.hasOwnProperty.call(Uint8Array.prototype, 'toJSON')).toBe(false)

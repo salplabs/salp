@@ -10,13 +10,9 @@ fn initialize_advertises_completion_resolve_provider() {
 }
 
 #[test]
-fn codemirror_completion_items_are_documentation_free_and_resolvable() {
+fn completion_items_are_documentation_free_and_resolvable() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    server.handle(request(
-        1,
-        "initialize",
-        json!({ "capabilities": { "experimental": { "salp": { "adapter": "codemirror" } } } }),
-    ));
+    server.handle(request(1, "initialize", json!({ "capabilities": {} })));
     server.handle(notification(
         "textDocument/didOpen",
         json!({

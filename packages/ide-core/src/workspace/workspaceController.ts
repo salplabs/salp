@@ -38,13 +38,8 @@ export interface WorkspaceDocument extends TransactionResource {
   readonly source: { readonly value: string }
   readonly revision: { readonly value: number }
   flush(): Promise<void>
-  canStageSource(revision: number, next: string, direction?: 'undo' | 'redo'): boolean
-  stageSource(
-    next: string,
-    revision: number,
-    direction?: 'undo' | 'redo',
-    transaction?: ResourceTransaction
-  ): boolean
+  canStageSource(revision: number): boolean
+  stageSource(next: string, revision: number, transaction?: ResourceTransaction): boolean
   publishSource(): Promise<void>
 }
 
@@ -423,7 +418,7 @@ export class WorkspaceController {
         document !== edit.document ||
         revision === undefined ||
         document.source.value !== expected ||
-        !document.canStageSource(revision, next)
+        !document.canStageSource(revision)
       ) {
         throw new Error(`Document changed during workspace operation: ${edit.path}`)
       }
@@ -431,7 +426,7 @@ export class WorkspaceController {
     })
     // No await between checking every revision and updating every member.
     for (const { document, next, revision } of entries) {
-      if (!document.stageSource(next, revision, undefined, transaction))
+      if (!document.stageSource(next, revision, transaction))
         throw new Error('Workspace staging invariant failed')
     }
   }

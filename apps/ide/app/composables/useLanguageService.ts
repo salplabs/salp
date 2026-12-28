@@ -9,14 +9,13 @@ import {
 } from '@solidjs/signals'
 
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
-import type { IdeLspWorkspace, LspWorkDoneProgress } from '~/workbench/lsp/ideLspWorkspace'
-import type { LSPClient } from '@salpland/codemirror-lsp'
+import type { EditorDocument } from '@salpland/pegea/document'
+import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
 import {
   openLanguageServer,
   type LanguageServerConnection,
   type OpenedProject
 } from '@salpland/ide-runtime/browser'
-import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
 import { assertPhase, createGenerationGate, phaseAllows } from '@salpland/task-queue'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { isProjectTypesPath } from '@salpland/ide-runtime/protocol'
@@ -116,24 +115,20 @@ export type UseLanguageServiceOptions = {
     path: string,
     owner: LanguageOperationOwner
   ) => Promise<{ path: string; content: string } | null>
-  displayFile: (
+  /** The text of a file that is open in the IDE. */
+  documentOf: (path: string) => EditorDocument | undefined
+  /** Opens a file for an edit, without showing it. `text` is what the edit was made for. */
+  openDocument: (
     path: string,
-    content: string | undefined,
+    text: string,
     owner: LanguageOperationOwner
-  ) => Promise<void> | void
-  /** Open a documentation-link target through the shell's file openers. */
-  openLocation?: (
+  ) => Promise<EditorDocument | null>
+  /** Shows a file through the shell's file openers. */
+  openLocation: (
     path: string,
     position: { line: number; character: number } | undefined,
     owner: LanguageOperationOwner
   ) => Promise<unknown> | void
-  /** `base` is the text the edit was made to, with `\n` line endings. */
-  applyFileUpdate: (
-    path: string,
-    content: string,
-    base: string,
-    owner: LanguageOperationOwner
-  ) => Promise<void> | void
   renameFile?: (
     oldPath: string,
     newPath: string,
@@ -164,8 +159,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   const status = createSignal<LanguageServiceStatus>('idle')
   const error = createSignal<string | null>(null)
   const connection = createSignal<LanguageServerConnection | null>(null)
-  const client = createSignal<LSPClient | null>(null)
-  const workspace = createSignal<IdeLspWorkspace | null>(null)
+  const client = createSignal<IdeLanguageClient | null>(null)
   /** Revision of the Rust project index visible to preview consumers. */
   let indexVersion = 0
   /** Single owner for index readiness; ready/failure signals are projections. */
@@ -211,11 +205,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   // Own resources as soon as they open, including while initialize is pending.
   // Reactive editor state is published only after the handshake succeeds.
   let ownedConnection: LanguageServerConnection | null = null
-  let ownedClient: LSPClient | null = null
+  let ownedClient: IdeLanguageClient | null = null
   type ReadyConnection = {
     connection: LanguageServerConnection
-    client: LSPClient
-    workspace: IdeLspWorkspace
+    client: IdeLanguageClient
   }
   let currentReady: ReadyConnection | null = null
   let pendingReady: ReturnType<typeof Promise.withResolvers<ReadyConnection>> | null = null
@@ -322,7 +315,6 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     currentReady = null
     resetServerState()
     client[1](() => null)
-    workspace[1](() => null)
     connection[1](() => null)
     if (previousClient || previousConnection) {
       const release = (async () => {
@@ -464,7 +456,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       // Load the client module in parallel with the handshake. The opening owns
       // the connection until both settle, so a stale generation or a failed
       // import disposes it here and disposeCurrent() can wait on it.
-      const lspWorkspaceMod = import('~/workbench/lsp/ideLspWorkspace')
+      const clientModule = import('~/workbench/lsp/ideLanguageClient')
       const opening = openLanguageServer({
         projectId: project.id,
         projectPath: project.origin === 'native' ? project.locationKey : undefined,
@@ -472,7 +464,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         onConnectionError: cause => scheduleRecovery(project, generation, cause)
       }).then(async lsp => {
         try {
-          await lspWorkspaceMod
+          await clientModule
         } catch (cause) {
           await lsp.dispose()
           throw cause
@@ -491,7 +483,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         openings.delete(opening)
       }
       if (!lsp) return
-      const { createIdeLspClient } = await lspWorkspaceMod
+      const { IdeLanguageClient } = await clientModule
       if (!connectGate.isCurrent(generation)) {
         await lsp.dispose()
         return
@@ -509,9 +501,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           connectGate.isCurrent(generation) &&
           ownedConnection === lsp
       }
-      const created = createIdeLspClient({
+      const created = new IdeLanguageClient({
         rootUri: lsp.rootUri,
-        transport: lsp,
         layeredDefinitions: async (path, position) => {
           // A vanilla path's own release, else the selected one; without an
           // installed release the session's own answer stands.
@@ -538,19 +529,17 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           const result = await options.loadFile(path, owner)
           return owner.isCurrent() ? result : null
         },
-        displayFile: (path, content) => {
-          if (!owner.isCurrent()) return
-          if (parseVanillaResourcePath(path) && options.openLocation)
-            return options.openLocation(path, undefined, owner) as Promise<void>
-          return options.displayFile(path, content, owner)
+        documentOf: path => (owner.isCurrent() ? options.documentOf(path) : undefined),
+        openDocument: async (path, text) => {
+          const document = owner.isCurrent() ? await options.openDocument(path, text, owner) : null
+          return owner.isCurrent() ? document : null
         },
-        openLocation:
-          options.openLocation &&
-          ((path, position) => {
-            if (owner.isCurrent()) return options.openLocation!(path, position, owner)
-          }),
-        applyFileUpdate: (path, content, base) => {
-          if (owner.isCurrent()) return options.applyFileUpdate(path, content, base, owner)
+        openLocation: (path, position) => {
+          if (owner.isCurrent()) return options.openLocation(path, position, owner)
+        },
+        storeText: (path, source) => {
+          if (owner.isCurrent())
+            void lsp.applyWorkspaceFileChange({ path, source }).catch(() => undefined)
         },
         renameFile:
           options.renameFile &&
@@ -573,11 +562,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
             const applied = await options.deleteFile!(path, input, owner)
             return owner.isCurrent() && applied
           }),
-        workspaceDiagnostics: true,
         onServerLog: (level, message) => appendLog(level, message),
         onDiagnostics: (uri, diagnostics) => {
-          if (!connectGate.isCurrent(generation) || isLspScratchUri(uri)) return
-          recordProblems(lsp.toProjectPath(uri) ?? uri, diagnostics)
+          if (connectGate.isCurrent(generation))
+            recordProblems(lsp.toProjectPath(uri) ?? uri, diagnostics)
         },
         onProgress: (token, value) => {
           if (!connectGate.isCurrent(generation)) return
@@ -588,18 +576,17 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           if (connectGate.isCurrent(generation)) builtRevision[1](previous => previous + 1)
         }
       })
-      ownedClient = created.client
+      ownedClient = created
 
-      await created.client.initializing
+      await created.connect(lsp)
       if (!connectGate.isCurrent(generation)) {
         return
       }
 
-      currentReady = { connection: lsp, client: created.client, workspace: created.workspace }
+      currentReady = { connection: lsp, client: created }
       readyGate.resolve(currentReady)
       connection[1](() => lsp)
-      client[1](() => created.client)
-      workspace[1](() => created.workspace)
+      client[1](() => created)
       setPhase('ready', 'handshake-complete')
       markStartup(STARTUP_MARKS.lspReady)
       error[1](() => null)
@@ -753,56 +740,57 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   async function updateFileReferences(from: string, to: string) {
     const lsp = await waitForIndex()
     const owned = currentReady
-    const features = await import('~/workbench/lsp/lspDocumentFeatures')
     if (!owned || owned.connection !== lsp || currentReady !== owned)
       throw new Error('Workspace operation is stale')
-    await features.updateFileReferences(owned.client, lsp.toFileUri(from), lsp.toFileUri(to))
+    await owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
+  }
+
+  type FileChange = { path: string; source: string | null; revision?: number }
+
+  /** Whether the server has to be told about a change that it does not follow already. */
+  function needsText({ connection, client }: ReadyConnection, change: FileChange): boolean {
+    const uri = connection.toFileUri(change.path)
+    if (change.source !== null && change.revision === undefined) return !client.follows(uri)
+    client.stored(uri)
+    return true
   }
 
   /** Capture both project identity and connection generation before caller IO. */
   function captureWorkspaceFileChanges() {
     const project = currentProject()
     const generation = connectGate.generation
-    const lsp = currentReady?.connection
-    const ownedWorkspace = currentReady?.workspace
+    const ready = currentReady
     const isCurrent = () => currentProject() === project && connectGate.isCurrent(generation)
     const notify = async (path: string, source: string | null, revision?: number) => {
       if (!isCurrent()) return
       // An operation admitted during handshake may publish into that same
       // generation once it becomes ready, but never into a reconnect.
-      const target = lsp ?? currentReady?.connection
-      const targetWorkspace = lsp ? ownedWorkspace : currentReady?.workspace
-      if (source === null) targetWorkspace?.dropRequestedFiles(path)
-      else targetWorkspace?.updateDetachedFile(path, source)
+      const target = ready ?? currentReady
+      const change = { path, source, revision }
       try {
-        await target?.applyWorkspaceFileChange({ path, source, revision })
+        if (target && needsText(target, change))
+          await target.connection.applyWorkspaceFileChange(change)
       } catch (error) {
-        if (isCurrent() && currentReady?.connection === target) throw error
+        if (isCurrent() && currentReady === target) throw error
       }
-      if (isCurrent() && currentReady?.connection === target) indexRevision[1](++indexVersion)
+      if (isCurrent() && currentReady === target) indexRevision[1](++indexVersion)
     }
     return Object.assign(notify, {
-      async batch(changes: readonly { path: string; source: string | null; revision?: number }[]) {
+      async batch(changes: readonly FileChange[]) {
         if (!isCurrent()) return
-        const target = lsp ?? currentReady?.connection
-        const targetWorkspace = lsp ? ownedWorkspace : currentReady?.workspace
-        if (!target?.applyWorkspaceFileChanges) {
-          for (const change of changes) await notify(change.path, change.source, change.revision)
-          return
-        }
+        const target = ready ?? currentReady
+        if (!target) return
         for (let offset = 0; offset < changes.length; offset += 128) {
           if (!isCurrent()) return
-          const chunk = changes.slice(offset, offset + 128)
-          for (const { path, source } of chunk) {
-            if (source === null) targetWorkspace?.dropRequestedFiles(path)
-            else targetWorkspace?.updateDetachedFile(path, source)
-          }
+          const chunk = changes
+            .slice(offset, offset + 128)
+            .filter(change => needsText(target, change))
           try {
-            await target.applyWorkspaceFileChanges(chunk)
+            if (chunk.length) await target.connection.applyWorkspaceFileChanges(chunk)
           } catch (error) {
-            if (isCurrent() && currentReady?.connection === target) throw error
+            if (isCurrent() && currentReady === target) throw error
           }
-          if (isCurrent() && currentReady?.connection === target) indexRevision[1](++indexVersion)
+          if (isCurrent() && currentReady === target) indexRevision[1](++indexVersion)
         }
       }
     })
@@ -832,7 +820,6 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     error,
     connection,
     client,
-    workspace,
     indexRevision,
     builtRevision,
     indexReady,

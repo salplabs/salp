@@ -3,9 +3,9 @@ import { type EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
 import { createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import type { FeatureRuntime } from '../../../app/features/studio/runtime/featureRuntime'
 import {
-  expressionVariableCompletions,
+  expressionVariables as completeExpressionVariables,
   type ExpressionVariable
-} from '../../../app/workbench/codemirror/expressionVariableModel'
+} from '../../../app/workbench/codeEditor/expressionVariableModel'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
@@ -25,6 +25,7 @@ export function useCanonicalFeature<P extends object>(model: CanonicalFeatureMod
     }
   }
   let expressionVariables: () => readonly ExpressionVariable[] = () => []
+  const completeVariables = completeExpressionVariables(() => untrack(expressionVariables))
   const callbacks = new Map<PropertyKey, (...args: unknown[]) => void>()
   const props = new Proxy({} as P, {
     get(_target, key) {
@@ -126,10 +127,7 @@ export function useCanonicalFeature<P extends object>(model: CanonicalFeatureMod
       const base = model.commands.codeOptions()
       return {
         ...base,
-        extensions: [
-          ...(base.extensions ?? []),
-          expressionVariableCompletions(() => untrack(expressionVariables))
-        ]
+        features: [...(base.features ?? []), completeVariables]
       }
     }
   }

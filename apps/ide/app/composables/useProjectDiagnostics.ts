@@ -1,7 +1,7 @@
 import { createMemo, type Accessor } from '@solidjs/signals'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import type { BuildState } from './useBuildSession'
-import { tallyProblems, type ProblemDiagnostic } from '~/utils/problems'
+import { sameTallies, tallyProblems, type ProblemDiagnostic } from '~/utils/problems'
 
 const UNUSED_IGNORE_RULE = 'std/check/unused-ignore'
 
@@ -74,9 +74,11 @@ export function useProjectDiagnostics(options: {
     for (const [path, diagnostics] of options.minecraft()) add(path, diagnostics)
     return result
   })
+  /** The problems as they were when a file last had more or fewer of them. */
+  const tallied = createMemo(problems, { equals: sameTallies })
   const counts = createMemo(() => {
     const result = { errors: 0, warnings: 0, infos: 0 }
-    for (const diagnostics of problems().values()) {
+    for (const diagnostics of tallied().values()) {
       const tally = tallyProblems(diagnostics)
       result.errors += tally.errors
       result.warnings += tally.warnings
@@ -84,5 +86,5 @@ export function useProjectDiagnostics(options: {
     }
     return result
   })
-  return { problems, counts }
+  return { problems, tallied, counts }
 }

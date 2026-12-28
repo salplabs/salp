@@ -12,8 +12,8 @@ import type {
   EditorPanelCommands,
   EditorPanelLayoutSnapshot
 } from '@salpland/ui/editor-panel-model'
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
-import type { EditorLanguage } from '../../../app/workbench/codemirror/editorLanguage'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
+import type { EditorLanguage } from '../../../app/workbench/codeEditor/editorLanguage'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import type { JsonFormExpansion, JsonFormHandle, JsonFormOptionLoader } from './types'
 
@@ -74,7 +74,7 @@ type JsonVisualCommands = {
   schemaAt(pointer: string): FormSchema
   isLoading(pointer: string): boolean
   loadOptions: JsonFormOptionLoader
-  codeOptions(pointer: string, language: EditorLanguage): CodeMirrorRuntimeInput
+  codeOptions(pointer: string, language: EditorLanguage): CodeEditorInput
   attach(handle: JsonFormHandle | null, header?: HTMLElement, element?: HTMLElement): () => void
   openSource(): void
 }

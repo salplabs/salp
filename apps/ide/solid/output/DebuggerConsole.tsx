@@ -7,7 +7,8 @@ import {
   SectionHeader,
   LogViewport,
   Tooltip,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import { baseName, consoleSegments } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
@@ -71,17 +72,14 @@ export function DebuggerConsole() {
         <For each={debug().output} keyed={entry => entry.id}>
           {entry => (
             <div
-              class={[
-                'flex items-start gap-1.5 px-2 py-[3px]',
-                {
-                  'text-[var(--salp-danger)]': entry().level === 'error',
-                  'text-[var(--salp-warning)]': entry().level === 'warn',
-                  'text-[var(--salp-info)]': entry().level === 'result',
-                  'text-[var(--salp-text-muted)]':
-                    entry().level === 'input' || entry().level === 'system',
-                  'text-[var(--salp-text-dimmed)]': entry().level === 'debug'
-                }
-              ]}
+              class={classes('flex items-start gap-1.5 px-2 py-[3px]', {
+                'text-[var(--salp-danger)]': entry().level === 'error',
+                'text-[var(--salp-warning)]': entry().level === 'warn',
+                'text-[var(--salp-info)]': entry().level === 'result',
+                'text-[var(--salp-text-muted)]':
+                  entry().level === 'input' || entry().level === 'system',
+                'text-[var(--salp-text-dimmed)]': entry().level === 'debug'
+              })}
             >
               <Icon
                 name={

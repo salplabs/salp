@@ -5,28 +5,28 @@ type ShellStateSource = Pick<WorkbenchHost, 'getSnapshot' | 'subscribe'>
 
 /** Keep the session's plain snapshots behind stable, property-level Solid stores. */
 export function useShellState(source: ShellStateSource): Store<WorkbenchShellSnapshot> {
-  let previous = untrack(() => source.getSnapshot())
-  const [state, setState] = createStore(previous)
+  /** What the store holds, by part. */
+  const applied: Partial<WorkbenchShellSnapshot> = { ...untrack(() => source.getSnapshot()) }
+  const [state, setState] = createStore({ ...applied } as WorkbenchShellSnapshot)
 
   onSettled(() => {
     let disposed = false
-    const sync = () => {
+    const sync = (changed?: Partial<WorkbenchShellSnapshot>) => {
       if (disposed) return
       const next = source.getSnapshot()
-      if (Object.is(previous, next)) return
-      const prev = previous
-      previous = next
       setState(draft => {
-        for (const key of Object.keys(prev) as Array<keyof WorkbenchShellSnapshot>) {
-          if (!(key in next)) {
+        if (!changed)
+          for (const key of Object.keys(applied) as Array<keyof WorkbenchShellSnapshot>) {
+            if (key in next) continue
+            delete applied[key]
             delete (draft as Record<string, unknown>)[key]
           }
-        }
         // Incoming session snapshots are immutable per publish, so reference-equal
         // top-level domains can skip recursive reconciliation safely.
-        for (const key of Object.keys(next) as Array<keyof WorkbenchShellSnapshot>) {
+        for (const key of Object.keys(changed ?? next) as Array<keyof WorkbenchShellSnapshot>) {
           const nextValue = next[key]
-          if (Object.is(prev[key], nextValue)) continue
+          if (Object.is(applied[key], nextValue)) continue
+          ;(applied as Record<string, unknown>)[key] = nextValue
           const current = draft[key]
           if (
             current &&

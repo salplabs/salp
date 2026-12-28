@@ -10,6 +10,7 @@ import {
   type SidebarWindowElement,
   type SidebarWindowItem
 } from './window-model'
+import { classes } from './classes'
 
 export type SidebarWindowProps = Omit<WindowProps, 'children' | 'bodyPadding'> & {
   elements: readonly SidebarWindowElement[]
@@ -147,7 +148,7 @@ export function SidebarWindow(props: SidebarWindowProps) {
         </aside>
         <div
           ref={element => props.contentRef?.(element)}
-          class={['min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-7', props.contentClass]}
+          class={classes('min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-7', props.contentClass)}
         >
           {props.children}
         </div>

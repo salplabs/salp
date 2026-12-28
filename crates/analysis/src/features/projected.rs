@@ -171,8 +171,8 @@ impl LanguageFeatures for Projected {
         let prefix = source
             .get(slot.range.start..offset.max(slot.range.start))
             .unwrap_or_default()
-            .trim_start_matches(['"', '\''])
-            .to_lowercase();
+            .trim_start_matches(['"', '\'']);
+        let query = salp_json::FuzzyQuery::new(prefix);
         let limit = if request.pages_results() {
             512
         } else {
@@ -191,17 +191,20 @@ impl LanguageFeatures for Projected {
                 CompletionKind::Property => {
                     let Ok(properties) =
                         schema.completion_properties(&path, document.root(), |name| {
-                            prefix.is_empty() || name.to_lowercase().contains(&prefix)
+                            query.score(name).is_some()
                         })
                     else {
                         continue;
                     };
+                    let mut properties = properties
+                        .into_iter()
+                        .filter(|property| !property.do_not_suggest)
+                        .filter_map(|property| Some((query.score(&property.name)?, property)))
+                        .collect::<Vec<_>>();
+                    properties.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
                     let parent = document.root().and_then(|root| node_at_path(root, &path));
-                    for property in properties {
+                    for (_, property) in properties {
                         let name = &property.name;
-                        if property.do_not_suggest || !name.to_lowercase().contains(&prefix) {
-                            continue;
-                        }
                         if parent.and_then(|node| node.get(name)).is_some() && *name != prefix {
                             continue;
                         }
@@ -244,7 +247,7 @@ impl LanguageFeatures for Projected {
                     let Ok(values) = schema.value_completions(
                         &path,
                         document.root(),
-                        &prefix,
+                        prefix,
                         limit - entries.len(),
                     ) else {
                         continue;
@@ -258,7 +261,7 @@ impl LanguageFeatures for Projected {
                             (Value::Null, "null"),
                         ] {
                             if values.types.iter().any(|ty| ty == kind)
-                                && value.to_string().starts_with(&prefix)
+                                && query.score(&value.to_string()).is_some()
                             {
                                 options.push(salp_bedrock_catalog::BedrockSchemaValue {
                                     value,

@@ -28,8 +28,17 @@ const KEYBOARD_CODE_KEYS: Record<string, string> = {
 
 export function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+  const platform = navigator.platform || navigator.userAgent
+  // Asked for every key, of the same string.
+  if (platform !== knownPlatform) {
+    knownPlatform = platform
+    isKnownMac = /Mac|iPhone|iPad|iPod/.test(platform)
+  }
+  return isKnownMac
 }
+
+let knownPlatform = ''
+let isKnownMac = false
 
 /** Native controls own their keyboard behavior instead of app shortcuts. */
 export function isNativeInputTag(tagName: string): boolean {
@@ -42,9 +51,12 @@ export function isUiInputRole(role: string | null): boolean {
   return role === 'combobox' || role === 'spinbutton' || role === 'listbox'
 }
 
+/** Includes the code editor, which has a field of its own for the keyboard while the GPU draws it. */
 export function isContentEditableTarget(target: EventTarget | null): boolean {
   return (
-    typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && target.isContentEditable
+    typeof HTMLElement !== 'undefined' &&
+    target instanceof HTMLElement &&
+    (target.isContentEditable || !!target.closest('.salp-code-input'))
   )
 }
 
@@ -56,9 +68,8 @@ export function isContentEditableTarget(target: EventTarget | null): boolean {
 export function isUiInputTarget(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false
   if (isContentEditableTarget(target)) return false
-  // CodeMirror's hidden input is a native textarea, but the editor owns its
-  // selection and must remain eligible for the shared editor fallback.
-  if (target.closest('.cm-editor')) return false
+  // The code editor edits text by itself, so shortcuts of editors apply to it.
+  if (target.closest('.salp-code')) return false
 
   let element: Element | null = target
   while (element) {
@@ -87,8 +98,8 @@ export function selectAllUiInput(target: EventTarget | null): boolean {
 }
 
 export function keyFromKeyboardCode(code: string): string | undefined {
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
-  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (code.length === 4 && code.startsWith('Key')) return code[3]!.toLowerCase()
+  if (code.length === 6 && code.startsWith('Digit')) return code[5]
   return KEYBOARD_CODE_KEYS[code]
 }
 
@@ -108,7 +119,8 @@ export function normalizeKeyboardShortcut(
 ): NormalizedKeyboardShortcut {
   const explicitAlt = hasAltModifier(event)
   const altGr = !mac && event.ctrlKey && explicitAlt
-  const codeKey = keyFromKeyboardCode(event.code)
+  // Events that scripts send often lack it.
+  const codeKey = event.code ? keyFromKeyboardCode(event.code) : undefined
 
   if (!codeKey || altGr || event.key.length !== 1) {
     return { key: event.key, alt: explicitAlt, changed: false }
@@ -124,7 +136,7 @@ export function normalizeKeyboardShortcut(
 }
 
 /**
- * Create a normalized event view for CodeMirror's keymap dispatcher.
+ * Create a normalized event view for matching shortcuts.
  *
  * KeyboardEvent properties are native accessors. A plain object created with
  * `Object.create(event)` invokes those accessors with the wrong receiver and
@@ -169,7 +181,7 @@ export function nativeEditTarget(
   if (
     typeof HTMLElement === 'undefined' ||
     !(target instanceof HTMLElement) ||
-    target.closest('.cm-editor')
+    target.closest('.salp-code')
   )
     return null
   const control = target.closest('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
@@ -197,9 +209,8 @@ function selectionElement(node: Node | null): Element | null {
 }
 
 /**
- * Selected form/UI text owns Copy, including editor hover and completion
- * popovers. Those overlays sit inside `.cm-editor` but outside `.cm-content`;
- * CodeMirror retains clipboard ownership only for its own document text.
+ * Selected form/UI text owns Copy, including that in the popups of the code editor.
+ * The code editor copies its own text by itself.
  */
 export function nativeCopyTarget(): Document | null {
   if (typeof document === 'undefined') return null
@@ -209,13 +220,13 @@ export function nativeCopyTarget(): Document | null {
   if (!selection || selection.isCollapsed || !selection.toString()) return null
   for (const node of [selection.anchorNode, selection.focusNode]) {
     const element = selectionElement(node)
-    if (!element?.isConnected || element.closest('.cm-content')) return null
+    if (!element?.isConnected || element.closest('.salp-code-content')) return null
   }
   return document
 }
 
 /**
- * The focused CodeMirror surface pastes through the native paste event.
+ * The focused code editor pastes through the native paste event.
  * Reading the clipboard from script makes WebKit show a Paste prompt instead.
  */
 export function nativePasteTarget(): boolean {
@@ -223,7 +234,7 @@ export function nativePasteTarget(): boolean {
   const input = nativeEditTarget()
   if (input) return input.canPaste
   const active = document.activeElement
-  return active instanceof HTMLElement && active.matches('.cm-content')
+  return active instanceof HTMLElement && !!active.closest('.salp-code-content')
 }
 
 /** Native-menu callbacks do not produce a DOM keydown; route their text action explicitly. */

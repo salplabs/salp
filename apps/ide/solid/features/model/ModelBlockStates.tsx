@@ -6,7 +6,8 @@ import {
   PropertyRow,
   Select,
   Switch,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import { NEIGHBOURS } from '../../../app/features/model/blockNeighbourhood'
 import type { BlockStateValue } from '../../../app/features/model/blockPreview'
@@ -132,10 +133,10 @@ export function ModelBlockStates(props: { preview: ModelPreviewController }) {
               <For each={exposed().blockPermutations()}>
                 {permutation => (
                   <li
-                    class={[
+                    class={classes(
                       'flex min-w-0 flex-col rounded px-1 py-0.5',
                       permutation.applies ? 'bg-[var(--salp-state-selected)]' : ''
-                    ]}
+                    )}
                   >
                     <div class="flex min-w-0 items-center gap-1">
                       <TooltipArea

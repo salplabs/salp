@@ -2,12 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createSignal, createEffect } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
-import {
-  createHistoryController,
-  CompactStringHistory,
-  History,
-  type HistoryTransition
-} from './history'
+import { createHistoryController, History, type HistoryTransition } from './history'
 
 describe('HistoryController', () => {
   it('delegates undo and redo and reports current availability', () => {
@@ -214,53 +209,5 @@ describe('History', () => {
 
     expect(seen).toEqual([false, true, false])
     owner.dispose()
-  })
-})
-
-describe('CompactStringHistory', () => {
-  it('stores patches instead of full document copies and still undoes', () => {
-    const history = new CompactStringHistory()
-    const before = 'hello world'
-    const after = 'hello brave world'
-    history.push({ before, after })
-    expect(history.peekUndo()).toMatchObject({ before, after })
-    expect(history.undo()?.before).toBe(before)
-    expect(history.peekRedo()?.before).toBe(before)
-    expect(history.redo()?.after).toBe(after)
-  })
-
-  it('merges adjacent typing patches', () => {
-    const history = new CompactStringHistory()
-    history.push({ before: 'a', after: 'ab' })
-    expect(history.mergeLast({ before: 'ab', after: 'abc' })).toBe(true)
-    expect(history.position).toBe(1)
-    expect(history.undo()?.before).toBe('a')
-    expect(history.peekRedo()?.before).toBe('a')
-  })
-
-  it('keeps the first selection before and the latest selection after a merged group', () => {
-    const history = new CompactStringHistory()
-    history.pushEdit('a', {
-      from: 1,
-      deleted: '',
-      inserted: 'b',
-      selectionBefore: 'first',
-      selectionAfter: 'one'
-    })
-    history.mergeLastEdit('ab', {
-      from: 2,
-      deleted: '',
-      inserted: 'c',
-      selectionBefore: 'second',
-      selectionAfter: 'two'
-    })
-    expect(history.undo()).toMatchObject({ selectionBefore: 'first', selectionAfter: 'two' })
-    expect(history.redo()).toMatchObject({ selectionBefore: 'first', selectionAfter: 'two' })
-  })
-
-  it('pushEdit records without re-diffing', () => {
-    const history = new CompactStringHistory()
-    expect(history.pushEdit('hello', { from: 5, deleted: '', inserted: '!' })).toBe(true)
-    expect(history.peekUndo()?.after).toBe('hello!')
   })
 })

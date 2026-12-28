@@ -4,6 +4,7 @@ import { Divider } from './layout'
 import { Menu } from './overlays'
 import type { MenuItem } from './overlays/menu-types'
 import { Toolbar, ToolbarButton } from './toolbar'
+import { classes } from './classes'
 
 export type MenuToolbarProps = {
   /** The same descriptors a Menu takes; each group is separated by a divider. */
@@ -93,10 +94,10 @@ export function MenuToolbar(props: MenuToolbarProps) {
         root = element
       }}
       ariaLabel={props.ariaLabel}
-      class={[
+      class={classes(
         'salp-menu-toolbar relative flex min-w-0 items-center gap-0.5 overflow-hidden',
         props.class
-      ]}
+      )}
     >
       <For each={groups()} keyed={false}>
         {(group, index) => (

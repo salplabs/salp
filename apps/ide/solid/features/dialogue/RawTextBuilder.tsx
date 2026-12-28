@@ -17,7 +17,8 @@ import {
   MinecraftText,
   Select,
   Textarea,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import { For, Match, Show, Switch } from 'solid-js'
 import { DialogueFormatCodes } from './DialogueFormatCodes'
@@ -139,10 +140,10 @@ export function RawTextBuilder(props: {
   const preview = () => displayDialogueText(props.value, '')
   return (
     <div
-      class={[
+      class={classes(
         'space-y-1.5',
         props.nestedLevel ? 'border-l-2 border-[var(--salp-divider-color)] pl-2' : ''
-      ]}
+      )}
       aria-label="Rich text components"
     >
       <For each={props.value.rawtext} keyed={false}>

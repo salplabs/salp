@@ -12,6 +12,7 @@ import { controlStyles as c } from '../controls.styles'
 import { PickerOptionLabel, pickerOptionName } from './picker-option-label'
 import type { ComboboxEntry } from './combobox'
 import type { ComboboxProps } from './picker-types'
+import { classes } from '../classes'
 
 /** The listbox, its status rows and the create option; fixed-height rows can render only those in view. */
 export function ComboboxViewport(
@@ -198,7 +199,7 @@ function ComboboxOption(props: {
           <PickerOptionLabel option={props.option} render={props.renderOption} />
         </span>
         <Show when={(!props.style || props.showDescription) && props.option.description}>
-          <span class={[c.optionDescription, props.style && 'truncate']}>
+          <span class={classes(c.optionDescription, props.style && 'truncate')}>
             {props.option.description}
           </span>
         </Show>

@@ -227,10 +227,11 @@ async function viewModelImpl(
   const host = await workspace.visuals?.('model')
   if (host?.toolkit.id !== 'model') return fail('Model previews are unavailable in this project.')
   const sources = new VisualSources(workspace, host)
-  const source = await sources.json(input.path)
-  const texture = await sources.texture(input.texture)
-  const animation =
-    input.animation_path === undefined ? undefined : await sources.json(input.animation_path)
+  const [source, texture, animation] = await Promise.all([
+    sources.json(input.path),
+    sources.texture(input.texture),
+    input.animation_path === undefined ? undefined : sources.json(input.animation_path)
+  ])
   const identifier = typeof input.geometry_id === 'string' ? input.geometry_id : undefined
   const model = host.toolkit.inspect(source.value, identifier)
   const scenario = scenarioOf(input.scenario)

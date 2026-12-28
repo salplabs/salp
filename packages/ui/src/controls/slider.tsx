@@ -10,6 +10,7 @@ import {
 import * as rangeStyles from './slider.styles'
 import { controlStyles as c } from '../controls.styles'
 import { resolveControlSlots, type ControlChrome } from './shared'
+import { classes } from '../classes'
 
 export type SliderProps = ControlChrome & {
   /** Decorative track content, like a gradient; the thumb keeps focus and input ownership. */
@@ -84,27 +85,27 @@ export function Slider(source: SliderProps) {
       <SliderControl class={rangeStyles.frame}>
         <SliderTrack
           data-slot="slider-track"
-          class={[
+          class={classes(
             rangeStyles.rail,
             track() != null ? rangeStyles.customRail : rangeStyles.defaultRail
-          ]}
+          )}
         >
           <span
             aria-hidden="true"
-            class={[
+            class={classes(
               rangeStyles.track,
               track() != null ? rangeStyles.customTrack : rangeStyles.defaultTrack
-            ]}
+            )}
           >
             <Show when={track() != null} fallback={<SliderIndicator class={rangeStyles.fill} />}>
               {track()}
             </Show>
           </span>
           <SliderThumb
-            class={[
+            class={classes(
               rangeStyles.thumb,
               track() != null ? rangeStyles.customThumb : rangeStyles.defaultThumb
-            ]}
+            )}
             aria-label={props.label ? undefined : props.ariaLabel}
             aria-labelledby={props.label ? `${id}-label` : undefined}
             aria-describedby={describedBy()}

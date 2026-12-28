@@ -1,6 +1,7 @@
 import { children as resolveChildren } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from './primitives'
+import { classes } from './classes'
 
 export type SidebarNoticeProps = {
   children: JSX.Element
@@ -25,13 +26,10 @@ export function SidebarNotice(props: SidebarNoticeProps) {
           (props.tone === 'danger' || props.tone === 'warning' ? 'circle-alert' : 'info')
         }
         size={14}
-        class={[
-          'mt-0.5 shrink-0',
-          {
-            'text-[var(--salp-danger)]': props.tone === 'danger',
-            'text-[var(--salp-warning)]': props.tone === 'warning'
-          }
-        ]}
+        class={classes('mt-0.5 shrink-0', {
+          'text-[var(--salp-danger)]': props.tone === 'danger',
+          'text-[var(--salp-warning)]': props.tone === 'warning'
+        })}
       />
       <div class="min-w-0 flex-1">
         <div class="break-words">{content()}</div>

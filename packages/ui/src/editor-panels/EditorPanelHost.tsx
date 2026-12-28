@@ -11,6 +11,7 @@ import {
   type EditorPanelDescriptor
 } from './model'
 import type { EditorPanelHostProps } from './types'
+import { classes } from '../classes'
 /** Controlled layout: the host paints and measures; the caller retains panel state. */
 export function EditorPanelHost(props: EditorPanelHostProps) {
   let root: HTMLDivElement | undefined
@@ -101,12 +102,12 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
     <Show when={showRail(local.placement)}>
       <aside
         aria-label={`${local.placement} panel controls`}
-        class={[
+        class={classes(
           'flex shrink-0 gap-1 bg-transparent',
           local.placement === 'bottom'
             ? 'h-9 items-center px-1'
             : 'w-9 flex-col items-center pe-1.5 pt-0.5'
-        ]}
+        )}
       >
         <For each={railPanels(local.placement)} keyed={panel => panel.id}>
           {panel => (
@@ -127,10 +128,10 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
       ref={element => {
         root = element
       }}
-      class={[
+      class={classes(
         'salp-editor-panel-host flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--salp-island-strip,var(--salp-surface-muted))] p-1.5 data-[mobile]:p-0',
         props.class
-      ]}
+      )}
       data-mobile={mobile() ? '' : undefined}
     >
       <Show when={mobile()}>
@@ -143,10 +144,9 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
         </TabsRoot>
       </Show>
       <div
-        class={[
-          'flex min-h-0 min-w-0 flex-1 overflow-hidden',
-          { hidden: mobile() && !main().some(shown) }
-        ]}
+        class={classes('flex min-h-0 min-w-0 flex-1 overflow-hidden', {
+          hidden: mobile() && !main().some(shown)
+        })}
       >
         <Rail placement="left" />
         <Rail placement="inline" />

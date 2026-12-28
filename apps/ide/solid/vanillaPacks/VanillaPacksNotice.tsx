@@ -7,7 +7,8 @@ import {
   Icon,
   Progress,
   Spinner,
-  ViewportNotice
+  ViewportNotice,
+  classes
 } from '@salpland/ui'
 import type { VanillaPacksProgress, VanillaPacksState } from '~/shared/vanillaPacks'
 
@@ -254,12 +255,12 @@ function NoticeLine(props: { view: View }) {
 function NoticeBanner(props: { view: View }) {
   return (
     <div
-      class={[
+      class={classes(
         'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2',
         props.view.tone === 'danger'
           ? 'border-[var(--salp-danger)] bg-[var(--salp-surface)]'
           : 'border-[var(--salp-divider-color)] bg-[var(--salp-surface-muted)]'
-      ]}
+      )}
       role={props.view.tone === 'danger' ? 'alert' : 'status'}
       data-vanilla-packs-notice={props.view.kind}
     >
@@ -308,7 +309,7 @@ function NoticeState(props: { view: View; sidebar: boolean }) {
             <Show when={props.view.kind === 'running'}>
               <NoticeProgress class="w-full" progress={props.view.progress} />
             </Show>
-            <div class={['flex flex-wrap gap-2', !props.sidebar && 'justify-center']}>
+            <div class={classes('flex flex-wrap gap-2', !props.sidebar && 'justify-center')}>
               <NoticeActions view={props.view} size="sm" />
             </div>
           </div>

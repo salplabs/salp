@@ -6,7 +6,8 @@ import {
   SegmentedControl,
   Select,
   StringListEditor,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import { For, Show } from 'solid-js'
 import type { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
@@ -50,12 +51,12 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
         <For each={api.selectedScene()?.buttons ?? []} keyed={false}>
           {(button, index) => (
             <section
-              class={[
+              class={classes(
                 'space-y-2 rounded-lg border bg-[var(--salp-surface-muted)]/25 p-2 transition-colors',
                 api.selectedDiagnosticButton[0]() === index
                   ? 'border-[var(--salp-warning)]/60 ring-1 ring-[var(--salp-warning)]/40'
                   : 'border-[var(--salp-border)]'
-              ]}
+              )}
               aria-label={`Choice ${index + 1}`}
             >
               <div class="flex items-center gap-1">

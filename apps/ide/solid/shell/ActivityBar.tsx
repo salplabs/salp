@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Badge, ContextMenu, Divider, Icon, Tooltip, ToolbarButton } from '@salpland/ui'
+import { Badge, ContextMenu, Divider, Icon, Tooltip, ToolbarButton, classes } from '@salpland/ui'
 import type {
   WorkbenchHost,
   WorkbenchNavigationItem,
@@ -47,7 +47,7 @@ export function NavigationButton(props: {
               tone="primary"
               variant="solid"
               size="xs"
-              class={[s.navigationBadge, props.mobile && s.mobileNavigationBadge]}
+              class={classes(s.navigationBadge, props.mobile && s.mobileNavigationBadge)}
             />
           </Show>
         </button>

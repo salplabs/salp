@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { Icon, Input, SectionHeader, TreeRow, TooltipArea } from '@salpland/ui'
+import { Icon, Input, SectionHeader, TreeRow, TooltipArea, classes } from '@salpland/ui'
 import { baseName } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
 import { OutputTree } from './OutputTree'
@@ -16,10 +16,10 @@ export function DebuggerInspection(props: { inspecting: boolean }) {
       <div class="flex h-full flex-col @2xl:flex-row">
         {/* Hidden, not removed: what someone opened stays open for the next pause. */}
         <div
-          class={[
+          class={classes(
             'min-h-64 min-w-0 flex-[3] flex-col border-[var(--salp-border)] @max-2xl:border-b @2xl:min-h-0 @2xl:border-e @4xl:flex-row',
             props.inspecting ? 'flex' : 'hidden'
-          ]}
+          )}
         >
           <CallStack />
           <Variables />

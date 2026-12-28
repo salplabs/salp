@@ -31,11 +31,6 @@ impl JsonCompletionResult {
     }
 }
 
-/// CodeMirror's LSP adapter supports tab stops and default placeholders but
-/// not VS Code choice placeholders (`${1|one,two|}`). Lower choices only for
-/// that client; other LSP clients retain the standard snippet syntax. The
-/// first choice is a valid editable starter, while transformer option
-/// completion still exposes every choice separately.
 /// Completion lists are capped for clients that page with `isIncomplete`.
 pub(crate) const MAX_JSON_COMPLETION_ITEMS: usize = 512;
 
@@ -171,7 +166,7 @@ pub(crate) fn schema_less_property_completions(
     let prefix = completion_prefix(source, &replace);
     let mut keys = keys
         .into_iter()
-        .filter_map(|key| completion_match_score(&key, &prefix).map(|score| (score, key)))
+        .filter_map(|key| fuzzy_completion_score(&key, &prefix).map(|score| (score, key)))
         .collect::<Vec<_>>();
     keys.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
     keys.into_iter()
@@ -185,7 +180,6 @@ pub(crate) fn schema_less_property_completions(
                 == Some(&b':');
             CompletionItem {
                 label: key.clone(),
-                filter_text: namespaced_filter_text(&key, &prefix),
                 kind: Some(CompletionItemKind::PROPERTY),
                 text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(
                     byte_range_with_index(source, edit_range.clone(), line_index),
@@ -474,7 +468,6 @@ pub(crate) fn schema_value_completions(
                 let (edit_range, edit_text, snippet) =
                     json_value_edit(source, replace.clone(), option.value.clone(), in_string);
                 CompletionItem {
-                    filter_text: namespaced_filter_text(&label, &prefix),
                     label,
                     kind: Some(CompletionItemKind::VALUE),
                     detail: option
@@ -657,23 +650,19 @@ pub(crate) fn schema_completions(
     };
     let location = object_path(source, offset, json_value);
     let prefix = completion_prefix(source, &replace);
-    let prefix_empty = prefix.is_empty();
     let query = salp_json::FuzzyQuery::new(&prefix);
     let properties = catalog
         .resolve_schema(definition, validation_context)
         .and_then(|schema| {
-            schema.completion_properties(&location, json_value, |name| {
-                prefix_empty || completion_match_with_query(name, false, &query).is_some()
-            })
+            schema.completion_properties(&location, json_value, |name| query.score(name).is_some())
         })
         .unwrap_or_default();
     let mut matched = properties
         .into_iter()
         .filter(|property| !property.do_not_suggest)
         .filter_map(|property| {
-            let (score, filter_text) =
-                completion_match_with_query(&property.name, prefix_empty, &query)?;
-            Some((score, filter_text.map(str::to_owned), property))
+            let score = query.score(&property.name)?;
+            Some((score, property))
         })
         .collect::<Vec<_>>();
     if matched.is_empty() {
@@ -701,7 +690,7 @@ pub(crate) fn schema_completions(
         right
             .0
             .cmp(&left.0)
-            .then_with(|| left.2.name.cmp(&right.2.name))
+            .then_with(|| left.1.name.cmp(&right.1.name))
     });
     let limit = item_limit.unwrap_or(usize::MAX);
     let is_incomplete = matched.len() > limit;
@@ -721,7 +710,7 @@ pub(crate) fn schema_completions(
     });
     let items = matched
         .into_iter()
-        .map(|(_, filter_text, property)| {
+        .map(|(_, property)| {
             let (lsp_range, has_colon, separator) = match constant_edit {
                 Some(constant) => constant,
                 None => {
@@ -748,7 +737,6 @@ pub(crate) fn schema_completions(
             };
             CompletionItem {
                 label: property.name.clone(),
-                filter_text,
                 kind: Some(CompletionItemKind::PROPERTY),
                 detail: property
                     .title
@@ -927,27 +915,6 @@ fn format_json_property_edit(
     }
 }
 
-fn completion_match_with_query<'a>(
-    candidate: &'a str,
-    prefix_empty: bool,
-    query: &salp_json::FuzzyQuery<'_>,
-) -> Option<(i32, Option<&'a str>)> {
-    if prefix_empty {
-        return Some((0, None));
-    }
-    let full = query.score(candidate);
-    let suffix_part = candidate
-        .rsplit_once(':')
-        .map(|(_, suffix)| suffix)
-        .filter(|suffix| !suffix.is_empty());
-    let suffix = suffix_part.and_then(|suffix| query.score(suffix));
-    let score = full.into_iter().chain(suffix).max()?;
-    let filter_text = suffix
-        .filter(|suffix_score| full.is_none_or(|full_score| *suffix_score > full_score))
-        .and(suffix_part);
-    Some((score, filter_text))
-}
-
 /// Fast non-cryptographic hasher for in-process candidate-name sets (keys are
 /// schema property names from the bundled catalog, not attacker-chosen).
 #[derive(Default)]
@@ -983,7 +950,7 @@ type CandidateNameMap<'a> =
 /// names into an L1-sized map and mark any key seen during one read-only scan
 /// of the object's members.
 fn filter_existing_candidates(
-    matched: &mut Vec<(i32, Option<String>, std::sync::Arc<BedrockSchemaProperty>)>,
+    matched: &mut Vec<(i32, std::sync::Arc<BedrockSchemaProperty>)>,
     source: &str,
     offset: usize,
     json_value: Option<JsonInstance<'_>>,
@@ -992,7 +959,7 @@ fn filter_existing_candidates(
     current: Option<&str>,
 ) {
     let mut keep = CandidateNameMap::with_capacity_and_hasher(matched.len(), Default::default());
-    for (idx, (_, _, property)) in matched.iter().enumerate() {
+    for (idx, (_, property)) in matched.iter().enumerate() {
         keep.insert(property.name.as_str(), idx);
     }
     let mut removed = vec![false; matched.len()];
@@ -1293,34 +1260,6 @@ pub(crate) fn completion_prefix(source: &str, replace: &std::ops::Range<usize>) 
     let value = value.strip_prefix('"').unwrap_or(value);
     let value = value.strip_suffix('"').unwrap_or(value);
     decode_json_string_prefix(value)
-}
-
-/// Bedrock property names are usually namespaced (`minecraft:variant`). When
-/// a user has started a partial key such as `var`, match the final namespaced
-/// segment as well as the complete property name.
-pub(crate) fn completion_match_score(candidate: &str, prefix: &str) -> Option<i32> {
-    let full = fuzzy_completion_score(candidate, prefix);
-    let suffix = candidate
-        .rsplit_once(':')
-        .and_then(|(_, suffix)| fuzzy_completion_score(suffix, prefix));
-    full.into_iter().chain(suffix).max()
-}
-
-/// Prefer a namespaced item's suffix as LSP filter text only when it produces
-/// a better fuzzy match for the current query. With an empty query, omitting
-/// filter text lets clients continue matching either the namespace or suffix.
-pub(crate) fn namespaced_filter_text(candidate: &str, prefix: &str) -> Option<String> {
-    if prefix.is_empty() {
-        return None;
-    }
-    let (_, suffix) = candidate.rsplit_once(':')?;
-    if suffix.is_empty() {
-        return None;
-    }
-    let full_score = fuzzy_completion_score(candidate, prefix);
-    fuzzy_completion_score(suffix, prefix)
-        .filter(|suffix_score| full_score.is_none_or(|full_score| *suffix_score > full_score))
-        .map(|_| suffix.to_owned())
 }
 
 /// Decode the portion of a JSON string that has been typed so far. Complete

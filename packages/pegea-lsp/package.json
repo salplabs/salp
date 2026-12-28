@@ -1,0 +1,24 @@
+{
+  "name": "@salpland/pegea-lsp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testServer": "./src/testServer.ts"
+  },
+  "scripts": {
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@salpland/pegea": "workspace:*",
+    "marked": "18.4.4",
+    "vscode-languageserver-protocol": "^3.18.7"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "jsdom": "31.3.0",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

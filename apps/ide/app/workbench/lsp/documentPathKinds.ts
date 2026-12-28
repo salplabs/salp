@@ -1,6 +1,6 @@
 /**
  * Path-kind helpers used by workspace / session registration.
- * Kept free of CodeMirror so shell cold paths can classify documents
+ * Kept free of the code editor so shell cold paths can classify documents
  * without pulling the editor graph.
  */
 

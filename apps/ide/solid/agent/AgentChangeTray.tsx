@@ -8,7 +8,8 @@ import {
   Icon,
   LoadingState,
   ToolbarButton,
-  TooltipArea
+  TooltipArea,
+  classes
 } from '@salpland/ui'
 import { browserStorage, readStored, writeStored } from '../../app/utils/persistentStorage'
 import { useAgentUi } from './AgentContext'
@@ -141,7 +142,7 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
               </div>
             }
           >
-            <div class={['overflow-auto py-1', props.compact ? 'max-h-48' : 'max-h-72']}>
+            <div class={classes('overflow-auto py-1', props.compact ? 'max-h-48' : 'max-h-72')}>
               <For each={review()!.groups} keyed={group => group.id}>
                 {group => (
                   <div class="py-1">
@@ -192,10 +193,10 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
                           >
                             <AgentFileIcon path={file().path} />
                             <span
-                              class={[
+                              class={classes(
                                 'min-w-0 flex-1 truncate',
                                 file().action === 'deleted' && 'line-through'
-                              ]}
+                              )}
                             >
                               {file().path}
                             </span>

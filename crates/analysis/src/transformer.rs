@@ -493,18 +493,17 @@ fn schema_completions(
             }
         }
     }
+    // Whoever cuts a long list keeps the best, and says that there are more.
+    let query = salp_json::FuzzyQuery::new(prefix);
+    let mut values = values
+        .into_iter()
+        .filter_map(|(label, insert)| Some((query.score(&label)?, label, insert)))
+        .collect::<Vec<_>>();
+    values.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
     Some(
         values
             .into_iter()
-            .filter(|(label, _)| {
-                if is_path {
-                    label.starts_with(prefix)
-                } else {
-                    fuzzy_completion_score(label, prefix).is_some()
-                }
-            })
-            .take(crate::completion::MAX_JSON_COMPLETION_ITEMS)
-            .map(|(label, insert)| CompletionItem {
+            .map(|(_, label, insert)| CompletionItem {
                 label,
                 kind: Some(if is_path {
                     CompletionItemKind::FILE

@@ -2,10 +2,10 @@ import type { EditorPanelCachePort } from '../../../app/workbench/panels/editorP
 import type { JsonFormCommand } from '../../../app/features/json-form/jsonFormContracts'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
 import type { JsonFormViewState } from '../../../app/features/json-form/jsonFormViewState'
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 import type { DocumentTransformOptions } from '../../../app/workbench/resources/editorResourceTypes'
-import type { EditorLanguage } from '../../../app/workbench/codemirror/editorLanguage'
-import type { IdeLspWorkspace } from '../../../app/workbench/lsp/ideLspWorkspace'
+import type { EditorLanguage } from '../../../app/workbench/codeEditor/editorLanguage'
+import type { IdeLanguageClient } from '../../../app/workbench/lsp/ideLanguageClient'
 /** Only canonical document/session services cross the canonical editor boundary. */
 export type JsonDocumentSnapshot = {
   source: string
@@ -13,7 +13,7 @@ export type JsonDocumentSnapshot = {
   syntaxError: string | null
   readOnly: boolean
   connection?: LanguageServerConnection | null
-  workspace?: IdeLspWorkspace | null
+  client?: IdeLanguageClient | null
   uri?: string | null
 }
 export type JsonModelPorts = {
@@ -30,5 +30,5 @@ export type JsonModelPorts = {
   ): Promise<boolean>
   persist(state: JsonFormViewState): void
   openSource(): void
-  codeOptions(language: EditorLanguage): CodeMirrorRuntimeInput
+  codeOptions(language: EditorLanguage): CodeEditorInput
 }

@@ -1,6 +1,5 @@
 import { editorPanelLayoutCache } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
-import { EditorView } from '@codemirror/view'
 import { emptyFormSchema } from '@salpland/editor-json-form'
 import { SolidJsonForm } from '../../../features/json-form/SolidJsonForm'
 import { useNativeFeatureModel } from '../../../editor/useNativeFeatureModel'
@@ -281,17 +280,15 @@ describe('native visual JSON over canonical resources', () => {
     const open = async () => {
       fireEvent.focus(view.getByRole('textbox', { name: 'Expression' }))
       flush()
-      // The first open loads CodeMirror and language support asynchronously.
-      await waitFor(() => expect(document.querySelector('.cm-editor')).toBeTruthy(), {
+      // The first open loads the editor and language support asynchronously.
+      await waitFor(() => expect(document.querySelector('.salp-code')).toBeTruthy(), {
         timeout: 5000
       })
-      return EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!
+      return document.querySelector<HTMLElement>('.salp-code-content')!
     }
     try {
       const editor = await open()
-      editor.dispatch({
-        changes: { from: 0, to: editor.state.doc.length, insert: 'query.is_adult' }
-      })
+      write(editor, 'query.is_adult')
       flush()
       setCurrentSchema({
         ...schema,
@@ -302,12 +299,10 @@ describe('native visual JSON over canonical resources', () => {
         }))
       })
       flush()
-      expect(EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)).toBe(
-        editor
-      )
-      expect(editor.state.doc.toString()).toBe('query.is_adult')
+      expect(document.querySelector('.salp-code-content')).toBe(editor)
+      await waitFor(() => expect(editor.textContent).toBe('query.is_adult'))
       expect(JSON.parse(resource.source.value).expression).toBe('query.is_baby')
-      fireEvent.keyDown(editor.contentDOM, { key: 'Enter' })
+      fireEvent.keyDown(editor, { key: 'Enter' })
       flush()
       await waitFor(() =>
         expect(JSON.parse(resource.source.value).expression).toBe('query.is_adult')
@@ -320,17 +315,13 @@ describe('native visual JSON over canonical resources', () => {
       await settledTick()
       flush()
       const canceled = await open()
-      canceled.dispatch({
-        changes: { from: 0, to: canceled.state.doc.length, insert: 'query.is_alive' }
-      })
-      fireEvent.keyDown(canceled.contentDOM, { key: 'Escape' })
+      write(canceled, 'query.is_alive')
+      fireEvent.keyDown(canceled, { key: 'Escape' })
       flush()
-      await waitFor(() => expect(document.querySelector('.cm-editor')).toBeNull())
+      await waitFor(() => expect(document.querySelector('.salp-code')).toBeNull())
       expect(JSON.parse(resource.source.value).expression).toBe('query.is_adult')
       const retiring = await open()
-      retiring.dispatch({
-        changes: { from: 0, to: retiring.state.doc.length, insert: 'query.is_baby' }
-      })
+      write(retiring, 'query.is_baby')
       view.unmount()
       await settledTick()
       flush()
@@ -382,6 +373,19 @@ describe('native visual JSON over canonical resources', () => {
     }
   })
 })
+/** Replaces the text of a code editor the way a user does. */
+function write(content: HTMLElement, text: string) {
+  fireEvent.keyDown(content, { key: 'a', ctrlKey: true })
+  const event = new InputEvent('beforeinput', {
+    inputType: 'insertText',
+    data: text,
+    bubbles: true,
+    cancelable: true
+  })
+  // jsdom does not tell what an input would replace.
+  content.dispatchEvent(Object.assign(event, { getTargetRanges: () => [] }))
+}
+
 it('restores native JSON panel state for the same project and file across a new tab identity', async () => {
   const cache = editorPanelLayoutCache()
   cache.clear('json-cache-project')

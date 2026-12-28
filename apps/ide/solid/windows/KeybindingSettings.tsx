@@ -22,7 +22,8 @@ import {
   SettingRow,
   ShortcutAddButton,
   ShortcutChip,
-  ToolbarToggleButton
+  ToolbarToggleButton,
+  classes
 } from '@salpland/ui'
 import type { KeybindDraft, SettingsAction, SettingsModel } from './contracts'
 
@@ -277,12 +278,12 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
                           <div class="flex items-center gap-2">
                             <p
                               role="status"
-                              class={[
+                              class={classes(
                                 'max-w-xs text-end text-2xs',
                                 draft()?.problem || conflicts().length
                                   ? 'text-[var(--salp-warning)]'
                                   : 'text-[var(--salp-text-muted)]'
-                              ]}
+                              )}
                             >
                               <Show when={conflicts().length} fallback={hint()}>
                                 Also used by {conflicts().join(', ')}. Enter to save anyway.

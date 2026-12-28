@@ -1,5 +1,5 @@
 import { createEffect, createSignal } from 'solid-js'
-import { MediaThumb } from '@salpland/ui'
+import { classes, MediaThumb } from '@salpland/ui'
 import type { FeatureBase } from '~/shared/featurePlanning'
 import type { FeatureThumbnailImage } from './featureStudioContracts'
 
@@ -56,7 +56,7 @@ export function FeatureThumb(props: {
       pixelated={image()?.pixelated}
       icon={props.icon}
       iconSize={props.iconSize}
-      class={['size-full', props.class].filter(Boolean).join(' ')}
+      class={classes('size-full', props.class)}
     />
   )
 }

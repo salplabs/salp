@@ -1,70 +1,44 @@
-import { lspLanguageIdFromPath } from '~/workbench/codemirror/editorLanguage'
-import { describe, expect, it, vi } from 'vitest'
-import {
-  closeHeadlessLspDocument,
-  syncHeadlessLspDocument,
-  type HeadlessLspDocumentState
-} from './headlessLspDocument'
+import { EditorDocument } from '@salpland/pegea/document'
+import { afterEach, expect, it } from 'vitest'
+import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
+import { syncHeadlessLspDocument } from './headlessLspDocument'
 
-function workspace() {
-  return {
-    openExternalFile: vi.fn(),
-    updateExternalFile: vi.fn(),
-    closeExternalFile: vi.fn(),
-    languageIdForPath: (path: string) => lspLanguageIdFromPath(path)
-  }
-}
+afterEach(closeEditors)
 
-describe('Headless LSP document ownership', () => {
-  it('opens JSONC headlessly before Flow requests schema metadata', () => {
-    const lsp = workspace()
-    const next = syncHeadlessLspDocument(
-      { workspace: null, uri: null },
-      lsp as never,
-      'file:///pack/entity.jsonc',
-      'BP/entities/entity.jsonc',
-      '{\n  "components": {}\n}'
-    )
+const uri = uriOf('a.json')
 
-    expect(lsp.openExternalFile).toHaveBeenCalledWith(
-      'file:///pack/entity.jsonc',
-      'jsonc',
-      '{\n  "components": {}\n}'
-    )
-    expect(lsp.updateExternalFile).not.toHaveBeenCalled()
-    expect(next).toEqual({ workspace: lsp, uri: 'file:///pack/entity.jsonc' })
-  })
+it('uses the document of an open file', async () => {
+  const { client, documents, server } = await connectProject()
+  const document = new EditorDocument('{}')
+  documents.set('a.json', document)
+  const first = syncHeadlessLspDocument(null, client, uri, 'a.json', 'something older')
+  expect(first).toMatchObject({ isShared: true, document })
+  expect(syncHeadlessLspDocument(first, client, uri, 'a.json', 'something older')).toBe(first)
+  expect(document.text.toString()).toBe('{}')
+  expect(server.texts.get(uri)).toBe('{}')
+})
 
-  it('releases the previous URI when Flow changes documents', () => {
-    const first = workspace()
-    const second = workspace()
-    const initial = syncHeadlessLspDocument(
-      { workspace: null, uri: null },
-      first as never,
-      'file:///one.json',
-      'one.json',
-      '{}'
-    )
-    const next = syncHeadlessLspDocument(
-      initial,
-      second as never,
-      'file:///two.json',
-      'two.json',
-      '{}'
-    )
+it('keeps a text of its own up to date, and sends only what changed', async () => {
+  const { client, server } = await connectProject()
+  const first = syncHeadlessLspDocument(null, client, uri, 'a.json', '{\r\n"a": 1\r\n}')
+  expect(server.texts.get(uri)).toBe('{\n"a": 1\n}')
+  const sent = server.sent.length
+  expect(syncHeadlessLspDocument(first, client, uri, 'a.json', '{\r\n"a": 1\r\n}')).toBe(first)
+  expect(server.sent).toHaveLength(sent)
+  expect(syncHeadlessLspDocument(first, client, uri, 'a.json', '{\r\n"a": 2\r\n}')).toBe(first)
+  expect(server.last('textDocument/didChange').contentChanges).toMatchObject([{ text: '2' }])
+  expect(server.texts.get(uri)).toBe('{\n"a": 2\n}')
+})
 
-    expect(first.closeExternalFile).toHaveBeenCalledWith('file:///one.json')
-    expect(next).toEqual({ workspace: second, uri: 'file:///two.json' })
-  })
-
-  it('closes the headless document on Flow unmount', () => {
-    const lsp = workspace()
-    const state = {
-      workspace: lsp,
-      uri: 'file:///entity.json'
-    } as unknown as HeadlessLspDocumentState
-
-    expect(closeHeadlessLspDocument(state)).toEqual({ workspace: null, uri: null })
-    expect(lsp.closeExternalFile).toHaveBeenCalledWith('file:///entity.json')
-  })
+it('lets go of the text when it belongs elsewhere', async () => {
+  const { client, documents, server } = await connectProject()
+  const own = syncHeadlessLspDocument(null, client, uri, 'a.json', '{}')
+  documents.set('a.json', new EditorDocument('[]'))
+  const shared = syncHeadlessLspDocument(own, client, uri, 'a.json', '{}')
+  expect(shared?.isShared).toBe(true)
+  expect(server.texts.get(uri)).toBe('[]')
+  const other = syncHeadlessLspDocument(shared, client, uriOf('b.json'), 'b.json', '1')
+  expect(server.last('textDocument/didClose').textDocument.uri).toBe(uri)
+  expect(syncHeadlessLspDocument(other, null, uri, 'a.json', '')).toBeNull()
+  expect(server.last('textDocument/didClose').textDocument.uri).toBe(uriOf('b.json'))
 })

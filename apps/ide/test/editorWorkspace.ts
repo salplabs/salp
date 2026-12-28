@@ -5,7 +5,6 @@ export function workspaceDefaults() {
     readonly: false,
     lspClient: null,
     lspConnection: null,
-    lspWorkspace: null,
     toFileUri: null,
     fontSize: 13,
     tabSize: 4,

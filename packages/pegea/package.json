@@ -1,0 +1,28 @@
+{
+  "name": "@salpland/pegea",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./document": "./src/document.ts",
+    "./languages": "./src/language/index.ts",
+    "./files": "./src/files/files.ts",
+    "./features": "./src/features/index.ts",
+    "./diff": "./src/diff/index.ts",
+    "./gpu": "./src/gpu/index.ts"
+  },
+  "scripts": {
+    "dev": "vp dev --config demo/vite.config.mjs",
+    "bench": "VITE_BENCH=1 vp test --config ../../vite.config.ts core.bench.test --silent=false --disableConsoleIntercept",
+    "bench:browser": "node bench/browser.mjs",
+    "build:demo": "vp build --config demo/vite.config.mjs",
+    "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "jsdom": "31.3.0",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

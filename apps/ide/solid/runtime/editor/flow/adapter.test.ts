@@ -1,4 +1,4 @@
-import { lspLanguageIdFromPath } from '~/workbench/codemirror/editorLanguage'
+import { lspLanguageIdFromPath } from '~/workbench/codeEditor/editorLanguage'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createMemo, createSignal, createEffect, untrack } from '@solidjs/signals'
@@ -224,19 +224,30 @@ it('settles canonical toolbar and view-state feedback without repeatedly republi
     )
     expect(writes).toBeGreaterThan(settled.writes)
 
-    const languageIdForPath = (path: string) => lspLanguageIdFromPath(path)
-    const first = { openExternalFile: vi.fn(), closeExternalFile: vi.fn(), languageIdForPath }
-    const second = { openExternalFile: vi.fn(), closeExternalFile: vi.fn(), languageIdForPath }
+    const createClient = () => ({
+      release: vi.fn(),
+      open: vi.fn(function (this: { release(): void }) {
+        return this.release
+      }),
+      documents: { flush: vi.fn() },
+      languageIdForPath: (path: string) => lspLanguageIdFromPath(path),
+      project: {
+        toFileUri: (path: string) => `file:///${path}`,
+        documentOf: () => fixture.source.document
+      }
+    })
+    const first = createClient()
+    const second = createClient()
     const uri = 'file:///BP/entities/demo.json'
-    services[1](() => ({ lspWorkspace: first, lspUri: uri }))
+    services[1](() => ({ lspClient: first, lspUri: uri }))
     await whenSettled()
     flush()
-    expect(first.openExternalFile).toHaveBeenCalledWith(uri, 'json', fixture.source.source.value)
-    services[1](() => ({ lspWorkspace: second, lspUri: uri, readonly: true }))
+    expect(first.open).toHaveBeenCalledWith(uri, 'json', fixture.source.document)
+    services[1](() => ({ lspClient: second, lspUri: uri, readonly: true }))
     await whenSettled()
     flush()
-    expect(first.closeExternalFile).toHaveBeenCalledWith(uri)
-    expect(second.openExternalFile).toHaveBeenCalledWith(uri, 'json', fixture.source.source.value)
+    expect(first.release).toHaveBeenCalledTimes(first.open.mock.calls.length)
+    expect(second.open).toHaveBeenCalledWith(uri, 'json', fixture.source.document)
     expect(model.getSnapshot().readonly).toBe(true)
   } finally {
     scope.dispose()

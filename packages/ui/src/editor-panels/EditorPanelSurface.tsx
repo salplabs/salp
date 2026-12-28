@@ -5,6 +5,7 @@ import { SectionHeader } from '../section'
 import { HOVER_SCOPE_CLASS, HoverActions, HoverScope } from '../hover-actions'
 import { editorPanelCanCollapse, editorPanelToggleIcon, type EditorPanelDescriptor } from './model'
 import type { EditorPanelHostProps } from './types'
+import { classes } from '../classes'
 /** Resolve feature slots once under their owner, then reuse them across layout changes.
  * Chrome stays "free" like the code editor: center surfaces have no header, side panels get a light title row
  * whose feature actions and collapse/close controls appear together while the panel is hovered or focused. */
@@ -56,10 +57,10 @@ export function EditorPanelSurface(
   // Every panel, the stage included, is its own card in the host's tray: gutters separate them, not lines or tints.
   return (
     <section
-      class={[
+      class={classes(
         'salp-editor-panel-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--salp-island-border,var(--salp-border))] bg-[var(--salp-surface)] [[data-mobile]_&]:rounded-none [[data-mobile]_&]:border-0',
         HOVER_SCOPE_CLASS
-      ]}
+      )}
       data-stage={stage() ? '' : undefined}
       aria-label={props.descriptor.label}
       data-pane={props.descriptor.id}

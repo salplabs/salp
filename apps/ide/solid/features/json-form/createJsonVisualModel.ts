@@ -116,7 +116,7 @@ export function createJsonVisualModel(ports: JsonModelPorts) {
       source: document().source,
       value: displayValue(),
       pointers: pointers(),
-      publishedDiagnostics: !!(document().workspace && document().uri)
+      publishedDiagnostics: !!(document().client && document().uri)
     }))
     const transformers = useJsonTransformers(() => ({
       connection: document().connection,
@@ -133,15 +133,15 @@ export function createJsonVisualModel(ports: JsonModelPorts) {
       { ownedWrite: true }
     )
     createEffect(
-      () => ({ workspace: document().workspace, uri: document().uri }),
-      ({ workspace, uri }) => {
+      () => ({ client: document().client, uri: document().uri }),
+      ({ client, uri }) => {
         setPublished(null)
-        if (!workspace || !uri) return
+        if (!client || !uri) return
         const sync = () => {
-          if (current()) setPublished(formIssuesFromLsp(workspace.diagnosticsFor(uri)))
+          if (current()) setPublished(formIssuesFromLsp(client.problemsOf(uri)))
         }
         sync()
-        return workspace.onDiagnosticsChange(changed => {
+        return client.diagnostics.subscribe(changed => {
           if (changed === uri) sync()
         })
       }

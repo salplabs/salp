@@ -1,7 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { OpenedProject } from '@salpland/ide-runtime/protocol'
-import { normalizeLineEndings } from '~/workbench/codemirror/runtime/textChanges'
 import {
   captureProjectOperation,
   type CaptureFileChangeNotifications
@@ -12,7 +11,7 @@ import type { LanguageOperationOwner, UseLanguageServiceOptions } from './useLan
 
 type LanguageCallbacks = Pick<
   UseLanguageServiceOptions,
-  'loadFile' | 'displayFile' | 'applyFileUpdate' | 'renameFile' | 'createFile' | 'deleteFile'
+  'loadFile' | 'documentOf' | 'openDocument' | 'renameFile' | 'createFile' | 'deleteFile'
 >
 
 /** Storage and canonical document callbacks belong to the requesting LSP owner. */
@@ -20,7 +19,6 @@ export function createProjectLanguageOperations(options: {
   project: Accessor<OpenedProject | null>
   documents: IdeDocuments
   captureFileChangeNotifications: CaptureFileChangeNotifications
-  showEditor(): void
   rename(input: { kind: 'rename'; path: string; to: string; content?: string }): Promise<void>
 }): LanguageCallbacks {
   const { documents } = options
@@ -38,28 +36,11 @@ export function createProjectLanguageOperations(options: {
         return null
       }
     },
-    async displayFile(path, content, owner) {
+    documentOf: path => documents.getResource(path)?.document,
+    async openDocument(path, text, owner) {
+      if (isReadonlyResourcePath(path)) return null
       const operation = capture(owner)
-      if (!operation?.isCurrent()) return
-      try {
-        const text = content ?? (await operation.readText(path))
-        operation.assertCurrent()
-        options.showEditor()
-        operation.assertCurrent()
-        documents.open({
-          path,
-          content: text,
-          dirty: documents.getResource(path)?.dirty.value ?? false,
-          preview: true
-        })
-      } catch (error) {
-        if (operation.isCurrent()) throw error
-      }
-    },
-    async applyFileUpdate(path, content, base, owner) {
-      if (isReadonlyResourcePath(path)) return
-      const operation = capture(owner)
-      if (!operation?.isCurrent()) return
+      if (!operation?.isCurrent()) return null
       try {
         if (!documents.getByPath(path) || !documents.getResource(path)) {
           // A closed file opens as the edit found it, so the edit is an unsaved
@@ -69,17 +50,17 @@ export function createProjectLanguageOperations(options: {
           if (!documents.getResource(path))
             documents.open({
               path,
-              content: normalizeLineEndings(disk) === base ? disk : base,
+              content: normalizeLineEndings(disk) === text ? disk : text,
               preview: false,
               activate: false
             })
         }
-        const opened = documents.getResource(path)
-        await operation.run(() => opened!.commitSource(content))
-        const document = documents.getByPath(path)
-        if (document) documents.pin(document.id)
+        const opened = documents.getByPath(path)
+        if (opened) documents.pin(opened.id)
+        return documents.getResource(path)?.document ?? null
       } catch {
-        // The file or its project closed before the edit landed.
+        // The file or its project closed in the meantime.
+        return null
       }
     },
     async renameFile(oldPath, newPath, content, owner) {
@@ -156,3 +137,5 @@ export function createProjectLanguageOperations(options: {
     }
   }
 }
+
+const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, '\n')

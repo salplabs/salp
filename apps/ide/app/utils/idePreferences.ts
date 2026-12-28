@@ -35,6 +35,7 @@ export type PreferenceValues = {
   editorCloseBrackets: boolean
   editorIndentGuides: boolean
   editorBracketPairColors: boolean
+  editorGpuRendering: boolean
   editorStickyScroll: boolean
   editorStickyScrollLines: number
   editorGitChanges: boolean
@@ -210,6 +211,17 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     label: 'Bracket pair colors',
     description: 'Color matching brackets by nesting depth.',
     keywords: 'bracket pair colorization rainbow braces parentheses nesting',
+    kind: 'boolean',
+    default: true
+  },
+  editorGpuRendering: {
+    key: 'salp-ide-editor-gpu-rendering',
+    section: 'editor',
+    group: 'display',
+    label: 'GPU rendering',
+    description:
+      'Draw code with the graphics card where the system supports it. Turn this off if you use a screen reader.',
+    keywords: 'webgpu graphics hardware acceleration performance accessibility screen reader',
     kind: 'boolean',
     default: true
   },
@@ -820,7 +832,7 @@ export function createPreferenceStore(storage = browserStorage(), parent: Owner 
       publish(current)
       for (const listener of [...listeners]) listener(current, id)
     }
-    /** Plain listeners let framework-independent views, such as CodeMirror, follow changes synchronously. */
+    /** Plain listeners let framework-independent views, such as the code editor, follow changes synchronously. */
     function subscribe(
       listener: (values: Readonly<PreferenceValues>, changed: PreferenceId) => void
     ) {

@@ -7,7 +7,8 @@ import {
   MediaCard,
   TabList,
   TabsRoot,
-  TabTrigger
+  TabTrigger,
+  classes
 } from '@salpland/ui'
 import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import {
@@ -176,7 +177,7 @@ export function BlockBrowser(props: {
   const current = () => (props.active ? blockKey(props.active) : null)
   const media = (block: StudioBlock, size: number, frame = 'size-full') => (
     <span
-      class={['grid place-items-center rounded-md bg-[var(--salp-surface-muted)]', frame]}
+      class={classes('grid place-items-center rounded-md bg-[var(--salp-surface-muted)]', frame)}
       aria-hidden="true"
     >
       <BlockIcon block={block} icons={props.icons} revision={props.iconRevision} size={size} />

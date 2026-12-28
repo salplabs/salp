@@ -24,8 +24,8 @@
   },
   "dependencies": {
     "@salpland/agent-host": "workspace:*",
-    "@salpland/codemirror-lsp": "workspace:*",
     "@salpland/json-source": "workspace:*",
+    "@salpland/pegea-lsp": "workspace:*",
     "@salpland/protocol": "workspace:*",
     "@salpland/salp-wasm": "workspace:*",
     "@salpland/task-queue": "workspace:*",

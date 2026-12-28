@@ -1,5 +1,6 @@
 import { omit } from 'solid-js'
 import { Toolbar, type ToolbarProps } from './toolbar'
+import { classes } from './classes'
 
 export type ToggleGroupProps = ToolbarProps & {
   density?: 'default' | 'compact'
@@ -13,12 +14,12 @@ export function ToggleGroup(props: ToggleGroupProps) {
     <Toolbar
       {...rest}
       data-density={props.density ?? 'default'}
-      class={[
+      class={classes(
         'salp-toggle-group inline-flex max-w-full items-center',
         props.wrap ? 'flex-wrap' : 'flex-nowrap',
         props.density === 'compact' ? 'gap-1' : 'gap-1.5',
         props.class
-      ]}
+      )}
     />
   )
 }

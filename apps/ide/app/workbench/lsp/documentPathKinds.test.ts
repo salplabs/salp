@@ -6,7 +6,7 @@ import {
 } from './documentPathKinds'
 
 describe('documentPathKinds', () => {
-  it('classifies JSON / mcfunction paths without CodeMirror', () => {
+  it('classifies JSON / mcfunction paths', () => {
     expect(isJsonDocumentPath('file:///pack/data.json')).toBe(true)
     expect(isJsonDocumentPath('file:///pack/data.JSONC')).toBe(true)
     expect(isJsonDocumentPath('file:///pack/entity.material')).toBe(true)

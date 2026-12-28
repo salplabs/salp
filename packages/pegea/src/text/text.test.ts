@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vite-plus/test'
+import { json, jsonStateAfter } from '../language/json'
+import { CHUNK_SIZE, Text } from './text'
+
+/** Deterministic, so a failure can be repeated. */
+function random(seed: number) {
+  return (limit: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return Math.floor((seed / 2 ** 32) * limit)
+  }
+}
+
+const PIECES = ['a', '\n', '"', '/*', '*/', '//', '\\', '*', '/', '{"key": 1}\n', '\n\n', 'é😀']
+
+function expectSame(text: Text, plain: string, next: (limit: number) => number) {
+  expect(text.length).toBe(plain.length)
+  const starts = [0]
+  for (let at = plain.indexOf('\n'); at !== -1; at = plain.indexOf('\n', at + 1))
+    starts.push(at + 1)
+  expect(text.lines).toBe(starts.length)
+  const line = next(starts.length)
+  expect(text.lineStart(line)).toBe(starts[line])
+  const position = next(plain.length + 1)
+  expect(text.lineAt(position)).toBe(starts.findLastIndex(start => start <= position))
+  expect(text.stateAt(position)).toBe(jsonStateAfter(plain.slice(0, position)))
+  const to = position + next(plain.length - position + 1)
+  expect(text.slice(position, to)).toBe(plain.slice(position, to))
+}
+
+describe('Text', () => {
+  it('has one empty line when it is empty', () => {
+    const text = Text.of('')
+    expect([text.lines, text.lineAt(0), text.lineStart(0), text.toString()]).toEqual([1, 0, 0, ''])
+    expect(text.line(0)).toEqual({ number: 0, from: 0, to: 0 })
+  })
+
+  it('matches a string through random edits', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const next = random(seed)
+      // Start across several chunks, so edits cut and join them.
+      let plain = '{"key": "value"}, // note\n'.repeat(seed % 3 ? 20 : 4000)
+      let text = Text.of(plain, json)
+      for (let round = 0; round < 400; round++) {
+        const from = next(plain.length + 1)
+        const to = Math.min(plain.length, from + (next(4) ? next(6) : next(3000)))
+        let insert = ''
+        for (let count = next(4); count > 0; count--) insert += PIECES[next(PIECES.length)]
+        if (!next(40)) insert = insert.repeat(3000)
+        plain = plain.slice(0, from) + insert + plain.slice(to)
+        text = text.replace(from, to, text.create(insert))
+        expectSame(text, plain, next)
+      }
+      expect(text.toString()).toBe(plain)
+    }
+  }, 30_000)
+
+  it('keeps earlier versions and shares cut text', () => {
+    const before = Text.of('one\ntwo\nthree')
+    const after = before.replace(4, 7, before.cut(8, 13))
+    expect(before.toString()).toBe('one\ntwo\nthree')
+    expect(after.toString()).toBe('one\nthree\nthree')
+  })
+
+  it('does not fragment while typing', () => {
+    let text = Text.of('x'.repeat(CHUNK_SIZE * 4))
+    for (let index = 0; index < 5000; index++)
+      text = text.replace(1000 + index, 1000 + index, text.create('a'))
+    expect([...text.chunks()].length).toBeLessThan(24)
+  })
+
+  it('rejects positions outside the text', () => {
+    expect(() => Text.of('ab').slice(1, 3)).toThrow(RangeError)
+    expect(() => Text.of('ab').lineStart(1)).toThrow(RangeError)
+  })
+})

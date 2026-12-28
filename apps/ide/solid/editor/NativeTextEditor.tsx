@@ -11,44 +11,26 @@ import {
   untrack
 } from 'solid-js'
 import { Button, Empty, LoadingState } from '@salpland/ui'
-import type { Extension } from '@codemirror/state'
-import type { CodeMirrorRuntime } from '../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorHost } from '../../app/workbench/codeEditor/types'
 import type { NativePane, NativePaneServices, NativeTextPane } from './nativePane'
 import { useEditorServices } from './useEditorServices'
 
-type TextRuntimeModule = typeof import('../../app/workbench/codemirror/runtime/codeMirrorRuntime')
-const loadRuntime = () => import('../../app/workbench/codemirror/runtime/codeMirrorRuntime')
-type TextRendererModule = {
-  create: TextRuntimeModule['createCodeMirrorRuntime']
-  completionPlaceholder: Extension
-}
-const loadRenderer = (): Promise<TextRendererModule> =>
-  Promise.all([
-    loadRuntime(),
-    import('../runtime/editor/completionPlaceholder').then(m => m.completionLoadingPlaceholder)
-  ]).then(([runtime, completionPlaceholder]) => ({
-    create: runtime.createCodeMirrorRuntime,
-    completionPlaceholder
-  }))
+type EditorModule = Pick<
+  typeof import('../../app/workbench/codeEditor/codeEditor'),
+  'createCodeEditor'
+>
+const loadEditor = (): Promise<EditorModule> => import('../../app/workbench/codeEditor/codeEditor')
 type TextAttachment = { binding: NativeTextPane; target: HTMLElement }
 
-/** Solid owns EditorView and its lifetime; the session only supplies borrowed ports. */
+/** Solid owns the editor and its lifetime. The session only lends it documents. */
 export function NativeTextEditor(props: {
   services: NativePaneServices | undefined
   target: HTMLElement | undefined
-  load?: () => Promise<TextRuntimeModule>
+  load?: () => Promise<EditorModule>
 }) {
+  if ('gpu' in navigator)
+    void import('../../app/workbench/codeEditor/gpu').then(({ prepareGpu }) => prepareGpu())
   const { value: services } = useEditorServices(() => props.services)
-  // An injected runtime (tests) skips the real completion placeholder module.
-  const load = (): Promise<TextRendererModule> => {
-    const inject = props.load
-    return inject
-      ? inject().then(runtime => ({
-          create: runtime.createCodeMirrorRuntime,
-          completionPlaceholder: []
-        }))
-      : loadRenderer()
-  }
   const [pane, setPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
   createEffect(services, service => {
     const sync = () => setPane(service?.getNativePane() ?? null)
@@ -94,7 +76,7 @@ export function NativeTextEditor(props: {
         )}
       </Show>
       <Show when={attachment()} keyed>
-        {slot => <TextRenderer attachment={slot} binding={pane} load={load} />}
+        {slot => <TextRenderer attachment={slot} binding={pane} load={props.load ?? loadEditor} />}
       </Show>
     </>
   )
@@ -104,11 +86,13 @@ export function NativeTextEditor(props: {
 function TextRenderer(props: {
   attachment: TextAttachment
   binding: () => NativePane | null
-  load: () => Promise<TextRendererModule>
+  load: () => Promise<EditorModule>
 }) {
-  // A refreshed answer also recreates a view that failed during construction,
-  // even when import() returns the same cached module.
-  const renderer = createMemo(() => props.load())
+  // Every answer is a new object, so a refreshed one also creates a view again that failed before,
+  // although import() returns the same cached module.
+  const renderer = createMemo(() =>
+    props.load().then(({ createCodeEditor }) => ({ create: createCodeEditor }))
+  )
   return (
     <Errored
       fallback={cause => (
@@ -138,7 +122,6 @@ function TextRenderer(props: {
               attachment={props.attachment}
               binding={props.binding}
               create={ready.create}
-              completionPlaceholder={ready.completionPlaceholder}
             />
           )}
         </Show>
@@ -151,38 +134,25 @@ function TextRenderer(props: {
 function TextRuntime(props: {
   attachment: TextAttachment
   binding: () => NativePane | null
-  create: TextRuntimeModule['createCodeMirrorRuntime']
-  completionPlaceholder: Extension
+  create: EditorModule['createCodeEditor']
 }) {
   let current = untrack(() => props.attachment.binding)
   const options = () => current.options
-  // Keep the combined array's identity while the pane's extensions keep theirs,
-  // so settled edits do not reconfigure CodeMirror's extension compartment.
-  let lastBaseExtensions: unknown
-  let lastExtensions: Extension[] | undefined
-  let runtime: CodeMirrorRuntime | undefined = untrack(() =>
+  let editor: CodeEditorHost | undefined = untrack(() =>
     props.create({
-      input: () => {
-        const base = options().input()
-        if (!lastExtensions || base.extensions !== lastBaseExtensions) {
-          lastBaseExtensions = base.extensions
-          lastExtensions = [...(base.extensions ?? []), props.completionPlaceholder]
-        }
-        return { ...base, extensions: lastExtensions }
-      },
+      input: () => options().input(),
       document: () => options().document?.(),
       viewState: () => options().viewState?.(),
       texturePreview: texture => options().texturePreview?.(texture) ?? Promise.resolve(null),
       onModelValue: value => options().onModelValue?.(value),
-      onCursor: cursor => options().onCursor?.(cursor),
-      onDirty: dirty => options().onDirty?.(dirty)
+      onCursor: cursor => options().onCursor?.(cursor)
     })
   )
   let release: (() => void) | undefined
   const dispose = () => {
-    const retiring = runtime
-    runtime = undefined
-    // Persist through the original document ports before releasing its connection.
+    const retiring = editor
+    editor = undefined
+    // The editor hands over its state before it goes, and before its connection does.
     try {
       untrack(() => retiring?.dispose())
     } finally {
@@ -199,13 +169,13 @@ function TextRuntime(props: {
     )
       return
     current = binding
-    untrack(() => runtime?.update())
+    untrack(() => editor?.update())
   })
   onSettled(() => {
     try {
       untrack(() => {
-        runtime!.mount(props.attachment.target)
-        release = current.connect(runtime!)
+        editor!.mount(props.attachment.target)
+        release = current.connect(editor!)
       })
     } catch (cause) {
       dispose()

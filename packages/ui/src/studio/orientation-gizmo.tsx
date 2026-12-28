@@ -2,6 +2,7 @@ import { createMemo, For } from 'solid-js'
 import { Tooltip } from '../overlays/tooltip'
 import { ToolbarButton } from '../toolbar'
 import { orientationBubbles, type CameraView } from './orientation-model'
+import { classes } from '../classes'
 
 export type OrientationGizmoProps = {
   quaternion: readonly [number, number, number, number]
@@ -36,11 +37,11 @@ export function OrientationGizmo(props: OrientationGizmoProps) {
       onDblClick={event => {
         if (!(event.target as Element).closest('button')) props.onReset?.()
       }}
-      class={[
+      class={classes(
         'flex w-20 shrink-0 select-none flex-col items-center gap-0.5 rounded-2xl p-0.5 pointer-events-auto bg-[var(--salp-surface)]/50 ring-1 ring-[var(--salp-border)]/60 backdrop-blur-sm transition-colors hover:bg-[var(--salp-surface)]/80',
         props.onOrbitStart ? 'cursor-grab active:cursor-grabbing' : '',
         props.class ?? ''
-      ]}
+      )}
     >
       <div
         data-slot="orientation-axes"

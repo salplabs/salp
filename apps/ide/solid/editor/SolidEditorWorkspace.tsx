@@ -34,8 +34,7 @@ import { NativeFeatureEditor } from './NativeFeatureEditor'
 import { NativeTextEditor } from './NativeTextEditor'
 import { EditorTabs } from './EditorTabs'
 import { EditorToolbar } from './EditorToolbar'
-import { CodeContextMenu, cursorDetail } from './CodeContextMenu'
-import type { EditorView } from '@codemirror/view'
+import { CodeContextMenu } from './CodeContextMenu'
 
 function RenameGroup(props: {
   group: EditorGroupSnapshot
@@ -140,21 +139,17 @@ function EditorGroup(props: {
       <CodeContextMenu
         enabled={props.group.pane === 'file'}
         services={services()}
-        returnFocus={() => pane?.querySelector<HTMLElement>('.cm-content') ?? pane}
+        returnFocus={() => pane?.querySelector<HTMLElement>('.salp-code-content') ?? pane}
         header={() => {
           const tab = props.group.sections
             .flatMap(section => section.tabs)
             .find(item => item.id === props.group.activeTabId)
           if (!tab) return undefined
-          const editor = pane?.querySelector<HTMLElement & { cmView?: { view?: EditorView } }>(
-            '.cm-editor'
-          )
-          const view = editor?.cmView?.view ?? null
           return {
             icon: tab.icon,
             iconColor: tab.color,
             title: tab.label,
-            detail: view ? cursorDetail(view.state) : undefined
+            detail: services()?.codeDetail()
           }
         }}
       >
@@ -177,7 +172,7 @@ function EditorGroup(props: {
               role="tabpanel"
               aria-label="Editor content"
               tabindex={-1}
-              class="cm-editor-host min-h-0 min-w-0 flex-1 overflow-hidden outline-none [&>.cm-editor]:h-full [&_.cm-scroller]:overflow-auto [&_.cm-scroller]:font-mono [&_.cm-scroller]:[font-family:var(--salp-editor-font-family,var(--font-mono))] [&_.cm-scroller]:text-[length:var(--salp-editor-font-size)] [&_.cm-scroller]:[line-height:var(--salp-editor-line-height,1.5)]"
+              class="min-h-0 min-w-0 flex-1 overflow-hidden outline-none"
               style={{ '--salp-editor-font-size': `${props.group.fontSize}px` }}
             />
             <Show when={admitted()}>

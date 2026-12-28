@@ -1,6 +1,7 @@
 import { omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from '../primitives'
+import { classes } from '../classes'
 
 const PILL =
   'salp-morph-dock-pill inline-flex cursor-pointer select-none items-center whitespace-nowrap rounded-full border-0 bg-transparent outline-none focus-visible:shadow-[var(--salp-shadow-raised)] disabled:cursor-default disabled:opacity-50 in-data-[morph-folded=floating]:hover:bg-[var(--salp-state-hover)] in-data-[morph-folded=floating]:focus-visible:bg-[var(--salp-tab-focus)]'
@@ -34,17 +35,17 @@ export function MorphDockPill(props: MorphDockPillProps) {
     <button
       {...rest}
       type={props.type ?? 'button'}
-      class={[PILL, SIZE[props.size ?? 'md'], props.class]}
+      class={classes(PILL, SIZE[props.size ?? 'md'], props.class)}
       aria-busy={props.busy ? 'true' : props['aria-busy']}
     >
       <Icon
         name={props.icon}
         size={props.size === 'sm' ? 12 : 14}
-        class={[
+        class={classes(
           'shrink-0',
           ICON[props.tone ?? 'accent'],
           props.busy && 'animate-spin motion-reduce:animate-none'
-        ]}
+        )}
       />
       {props.children}
     </button>

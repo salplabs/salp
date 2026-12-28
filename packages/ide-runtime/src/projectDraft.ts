@@ -358,8 +358,10 @@ export function openProjectDraft(
     language: () =>
       lasting(async () => {
         const { requestAtPath, rootPath } = await readAt()
-        const { openLanguageSession } = await import('./languageSession')
-        const { createServiceClient } = await import('./serviceClient')
+        const [{ openLanguageSession }, { createServiceClient }] = await Promise.all([
+          import('./languageSession'),
+          import('./serviceClient')
+        ])
         const client: ServiceClient = {
           ...createServiceClient({
             invoke: () => Promise.reject(new Error('The draft addresses requests itself.'))

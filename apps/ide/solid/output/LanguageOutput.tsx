@@ -6,7 +6,8 @@ import {
   ToggleButton,
   ToggleGroup,
   LogViewport,
-  TooltipArea
+  TooltipArea,
+  classes
 } from '@salpland/ui'
 import { lspStatusLabel } from '~/utils/languageServiceStatus'
 import type { LanguageServiceLogLevel } from '../../app/composables/useLanguageService'
@@ -155,17 +156,17 @@ export function LanguageOutput() {
                 </time>
                 <Icon
                   name={levels.find(level => level.id === entry().level)?.icon ?? 'info'}
-                  class={[
+                  class={classes(
                     'mt-[3px] shrink-0',
                     levels.find(level => level.id === entry().level)?.color
-                  ]}
+                  )}
                   size={14}
                 />
                 <span
-                  class={[
+                  class={classes(
                     'min-w-0 whitespace-pre-wrap break-words',
                     levels.find(level => level.id === entry().level)?.color
-                  ]}
+                  )}
                 >
                   {entry().message}
                 </span>

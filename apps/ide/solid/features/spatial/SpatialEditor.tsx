@@ -26,7 +26,8 @@ import {
   ToolbarButton,
   ViewportNotice,
   ViewportSlot,
-  ViewportToolRail
+  ViewportToolRail,
+  classes
 } from '@salpland/ui'
 import { readableName } from '@salpland/json-source'
 import { STUDIO_TOOLS } from '../../../app/features/voxel-studio/ui/studioToolList'
@@ -284,7 +285,7 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         ref={element => {
           canvas = element
         }}
-        class={[
+        class={classes(
           'absolute inset-0 block size-full touch-none select-none',
           s.gesture[0]() === 'look'
             ? 'cursor-none'
@@ -295,7 +296,7 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
                 : s.persisted.tool === 'pick'
                   ? 'cursor-crosshair'
                   : 'cursor-default'
-        ]}
+        )}
       />
       {/* Same layout as every studio: camera bar and gizmo on top, tools and their options on the rail. */}
       <StudioNavigation

@@ -17,7 +17,8 @@ import {
   TransportControls,
   Slider,
   SortableItem,
-  SortableList
+  SortableList,
+  classes
 } from '@salpland/ui'
 import {
   BLEND_MODES,
@@ -202,10 +203,10 @@ function PaletteSwatches(props: { studio: TextureStudio }) {
                   }) as object)}
                   value={key}
                   aria-label={`Swatch ${packedToHex(color())}`}
-                  class={[
+                  class={classes(
                     'relative aspect-square cursor-pointer touch-none rounded-[3px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.18)] outline-none select-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[var(--salp-focus-outline)] data-[dragging]:cursor-grabbing data-[dragging]:[transform:translate(var(--drag-x,0),var(--drag-y,0))] data-[grabbed]:z-20 data-[grabbed]:shadow-[0_0_0_2px_var(--salp-info)] data-[selected]:z-10 data-[selected]:shadow-[inset_0_0_0_2px_var(--salp-surface),inset_0_0_0_3px_var(--salp-text)]',
                     editing() === Number(key) && 'ring-2 ring-[var(--salp-accent)]'
-                  ]}
+                  )}
                   style={{ background: cssColor(color()) }}
                   onDblClick={() => setEditing(Number(key))}
                   onKeyDown={(event: KeyboardEvent) => {
@@ -525,12 +526,12 @@ export function LayersPanel(props: { studio: TextureStudio }) {
             <li
               role="option"
               aria-selected={layer.id === studio.layerId() ? 'true' : 'false'}
-              class={[
+              class={classes(
                 'group flex h-8 cursor-default items-center gap-1 rounded-md pr-1 pl-1 text-xs',
                 layer.id === studio.layerId()
                   ? 'bg-[color-mix(in_srgb,var(--salp-accent)_16%,transparent)] text-[var(--salp-text)]'
                   : 'text-[var(--salp-text-muted)] hover:bg-[var(--salp-surface-hover)]'
-              ]}
+              )}
               onPointerDown={() => studio.commands.selectLayer(layer.id)}
             >
               <ToolbarToggleButton
@@ -859,12 +860,12 @@ export function FrameTimeline(props: { studio: TextureStudio }) {
                 type="button"
                 aria-label={`Frame ${at() + 1}`}
                 aria-current={frame.id === studio.frameId() ? 'true' : undefined}
-                class={[
+                class={classes(
                   'relative grid size-12 place-items-center rounded-md border p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--salp-focus-outline)]',
                   frame.id === studio.frameId()
                     ? 'border-[var(--salp-accent)] bg-[color-mix(in_srgb,var(--salp-accent)_12%,transparent)]'
                     : 'border-[var(--salp-border)] hover:border-[var(--salp-text-muted)]'
-                ]}
+                )}
                 onClick={() => studio.commands.selectFrame(frame.id)}
               >
                 <FrameThumb studio={studio} frameId={frame.id} />

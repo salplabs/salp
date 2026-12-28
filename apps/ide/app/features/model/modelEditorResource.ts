@@ -287,12 +287,17 @@ export function acquireModelResource(
       const { geometry, animation, curves } = memberDraft
       const geometrySource = geometry?.snapshot().source ?? current.geometrySourceSnapshot
       const animationSource = animation?.snapshot().source ?? current.animationSourceSnapshot
-      const nextGeometry =
+      const isGeometryNew =
         geometrySource !== null && geometrySource !== current.geometrySourceSnapshot
-          ? await binding.parseGeometry(geometrySource)
-          : current.geometry
-      let nextAnimation =
-        animationSource !== null ? await binding.parseAnimation(animationSource) : current.animation
+      // Without anything to parse, the change shows at once.
+      const [nextGeometry, parsedAnimation] =
+        isGeometryNew || animationSource !== null
+          ? await Promise.all([
+              isGeometryNew ? binding.parseGeometry(geometrySource) : current.geometry,
+              animationSource !== null ? binding.parseAnimation(animationSource) : current.animation
+            ])
+          : [current.geometry, current.animation]
+      let nextAnimation = parsedAnimation
       if (nextAnimation && curves?.snapshot().source) {
         try {
           nextAnimation = await restoreAnimationEditorData(nextAnimation, curves.snapshot().source)

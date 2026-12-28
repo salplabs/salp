@@ -8,8 +8,14 @@ type TabStateDefinition<T> = {
   create: () => T
   serialize?: (value: T) => JsonValue
   restore?: (value: unknown, version: number) => T
+  /** What the tab shows. The next tab with the same starts where the text of this one was left. */
+  place?: string
 }
+/** Closed files whose place in the text is remembered. */
+const MOST_PLACES = 200
 export type SerializedTabState = { version: number; value: JsonValue }
+/** The part of a state that only the editor knows while it is open. */
+export type TextPlace = { textSelection?: unknown; textScroll: unknown }
 type Entry = {
   lifetime: Lifetime
   object: boolean
@@ -24,6 +30,9 @@ export class TabStateStore {
   private readonly entries = new Map<string, Entry>()
   private readonly definitions = new Map<string, TabStateDefinition<unknown>>()
   private readonly pending = new Map<string, SerializedTabState>()
+  private readonly editors = new Map<string, () => Record<string, unknown>>()
+  /** The oldest is first. */
+  private readonly places = new Map<string, TextPlace>()
   private version = 0
   private readonly versionState = this.lifetime.run(() => createSignal(0))
   readonly revision = this.versionState[0]
@@ -75,17 +84,41 @@ export class TabStateStore {
     }
   }
 
+  /**
+   * Lets an open editor keep a part of the state, such as its selection, that is only read when
+   * someone needs it. So moving the caret or scrolling does no work here. The returned function
+   * saves that part and has to run while the editor can still tell it.
+   */
+  connect(tabId: string, read: () => Record<string, unknown>): () => void {
+    this.editors.set(tabId, read)
+    return () => {
+      if (this.editors.get(tabId) !== read) return
+      this.entries.get(tabId)?.replace(this.snapshotOf(tabId))
+      this.editors.delete(tabId)
+    }
+  }
+
+  private snapshotOf(tabId: string): unknown {
+    const value = this.entries.get(tabId)?.snapshot()
+    const read = this.editors.get(tabId)
+    return read && value && typeof value === 'object' ? { ...value, ...read() } : value
+  }
+
   /** Native query. Command code reads current() before the next graph settlement. */
   get<T>(tabId: string): T | undefined {
     return this.read().get(tabId)?.read() as T | undefined
   }
   current<T>(tabId: string): T | undefined {
-    return this.entries.get(tabId)?.snapshot() as T | undefined
+    return this.snapshotOf(tabId) as T | undefined
   }
 
   snapshotReader<T>(tabId: string): () => Readonly<T> | undefined {
     const entry = this.entries.get(tabId)
-    return () => entry?.snapshot() as Readonly<T> | undefined
+    // A session keeps reading its own entry, also after another one took its place.
+    return () =>
+      (this.entries.get(tabId) === entry ? this.snapshotOf(tabId) : entry?.snapshot()) as
+        | Readonly<T>
+        | undefined
   }
 
   getOrCreate<T>(tabId: string, definition: TabStateDefinition<T>): T {
@@ -98,12 +131,39 @@ export class TabStateStore {
         ? definition.restore
           ? definition.restore(structuredClone(serialized.value), serialized.version)
           : structuredClone(serialized.value)
-        : definition.create()
+        : this.withPlace(definition.create(), definition.place)
     )
     this.entries.set(tabId, entry)
     this.definitions.set(tabId, definition as TabStateDefinition<unknown>)
     this.publish()
     return entry.read() as T
+  }
+
+  private withPlace(value: unknown, place = ''): unknown {
+    const left = this.places.get(place)
+    return left && value && typeof value === 'object' ? { ...value, ...left } : value
+  }
+
+  /** Where the text of every tab is. Reads only that, so it is ready before the page is gone. */
+  textPlaces(): Record<string, TextPlace> {
+    const places: Record<string, TextPlace> = {}
+    const add = (id: string, value: unknown) => {
+      const place = placeIn(value)
+      if (place) places[id] = place
+    }
+    for (const [id, { value }] of this.pending) add(id, value)
+    for (const id of this.entries.keys()) add(id, this.snapshotOf(id))
+    return places
+  }
+
+  private rememberPlace(tabId: string): void {
+    const place = this.definitions.get(tabId)?.place
+    if (!place) return
+    const left = placeIn(this.snapshotOf(tabId))
+    if (!left) return
+    this.places.delete(place)
+    this.places.set(place, left)
+    if (this.places.size > MOST_PLACES) this.places.delete(this.places.keys().next().value!)
   }
 
   set<T>(tabId: string, value: T): void {
@@ -136,18 +196,22 @@ export class TabStateStore {
   }
 
   remove(tabId: string): void {
+    this.rememberPlace(tabId)
     const entry = this.entries.get(tabId)
     this.entries.delete(tabId)
     this.pending.delete(tabId)
     this.definitions.delete(tabId)
+    this.editors.delete(tabId)
     this.publish()
     entry?.lifetime.dispose()
   }
   clear(): void {
+    this.places.clear()
     const entries = [...this.entries.values()]
     this.entries.clear()
     this.pending.clear()
     this.definitions.clear()
+    this.editors.clear()
     this.publish()
     const errors: unknown[] = []
     for (const entry of entries) {
@@ -164,7 +228,7 @@ export class TabStateStore {
     const entry = this.entries.get(tabId),
       definition = this.definitions.get(tabId)
     if (!entry || !definition) return null
-    const value = entry.snapshot()
+    const value = this.snapshotOf(tabId)
     return {
       version: definition.version,
       value: definition.serialize ? definition.serialize(value) : (value as JsonValue)
@@ -183,6 +247,11 @@ export class TabStateStore {
     for (const [id, value] of Object.entries(snapshot)) this.pending.set(id, value)
     this.publish()
   }
+}
+
+function placeIn(value: unknown): TextPlace | null {
+  const { textSelection, textScroll } = (value ?? {}) as Partial<TextPlace>
+  return textScroll ? { textSelection, textScroll } : null
 }
 
 function copy<T>(value: T): T {

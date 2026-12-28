@@ -76,7 +76,7 @@ fn json_comment_semantic_tokens_are_complete_without_nested_json_tokens() {
         tokens[0][2] as usize,
         source.lines().nth(1).unwrap().len() - 1
     );
-    assert_eq!(tokens[1][3], 6, "the real property remains a string token");
+    assert_eq!(tokens[1][3], 2, "the real property is a property token");
     assert_eq!(tokens[2][3], 0, "the real keyword remains a keyword token");
 }
 
@@ -112,10 +112,10 @@ fn json_multiline_comments_span_lines_and_strings_end_at_line_breaks() {
     // Strings cannot span lines: as the parser reads it, the unterminated
     // string ends at its line break and the next line is JSON again. The
     // bare word `last` is not JSON and is not highlighted.
-    assert_eq!(tokens_on_line(&tokens, 4), vec![(6, 9), (6, 6)]);
+    assert_eq!(tokens_on_line(&tokens, 4), vec![(2, 9), (6, 6)]);
     assert_eq!(tokens_on_line(&tokens, 5), vec![(0, 4), (5, 2)]);
     assert_eq!(tokens_on_line(&tokens, 6), vec![(6, 2)]);
-    assert_eq!(tokens_on_line(&tokens, 7), vec![(6, 6), (0, 5)]);
+    assert_eq!(tokens_on_line(&tokens, 7), vec![(2, 6), (0, 5)]);
 
     let ranged = server.handle(request(
         75,

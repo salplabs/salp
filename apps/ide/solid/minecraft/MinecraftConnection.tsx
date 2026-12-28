@@ -4,7 +4,7 @@ import {
   type MinecraftLinkState,
   type MinecraftSetup
 } from '@salpland/protocol'
-import { Button, CommandRow, Field, Icon, Input } from '@salpland/ui'
+import { Button, CommandRow, Field, Icon, Input, classes } from '@salpland/ui'
 import { AboutMinecraftConnection } from './AboutMinecraftConnection'
 
 const OPEN_WORLD_COMMAND = `/script debugger connect localhost ${MINECRAFT_LINK_PORT}`
@@ -121,14 +121,14 @@ export function MinecraftConnection(props: {
     <div class="flex min-w-0 flex-col gap-3">
       <div class="flex items-center gap-3">
         <span
-          class={[
+          class={classes(
             'grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--salp-surface-elevated)]',
             step().tone === 'success'
               ? 'text-[var(--salp-success)]'
               : step().tone === 'warning'
                 ? 'text-[var(--salp-warning)]'
                 : 'text-[var(--salp-text-muted)]'
-          ]}
+          )}
         >
           <Icon name={step().icon} size={18} />
         </span>

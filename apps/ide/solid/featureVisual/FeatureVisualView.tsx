@@ -20,6 +20,7 @@ import {
   type ThumbnailDrawers
 } from '../../app/shared/preview/featureThumbnails'
 import { previewRelease } from '../../app/shared/preview/layeredFiles'
+import { classes } from '@salpland/ui'
 
 type FeatureVisualViewProps = {
   /** The layered preview context (Model Studio's). */
@@ -103,11 +104,11 @@ export function FeatureVisualView(props: FeatureVisualViewProps) {
     <div
       role="img"
       aria-label={props.label}
-      class={['relative overflow-hidden bg-[var(--salp-surface-muted)]', props.class]}
+      class={classes('relative overflow-hidden bg-[var(--salp-surface-muted)]', props.class)}
     >
       <canvas
         ref={setCanvas}
-        class={['absolute inset-0 size-full', shown()?.type !== 'model' && 'invisible']}
+        class={classes('absolute inset-0 size-full', shown()?.type !== 'model' && 'invisible')}
       />
       <Show
         when={(() => {
@@ -119,10 +120,10 @@ export function FeatureVisualView(props: FeatureVisualViewProps) {
           <img
             src={image().url}
             alt=""
-            class={[
+            class={classes(
               'absolute inset-0 size-full object-contain',
               image().pixelated && '[image-rendering:pixelated]'
-            ]}
+            )}
           />
         )}
       </Show>

@@ -1,16 +1,13 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
-import { IconButton, Spinner } from '@salpland/ui'
-import { completionStatus } from '@codemirror/autocomplete'
-import { Prec } from '@codemirror/state'
-import { EditorView, keymap, ViewPlugin } from '@codemirror/view'
+import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
+import { IconButton, Spinner, classes } from '@salpland/ui'
 import type {
-  CodeMirrorRuntime,
-  CodeMirrorRuntimeInput
-} from '../../app/workbench/codemirror/runtime/types'
-import type { EditorLanguage } from '../../app/workbench/codemirror/editorLanguage'
-import { editorSyntaxColor } from '../../app/workbench/codemirror/editorTheme'
+  CodeEditorHost,
+  CodeEditorInput,
+  EditorFeature
+} from '../../app/workbench/codeEditor/types'
+import type { EditorLanguage } from '../../app/workbench/codeEditor/editorLanguage'
+import { coloredCode } from '../../app/workbench/codeEditor/languages'
 import { useObservedValue } from '../utils/useObservedValue'
-import { tokenizeCode } from './codePreview'
 
 type EmbeddedCodeFieldProps = {
   value: string
@@ -19,7 +16,7 @@ type EmbeddedCodeFieldProps = {
   filePath?: string
   language: EditorLanguage
   readOnly?: boolean
-  codeOptions?: () => Partial<CodeMirrorRuntimeInput>
+  codeOptions?: () => Partial<CodeEditorInput>
   placeholder?: string
   onCommit(value: string): void
 }
@@ -28,17 +25,6 @@ const PLACEHOLDERS: Partial<Record<EditorLanguage, string>> = {
   molang: 'query.is_baby',
   mcfunction: '/say …'
 }
-
-/** Input-like chrome for an embedded editor: no gutters, compact lines, transparent surface. */
-const inlineTheme = EditorView.theme({
-  '&': { backgroundColor: 'transparent', fontSize: '12px' },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-gutters': { display: 'none' },
-  '.cm-scroller': { fontFamily: 'var(--font-mono, ui-monospace, monospace)', lineHeight: '18px' },
-  '.cm-content': { padding: '3px 0' },
-  '.cm-line': { padding: '0 8px' },
-  '.cm-activeLine': { backgroundColor: 'transparent' }
-})
 
 /**
  * An expression input that edits in place. A highlighted preview stays cheap
@@ -59,9 +45,7 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
   useObservedValue(value, next => {
     if (!untrack(editing)) setDraft(next)
   })
-  let runtime: CodeMirrorRuntime | undefined,
-    view: EditorView | undefined,
-    preview: HTMLDivElement | undefined
+  let host: CodeEditorHost | undefined, preview: HTMLDivElement | undefined
   let generation = 0,
     disposed = false,
     editingIdentity: string | null = null
@@ -71,7 +55,6 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
   /** Leave edit mode; applying writes one value to document history. */
   const finish = (apply: boolean, refocus = false) => {
     if (!untrack(editing)) return
-    runtime?.handle.persistTransientState()
     const next = untrack(draft)
     const identity = editingIdentity
     editingIdentity = null
@@ -96,40 +79,24 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
   const start = (expand = false) => {
     if (props.readOnly) return
     if (expand) setExpanded(true)
-    if (untrack(editing)) return view?.focus()
+    if (untrack(editing)) return host?.handle.focusEditor()
     editingIdentity = props.identity
     setDraft(props.value)
     setError(null)
     setEditing(true)
   }
 
-  const inline = [
-    inlineTheme,
-    ViewPlugin.define(editor => {
-      view = editor
-      return {
-        destroy: () => {
-          if (view === editor) view = undefined
-        }
-      }
-    }),
-    Prec.highest(
-      keymap.of([
-        {
-          key: 'Enter',
-          run: editor =>
-            completionStatus(editor.state) === 'active' ? false : (finish(true, true), true)
-        },
-        { key: 'Mod-Enter', run: () => (finish(true, true), true) },
-        {
-          key: 'Escape',
-          run: editor =>
-            completionStatus(editor.state) === 'active' ? false : (finish(false, true), true)
-        }
-      ])
-    )
-  ]
-  const options = createMemo<CodeMirrorRuntimeInput>(() => {
+  /** The keys of an input. Popups of the editor handle them first. */
+  const inputKeys: EditorFeature = ({ view }) => {
+    const onKey = ({ key, shiftKey, altKey }: KeyboardEvent) => {
+      if ((key !== 'Enter' && key !== 'Escape') || shiftKey || altKey) return false
+      finish(key === 'Enter', true)
+      return true
+    }
+    view.keyHandlers.push(onKey)
+    return () => view.keyHandlers.splice(view.keyHandlers.indexOf(onKey), 1)
+  }
+  const options = createMemo<CodeEditorInput>(() => {
     const base = props.codeOptions?.()
     const suffix = encodeURIComponent(props.identity).replace(/%/g, '_')
     return {
@@ -140,56 +107,48 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
       documentKey: props.identity,
       lspUri: base?.lspUri ? `${base.lspUri}#salp-expression/${suffix}` : null,
       filePath: `${props.filePath ?? ''}.${suffix}.${props.language}`,
-      singleLine: false,
-      boundToDocumentResource: false,
-      extensions: [...(base?.extensions ?? []), ...inline]
+      fontSize: 12,
+      isField: true,
+      features: [...(base?.features ?? []), inputKeys]
     }
   })
-  const drop = (input: CodeMirrorRuntimeInput) => {
-    const workspace = input.lspClient?.workspace as { dropFile?(uri: string): void } | undefined
-    if (input.lspUri) workspace?.dropFile?.(input.lspUri)
-  }
   const mountTarget = createMemo(() => (editing() ? target() : undefined))
   createEffect(mountTarget, element => {
     if (!element) return
-    const input = untrack(options)
     const id = ++generation
     setRuntimeReady(false)
-    drop(input)
-    void import('../../app/workbench/codemirror/runtime/codeMirrorRuntime')
-      .then(({ createCodeMirrorRuntime }) => {
+    void import('../../app/workbench/codeEditor/codeEditor')
+      .then(({ createCodeEditor }) => {
         if (disposed || id !== generation || !element.isConnected) return
-        runtime = createCodeMirrorRuntime({
+        host = createCodeEditor({
           input: () => untrack(options),
           onModelValue: next => {
             if (!disposed && id === generation) setDraft(next)
           }
         })
-        runtime.mount(element)
+        host.mount(element)
         setRuntimeReady(true)
-        view?.dispatch({ selection: { anchor: view.state.doc.length } })
-        view?.focus()
+        const { editor } = host
+        editor?.goTo(editor.model.text.length)
       })
       .catch(cause => {
         if (!disposed && id === generation) setError(String(cause))
       })
     return () => {
       generation++
-      runtime?.dispose()
-      runtime = undefined
-      drop(untrack(options))
+      host?.dispose()
+      host = undefined
     }
   })
   createEffect(options, () => {
-    runtime?.update()
+    host?.update()
   })
   onSettled(() => () => {
     disposed = true
     generation++
-    runtime?.dispose()
+    host?.dispose()
   })
 
-  const tokens = createMemo(() => tokenizeCode(value(), props.language))
   return (
     <div
       class="salp-hover-scope relative min-w-0 rounded-md bg-[var(--salp-surface-muted)] ring-1 ring-[var(--salp-border)] transition-shadow duration-[var(--salp-motion-fast)] hover:ring-[var(--salp-border-accented)] focus-within:bg-[var(--salp-surface)] focus-within:ring-[var(--salp-input-focus-border)] data-[readonly]:opacity-70"
@@ -232,13 +191,7 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
                 </span>
               }
             >
-              <For each={tokens()}>
-                {token => (
-                  <span style={token.role ? { color: editorSyntaxColor(token.role) } : undefined}>
-                    {token.text}
-                  </span>
-                )}
-              </For>
+              {coloredCode(value(), props.language)}
             </Show>
           </div>
         }
@@ -246,10 +199,10 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
         <div class="relative pe-6" onPointerDown={event => event.stopPropagation()}>
           <div
             ref={setTarget}
-            class={[
-              '[&>.cm-editor]:max-h-60 [&_.cm-scroller]:overflow-auto',
-              expanded() ? '[&>.cm-editor]:min-h-28' : '[&>.cm-editor]:min-h-6'
-            ]}
+            class={classes(
+              'py-[3px] ps-2 [--salp-editor-background:transparent] [--salp-editor-line-height:1.5]',
+              expanded() ? '[&>.salp-code]:min-h-28' : 'min-h-6'
+            )}
             aria-label={props.label}
           />
           <Show when={!runtimeReady()}>

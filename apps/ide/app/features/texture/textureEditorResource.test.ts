@@ -611,14 +611,14 @@ describe('Texture Studio resource', () => {
     expect(resource.sourceDocument.value?.identity).toBe(
       'document:json:RP/textures/blocks/stone.texture_set.json'
     )
-    const codeMirrorDocument = store.acquire<DocumentResource<unknown>>(
+    const codeEditorDocument = store.acquire<DocumentResource<unknown>>(
       'document:json:RP/textures/blocks/stone.texture_set.json',
       () => {
-        throw new Error('expected the texture-set source to be shared with CodeMirror')
+        throw new Error('expected the texture-set source to be shared with the code editor')
       }
     )
-    expect(codeMirrorDocument.resource).toBe(resource.sourceDocument.value)
-    await codeMirrorDocument.resource.commit(
+    expect(codeEditorDocument.resource).toBe(resource.sourceDocument.value)
+    await codeEditorDocument.resource.commit(
       JSON.stringify({
         format_version: '1.21.30',
         'minecraft:texture_set': {
@@ -629,7 +629,7 @@ describe('Texture Studio resource', () => {
       })
     )
     expect(resource.sourceDocument.value?.source.value).toContain('format_version')
-    codeMirrorDocument.release()
+    codeEditorDocument.release()
     expect(resource.activeLayer.value).toBe('color')
     expect(resource.layerNames.value).toEqual(['color', 'normal', 'metalness_emissive_roughness'])
     expect(preferredPaths).toContain('RP/textures/blocks/stone')

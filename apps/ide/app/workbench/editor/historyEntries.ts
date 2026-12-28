@@ -9,7 +9,10 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   private version = 0
   readonly revision: { readonly value: number }
 
-  constructor(options: { limit?: number; track?(): void } = {}) {
+  private readonly trackMoves: (() => void) | undefined
+
+  constructor(options: { limit?: number; track?(): void; trackMoves?(): void } = {}) {
+    this.trackMoves = options.trackMoves ?? options.track
     this.limit = Math.max(1, Math.floor(options.limit ?? 100))
     const version = () => {
       options.track?.()
@@ -36,11 +39,18 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   }
 
   get canUndo(): boolean {
-    return this.position > 0
+    this.trackMoves?.()
+    return (this.moves & 1) !== 0
   }
 
   get canRedo(): boolean {
-    return this.redoSize > 0
+    this.trackMoves?.()
+    return (this.moves & 2) !== 0
+  }
+
+  /** Where the history can go: 1 for back, 2 for forward. It hardly ever changes while typing. */
+  get moves(): number {
+    return Number(this.cursor > 0) | (this.cursor < this.entries.length ? 2 : 0)
   }
 
   get dirty(): boolean {
@@ -73,7 +83,7 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
     }
   }
 
-  protected record(entry: Entry): boolean {
+  protected recordEntry(entry: Entry): boolean {
     this.entries = this.entries.slice(0, this.cursor)
     this.dropRedoCheckpoint()
     this.entries.push(entry)

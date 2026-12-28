@@ -108,8 +108,8 @@ import type { CreateProjectResult, LibraryCreateRequest } from '../utils/library
 import { useIdePreviewServices } from '../composables/useIdePreviewServices'
 import { useIdeProjectCommands } from '../composables/useIdeProjectCommands'
 import { useTexturePreviews } from '../composables/useTexturePreviews'
-import { TexturePreviewKey } from '~/workbench/codemirror/texturePreviewKey'
-import { GitChangesKey } from '~/workbench/codemirror/gitChangesKey'
+import { TexturePreviewKey } from '~/workbench/codeEditor/texturePreviewKey'
+import { GitChangesKey } from '~/workbench/codeEditor/gitChangesKey'
 import { useGitChangesSource } from '~/composables/useGitChangesSource'
 import { useIdeSidebarLayout } from '../composables/useIdeSidebarLayout'
 import { useIdeSidebarHost } from '../composables/useIdeSidebarHost'
@@ -155,7 +155,7 @@ import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess
 import { isContentEditableTarget, isUiInputTarget } from '../utils/keyboard'
 import { onKeybindChange, type IdeAction, type KeybindTarget } from '../utils/actions'
 import { createKeybindChords } from '../utils/keybindChords'
-import { editorKeybindTargets } from '~/workbench/codemirror/editorKeymapMetadata'
+import { editorKeybindTargets } from '~/workbench/codeEditor/editorKeymapMetadata'
 import type { TextureCreateDraft, TextureCreateInput } from '~/shared/assets/textureCreation'
 
 const STRUCTURE_PATH = /\.mcstructure$/i
@@ -263,7 +263,6 @@ export function useIdeIndexPage() {
       project: workspace.project,
       documents,
       captureFileChangeNotifications: () => previewServices.captureFileChangeNotifications(),
-      showEditor: () => panels.showPanel('editor'),
       rename: input => applyExplorerMutation(input)
     }),
     async resolveDirectoryHandle(project) {
@@ -1317,9 +1316,7 @@ export function useIdeIndexPage() {
     lint: projectLint.problems,
     projectRoot: createMemo(() => workspace.project()?.locationKey ?? '')
   })
-  const problemSummaryByPath = createMemo(() =>
-    summarizeProblemPaths(projectDiagnostics.problems())
-  )
+  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.tallied()))
   const webProjectRoot = (): Promise<FileSystemDirectoryHandle | null> => {
     const opened = workspace.project()
     if (!opened || opened.origin === 'native') return Promise.resolve(null)
@@ -2388,13 +2385,13 @@ export function useIdeIndexPage() {
       !event.altKey
     if (isEditableTarget(event.target) && !isMinecraftLaunchKey) {
       const el = event.target as HTMLElement
-      // Every text-editing surface owns its native undo/redo. CodeMirror has
-      // its own history extension and ordinary inputs/textareas use the browser
+      // Every text-editing surface owns its native undo/redo. The code
+      // editor has its own history and ordinary inputs/textareas use the browser
       // history; neither should fall through to the active visual editor.
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
         return false
       }
-      if (!el.closest('.cm-editor') && !(event.metaKey || event.ctrlKey)) {
+      if (!el.closest('.salp-code') && !(event.metaKey || event.ctrlKey)) {
         return false
       }
       if (!(event.metaKey || event.ctrlKey)) {
@@ -2408,20 +2405,22 @@ export function useIdeIndexPage() {
   const stopEditorTargets = onKeybindChange(() => {
     editorTargets = undefined
   })
-  const chords = createKeybindChords((event, first) => {
+  const chords = createKeybindChords((event, pressed) => {
     const target = event.target instanceof Element ? event.target : null
-    return [
-      // The editor's text comes first, as with single strokes; its panels run no editor commands.
-      ...(target?.closest('.cm-content') ? (editorTargets ??= editorKeybindTargets()) : []),
-      ...(first || acceptsAppShortcut(event)
-        ? ideActions.keybindTargets(event, { editorFocused: isFocusedEditorTarget(target) })
-        : [])
-    ]
+    // The editor's text comes first, as with single strokes; its panels run no editor commands.
+    const inEditor = target?.closest('.salp-code-content')
+      ? (editorTargets ??= editorKeybindTargets())
+      : []
+    // Typing ends here.
+    if (!pressed.first && !acceptsAppShortcut(event)) return inEditor
+    const inApp = ideActions.keybindTargets(event, pressed, {
+      editorFocused: isFocusedEditorTarget(target)
+    })
+    return inApp.length ? [...inEditor, ...inApp] : inEditor
   })
   let stopChords: (() => void) | undefined
   async function onKeydown(event: KeyboardEvent) {
-    // CodeMirror's default history/keymap must handle text-editor undo/redo and
-    // other native editor shortcuts before the application registry sees them.
+    // The code editor must handle undo/redo and its other shortcuts before the application registry sees them.
     if (event.defaultPrevented || !acceptsAppShortcut(event)) return
     await ideActions.handleKeydown(event, {
       editorFocused: isFocusedEditorTarget(event.target)

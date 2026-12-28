@@ -6,6 +6,7 @@ import {
   ResizablePanel as UiResizablePanel
 } from '@ui-sdk/solid/resizable'
 import * as layoutStyles from './layout.styles'
+import { classes } from './classes'
 
 export type SplitterProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'style' | 'onChange'> & {
   orientation?: 'horizontal' | 'vertical'
@@ -37,7 +38,7 @@ export function Splitter(props: SplitterProps) {
   return (
     <UiResizable
       {...rest}
-      class={['flex min-h-0 min-w-0', props.class]}
+      class={classes('flex min-h-0 min-w-0', props.class)}
       style={props.style}
       orientation={props.orientation ?? 'horizontal'}
       layout={props.layout}
@@ -63,7 +64,7 @@ export function SplitterPanel(props: SplitterPanelProps) {
   return (
     <UiResizablePanel
       {...rest}
-      class={['min-h-0 min-w-0 overflow-hidden', props.class]}
+      class={classes('min-h-0 min-w-0 overflow-hidden', props.class)}
       style={props.style}
     />
   )
@@ -88,10 +89,10 @@ export function SplitterHandle(props: SplitterHandleProps) {
       aria-label={props.label}
       data-variant={props.variant ?? 'default'}
       style={thickness() ? { '--salp-resize-thickness': thickness() } : undefined}
-      class={[
+      class={classes(
         props.variant === 'gutter' ? layoutStyles.RESIZE_GUTTER : layoutStyles.RESIZE_HANDLE,
         props.class
-      ]}
+      )}
     >
       <span
         class={

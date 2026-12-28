@@ -5,8 +5,15 @@ if (typeof window !== 'undefined') {
   // Reduced motion unmounts closed dialogs and toasts at once.
   document.documentElement.dataset.salpMotion = 'reduce'
   Element.prototype.scrollTo ??= () => {}
-  // jsdom has no layout. CodeMirror measures text ranges whenever its measure
-  // frame runs, which on a loaded machine can land inside a test.
+  // jsdom has no layout. The code editor only creates the lines that fit on the screen, so it gets
+  // a size.
+  for (const name of ['clientWidth', 'clientHeight'] as const)
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('salp-code') ? 400 : 0
+      }
+    })
   const emptyRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 })
   if (!Range.prototype.getClientRects)
     Range.prototype.getClientRects = () =>

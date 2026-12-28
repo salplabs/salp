@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { Button, Icon, type ButtonProps } from './primitives'
 import { callEvent } from './events'
 import { tabStyles as t } from './tabs.styles'
+import { classes } from './classes'
 
 export type TabGroupHeaderProps = Omit<
   ButtonProps,
@@ -43,7 +44,7 @@ export function TabGroupHeader(props: TabGroupHeaderProps) {
     <div class={t.groupHeader} data-slot="group-header">
       <Button
         {...rest}
-        class={[t.groupToggle, props.class]}
+        class={classes(t.groupToggle, props.class)}
         variant={props.variant ?? 'ghost'}
         size={props.size ?? 'xs'}
         aria-label={props['aria-label'] ?? name()}
@@ -82,10 +83,10 @@ export function TabGroupHeader(props: TabGroupHeaderProps) {
             <Icon
               name="chevron-right"
               size={12}
-              class={[
+              class={classes(
                 'text-[var(--salp-text-dimmed)] transition-transform duration-[var(--salp-motion-fast)] motion-reduce:transition-none',
                 { 'rotate-90': props.expanded }
-              ]}
+              )}
             />
           </>
         }

@@ -87,8 +87,10 @@ export async function exportProject(options: ExportProjectOptions): Promise<Expo
   }
   if (native) {
     if (!rootPath) throw invalid('Native export requires rootPath')
-    const { tauriServiceRequest } = await import('./tauriServiceTransport')
-    const { ensureNativeProtocol } = await import('./nativeProtocol')
+    const [{ tauriServiceRequest }, { ensureNativeProtocol }] = await Promise.all([
+      import('./tauriServiceTransport'),
+      import('./nativeProtocol')
+    ])
     await ensureNativeProtocol(['build'])
     const { type: _type, ...result } = await tauriServiceRequest({
       domain: 'build',
@@ -97,8 +99,10 @@ export async function exportProject(options: ExportProjectOptions): Promise<Expo
     return exported(result)
   }
   if (!directoryHandle) throw invalid('Web export requires a directory handle')
-  const { withBrowserExportLedger } = await import('./browserExportLedger')
-  const { languageExport } = await import('./languageOps')
+  const [{ withBrowserExportLedger }, { languageExport }] = await Promise.all([
+    import('./browserExportLedger'),
+    import('./languageOps')
+  ])
   const result = await withBrowserExportLedger(async exportLedger => {
     const result = await languageExport(directoryHandle, { ...settings, exportLedger })
     return { value: exported(result), ...ledgerOf(result) }
@@ -124,8 +128,10 @@ export async function importProjectMcaddon(options: {
         causes: []
       })
     }
-    const { tauriServiceRequest } = await import('./tauriServiceTransport')
-    const { ensureNativeProtocol } = await import('./nativeProtocol')
+    const [{ tauriServiceRequest }, { ensureNativeProtocol }] = await Promise.all([
+      import('./tauriServiceTransport'),
+      import('./nativeProtocol')
+    ])
     await ensureNativeProtocol(['build'])
     const result = await tauriServiceRequest({
       domain: 'fs',

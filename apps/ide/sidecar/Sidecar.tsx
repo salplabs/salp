@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { Badge, Button, Icon, Spinner } from '@salpland/ui'
+import { Badge, Button, classes, Icon, Spinner } from '@salpland/ui'
 import type { DeviceExport } from '@salpland/protocol'
 import { fileHref, sidecarStatus, type SidecarConnection, type SidecarStatus } from './connection'
 
@@ -92,7 +92,7 @@ export function Sidecar(props: { connection: SidecarConnection }) {
       <Show
         when={state()}
         fallback={
-          <section class={[CARD, 'grid place-items-center gap-3 p-10']}>
+          <section class={classes(CARD, 'grid place-items-center gap-3 p-10')}>
             <Spinner size="lg" />
             <p class="text-sm text-[var(--salp-text-muted)]">Connecting to Salp…</p>
           </section>
@@ -249,7 +249,7 @@ function StatusCard(props: {
     })[view().tone]
   return (
     <section
-      class={[CARD, 'space-y-4 p-5']}
+      class={classes(CARD, 'space-y-4 p-5')}
       style={{ '--sidecar-tone': color() }}
       role="status"
       aria-live="polite"
@@ -303,7 +303,7 @@ function Downloads(props: {
   since: (at: number) => string
 }) {
   return (
-    <section class={[CARD, 'overflow-hidden', props.arrived && 'sidecar-arrived']}>
+    <section class={classes(CARD, 'overflow-hidden', props.arrived && 'sidecar-arrived')}>
       <header class="flex items-center justify-between gap-2 border-b border-[var(--salp-border)] px-5 py-3">
         <h2 class="text-sm font-medium text-[var(--salp-text-highlighted)]">
           {props.latest ? 'Download' : 'Previous version'}

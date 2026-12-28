@@ -28,15 +28,13 @@ input:not([type='button']):not([type='checkbox']):not([type='color']):not([type=
     [type='submit']
   ),
 textarea,
-.cm-editor,
-.cm-editor * {
+.salp-code-content {
   user-select: text;
   -webkit-user-select: text;
 }
 
 input::selection,
-textarea::selection,
-.cm-content::selection {
+textarea::selection {
   background-color: var(--salp-editor-selection, rgb(249 115 22 / 0.28));
 }
 

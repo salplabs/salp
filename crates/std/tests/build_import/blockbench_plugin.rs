@@ -111,14 +111,14 @@ async fn bbmodel_builds_geometry_textures_and_animations() {
                 "animation_length": 1,
                 "bones": { "head": {
                     "rotation": {
-                        "0.0": [-10, "-(math.sin(q.anim_time * 90) * 5)", 0],
+                        "0.0": [-10, "-(math.sin(q.anim_time*90)*5)", 0],
                         "0.5": [10, 0, 2]
                     },
                     "position": [-1, 2, 3],
                     "scale": 2
                 } },
                 "sound_effects": { "0.25": { "effect": "mob.cow.step" } },
-                "timeline": { "0.0": "v.walking = 1;" }
+                "timeline": { "0.0": "v.walking=1;" }
             } }
         })
     );

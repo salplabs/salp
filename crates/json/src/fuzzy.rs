@@ -1,161 +1,56 @@
-//! Shared completion matching compatible with CodeMirror's default fuzzy mode.
+//! Which names completion finds for typed text, and which of them come first.
+//! `packages/pegea-lsp/src/matching.ts` has the same rules, and `fuzzy_cases.json`
+//! tests both.
 
-/// Score a completion candidate against editor input. Higher scores are
-/// better; `None` means the candidate does not match.
+const PREFIX: i32 = 4000;
+const WORD_START: i32 = 3000;
+const WORDS: i32 = 2000;
+const INSIDE: i32 = 1000;
+const ABBREVIATION: i32 = 400;
+
+/// How well typed text fits a name. Higher is better; `None` means not at all.
 ///
-/// The ranking mirrors CodeMirror's important ordering guarantees: exact and
-/// prefix matches win, followed by word-boundary and contiguous matches, with
-/// general subsequences available for queries of at least three characters.
-/// Like CodeMirror, a one-character query only matches the start of a label so
-/// very broad menus remain useful.
+/// Best is the start of the name or of the part behind its namespace, then the
+/// start of a word, then characters that each continue the one before or start
+/// a word, and then any other part of the name.
+/// Last come abbreviations, whose first letter starts the name or the part
+/// behind its namespace: `tprt` for `teleport`.
+///
+/// The length of the text makes no difference. Whatever finds a name still does
+/// so without its last character, so typing on only ever narrows a list, and it
+/// does not matter after which character someone asked for it.
 pub fn fuzzy_completion_score(candidate: &str, query: &str) -> Option<i32> {
-    if query.is_empty() {
-        return Some(-100);
-    }
-    if candidate == query {
-        return Some(0);
-    }
-    if candidate.starts_with(query) {
-        return Some(-100);
-    }
-    // The ASCII path folds case per byte, so one-off scoring needs no
-    // prepared query and allocates nothing.
+    // One-off scoring of ASCII text allocates nothing.
     if candidate.is_ascii() && query.is_ascii() {
-        return score_ascii(candidate, query);
+        return score_ascii(
+            candidate.as_bytes(),
+            query.as_bytes(),
+            ascii_mask(query.as_bytes()),
+        );
     }
-    FuzzyQuery::new(query).score_generic(candidate)
+    FuzzyQuery::new(query).score(candidate)
 }
 
 /// Prepared query shared across all candidates in a completion request.
 pub struct FuzzyQuery<'a> {
     query: &'a str,
-    query_chars: Vec<char>,
-    folded_query: String,
-    folded_query_chars: Vec<char>,
-    /// Case-folded byte presence of an ASCII query, for rejecting candidates early.
-    ascii_mask: u128,
+    /// The [`ascii_mask`] of an ASCII query. Others have their characters.
+    ascii: Result<u128, Vec<char>>,
 }
 impl<'a> FuzzyQuery<'a> {
     pub fn new(query: &'a str) -> Self {
-        let folded_query = query.to_lowercase();
-        let folded_query_chars = folded_query.chars().collect();
-        Self {
-            query,
-            query_chars: query.chars().collect(),
-            folded_query,
-            folded_query_chars,
-            ascii_mask: if query.is_ascii() {
-                ascii_mask(query.as_bytes())
-            } else {
-                0
-            },
-        }
+        let ascii = ascii_letters(query).ok_or_else(|| query.chars().collect());
+        Self { query, ascii }
     }
     pub fn score(&self, candidate: &str) -> Option<i32> {
-        let query = self.query;
-        if query.is_empty() {
-            return Some(-100);
-        }
-        // Most Molang labels hit these paths without allocating candidate metadata.
-        if candidate == query {
-            return Some(0);
-        }
-        if candidate.starts_with(query) {
-            return Some(-100);
-        }
-        if candidate.is_ascii() && query.is_ascii() {
-            return score_ascii_masked(candidate, query, self.ascii_mask);
-        }
-        self.score_generic(candidate)
-    }
-
-    fn score_generic(&self, candidate: &str) -> Option<i32> {
-        let query = self.query;
-        if query.is_empty() {
-            return Some(-100);
-        }
-        let candidate_chars = candidate.chars().collect::<Vec<_>>();
-        let query_chars = &self.query_chars;
-        if candidate_chars.len() < query_chars.len() {
-            return None;
-        }
-
-        let folded_candidate = candidate.to_lowercase();
-        let folded_query = &self.folded_query;
-        if candidate == query {
-            return Some(0);
-        }
-        if candidate.starts_with(query) {
-            return Some(-100);
-        }
-        if folded_candidate.starts_with(folded_query.as_str()) {
-            return Some(-300 - candidate_chars.len() as i32);
-        }
-        if query_chars.len() == 1 {
-            return None;
-        }
-        if let Some(offset) = candidate.find(query) {
-            return Some(-700 - offset as i32 - candidate_chars.len() as i32);
-        }
-        if let Some(offset) = folded_candidate.find(folded_query.as_str()) {
-            return Some(-900 - offset as i32 - candidate_chars.len() as i32);
-        }
-
-        let folded_query_chars = &self.folded_query_chars;
-        let mut word_index = 0usize;
-        let mut word_gap = 0i32;
-        let mut previous_was_word = false;
-        for (index, character) in candidate_chars.iter().copied().enumerate() {
-            let is_word = character.is_alphanumeric();
-            let is_boundary = index == 0
-                || (!previous_was_word && is_word)
-                || (character.is_uppercase()
-                    && candidate_chars
-                        .get(index.saturating_sub(1))
-                        .is_some_and(|previous| previous.is_lowercase()));
-            if is_boundary && word_index < folded_query_chars.len() {
-                let folded = character.to_lowercase().next().unwrap_or(character);
-                if folded == folded_query_chars[word_index] {
-                    if index > 0 {
-                        word_gap += 1;
-                    }
-                    word_index += 1;
-                }
+        let name = || candidate.chars().collect::<Vec<_>>();
+        match &self.ascii {
+            Ok(mask) if candidate.is_ascii() => {
+                score_ascii(candidate.as_bytes(), self.query.as_bytes(), *mask)
             }
-            previous_was_word = is_word;
+            Ok(_) => score(&name(), &self.query.chars().collect::<Vec<_>>()),
+            Err(query) => score(&name(), query),
         }
-        if word_index == folded_query_chars.len() {
-            return Some(-100 - word_gap * 100 - candidate_chars.len() as i32);
-        }
-
-        // CodeMirror deliberately rejects broad two-character gapped matches.
-        if query_chars.len() == 2 {
-            return None;
-        }
-        let mut query_index = 0usize;
-        let mut first = None;
-        let mut previous = None;
-        let mut gaps = 0i32;
-        for (index, character) in candidate_chars.iter().copied().enumerate() {
-            if query_index == folded_query_chars.len() {
-                break;
-            }
-            let folded = character.to_lowercase().next().unwrap_or(character);
-            if folded == folded_query_chars[query_index] {
-                first.get_or_insert(index);
-                if previous.is_some_and(|previous| index > previous + 1) {
-                    gaps += 1;
-                }
-                previous = Some(index);
-                query_index += 1;
-            }
-        }
-        (query_index == folded_query_chars.len()).then(|| {
-            -1_300
-                - first.unwrap_or_default() as i32 * 10
-                - gaps * 100
-                - candidate_chars.len() as i32
-        })
     }
 }
 
@@ -172,147 +67,154 @@ fn ascii_mask(bytes: &[u8]) -> u128 {
         .fold(0, |mask, byte| mask | 1u128 << byte.to_ascii_lowercase())
 }
 
-/// [`FuzzyQuery::score_generic`] for ASCII text, folding case per byte.
-fn score_ascii(candidate: &str, query_text: &str) -> Option<i32> {
-    score_ascii_masked(candidate, query_text, 0)
+fn score_ascii(name: &[u8], query: &[u8], query_mask: u128) -> Option<i32> {
+    // Every match has all characters of the query, so most names stop here.
+    if name.len() < query.len() || query_mask & !ascii_mask(name) != 0 {
+        return None;
+    }
+    score(name, query)
 }
 
-/// `query_mask` is the query's [`ascii_mask`], or `0` to compute it on demand
-/// (a non-empty query always has a non-zero mask).
-fn score_ascii_masked(candidate: &str, query_text: &str, query_mask: u128) -> Option<i32> {
-    let bytes = candidate.as_bytes();
-    let query = query_text.as_bytes();
-    let length = bytes.len() as i32;
-    if bytes.len() < query.len() {
-        return None;
+/// A character of a name: a byte of ASCII text, or a `char`.
+trait Letter: Copy + Eq {
+    fn folded(self) -> Self;
+    fn is_upper(self) -> bool;
+    fn is_letter_or_digit(self) -> bool;
+    fn is_colon(self) -> bool;
+}
+impl Letter for u8 {
+    fn folded(self) -> Self {
+        self.to_ascii_lowercase()
     }
-    if bytes[..query.len()].eq_ignore_ascii_case(query) {
-        return Some(-300 - length);
+    fn is_upper(self) -> bool {
+        self.is_ascii_uppercase()
     }
-    if query.len() == 1 {
-        return None;
+    fn is_letter_or_digit(self) -> bool {
+        self.is_ascii_alphanumeric()
     }
-    // Every remaining tier (substring, word boundary, subsequence) needs each
-    // query byte to occur in the candidate, so most non-matches stop here.
-    let query_mask = if query_mask == 0 {
-        ascii_mask(query)
-    } else {
-        query_mask
+    fn is_colon(self) -> bool {
+        self == b':'
+    }
+}
+impl Letter for char {
+    fn folded(self) -> Self {
+        self.to_lowercase().next().unwrap_or(self)
+    }
+    fn is_upper(self) -> bool {
+        self.is_ascii_uppercase()
+    }
+    fn is_letter_or_digit(self) -> bool {
+        self.is_ascii_alphanumeric() || !self.is_ascii()
+    }
+    fn is_colon(self) -> bool {
+        self == ':'
+    }
+}
+
+/// Whether a word starts here: `addRider`, `add_rider` and `minecraft:rider`
+/// have one at the r.
+fn starts_word<T: Letter>(name: &[T], at: usize) -> bool {
+    let Some(before) = at.checked_sub(1).map(|at| name[at]) else {
+        return true;
     };
-    if query_mask & !ascii_mask(bytes) != 0 {
-        return None;
-    }
-    // One pass finds the first exact-case occurrence (which wins) and the first
-    // case-insensitive one (the fallback).
-    let mut folded_offset = None;
-    let first = query[0].to_ascii_lowercase();
-    for offset in 0..=bytes.len() - query.len() {
-        if bytes[offset].to_ascii_lowercase() != first {
+    let letter = name[at];
+    letter.is_letter_or_digit()
+        && (!before.is_letter_or_digit() || (letter.is_upper() && !before.is_upper()))
+}
+
+fn score<T: Letter>(name: &[T], query: &[T]) -> Option<i32> {
+    let Some(first) = query.first().map(|letter| letter.folded()) else {
+        return Some(0);
+    };
+    let last_start = name.len().checked_sub(query.len())?;
+    let length = name.len().min(200) as i32;
+    let namespace = name.iter().rposition(|letter| letter.is_colon());
+    let namespace = namespace.map_or(0, |colon| colon + 1);
+    let mut best = None;
+    for at in 0..=last_start {
+        let part = &name[at..at + query.len()];
+        if part[0].folded() != first
+            || !part[1..]
+                .iter()
+                .zip(&query[1..])
+                .all(|(a, b)| a == b || a.folded() == b.folded())
+        {
             continue;
         }
-        let window = &bytes[offset..offset + query.len()];
-        if window == query {
-            return Some(-700 - offset as i32 - length);
-        }
-        if folded_offset.is_none() && window.eq_ignore_ascii_case(query) {
-            folded_offset = Some(offset);
-        }
-    }
-    if let Some(offset) = folded_offset {
-        return Some(-900 - offset as i32 - length);
-    }
-    // Both remaining tiers match the query's bytes in order, case-folded: a
-    // word-boundary match is also a subsequence. So the greedy subsequence
-    // walk, which the last tier scores, runs before the word scan; when it
-    // fails, neither tier can match. Most candidates that share the query's
-    // bytes stop here.
-    let mut query_index = 0;
-    let mut subsequence_start = None;
-    let mut previous = None;
-    let mut gaps = 0;
-    for (index, &character) in bytes.iter().enumerate() {
-        if query_index == query.len() {
+        let base = if at == 0 || at == namespace {
+            PREFIX
+        } else if starts_word(name, at) {
+            WORD_START - at.min(400) as i32
+        } else {
+            INSIDE - at.min(400) as i32
+        };
+        best = best.max(Some(base - length + i32::from(part == query)));
+        if base == PREFIX {
             break;
         }
-        if character.eq_ignore_ascii_case(&query[query_index]) {
-            subsequence_start.get_or_insert(index);
-            if previous.is_some_and(|previous| index > previous + 1) {
-                gaps += 1;
-            }
-            previous = Some(index);
-            query_index += 1;
+    }
+    if query.len() == 1 || best.is_some_and(|best| best > WORDS) {
+        return best;
+    }
+    let length = length.min(100);
+    if let Some(gaps) = walk(name, query, true) {
+        return Some(WORDS - 50 * gaps.min(8) - length);
+    }
+    best.or_else(|| {
+        let gaps = [0, namespace].into_iter().find_map(|start| {
+            let name = name.get(start..)?;
+            (name.first()?.folded() == first).then(|| walk(name, query, false))?
+        })?;
+        Some(ABBREVIATION - 20 * gaps.min(10) - length)
+    })
+}
+
+/// Finds the characters of a query in order and returns how often one is not
+/// right behind the one before. With `words`, those have to start a word.
+fn walk<T: Letter>(name: &[T], query: &[T], words: bool) -> Option<i32> {
+    let mut next = 0;
+    let mut gaps = 0;
+    for (index, letter) in query.iter().enumerate() {
+        let letter = letter.folded();
+        if index == 0 || name.get(next)?.folded() != letter {
+            next += (next..name.len())
+                .position(|at| name[at].folded() == letter && (!words || starts_word(name, at)))?;
+            gaps += 1;
         }
+        next += 1;
     }
-    if query_index < query.len() {
-        return None;
-    }
-    let mut word_index = 0;
-    let mut word_gap = 0;
-    let mut previous_was_word = false;
-    for (index, &character) in bytes.iter().enumerate() {
-        let is_word = character.is_ascii_alphanumeric();
-        let is_boundary = index == 0
-            || (!previous_was_word && is_word)
-            || (character.is_ascii_uppercase() && bytes[index - 1].is_ascii_lowercase());
-        if is_boundary
-            && word_index < query.len()
-            && character.eq_ignore_ascii_case(&query[word_index])
-        {
-            if index > 0 {
-                word_gap += 1;
-            }
-            word_index += 1;
-        }
-        previous_was_word = is_word;
-    }
-    if word_index == query.len() {
-        return Some(-100 - word_gap * 100 - length);
-    }
-    if query.len() == 2 {
-        return None;
-    }
-    Some(-1300 - subsequence_start.unwrap_or_default() as i32 * 10 - gaps * 100 - length)
+    Some(gaps)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fuzzy_completion_score;
+    use super::{fuzzy_completion_score, score, FuzzyQuery};
 
     #[test]
-    fn ascii_fast_path_matches_unicode_algorithm() {
-        let mut values = vec![
-            String::new(),
-            "math.sqrt".into(),
-            "query.life_time".into(),
-            "format_version".into(),
-            "Éclair".into(),
-            "İstanbul".into(),
-            "ßSS".into(),
-            "a🙂b".into(),
-        ];
-        for a in "aAb_.".chars() {
-            values.push(a.to_string());
-            for b in "aAb_.".chars() {
-                values.push(format!("{a}{b}"));
-                for c in "aAb_.".chars() {
-                    values.push(format!("{a}{b}{c}"));
-                }
+    fn finds_and_orders_names_like_the_editor() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("fuzzy_cases.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let typed = case["typed"].as_str().unwrap();
+            let names = |list: &str| {
+                let names = case[list].as_array().unwrap().iter();
+                names.map(|name| name.as_str().unwrap()).collect::<Vec<_>>()
+            };
+            let mut last = i32::MAX;
+            for name in names("found") {
+                let score = fuzzy_completion_score(name, typed);
+                let score = score.unwrap_or_else(|| panic!("{typed} finds {name}"));
+                assert!(score < last, "{typed} finds {name} later");
+                last = score;
             }
-        }
-        for query in &values {
-            let prepared = super::FuzzyQuery::new(query);
-            for candidate in &values {
-                assert_eq!(
-                    prepared.score(candidate),
-                    prepared.score_generic(candidate),
-                    "candidate={candidate:?}, query={query:?}"
-                );
+            for name in names("missed") {
+                assert_eq!(fuzzy_completion_score(name, typed), None, "{typed} {name}");
             }
         }
     }
 
     #[test]
-    fn ascii_fast_path_matches_unicode_algorithm_on_random_identifiers() {
+    fn typing_on_only_narrows_a_list() {
         let mut seed = 0x9e37_79b9_u64;
         let mut next = move || {
             seed = seed
@@ -326,36 +228,31 @@ mod tests {
                 .map(|_| ALPHABET[next() % ALPHABET.len()] as char)
                 .collect()
         };
-        let candidates: Vec<String> = (0..400).map(|_| word(16)).collect();
+        let names: Vec<String> = (0..400).map(|_| word(16)).collect();
         for _ in 0..400 {
-            let query = word(5);
-            let prepared = super::FuzzyQuery::new(&query);
-            for candidate in &candidates {
+            let typed = word(5);
+            let query = FuzzyQuery::new(&typed);
+            let shorter = &typed[..typed.len().saturating_sub(1)];
+            for name in &names {
+                let found = query.score(name);
                 assert_eq!(
-                    prepared.score(candidate),
-                    prepared.score_generic(candidate),
-                    "candidate={candidate:?}, query={query:?}"
+                    found,
+                    fuzzy_completion_score(name, &typed),
+                    "{name} {typed}"
                 );
+                let characters = |text: &str| text.chars().collect::<Vec<_>>();
                 assert_eq!(
-                    fuzzy_completion_score(candidate, &query),
-                    prepared.score_generic(candidate),
-                    "one-off: candidate={candidate:?}, query={query:?}"
+                    found,
+                    score(&characters(name), &characters(&typed)),
+                    "{name} {typed}"
                 );
+                if found.is_some() {
+                    assert!(
+                        fuzzy_completion_score(name, shorter).is_some(),
+                        "{name} {typed}"
+                    );
+                }
             }
         }
-    }
-
-    #[test]
-    fn ranks_completion_matches_like_the_editor() {
-        let score = |candidate| fuzzy_completion_score(candidate, "fvr");
-        assert!(score("format_version").is_some());
-        assert!(score("version").is_none());
-        assert!(fuzzy_completion_score("banana", "bnn").is_some());
-        assert!(fuzzy_completion_score("banana", "bn").is_none());
-        assert!(fuzzy_completion_score("banana", "x").is_none());
-        assert!(
-            fuzzy_completion_score("format_version", "for")
-                > fuzzy_completion_score("before", "for")
-        );
     }
 }

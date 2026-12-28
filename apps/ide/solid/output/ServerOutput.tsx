@@ -12,7 +12,8 @@ import {
   Spinner,
   ToolbarButton,
   Tooltip,
-  TooltipArea
+  TooltipArea,
+  classes
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'
@@ -147,7 +148,7 @@ export function ServerOutput() {
         <OutputSubbar>
           <span
             role="status"
-            class={['flex items-center gap-1.5 font-medium', stateTone[serverState()]]}
+            class={classes('flex items-center gap-1.5 font-medium', stateTone[serverState()])}
           >
             <Show
               when={busy()}
@@ -285,7 +286,7 @@ export function ServerOutput() {
             >
               <For each={server().log} keyed={entry => entry.seq}>
                 {entry => (
-                  <div class={['whitespace-pre-wrap break-words', levelTone[entry().level]]}>
+                  <div class={classes('whitespace-pre-wrap break-words', levelTone[entry().level])}>
                     {entry().text}
                   </div>
                 )}

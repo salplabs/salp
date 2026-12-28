@@ -38,7 +38,7 @@ import { ideActionMetadata, ideContributions } from '~/workbench/editor/ideCompo
 import {
   activeEditorKeybinds,
   configurableEditorCommandMetadata as configurableEditorCommands
-} from '~/workbench/codemirror/editorKeymapMetadata'
+} from '~/workbench/codeEditor/editorKeymapMetadata'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import type { SettingsDependencies } from '../serviceContracts'
 import { minecraftInstall } from '~/composables/useMinecraftSync'

@@ -7,9 +7,7 @@ fn empty_key_completion(source: &str, initialize_id: i32, completion_id: i32) ->
         initialize_id,
         "initialize",
         json!({
-            "capabilities": {
-                "experimental": { "salp": { "adapter": "codemirror" } }
-            }
+            "capabilities": {}
         }),
     ));
     server.handle(notification(
@@ -66,42 +64,46 @@ fn jsonc_update(uri: &str, version: i32, text: &str) -> Value {
 }
 
 #[test]
-fn superseded_deferred_semantic_request_receives_cancellation_response() {
+fn two_views_of_a_document_both_receive_their_semantic_tokens() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    let uri = "file:///workspace/superseded.json";
+    let uri = "file:///workspace/shown-twice.json";
     server.handle_deferred(notification(
         "textDocument/didOpen",
-        json!({ "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": "{\"value\":1}" } }),
+        json!({ "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": "{\"value\":1,\n\"other\":2}" } }),
     ));
-    assert!(server
-        .handle_deferred(request(
-            730,
-            "textDocument/semanticTokens/full",
-            json!({ "textDocument": { "uri": uri } }),
-        ))
-        .is_empty());
+    for (id, line) in [(730, 0), (731, 1)] {
+        assert!(server
+            .handle_deferred(request(
+                id,
+                "textDocument/semanticTokens/range",
+                json!({ "textDocument": { "uri": uri }, "range": {
+                    "start": { "line": line, "character": 0 },
+                    "end": { "line": line, "character": 11 }
+                }}),
+            ))
+            .is_empty());
+    }
 
-    let superseded = server.handle_deferred(request(
-        731,
-        "textDocument/semanticTokens/full",
-        json!({ "textDocument": { "uri": uri } }),
-    ));
-    assert_eq!(superseded.len(), 1);
-    assert_eq!(superseded[0]["id"], 730);
-    assert_eq!(superseded[0]["error"]["code"], -32800);
-
-    let mut latest_resolved = false;
+    let mut answered = Vec::new();
     for _ in 0..200 {
-        latest_resolved = server
-            .poll_diagnostics(true)
-            .iter()
-            .any(|response| response.get("id") == Some(&json!(731)));
-        if latest_resolved {
+        answered.extend(
+            server
+                .poll_diagnostics(true)
+                .into_iter()
+                .filter(|response| response.get("id").is_some()),
+        );
+        if answered.len() == 2 {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(latest_resolved, "latest semantic request never resolved");
+    for id in [730, 731] {
+        let answer = answered.iter().find(|response| response["id"] == id);
+        assert!(
+            answer.is_some_and(|response| response["result"]["data"].is_array()),
+            "request {id} got no tokens: {answered:?}"
+        );
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -586,7 +588,7 @@ fn json_documents_publish_syntax_diagnostics_and_transformer_completions() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": JSON_URI }, "position": { "line": 1, "character": 6 } }),
     ));
-    let items = completion[0]["result"].as_array().unwrap();
+    let items = completion_items(&completion[0]);
     let import = items
         .iter()
         .find(|item| item["label"] == "@import")
@@ -602,11 +604,7 @@ fn json_documents_publish_syntax_diagnostics_and_transformer_completions() {
 #[test]
 fn transformer_snippets_keep_standard_choice_placeholders() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    server.handle(request(
-        6,
-        "initialize",
-        json!({ "capabilities": { "experimental": { "salp": { "adapter": "codemirror" } } } }),
-    ));
+    server.handle(request(6, "initialize", json!({ "capabilities": {} })));
     server.handle(notification(
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": JSON_URI, "languageId": "jsonc", "version": 1, "text": "/**\n * @im\n */\n{}" } }),
@@ -637,10 +635,10 @@ fn json_syntax_diagnostics_are_actionable_and_recoverable_states_warn() {
     let diagnostic = &opened[0]["params"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "std/json/syntax");
     assert_eq!(diagnostic["severity"], 1);
-    assert!(diagnostic["message"]
-        .as_str()
-        .unwrap()
-        .contains("Insert `:`"));
+    // Clients show the help below the message, so the message must not repeat it.
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(message.contains("`:`"), "{message}");
+    assert!(!message.contains("Insert"), "{message}");
     assert_eq!(diagnostic["data"]["code"], "salp.json.syntax.missing_colon");
     assert_eq!(
         diagnostic["data"]["help"],
@@ -943,11 +941,7 @@ fn schema_value_completions_preserve_mixed_literals_and_false() {
 #[test]
 fn texture_atlas_value_completions_are_prefix_filtered_and_bounded() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    server.handle(request(
-        1,
-        "initialize",
-        json!({ "capabilities": { "experimental": { "salp": { "adapter": "codemirror" } } } }),
-    ));
+    server.handle(request(1, "initialize", json!({ "capabilities": {} })));
 
     for (index, file_name) in ["item_texture.json", "terrain_texture.json"]
         .into_iter()
@@ -1631,9 +1625,7 @@ fn generic_value_completion_supports_a_namespaced_unquoted_property() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": uri }, "position": position_at(source, offset) }),
     ));
-    let item = completion[0]["result"]
-        .as_array()
-        .unwrap()
+    let item = completion_items(&completion[0])
         .iter()
         .find(|item| item["label"] == "true")
         .expect("true completion after a namespaced unquoted property");
@@ -1854,9 +1846,7 @@ fn imported_entity_empty_slot_completes_a_structural_property() {
         355,
         "initialize",
         json!({
-            "capabilities": {
-                "experimental": { "salp": { "adapter": "codemirror" } }
-            }
+            "capabilities": {}
         }),
     ));
     server.handle(notification(
@@ -1901,9 +1891,7 @@ fn imported_entity_component_completion_replaces_quoted_and_unquoted_prefixes() 
         357,
         "initialize",
         json!({
-            "capabilities": {
-                "experimental": { "salp": { "adapter": "codemirror" } }
-            }
+            "capabilities": {}
         }),
     ));
 
@@ -1925,11 +1913,6 @@ fn imported_entity_component_completion_replaces_quoted_and_unquoted_prefixes() 
             .iter()
             .find(|item| item["label"] == "minecraft:addrider")
             .unwrap_or_else(|| panic!("minecraft:addrider completion for {typed:?}: {items:?}"));
-        if typed.is_empty() {
-            assert!(item["filterText"].is_null(), "filter text for {typed:?}");
-        } else {
-            assert_eq!(item["filterText"], "addrider", "filter text for {typed:?}");
-        }
         assert_eq!(item["kind"], 10, "property kind for {typed:?}");
         assert_eq!(item["insertTextFormat"], 2, "snippet format for {typed:?}");
         assert_eq!(
@@ -3034,7 +3017,7 @@ fn transformer_schema_completes_and_validates_slots_in_the_leading_comment() {
                 "textDocument":{"uri":uri}, "position":position(offset)
             }),
         ));
-        let items = completion[0]["result"].as_array().unwrap();
+        let items = completion_items(&completion[0]);
         assert!(
             items
                 .iter()

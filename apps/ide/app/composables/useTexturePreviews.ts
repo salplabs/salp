@@ -11,7 +11,7 @@ import { packFolder } from '~/shared/vanillaPackPaths'
 import { IMAGE_EXTENSIONS } from '@salpland/ide-runtime/protocol'
 import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
-import type { TexturePreviewResolver } from '~/workbench/codemirror/texturePreviewKey'
+import type { TexturePreviewResolver } from '~/workbench/codeEditor/texturePreviewKey'
 const MAX_CACHED_PREVIEWS = 64
 
 /** Demand-loaded texture reads belong to the project, never the pane requesting them. */

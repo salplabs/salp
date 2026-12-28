@@ -13,7 +13,6 @@ import {
   untrack
 } from '@solidjs/signals'
 import { useToast } from '~/composables/useToast'
-import type { LSPClient } from '@salpland/codemirror-lsp'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
 import type { EditorAction, EditorActionGroup } from './editorActions'
 import type { EditorPaneActionBridge, EditorPaneEvent, EditorPaneHandle } from './editorRegistry'
@@ -29,8 +28,7 @@ import {
   type IdeActionGroup
 } from '~/utils/actions'
 import { createHistoryController, type HistoryController } from './history'
-import type { EditorColorMode, EditorTheme } from '../codemirror/editorTheme'
-import type { IdeLspWorkspace } from '../lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type { EditorDocument, EditorGroup } from './ideGroups'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { isEditableTab, type TabHost } from './tabHost'
@@ -66,11 +64,8 @@ export type SalpEditorGroupInput = {
   focused: boolean
   isCurrentTab?: (tab: IdeTab, host: TabHost) => boolean
   readonly: boolean
-  colorMode?: EditorColorMode
-  theme?: EditorTheme | null
-  lspClient: LSPClient | null
+  lspClient: IdeLanguageClient | null
   lspConnection: LanguageServerConnection | null
-  lspWorkspace: IdeLspWorkspace | null
   parseJsonc?: (source: string) => Promise<unknown> | unknown
   toFileUri: ((path: string) => string) | null
   isSaving: (documentId: string) => boolean
@@ -1082,11 +1077,8 @@ export function useSalpEditorGroup(
       props.readonly ||
       activeTab()?.readonly === true ||
       isReadonlyResourcePath(activeTab()?.path ?? ''),
-    colorMode: props.colorMode,
-    theme: props.theme,
     lspClient: props.lspClient,
     lspConnection: props.lspConnection,
-    lspWorkspace: props.lspWorkspace,
     parseJsonc: props.parseJsonc,
     lspUri: activeLspUri(),
     fontSize: props.fontSize,

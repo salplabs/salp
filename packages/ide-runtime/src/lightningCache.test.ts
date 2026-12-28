@@ -12,6 +12,7 @@ import {
   requestWorldBlocks
 } from './lightningCache'
 import { worldBlockLibraryColumnsFromLibrary } from './worldBlockLibraryColumns.fixture'
+import type { ServerMessage } from '@salpland/pegea-lsp'
 import { oneShotRequest } from './lspRequests'
 
 function mockConnection(respond: (query: LanguageQuery) => LanguageQueryResult) {
@@ -237,99 +238,58 @@ describe('requestTranslationFiles', () => {
 })
 
 describe('oneShotRequest lifecycle', () => {
-  it('cancels an in-flight request and removes its transport handler', async () => {
-    const handlers = new Set<(value: string) => void>()
+  function connect(answer?: (id: string, connection: ReturnType<typeof connect>) => void) {
+    const answers = new Map<string, (message: ServerMessage) => void>()
     const connection = {
-      send: vi.fn(),
-      subscribe: vi.fn((handler: (value: string) => void) => {
-        handlers.add(handler)
+      answers,
+      send: vi.fn((message: string) => {
+        const { id } = JSON.parse(message)
+        if (id) answer?.(id, connection)
       }),
-      unsubscribe: vi.fn((handler: (value: string) => void) => {
-        handlers.delete(handler)
-      }),
+      subscribe: () => () => {},
+      expectAnswer(id: string, handler: (message: ServerMessage) => void) {
+        answers.set(id, handler)
+        return () => void answers.delete(id)
+      },
       ready: Promise.resolve()
     }
+    return connection
+  }
+
+  it('cancels an in-flight request on the server and stops to wait', async () => {
+    const connection = connect()
     const controller = new AbortController()
-    const request = oneShotRequest(
-      connection,
-      'salp/test',
-      {},
-      'salp-test',
-      value => value,
-      controller.signal
-    )
-    await Promise.resolve()
-    expect(handlers).toHaveLength(1)
+    const request = oneShotRequest(connection, 'salp/test', {}, value => value, controller.signal)
+    await vi.waitFor(() => expect(connection.answers.size).toBe(1))
+    const [id] = connection.answers.keys()
     controller.abort()
     await expect(request).rejects.toMatchObject({ name: 'AbortError' })
-    expect(handlers).toHaveLength(0)
+    expect(connection.answers.size).toBe(0)
+    expect(connection.send).toHaveBeenLastCalledWith(expect.any(String), {
+      method: '$/cancelRequest',
+      id
+    })
   })
 
   it('cancels while the transport is still becoming ready', async () => {
-    const { promise: ready, resolve: resolveReady } = Promise.withResolvers<void>()
-    const connection = { send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(), ready }
+    const connection = { ...connect(), ready: new Promise<void>(() => {}) }
     const controller = new AbortController()
-    const request = oneShotRequest(
-      connection,
-      'salp/test',
-      {},
-      'salp-test',
-      value => value,
-      controller.signal
-    )
+    const request = oneShotRequest(connection, 'salp/test', {}, value => value, controller.signal)
     controller.abort()
     await expect(request).rejects.toMatchObject({ name: 'AbortError' })
-    resolveReady()
+    expect(connection.send).not.toHaveBeenCalled()
   })
 
-  it('does not leave a timeout behind when the transport responds synchronously', async () => {
-    const handlers = new Set<(value: string) => void>()
-    const connection = {
-      send: (raw: string) => {
-        const { id } = JSON.parse(raw) as { id: string }
-        const response = JSON.stringify({ jsonrpc: '2.0', id, result: 'ok' })
-        for (const handler of handlers) handler(response)
-      },
-      subscribe: (handler: (value: string) => void) => {
-        handlers.add(handler)
-      },
-      unsubscribe: (handler: (value: string) => void) => {
-        handlers.delete(handler)
-      },
-      ready: Promise.resolve()
-    }
+  it('takes an answer that comes at once, and reports one that makes no sense', async () => {
+    const connection = connect((id, { answers }) => answers.get(id)!({ id, result: 'ok' }))
+    await expect(oneShotRequest(connection, 'salp/test', {}, value => value)).resolves.toBe('ok')
     await expect(
-      oneShotRequest(connection, 'salp/test', {}, 'salp-test', value => value)
-    ).resolves.toBe('ok')
-    expect(handlers).toHaveLength(0)
-  })
-
-  it('claims a matching response before CodeMirror sees it, even when parsing fails', async () => {
-    const lspHandler = vi.fn()
-    const requestHandlers = new Set<(value: string) => boolean>()
-    const connection = {
-      send: (raw: string) => {
-        const request = JSON.parse(raw) as { id: string }
-        const response = JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {} })
-        const claimed = [...requestHandlers].some(handler => handler(response))
-        if (!claimed) lspHandler(response)
-      },
-      subscribe: () => {},
-      unsubscribe: () => {},
-      subscribeRequest: (handler: (value: string) => boolean) => {
-        requestHandlers.add(handler)
-      },
-      unsubscribeRequest: (handler: (value: string) => boolean) => {
-        requestHandlers.delete(handler)
-      },
-      ready: Promise.resolve()
-    }
-    await expect(
-      oneShotRequest(connection, 'salp/test', {}, 'salp-test', () => {
+      oneShotRequest(connection, 'salp/test', {}, () => {
         throw new Error('invalid result')
       })
     ).rejects.toThrow('invalid result')
-    expect(lspHandler).not.toHaveBeenCalled()
+    expect(connection.answers.size).toBe(0)
+    expect(connection.send).toHaveBeenCalledTimes(2)
   })
 })
 

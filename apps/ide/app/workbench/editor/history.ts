@@ -1,7 +1,5 @@
 import type { ResourceTransaction } from '@salpland/ide-core/workspace'
 import { HistoryEntries } from './historyEntries'
-export { CompactStringHistory } from './compactStringHistory'
-export { diffStrings, applyStringPatch, type StringPatch } from './stringPatch'
 
 export interface HistoryController {
   readonly canUndo: boolean
@@ -11,8 +9,7 @@ export interface HistoryController {
 }
 
 /**
- * Editor selections around a transition, opaque to history (for example
- * CodeMirror selection JSON). Undo restores `selectionBefore`, redo
+ * Editor selections around a transition, opaque to history. Undo restores `selectionBefore`, redo
  * `selectionAfter`, like an editor's cursor state.
  */
 export type HistorySelections = {
@@ -44,7 +41,7 @@ type HistoryOptions<T> = {
   track?(): void
 }
 
-/** Shared surface for generic and compact string histories. */
+/** Shared surface of the histories. */
 export interface ReversibleHistory<T> {
   readonly revision: { readonly value: number }
   readonly canUndo: boolean
@@ -111,7 +108,7 @@ export class History<T>
   /**
    * Extend the most recent transition without changing its original state.
    * This is used by editors that expose a continuous input burst as several
-   * source updates (for example CodeMirror typing).
+   * source updates (for example typing).
    */
   mergeLast(transition: HistoryTransition<T>): boolean {
     const current = this.mergeableEntry()
@@ -139,7 +136,7 @@ export class History<T>
       const current = this.entries[this.cursor - 1]
       if (current && this.equals(current.after, transition.after)) return false
     }
-    return this.record(transition)
+    return this.recordEntry(transition)
   }
 
   /** Move one transition to the redo side. */

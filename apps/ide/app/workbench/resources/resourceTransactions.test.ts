@@ -206,7 +206,7 @@ it('settles a queued reservation when disposal skips its mutation slot', async (
   await editing
   await reservation.ready
   reservation.release()
-  expect(f.a.canStageSource(f.a.revision.value, 'late')).toBe(false)
+  expect(f.a.canStageSource(f.a.revision.value)).toBe(false)
 })
 
 it('orders standalone dirty initial history before later edits in the same activation', async () => {

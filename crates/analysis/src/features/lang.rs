@@ -78,11 +78,20 @@ impl LanguageFeatures for Lang {
             .map(|entry| (entry.key(), entry))
             .collect::<std::collections::BTreeMap<_, _>>();
         let end = start + source[start..key_end].trim_end().len();
-        let mut items = Vec::new();
-        for entry in base.values() {
-            if !entry.key().starts_with(prefix) || existing.contains(entry.key()) {
-                continue;
-            }
+        let query = salp_json::FuzzyQuery::new(prefix);
+        let mut found = base
+            .into_values()
+            .filter(|entry| !existing.contains(entry.key()))
+            .filter_map(|entry| Some((query.score(entry.key())?, entry)))
+            .collect::<Vec<_>>();
+        found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        let incomplete =
+            request.pages_results() && found.len() > crate::completion::MAX_JSON_COMPLETION_ITEMS;
+        if incomplete {
+            found.truncate(crate::completion::MAX_JSON_COMPLETION_ITEMS);
+        }
+        let mut items = Vec::with_capacity(found.len());
+        for (_, entry) in found {
             items.push(CompletionItem {
                 label: entry.key().to_owned(),
                 kind: Some(CompletionItemKind::PROPERTY),
@@ -107,13 +116,6 @@ impl LanguageFeatures for Lang {
                 ))),
                 ..Default::default()
             });
-        }
-        items.sort_by(|a, b| a.label.cmp(&b.label));
-        items.dedup_by(|a, b| a.label == b.label);
-        let incomplete =
-            request.pages_results() && items.len() > crate::completion::MAX_JSON_COMPLETION_ITEMS;
-        if incomplete {
-            items.truncate(crate::completion::MAX_JSON_COMPLETION_ITEMS);
         }
         (items, incomplete)
     }

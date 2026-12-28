@@ -10,7 +10,7 @@ import {
   untrack
 } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import { AgentPill, MorphDock, type MorphDockApi } from '@salpland/ui'
+import { AgentPill, MorphDock, type MorphDockApi, classes } from '@salpland/ui'
 import { threadActivity } from './AgentActivity'
 import { useAgentUi } from './AgentContext'
 
@@ -175,14 +175,14 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
     // A panel beside the page: Escape inside it, or with focus nowhere, folds it;
     // Escape in the editor and presses elsewhere leave it be.
     <MorphDock
-      class={[
+      class={classes(
         docked()
           ? 'pointer-events-none absolute bottom-[3px] left-1/2 z-40 flex -translate-x-1/2'
           : 'pointer-events-none fixed inset-x-0 bottom-10 z-40 flex justify-center px-4 max-lg:bottom-24',
         docked() &&
           'transition-[translate] duration-300 ease-[cubic-bezier(.3,0,.2,1)] motion-reduce:transition-none',
         docked() && lifted() && DOCKED_LIFT
-      ]}
+      )}
       open={open() && ui.state.canEdit}
       ready={!connecting()}
       onOpenChange={next => (next ? show() : hide())}

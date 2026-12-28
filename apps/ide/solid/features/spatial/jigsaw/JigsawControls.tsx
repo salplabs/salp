@@ -6,7 +6,8 @@ import {
   ToolbarToggleButton,
   TooltipArea,
   ViewportBar,
-  ViewportBarDivider
+  ViewportBarDivider,
+  classes
 } from '@salpland/ui'
 import type { JigsawRuntime } from './createJigsawRuntime'
 
@@ -90,10 +91,10 @@ export function JigsawControls(props: { runtime: JigsawRuntime }) {
         }
       >
         <span
-          class={[
+          class={classes(
             'w-9 tabular-nums',
             overridden() ? 'text-[var(--salp-accent)]' : 'text-[var(--salp-text-highlighted)]'
-          ]}
+          )}
         >
           {overridden() ? `${depth()}/${e.structure()?.maxDepth ?? 1}` : String(depth())}
         </span>

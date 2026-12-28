@@ -105,27 +105,25 @@ function isBlobRef(value: unknown): value is BlobRef {
   )
 }
 
-type JsonHook = { toJSON?: (this: Uint8Array, key: string) => unknown }
-
 /**
- * `JSON.stringify` with typed arrays as blob references. A replacer would
- * run for every value; a temporary `toJSON` is looked up only on objects,
- * which `stringify` already does, so frames without blobs cost nothing extra.
+ * `JSON.stringify` with typed arrays as blob references. A replacer would run for every value, so
+ * only the few values with bytes get one. A `toJSON` on the prototype instead, even for a moment,
+ * makes the engine forget what it knows about typed arrays, which slows down everyone's.
  */
 function stringifyWithBlobs(value: unknown, blobs: Uint8Array[]): string {
-  const prototype = Uint8Array.prototype as Uint8Array & JsonHook
-  const own = Object.getOwnPropertyDescriptor(prototype, 'toJSON')
-  Object.defineProperty(prototype, 'toJSON', {
-    configurable: true,
-    writable: true,
-    value(this: Uint8Array): BlobRef {
-      return { [BLOB_KEY]: blobs.push(this) - 1 }
-    }
-  })
-  try {
-    return JSON.stringify(value) ?? 'null'
-  } finally {
-    if (own) Object.defineProperty(prototype, 'toJSON', own)
-    else delete prototype.toJSON
+  if (!hasBytes(value)) return JSON.stringify(value) ?? 'null'
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item instanceof Uint8Array ? { [BLOB_KEY]: blobs.push(item) - 1 } : item
+  )
+}
+
+function hasBytes(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  if (value instanceof Uint8Array) return true
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) if (hasBytes(value[index])) return true
+    return false
   }
+  for (const key in value) if (hasBytes((value as Record<string, unknown>)[key])) return true
+  return false
 }

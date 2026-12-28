@@ -2,10 +2,7 @@ import { omit, onSettled } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { bindDrag } from '@ui-sdk/core'
 import * as layoutStyles from './layout.styles'
-
-function classes(...values: JSX.ClassValue[]): JSX.ClassValue {
-  return values
-}
+import { classes } from './classes'
 
 export interface ResizeHandleProps extends Omit<
   JSX.HTMLAttributes<HTMLDivElement>,

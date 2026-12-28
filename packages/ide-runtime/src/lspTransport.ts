@@ -1,3 +1,4 @@
+import type { MessageInfo, ServerMessage } from '@salpland/pegea-lsp'
 import { createGenerationGate } from '@salpland/task-queue'
 import { LspSendQueue } from './lspQueue'
 
@@ -6,18 +7,18 @@ export type LspMessageBatch = {
   pending: boolean
 }
 
-/** Claims an app-owned response; `message` is the shared parse of `value`. */
-type LspRequestHandler = (value: string, message?: () => unknown) => boolean
+type MessageHandler = (message: ServerMessage) => void
 
-function parseMessage(value: string): unknown {
+function parseMessage(value: string): ServerMessage | null {
   try {
-    return JSON.parse(value)
+    return JSON.parse(value) as ServerMessage | null
   } catch {
-    return undefined
+    console.warn('[salp-lsp] Received a message that is not JSON')
+    return null
   }
 }
 
-/** Slightly longer than the CodeMirror request timeout; Rust resets the
+/** Slightly longer than the timeout of an editor request; Rust resets the
  * isolated session worker before this watchdog fires. */
 export const LSP_TRANSPORT_TIMEOUT_MS = 16_000
 
@@ -32,8 +33,9 @@ export function createLspTransport(options: {
   awaitMessages: () => Promise<LspMessageBatch>
   onFailure: (error: Error) => void
 }) {
-  const subscribers = new Set<(value: string) => void>()
-  const requestSubscribers = new Set<LspRequestHandler>()
+  const subscribers = new Set<MessageHandler>()
+  /** Requests of the app that did not come from the client of the editors, by id. */
+  const answers = new Map<string, MessageHandler>()
   /** Listen-loop generation; bump retires an in-flight awaitMessages drain. */
   const listenGate = createGenerationGate()
   let listening = false
@@ -50,20 +52,23 @@ export function createLspTransport(options: {
     return options.isActive() && listenGate.isCurrent(generation)
   }
 
-  function deliver(responses: string[] | undefined): void {
-    for (const response of responses ?? []) {
-      let claimed = false
-      // Request handlers match by id; parse once for all of them, and only
-      // when one is waiting. The CodeMirror client parses its own copy.
-      let parsed: { value: unknown } | undefined
-      const message = () => (parsed ??= { value: parseMessage(response) }).value
-      for (const handler of requestSubscribers) {
-        claimed = handler(response, message) || claimed
+  function deliver(message: ServerMessage): void {
+    if (typeof message.id === 'string' && message.method === undefined) {
+      const answer = answers.get(message.id)
+      if (answer) {
+        answers.delete(message.id)
+        answer(message)
+        return
       }
-      if (claimed) continue
-      for (const handler of subscribers) {
-        handler(response)
-      }
+    }
+    for (const handler of subscribers) handler(message)
+  }
+
+  /** Every message is parsed once, here, for everyone who listens. */
+  function deliverAll(messages: readonly string[]): void {
+    for (const text of messages) {
+      const message = parseMessage(text)
+      if (message) deliver(message)
     }
   }
 
@@ -84,7 +89,7 @@ export function createLspTransport(options: {
           wanted = false
           const batch = await options.awaitMessages()
           if (!listenIsLive(generation)) return
-          deliver(batch.messages)
+          deliverAll(batch.messages)
           pending = batch.pending
         }
       } catch (error) {
@@ -100,7 +105,7 @@ export function createLspTransport(options: {
   }
 
   function applyBatch(batch: LspMessageBatch): void {
-    deliver(batch.messages)
+    deliverAll(batch.messages)
     if (batch.pending) startListen()
   }
 
@@ -116,7 +121,7 @@ export function createLspTransport(options: {
       if (batch) applyBatch(batch)
     },
     {
-      onResponse: response => deliver([response]),
+      onResponse: deliver,
       executionTimeoutMs: LSP_TRANSPORT_TIMEOUT_MS,
       onFailure: options.onFailure
     }
@@ -148,13 +153,18 @@ export function createLspTransport(options: {
     },
     clearSubscribers() {
       subscribers.clear()
-      requestSubscribers.clear()
+      answers.clear()
     },
     handlers: {
-      subscribe: (handler: (value: string) => void) => void subscribers.add(handler),
-      unsubscribe: (handler: (value: string) => void) => void subscribers.delete(handler),
-      subscribeRequest: (handler: LspRequestHandler) => void requestSubscribers.add(handler),
-      unsubscribeRequest: (handler: LspRequestHandler) => void requestSubscribers.delete(handler)
+      send: (message: string, info: MessageInfo) => sendQueue.send(message, info),
+      subscribe(handler: MessageHandler) {
+        subscribers.add(handler)
+        return () => void subscribers.delete(handler)
+      },
+      expectAnswer(id: string, handler: MessageHandler) {
+        answers.set(id, handler)
+        return () => void answers.delete(id)
+      }
     }
   }
 }

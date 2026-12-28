@@ -21,11 +21,6 @@ overrides:
   # Keep one Three.js instance for the particle renderer and model-viewer scene graph.
   # It decides which version is installed, so raise it with the manifests; Dependabot doesn't.
   three: 0.188.0
-  # CodeMirror extensions rely on shared state/view class identity.
-  '@codemirror/state': 6.7.6
-  '@codemirror/view': 6.44.5
-  # Lezer node properties and syntax trees also require one shared identity.
-  '@lezer/common': 1.5.7
   # Patched releases of transitive dependencies (pnpm audit).
   cross-spawn@7: 7.1.2
   body-parser@2: 2.4.0

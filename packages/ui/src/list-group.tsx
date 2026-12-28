@@ -1,6 +1,7 @@
 import { children, omit, Show } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
 import { HOVER_ACTIONS_CLASS, HOVER_SCOPE_CLASS } from './hover-actions'
+import { classes } from './classes'
 
 export interface ListGroupProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 
@@ -10,10 +11,10 @@ export function ListGroup(props: ListGroupProps) {
   return (
     <div
       {...rest}
-      class={[
+      class={classes(
         'salp-list-group min-w-0 divide-y divide-[var(--salp-divider-color)] overflow-hidden rounded-xl border border-[var(--salp-border)]',
         props.class
-      ]}
+      )}
       data-slot="base"
     >
       {props.children}
@@ -107,7 +108,7 @@ export function ListItem(props: ListItemProps) {
       data-density={compact() ? 'compact' : undefined}
       data-current={props.current ? '' : undefined}
       data-activatable={props.onActivate ? '' : undefined}
-      class={[
+      class={classes(
         'salp-list-item relative flex min-w-0 items-center transition-colors duration-[var(--salp-motion-fast)] motion-reduce:transition-none',
         HOVER_SCOPE_CLASS,
         compact() ? COMPACT : VARIANT[variant()],
@@ -118,7 +119,7 @@ export function ListItem(props: ListItemProps) {
             !!props.current
         },
         props.class
-      ]}
+      )}
     >
       <Show when={props.onActivate}>
         <button
@@ -142,17 +143,17 @@ export function ListItem(props: ListItemProps) {
             {eyebrow()}
           </p>
         </Show>
-        <div class={['flex min-w-0 gap-2', compact() ? 'items-baseline' : 'items-center']}>
+        <div class={classes('flex min-w-0 gap-2', compact() ? 'items-baseline' : 'items-center')}>
           <HeadingTag
             component={props.headingLevel ? `h${props.headingLevel}` : 'div'}
-            class={[
+            class={classes(
               'truncate font-medium text-[var(--salp-text-highlighted)]',
               featured()
                 ? 'text-xl leading-7'
                 : compact()
                   ? 'text-xs leading-5'
                   : 'text-sm leading-5'
-            ]}
+            )}
             data-slot="title"
           >
             {props.title}
@@ -187,13 +188,10 @@ export function ListItem(props: ListItemProps) {
       </div>
       <Show when={actions()}>
         <div
-          class={[
-            'relative z-10 flex shrink-0 items-center gap-0.5',
-            {
-              'ms-auto max-sm:basis-full max-sm:justify-end': featured(),
-              [HOVER_ACTIONS_CLASS]: !!props.revealActions
-            }
-          ]}
+          class={classes('relative z-10 flex shrink-0 items-center gap-0.5', {
+            'ms-auto max-sm:basis-full max-sm:justify-end': featured(),
+            [HOVER_ACTIONS_CLASS]: !!props.revealActions
+          })}
           data-slot="actions"
         >
           {actions()}

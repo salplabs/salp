@@ -157,10 +157,14 @@ it('flushes the newly focused pane when Save follows focus in the same command',
 it('formats the focused file on Save but not on Save without Formatting', async () => {
   const documents = useIdeWorkspace()
   const { tab } = documents.open({ path: 'a.json', content: '{}', preview: false })
+  const file = { document: documents.getResource('a.json')!.document }
+  const format = vi.fn(async () => true)
   const props = {
     documents,
     ...workspaceDefaults(),
-    lspClient: {} as never,
+    lspClient: { documents: new Map([['file:///a.json', file]]), format } as never,
+    toFileUri: (path: string) => `file:///${path}`,
+    tabSize: 2,
     formatOnSaveJson: true,
     projectResourceServices: null
   }
@@ -168,9 +172,8 @@ it('formats the focused file on Save but not on Save without Formatting', async 
   const wrapper = mountOwner(() => {
     view = useSalpEditorWorkspace(props, vi.fn())
   })
-  const format = vi.fn(async () => true)
   const flush = vi.fn(async () => {})
-  view.setGroupRef(0, { getEditor: () => ({ format }) as never, flush })
+  view.setGroupRef(0, { getEditor: () => null, flush })
   const save = vi.spyOn(documents.tabHost, 'save').mockResolvedValue(true)
   try {
     await view.__exposed.saveActiveWithoutFormatting()
@@ -178,7 +181,7 @@ it('formats the focused file on Save but not on Save without Formatting', async 
     expect(format).not.toHaveBeenCalled()
     expect(save).toHaveBeenCalledExactlyOnceWith(tab.id)
     await view.__exposed.saveActive()
-    expect(format).toHaveBeenCalledExactlyOnceWith('document')
+    expect(format).toHaveBeenCalledExactlyOnceWith(file, { tabSize: 2, insertSpaces: false })
     expect(save).toHaveBeenCalledTimes(2)
   } finally {
     wrapper.unmount()

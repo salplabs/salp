@@ -4,6 +4,7 @@ import { Toggle } from '@ui-sdk/solid/toggle'
 import { useIsTooltipTrigger } from './overlays/tooltip-trigger'
 import { ButtonFrame, type ButtonProps, type IconButtonProps, type Tone } from './primitives'
 import * as toggleStyles from './toggle-button.styles'
+import { classes } from './classes'
 
 export type ToggleActiveAppearance = 'primary' | 'neutral'
 type ToggleState = {
@@ -61,7 +62,7 @@ export function ToggleButton(props: ToggleButtonProps) {
       render={attributes => (
         <ButtonFrame
           {...(attributes as ButtonProps)}
-          class={['salp-toggle-button', toggleStyles.neutral, props.class]}
+          class={classes('salp-toggle-button', toggleStyles.neutral, props.class)}
           style={iconStyle()}
           data-active-appearance={props.activeAppearance ?? 'primary'}
           active={props.pressed}
@@ -87,7 +88,7 @@ export function IconToggleButton(props: IconToggleButtonProps) {
       icon={props.icon}
       square
       aria-label={props.label}
-      class={['salp-icon-button salp-icon-toggle-button', props.class]}
+      class={classes('salp-icon-button salp-icon-toggle-button', props.class)}
     />
   )
 }

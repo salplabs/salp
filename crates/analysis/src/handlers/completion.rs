@@ -22,7 +22,7 @@ impl Analysis {
         include_documentation: bool,
     ) -> Option<(Vec<CompletionItem>, bool)> {
         let document = self.document(uri)?;
-        Some(features(document.language).completion(
+        let (items, is_incomplete) = features(document.language).completion(
             self,
             &CompletionRequest {
                 uri,
@@ -31,7 +31,8 @@ impl Analysis {
                 context,
                 include_documentation,
             },
-        ))
+        );
+        Some((items, is_incomplete))
     }
 
     /// Like [`Self::completion_items_at`], but keeps cached JSON completion
@@ -53,7 +54,8 @@ impl Analysis {
             include_documentation,
         };
         if document.language == Language::Json {
-            return Some(crate::features::shared_json_completions(self, &request));
+            let (items, is_incomplete) = crate::features::shared_json_completions(self, &request);
+            return Some((items, is_incomplete));
         }
         let (items, is_incomplete) = features(document.language).completion(self, &request);
         Some((Arc::from(items), is_incomplete))

@@ -5,6 +5,7 @@ import { cardGrid } from './card-grid.primitive'
 import { ContextMenu } from './overlays/context-menu'
 import type { MenuItem } from './overlays/menu-types'
 import { ToolbarToggleButton } from './toolbar'
+import { classes } from './classes'
 
 const { Root, Card } = createParts(cardGrid, { root: 'div', card: 'button' })
 
@@ -367,7 +368,7 @@ export function CardGrid<T>(props: CardGridProps<T>) {
       aria-label={props.ariaLabel}
       aria-orientation={layout() === 'list' ? 'vertical' : undefined}
       data-layout={layout()}
-      class={['salp-card-grid relative w-full', props.class]}
+      class={classes('salp-card-grid relative w-full', props.class)}
       style={{ height: `${Math.max(0, rows() * stride() - gap())}px` }}
     >
       <For each={mounted()} keyed={index => keys()[index]!}>
@@ -396,7 +397,7 @@ export function CardGrid<T>(props: CardGridProps<T>) {
                     ? 'true'
                     : undefined
                 }
-                class={[CARD, FRAME[layout()], CURRENT]}
+                class={classes(CARD, FRAME[layout()], CURRENT)}
                 onFocus={() => setFocused(index())}
                 onKeyDown={(event: KeyboardEvent) => {
                   if (!props.itemMenu) return
@@ -412,12 +413,12 @@ export function CardGrid<T>(props: CardGridProps<T>) {
               <Show when={props.itemAction?.(item())}>
                 {action => (
                   <div
-                    class={[
+                    class={classes(
                       'salp-card-grid-action absolute',
                       layout() === 'grid' ? 'end-3 top-3' : 'end-8 top-1/2 -translate-y-1/2',
                       // Shown on hover or focus; always where nothing hovers, such as on touch.
                       !action().pressed && 'salp-hover-actions'
-                    ]}
+                    )}
                     data-slot="card-action"
                     // A pointer shortcut only: it never takes focus, which stays on the
                     // card. Keyboard and assistive technology use the card's menu.

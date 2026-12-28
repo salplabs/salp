@@ -25,6 +25,20 @@ describe('TabStateStore', () => {
       })
     ).toEqual({ zoom: 2 })
   })
+  it('opens a closed file where its text was left', () => {
+    const store = owned(() => new TabStateStore())
+    const definition = { version: 1, create: () => ({ zoom: 1 }), place: 'file:a.json' }
+    const textScroll = { line: 40, offset: 3, left: 0 }
+    const textSelection = { ranges: [{ anchor: 5, head: 5 }], main: 0 }
+    store.getOrCreate('first', definition)
+    store.mutate('first', (draft: { zoom: number }) => void (draft.zoom = 2))
+    store.connect('first', () => ({ textScroll, textSelection }))
+    store.remove('first')
+    expect(store.getOrCreate('second', definition)).toEqual({ zoom: 1, textScroll, textSelection })
+    expect(store.getOrCreate('other', { ...definition, place: 'file:b.json' })).toEqual({ zoom: 1 })
+    store.clear()
+    expect(store.getOrCreate('third', definition)).toEqual({ zoom: 1 })
+  })
   it('creates, serializes, and restores versioned state', () => {
     const store = owned(() => new TabStateStore())
     const definition = {

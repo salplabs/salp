@@ -41,9 +41,8 @@ import { lastPointerSegmentOf } from '@salpland/json-source'
 import { cloneFlowDraftNodes, cloneFlowLayout, extendFlowLayout } from '../flowLayoutReconcile'
 import { readLayouts } from '../flowLayoutPersistence'
 import {
-  closeHeadlessLspDocument,
   syncHeadlessLspDocument,
-  type HeadlessLspDocumentState
+  type HeadlessLspDocument
 } from '~/workbench/lsp/headlessLspDocument'
 import { FLOW_PANEL_DESCRIPTORS } from '../flowPanels'
 import { getFlowClipboard } from '../flowClipboard'
@@ -988,8 +987,8 @@ export function createFlowController(
   let layoutDocumentKey: string | null = null
   let draftsInitializedKey: string | null = null
   let parseGeneration = 0
-  let externalDocument: HeadlessLspDocumentState = { workspace: null, uri: null }
-  let scratchDocument: HeadlessLspDocumentState = { workspace: null, uri: null }
+  let externalDocument: HeadlessLspDocument | null = null
+  let scratchDocument: HeadlessLspDocument | null = null
   const flowSession = new FlowEditingSession<
     FlowLocalState,
     Pick<
@@ -1207,7 +1206,7 @@ export function createFlowController(
     if (commandState.snapshot().closing) return
     scratchDocument = syncHeadlessLspDocument(
       scratchDocument,
-      props.lspWorkspace,
+      props.lspClient,
       scratchUri(),
       props.filePath,
       scratch().text
@@ -1215,7 +1214,7 @@ export function createFlowController(
   }
   createEffect(
     () => ({
-      workspace: props.lspWorkspace,
+      client: props.lspClient,
       uri: scratchUri(),
       source: scratch().text,
       filePath: props.filePath
@@ -1224,7 +1223,7 @@ export function createFlowController(
       if (!commandState.snapshot().closing)
         scratchDocument = syncHeadlessLspDocument(
           scratchDocument,
-          input.workspace,
+          input.client,
           input.uri,
           input.filePath,
           input.source
@@ -1421,7 +1420,7 @@ export function createFlowController(
   )
   createEffect(
     () => ({
-      workspace: props.lspWorkspace,
+      client: props.lspClient,
       uri: props.lspUri,
       source: props.modelValue,
       filePath: props.filePath
@@ -1429,7 +1428,7 @@ export function createFlowController(
     input => {
       externalDocument = syncHeadlessLspDocument(
         externalDocument,
-        input.workspace,
+        input.client,
         input.uri,
         input.filePath,
         input.source
@@ -1857,8 +1856,9 @@ export function createFlowController(
       commandState.update(_flowDraft => {
         _flowDraft.closing = true
       })
-      externalDocument = closeHeadlessLspDocument(externalDocument)
-      scratchDocument = closeHeadlessLspDocument(scratchDocument)
+      externalDocument?.release()
+      scratchDocument?.release()
+      externalDocument = scratchDocument = null
     })
   )
 

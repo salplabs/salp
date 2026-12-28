@@ -2,6 +2,7 @@ import { For, Show, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from '../primitives'
 import { graphStyles as s } from './graph.styles'
+import { classes } from '../classes'
 
 export type GraphFrameProps = Omit<
   JSX.HTMLAttributes<HTMLElement>,
@@ -66,7 +67,7 @@ export function GraphFrame(props: GraphFrameProps) {
     <section
       {...rest}
       aria-label={props.ariaLabel}
-      class={[s.frame, props.class]}
+      class={classes(s.frame, props.class)}
       style={{
         left: `${props.x}px`,
         top: `${props.y}px`,
@@ -162,7 +163,7 @@ export function GraphFrameItem(props: GraphFrameItemProps) {
       role="group"
       tabindex="0"
       aria-label={props.ariaLabel}
-      class={[s.item, props.class]}
+      class={classes(s.item, props.class)}
       data-selected={props.selected ? '' : undefined}
       data-dragging={props.dragging ? '' : undefined}
     >

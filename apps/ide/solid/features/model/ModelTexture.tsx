@@ -18,7 +18,8 @@ import {
   Select,
   ToolbarButton,
   VectorField,
-  type MenuItem
+  type MenuItem,
+  classes
 } from '@salpland/ui'
 import { runtimeStyle } from '../../editor/runtimeStyle'
 import { uvTemplatePng } from './ModelSetup'
@@ -458,7 +459,7 @@ export function ModelTexture(props: {
               {box => (
                 <div
                   data-face={box.face}
-                  class={[
+                  class={classes(
                     'pointer-events-none absolute flex items-center justify-center overflow-visible text-[9px] leading-none font-medium select-none',
                     box.dim
                       ? 'border border-[var(--salp-text-muted)]/40'
@@ -467,7 +468,7 @@ export function ModelTexture(props: {
                         : box.selected
                           ? 'border-2 border-[var(--salp-accent)]/80 bg-[var(--salp-accent)]/15 text-[var(--salp-accent)]'
                           : 'border border-[var(--salp-accent)]/50 text-[var(--salp-text-muted)]'
-                  ]}
+                  )}
                   style={runtimeStyle(box.style)}
                 >
                   <Show when={!box.dim}>{FACE_LABELS[box.face]}</Show>

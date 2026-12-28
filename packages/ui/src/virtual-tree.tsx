@@ -10,6 +10,7 @@ import {
 } from '@ui-sdk/solid/tree'
 import { Tooltip } from './overlays/tooltip'
 import { keyboardPlatform, type KeyboardPlatform } from './keyboard-key'
+import { classes } from './classes'
 
 /**
  * The key that renames a tree row: Enter on Apple platforms, like Finder, and F2 elsewhere, where
@@ -189,6 +190,8 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     })
   // Rows that stay in view keep their DOM order: moving the focused row's node would blur it.
   let order: string[] = []
+  // A row that shows the same item in the same place stays the same object, so nothing in it reruns.
+  let shown = new Map<string, { item: T; key: string; index: number }>()
   const rows = createMemo(() => {
     const overscan = Math.max(0, props.overscan ?? 8)
     const { start, end } = panelWindow(
@@ -205,9 +208,16 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     if (active >= 0) keys.add(props.itemKey(props.items[active]!))
     const kept = order.filter(key => keys.delete(key))
     order = [...kept, ...keys]
+    const before = shown
+    shown = new Map()
     return order.map(key => {
       const index = indexByKey().get(key)!
-      return { item: props.items[index]!, key, index }
+      const item = props.items[index]!
+      const previous = before.get(key)
+      const row =
+        previous?.item === item && previous.index === index ? previous : { item, key, index }
+      shown.set(key, row)
+      return row
     })
   })
   function syncViewport() {
@@ -520,10 +530,10 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       ref={(node: HTMLDivElement) => {
         element = node
       }}
-      class={[
+      class={classes(
         'salp-virtual-tree relative min-h-0 flex-1 select-none overflow-x-hidden overflow-y-auto outline-none',
         props.class
-      ]}
+      )}
       id={props.id}
       aria-label={props.label}
       aria-busy={props.busy ? 'true' : undefined}
@@ -625,10 +635,10 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
                 data-sidebar-row=""
                 data-selected={selected().has(row().key) ? '' : undefined}
                 data-focused={focused() === row().key ? '' : undefined}
-                class={[
+                class={classes(
                   'salp-virtual-tree-row group/tree-item absolute inset-x-0 min-w-0 outline-none',
                   props.rowClass
-                ]}
+                )}
                 style={{ top: `${row().index * height() + 4}px`, height: `${height()}px` }}
               >
                 <UiTreeItemLabel

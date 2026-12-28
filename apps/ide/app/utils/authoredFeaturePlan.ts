@@ -153,7 +153,7 @@ export async function applyAuthoredFeaturePlan(options: {
         const resource = documents.getResource(change.path)
         if (!resource || change.text === undefined || resource.snapshot().source === change.text)
           return []
-        if (!resource.canStageSource(resource.snapshot().revision, change.text))
+        if (!resource.canStageSource(resource.snapshot().revision))
           throw new Error(`${change.path} has pending editor work.`)
         return [{ resource, revision: resource.snapshot().revision, text: change.text }]
       })

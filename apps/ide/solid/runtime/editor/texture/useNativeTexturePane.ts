@@ -54,7 +54,7 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
             objectUrl: incoming.objectUrl as ImageEditPanelProps['objectUrl'],
             footerHints: incoming.footerHints as ImageEditPanelProps['footerHints'],
             lspConnection: incoming.lspConnection as ImageEditPanelProps['lspConnection'],
-            lspWorkspace: incoming.lspWorkspace as ImageEditPanelProps['lspWorkspace']
+            lspClient: incoming.lspClient as ImageEditPanelProps['lspClient']
           }
           const value = resource()
           const observed: unknown[] = [
@@ -64,7 +64,7 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
             props.objectUrl,
             props.footerHints,
             props.lspConnection,
-            props.lspWorkspace,
+            props.lspClient,
             value
           ]
           // Observe canonical revisions as values. A native handle publication may

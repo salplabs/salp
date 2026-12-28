@@ -1,6 +1,6 @@
 import type { AgentStatusTone } from '@salpland/ui'
 import type { NativePaneServices } from './nativePane'
-import type { EditorPanelsSnapshot } from '../../app/workbench/codemirror/editorPanels'
+import type { EditorPanelsSnapshot } from '../../app/workbench/codeEditor/panels'
 import type {
   FeatureTabMenuGroup,
   FeatureTabMenuMember,
@@ -170,6 +170,8 @@ export type EditorGroupServices = NativePaneServices & {
   subscribeCode(listener: () => void): () => void
   codeMenu(): EditorMenuItem[][]
   runCodeMenu(id: string): void
+  /** Where the caret is, or how much is selected. */
+  codeDetail(): string | undefined
 }
 export type EditorWorkspaceServices = {
   group(id: string): EditorGroupServices | undefined

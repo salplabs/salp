@@ -14,6 +14,7 @@ import { Kbd } from '../primitives'
 import { closeTooltips } from '../overlays/tooltip'
 import { useOverlayMount } from '../overlay-mount'
 import { MorphSurface, type MorphPhase } from './surface'
+import { classes } from '../classes'
 
 export type MorphCommandPaletteProps<TItem extends CommandItem = CommandItem> = Omit<
   CommandPaletteProps<TItem>,
@@ -199,14 +200,13 @@ export function MorphCommandPalette<TItem extends CommandItem>(
             })
         }}
         onFocus={() => open()}
-        class={[
+        class={classes(
           'h-full min-w-0 flex-1 [&>.salp-icon]:size-3.5 [&>.salp-icon]:shrink-0',
           compact() && !active() ? 'justify-center gap-0 px-0' : 'gap-2 ps-[9px] pe-2'
-        ]}
-        inputClass={[
-          'text-ui leading-5 disabled:cursor-default',
-          { 'w-0! flex-none opacity-0': compact() && !active() }
-        ]}
+        )}
+        inputClass={classes('text-ui leading-5 disabled:cursor-default', {
+          'w-0! flex-none opacity-0': compact() && !active()
+        })}
         trailing={
           <Show when={props.shortcuts?.length && !compact() && !active()}>
             <span aria-hidden="true" class="flex shrink-0 items-center gap-0.5">
@@ -221,17 +221,17 @@ export function MorphCommandPalette<TItem extends CommandItem>(
     <>
       <div
         ref={setAnchor}
-        class={['salp-morph-command-anchor min-w-0', props.class]}
+        class={classes('salp-morph-command-anchor min-w-0', props.class)}
         style={{ height: `${PILL_HEIGHT}px` }}
         data-open={props.open ? '' : undefined}
       />
       <Portal mount={mount()}>
         <div
           aria-hidden="true"
-          class={[
+          class={classes(
             'salp-morph-command-backdrop fixed inset-0 z-[100] bg-black/30 backdrop-blur-[2px] transition-opacity duration-[var(--salp-motion-normal)] motion-reduce:transition-none',
             props.open ? 'opacity-100' : 'pointer-events-none opacity-0'
-          ]}
+          )}
           onPointerDown={event => {
             event.preventDefault()
             props.onOpenChange(false)
@@ -241,10 +241,10 @@ export function MorphCommandPalette<TItem extends CommandItem>(
           ref={element => {
             layer = element
           }}
-          class={[
+          class={classes(
             'salp-morph-command-layer pointer-events-none fixed select-none',
             active() ? 'z-[101]' : 'z-20'
-          ]}
+          )}
           style={{
             top: `${rect().top}px`,
             left: `${rect().center}px`,
@@ -283,7 +283,7 @@ export function MorphCommandPalette<TItem extends CommandItem>(
               collapsedWidth={rect().width || undefined}
               maxHeight={`calc(100dvh - ${rect().top}px - 1rem)`}
               header={header()}
-              class={[PILL, props.surfaceClass]}
+              class={classes(PILL, props.surfaceClass)}
               onPhaseChange={setPhase}
             >
               <div class="flex min-h-0 flex-col border-t border-[var(--salp-divider-color)]">

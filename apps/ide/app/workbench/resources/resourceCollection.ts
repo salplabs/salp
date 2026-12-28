@@ -174,14 +174,14 @@ export async function commitDocumentTransaction(
       if (!isCurrent()) return false
       if (
         changes.some(
-          ({ resource, source, before }) =>
+          ({ resource, before }) =>
             (before !== undefined && before !== resource.snapshot().source) ||
-            !resource.canStageSource(resource.snapshot().revision, source)
+            !resource.canStageSource(resource.snapshot().revision)
         )
       )
         return false
       for (const { resource, source } of changes) {
-        if (!resource.stageSource(source, resource.snapshot().revision, undefined, transaction))
+        if (!resource.stageSource(source, resource.snapshot().revision, transaction))
           throw new Error('Document transaction staging invariant failed.')
       }
       publications = changes.map(({ resource }) => resource.publishSource())

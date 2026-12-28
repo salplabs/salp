@@ -1,10 +1,12 @@
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import {
-  eventMatchesKeybind,
-  eventMatchesStroke,
   markChordEvent,
+  pressedKeys,
+  pressesKeybind,
+  pressesStroke,
   type KeybindStroke,
-  type KeybindTarget
+  type KeybindTarget,
+  type PressedKeys
 } from './actions'
 
 /** How long a chord waits for its second stroke, as in VS Code. */
@@ -13,23 +15,27 @@ export const CHORD_TIMEOUT_MS = 5000
 const MODIFIER_KEY = /^(Meta|OS|Control|Shift|Alt|AltGraph|CapsLock|Fn|FnLock|Hyper|Super)$/
 
 /**
- * Whether `event` begins a chord instead of running a single-stroke shortcut on the same keys.
+ * Whether `pressed` begins a chord instead of running a single-stroke shortcut on the same keys.
  * Shortcuts the user chose win over defaults; between equals the single stroke keeps working.
  */
 function chordStart(
-  event: KeyboardEvent,
+  pressed: PressedKeys,
   targets: readonly KeybindTarget[]
 ): KeybindStroke | undefined {
   let start: KeybindStroke | undefined
   let chord = 0
   let single = 0
-  for (const { keybinds, customized } of targets) {
+  // Runs for every key, too rarely for iterators to be optimized away.
+  for (let index = 0; index < targets.length; index++) {
+    const { keybinds, customized } = targets[index]!
     const rank = customized ? 2 : 1
-    for (const { second, ...stroke } of keybinds) {
-      if (!eventMatchesStroke(event, stroke)) continue
-      if (!second) single = Math.max(single, rank)
+    for (let at = 0; at < keybinds.length; at++) {
+      const keybind = keybinds[at]!
+      if (!pressesStroke(pressed, keybind)) continue
+      if (!keybind.second) single = Math.max(single, rank)
       else if (rank > chord) {
         chord = rank
+        const { second: _, ...stroke } = keybind
         start = stroke
       }
     }
@@ -40,10 +46,10 @@ function chordStart(
 /**
  * Tracks two-stroke shortcuts for the whole window. The first stroke is held back from the
  * focused surface, and so is whatever follows it: the next key runs its chord or cancels.
- * `targets` lists what `event` could trigger; `first` is the pending stroke, if any.
+ * `targets` lists what `pressed` could trigger, which knows the pending stroke, if any.
  */
 export function createKeybindChords(
-  targets: (event: KeyboardEvent, first: KeybindStroke | null) => readonly KeybindTarget[]
+  targets: (event: KeyboardEvent, pressed: PressedKeys) => readonly KeybindTarget[]
 ) {
   const [pending, setPending] = createSignal<KeybindStroke | null>(null)
   // Key events can arrive before the signal settles; decisions read this.
@@ -70,7 +76,9 @@ export function createKeybindChords(
     if (MODIFIER_KEY.test(event.key)) return
     if (event.repeat) return held ? consume(event) : undefined
     const first = current
-    const start = first ? undefined : chordStart(event, targets(event, null))
+    if (first) markChordEvent(event, first)
+    const pressed = pressedKeys(event)
+    const start = first ? undefined : chordStart(pressed, targets(event, pressed))
     held = !!(first ?? start)
     if (!first) {
       if (!start) return
@@ -78,9 +86,8 @@ export function createKeybindChords(
       return consume(event)
     }
     cancel()
-    markChordEvent(event, first)
-    const match = targets(event, first).find(target =>
-      target.keybinds.some(bind => eventMatchesKeybind(event, bind))
+    const match = targets(event, pressed).find(target =>
+      target.keybinds.some(bind => pressesKeybind(pressed, bind))
     )
     if (match && !match.run) return
     consume(event)

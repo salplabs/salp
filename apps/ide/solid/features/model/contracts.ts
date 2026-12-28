@@ -1,4 +1,4 @@
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import type { ModelPreviewSelection } from '../../../app/features/model/types'
 import type {
@@ -20,7 +20,7 @@ export type ModelPaneSnapshot = {
 export type ModelPaneModel = NativeFeatureModel<
   ModelPaneSnapshot,
   {
-    codeOptions?(): Partial<CodeMirrorRuntimeInput>
+    codeOptions?(): Partial<CodeEditorInput>
     isCurrent(): boolean
     resource(): ModelResource | undefined
     viewState(): Record<string, unknown> | null

@@ -6,7 +6,7 @@ import {
   type FormEmbeddedMode,
   type FormRow
 } from '@salpland/editor-json-form'
-import type { EditorLanguage } from '../../../app/workbench/codemirror/editorLanguage'
+import type { EditorLanguage } from '../../../app/workbench/codeEditor/editorLanguage'
 import { EmbeddedCodeField } from '../../editor/EmbeddedCodeField'
 import { useFormContext } from './FormContext'
 

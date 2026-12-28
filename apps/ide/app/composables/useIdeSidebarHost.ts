@@ -13,6 +13,7 @@ import type {
 } from '@salpland/ide-runtime/protocol'
 import type { SidebarHost, SidebarOpenEditor, SidebarOpenOptions } from '~/shared/sidebarHost'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
+import { sameItems } from '~/utils/shallowEqual'
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
 import type { IdeDocuments } from './useIdeDocuments'
@@ -107,30 +108,33 @@ export function useIdeSidebarHost(deps: {
   const includeSeed = createSignal<string | null>(null)
   let serial = 0
 
-  const openEditors = createMemo<SidebarOpenEditor[]>(() => {
-    const documents = deps.documents
-    const focusedGroup = documents.focusedGroupId()
-    const tabs = new Map(documents.tabs().map(tab => [tab.id, tab]))
-    const out: SidebarOpenEditor[] = []
-    documents.groups().forEach((group, groupIndex) => {
-      for (const tabId of group.tabIds) {
-        const tab = tabs.get(tabId)
-        if (!tab || tab.kind === 'agent' || !tab.path) continue
-        out.push({
-          groupId: group.id,
-          groupIndex,
-          tabId,
-          title: tab.title,
-          path: tab.path,
-          kind: tab.kind,
-          preview: tab.preview,
-          dirty: documents.tabHost.readDirty(tabId),
-          active: group.id === focusedGroup && group.activeTabId === tabId
-        })
-      }
-    })
-    return out
-  })
+  const openEditors = createMemo<SidebarOpenEditor[]>(
+    () => {
+      const documents = deps.documents
+      const focusedGroup = documents.focusedGroupId()
+      const tabs = new Map(documents.tabs().map(tab => [tab.id, tab]))
+      const out: SidebarOpenEditor[] = []
+      documents.groups().forEach((group, groupIndex) => {
+        for (const tabId of group.tabIds) {
+          const tab = tabs.get(tabId)
+          if (!tab || tab.kind === 'agent' || !tab.path) continue
+          out.push({
+            groupId: group.id,
+            groupIndex,
+            tabId,
+            title: tab.title,
+            path: tab.path,
+            kind: tab.kind,
+            preview: tab.preview,
+            dirty: documents.tabHost.readDirty(tabId),
+            active: group.id === focusedGroup && group.activeTabId === tabId
+          })
+        }
+      })
+      return out
+    },
+    { equals: sameItems }
+  )
 
   function requestFocus(pane: SidebarPaneId, section?: string) {
     focusRequest[1](() => ({ pane, serial: ++serial, section }))

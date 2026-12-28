@@ -37,6 +37,7 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 
 ## Styling
 
+- Join class names with `classes(...)` from `@salpland/ui`, not with a list or object in `class`. Solid splits those again each time it applies the attributes (`salp/no-class-list`).
 - Use Tailwind classes and the `--salp-*` colors. `packages/ui/src/styles.css` holds only theme values and animations. Don't import `@ui-sdk/core/web.css`.
 - Use the text sizes and corner radii listed in the [UI README](../packages/ui/README.md#sizes), not pixel values.
 - Hovered rows get a light fill and selected rows a subtle orange one. Selected text doesn't become bold or orange.

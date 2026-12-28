@@ -1,0 +1,131 @@
+import { editorCommands, mainRange, runCommand, wordAt, isCaret } from '@salpland/pegea'
+import {
+  copyToClipboard,
+  cutToClipboard,
+  hasSelection,
+  pasteFromClipboard
+} from '@salpland/pegea/features'
+import type { CodeEditor } from './codeEditor'
+import type { EditorMenuGroup } from './types'
+
+/** What the context menu of an editor offers at the moment. */
+export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
+  const { view, model, commands, isReadOnly } = editor
+  const canCopy = hasSelection(view)
+  /** Most commands continue in the text, or in a dialog that returns to it. */
+  const focused = (run: () => unknown) => () => {
+    view.focus()
+    void run()
+  }
+  const groups: EditorMenuGroup[] = [
+    {
+      id: 'editor-history',
+      actions: [
+        {
+          id: 'editor.undo',
+          quick: true,
+          defaultKeybind: { key: 'z', primary: true },
+          title: 'Undo',
+          icon: 'i-lucide-undo-2',
+          disabled: !editor.canUndo,
+          run: () => editor.undo()
+        },
+        {
+          id: 'editor.redo',
+          quick: true,
+          defaultKeybind: { key: 'z', primary: true, shift: true },
+          title: 'Redo',
+          icon: 'i-lucide-redo-2',
+          disabled: !editor.canRedo,
+          run: () => editor.redo()
+        }
+      ]
+    },
+    {
+      id: 'editor-edit',
+      actions: [
+        {
+          id: 'editor.cut',
+          quick: true,
+          defaultKeybind: { key: 'x', primary: true },
+          title: 'Cut',
+          icon: 'i-lucide-scissors',
+          disabled: !canCopy || isReadOnly,
+          run: () => void cutToClipboard(view)
+        },
+        {
+          id: 'editor.copy',
+          quick: true,
+          defaultKeybind: { key: 'c', primary: true },
+          title: 'Copy',
+          icon: 'i-lucide-copy',
+          disabled: !canCopy,
+          run: () => void copyToClipboard(view)
+        },
+        {
+          id: 'editor.paste',
+          quick: true,
+          defaultKeybind: { key: 'v', primary: true },
+          title: 'Paste',
+          icon: 'i-lucide-clipboard-paste',
+          disabled: isReadOnly,
+          run: () => void pasteFromClipboard(view)
+        },
+        {
+          id: 'editor.selectAll',
+          defaultKeybind: { key: 'a', primary: true },
+          title: 'Select All',
+          icon: 'i-lucide-maximize-2',
+          run: focused(() => runCommand(view, editorCommands.selectAll))
+        },
+        {
+          id: 'editor.format',
+          title: 'Format',
+          icon: 'i-lucide-align-left',
+          disabled: !commands.canFormat,
+          run: () => void editor.format()
+        }
+      ]
+    },
+    {
+      id: 'editor-lsp',
+      actions: [
+        {
+          id: 'editor.goToDefinition',
+          title: 'Go to Definition',
+          icon: 'i-lucide-corner-down-right',
+          disabled: !commands.canFindDefinition,
+          run: focused(() => commands.goToDefinition())
+        },
+        {
+          id: 'editor.findReferences',
+          title: 'Find References',
+          icon: 'i-lucide-search-check',
+          disabled: !commands.canFindReferences,
+          run: focused(() => commands.findReferences())
+        },
+        {
+          id: 'editor.renameSymbol',
+          title: 'Rename Symbol',
+          icon: 'i-lucide-pen-line',
+          disabled:
+            !commands.canRename || isCaret(wordAt(model.text, mainRange(model.selection).head)),
+          run: focused(() => commands.rename())
+        },
+        {
+          id: 'editor.quickFix',
+          title: 'Quick Fix…',
+          icon: 'i-lucide-lightbulb',
+          defaultKeybind: { key: '.', primary: true },
+          disabled: !commands.canFix,
+          run: focused(() => commands.showActions(true))
+        }
+      ]
+    }
+  ]
+  for (const contribute of editor.menus) {
+    const group = contribute()
+    if (group) groups.push(group)
+  }
+  return groups
+}

@@ -1,6 +1,7 @@
 import { Show } from 'solid-js'
 import { Slider, SliderControl, SliderThumb, SliderTrack } from '@ui-sdk/solid/slider'
 import { Icon } from './primitives'
+import { classes } from './classes'
 
 export type ImageComparisonProps = {
   before?: string | null
@@ -23,7 +24,7 @@ export function ComparisonSlider(props: ComparisonSliderProps) {
   const handle = () => props.grab === 'handle'
   return (
     <Slider
-      class={['absolute inset-0 z-10', handle() && 'pointer-events-none']}
+      class={classes('absolute inset-0 z-10', handle() && 'pointer-events-none')}
       value={props.position}
       min={0}
       max={100}
@@ -33,10 +34,10 @@ export function ComparisonSlider(props: ComparisonSliderProps) {
       onValueChange={value => props.onPositionChange(value as number)}
     >
       <SliderControl
-        class={[
+        class={classes(
           'absolute inset-0 touch-none select-none',
           handle() ? 'pointer-events-none' : 'cursor-ew-resize'
-        ]}
+        )}
       >
         <SliderTrack class="absolute! inset-0">
           <SliderThumb

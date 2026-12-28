@@ -24,6 +24,7 @@ import { prefersReducedMotion } from '../motion'
 import { createMorphPresence } from './presence'
 import { morphOriginTransform, type MorphOrigin } from './origin'
 import { assertPhase } from '@salpland/task-queue'
+import { classes } from '../classes'
 
 export type MorphPhase =
   | 'collapsed'
@@ -634,16 +635,16 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
   return (
     <Show when={presence.present()}>
       <div
-        class={[
-          'salp-morph flex min-w-0 items-start gap-1.5 max-sm:flex-col',
-          { 'items-end': bottom(), 'justify-center': centered() }
-        ]}
+        class={classes('salp-morph flex min-w-0 items-start gap-1.5 max-sm:flex-col', {
+          'items-end': bottom(),
+          'justify-center': centered()
+        })}
         data-morph-phase={phase()}
         data-morph-presence={presence.stage()}
         inert={props.visible === false}
       >
         <div
-          class={['min-w-0 shrink-0', { 'flex justify-center': centered() }]}
+          class={classes('min-w-0 shrink-0', { 'flex justify-center': centered() })}
           style={{ width: width() }}
         >
           <div
@@ -651,7 +652,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
               surface = element
               props.ref?.(element)
             }}
-            class={[SURFACE, props.class]}
+            class={classes(SURFACE, props.class)}
             data-variant="floating"
             data-morph-surface=""
             data-expanded={displayExpanded() ? '' : undefined}
@@ -701,17 +702,14 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
               }}
               inert={displayExpanded() || !hasCollapsed()}
               aria-hidden={displayExpanded() || !hasCollapsed() ? 'true' : undefined}
-              class={[
-                'w-max',
-                {
-                  'invisible absolute': displayExpanded() && !morphing(),
-                  absolute: morphing(),
-                  'bottom-0 left-1/2 -translate-x-1/2':
-                    morphing() && props.anchor === 'bottom-center',
-                  'bottom-0 left-0': morphing() && props.anchor === 'bottom-start',
-                  'left-1/2 -translate-x-1/2': morphing() && props.anchor === 'top-center'
-                }
-              ]}
+              class={classes('w-max', {
+                'invisible absolute': displayExpanded() && !morphing(),
+                absolute: morphing(),
+                'bottom-0 left-1/2 -translate-x-1/2':
+                  morphing() && props.anchor === 'bottom-center',
+                'bottom-0 left-0': morphing() && props.anchor === 'bottom-start',
+                'left-1/2 -translate-x-1/2': morphing() && props.anchor === 'top-center'
+              })}
               style={{
                 top: morphing() && !bottom() ? `${collapsedHeader}px` : undefined,
                 left: morphing() && props.anchor === 'top-start' ? '0px' : undefined
@@ -758,7 +756,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
               ref={element => {
                 companionElement = element
               }}
-              class={[COMPANION, props.companionClass]}
+              class={classes(COMPANION, props.companionClass)}
               data-morph-companion=""
               style={{
                 visibility: companionVisible() ? 'visible' : 'hidden',
@@ -796,14 +794,11 @@ function MorphPanel(props: {
       data-morph-panel=""
       inert={!props.expanded}
       aria-hidden={!props.expanded ? 'true' : undefined}
-      class={[
-        'flex min-h-0 flex-1 flex-col overflow-hidden',
-        {
-          absolute: props.morphing,
-          'bottom-0': props.morphing && bottom(),
-          'left-1/2 -translate-x-1/2': props.morphing && centered()
-        }
-      ]}
+      class={classes('flex min-h-0 flex-1 flex-col overflow-hidden', {
+        absolute: props.morphing,
+        'bottom-0': props.morphing && bottom(),
+        'left-1/2 -translate-x-1/2': props.morphing && centered()
+      })}
       style={{
         width: props.width,
         top: props.morphing && !bottom() ? `${props.top}px` : undefined,

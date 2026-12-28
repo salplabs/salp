@@ -180,8 +180,35 @@ export function tallyProblems(diagnostics: readonly ProblemDiagnostic[]): Proble
   return tally
 }
 
+/**
+ * Whether the same files have as many problems of each severity. Problems move with nearly every
+ * key, but whatever only counts them stays as it is.
+ */
+export function sameTallies(
+  before: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
+  after: ReadonlyMap<string, readonly ProblemDiagnostic[]>
+): boolean {
+  if (before.size !== after.size) return false
+  for (const [path, diagnostics] of after) {
+    const previous = before.get(path)
+    if (previous === diagnostics) continue
+    if (!previous) return false
+    const left = tallyProblems(previous)
+    const right = tallyProblems(diagnostics)
+    if (
+      left.errors !== right.errors ||
+      left.warnings !== right.warnings ||
+      left.infos !== right.infos
+    )
+      return false
+  }
+  return true
+}
+
 /** Explorer badge lookup: files read their cached tally on demand, folders sum their descendants. */
-export type ProblemPathSummary = { get(path: string): PathProblemSummary | undefined }
+export type ProblemPathSummary = {
+  get(path: string): PathProblemSummary | undefined
+}
 
 function badge(errors: number, warnings: number): PathProblemSummary | undefined {
   return errors || warnings ? { severity: errors ? 1 : 2, count: errors + warnings } : undefined

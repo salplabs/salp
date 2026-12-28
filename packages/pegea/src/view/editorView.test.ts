@@ -1,0 +1,420 @@
+// @vitest-environment jsdom
+import { beforeAll, expect, it } from 'vite-plus/test'
+import { MarkSet } from '../marks/markSet'
+import { EditorModel } from '../model/editorModel'
+import { mainRange, singleSelection } from '../model/selection'
+import { createEditor, stubPage } from '../testPage'
+import { EditorView } from './editorView'
+import { editorCommands, runCommand } from './keymap'
+import { LabelSet } from './labels'
+import { moveByRows } from './movement'
+import { defineColor, defineMark, markValue } from './palette'
+
+beforeAll(() => stubPage())
+const create = createEditor
+
+const LINE = 'one two three four five six seven eight nine ten eleven twelve'
+
+it('places every row right after the width changed', () => {
+  const { view } = create(`${LINE}\n${LINE}\nshort\nshort\nshort`, { wraps: true })
+  stubPage(200)
+  view.measure()
+  const tops = [...view.content.children].map(row => parseInt((row as HTMLElement).style.top))
+  expect(tops).toEqual(tops.map((_, index) => index * view.lineHeight))
+  stubPage()
+  view.dispose()
+})
+
+it('goes back to a place near the end of wrapped lines, and stays there', () => {
+  const text = Array(40).fill(LINE).join('\n')
+  const { view } = create(text, { wraps: true })
+  view.scrollToLine(34, 5)
+  const place = view.scrollPosition
+  expect(place).toEqual({ line: 34, offset: 5 })
+  view.flush()
+  expect(view.scrollPosition).toEqual(place)
+  // As a tab that opens again does, before anything was drawn.
+  const { model } = view
+  const again = new EditorView(document.body, model, { wraps: true })
+  again.scrollToLine(place.line, place.offset)
+  again.flush()
+  expect(again.scrollPosition).toEqual(place)
+  // Lines are measured again after these.
+  again.setOptions({ whitespace: true })
+  again.flush()
+  expect(again.scrollPosition).toEqual(place)
+  expect(again.dom.scrollTop).toBe(again.scrollTop)
+  view.dispose()
+  again.dispose()
+})
+
+it('stays where it is when it gets the focus', () => {
+  const { view } = create('line\n'.repeat(200))
+  view.scrollToLine(100)
+  view.flush()
+  // WebKit scrolls to the caret, although it should not.
+  view.content.addEventListener('focus', () => (view.dom.scrollTop = 0))
+  view.focus()
+  expect(view.hasFocus).toBe(true)
+  expect(view.dom.scrollTop).toBe(2000)
+  view.dispose()
+})
+
+it('wraps at the width of narrow fields, and keeps the rows while it is hidden', () => {
+  stubPage(100)
+  const text = `\t\tmath.sin(variable.emitter_age) 😀😀😀😀😀😀`
+  const { view, rows } = create(text, { wraps: true, gutter: false })
+  const { wrapColumns } = view
+  expect(wrapColumns * view.charWidth).toBeLessThanOrEqual(100)
+  expect(
+    rows()
+      .slice(1)
+      .every(row => row!.trimEnd().length <= wrapColumns)
+  ).toBe(true)
+  stubPage(0)
+  view.measure()
+  view.flush()
+  expect(view.wrapColumns).toBe(wrapColumns)
+  stubPage(10)
+  view.measure()
+  view.flush()
+  expect(view.wrapColumns).toBe(4)
+  expect(rows().length).toBeGreaterThan(5)
+  stubPage()
+  view.dispose()
+})
+
+it('keeps the number of the active line apart when numbers come back', () => {
+  const { view } = create('a\nb')
+  view.setOptions({ lineNumbers: false })
+  expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
+  view.setOptions({ lineNumbers: true })
+  view.flush()
+  expect(view.dom.querySelectorAll('.salp-code-line-numbers > *').length).toBe(2)
+  expect(view.dom.querySelector('.salp-code-line-number-active')?.textContent).toBe('1')
+  view.dispose()
+})
+
+it('wraps lines and moves through their rows', () => {
+  const { model, view, rows } = create(`${LINE}\nshort\n${LINE}`, { wraps: true })
+  const { wrapColumns } = view
+  expect(rows().join('')).toBe(`${LINE}short${LINE}`)
+  expect(rows().every(row => row!.trimEnd().length <= wrapColumns)).toBe(true)
+  expect(view.layout.rowsOf(0)).toBeGreaterThan(1)
+
+  model.select(singleSelection(2))
+  let goals = moveByRows(view, 1, false)
+  expect(mainRange(model.selection).head).toBe(rows()[0]!.length + 2)
+  while (model.text.lineAt(mainRange(model.selection).head) === 0)
+    goals = moveByRows(view, 1, false, goals)
+  expect(mainRange(model.selection).head).toBe(LINE.length + 1 + 2)
+  goals = moveByRows(view, -1, false, goals)
+  expect(model.text.lineAt(mainRange(model.selection).head)).toBe(0)
+  moveByRows(view, -99, false, goals)
+  expect(mainRange(model.selection).head).toBe(0)
+  view.dispose()
+})
+
+it('keeps the column across short lines', () => {
+  const { model, view } = create('long line\n\n\tlong')
+  model.select(singleSelection(7))
+  const goals = moveByRows(view, 1, false)
+  expect(mainRange(model.selection).head).toBe(10)
+  moveByRows(view, 1, false, goals)
+  // The tab is four columns wide.
+  expect(mainRange(model.selection).head).toBe(15)
+  view.dispose()
+})
+
+it('folds what is between two brackets and opens it for an edit', () => {
+  const { model, view, rows } = create('{\n  "a": {\n    "b": 1,\n    "c": [\n    ]\n  }\n}')
+  expect(view.foldableBelow(2)).toBe(0)
+  view.toggleFold(1)
+  view.flush()
+  expect(rows()).toEqual(['{', '  "a": {', '  }', '}'])
+  expect(view.content.querySelector('[data-label]')?.getAttribute('data-label')).toBe(' ⋯ ')
+  model.select(singleSelection(3))
+  moveByRows(view, 1, false)
+  expect(model.text.lineAt(mainRange(model.selection).head)).toBe(5)
+
+  const at = model.text.lineStart(3)
+  model.edit({ changes: [{ from: at, to: at, insert: model.text.create('x') }] })
+  view.flush()
+  expect(rows()).toHaveLength(7)
+  view.dispose()
+})
+
+it('draws marks, colors and labels that move with the text', () => {
+  const { model, view, rows } = create('{ "key": 12 }')
+  const boxes = (color: string) =>
+    [...view.canvas.querySelectorAll<HTMLElement>('.salp-code-box')]
+      .filter(box => box.style.getPropertyValue('--salp-code-paint').includes(color))
+      .map(({ style }) => [
+        parseFloat(style.left) / view.charWidth,
+        parseFloat(style.width) / view.charWidth
+      ])
+  const style = defineMark({ paint: defineColor('test'), place: 'text' })
+  const marks = new MarkSet()
+  marks.set([2], [7], [markValue(style, 5)])
+  view.showMarks(marks)
+  const colors = new MarkSet()
+  colors.set([9], [11], [7])
+  view.showColors(colors)
+  view.flush()
+  expect(boxes('test')).toEqual([[2, 5]])
+  expect(view.content.querySelector('.salp-code-type')?.textContent).toBe('12 ')
+
+  const labels = new LabelSet()
+  labels.setLabels([0, 9], [{ text: 'ab' }, { text: 'n: ' }])
+  view.showLabels(labels)
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('\n') }] })
+  view.flush()
+  expect(rows()).toEqual(['', '{ "key": 12 }'])
+  expect(boxes('test')).toEqual([[4, 5]])
+  const labelled = [...view.content.querySelectorAll<HTMLElement>('[data-label]')]
+  expect(labelled.map(({ dataset, textContent }) => [dataset.label, textContent])).toEqual([
+    ['ab', '{ '],
+    ['n: ', '12 ']
+  ])
+  view.dispose()
+})
+
+it('draws marks again after they changed, in every editor', () => {
+  const { model, view } = create('one two')
+  const other = new EditorView(document.body, new EditorModel(model.document))
+  const marks = new MarkSet()
+  const style = markValue(defineMark({ paint: defineColor('error'), place: 'text' }), 0)
+  const count = ({ canvas }: EditorView) =>
+    [...canvas.querySelectorAll<HTMLElement>('.salp-code-box')].filter(box =>
+      box.style.getPropertyValue('--salp-code-paint').includes('error')
+    ).length
+  const hide = view.showMarks(marks)
+  other.showMarks(marks)
+  view.flush()
+  other.flush()
+  marks.set([0], [3], [style])
+  view.flush()
+  other.flush()
+  expect([count(view), count(other)]).toEqual([1, 1])
+  hide()
+  marks.set([0, 4], [3, 7], [style, style])
+  view.flush()
+  other.flush()
+  expect([count(view), count(other)]).toEqual([0, 2])
+  view.dispose()
+  other.dispose()
+  expect(marks.listeners).toHaveLength(0)
+})
+
+it('runs commands for keys, but not in a read-only editor', () => {
+  const { model, view } = create('{\n  "a": 1,\n  "b": 2\n}')
+  const press = (key: string, modifiers: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, cancelable: true, ...modifiers })
+    view.content.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const ctrl = { ctrlKey: true }
+  model.select(singleSelection(4))
+  expect(press('ArrowDown', { shiftKey: true })).toBe(true)
+  expect(mainRange(model.selection)).toEqual({ anchor: 4, head: 14 })
+  expect(press('ArrowRight', ctrl)).toBe(true)
+  expect(mainRange(model.selection).head).toBe(15)
+  press('ArrowUp', { ...ctrl, altKey: true })
+  expect(model.selection.ranges.map(({ head }) => head)).toEqual([5, 15])
+  press('Escape')
+  expect(press('Escape')).toBe(false)
+
+  model.select(singleSelection(0))
+  press('|', { ...ctrl, shiftKey: true, code: 'Backslash' })
+  expect(mainRange(model.selection).head).toBe(model.text.length - 1)
+  press('u', ctrl)
+  expect(mainRange(model.selection).head).toBe(0)
+  // Not a command: AltGr on a German keyboard.
+  expect(press('{', { ...ctrl, altKey: true, code: 'Digit7' })).toBe(false)
+
+  const before = model.text.toString()
+  runCommand(view, editorCommands.toggleComment)
+  expect(model.text.toString()).toBe(`// ${before}`)
+  view.setOptions({ readOnly: true })
+  expect(runCommand(view, editorCommands.deleteLine)).toBe(false)
+  press('Enter')
+  press('Backspace')
+  expect(model.text.toString()).toBe(`// ${before}`)
+  view.dispose()
+})
+
+it('points out characters that cannot be seen', () => {
+  const { view } = create('{\u200b}')
+  expect(view.canvas.querySelectorAll('.salp-code-outline')).toHaveLength(1)
+  view.dispose()
+})
+
+it('shows white space, and the guide of the block around the caret', () => {
+  const { model, view } = create('{\n  "a": {\n    "b": 1,\n    "c": 2\n  }\n}', {
+    whitespace: true
+  })
+  model.select(singleSelection(20))
+  view.flush()
+  const boxes = [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')]
+  expect(boxes.some(box => box.textContent === '····')).toBe(true)
+  const active = boxes.find(box => box.style.cssText.includes('guide-active'))!
+  expect(active.style.top).toBe('40px')
+  expect(active.style.height).toBe('40px')
+  expect(active.style.left).toBe('16px')
+})
+
+it('is as high as its text without a gutter', () => {
+  const { model, view } = create('a\nb', { gutter: false, mostRows: 3 })
+  expect(view.dom.style.height).toBe('40px')
+  expect(view.gutterWidth).toBeLessThan(10)
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('\n\n\n') }] })
+  view.flush()
+  expect(view.dom.style.height).toBe('60px')
+})
+
+it('only creates the blocks near the screen', () => {
+  const { view, model } = createEditor('x\n'.repeat(2000))
+  let rendered = 0
+  const blocks = view.addBlocks(
+    Array.from({ length: 1000 }, (_, index) => ({
+      line: index * 2,
+      isAbove: true,
+      height: 30,
+      render: () => {
+        rendered++
+        const element = document.createElement('p')
+        element.textContent = `Block ${index}`
+        return element
+      }
+    }))
+  )
+  view.flush()
+  const shown = () => [...view.blockLayer.children].map(block => block.textContent)
+  expect(shown().length).toBeLessThan(12)
+  expect(shown()[0]).toBe('Block 0')
+  const { height } = view.layout
+  expect(height).toBe(2001 * 20 + 1000 * 30)
+  view.scrollToLine(1000)
+  view.flush()
+  expect(shown()).toContain('Block 500')
+  expect(shown()).not.toContain('Block 0')
+  expect(rendered).toBeLessThan(30)
+
+  // Blocks move with their lines, and hide with them.
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('new\n') }] })
+  expect(blocks[500]!.line).toBe(1001)
+  view.fold(1000, 5)
+  view.flush()
+  expect(shown()).not.toContain('Block 500')
+  view.removeBlocks(blocks)
+  view.unfoldAll()
+  view.flush()
+  expect(shown()).toEqual([])
+  expect(view.layout.height).toBe(2002 * 20)
+})
+
+it('numbers the lines that come back after an undo', () => {
+  const { model, view } = create('a\nb\nc')
+  const numbers = () =>
+    [...view.canvas.querySelectorAll('.salp-code-line-numbers > *')].map(
+      number => number.textContent
+    )
+  for (let round = 0; round < 3; round++) {
+    model.edit({ changes: [{ from: 1, to: 3, insert: model.text.create('') }] })
+    view.flush()
+    expect(numbers()).toEqual(['1', '2'])
+    model.undo()
+    view.flush()
+    expect(numbers()).toEqual(['1', '2', '3'])
+  }
+  view.dispose()
+})
+
+it('takes line numbers along while it scrolls', () => {
+  const { view } = create(Array.from({ length: 500 }, () => 'a').join('\n'))
+  const numbers = () => [...view.canvas.querySelectorAll('.salp-code-line-numbers > *')]
+  const checkAll = () => {
+    const shown = view.rows.all.map(row => String(row.line + 1))
+    expect(numbers().map(number => number.textContent)).toEqual(shown)
+  }
+  const scrollTo = (line: number) => {
+    view.scrollToLine(line)
+    view.flush()
+    checkAll()
+  }
+  scrollTo(100)
+  const kept = numbers().find(number => number.textContent === '105')!
+  scrollTo(103)
+  scrollTo(98)
+  expect(kept.textContent).toBe('105')
+  view.fold(99, 7)
+  view.flush()
+  checkAll()
+  scrollTo(120)
+  scrollTo(97)
+  scrollTo(400)
+})
+
+it('is as wide as the longest line again after that became shorter', () => {
+  const { view, model } = create(`{\n${'x'.repeat(500)}\n${'y'.repeat(80)}\n}`)
+  const canvas = view.content.parentElement!
+  const width = () => parseInt(canvas.style.width)
+  view.flush()
+  const wide = width()
+  const replace = (from: number, to: number, insert: string) => {
+    model.edit({ changes: [{ from, to, insert: model.text.create(insert) }] })
+    view.flush()
+  }
+  // The line moves along with those above it.
+  replace(0, 1, '{\n\n')
+  expect(width()).toBe(wide)
+  view.dom.scrollLeft = 3000
+  view.dom.dispatchEvent(new Event('scroll'))
+  replace(3, 503, Array(10).fill('x'.repeat(50)).join('\n'))
+  const narrow = width()
+  expect(narrow).toBeLessThan(wide / 3)
+  expect(view.scrollLeft).toBe(Math.max(0, narrow - view.dom.clientWidth))
+  expect(view.dom.scrollLeft).toBe(view.scrollLeft)
+  view.dispose()
+})
+
+it('makes no more room for a line with tabs than it takes up', () => {
+  const widthOf = (text: string) => {
+    const { view } = create(text)
+    view.flush()
+    const width = view.content.parentElement!.style.width
+    view.dispose()
+    return width
+  }
+  const line = '"event": "minecraft:remove_raid_trigger",'.repeat(2)
+  expect(widthOf(`\t\t\t${line}`)).toBe(widthOf(' '.repeat(12) + line))
+})
+
+const rowOf = (view: EditorView, line: number) =>
+  view.domNode(view.model.text.lineStart(line))?.parentElement?.closest('.salp-code-row')
+    ?.textContent
+
+it('adds rows in batches while it scrolls, and always has those on the screen', () => {
+  const { view } = create(Array.from({ length: 2000 }, (_, line) => `line ${line}`).join('\n'))
+  let scrolls = 0
+  let offset = 0
+  view.onRendered(() => (offset = view.scrollTop))
+  const observer = new MutationObserver(() => {})
+  observer.observe(view.content, { childList: true, subtree: true, attributes: true })
+  let changes = 0
+  for (const step of [20, 20, 7, 45, -20, -20, -90, 20, 300, -300, 1500, 20, -1500, 20]) {
+    for (let index = 0; index < 20; index++) {
+      view.dom.scrollTop = Math.max(0, view.dom.scrollTop + step)
+      view.dom.dispatchEvent(new Event('scroll'))
+      scrolls++
+      if (observer.takeRecords().length) changes++
+      expect(offset).toBe(view.dom.scrollTop)
+      const first = Math.floor(view.scrollTop / 20)
+      const last = Math.ceil((view.scrollTop + view.dom.clientHeight) / 20) - 1
+      expect(rowOf(view, first)).toBe(`line ${first}`)
+      expect(rowOf(view, last)).toBe(`line ${last}`)
+    }
+  }
+  expect(changes).toBeLessThan(scrolls / 2)
+  view.dispose()
+})

@@ -10,7 +10,8 @@ import {
   Kbd,
   RadioGroup,
   Select,
-  Spinner
+  Spinner,
+  classes
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
 import { DebuggerConnection, MinecraftCard } from './DebuggerConnection'
@@ -99,14 +100,14 @@ export function DebuggerSetup() {
               <div class="flex min-w-0 flex-col items-start gap-3 @2xl:ps-3">
                 <div role="status">
                   <h3
-                    class={[
+                    class={classes(
                       'flex items-center gap-2 text-sm font-semibold',
                       hint().tone === 'danger'
                         ? 'text-[var(--salp-danger)]'
                         : hint().tone === 'warning'
                           ? 'text-[var(--salp-warning)]'
                           : 'text-[var(--salp-text-highlighted)]'
-                    ]}
+                    )}
                   >
                     <Show when={busy() && !hint().tone}>
                       <Spinner size="sm" />

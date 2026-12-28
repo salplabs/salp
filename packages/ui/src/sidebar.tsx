@@ -23,6 +23,7 @@ import { PanelSection, SectionActions } from './section'
 import { HOVER_SCOPE_CLASS, HoverActions } from './hover-actions'
 import { useSidebarSections } from './sidebar-sections'
 import type { SidebarAction, SidebarFilterToggle } from './sidebar-types'
+import { classes } from './classes'
 
 export type SidebarInlineMessage = { text: string; severity: 'error' | 'warning' }
 
@@ -110,14 +111,14 @@ export function SidebarInlineInput(props: {
         aria-label={props.label}
         aria-invalid={message()?.severity === 'error' ? 'true' : undefined}
         aria-describedby={message() ? messageId : undefined}
-        class={[
+        class={classes(
           'h-5 w-full min-w-0 select-text rounded-sm border bg-[var(--salp-surface)] px-1 text-ui text-[var(--salp-text-highlighted)] outline-none',
           {
             'border-[var(--salp-danger)]': message()?.severity === 'error',
             'border-[var(--salp-warning)]': message()?.severity === 'warning',
             'border-[var(--salp-accent)]': !message()
           }
-        ]}
+        )}
         onValueChange={value => props.onValueChange(value)}
         onKeyDown={event => {
           event.stopPropagation()
@@ -147,13 +148,13 @@ export function SidebarInlineInput(props: {
           <span
             id={messageId}
             role="alert"
-            class={[
+            class={classes(
               'absolute inset-x-0 top-full z-20 mt-px rounded-b-sm px-1.5 py-1 text-xs leading-snug whitespace-normal text-[var(--salp-text-inverted)] shadow-md',
               {
                 'bg-[var(--salp-danger)]': message().severity === 'error',
                 'bg-[var(--salp-warning)]': message().severity === 'warning'
               }
-            ]}
+            )}
           >
             {message().text}
           </span>
@@ -195,11 +196,11 @@ export function SidebarView(props: {
   const content = resolveChildren(() => props.children)
   return (
     <section
-      class={[
+      class={classes(
         'salp-sidebar-view relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--salp-surface)] text-ui',
         HOVER_SCOPE_CLASS,
         props.class
-      ]}
+      )}
       aria-label={props.title}
     >
       {/* A context header: what this view is about right now (project, branch, results); static eyebrow and description stay for assistive tech. */}
@@ -290,10 +291,10 @@ export function SidebarViewChip(props: {
             {...attributes}
             type="button"
             aria-label={props.ariaLabel}
-            class={[
+            class={classes(
               chip,
               'cursor-pointer outline-none transition-colors hover:border-[var(--salp-border-accented)] hover:bg-[var(--salp-state-hover)] hover:text-[var(--salp-text-highlighted)] focus-visible:bg-[var(--salp-state-focus)]'
-            ]}
+            )}
             onClick={() => props.onClick?.()}
           >
             {body()}
@@ -357,7 +358,7 @@ export function SidebarSection(props: {
       }}
       sectionId={props.id}
       style={style()}
-      class={['salp-sidebar-section min-h-9 overflow-hidden', props.class]}
+      class={classes('salp-sidebar-section min-h-9 overflow-hidden', props.class)}
       title={props.title}
       icon={props.icon}
       tone={props.tone}

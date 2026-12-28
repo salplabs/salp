@@ -2,6 +2,7 @@ import { onSettled, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { ToolbarButton } from '../toolbar'
 import { scrubPrecision, startNumberScrub } from './number-scrub'
+import { classes } from '../classes'
 
 export type NumberScrubHandleProps = {
   value: number
@@ -73,7 +74,10 @@ export function NumberScrubHandle(props: NumberScrubHandleProps) {
       label={props.label}
       size="xs"
       disabled={props.disabled || props.readOnly}
-      class={['salp-number-scrub-handle touch-none cursor-ew-resize select-none', props.class]}
+      class={classes(
+        'salp-number-scrub-handle touch-none cursor-ew-resize select-none',
+        props.class
+      )}
       onPointerDown={begin}
       onKeyDown={keyboard}
     />

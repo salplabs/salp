@@ -19,7 +19,7 @@ import {
 } from '../agent/agentContracts'
 import { createFeatureStudioTab, type IdeFeatureStudioTab } from '~/featureStudio/featureStudioTab'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
-import type { EditorLanguage } from '../codemirror/editorLanguage'
+import type { EditorLanguage } from '../codeEditor/editorLanguage'
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import { TabGroups, type SerializedTabGroup } from './tabGroups'
 
@@ -310,12 +310,10 @@ export class EditorGroupStore {
   }
 
   setActiveDocument(id: string): void {
-    try {
-      if (!this.documents.has(id)) throw new Error(`No editor document with id ${id}`)
-      this.activeDocumentIdValue = id
-    } finally {
-      this.publish()
-    }
+    if (!this.documents.has(id)) throw new Error(`No editor document with id ${id}`)
+    if (this.activeDocumentIdValue === id) return
+    this.activeDocumentIdValue = id
+    this.publish()
   }
 
   removeDocument(id: string): void {
@@ -362,12 +360,10 @@ export class EditorGroupStore {
   }
 
   focusGroup(groupId: string): void {
-    try {
-      this.requireGroup(groupId)
-      this.focusedGroupId = groupId
-    } finally {
-      this.publish()
-    }
+    this.requireGroup(groupId)
+    if (this.focusedGroupId === groupId) return
+    this.focusedGroupId = groupId
+    this.publish()
   }
 
   setActive(groupId: string, tabId: string): void {
@@ -388,52 +384,43 @@ export class EditorGroupStore {
   }
 
   pinTab(tabId: string): boolean {
-    try {
-      let changed = false
-      for (const id of this.featureTabs.memberTabIds(tabId)) {
-        const tab = this.tabs.get(id)!
-        if (tab.preview) {
-          tab.preview = false
-          changed = true
-        }
+    let changed = false
+    for (const id of this.featureTabs.memberTabIds(tabId)) {
+      const tab = this.tabs.get(id)!
+      if (tab.preview) {
+        tab.preview = false
+        changed = true
       }
-      return changed
-    } finally {
-      this.publish()
     }
+    if (changed) this.publish()
+    return changed
   }
 
   unpinTab(tabId: string): boolean {
-    try {
-      if (this.featureTabs.isDirty(tabId)) return false
-      let changed = false
-      for (const id of this.featureTabs.memberTabIds(tabId)) {
-        const tab = this.tabs.get(id)!
-        if (!tab.preview) {
-          tab.preview = true
-          changed = true
-        }
+    if (this.featureTabs.isDirty(tabId)) return false
+    let changed = false
+    for (const id of this.featureTabs.memberTabIds(tabId)) {
+      const tab = this.tabs.get(id)!
+      if (!tab.preview) {
+        tab.preview = true
+        changed = true
       }
-      return changed
-    } finally {
-      this.publish()
     }
+    if (changed) this.publish()
+    return changed
   }
 
   /** Pin every tab that views the given document. Returns whether any tab changed. */
   pinDocument(documentId: string): boolean {
-    try {
-      let changed = false
-      for (const tab of this.tabs.values()) {
-        if (isSourceDocumentTab(tab) && tab.documentId === documentId && tab.preview) {
-          tab.preview = false
-          changed = true
-        }
+    let changed = false
+    for (const tab of this.tabs.values()) {
+      if (isSourceDocumentTab(tab) && tab.documentId === documentId && tab.preview) {
+        tab.preview = false
+        changed = true
       }
-      return changed
-    } finally {
-      this.publish()
     }
+    if (changed) this.publish()
+    return changed
   }
 
   referencesDocument(documentId: string): boolean {

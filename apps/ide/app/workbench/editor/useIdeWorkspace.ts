@@ -21,7 +21,7 @@ import {
 import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './ideTabs'
 import type { TabStateStore } from './tabState'
 import { documentPathSuffix, normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
-import { languageFromPath } from '../codemirror/editorLanguage'
+import { languageFromPath } from '../codeEditor/editorLanguage'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 import { TabHost } from './tabHost'
 import {

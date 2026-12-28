@@ -112,8 +112,6 @@ export function useCanonicalFeaturePane(
             return {
               lspClient: context?.lspClient,
               lspUri: context?.lspUri,
-              colorMode: context?.colorMode,
-              theme: context?.theme,
               fontSize: context?.fontSize,
               tabSize: context?.tabSize,
               indentSpaces: context?.indentSpaces

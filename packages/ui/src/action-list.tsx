@@ -17,6 +17,7 @@ import { overlayStyles as styles } from './overlays.styles'
 import { MenuItemContent, menuItemDescribedBy } from './overlays/menu-entries'
 import { resolveMenuAction } from './overlays/menu-action'
 import type { MenuDensity, MenuItem } from './overlays/menu-types'
+import { classes } from './classes'
 
 const { Root, Item } = createParts(actionList, { root: 'div', item: 'button' })
 
@@ -118,10 +119,10 @@ export function ActionList(props: ActionListProps) {
         if (entry) enter(entry)
       }}
       onBack={back}
-      class={[
+      class={classes(
         'salp-action-list min-h-0 overflow-y-auto p-1 text-ui text-[var(--salp-text)]',
         props.class
-      ]}
+      )}
     >
       <Show when={branch().parents.length}>
         <Item

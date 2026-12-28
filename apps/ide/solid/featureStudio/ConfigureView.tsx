@@ -8,7 +8,8 @@ import {
   Select,
   SkeletonRows,
   ToolbarButton,
-  ToolbarToggleButton
+  ToolbarToggleButton,
+  classes
 } from '@salpland/ui'
 import type { FeatureBase, FeatureInspection } from '~/shared/featurePlanning'
 import type { FeatureStudio } from './createFeatureStudio'
@@ -54,12 +55,12 @@ export function ConfigureView(props: { studio: FeatureStudio; base: FeatureBase 
           </h1>
           <p
             id={reasonId}
-            class={[
+            class={classes(
               'truncate text-xs',
               studio.blocked() && !studio.busy()
                 ? 'text-[var(--salp-danger)]'
                 : 'text-[var(--salp-text-muted)]'
-            ]}
+            )}
             aria-live="polite"
           >
             {studio.blocked() ?? 'Nothing is written until you create it.'}

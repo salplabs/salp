@@ -11,6 +11,7 @@ import {
 } from '@ui-sdk/solid/command'
 import { Icon } from './primitives'
 import { controlStyles as c } from './controls.styles'
+import { classes } from './classes'
 
 export type QuickPickItem = {
   id: string
@@ -51,7 +52,7 @@ export function QuickPick<TItem extends QuickPickItem>(props: QuickPickProps<TIt
   const items = createMemo(() => props.sections.flatMap(section => section.items))
   return (
     <Command
-      class={['salp-quick-pick flex min-h-0 flex-col', props.class]}
+      class={classes('salp-quick-pick flex min-h-0 flex-col', props.class)}
       filter={false}
       query={props.query}
       onQueryChange={query => props.onQueryChange(query)}
@@ -61,7 +62,7 @@ export function QuickPick<TItem extends QuickPickItem>(props: QuickPickProps<TIt
       }}
     >
       <div class="flex items-center gap-2 border-b border-[var(--salp-border)] p-2">
-        <div class={[c.field, 'flex-1']} data-size="sm">
+        <div class={classes(c.field, 'flex-1')} data-size="sm">
           <div class={c.frame}>
             <CommandInput
               ref={(element: HTMLInputElement) => props.inputRef?.(element)}

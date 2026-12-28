@@ -7,7 +7,8 @@ import {
   ToolbarButton,
   ViewportBar,
   ViewportBarDivider,
-  ViewportSlot
+  ViewportSlot,
+  classes
 } from '@salpland/ui'
 import { createSignal, For, Show } from 'solid-js'
 import type { DialogueButton } from '../../../app/features/dialogue/model'
@@ -198,12 +199,12 @@ export function DialoguePreview(props: { api: DialogueController }) {
                                 class="min-w-0 flex-1 truncate text-sm font-semibold"
                               />
                               <span
-                                class={[
+                                class={classes(
                                   'hidden max-w-[45%] shrink-0 items-center gap-1 truncate text-3xs font-medium @sm:flex',
                                   outcome(button(), index).missing
                                     ? 'text-[#a8261b]'
                                     : 'text-[#4c4c4f]'
-                                ]}
+                                )}
                               >
                                 <Icon
                                   name={outcome(button(), index).icon}

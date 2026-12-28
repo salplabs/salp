@@ -1,7 +1,7 @@
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import type { FooterHintApi } from '~/workbench/panels/footerHints'
-import type { IdeLspWorkspace } from '~/workbench/lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import type { TextureSetupPayload } from './textureContracts'
 import type { TextureActionState } from './textureActions'
 
@@ -16,7 +16,7 @@ export type ImageEditPanelProps = {
   footerHints?: FooterHintApi | null
   /** Catalog schemas for the texture-set document come from the project language service. */
   lspConnection?: LanguageServerConnection | null
-  lspWorkspace?: IdeLspWorkspace | null
+  lspClient?: IdeLanguageClient | null
 }
 
 /** Events a Texture Studio pane sends to the IDE. */

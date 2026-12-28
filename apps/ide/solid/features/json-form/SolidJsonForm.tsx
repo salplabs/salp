@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { TreeOutline, type TreeOutlineNode } from '@salpland/ui'
+import { TreeOutline, type TreeOutlineNode, classes } from '@salpland/ui'
 import {
   emptyFormSchema,
   FormRowBuilder,
@@ -320,15 +320,17 @@ export function SolidJsonForm(props: SolidJsonFormProps) {
   )
   return (
     <FormContext value={context}>
-      <div class={['relative flex min-h-0 flex-col', { 'h-full': props.virtual }, props.class]}>
+      <div
+        class={classes('relative flex min-h-0 flex-col', { 'h-full': props.virtual }, props.class)}
+      >
         <div
           ref={element => {
             viewport = element
           }}
-          class={[
-            '@container',
-            { 'h-full min-h-0 overflow-auto': props.virtual, 'pb-20': !!floating() }
-          ]}
+          class={classes('@container', {
+            'h-full min-h-0 overflow-auto': props.virtual,
+            'pb-20': !!floating()
+          })}
           data-json-form-viewport
           onScroll={event => list.onScroll(event.currentTarget)}
         >

@@ -4,6 +4,7 @@ import { Input as UiInput } from '@ui-sdk/solid/input'
 import { ToolbarButton } from './toolbar'
 import { Icon } from './primitives'
 import { Collapsible } from './collapsible'
+import { classes } from './classes'
 
 export type ColorPickerProps = {
   value: string
@@ -49,10 +50,10 @@ export function ColorPicker(props: ColorPickerProps) {
   }
   return (
     <div
-      class={[
+      class={classes(
         'salp-color-picker flex flex-col gap-1.5 text-ui data-disabled:opacity-55 [&>span:first-child]:font-medium [&>span:first-child]:text-[var(--salp-text-highlighted)]',
         props.class
-      ]}
+      )}
       role="group"
       aria-label={props.label}
       data-disabled={props.disabled ? '' : undefined}
@@ -160,10 +161,10 @@ export function ChatMessages(props: {
   return (
     <div
       ref={viewport}
-      class={[
+      class={classes(
         'salp-chat-messages overflow-auto overscroll-contain rounded-md [scrollbar-width:thin] outline-none focus-visible:bg-[var(--salp-state-hover)] focus-visible:shadow-[var(--salp-shadow-raised)]',
         props.class
-      ]}
+      )}
       role="log"
       aria-label={props.label ?? 'Conversation'}
       aria-live="polite"

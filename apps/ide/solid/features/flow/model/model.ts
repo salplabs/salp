@@ -2,8 +2,8 @@ import type { JsonFormCommand } from '../../../../app/features/json-form/jsonFor
 import { createEffect, onCleanup, untrack } from '@solidjs/signals'
 import type { Signal as Ref, Accessor } from '@solidjs/signals'
 
-import type { CodeMirrorRuntimeInput } from '../../../../app/workbench/codemirror/runtime/types'
-import type { EditorLanguage } from '../../../../app/workbench/codemirror/editorLanguage'
+import type { CodeEditorInput } from '../../../../app/workbench/codeEditor/types'
+import type { EditorLanguage } from '../../../../app/workbench/codeEditor/editorLanguage'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import {
   createFlowController,
@@ -42,7 +42,7 @@ export type FlowCommands = {
   disconnect(id: string): void
   panels: EditorPanelCommands
   loadOptions: FlowController['loadOptions']
-  codeOptions(pointer: string, language: EditorLanguage): CodeMirrorRuntimeInput
+  codeOptions(pointer: string, language: EditorLanguage): CodeEditorInput
   commandForKey?: (event: KeyboardEvent) => JsonFormCommand | undefined
 }
 /** One view controller over the session's existing source/layout resources and transaction owner. */
@@ -51,8 +51,7 @@ export function createFlowNativeModel(
   current: () => boolean,
   codeOptions: FlowCommands['codeOptions'] = (_pointer, language) => ({
     modelValue: '',
-    language,
-    boundToDocumentResource: false
+    language
   }),
   commandForKey?: FlowCommands['commandForKey']
 ) {

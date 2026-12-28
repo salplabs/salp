@@ -5,6 +5,10 @@
   animation-duration: 320ms;
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
+/* The workbench stays usable while it fades. */
+::view-transition {
+  pointer-events: none;
+}
 :root {
   /* A warm paper canvas under white islands; the tint comes from the brand's deepest primary step. */
   --salp-canvas: color-mix(in oklab, var(--salp-surface) 92.5%, var(--salp-color-primary-950));

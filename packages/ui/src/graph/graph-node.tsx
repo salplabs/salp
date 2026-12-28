@@ -2,6 +2,7 @@ import { Show, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from '../primitives'
 import { graphStyles as s } from './graph.styles'
+import { classes } from '../classes'
 
 export type GraphPinShape = 'circle' | 'diamond' | 'arrow'
 export type GraphPinState = 'connecting' | 'compatible' | 'incompatible' | null
@@ -26,7 +27,7 @@ export function GraphPin(props: GraphPinProps) {
     <button
       {...rest}
       type="button"
-      class={[s.pin, 'group/pin']}
+      class={classes(s.pin, 'group/pin')}
       style={{ '--graph-pin': props.color }}
       data-side={props.side}
       data-state={props.state ?? undefined}
@@ -59,7 +60,7 @@ export type GraphRowProps = {
 /** One fixed-height row of a card. */
 export function GraphRow(props: GraphRowProps) {
   return (
-    <div class={[s.row, props.class]}>
+    <div class={classes(s.row, props.class)}>
       {props.input}
       <Show when={props.label}>
         <span class={s.rowLabel}>{props.label}</span>
@@ -135,7 +136,7 @@ export function GraphNode(props: GraphNodeProps) {
       role="group"
       tabindex={props.tabindex ?? 0}
       aria-label={props.ariaLabel}
-      class={[s.node, props.class]}
+      class={classes(s.node, props.class)}
       style={{
         left: `${props.x}px`,
         top: `${props.y}px`,

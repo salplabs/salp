@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { Toolbar, ToolbarButton, ToolbarToggleButton } from '../toolbar'
 import { prefersReducedMotion } from '../motion'
 import { createMorphMotion, morphBorders } from './animation'
+import { classes } from '../classes'
 
 export type MorphToolbarTool = {
   id: string
@@ -178,10 +179,10 @@ export function MorphToolbar(props: MorphToolbarProps) {
   const divider = () => (
     <span
       aria-hidden="true"
-      class={[
+      class={classes(
         'shrink-0 bg-[var(--salp-divider-color)]',
         vertical() ? 'my-0.5 h-px w-4' : 'mx-0.5 h-4 w-px'
-      ]}
+      )}
     />
   )
   const view = (visible: boolean) => [
@@ -196,7 +197,11 @@ export function MorphToolbar(props: MorphToolbarProps) {
       }}
       data-slot="morph-toolbar"
       data-expanded={expanded() ? '' : undefined}
-      class={['relative overflow-hidden rounded-xl', props.surfaceClass ?? SURFACE, props.class]}
+      class={classes(
+        'relative overflow-hidden rounded-xl',
+        props.surfaceClass ?? SURFACE,
+        props.class
+      )}
     >
       <Toolbar
         ref={(element: HTMLDivElement) => {

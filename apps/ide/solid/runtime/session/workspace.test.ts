@@ -4,10 +4,10 @@ import { createSignal } from '@solidjs/signals'
 import '../../../test/installIdeComposition'
 
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-import { EditorView } from '@codemirror/view'
+import { singleSelection, Text } from '@salpland/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCodeMirrorRuntime } from '~/workbench/codemirror/runtime/codeMirrorRuntime'
-import type { CodeMirrorRuntime } from '~/workbench/codemirror/runtime/types'
+import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
+import type { CodeEditorHost } from '~/workbench/codeEditor/types'
 import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { useWorkbenchEditorWorkspace } from '../editor/bridge'
@@ -346,7 +346,7 @@ describe('native editor controller bridge', () => {
     expect(bridge.snapshot[0]()!.groups.length).toBe(2)
   })
 
-  it('mounts the canonical CodeMirror binding in an externally owned native element and preserves edits, history and selection across switches', async () => {
+  it('mounts the canonical text binding in an externally owned native element and preserves edits, history and selection across switches', async () => {
     const fixture = await setup()
     const { documents, first, second, bridge } = fixture
     const groupId = documents.focusedGroupId()
@@ -361,7 +361,7 @@ describe('native editor controller bridge', () => {
     const release = bridge.services.group(groupId)!.bind({ tabs, insertLine, content, pane })
     cleanups.push(release)
     const service = bridge.services.group(groupId)!
-    let runtime: CodeMirrorRuntime | undefined
+    let host: CodeEditorHost | undefined
     let key: string | undefined
     let disconnect: (() => void) | undefined
     let binding = service.getNativePane()
@@ -370,51 +370,52 @@ describe('native editor controller bridge', () => {
       if (next?.type !== 'text') return
       if (key === next.key) {
         binding = next
-        runtime?.update()
+        host?.update()
         return
       }
-      runtime?.dispose()
+      host?.dispose()
       disconnect?.()
       binding = next
       key = next.key
-      runtime = createCodeMirrorRuntime({
-        input: () => (binding?.type === 'text' ? binding.options.input() : { modelValue: '' }),
+      host = createCodeEditor({
+        input: () => (binding?.type === 'text' ? binding.options.input() : {}),
         document: () => (binding?.type === 'text' ? binding.options.document?.() : undefined),
         viewState: () => (binding?.type === 'text' ? binding.options.viewState?.() : undefined)
       })
-      runtime.mount(pane)
-      disconnect = next.connect(runtime)
+      host.mount(pane)
+      disconnect = next.connect(host)
     }
     const unsubscribe = service.subscribeNativePane(sync)
     sync()
     cleanups.push(() => {
-      runtime?.dispose()
+      host?.dispose()
       disconnect?.()
       unsubscribe()
     })
     await flushPromises()
-    await vi.waitFor(() => expect(pane.querySelector('.cm-editor')).toBeTruthy())
-    const view = EditorView.findFromDOM(pane.querySelector('.cm-editor') as HTMLElement)!
-    expect(view.state.doc.toString()).toBe('{"two":2}')
-    view.dispatch({ changes: { from: 1, insert: ' ' }, selection: { anchor: 3 } })
+    await vi.waitFor(() => expect(pane.querySelector('.salp-code')).toBeTruthy())
+    const text = () => host!.editor!.document.text.toString()
+    expect(text()).toBe('{"two":2}')
+    const { model } = host!.editor!
+    model.edit({ changes: [{ from: 1, to: 1, insert: Text.of(' ') }] })
+    model.select(singleSelection(3))
     await fixture.editor[0]()!.flushTab(second.id)
     expect(documents.getResource(second.path)!.source.value).toBe('{ "two":2}')
     expect(documents.getResource(second.path)!.history.canUndo).toBe(true)
     bridge.services.group(groupId)!.select(first.id)
     await flushPromises()
-    expect(
-      EditorView.findFromDOM(pane.querySelector('.cm-editor') as HTMLElement)!.state.doc.toString()
-    ).toBe('{"one":1}')
+    expect(text()).toBe('{"one":1}')
     bridge.services.group(groupId)!.select(second.id)
     await flushPromises()
-    const restored = EditorView.findFromDOM(pane.querySelector('.cm-editor') as HTMLElement)!
-    expect(restored.state.doc.toString()).toBe('{ "two":2}')
-    expect(restored.state.selection.main.head).toBe(3)
+    expect(text()).toBe('{ "two":2}')
+    expect(host!.editor!.model.selection.ranges[0]!.head).toBe(3)
     fixture.editor[0]()!.getHistoryController()!.undo()
-    await vi.waitFor(() => expect(restored.state.doc.toString()).toBe('{"two":2}'))
-    expect(documents.getResource(second.path)!.source.value).toBe('{"two":2}')
+    await vi.waitFor(() => expect(text()).toBe('{"two":2}'))
+    await vi.waitFor(() =>
+      expect(documents.getResource(second.path)!.source.value).toBe('{"two":2}')
+    )
     fixture.editor[0]()!.getHistoryController()!.redo()
-    await vi.waitFor(() => expect(restored.state.doc.toString()).toBe('{ "two":2}'))
+    await vi.waitFor(() => expect(text()).toBe('{ "two":2}'))
     await fixture.editor[0]()!.saveTab(second.id)
     expect(fixture.saveText).toHaveBeenCalledWith(second.path, '{ "two":2}')
     expect(documents.getResource(second.path)!.dirty.value).toBe(false)

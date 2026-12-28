@@ -1,0 +1,184 @@
+import { createEffect } from '@solidjs/signals'
+import { EditorModel, singleSelection } from '@salpland/pegea'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDocumentResource } from '../resources/editorResources'
+import { whenSettled } from '~/runtime/settled'
+import { trackLifetimes } from '../../../test/lifetimes'
+
+const newLifetime = trackLifetimes()
+
+const parse = async (source: string) => JSON.parse(source) as unknown
+
+async function open(source: string, options = {}) {
+  const overlays: { source: string; dirty: boolean }[] = []
+  const resource = createDocumentResource({
+    identity: 'a.json',
+    initialSource: source,
+    parse,
+    onOverlay: overlay => void overlays.push(overlay),
+    ...options
+  })
+  await resource.flush()
+  const model = new EditorModel(resource.document)
+  const type = (at: number, text: string, group = 'type') =>
+    model.edit({
+      changes: [{ from: at, to: at, insert: model.text.create(text) }],
+      selection: singleSelection(at + text.length),
+      group
+    })
+  return { resource, model, overlays, type }
+}
+
+afterEach(() => vi.useRealTimers())
+
+describe('editing the text of a document directly', () => {
+  it('changes the draft in the same call and publishes it once typing pauses', async () => {
+    const { resource, model, overlays, type } = await open('[1]')
+    const { revision } = resource.snapshot()
+    type(2, '2')
+    type(3, '3')
+    expect(resource.snapshot()).toMatchObject({
+      source: '[123]',
+      dirty: true,
+      revision: revision + 2,
+      parsed: [1]
+    })
+    expect(resource.hasUnsavedChanges!()).toBe(true)
+    expect(overlays).toEqual([])
+    await resource.flushEdits()
+    expect(overlays).toEqual([{ source: '[123]', dirty: true }])
+    expect(resource.snapshot().parsed).toEqual([123])
+    expect(resource.source.value).toBe('[123]')
+
+    expect(model.undo()).toBe(true)
+    expect(resource.snapshot()).toMatchObject({ source: '[1]', dirty: false })
+    expect(resource.history.canUndo).toBe(false)
+    model.redo()
+    expect(resource.snapshot()).toMatchObject({ source: '[123]', dirty: true })
+    resource.dispose()
+  })
+
+  it('shares one undo history with edits from elsewhere', async () => {
+    const { resource, model, type } = await open('[1]')
+    type(2, '2')
+    await resource.commit('[12,5]')
+    expect(model.text.toString()).toBe('[12,5]')
+    type(5, '6')
+    model.undo()
+    expect(model.text.toString()).toBe('[12,5]')
+    await resource.undo()
+    expect(model.text.toString()).toBe('[12]')
+    model.undo()
+    expect(model.text.toString()).toBe('[1]')
+    await resource.redo()
+    model.redo()
+    await resource.redo()
+    expect(resource.snapshot().source).toBe('[12,56]')
+    resource.dispose()
+  })
+
+  it('refuses a commit that was made for an older text', async () => {
+    let finish = () => {}
+    const { resource, type } = await open('[1]', {
+      parse: (source: string) =>
+        source === '[9]' ? new Promise(resolve => (finish = () => resolve([9]))) : parse(source)
+    })
+    const commit = resource.commit('[9]')
+    await vi.waitFor(() => expect(finish).not.toThrow())
+    await Promise.resolve()
+    type(2, '2')
+    finish()
+    expect(await commit).toBe(false)
+    expect(resource.snapshot().source).toBe('[12]')
+    resource.dispose()
+  })
+
+  it('refuses edits of a read-only file', async () => {
+    const { resource, model, type } = await open('[1]', { readonly: () => true })
+    expect(type(2, '2')).toBe(false)
+    expect(model.text.toString()).toBe('[1]')
+    resource.dispose()
+  })
+
+  it('saves with the line ending of the file', async () => {
+    let saved = ''
+    const { resource, model, type } = await open('[\r\n1\r\n]', {
+      save: async () => void (saved = resource.snapshot().source)
+    })
+    expect(model.text.toString()).toBe('[\n1\n]')
+    type(3, '2')
+    expect(await resource.save()).toBe(true)
+    expect(saved).toBe('[\r\n12\r\n]')
+    // Only the line ending differs, which is an edit as well.
+    await resource.commit('[\n12\n]')
+    expect(resource.snapshot()).toMatchObject({ source: '[\n12\n]', dirty: true })
+    await resource.undo()
+    expect(resource.snapshot()).toMatchObject({ source: '[\r\n12\r\n]', dirty: false })
+    resource.dispose()
+  })
+
+  it('keeps text around an edit that has no undo step', async () => {
+    const { resource, model, type } = await open('[1]')
+    type(2, '2')
+    await resource.commit('[ 12 ]', { addHistory: false })
+    expect(resource.history.undoSize).toBe(1)
+    model.undo()
+    expect(model.text.toString()).toBe('[1]')
+    model.redo()
+    expect(model.text.toString()).toBe('[ 12 ]')
+    resource.dispose()
+  })
+
+  it('turns a new version on disk into a conflict when someone typed meanwhile', async () => {
+    let finish = () => {}
+    const { resource, type } = await open('[1]', {
+      parse: (source: string) =>
+        source === '[7]' ? new Promise(resolve => (finish = () => resolve([7]))) : parse(source)
+    })
+    const applied = resource.applyExternal('[7]')
+    await new Promise(resolve => setTimeout(resolve))
+    type(2, '2')
+    finish()
+    expect(await applied).toBe('conflict')
+    expect(resource.snapshot()).toMatchObject({ source: '[12]', externalSourceText: '[7]' })
+    resource.dispose()
+  })
+
+  it('starts a new undo step after a pause and after moving the caret', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1000)
+    const { resource, model, type } = await open('[1]')
+    type(2, '2')
+    vi.spyOn(performance, 'now').mockReturnValue(2000)
+    type(3, '3')
+    model.select(singleSelection(1))
+    type(4, '4')
+    expect(resource.history.undoSize).toBe(3)
+    vi.restoreAllMocks()
+    resource.dispose()
+  })
+
+  it('tells menus when undo becomes possible, not about every key', async () => {
+    const { resource, model, type } = await open('[1]')
+    const lifetime = newLifetime()
+    const seen: string[] = []
+    lifetime.run(() =>
+      createEffect(
+        () => `${resource.history.canUndo} ${resource.history.canRedo}`,
+        moves => void seen.push(moves)
+      )
+    )
+    await whenSettled()
+    for (const at of [2, 3, 4]) {
+      type(at, '1')
+      await resource.flushEdits()
+      await whenSettled()
+    }
+    expect(seen).toEqual(['false false', 'true false'])
+    model.undo()
+    await resource.flushEdits()
+    await whenSettled()
+    expect(seen).toEqual(['false false', 'true false', 'false true'])
+    lifetime.dispose()
+    resource.dispose()
+  })
+})

@@ -462,12 +462,12 @@ describe('Copy ownership for selected UI text', () => {
     expect(await f.ideActions.run('work.copy')).toBe(false)
   })
 
-  it('keeps selected CodeMirror text with the editor clipboard', async () => {
+  it('keeps selected code editor text with the editor clipboard', async () => {
     const f = selectedOutput()
     const editor = document.createElement('div')
-    editor.className = 'cm-editor'
+    editor.className = 'salp-code'
     const content = document.createElement('div')
-    content.className = 'cm-content'
+    content.className = 'salp-code-content'
     f.output.replaceWith(editor)
     editor.append(content)
     content.append(f.output)
@@ -489,12 +489,12 @@ describe('Copy ownership for selected UI text', () => {
       vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
       const f = selectedOutput()
       const editor = document.createElement('div')
-      editor.className = 'cm-editor'
+      editor.className = 'salp-code'
       const content = document.createElement('div')
-      content.className = 'cm-content'
+      content.className = 'salp-code-content'
       content.tabIndex = 0
       const hover = document.createElement('div')
-      hover.className = 'cm-tooltip cm-tooltip-hover'
+      hover.className = 'salp-popup'
       hover.textContent = 'Hover documentation selected for copying'
       f.output.replaceWith(editor)
       editor.append(content, hover)
@@ -591,10 +591,10 @@ describe('standard Edit commands in form inputs', () => {
     expect(f.pasteClipboard).toHaveBeenCalledOnce()
   })
 
-  it('keeps CodeMirror clipboard ownership with the canonical editor handle', async () => {
+  it('keeps code editor clipboard ownership with the canonical editor handle', async () => {
     const f = inputFixture('textarea')
     const mirror = document.createElement('div')
-    mirror.className = 'cm-editor'
+    mirror.className = 'salp-code'
     document.body.append(mirror)
     mirror.append(f.input)
     await whenSettled()
@@ -609,14 +609,14 @@ describe('standard Edit commands in form inputs', () => {
   })
 
   it.each(['MacIntel', 'Win32'])(
-    'leaves the paste shortcut to the focused CodeMirror editor on %s',
+    'leaves the paste shortcut to the focused code editor editor on %s',
     async platform => {
       vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
       const f = inputFixture()
       const editor = document.createElement('div')
-      editor.className = 'cm-editor'
+      editor.className = 'salp-code'
       const content = document.createElement('div')
-      content.className = 'cm-content'
+      content.className = 'salp-code-content'
       content.tabIndex = 0
       editor.append(content)
       document.body.append(editor)

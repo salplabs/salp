@@ -42,7 +42,7 @@ it('keeps an immediate transaction draft and publishes an atomic native document
     revision: before.revision + 1
   })
   expect(resource.read()).toBe(before)
-  expect(resource.canStageSource(before.revision, '2')).toBe(false)
+  expect(resource.canStageSource(before.revision)).toBe(false)
   await resource.publishSource()
   expect(resource.read()).toMatchObject({ source: '1', parsed: 1, dirty: true })
   expect(resource.history).toBe(history)

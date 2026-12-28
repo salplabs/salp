@@ -1,160 +1,81 @@
-type LspMessagePriority = 'sync' | 'interactive' | 'background'
+import type { MessageInfo, ServerMessage } from '@salpland/pegea-lsp'
 
 type LspSendQueueOptions = {
-  /** Deliver terminal responses for work cancelled before it reaches the host. */
-  onResponse: (response: string) => void
+  /** Gets the answers to requests that were cancelled before they reached the host. */
+  onResponse: (response: ServerMessage) => void
   /** Stop accepting work when one host IPC call never settles. */
   executionTimeoutMs?: number
   /** Called once after the queue becomes unusable. */
   onFailure?: (error: Error) => void
 }
 
-type QueuedMessage = {
-  message: string
-  priority: LspMessagePriority
-  /** Order of document-sync messages, for `whenSynchronized`. */
-  syncSeq?: number
-  requestId?: string
-  uri?: string
-  backgroundKey?: string
-}
+type QueuedMessage = { readonly message: string; readonly info: MessageInfo }
 
-type ParsedLspMessage = {
-  method?: unknown
-  id?: unknown
-  params?: {
-    id?: unknown
-    textDocument?: { uri?: unknown }
-  }
-}
-
-function requestKey(value: unknown): string | undefined {
-  if (typeof value === 'string' || typeof value === 'number') {
-    return JSON.stringify(value)
-  }
-  return undefined
-}
-
-function parseLspMessage(message: string): ParsedLspMessage | null {
-  try {
-    return JSON.parse(message) as ParsedLspMessage
-  } catch {
-    return null
-  }
-}
-
-export function lspMessagePriority(
-  message: string,
-  parsed?: ParsedLspMessage | null
-): LspMessagePriority {
-  const value = parsed === undefined ? parseLspMessage(message) : parsed
-  if (!value) return 'interactive'
-  const method = typeof value.method === 'string' ? value.method : ''
-  if (
-    method === 'initialize' ||
-    method === 'initialized' ||
-    method === 'shutdown' ||
-    method === 'exit' ||
-    method === 'textDocument/didOpen' ||
-    method === 'textDocument/didChange' ||
-    method === 'textDocument/didClose' ||
-    method === 'textDocument/didSave' ||
-    method === 'workspace/didChangeConfiguration' ||
-    method === 'workspace/didChangeWatchedFiles'
-  ) {
-    return 'sync'
-  }
-  if (isBackgroundMethod(method)) {
-    return 'background'
-  }
-  return 'interactive'
-}
-
-function messageRequestId(parsed: ParsedLspMessage | null): string | undefined {
-  if (!parsed) return undefined
-  if (parsed.method === '$/cancelRequest') {
-    return requestKey(parsed.params?.id)
-  }
-  // Replies to server-initiated requests have a separate ID namespace and
-  // must never be mistaken for cancellable client requests.
-  return typeof parsed.method === 'string' ? requestKey(parsed.id) : undefined
-}
-
-function messageUri(parsed: ParsedLspMessage | null): string | undefined {
-  const uri = parsed?.params?.textDocument?.uri
-  return typeof uri === 'string' ? uri : undefined
-}
-
-function isBackgroundMethod(method: string): boolean {
-  return (
-    method === 'textDocument/semanticTokens/full' ||
-    method === 'textDocument/semanticTokens/full/delta' ||
-    method === 'textDocument/semanticTokens/range' ||
-    method === 'textDocument/documentLink' ||
-    method === 'textDocument/foldingRange' ||
-    method === 'textDocument/inlayHint' ||
-    method === 'textDocument/documentColor'
-  )
-}
-
-function backgroundKey(parsed: ParsedLspMessage | null): string | undefined {
-  const method = typeof parsed?.method === 'string' ? parsed.method : undefined
-  if (!method) return undefined
-  return method.startsWith('textDocument/semanticTokens/') ? 'semanticTokens' : method
-}
-
-function isCancelRequest(parsed: ParsedLspMessage | null): boolean {
-  return parsed?.method === '$/cancelRequest'
-}
+/** Messages that change what the server knows. Queries outside of the queue wait for them. */
+const SYNCHRONIZING = new Set([
+  'initialize',
+  'initialized',
+  'shutdown',
+  'exit',
+  'textDocument/didOpen',
+  'textDocument/didChange',
+  'textDocument/didClose',
+  'textDocument/didSave',
+  'workspace/didChangeConfiguration',
+  'workspace/didChangeWatchedFiles'
+])
 
 /**
- * Serialize LSP messages while allowing interactive work to pass queued
- * background requests. Document-sync messages remain ordered with one
- * another and therefore form the barrier before a request for the new text.
+ * Requests nobody waits for. Whoever asks again cancels the older one: here, it could as well be of
+ * another editor that shows the same file.
+ */
+const BACKGROUND = new Set([
+  'textDocument/semanticTokens/full',
+  'textDocument/semanticTokens/full/delta',
+  'textDocument/semanticTokens/range',
+  'textDocument/documentLink',
+  'textDocument/foldingRange',
+  'textDocument/inlayHint',
+  'textDocument/documentColor'
+])
+
+const CANCEL = '$/cancelRequest'
+
+/**
+ * Sends LSP messages in order, except that background requests let everything else pass.
  *
- * Synchronization and interactive messages are handed to `execute` together,
- * which keeps completion from paying one IPC hop for didChange and another
- * for the request. Background requests run separately, one at a time, so a
- * slow folding/link/token pass cannot delay delivery of foreground responses.
- * New messages arriving mid-drain join the next priority-selected batch.
+ * Messages that are waiting go to `execute` together, so a completion does not pay one call for
+ * the edit and another for the request. Background requests go one at a time, so a slow one cannot
+ * hold back the answers to others.
  */
 export class LspSendQueue {
-  private readonly pending: QueuedMessage[] = []
-  private running = false
-  private drainScheduled = false
-  private failed = false
+  private foreground: QueuedMessage[] = []
+  private readonly background: QueuedMessage[] = []
+  private isRunning = false
+  private isScheduled = false
   private failure: Error | null = null
-  private lastSyncSeq = 0
-  private deliveredSyncSeq = 0
-  private syncWaiters: Array<{ seq: number; resolve: () => void; reject: (error: Error) => void }> =
-    []
+  private admittedSyncs = 0
+  private deliveredSyncs = 0
+  private waiters: { seq: number; resolve: () => void; reject: (error: Error) => void }[] = []
 
   constructor(
     private readonly execute: (messages: string[]) => Promise<void>,
     private readonly options: LspSendQueueOptions
   ) {}
 
-  send(message: string): void {
-    if (this.failed) return
-    const parsed = parseLspMessage(message)
-    const priority = lspMessagePriority(message, parsed)
-    const requestId = messageRequestId(parsed)
-    if (isCancelRequest(parsed) && requestId) {
-      // The host has never seen queued work, so cancellation can complete
-      // locally without consuming an IPC call or a server analysis pass.
-      if (this.cancelQueued(queued => queued.requestId === requestId)) return
-    } else if (priority === 'background') {
-      this.supersedeBackground(messageUri(parsed), backgroundKey(parsed), requestId)
+  send(message: string, info: MessageInfo): void {
+    if (this.failure) return
+    const { method } = info
+    if (method === CANCEL) {
+      // The host has never seen a request that still waits, so nothing has to be sent.
+      const isRequest = (queued: QueuedMessage) =>
+        queued.info.id === info.id && queued.info.method !== CANCEL
+      if (this.cancelQueued(this.background, isRequest)) return
+      if (this.cancelQueued(this.foreground, isRequest)) return
     }
-    this.pending.push({
-      message,
-      priority,
-      syncSeq: priority === 'sync' ? ++this.lastSyncSeq : undefined,
-      requestId: isCancelRequest(parsed) ? undefined : requestId,
-      uri: messageUri(parsed),
-      backgroundKey: priority === 'background' ? backgroundKey(parsed) : undefined
-    })
-    this.scheduleDrain()
+    if (SYNCHRONIZING.has(method)) this.admittedSyncs++
+    ;(BACKGROUND.has(method) ? this.background : this.foreground).push({ message, info })
+    this.schedule()
   }
 
   /**
@@ -164,139 +85,91 @@ export class LspSendQueue {
    */
   whenSynchronized(): Promise<void> {
     if (this.failure) return Promise.reject(this.failure)
-    const seq = this.lastSyncSeq
-    if (this.deliveredSyncSeq >= seq) return Promise.resolve()
-    return new Promise((resolve, reject) => this.syncWaiters.push({ seq, resolve, reject }))
+    const seq = this.admittedSyncs
+    if (this.deliveredSyncs >= seq) return Promise.resolve()
+    return new Promise((resolve, reject) => this.waiters.push({ seq, resolve, reject }))
   }
 
   /** Revision of document synchronization admitted to this queue. */
   get syncRevision(): number {
-    return this.lastSyncSeq
+    return this.admittedSyncs
   }
 
-  get pendingCount(): number {
-    return this.failed ? 0 : this.pending.length + Number(this.running)
-  }
-
-  /** Test hook: number of messages waiting, excluding any in-flight batch. */
+  /** How many messages wait, without those that are on their way. */
   get queuedCount(): number {
-    return this.pending.length
+    return this.foreground.length + this.background.length
   }
 
-  private cancelQueued(matches: (queued: QueuedMessage) => boolean): boolean {
-    const cancelled: QueuedMessage[] = []
-    for (let index = this.pending.length - 1; index >= 0; index--) {
-      const queued = this.pending[index]!
-      if (queued.requestId !== undefined && matches(queued)) {
-        this.pending.splice(index, 1)
-        cancelled.push(queued)
-      }
-    }
-    for (const queued of cancelled) {
-      this.options.onResponse(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: JSON.parse(queued.requestId!),
-          error: { code: -32800, message: 'Request cancelled before dispatch' }
-        })
-      )
-    }
-    return cancelled.length > 0
+  private cancelQueued(
+    queue: QueuedMessage[],
+    matches: (queued: QueuedMessage) => boolean
+  ): boolean {
+    const index = queue.findIndex(matches)
+    if (index < 0) return false
+    const [{ info }] = queue.splice(index, 1) as [QueuedMessage]
+    this.options.onResponse({
+      id: info.id,
+      error: { code: -32800, message: 'Request cancelled before dispatch' }
+    })
+    return true
   }
 
-  private supersedeBackground(
-    uri: string | undefined,
-    key: string | undefined,
-    requestId: string | undefined
-  ): void {
-    if (!uri || !key || !requestId) return
-    this.cancelQueued(
-      queued =>
-        queued.priority === 'background' && queued.uri === uri && queued.backgroundKey === key
-    )
-  }
-
-  private nextBatch(): QueuedMessage[] {
-    // Preserve the causal order of synchronization and interactive messages.
-    // Only background requests may move behind foreground work. This means a
-    // didChange queued before completion remains its barrier, while a later
-    // didChange can never be pulled ahead of an already-issued request.
-    const foreground = this.pending.filter(({ priority }) => priority !== 'background')
-    if (foreground.length > 0) {
-      const background = this.pending.filter(({ priority }) => priority === 'background')
-      this.pending.length = 0
-      this.pending.push(...background)
-      return foreground
-    }
-    const background = this.pending.shift()
-    return background ? [background] : []
-  }
-
-  private scheduleDrain(): void {
-    if (this.running || this.drainScheduled) return
-    this.drainScheduled = true
+  private schedule(): void {
+    if (this.isRunning || this.isScheduled) return
+    this.isScheduled = true
     queueMicrotask(() => {
-      this.drainScheduled = false
+      this.isScheduled = false
       void this.drain()
     })
   }
 
   private async drain(): Promise<void> {
-    if (this.running || this.failed) return
-    this.running = true
+    if (this.isRunning) return
+    this.isRunning = true
     try {
-      while (!this.failed && this.pending.length > 0) {
-        const queued = this.nextBatch()
-        if (queued.length === 0) break
-        await this.executeWithTimeout(queued.map(({ message }) => message))
-        this.markDelivered(queued)
+      while (!this.failure && this.queuedCount) {
+        const isForeground = this.foreground.length > 0
+        const batch = isForeground ? this.foreground : [this.background.shift()!]
+        if (isForeground) this.foreground = []
+        await this.executeWithTimeout(batch.map(({ message }) => message))
+        if (isForeground) this.delivered(batch)
       }
     } catch (error) {
       this.fail(error)
     } finally {
-      this.running = false
-      if (!this.failed && this.pending.length > 0) this.scheduleDrain()
+      this.isRunning = false
     }
   }
 
-  private markDelivered(batch: QueuedMessage[]): void {
-    for (const { syncSeq } of batch) {
-      if (syncSeq !== undefined) this.deliveredSyncSeq = Math.max(this.deliveredSyncSeq, syncSeq)
-    }
-    const ready = this.syncWaiters.filter(waiter => waiter.seq <= this.deliveredSyncSeq)
-    this.syncWaiters = this.syncWaiters.filter(waiter => waiter.seq > this.deliveredSyncSeq)
-    for (const waiter of ready) waiter.resolve()
+  private delivered(batch: readonly QueuedMessage[]): void {
+    for (const { info } of batch) if (SYNCHRONIZING.has(info.method)) this.deliveredSyncs++
+    if (!this.waiters.length) return
+    const { waiters } = this
+    this.waiters = waiters.filter(({ seq }) => seq > this.deliveredSyncs)
+    for (const { seq, resolve } of waiters) if (seq <= this.deliveredSyncs) resolve()
   }
 
   private async executeWithTimeout(messages: string[]): Promise<void> {
-    const timeoutMs = this.options.executionTimeoutMs
-    if (timeoutMs === undefined || timeoutMs <= 0) {
-      await this.execute(messages)
-      return
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined
+    const { executionTimeoutMs } = this.options
+    if (!executionTimeoutMs) return this.execute(messages)
+    const { promise: stalled, reject } = Promise.withResolvers<never>()
+    const timer = setTimeout(
+      () => reject(new Error(`LSP transport stalled for ${executionTimeoutMs}ms`)),
+      executionTimeoutMs
+    )
     try {
-      await Promise.race([
-        this.execute(messages),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`LSP transport stalled for ${timeoutMs}ms`)),
-            timeoutMs
-          )
-        })
-      ])
+      await Promise.race([this.execute(messages), stalled])
     } finally {
-      if (timer !== undefined) clearTimeout(timer)
+      clearTimeout(timer)
     }
   }
 
-  private fail(error: unknown): void {
-    if (this.failed) return
-    this.failed = true
-    this.pending.length = 0
-    const normalized = error instanceof Error ? error : new Error(String(error))
-    this.failure = normalized
-    for (const waiter of this.syncWaiters.splice(0)) waiter.reject(normalized)
-    this.options.onFailure?.(normalized)
+  private fail(cause: unknown): void {
+    if (this.failure) return
+    this.failure = cause instanceof Error ? cause : new Error(String(cause))
+    this.foreground = []
+    this.background.length = 0
+    for (const waiter of this.waiters.splice(0)) waiter.reject(this.failure)
+    this.options.onFailure?.(this.failure)
   }
 }

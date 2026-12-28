@@ -105,9 +105,10 @@ export function createParticleTraces(options: {
       life[1](null)
       return
     }
-    const { Group } = await import('three')
-    const { traceParticleEffect, traceParticlePath } =
-      await import('@salpland/particle-renderer/three')
+    const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
+      import('three'),
+      import('@salpland/particle-renderer/three')
+    ])
     if (token !== generation) return
     const locator = options.locator()
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))

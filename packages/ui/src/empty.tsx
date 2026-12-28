@@ -1,6 +1,7 @@
 import { children, createUniqueId, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon } from './primitives'
+import { classes } from './classes'
 
 export type EmptyProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'> & {
   title?: JSX.Element
@@ -47,13 +48,13 @@ export function Empty(props: EmptyProps) {
   return (
     <div
       {...rest}
-      class={[
+      class={classes(
         'salp-empty text-[var(--salp-text-muted)]',
         variants[variant()],
         variant() === 'sidebar' &&
           (props.icon ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)]'),
         props.class
-      ]}
+      )}
       data-variant={variant()}
       data-tone={props.tone ?? 'neutral'}
       data-compact={props.compact ? '' : undefined}
@@ -67,7 +68,7 @@ export function Empty(props: EmptyProps) {
     >
       {props.icon && (
         <span
-          class={[
+          class={classes(
             'grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--salp-surface-elevated)] text-[var(--salp-text-dimmed)]',
             {
               'size-8!': props.compact || inlineRow(),
@@ -76,7 +77,7 @@ export function Empty(props: EmptyProps) {
               'bg-[color-mix(in_srgb,var(--salp-danger)_10%,transparent)]! text-[var(--salp-danger)]!':
                 props.tone === 'danger'
             }
-          ]}
+          )}
           data-slot="icon"
           aria-hidden="true"
         >
@@ -84,13 +85,10 @@ export function Empty(props: EmptyProps) {
         </span>
       )}
       <div
-        class={[
-          'min-w-0',
-          {
-            'flex-1': inlineRow() && variant() !== 'sidebar',
-            'self-center': variant() === 'sidebar'
-          }
-        ]}
+        class={classes('min-w-0', {
+          'flex-1': inlineRow() && variant() !== 'sidebar',
+          'self-center': variant() === 'sidebar'
+        })}
         data-slot="content"
       >
         {title() != null && (
@@ -105,10 +103,10 @@ export function Empty(props: EmptyProps) {
         {description() != null && (
           <p
             id={`${id}-description`}
-            class={[
+            class={classes(
               'text-xs leading-relaxed',
               inlineRow() ? 'mt-0.5 max-w-prose' : 'mt-1 max-w-64'
-            ]}
+            )}
             data-slot="description"
           >
             {description()}
@@ -118,15 +116,12 @@ export function Empty(props: EmptyProps) {
       </div>
       {actions() != null && (
         <div
-          class={[
-            'flex gap-1.5',
-            {
-              'mt-1': !inlineRow(),
-              'flex-wrap items-center': true,
-              'justify-center': !inlineRow() && variant() !== 'sidebar',
-              'col-start-2': variant() === 'sidebar' && !!props.icon
-            }
-          ]}
+          class={classes('flex gap-1.5', {
+            'mt-1': !inlineRow(),
+            'flex-wrap items-center': true,
+            'justify-center': !inlineRow() && variant() !== 'sidebar',
+            'col-start-2': variant() === 'sidebar' && !!props.icon
+          })}
           data-slot="actions"
         >
           {actions()}

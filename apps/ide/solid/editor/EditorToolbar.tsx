@@ -1,6 +1,6 @@
 import { useEditorServices } from './useEditorServices'
 import { createMemo, For, Show } from 'solid-js'
-import { Divider, Icon, Input, Select, ToggleGroup, ToolbarRow } from '@salpland/ui'
+import { Divider, Icon, Input, Select, ToggleGroup, ToolbarRow, classes } from '@salpland/ui'
 import type { EditorGroupServices, EditorGroupSnapshot } from './contracts'
 import { EditorToolbarAction } from './EditorToolbarAction'
 
@@ -51,14 +51,14 @@ export function EditorToolbar(props: {
             <ToggleGroup
               ariaLabel={group().label ?? 'Editor actions'}
               density="compact"
-              class={[
+              class={classes(
                 'min-w-0',
                 group().placement === 'end'
                   ? group().id === firstEnd()
                     ? 'ms-auto shrink-0'
                     : 'shrink-0'
                   : 'overflow-x-auto [scrollbar-width:none]'
-              ]}
+              )}
             >
               <For each={group().entries} keyed={entry => entry.id}>
                 {entry => (

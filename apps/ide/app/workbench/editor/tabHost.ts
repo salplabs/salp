@@ -104,23 +104,23 @@ export class TabHost {
     this.pinConfiguredTab = pin
   }
 
+  /** Runs for every edit, so it leaves at the flag that nearly all tabs have already lost. */
   private pinResourceViews(resource: AnyEditorResource): void {
-    const views = new Map(
-      [...this.tabs(), ...[...this.instances.values()].map(instance => instance.tab)].map(tab => [
-        tab.id,
-        tab
-      ])
+    for (const tab of this.tabs()) if (tab.preview) this.pinResourceView(tab, resource)
+    for (const { tab } of this.instances.values())
+      if (tab.preview) this.pinResourceView(tab, resource)
+  }
+
+  private pinResourceView(tab: IdeTab, resource: AnyEditorResource): void {
+    if (!isEditableTab(tab)) return
+    if (
+      !this.instances.get(tab.id)?.resources.includes(resource) &&
+      !this.dormantResources(tab).includes(resource)
     )
-    for (const tab of views.values()) {
-      if (!isEditableTab(tab)) continue
-      if (
-        !this.instances.get(tab.id)?.resources.includes(resource) &&
-        !this.dormantResources(tab).includes(resource)
-      )
-        continue
-      tab.preview = false
-      this.pinConfiguredTab?.(tab.id)
-    }
+      return
+    // Before the flag changes, so that the layout notices.
+    this.pinConfiguredTab?.(tab.id)
+    tab.preview = false
   }
 
   configureRegistry(registry: EditorDefinitionRegistry): void {
@@ -257,7 +257,7 @@ export class TabHost {
   ): T {
     const existing = this.documentResources.get(documentId)
     if (existing) return existing.resource as T
-    const handle = this.resources.acquire(identity, factory)
+    const handle = this.resources.acquire(identity, factory, true)
     this.documentResources.set(documentId, handle as EditorResourceHandle<AnyEditorResource>)
     const resource = handle.resource
     if (resource.kind === 'document') {
@@ -382,7 +382,10 @@ export class TabHost {
       existing?.dispose()
       viewState = this.state.getOrCreate.bind(this.state)(tab.id, {
         version: 1,
-        create: () => definition.createViewState(tab)
+        create: () => definition.createViewState(tab),
+        place: isSourceDocumentTab(tab)
+          ? `${tab.kind}:${normalizeDocumentPath(tab.path)}`
+          : undefined
       })
     } catch (error) {
       try {
@@ -422,6 +425,7 @@ export class TabHost {
       updateViewState: edit => {
         if (!disposed) this.state.mutate(tab.id, edit)
       },
+      connectViewState: read => (disposed ? () => {} : this.state.connect(tab.id, read)),
       snapshotViewState: () => snapshotViewState() ?? viewState,
       resources,
       context: setup.context,

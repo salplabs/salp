@@ -916,7 +916,7 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
         ),
         (
             "compiled/packSpider/symbolGroups.json",
-            Some(r#"{"version":1,"value":{"file_types":["entity"],"cache_keys":["id"],"group":[0],"group_offs":[0,3],"group_nodes":[0],"ownership_offs":[0,0],"ownership_nodes":[]}}"#.as_bytes()),
+            Some(r#"{"version":2,"value":{"file_types":["entity"],"cache_keys":["id"],"declarations":[true],"group":[0],"group_offs":[0,3],"group_nodes":[0],"ownership_offs":[0,0],"ownership_nodes":[]}}"#.as_bytes()),
             "invalid group table",
         ),
         (

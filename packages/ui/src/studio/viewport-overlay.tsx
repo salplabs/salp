@@ -1,3 +1,4 @@
+import { classes } from '../classes'
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, type Tone } from '../primitives'
@@ -19,18 +20,21 @@ export type ViewportBarProps = {
 
 /** Translucent control bar floating over a 3D viewport. */
 export function ViewportBar(props: ViewportBarProps) {
-  const classes = () =>
-    `${VIEWPORT_GLASS} flex min-h-8 min-w-0 ${props.nowrap ? 'flex-nowrap' : 'flex-wrap'} items-center gap-1 rounded-lg px-1 py-0.5 text-xs text-[var(--salp-text)] ${props.class ?? ''}`
+  const barClass = () =>
+    classes(
+      `${VIEWPORT_GLASS} flex min-h-8 min-w-0 ${props.nowrap ? 'flex-nowrap' : 'flex-wrap'} items-center gap-1 rounded-lg px-1 py-0.5 text-xs text-[var(--salp-text)]`,
+      props.class
+    )
   return (
     <Show
       when={props.role !== 'group'}
       fallback={
-        <div role="group" aria-label={props.ariaLabel} class={classes()}>
+        <div role="group" aria-label={props.ariaLabel} class={barClass()}>
           {props.children}
         </div>
       }
     >
-      <Toolbar ariaLabel={props.ariaLabel} class={classes()}>
+      <Toolbar ariaLabel={props.ariaLabel} class={barClass()}>
         {props.children}
       </Toolbar>
     </Show>
@@ -50,13 +54,13 @@ export function ViewportBarLabel(props: {
 }) {
   return (
     <span
-      class={[
+      class={classes(
         'flex shrink-0 items-center gap-1.5 px-1 font-medium',
         props.tone === 'primary'
           ? 'text-[var(--salp-accent)]'
           : 'text-[var(--salp-text-highlighted)]',
         props.class
-      ]}
+      )}
     >
       <Show when={props.icon}>
         <Icon name={props.icon!} size="sm" class="text-[var(--salp-accent)]" />
@@ -97,7 +101,10 @@ export function ViewportSlot(props: {
     <div
       data-slot="viewport-slot"
       data-position={props.position}
-      class={`pointer-events-none absolute z-20 flex max-w-[calc(100%-1rem)] flex-col gap-1.5 [&>*]:pointer-events-auto ${SLOT[props.position]} ${props.class ?? ''}`}
+      class={classes(
+        `pointer-events-none absolute z-20 flex max-w-[calc(100%-1rem)] flex-col gap-1.5 [&>*]:pointer-events-auto ${SLOT[props.position]}`,
+        props.class
+      )}
     >
       {props.children}
     </div>
@@ -114,7 +121,10 @@ export function ViewportToolRail(props: ViewportToolRailProps) {
     <ToolbarTooltipPlacement value="right">
       <div
         data-slot="viewport-tool-rail"
-        class={`pointer-events-none absolute start-2 top-1/2 z-20 -translate-y-1/2 ${props.class ?? ''}`}
+        class={classes(
+          `pointer-events-none absolute start-2 top-1/2 z-20 -translate-y-1/2`,
+          props.class
+        )}
       >
         <MorphToolbar
           ariaLabel={props.ariaLabel}
@@ -164,7 +174,10 @@ export function ViewportNotice(props: ViewportNoticeProps) {
     <div
       role={props.role}
       data-slot="viewport-notice"
-      class={`${VIEWPORT_GLASS} flex min-w-0 max-w-full items-center gap-2 rounded-lg px-2.5 py-1 text-2xs leading-4 ${NOTICE_TONE[props.tone ?? 'default']} ${props.class ?? ''}`}
+      class={classes(
+        `${VIEWPORT_GLASS} flex min-w-0 max-w-full items-center gap-2 rounded-lg px-2.5 py-1 text-2xs leading-4 ${NOTICE_TONE[props.tone ?? 'default']}`,
+        props.class
+      )}
     >
       <Show when={props.icon}>
         <Icon name={props.icon!} size="sm" class="shrink-0" />

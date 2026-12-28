@@ -1076,8 +1076,7 @@ pub(crate) struct CompletedTokens {
 }
 
 /// Debounced semantic-token requests. Every request receives exactly one
-/// terminal response: tokens, or an error when superseded, cancelled or
-/// outdated.
+/// terminal response: tokens, or an error when cancelled or outdated.
 #[derive(Debug)]
 pub(crate) struct SemanticScheduler {
     worker: Worker<SemanticJob, SemanticResult>,
@@ -1104,8 +1103,9 @@ impl SemanticScheduler {
             .min()
     }
 
-    /// Queue a request to start at `due`. Older requests for the same
-    /// document are superseded.
+    /// Queue a request to start at `due`. Older requests for the same document
+    /// go on, as they can be of another view that shows other lines of it. An
+    /// edit cancels all of them.
     pub(crate) fn schedule(
         &mut self,
         id: Value,
@@ -1114,17 +1114,7 @@ impl SemanticScheduler {
         range: Option<Range>,
         previous_result_id: Option<String>,
         due: Instant,
-    ) -> Vec<Value> {
-        let superseded = self
-            .requests
-            .iter()
-            .filter(|(_, request)| request.uri == uri)
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        let responses = superseded
-            .into_iter()
-            .flat_map(|key| self.terminate(&key, -32800, "request superseded"))
-            .collect();
+    ) {
         self.requests.insert(
             request_key(&id),
             SemanticRequest {
@@ -1137,7 +1127,6 @@ impl SemanticScheduler {
                 cancelled: Arc::new(AtomicBool::new(false)),
             },
         );
-        responses
     }
 
     pub(crate) fn cancel(&mut self, key: &str) -> Vec<Value> {

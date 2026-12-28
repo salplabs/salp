@@ -34,6 +34,7 @@ import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
 import { useIdeActions } from './useIdeActions'
 import {
   eventMatchesKeybind,
+  type PressedKeys,
   type ActionKeybind,
   type IdeAction,
   type ActionContext,
@@ -1606,8 +1607,14 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         return ideActions.handleKeydown(event, contextOverride)
       },
       /** The actions `event` could trigger, for the chord tracker. */
-      keybindTargets(event: KeyboardEvent, contextOverride?: Partial<ActionContext>) {
-        return isNativeClipboardShortcut(event) ? [] : ideActions.keybindTargets(contextOverride)
+      keybindTargets(
+        event: KeyboardEvent,
+        pressed: PressedKeys,
+        contextOverride?: Partial<ActionContext>
+      ) {
+        return isNativeClipboardShortcut(event)
+          ? []
+          : ideActions.keybindTargets(pressed, contextOverride)
       }
     },
     actionContext

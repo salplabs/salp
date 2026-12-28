@@ -37,6 +37,8 @@ type EditorResourceFactory<T extends WorkspaceResource> = () => T
 type ResourceEntry<TResource extends WorkspaceResource> = {
   resource: TResource
   references: number
+  /** What `indexedPaths` was made of. */
+  sourcePaths: readonly string[]
   indexedPaths: Set<string>
   dynamicPaths: boolean
   disposed: boolean
@@ -220,8 +222,14 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     })
   }
 
+  /** Rarely so, and every edit asks. */
+  private hasUnreferenced(): boolean {
+    for (const entry of this.ownedEntries.keys()) if (entry.references <= 0) return true
+    return false
+  }
+
   private collectUnreferenced(): void {
-    if (this.collecting) return
+    if (this.collecting || !this.hasUnreferenced()) return
     this.collecting = true
     try {
       const byResource = new Map(
@@ -290,6 +298,7 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
       resource,
       references: 0,
       disposed: false,
+      sourcePaths: [],
       indexedPaths: new Set(),
       dynamicPaths: Boolean(Object.getOwnPropertyDescriptor(resource, 'sourcePaths')?.get)
     }
@@ -300,9 +309,15 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   private indexEntry(entry: ResourceEntry<TResource>): void {
-    const nextPaths = new Set(
-      (entry.resource.sourcePaths ?? []).map(path => this.ports.normalizePath(path)).filter(Boolean)
-    )
+    const paths = entry.resource.sourcePaths ?? []
+    if (entry.dynamicPaths) {
+      // Every lookup asks all of these, and nearly none has moved.
+      if (this.dynamicEntries.has(entry) && samePaths(entry.sourcePaths, paths)) return
+      this.dynamicEntries.add(entry)
+      // A copy, because the resource may change its own.
+      entry.sourcePaths = [...paths]
+    }
+    const nextPaths = new Set(paths.map(path => this.ports.normalizePath(path)).filter(Boolean))
     for (const path of entry.indexedPaths) {
       if (nextPaths.has(path)) continue
       const entries = this.pathIndex.get(path)
@@ -316,7 +331,6 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
       this.pathIndex.set(path, entries)
     }
     entry.indexedPaths = nextPaths
-    if (entry.dynamicPaths) this.dynamicEntries.add(entry)
   }
 
   private unindexEntry(entry: ResourceEntry<TResource>): void {
@@ -328,6 +342,12 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     entry.indexedPaths.clear()
     this.dynamicEntries.delete(entry)
   }
+}
+
+function samePaths(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
+  return true
 }
 
 function isEditableResource<T extends WorkspaceResource>(

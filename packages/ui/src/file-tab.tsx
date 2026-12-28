@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { STATUS_TONES, type AgentStatusTone } from './status-tone'
 import { Badge, Icon, Spinner } from './primitives'
 import { TabAction, TabLabel, TabStatus, TabTrigger, type TabTriggerProps } from './tabs'
+import { classes } from './classes'
 
 export type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
   label: string
@@ -41,13 +42,10 @@ function FileTabIcon(
         />
       </Show>
       <span
-        class={[
-          'relative flex size-4 items-center justify-center',
-          {
-            '-translate-x-px translate-y-0.5 [filter:drop-shadow(0_1px_0_var(--salp-surface))_drop-shadow(-1px_0_0_var(--salp-surface))_drop-shadow(1px_0_0_var(--salp-surface))]':
-              !!props.backIcon
-          }
-        ]}
+        class={classes('relative flex size-4 items-center justify-center', {
+          '-translate-x-px translate-y-0.5 [filter:drop-shadow(0_1px_0_var(--salp-surface))_drop-shadow(-1px_0_0_var(--salp-surface))_drop-shadow(1px_0_0_var(--salp-surface))]':
+            !!props.backIcon
+        })}
         data-file-tab-icon="active"
       >
         <Show
@@ -60,10 +58,10 @@ function FileTabIcon(
       <Show when={!props.status?.busy && props.status}>
         {status => (
           <span
-            class={[
+            class={classes(
               'absolute end-0 top-0 size-2 rounded-full shadow-[0_0_0_2px_var(--salp-surface)]',
               STATUS_TONES[status().tone]
-            ]}
+            )}
             data-file-tab-status
           />
         )}
@@ -120,10 +118,10 @@ function FileTabContents(props: FileTabProps) {
         />
       </Show>
       <span
-        class={[
+        class={classes(
           'inline-flex size-5 shrink-0 items-center justify-center',
           floating() ? 'absolute end-1' : 'relative'
-        ]}
+        )}
         data-tab-close-slot
       >
         <TabStatus
@@ -173,10 +171,10 @@ export function FileTab(props: FileTabProps) {
     <TabTrigger
       {...rest}
       as="div"
-      class={[
+      class={classes(
         'salp-file-tab [&.salp-file-tab--group-drop]:bg-[var(--salp-state-focus)]! [&.salp-file-tab--group-drop]:shadow-[var(--salp-shadow-raised)]',
         props.class
-      ]}
+      )}
     >
       <FileTabContents {...props} />
     </TabTrigger>

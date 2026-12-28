@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../../../app/workbench/resources/editorResources'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import type { EditorPaneRenderContext } from '../../../app/workbench/editor/editorRegistry'
-import type { CodeMirrorRuntime } from '../../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorHost } from '../../../app/workbench/codeEditor/types'
 import type { NativePane } from '../../editor/nativePane'
 import type { NativePaneAdapterInput } from './nativePaneInput'
 import { useNativeTextPane } from './useNativeTextPane'
@@ -34,7 +34,7 @@ it('observes the canonical native graph and releases the borrowed connection whe
       session: () => session,
       context: () =>
         ({ tab: session.tab, session, viewState: session.viewState }) as EditorPaneRenderContext,
-      props: () => ({ modelValue: resource.read().source }),
+      props: () => ({ readonly: resource.read().source === 'after' }),
       loading: () => false,
       error: () => null,
       retry: vi.fn(),
@@ -61,16 +61,17 @@ it('observes the canonical native graph and releases the borrowed connection whe
       subscribe: vi.fn(() => runtimeReleased),
       getSnapshot: () => ({ panels: null, error: null }),
       contextMenuActions: () => []
-    } as unknown as CodeMirrorRuntime
+    } as unknown as CodeEditorHost
     const detach = first.connect(runtime)
     await whenSettled()
     expect(untrack(test.api.handle)).toBeTruthy()
     const revision = test.resource.snapshot().revision
     expect(test.resource.stageSource('after', revision)).toBe(true)
-    expect(first.options.document?.()?.source()).toBe('after')
+    expect(first.options.document?.()).toBe(test.resource)
+    expect(test.resource.document.text.toString()).toBe('after')
     await whenSettled()
     const current = test.seen.at(-1)
-    expect(current?.type === 'text' && current.options.input().modelValue).toBe('after')
+    expect(current?.type === 'text' && current.options.input().readonly).toBe(true)
     expect(current?.type === 'text' && current.connectionId).toBe(first.connectionId)
     test.selectKey('replacement')
     // A retired presentation cannot attach before native key publication settles.
@@ -143,20 +144,20 @@ it('attaches the debugger when another pane loaded it before this pane became a 
       const api = useNativeTextPane(input, { debugger: debug })
       return {
         select,
-        extensions() {
+        features() {
           const value = untrack(api.pane)
-          return value?.type === 'text' ? value.options.input().extensions : undefined
+          return value?.type === 'text' ? value.options.input().features : undefined
         }
       }
     }
     return { dispose, first: pane('first.txt'), second: pane('second.js') }
   })
   try {
-    await vi.waitFor(() => expect(test.second.extensions()).toHaveLength(1))
-    expect(test.first.extensions()).toHaveLength(0)
+    await vi.waitFor(() => expect(test.second.features()).toHaveLength(1))
+    expect(test.first.features()).toHaveLength(0)
     test.first.select({ kind: 'file', id: 'first.ts', path: 'first.ts' })
     await whenSettled()
-    expect(test.first.extensions()).toHaveLength(1)
+    expect(test.first.features()).toHaveLength(1)
   } finally {
     test.dispose()
   }

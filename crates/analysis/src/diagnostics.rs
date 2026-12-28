@@ -430,10 +430,6 @@ fn json_findings(
         Err(error) => {
             let diagnostic = error.diagnostic();
             let diagnostic_code = diagnostic.code.clone();
-            let mut message = diagnostic.message;
-            if let Some(help) = diagnostic.help.clone() {
-                message.push_str(&format!(" Hint: {help}"));
-            }
             let mut diagnostics = vec![Finding {
                 range: diagnostic.range,
                 severity: match diagnostic.severity {
@@ -442,7 +438,7 @@ fn json_findings(
                 },
                 code: Some("salp.json.syntax".into()),
                 source: Some("salp.json".into()),
-                message,
+                message: diagnostic.message,
                 help: diagnostic.help,
                 context: FindingContext {
                     syntax_code: Some(diagnostic_code),

@@ -1,0 +1,180 @@
+import { plainText, type Language } from '../language/language'
+import type { MarkSet } from '../marks/markSet'
+import { Text } from '../text/text'
+import { addInverse, applyChanges, invertChanges, sortChanges, type Changes } from './changes'
+import type { Selection } from './selection'
+
+/** Typing pauses longer than this start a new undo step. */
+const UNDO_GROUP_MS = 600
+
+export interface Update {
+  readonly before: Text
+  readonly after: Text
+  readonly changes: Changes
+}
+
+export interface DocumentEdit {
+  readonly changes: Changes
+  /** Where the carets were before, for undoing. */
+  readonly selection?: Selection
+  /** Consecutive edits of one kind form a single undo step. */
+  readonly group?: string
+  /** Text that arrives from outside, such as a loading file, is not an undo step. */
+  readonly history?: boolean
+}
+
+/** Undoes edits. An application whose files have more than one editor can bring its own. */
+export interface History {
+  /** Runs before the edit. */
+  record(document: EditorDocument, edit: DocumentEdit): void
+  /** Both return the selection to restore, or null if there was nothing to do. */
+  undo(document: EditorDocument, selection: Selection): Selection | null
+  redo(document: EditorDocument, selection: Selection): Selection | null
+  /** Ends the step that typing was extending. */
+  close(): void
+}
+
+/** The text of one file, shared by everything that shows or examines it. */
+export class EditorDocument {
+  private currentText: Text
+  private currentLanguage: Language
+  private readonly listeners = new Set<(update: Update) => void>()
+  /** Every set of marks, and how many asked to have it moved. */
+  private readonly marks = new Map<MarkSet, number>()
+  /** Goes up with every change of the text. Answers about an older version can be out of place. */
+  version = 0
+  /** Lets the application refuse edits, for example while it replaces the text itself. */
+  canEdit: () => boolean = () => true
+  /**
+   * Length that the text will have once it is loaded, or 0. Views reserve room for its line
+   * numbers, so lines do not shift while a file grows.
+   */
+  expectedLength = 0
+
+  constructor(
+    text: string | Text = '',
+    language: Language = plainText,
+    readonly history: History = new UndoHistory()
+  ) {
+    this.currentLanguage = language
+    this.currentText = typeof text === 'string' ? Text.of(text, language) : text.rescan(language)
+  }
+
+  get text(): Text {
+    return this.currentText
+  }
+
+  get language(): Language {
+    return this.currentLanguage
+  }
+
+  /** Languages may load after the text. Listeners get an update without changes. */
+  set language(language: Language) {
+    if (language === this.currentLanguage) return
+    this.currentLanguage = language
+    const before = this.currentText
+    this.currentText = before.rescan(language)
+    this.notify({ before, after: this.currentText, changes: [] })
+  }
+
+  /** Listeners run synchronously, after the text and all marks have changed. */
+  subscribe(listener: (update: Update) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** Moves the marks with the text from now on, until the returned function is called. */
+  track(marks: MarkSet): () => void {
+    this.marks.set(marks, (this.marks.get(marks) ?? 0) + 1)
+    let isTracked = true
+    return () => {
+      if (!isTracked) return
+      isTracked = false
+      const others = this.marks.get(marks)! - 1
+      if (others) this.marks.set(marks, others)
+      else this.marks.delete(marks)
+    }
+  }
+
+  /** Returns false if the application refuses edits at the moment. */
+  edit(edit: DocumentEdit): boolean {
+    if (!this.canEdit()) return false
+    if (!edit.changes.length) return true
+    const changes = sortChanges(edit.changes)
+    if (edit.history !== false) this.history.record(this, { ...edit, changes })
+    this.apply(changes)
+    return true
+  }
+
+  /** Changes the text without an undo step. The changes have to be sorted. */
+  apply(changes: Changes): void {
+    if (!changes.length) return
+    const before = this.currentText
+    this.currentText = applyChanges(before, changes)
+    this.version++
+    this.marks.forEach((_, marks) => marks.apply(changes))
+    this.notify({ before, after: this.currentText, changes })
+  }
+
+  private notify(update: Update): void {
+    // Unlike an iterator, this makes no object for each listener.
+    this.listeners.forEach(listener => listener(update))
+  }
+}
+
+interface HistoryStep {
+  /** Changes that revert the step, one entry per edit, in the order of the edits. */
+  readonly inverse: Changes[]
+  readonly selection?: Selection
+  readonly group?: string
+  time: number
+}
+
+export class UndoHistory implements History {
+  private undoSteps: HistoryStep[] = []
+  private redoSteps: HistoryStep[] = []
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  record({ text }: EditorDocument, { changes, selection, group }: DocumentEdit): void {
+    this.redoSteps = []
+    const time = this.now()
+    const inverse = invertChanges(text, changes)
+    const last = this.undoSteps.at(-1)
+    if (last && group && last.group === group && time - last.time < UNDO_GROUP_MS) {
+      addInverse(last.inverse, inverse)
+      last.time = time
+    } else this.undoSteps.push({ inverse: [inverse], selection, group, time })
+  }
+
+  undo(document: EditorDocument, selection: Selection): Selection | null {
+    return restore(document, selection, this.undoSteps, this.redoSteps)
+  }
+
+  redo(document: EditorDocument, selection: Selection): Selection | null {
+    return restore(document, selection, this.redoSteps, this.undoSteps)
+  }
+
+  close(): void {
+    const last = this.undoSteps.at(-1)
+    if (last) last.time = -Infinity
+  }
+}
+
+function restore(
+  document: EditorDocument,
+  selection: Selection,
+  from: HistoryStep[],
+  to: HistoryStep[]
+): Selection | null {
+  const step = from.pop()
+  if (!step) return null
+  const inverse: Changes[] = []
+  for (let index = step.inverse.length - 1; index >= 0; index--) {
+    const changes = step.inverse[index]!
+    inverse.push(invertChanges(document.text, changes))
+    document.apply(changes)
+  }
+  to.push({ inverse, selection, time: -Infinity })
+  return step.selection ?? selection
+}

@@ -3,6 +3,7 @@ import { Input as UiInput } from '@ui-sdk/solid/input'
 import { Button, Icon } from '../primitives'
 import { ToolbarButton } from '../toolbar'
 import { ReorderHandle, ReorderItem, ReorderList } from '../reorder-list'
+import { classes } from '../classes'
 
 export type StringListEditorProps<Context = unknown> = {
   value: readonly string[]
@@ -266,10 +267,10 @@ export function StringListEditor<Context>(props: StringListEditorProps<Context>)
                   readonly={props.readOnly}
                   placeholder={props.placeholder}
                   aria-label={`${label()} ${index + 1}`}
-                  class={[
+                  class={classes(
                     'min-w-0 flex-1 select-text bg-transparent text-xs text-[var(--salp-text)] outline-none placeholder:text-[var(--salp-text-dimmed)]',
                     props.monospace && 'font-mono'
-                  ]}
+                  )}
                   onValueChange={next =>
                     setDrafts(drafts().map((value, at) => (at === index ? next : value)))
                   }

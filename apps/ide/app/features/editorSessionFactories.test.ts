@@ -85,6 +85,7 @@ describe('editor session factories', () => {
     workspace.configureDocuments({ parseJsonc: lazy })
     workspace.openInBackground({ path: 'BP/shared.json', content: '{"a": {"b": [1]}}' })
     const shared = workspace.getResource('BP/shared.json')!
+    shared.useParsed!(true)
     await shared.flush()
     expect(structuredClone(shared.parsed.value)).toStrictEqual({ a: { b: [1] } })
     const own = createFileSession({
@@ -92,6 +93,7 @@ describe('editor session factories', () => {
       resources,
       services: { parseJsonc: lazy, readExternalText: async () => '{"c": 2}' }
     }).resources[0]!.resource as DocumentResource<unknown>
+    own.useParsed!(true)
     await own.flush()
     expect(structuredClone(own.parsed.value)).toStrictEqual({ c: 2 })
     resources.clear()

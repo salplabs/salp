@@ -420,7 +420,7 @@ pub(crate) fn semantic_tokens_for_document_uncached(
                     .map(|comment| comment.tokens(text))
                     .unwrap_or_default();
                 let _ = salp_json::for_each_token(text, |token| {
-                    json_highlights(&token, &directives, |span, kind| {
+                    json_highlights(text, &token, &directives, |span, kind| {
                         if span.is_empty() {
                             return;
                         }
@@ -594,7 +594,7 @@ pub(crate) fn json_semantic_tokens_from_tokens_for_range(
     // Tokens arrive in source order, so one forward cursor finds every line.
     let mut lines = lines.cursor();
     for token in tokens {
-        json_highlights(token, &directives, |span, kind| {
+        json_highlights(source, token, &directives, |span, kind| {
             push_json_semantic_token_line_spans(
                 source,
                 &mut lines,
@@ -627,13 +627,23 @@ pub(crate) fn json_semantic_tokens_from_tokens_for_range(
     data
 }
 
+/// Whether the string that ends at `end` names a property.
+fn is_json_key(source: &str, end: usize) -> bool {
+    source.as_bytes()[end..]
+        .iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        == Some(&b':')
+}
+
 /// Semantic spans in JSON source bytes, shared by document and embedded lexers.
 fn json_highlights(
+    source: &str,
     token: &JsonSourceToken,
     directives: &[salp_json::transformer::TransformerToken],
     mut emit: impl FnMut(std::ops::Range<usize>, u32),
 ) {
     let kind = match token.kind {
+        JsonSourceTokenKind::String if is_json_key(source, token.range.end) => 2,
         JsonSourceTokenKind::String => 6,
         JsonSourceTokenKind::Number => 5,
         JsonSourceTokenKind::Keyword => 0,

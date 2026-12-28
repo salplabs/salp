@@ -1,6 +1,7 @@
 import { children, createMemo, For, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Skeleton, Spinner, type Size } from './primitives'
+import { classes } from './classes'
 
 export type LoadingStateProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children' | 'role'> & {
   label?: string
@@ -25,14 +26,14 @@ export function LoadingState(props: LoadingStateProps) {
       aria-busy="true"
       data-loading-state
       data-variant={props.variant ?? 'block'}
-      class={[
+      class={classes(
         'salp-loading-state min-w-0 text-[var(--salp-text-muted)]',
         props.variant === 'inline'
           ? 'inline-flex items-center gap-2 text-xs'
           : 'flex flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm',
         props.variant === 'fill' && 'h-full min-h-0 flex-1',
         props.class
-      ]}
+      )}
     >
       <div class="flex min-w-0 items-center justify-center gap-2">
         <Spinner size={props.size ?? 'sm'} aria-hidden="true" />
@@ -72,7 +73,7 @@ export function SkeletonRows(props: SkeletonRowsProps) {
       aria-hidden="true"
       data-skeleton-rows
       data-variant={props.variant ?? 'text'}
-      class={['flex min-w-0 flex-col gap-3', props.class]}
+      class={classes('flex min-w-0 flex-col gap-3', props.class)}
     >
       <For each={rows()}>
         {index => (
@@ -84,7 +85,7 @@ export function SkeletonRows(props: SkeletonRowsProps) {
                 : undefined
             }
           >
-            <Skeleton class={['h-3', ['w-3/4', 'w-3/5', 'w-4/5'][index % 3]]} />
+            <Skeleton class={classes('h-3', ['w-3/4', 'w-3/5', 'w-4/5'][index % 3])} />
             <Show when={props.variant === 'form'}>
               <Skeleton class="h-7 w-full" />
             </Show>

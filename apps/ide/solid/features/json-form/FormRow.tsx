@@ -15,7 +15,8 @@ import {
   TooltipArea,
   TreeOutlineItem,
   ToolbarButton,
-  writeClipboardText
+  writeClipboardText,
+  classes
 } from '@salpland/ui'
 import {
   starterValue,
@@ -195,14 +196,14 @@ export function FormRow(props: { row: Row }) {
     <Switch>
       <Match when={props.row.kind === 'field'}>
         <TreeOutlineItem
-          class={[
+          class={classes(
             'salp-hover-scope group/json-row relative rounded-sm hover:bg-[var(--salp-state-hover)]',
             {
               'bg-[var(--salp-state-selected)]': selected(),
               'cursor-pointer': props.row.expandable && !renaming(),
               'mt-2 first:mt-0': container() && props.row.depth === 0
             }
-          ]}
+          )}
           value={props.row.pointer}
           label={props.row.label}
           data-pointer={props.row.pointer}
@@ -223,10 +224,10 @@ export function FormRow(props: { row: Row }) {
           <Show when={ctx.drop?.pointer === props.row.pointer}>
             <span
               aria-hidden="true"
-              class={[
+              class={classes(
                 'pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-[var(--salp-accent)]',
                 ctx.drop?.placement === 'before' ? 'top-0' : 'bottom-0'
-              ]}
+              )}
             />
           </Show>
           <Show when={props.row.depth > 0}>
@@ -237,13 +238,13 @@ export function FormRow(props: { row: Row }) {
             />
           </Show>
           <div
-            class={[
+            class={classes(
               'grid items-start gap-x-4 gap-y-0.5 py-1 pe-1 @lg:grid-cols-[minmax(9rem,16rem)_minmax(0,1fr)]',
               {
                 'min-h-10 py-1.5': ctx.props.drillIn,
                 'grid-cols-[minmax(0,auto)_minmax(0,1fr)]': container()
               }
-            ]}
+            )}
             style={{ 'padding-inline-start': `${props.row.depth * 14 + 16}px` }}
           >
             <div class="relative flex min-h-6 min-w-0 items-center gap-1">
@@ -265,7 +266,7 @@ export function FormRow(props: { row: Row }) {
                     icon="chevron-right"
                     label={`${props.row.expanded ? 'Collapse' : 'Expand'} ${label()}`}
                     tooltip={props.row.expanded ? 'Collapse' : 'Expand'}
-                    class={['size-4! min-h-4!', { 'rotate-90': props.row.expanded }]}
+                    class={classes('size-4! min-h-4!', { 'rotate-90': props.row.expanded })}
                     onClick={open}
                   />
                 </Show>
@@ -274,18 +275,15 @@ export function FormRow(props: { row: Row }) {
                 when={renaming()}
                 fallback={
                   <TooltipArea
-                    class={[
-                      'truncate text-xs',
-                      {
-                        'font-semibold text-[var(--salp-text-highlighted)]':
-                          container() && props.row.present,
-                        'text-[var(--salp-text-toned)]': !container() && props.row.present,
-                        'font-mono text-2xs': ctx.props.showKeys,
-                        'line-through': props.row.schema.deprecated,
-                        'text-[var(--salp-text-muted)]':
-                          !props.row.present && props.row.value === undefined
-                      }
-                    ]}
+                    class={classes('truncate text-xs', {
+                      'font-semibold text-[var(--salp-text-highlighted)]':
+                        container() && props.row.present,
+                      'text-[var(--salp-text-toned)]': !container() && props.row.present,
+                      'font-mono text-2xs': ctx.props.showKeys,
+                      'line-through': props.row.schema.deprecated,
+                      'text-[var(--salp-text-muted)]':
+                        !props.row.present && props.row.value === undefined
+                    })}
                     content={props.row.key}
                     onDblClick={() => {
                       if (props.row.renamable) beginRename()

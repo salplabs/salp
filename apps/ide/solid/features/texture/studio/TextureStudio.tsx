@@ -358,9 +358,9 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
                 material={material()}
                 fields={{
                   languageService: () => {
-                    const { lspConnection, lspWorkspace } = untrack(props_)
-                    return lspConnection && lspWorkspace
-                      ? { connection: lspConnection, workspace: lspWorkspace }
+                    const { lspConnection, lspClient } = untrack(props_)
+                    return lspConnection && lspClient
+                      ? { connection: lspConnection, client: lspClient }
                       : null
                   },
                   updateLayer: (name, value) =>

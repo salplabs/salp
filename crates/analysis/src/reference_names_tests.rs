@@ -168,6 +168,49 @@ fn a_model_shows_where_a_name_is_after_its_file_moved() {
     assert!(from.ends_with(moved), "{from}");
 }
 
+/// What a list for a few letters leaves out does not match more letters either,
+/// so clients can filter it while someone types on.
+#[test]
+fn typing_on_never_finds_what_fewer_letters_did_not() {
+    const ENTITY: &str = "BP/entities/e.json";
+    let labels = |components: &str| {
+        let source = format!(
+            r#"{{"format_version":"1.21.50","minecraft:entity":{{"description":{{"identifier":"demo:e"}},"components":{{{components}}},"events":{{"demo:seal_wound":{{}}}}}}}}"#
+        );
+        let at = source.find('|').unwrap();
+        let source = source.replace('|', "");
+        let analysis = open(&[(ENTITY, &source)]);
+        let uri = join_workspace_uri(ROOT, ENTITY);
+        let position = Position::new(0, at as u32);
+        let (items, is_incomplete) = analysis
+            .shared_completion_items_at(&uri, position, None, false)
+            .unwrap();
+        assert!(!is_incomplete, "{components}");
+        let labels = items.iter().map(|item| item.label.clone());
+        labels.collect::<Vec<_>>()
+    };
+    let event = |typed: &str| labels(&format!(r#""minecraft:on_death":{{"event":"{typed}|"}}"#));
+    let member = |typed: &str| {
+        labels(&format!(
+            r#""minecraft:interact":{{"interactions":[{{{typed}|}}]}}"#
+        ))
+    };
+    let all = event("");
+    for typed in ["s", "se", "wo", "sw", "seal"] {
+        let found = event(typed);
+        assert!(found.contains(&"demo:seal_wound".to_owned()), "{typed}");
+        assert!(found.iter().all(|name| all.contains(name)), "{typed}");
+    }
+    let found = member("c");
+    assert_eq!(found[..2], ["cooldown", "cooldown_after_being_attacked"]);
+    for name in ["interact_text", "on_interact", "particle_on_start"] {
+        assert!(found.iter().any(|label| label == name), "{name}: {found:?}");
+    }
+    for name in member("ct") {
+        assert!(found.contains(&name), "{name}");
+    }
+}
+
 /// `result_item` is bounded by format versions, and leads to a union of
 /// vanilla's items and the project's.
 #[test]

@@ -9,8 +9,7 @@ const CodeChromePanels = lazy(() =>
 
 export const preloadCodeChromePanels = () => CodeChromePanels.preload().then(() => undefined)
 
-/** CodeMirror owns source, history and panels;
- Solid only observes its presentation. */
+/** The editor owns its panels, and Solid only shows them. */
 export function CodeChrome(props: {
   services: Pick<EditorGroupServices, 'getCodeState' | 'subscribeCode'> | undefined
 }) {

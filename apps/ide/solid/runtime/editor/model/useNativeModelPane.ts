@@ -43,8 +43,6 @@ export function useNativeModelPane(input: NativePaneAdapterInput) {
           return {
             lspClient: context?.lspClient,
             lspUri: context?.lspUri,
-            colorMode: context?.colorMode,
-            theme: context?.theme,
             fontSize: context?.fontSize,
             tabSize: context?.tabSize,
             indentSpaces: context?.indentSpaces
@@ -113,8 +111,6 @@ export function useNativeModelPane(input: NativePaneAdapterInput) {
             props.context?.revision?.(),
             input.context()?.lspClient,
             input.context()?.lspUri,
-            input.context()?.theme,
-            input.context()?.colorMode,
             input.context()?.fontSize,
             input.context()?.tabSize,
             input.context()?.indentSpaces

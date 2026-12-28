@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Button, Icon, ToolbarButton } from '@salpland/ui'
+import { Button, Icon, ToolbarButton, classes } from '@salpland/ui'
 import { threadActivity } from './AgentActivity'
 import { useAgentUi } from './AgentContext'
 import { AgentTakes } from './AgentTakes'
@@ -84,10 +84,10 @@ export function AgentDeskThreads() {
                   <Icon
                     name={glyph(thread()).icon}
                     size={14}
-                    class={[
+                    class={classes(
                       'shrink-0',
                       thread().status?.kind === 'working' && 'motion-safe:animate-spin'
-                    ]}
+                    )}
                     style={{ color: glyph(thread()).color }}
                   />
                   <span class="max-w-[60%] shrink-0 truncate font-medium">{thread().title}</span>

@@ -33,6 +33,7 @@ import {
   type WorkspaceRecoverySnapshot,
   type WorkspaceRecoveryStore
 } from '~/workbench/editor/workspaceRecovery'
+import { leavePlaces, withLeftPlaces } from '~/workbench/editor/reloadPlaces'
 import { isNotFound } from '~/shared/preview/layeredFiles'
 import {
   assertPhase,
@@ -302,6 +303,21 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   const stopChanges = createRoot(dispose => {
     let _nativeInitialized = false
+    let areResourcesKnown = false
+    // Every edit changes this one, so it must not walk the layout below.
+    createEffect(
+      () => {
+        for (const resource of options.documents.resources.read()) {
+          void resource.revision.value
+          void resource.dirty.value
+        }
+        return {}
+      },
+      () => {
+        if (areResourcesKnown) untrack(schedule)
+        areResourcesKnown = true
+      }
+    )
     createEffect(
       () =>
         deep(
@@ -315,11 +331,6 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
               states: [...documents.tabState.read()].map(([id, entry]) => ({
                 id,
                 value: entry.read()
-              })),
-              resources: documents.resources.read().map(resource => ({
-                identity: resource.identity,
-                revision: resource.revision.value,
-                dirty: resource.dirty.value
               }))
             }
           })()
@@ -799,7 +810,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                   tabs.push(tab)
                 else options.documents.tabHost.releaseRecoveryTab(tab)
               }
-              options.documents.tabState.seed(snapshot.viewStates)
+              options.documents.tabState.seed(withLeftPlaces(key(project), snapshot.viewStates))
               const replaced = options.documents.tabs()
               const kept = new Set(tabs)
               const openedDuringRestore = replaced.filter(
@@ -1076,6 +1087,11 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     if (typeof document === 'undefined' || document.visibilityState === 'hidden')
       void checkpoint().catch(fail)
   }
+  const leaving = () => {
+    if (active && recovery.ownerReady)
+      leavePlaces(key(active), options.documents.tabState.textPlaces())
+    background()
+  }
   function dispose() {
     if (recovery.phase === 'stopped') return
     recovery.stop()
@@ -1088,11 +1104,11 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   }
   if (getOwner()) {
     onSettled(() => {
-      if (typeof window !== 'undefined') window.addEventListener('pagehide', background)
+      if (typeof window !== 'undefined') window.addEventListener('pagehide', leaving)
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', background)
     })
     onCleanup(() => {
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', background)
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leaving)
       if (typeof document !== 'undefined')
         document.removeEventListener('visibilitychange', background)
       // Owner disposal does not await async cleanup. Child editors revoke their services

@@ -32,12 +32,6 @@ export function createWorkbenchWorkspace(
     get documents() {
       return editor.documents
     },
-    get colorMode() {
-      return editor.colorMode
-    },
-    get theme() {
-      return editor.theme
-    },
     get fontSize() {
       return editor.prefs.fontSize()
     },
@@ -61,9 +55,6 @@ export function createWorkbenchWorkspace(
     },
     get lspConnection() {
       return editor.language.connection[0]()
-    },
-    get lspWorkspace() {
-      return editor.language.workspace[0]()
     },
     parseJsonc,
     get toFileUri() {
@@ -205,12 +196,6 @@ export function createWorkbenchWorkspace(
                   get readonly() {
                     return input.readonly
                   },
-                  get colorMode() {
-                    return input.colorMode
-                  },
-                  get theme() {
-                    return input.theme
-                  },
                   get fontSize() {
                     return input.fontSize
                   },
@@ -225,9 +210,6 @@ export function createWorkbenchWorkspace(
                   },
                   get lspConnection() {
                     return input.lspConnection
-                  },
-                  get lspWorkspace() {
-                    return input.lspWorkspace
                   },
                   parseJsonc: api.parseSourceJsonc,
                   get toFileUri() {

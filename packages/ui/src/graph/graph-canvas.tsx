@@ -1,6 +1,7 @@
 import { createEffect, createSignal, omit, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { graphStyles as s } from './graph.styles'
+import { classes } from '../classes'
 
 export type GraphViewport = { x: number; y: number; scale: number }
 /** Semantic zoom: full cards, titles only, or landmarks. */
@@ -80,7 +81,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       {...rest}
       ref={element => props.ref?.(element)}
       aria-label={props.ariaLabel}
-      class={[s.canvas, props.class]}
+      class={classes(s.canvas, props.class)}
       data-tier={props.tier ?? graphTier(props.viewport.scale)}
       style={background()}
     >

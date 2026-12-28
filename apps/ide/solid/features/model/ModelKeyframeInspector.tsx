@@ -11,7 +11,8 @@ import {
   SegmentedControl,
   Select,
   Textarea,
-  ToolbarButton
+  ToolbarButton,
+  classes
 } from '@salpland/ui'
 import { ANIMATION_EVENT_TRACK_NAMES } from '@salpland/editor-model'
 import type { TimelinePoseDetail } from '../../../app/features/model/runtime/useAnimationTimeline'
@@ -208,12 +209,12 @@ export function ModelKeyframeInspector(props: {
                   >
                     {detail => (
                       <li
-                        class={[
+                        class={classes(
                           'salp-hover-scope flex min-w-0 items-center gap-0.5 rounded',
                           detail.bone === t().selectedBoneName
                             ? 'bg-[var(--salp-state-selected)]'
                             : 'hover:bg-[var(--salp-state-hover)]'
-                        ]}
+                        )}
                       >
                         <button
                           type="button"

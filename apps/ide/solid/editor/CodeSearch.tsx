@@ -1,37 +1,18 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Input, ToggleGroup, ToolbarButton, ToolbarToggleButton } from '@salpland/ui'
-import {
-  SearchQuery,
-  findNext,
-  findPrevious,
-  replaceAll,
-  replaceNext,
-  selectMatches,
-  setSearchQuery
-} from '@codemirror/search'
-import { runScopeHandlers, type EditorView } from '@codemirror/view'
-import {
-  closeEditorSearch,
-  type EditorSearchModel
-} from '../../app/workbench/codemirror/editorPanels'
+import { runPanelKey } from '../../app/workbench/codeEditor/keys'
+import type { EditorPanels, EditorSearchModel } from '../../app/workbench/codeEditor/panels'
 
 const options = [
-  { key: 'caseSensitive', label: 'Match case', icon: 'case-sensitive' },
+  { key: 'matchesCase', label: 'Match case', icon: 'case-sensitive' },
   { key: 'wholeWord', label: 'Match whole word', icon: 'whole-word' },
-  { key: 'regexp', label: 'Use regex', icon: 'regex' }
+  { key: 'isRegex', label: 'Use regex', icon: 'regex' }
 ] as const
 
-export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }) {
+export function CodeSearch(props: { panels: EditorPanels; model: EditorSearchModel }) {
   let form: HTMLFormElement | undefined
   const [expanded, setExpanded] = createSignal(false)
-  const commit = (
-    change: Partial<
-      Pick<SearchQuery, 'search' | 'replace' | 'caseSensitive' | 'wholeWord' | 'regexp'>
-    >
-  ) =>
-    props.view.dispatch({
-      effects: setSearchQuery.of(new SearchQuery({ ...props.model.query, ...change }))
-    })
+  const find = (direction: -1 | 1) => props.panels.withSearch(search => search.go(direction))
   const canReplace = () => !props.model.readonly
   // A scalar key: every keystroke publishes a new model, but only a new open request may refocus and select.
   const focusKey = createMemo(() => `${props.model.request}:${props.model.focus}`)
@@ -55,18 +36,16 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
       class="flex items-start gap-1 p-1.5 text-xs"
       onSubmit={event => event.preventDefault()}
       onKeyDown={event => {
-        if (runScopeHandlers(props.view, event, 'search-panel')) event.preventDefault()
-        else if (event.key === 'Escape') {
+        if (runPanelKey(props.panels, event)) {
           event.preventDefault()
           event.stopPropagation()
-          closeEditorSearch(props.view)
         } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
           event.preventDefault()
           // Match the toolbar: Enter is a no-op when the query is invalid or has no matches.
           if (props.model.disabled) return
           if (event.target.name === 'replace') {
-            if (!props.model.readonly) replaceNext(props.view)
-          } else (event.shiftKey ? findPrevious : findNext)(props.view)
+            if (!props.model.readonly) props.panels.withSearch(search => search.replace())
+          } else find(event.shiftKey ? -1 : 1)
         }
       }}
     >
@@ -84,8 +63,8 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
       <div class="flex min-w-0 flex-1 flex-col gap-1">
         <div class="flex items-center gap-0.5">
           <Input
-            value={props.model.query.search}
-            onValueChange={search => commit({ search })}
+            value={props.model.query.text}
+            onValueChange={text => props.panels.setQuery({ text })}
             name="search"
             ariaLabel="Find in file"
             placeholder="Find"
@@ -101,8 +80,10 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
                       icon={option().icon}
                       label={option().label}
                       size="2xs"
-                      pressed={props.model.query[option().key]}
-                      onPressedChange={pressed => commit({ [option().key]: pressed })}
+                      pressed={!!props.model.query[option().key]}
+                      onPressedChange={pressed =>
+                        props.panels.setQuery({ [option().key]: pressed })
+                      }
                     />
                   )}
                 </For>
@@ -122,7 +103,7 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
             size="xs"
             variant="ghost"
             disabled={props.model.disabled}
-            onClick={() => findPrevious(props.view)}
+            onClick={() => find(-1)}
           />
           <ToolbarButton
             icon="arrow-down"
@@ -131,7 +112,7 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
             size="xs"
             variant="ghost"
             disabled={props.model.disabled}
-            onClick={() => findNext(props.view)}
+            onClick={() => find(1)}
           />
           <ToolbarButton
             icon="text-select"
@@ -141,7 +122,7 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
             size="xs"
             variant="ghost"
             disabled={props.model.disabled}
-            onClick={() => selectMatches(props.view)}
+            onClick={() => props.panels.withSearch(search => search.selectAll())}
           />
           <ToolbarButton
             icon="x"
@@ -149,14 +130,14 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
             shortcuts={['Esc']}
             size="xs"
             variant="ghost"
-            onClick={() => closeEditorSearch(props.view)}
+            onClick={() => props.panels.closeSearch()}
           />
         </div>
         <Show when={canReplace() && expanded()}>
           <div class="flex items-center gap-0.5">
             <Input
-              value={props.model.query.replace}
-              onValueChange={replace => commit({ replace })}
+              value={props.model.query.replacement ?? ''}
+              onValueChange={replacement => props.panels.setQuery({ replacement })}
               name="replace"
               ariaLabel="Replace with"
               placeholder="Replace"
@@ -172,7 +153,7 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
               size="xs"
               variant="ghost"
               disabled={props.model.disabled}
-              onClick={() => replaceNext(props.view)}
+              onClick={() => props.panels.withSearch(search => search.replace())}
             />
             <ToolbarButton
               icon="replace-all"
@@ -181,7 +162,7 @@ export function CodeSearch(props: { view: EditorView; model: EditorSearchModel }
               size="xs"
               variant="ghost"
               disabled={props.model.disabled}
-              onClick={() => replaceAll(props.view)}
+              onClick={() => props.panels.withSearch(search => search.replaceAll())}
             />
           </div>
         </Show>

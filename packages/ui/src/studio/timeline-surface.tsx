@@ -26,6 +26,7 @@ import {
   type TimelineMarkerSelection,
   type TimelineTrack
 } from './timeline-model'
+import { classes } from '../classes'
 
 export type TimelineSurfaceHandle = {
   markerElement(id: string): HTMLElement | null
@@ -295,7 +296,7 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
         aria-label={marker().label ?? `${trackLabel()} key at ${marker().time} seconds`}
         aria-pressed={marker().selected ? 'true' : 'false'}
         disabled={marker().disabled}
-        class={[
+        class={classes(
           'absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none select-none outline-none transition-shadow duration-75 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:shadow-[0_0_0_2px_var(--salp-surface),0_0_0_3px_var(--salp-text)]',
           overview ? 'size-2.5' : 'size-3',
           marker().selected &&
@@ -305,7 +306,7 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
           shape() === 'circle' && 'rounded-full',
           shape() === 'triangle' && '[clip-path:polygon(50%_0%,100%_100%,0%_100%)]',
           shape() === 'event' && 'rounded-[999px_999px_999px_2px] border-2 border-dashed'
-        ]}
+        )}
         style={{
           left: `${ratio(time(marker())) * 100}%`,
           background: shape() === 'event' ? 'transparent' : color(),
@@ -334,10 +335,10 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
     track?: () => TimelineTrack
   ) => (
     <div
-      class={[
+      class={classes(
         'relative h-6 touch-none select-none',
         overview && 'bg-[var(--salp-surface-elevated)]/60'
-      ]}
+      )}
       data-track-id={trackId}
       onPointerDown={startScrub}
       onDblClick={event => add(event, trackId)}
@@ -575,10 +576,10 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
                   <For each={section().tracks} keyed={track => track.id}>
                     {track => (
                       <div
-                        class={[
+                        class={classes(
                           'grid border-b border-[var(--salp-border)]/40',
                           track().selected && 'bg-[var(--salp-state-selected)]'
-                        ]}
+                        )}
                         style={columns}
                       >
                         <Show
@@ -596,12 +597,12 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
                             type="button"
                             aria-pressed={track().selected ? 'true' : 'false'}
                             onClick={() => props.onSelectTrack(track().id)}
-                            class={[
+                            class={classes(
                               'sticky left-0 z-20 flex h-6 min-w-0 select-none items-center gap-1.5 bg-[var(--salp-surface)] px-2 text-start text-3xs hover:text-[var(--salp-text)] transition-[background-color,border-color,color,box-shadow,opacity] duration-[var(--salp-motion-fast)] ease-out motion-reduce:transition-none',
                               track().selected
                                 ? 'font-medium text-[var(--salp-accent)]'
                                 : 'text-[var(--salp-text-muted)]'
-                            ]}
+                            )}
                           >
                             <Show when={track().icon}>
                               {icon => <Icon name={icon()} size="xs" class="shrink-0" />}

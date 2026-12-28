@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { createCopyFeedback } from './copy-feedback'
 import { Icon } from './primitives'
 import { ToolbarButton } from './toolbar'
+import { classes } from './classes'
 
 export type ResultPanelProps = {
   tone?: 'success' | 'warning' | 'danger'
@@ -39,13 +40,13 @@ export function ResultPanel(props: ResultPanelProps) {
   })
   return (
     <section
-      class={['salp-result-panel flex min-w-0 flex-col gap-6', props.class]}
+      class={classes('salp-result-panel flex min-w-0 flex-col gap-6', props.class)}
       aria-labelledby={headingId}
       data-tone={tone()}
     >
       <div class="flex items-start gap-3">
         <span
-          class={['grid size-10 shrink-0 place-items-center rounded-full', TONE[tone()]]}
+          class={classes('grid size-10 shrink-0 place-items-center rounded-full', TONE[tone()])}
           aria-hidden="true"
         >
           <Icon name={props.icon ?? ICON[tone()]} size={20} />
@@ -95,10 +96,10 @@ export function CommandRow(props: CommandRowProps) {
   const copy = () => feedback.copy(() => props.onCopy(props.command))
   return (
     <div
-      class={[
+      class={classes(
         'salp-command-row flex min-w-0 items-center gap-2 rounded-lg border border-[var(--salp-divider-color)] py-1 ps-3 pe-1',
         props.class
-      ]}
+      )}
     >
       <span class="min-w-0 flex-1">
         <span class="block text-xs text-[var(--salp-text-muted)]">{props.label}</span>

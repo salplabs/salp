@@ -1,7 +1,7 @@
 import { Alert } from '@salpland/ui'
 import { Show, createMemo, createSignal } from 'solid-js'
 import { applyFormEditToValue, inferFormSchema } from '@salpland/editor-json-form'
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 import { EmbeddedCodeField } from '../../editor/EmbeddedCodeField'
 import { SolidJsonForm } from '../json-form/SolidJsonForm'
 
@@ -15,7 +15,7 @@ export type ValueProps = {
   identity: string
   readOnly?: boolean
   filePath?: string
-  codeOptions?: () => Partial<CodeMirrorRuntimeInput>
+  codeOptions?: () => Partial<CodeEditorInput>
   onChange(value: unknown): void
   onGestureStart?(): void
   onGestureEnd?(): void
