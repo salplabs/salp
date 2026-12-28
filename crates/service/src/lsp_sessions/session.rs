@@ -552,11 +552,15 @@ impl LspSessionState {
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
         let mut responses = Vec::new();
+        let mut only_reads = true;
         for value in messages {
             let method = value
                 .get("method")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            only_reads &= method.as_deref().is_some_and(|method| {
+                method.starts_with("textDocument/") && !type_inputs_changed(method)
+            });
             let type_input = method
                 .as_deref()
                 .filter(|method| type_inputs_changed(method))
@@ -640,7 +644,10 @@ impl LspSessionState {
                 }
             }
         }
-        self.sync_overlays();
+        // Requests about a document leave the text of all documents as it is.
+        if !only_reads {
+            self.sync_overlays();
+        }
         Ok(self.batch(responses))
     }
 
