@@ -160,7 +160,7 @@ struct Card {
   if (!isFrame && isHeader && card.at.x + card.half_.x < 3 * scene.scale) { color = kind * inside; }
   if (!isFrame) {
     let shadow = clamp(1 - distance / (6 * scene.density), 0, 1);
-    color += vec4f(0, 0, 0, shadow * shadow * 0.28) * (1 - inside);
+    color += vec4f(0, 0, 0, shadow * shadow * 0.16) * (1 - inside);
   }
   return color;
 }

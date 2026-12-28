@@ -172,6 +172,7 @@ export class FlowPane implements Host {
     this.view.setTheme(theme)
     this.minimap = new Minimap(this.view, theme)
     this.view.isSnapping = this.state.now.isSnapping
+    this.clearCorner()
     const { viewport } = this.state.now
     if (viewport) this.view.lookAt(viewport.x, viewport.y, viewport.scale)
     else this.view.shouldFit = true
@@ -1145,6 +1146,13 @@ export class FlowPane implements Host {
 
   toggleMinimap(): void {
     this.remember({ hasMinimap: !this.state.now.hasMinimap })
+    this.clearCorner()
+  }
+
+  /** Keeps cards from under the minimap when all of them are shown. */
+  private clearCorner(): void {
+    const { hasMinimap } = this.state.now
+    this.view.corner = hasMinimap ? { width: 200, height: 160 } : { width: 0, height: 0 }
   }
 
   toggleSnapping(): void {

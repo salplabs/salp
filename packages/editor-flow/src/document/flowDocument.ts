@@ -42,6 +42,7 @@ import {
   GROUP_IN
 } from './kinds'
 import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from './tape'
+import { Room } from './room'
 
 export const CARD_WIDTH = 260
 export const FRAME_WIDTH = 300
@@ -118,9 +119,10 @@ export class FlowDocument {
   /** Frames whose components have to be stacked again, and cards that have no place yet. */
   private unstacked: number[] = []
   private unplaced: number[] = []
-  /** The places of cards that disappeared, in case they come back with an undo. */
+  private readonly room: Room
   /** The components that can trigger events. All might, until somebody knows. */
   private triggers: { has(name: string): boolean } | null = null
+  /** The places of cards that disappeared, in case they come back with an undo. */
   private readonly remembered = new Map<string, readonly [number, number]>()
   private readonly collapsed = new Set<string>()
   private readonly pointers = new Map<number, string>()
@@ -137,7 +139,11 @@ export class FlowDocument {
     positions?: FlowPositions
   ) {
     const strings = new Strings()
-    this.graph = new Graph(strings)
+    const graph = (this.graph = new Graph(strings))
+    this.room = new Room(graph, CARD_GAP, (node, y) => {
+      graph.moveNode(node, graph.box[node * 4]!, y)
+      if (graph.hasFlag(node, FRAME)) this.stack(node)
+    })
     this.tape = new Tape(document.text, strings)
     if (positions) this.remember(positions)
     this.entity = this.findEntity()
@@ -610,7 +616,11 @@ export class FlowDocument {
       graph.setRow(first + at, this.rowLabels[at]!, this.rowDetails[at]!, this.rowKinds[at]!)
       graph.rowTag[first + at] = this.rowEntries[at]! - own
     }
-    if (!graph.hasFlag(node, FRAME)) graph.sizeNode(node, CARD_WIDTH, heightOf(rows))
+    if (!graph.hasFlag(node, FRAME)) {
+      const before = graph.box[node * 4 + 3]!
+      graph.sizeNode(node, CARD_WIDTH, heightOf(rows))
+      this.room.note(node, before)
+    }
     const head = this.referenceOf(node)
     for (let at = head; at !== NONE; at = this.references[at * REFERENCE + NEXT_OF_NODE]!)
       if (this.references[at * REFERENCE + WIRE] === PENDING)
@@ -831,9 +841,10 @@ export class FlowDocument {
       this.owners.delete(node)
       this.drop(node)
     }
-    for (const frame of this.unstacked) this.stack(frame)
+    for (const frame of this.unstacked) this.stackAnew(frame)
     this.unstacked.length = 0
     if (this.unplaced.length) this.place()
+    this.room.settle()
   }
 
   /** Puts the components of a frame below each other, in the order of the file. */
@@ -876,7 +887,15 @@ export class FlowDocument {
 
   setCollapsed(node: number, isCollapsed: boolean): void {
     this.graph.setFlag(node, COLLAPSED, isCollapsed)
-    this.stack(node)
+    this.stackAnew(node)
+    this.room.settle()
+  }
+
+  /** Stacks components that are others than before, so the frame can get another height. */
+  private stackAnew(frame: number): void {
+    const before = this.graph.box[frame * 4 + 3]!
+    this.stack(frame)
+    this.room.note(frame, before)
   }
 
   /** Uses places that were saved, for the cards there are and those to come. */
@@ -888,6 +907,7 @@ export class FlowDocument {
 
   /** Moves the cards there are to places that were saved. */
   restore(positions: FlowPositions): void {
+    this.room.forget()
     this.remember(positions)
     const { graph } = this
     for (const node of this.pointers.keys()) {
@@ -1023,6 +1043,7 @@ export class FlowDocument {
    * each card is about as high as what leads to it.
    */
   arrange(): void {
+    this.room.forget()
     const { graph } = this
     const { box, order } = graph
     const groups: number[] = []

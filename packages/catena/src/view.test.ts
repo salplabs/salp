@@ -198,3 +198,19 @@ it('selects cards with a rectangle, but not the frame around them', () => {
   expect(graph.hasFlag(inside, SELECTED)).toBe(true)
   expect(graph.hasFlag(frame, SELECTED)).toBe(false)
 })
+
+it('shows everything without putting a node under the corner', () => {
+  const { graph, view, card } = open()
+  card(0, 0)
+  const last = card(2000, 1500)
+  view.corner = { width: 300, height: 200 }
+  view.fit(false, false)
+  const { scene } = view
+  const right = (graph.box[last * 4]! + graph.box[last * 4 + 2]! - scene.x) * scene.scale
+  const bottom = (graph.box[last * 4 + 1]! + graph.box[last * 4 + 3]! - scene.y) * scene.scale
+  expect(right <= 700 || bottom <= 600).toBe(true)
+  view.corner = { width: 0, height: 0 }
+  const { scale } = scene
+  view.fit(false, false)
+  expect(scene.scale).toBeGreaterThan(scale)
+})

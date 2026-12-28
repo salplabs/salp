@@ -52,7 +52,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       filePath,
       source,
       layout,
-      viewState: initial.viewState,
+      viewState: untrack(() => ({ ...props().viewState })),
       openSource: () => {
         if (isCurrent()) untrack(props).onOpenSource?.()
       },

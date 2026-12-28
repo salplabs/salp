@@ -219,3 +219,30 @@ it.each([3, 17, 99, 2024])(
     expect(compared).toBe(750)
   }
 )
+
+it('makes room for a card that grows, and takes it back with an undo', () => {
+  const document = new EditorDocument(`{
+  "minecraft:entity": {
+    "component_groups": { "a:x": { "minecraft:is_baby": {} }, "a:y": {}, "a:z": {} }
+  }
+}`)
+  const flow = new FlowDocument(document)
+  const { graph } = flow
+  const [x, y, z] = ['a:x', 'a:y', 'a:z'].map(name => flow.cardOf(name, true)) as [
+    number,
+    number,
+    number
+  ]
+  flow.arrange()
+  const top = (node: number) => graph.box[node * 4 + 1]!
+  const bottom = (node: number) => top(node) + graph.box[node * 4 + 3]!
+  const before = [x, y, z].map(top)
+  const at = document.text.toString().indexOf('"minecraft:is_baby"')
+  const more = Array.from({ length: 9 }, (_, index) => `"c${index}": { "a": 1, "b": 2 }, `).join('')
+  document.edit({ changes: [{ from: at, to: at, insert: document.text.create(more) }] })
+  expect(top(x)).toBe(before[0])
+  expect(top(y)).toBeGreaterThanOrEqual(bottom(x))
+  expect(top(z)).toBeGreaterThanOrEqual(bottom(y))
+  document.history.undo(document, { ranges: [], main: 0 } as never)
+  expect([x, y, z].map(top)).toEqual(before)
+})

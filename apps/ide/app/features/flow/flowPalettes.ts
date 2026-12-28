@@ -239,11 +239,11 @@ export function findPalette(
   return { sections, nodes }
 }
 
-/** What could trigger an event: slots of the components there are, and then of new ones. */
 /** Some components are nothing but an event, so their name says it all. */
 const slotName = (component: string, { title, isDefinition, path }: EventSlot) =>
   !isDefinition && path.length === 1 ? component : `${component}: ${title}`
 
+/** What could trigger an event: slots of the components there are, and then of new ones. */
 export function questionPalette(
   pane: FlowPane,
   question: Question,

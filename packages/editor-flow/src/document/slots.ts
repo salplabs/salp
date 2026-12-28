@@ -18,8 +18,26 @@ export function eventSlots(places: readonly SchemaReferencePlace[]): Map<string,
         words.push(titles[at]?.replace(/^Event: /, '') || readableName(path[at]!))
     const slot = { path: path.slice(1, end), title: words.join(' › '), isDefinition }
     const others = slots.get(path[0]!)
-    if (others) others.push(slot)
-    else slots.set(path[0]!, [slot])
+    if (!others) {
+      slots.set(path[0]!, [slot])
+      continue
+    }
+    // Where a list is allowed, a single object often is too. The list has room for more.
+    const same = others.findIndex(other => isSamePlace(other.path, slot.path))
+    if (same < 0) others.push(slot)
+    else if (slot.path.length > others[same]!.path.length) others[same] = slot
   }
   return slots
+}
+
+/** Whether two paths differ only in the lists on the way. */
+function isSamePlace(a: readonly string[], b: readonly string[]): boolean {
+  let other = 0
+  for (const key of a) {
+    if (key === '*') continue
+    while (b[other] === '*') other++
+    if (b[other++] !== key) return false
+  }
+  while (b[other] === '*') other++
+  return other === b.length
 }

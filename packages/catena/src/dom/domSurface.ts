@@ -65,6 +65,8 @@ const STYLE = `
 .catena-warning{border-color:var(--catena-warning)}
 .catena-selected{border:2px solid var(--catena-accent)}
 .catena-headers .catena-card:not(.catena-frame)>div:not(:first-child){display:none}
+.catena-near .catena-frame>div:first-child{font-size:${FONT_SIZE * 1.4}px}
+.catena-far .catena-frame>div:first-child{font-size:${FONT_SIZE * 2.4}px}
 .catena-boxes .catena-card:not(.catena-frame)>div>span{display:none}
 `
 
@@ -146,7 +148,12 @@ export class DomSurface implements Surface {
         : scale < ROWS_SCALE
           ? 'catena-headers'
           : ''
-    if (detail !== this.detail) world.className = `catena-world ${(this.detail = detail)}`
+    // The names of frames stay readable from far away. In steps, because each one is a new layout.
+    const names = scale < 0.3 ? ' catena-far' : scale < 0.65 ? ' catena-near' : ''
+    if (detail + names !== this.detail) {
+      this.detail = detail + names
+      world.className = `catena-world ${this.detail}`
+    }
 
     if (this.shown.length < graph.nodeCount) this.shown = new Int32Array(graph.order.length)
     // Keeps a bit more than what is visible, so not every step of a pan needs new cards.

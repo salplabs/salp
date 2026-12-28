@@ -29,6 +29,8 @@ const REST_MS = 120
 /** The canvas moves along when something is dragged this close to its edge, in CSS pixels. */
 const EDGE = 28
 const GLIDE_MS = 160
+/** CSS pixels around the nodes when all of them are shown. */
+const FIT_MARGIN = 48
 /**
  * A GPU that fails this soon is broken. One that was fine for longer, for example until the computer
  * slept, is used again.
@@ -84,6 +86,8 @@ export class GraphView {
   readonly scene: Scene
   isReadonly = false
   isSnapping = true
+  /** The size of something in the bottom right corner that should not cover what {@link fit} shows. */
+  corner = { width: 0, height: 0 }
   /** Shows all nodes as soon as there are some and the view has a size. */
   shouldFit = false
   private surface: Surface
@@ -381,17 +385,35 @@ export class GraphView {
       bottom = Math.max(bottom, graph.box[place + 1]! + graph.box[place + 3]!)
     }
     if (left > right) return
-    const margin = 48
-    const scale = Math.min(
-      (scene.width - margin * 2) / (right - left),
-      (scene.height - margin * 2) / (bottom - top),
-      1
-    )
-    const used = Math.max(scale, SMALLEST_SCALE)
-    const x = (left + right - scene.width / used) / 2
-    const y = (top + bottom - scene.height / used) / 2
-    if (isGliding) this.glideTo(x, y, used)
-    else this.lookAt(x, y, used)
+    // The largest of three: ignoring the corner if nothing gets there, or staying left of or above it.
+    const { width: cornerWidth, height: cornerHeight } = this.corner
+    let best = { x: 0, y: 0, scale: 0 }
+    for (let way = 0; way < 3; way++) {
+      const width = scene.width - (way === 1 ? cornerWidth : 0)
+      const height = scene.height - (way === 2 ? cornerHeight : 0)
+      const scale = Math.max(
+        SMALLEST_SCALE,
+        Math.min(
+          (width - FIT_MARGIN * 2) / (right - left),
+          (height - FIT_MARGIN * 2) / (bottom - top),
+          1
+        )
+      )
+      if (scale <= best.scale) continue
+      const x = (left + right - width / scale) / 2
+      const y = (top + bottom - height / scale) / 2
+      if (!way && cornerWidth) {
+        const endX = x + scene.width / scale
+        const endY = y + scene.height / scale
+        if (this.found.length < graph.nodeCount) this.found = new Int32Array(graph.order.length)
+        const startX = endX - cornerWidth / scale
+        const startY = endY - cornerHeight / scale
+        if (nodesIn(graph, startX, startY, endX, endY, this.found)) continue
+      }
+      best = { x, y, scale }
+    }
+    if (isGliding) this.glideTo(best.x, best.y, best.scale)
+    else this.lookAt(best.x, best.y, best.scale)
   }
 
   // Pointer

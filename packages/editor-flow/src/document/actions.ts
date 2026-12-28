@@ -384,8 +384,11 @@ export class FlowActions {
   isSlotUsed(component: number, slot: EventSlot): boolean {
     let entry = this.flow.entryOf(component)
     for (const key of slot.path) {
-      // A list always has room for another item.
-      if (key === '*') return false
+      if (key === '*') {
+        // A list always has room for another item, but a single object can be in its place.
+        if (this.tape.kind(entry) === ARRAY) return false
+        continue
+      }
       entry = this.tape.named(entry, key)
       if (entry === NONE) return false
     }

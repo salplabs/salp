@@ -1,4 +1,4 @@
-import { onSettled, Show } from 'solid-js'
+import { onSettled, Show, untrack } from 'solid-js'
 import {
   Button,
   ContextMenu,
@@ -19,7 +19,7 @@ import type { FlowServices } from './contracts'
 
 /** The canvas draws itself. Solid only owns what floats over it, so moving things runs none of it. */
 export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServices> }) {
-  const pane = props.model.getSnapshot()
+  const pane = untrack(() => props.model.getSnapshot())
   let canvas!: HTMLDivElement
   let map!: HTMLDivElement
   onSettled(() => {
