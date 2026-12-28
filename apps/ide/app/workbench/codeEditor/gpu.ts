@@ -7,7 +7,7 @@ export function prepareGpu(): void {
   if (preferenceSnapshot().editorGpuRendering) void connectGpu()
 }
 
-/** Lets the GPU draw a view for as long as the user wants that. Without a GPU, the page does. */
+/** Lets the GPU draw a view for as long as the user wants that. Without a GPU, the DOM does. */
 export function followGpuPreference(view: EditorView): void {
   let stop: (() => void) | undefined
   const update = () => {

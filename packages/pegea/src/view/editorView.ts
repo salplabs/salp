@@ -155,7 +155,7 @@ export class EditorView {
   private canvasWidth = 0
   private canvasHeight = 0
   private lineCount = 0
-  /** Draws the view instead of the page. */
+  /** Draws the view instead of the DOM. */
   private surface: Surface | undefined
   /** How many colors the surface has. */
   private knownColors = 0
@@ -286,8 +286,8 @@ export class EditorView {
   }
 
   /**
-   * Has a surface draw from now on, or without one the page. The view disposes of the surface.
-   * Touch devices do not use it, because their selection handles need the text in the page.
+   * Has a surface draw from now on, or without one the DOM. The view disposes of the surface.
+   * Touch devices do not use it, because their selection handles need the text in the DOM.
    */
   setSurface(surface?: Surface): void {
     if (this.isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
@@ -302,8 +302,8 @@ export class EditorView {
     this.dom.classList.toggle('salp-code-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.createBoxes()
-    const page = new SpanPainter()
-    this.painter = surface?.createPainter(page) ?? page
+    const dom = new SpanPainter()
+    this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
     clearTimeout(this.blinkTimer)
     for (const row of this.rows.all) row.placedTop = row.left = NaN
@@ -486,7 +486,7 @@ export class EditorView {
   }
   private fittedHeight = 0
 
-  /** Brings the page up to date now instead of with the next frame. */
+  /** Brings the DOM up to date now instead of with the next frame. */
   flush(): void {
     if (this.frame) this.render()
   }
@@ -871,7 +871,7 @@ export class EditorView {
   private preparedTo = 0
   private preparedBase = 0
 
-  /** Whether the page has the rows of the current place and enough of those ahead. */
+  /** Whether the DOM has the rows of the current place and enough of those ahead. */
   private get isPrepared(): boolean {
     const { offset, base } = this.vertical
     const ahead = FEWEST_ROWS_AHEAD * this.lineHeight
@@ -979,7 +979,7 @@ export class EditorView {
       this.planRow(pinned.last, pinned.lastSegment)
   }
 
-  /** Keeps the row with one end of the selection in the page, unless it is folded away. */
+  /** Keeps the row with one end of the selection in the DOM, unless it is folded away. */
   private pin(position: number, end: 'first' | 'last'): void {
     const { text } = this.model
     const { pinned } = this.rows
@@ -1077,7 +1077,7 @@ export class EditorView {
     }
     this.readBrackets()
     const { widestColumn } = rows
-    // The browser owns the composed row until the composition ends, if it is in the page.
+    // The browser owns the composed row until the composition ends, if it is in the DOM.
     if (!this.input.composing || this.surface) rows.update(text, this.plan, this.textChanged)
     this.textChanged = false
     if (rows.widestColumn !== widestColumn && !this.columns) {
@@ -1266,7 +1266,7 @@ export class EditorView {
       const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
       if (top !== row.placedTop) row.element.style.top = `${(row.placedTop = top)}px`
       if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
-      if (row.isPageDrawn) {
+      if (row.isDomDrawn) {
         // It is above the surface, but must not cover the gutter there.
         const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
         row.element.style.clipPath = hidden ? `inset(0 0 0 ${hidden}px)` : ''
@@ -1668,7 +1668,7 @@ export class EditorView {
   xOf(row: Row, offset: number, behind = false): number {
     offset = Math.max(0, Math.min(offset, row.text.length))
     const start = row.firstColumn * this.charWidth
-    if (!row.measurable && this.surface && !row.isPageDrawn)
+    if (!row.measurable && this.surface && !row.isDomDrawn)
       return start + this.surface.xOf(row, offset) - this.horizontal.base
     if (!row.measurable && offset) {
       const range = document.createRange()

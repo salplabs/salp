@@ -191,7 +191,7 @@ export class Rows {
       live[index] = row
       row.isWrapped = plan.ends[index]! >= 0
       row.breaks = plan.breaks[index]!
-      if (this.painter.inPage || row.isPageDrawn) {
+      if (this.painter.inPage || row.isDomDrawn) {
         const { element } = row
         // The page works out the styles of everything in an element that moves again.
         if (!row.isInPage || (!isPlaced && element.nextSibling !== below)) {
@@ -212,7 +212,7 @@ export class Rows {
       for (let index = 0; index < live.length; index++) this.fit(live[index]!)
     }
 
-    // Rows that were not needed again leave the page, but keep their nodes for when they return.
+    // Rows that were not needed again leave the DOM, but keep their nodes for when they return.
     // Those from earlier frames already have.
     for (let index = spare.length - 1; index >= 0; index--) {
       const row = spare[index]!
@@ -222,7 +222,7 @@ export class Rows {
     }
   }
 
-  /** Lines at both ends of the native selection, which have to be in the page. */
+  /** Lines at both ends of the native selection, which have to be in the DOM. */
   readonly pinned = { first: -1, firstSegment: 0, last: -1, lastSegment: 0 }
 
   private paintRows(text: DocumentText, plan: RowPlan, isChanged: boolean): void {
@@ -377,7 +377,7 @@ export class Rows {
     this.placeLabels(row, to)
     this.fit(row)
     this.painter.paint(row, runs)
-    if (row.isPageDrawn && !row.isInPage) {
+    if (row.isDomDrawn && !row.isInPage) {
       this.container.append(row.element)
       row.isInPage = true
     }
@@ -415,7 +415,7 @@ export class Rows {
     row.labels = labels
     row.labelOffsets = offsets
     row.prepared = 0
-    // Runs are split at labels, so that the page can put them in between.
+    // Runs are split at labels, so that the DOM can put them in between.
     spareRuns.reset()
     let label = 0
     let start = 0

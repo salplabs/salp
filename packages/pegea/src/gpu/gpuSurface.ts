@@ -134,8 +134,8 @@ export class GpuSurface implements Surface, Canvas {
     this.glyphBuffer = this.createBuffer(this.glyphs)
   }
 
-  createPainter(page: Painter): Painter {
-    return new SurfacePainter(page)
+  createPainter(dom: Painter): Painter {
+    return new SurfacePainter(dom)
   }
 
   createBoxes(): BoxList {

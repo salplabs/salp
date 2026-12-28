@@ -31,7 +31,7 @@ const createSurface = (): Surface & Canvas => ({
   element: document.createElement('canvas'),
   scale: devicePixelRatio,
   incomplete: false,
-  createPainter: page => new SurfacePainter(page),
+  createPainter: dom => new SurfacePainter(dom),
   createBoxes: () => new BoxList(),
   configure() {},
   draw(view) {

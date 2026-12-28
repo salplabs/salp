@@ -1,7 +1,7 @@
 import type { Row } from './row'
 
 /**
- * The line numbers in the page. They follow each other without being placed one by one, so
+ * The line numbers in the DOM. They follow each other without being placed one by one, so
  * scrolling moves their container and takes the numbers that left the screen to the other end.
  */
 export class LineNumbers {

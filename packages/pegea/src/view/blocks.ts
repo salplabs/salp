@@ -52,7 +52,7 @@ class MountedBlock implements Block, BlockHandle {
   }
 }
 
-/** Keeps the blocks near the screen in the page. The others only take up room. */
+/** Keeps the blocks near the screen in the DOM. The others only take up room. */
 export class Blocks {
   private readonly mounted: MountedBlock[] = []
   private frame = 0

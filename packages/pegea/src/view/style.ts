@@ -6,7 +6,7 @@ import { TOKEN_CSS } from './painter'
  *
  * Touch devices (`native`) keep their own caret, selection handles and magnifier.
  *
- * A surface (`drawn`) shows everything, and the page only holds the text that the IME edits.
+ * A surface (`drawn`) shows everything, and the DOM only holds the text that the IME edits.
  */
 const CSS_TEXT = `
 .salp-code,.salp-code-colors{

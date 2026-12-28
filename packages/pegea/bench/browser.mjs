@@ -225,7 +225,7 @@ const allLimits = existsSync(limitsPath) ? JSON.parse(await readFile(limitsPath,
 const limits = allLimits[usesGpu ? 'gpu' : 'dom'] ?? {}
 let failures = 0
 console.log(
-  `${usesGpu ? 'WebGPU' : 'Page'}, median of ${rounds} browsers`.padEnd(44),
+  `${usesGpu ? 'WebGPU' : 'DOM'}, median of ${rounds} browsers`.padEnd(44),
   'measured   at full speed   limit'
 )
 for (const name of Object.keys(runs[0].results)) {

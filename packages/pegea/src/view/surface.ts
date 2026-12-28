@@ -16,13 +16,13 @@ export interface DrawnBoxes extends Boxes {
   draw(canvas: Canvas, left: number, top: number, showsCarets?: boolean): void
 }
 
-/** Draws the visible part of the editor itself instead of leaving it to the page. */
+/** Draws the visible part of the editor itself instead of leaving it to the DOM. */
 export interface Surface {
   readonly element: HTMLElement
   /** Device pixels per CSS pixel that the surface was configured for. */
   readonly scale: number
-  /** Prepares rows for the surface. Those that only the page can draw go to its painter. */
-  createPainter(page: Painter): Painter
+  /** Prepares rows for the surface. Those that only the DOM can draw go to its painter. */
+  createPainter(dom: Painter): Painter
   createBoxes(): DrawnBoxes
   /** Reads the font and colors of `host`. */
   configure(host: HTMLElement, metrics: SurfaceMetrics): void

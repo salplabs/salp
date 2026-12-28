@@ -46,16 +46,16 @@ export class Row {
   /** Whether positions can be computed without asking the browser. */
   measurable = true
   hasTabs = false
-  /** Whether only the page can draw its text, because letters depend on those around them. */
+  /** Whether only the DOM can draw its text, because letters depend on those around them. */
   isJoined = false
-  /** Whether the page shows it although a surface draws the other rows. */
-  isPageDrawn = false
+  /** Whether the DOM shows it although a surface draws the other rows. */
+  isDomDrawn = false
   /** Offsets of the characters in it that cannot be seen. */
   unusual: readonly number[] = NO_OFFSETS
   stale = true
   /** Where it is on the canvas. */
   top = NaN
-  /** Where the page has it. */
+  /** Where the DOM has it. */
   placedTop = NaN
   left = NaN
   /** Labels and their offsets in the text, in order. */
@@ -74,10 +74,10 @@ export class Row {
   constructor(readonly slot: number) {}
 
   private ownElement: HTMLElement | undefined
-  /** Whether the element is in the page. Asking the page takes longer. */
+  /** Whether the element is in the DOM. Asking the DOM takes longer. */
   isInPage = false
 
-  /** What the page shows. Rows that a surface draws never need one. */
+  /** What the DOM shows. Rows that a surface draws never need one. */
   get element(): HTMLElement {
     if (!this.ownElement) {
       this.ownElement = document.createElement('div')

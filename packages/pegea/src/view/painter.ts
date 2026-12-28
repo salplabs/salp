@@ -10,7 +10,7 @@ import type { Row } from './row'
 
 /** Writes the text of rows and colors its syntax. */
 export interface Painter {
-  /** Whether the page shows the rows. */
+  /** Whether the DOM shows the rows. */
   readonly inPage: boolean
   paint(row: Row, runs: TokenRuns): void
   /** Forgets what a row shows, so the next paint writes it again. */
@@ -28,7 +28,7 @@ export const TOKEN_CSS = ROLE_CLASSES.slice(1)
  * Wraps tokens in elements. Custom highlights would leave the row a single text node, but browsers
  * go through all highlighted ranges of the page again whenever one of them changes. Most lines of
  * a file have similar tokens, so it reuses the nodes and only writes the runs whose text or role
- * differs, without reading anything back from the page.
+ * differs, without reading anything back from the DOM.
  */
 export class SpanPainter implements Painter {
   readonly inPage = true

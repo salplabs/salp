@@ -27,7 +27,7 @@ export class Screen {
     const context = canvas.getContext('webgpu')
     if (!context) throw new Error('The page has no more room for the GPU')
     this.context = context
-    // The page draws the background, because an opaque canvas is black before its first frame.
+    // The DOM draws the background, because an opaque canvas is black before its first frame.
     context.configure({ device, format, alphaMode: 'premultiplied' })
   }
 

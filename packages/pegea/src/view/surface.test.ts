@@ -15,7 +15,7 @@ function createSurface() {
     element: document.createElement('canvas'),
     scale: devicePixelRatio,
     incomplete: false,
-    createPainter: page => new SurfacePainter(page),
+    createPainter: dom => new SurfacePainter(dom),
     createBoxes: () => new BoxList(),
     configure: vi.fn(),
     draw(view) {
@@ -36,7 +36,7 @@ function createSurface() {
 }
 const TEXT = '{\n  "a": 1\n}'
 
-it('takes over from the page and gives back, without losing the place', () => {
+it('takes over from the DOM and gives back, without losing the place', () => {
   const { view, model, rows } = createEditor(TEXT)
   model.select(singleSelection(3))
   view.focus()
@@ -44,7 +44,7 @@ it('takes over from the page and gives back, without losing the place', () => {
   const { surface, drawn } = createSurface()
   view.setSurface(surface)
   expect(drawn).toEqual(['{', '  "a": 1', '}'])
-  // Only the field with the keyboard is in the page.
+  // Only the field with the keyboard is in the DOM.
   expect(view.content.children).toHaveLength(1)
   expect(document.activeElement).toBe(view.textbox)
   expect(view.content.isContentEditable).toBeFalsy()
@@ -77,7 +77,7 @@ it('waits until an IME is done', () => {
   view.dispose()
 })
 
-it('leaves lines with joined letters to the page', () => {
+it('leaves lines with joined letters to the DOM', () => {
   const { view, model, rows } = createEditor('{\n  "a": "مرحبا"\n}')
   const { surface, drawn } = createSurface()
   view.setSurface(surface)

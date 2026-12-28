@@ -81,7 +81,7 @@ export class TokenRuns {
 
   /**
    * Makes spaces part of the token before them, or behind them at the start. Nobody sees their
-   * color, and the page has fewer nodes then.
+   * color, and the DOM has fewer nodes then.
    */
   joinSpaces(text: string): void {
     const { data, length } = this

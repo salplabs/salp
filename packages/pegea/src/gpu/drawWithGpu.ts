@@ -10,15 +10,15 @@ let gpu: Gpu | null = null
 let isWatching = false
 
 /**
- * Has the GPU draw a view from the moment it is ready, and the page whenever it is not. The
- * returned function gives the view back to the page.
+ * Has the GPU draw a view from the moment it is ready, and the DOM whenever it is not. The
+ * returned function gives the view back to the DOM.
  */
 export function drawWithGpu(view: EditorView): () => void {
   if (view.nativeSelection) return () => {}
   views.add(view)
   view.onDispose(() => views.delete(view))
   if (gpu) attach(view, gpu)
-  // Otherwise the page would draw the first editor before the GPU does.
+  // Otherwise the DOM would draw the first editor before the GPU does.
   else if (connected) start(connected)
   else void connectGpu().then(start)
   return () => {
@@ -46,11 +46,11 @@ function attach(view: EditorView, to: Gpu): void {
   } catch (error) {
     views.delete(view)
     view.setSurface()
-    console.warn('The page draws this code editor, because the GPU could not.', error)
+    console.warn('The DOM draws this code editor, because the GPU could not.', error)
   }
 }
 
-/** The page would redraw itself in all these cases, but a surface has to be told. */
+/** The DOM would redraw itself in all these cases, but a surface has to be told. */
 function watchPage(): void {
   if (isWatching) return
   isWatching = true

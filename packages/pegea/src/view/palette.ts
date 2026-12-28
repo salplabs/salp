@@ -32,7 +32,7 @@ export const BRACKET_PAIR = defineColor('bracket-pair')
 export const SOLID = 0
 export const WAVE = 1
 export const OUTLINE = 2
-/** The page lets the caret blink. A surface draws it like any other box. */
+/** The DOM renderer lets the caret blink. A surface draws it like any other box. */
 export const BLINKING = 3
 const SHAPES = ['solid', 'wave', 'outline', 'caret']
 const SHAPE_SHIFT = 8

@@ -25,7 +25,7 @@ export let connected: Gpu | null = null
 export function connectGpu(): Promise<Gpu | null> {
   return (shared ??= connect()
     .catch(error => {
-      console.warn('The page draws the code editor, because the GPU did not start.', error)
+      console.warn('The DOM draws the code editor, because the GPU did not start.', error)
       return null
     })
     .then(gpu => (connected = gpu)))

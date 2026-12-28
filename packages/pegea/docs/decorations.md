@@ -18,4 +18,4 @@ const hide = view.showMarks(problems)
 | Text between characters: hints, color swatches | `showLabels` |
 | An element between two lines                   | `addBlock`   |
 
-They look the same whether the GPU or the page draws them.
+They look the same whether WebGPU or the DOM draws them.

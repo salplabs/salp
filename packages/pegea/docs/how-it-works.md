@@ -15,11 +15,11 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 | Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                  |
 | Input       | `src/view/input.ts`      | Turns events into edits. Only an IME may edit a row by itself; the row is then read back                                                                 |
 | Input field | `src/view/inputField.ts` | Has the keyboard while a surface draws the rows, with the text around the caret for IMEs, screen readers and menus                                       |
-| Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the page; `src/gpu` does this with WebGPU                                                                 |
+| Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the DOM; `src/gpu` does this with WebGPU                                                                  |
 
 ## Good to know
 
-- While the page scrolls, rows are added a dozen at a time, and nothing is written in between.
+- While the DOM renderer scrolls, rows are added a dozen at a time, and nothing is written in between.
 - The colors of brackets depend on everything above them. After a jump in a file of more than 2 MB, they can follow a moment later.
 - After a jump, only the rows on the screen are drawn. Those around them follow once nothing moves.
 - Tokens are spans, not custom highlights. With those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.

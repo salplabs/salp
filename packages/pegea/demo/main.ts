@@ -28,7 +28,7 @@ const parameters = new URLSearchParams(location.search)
 
 for (const [value, { name }] of Object.entries(SAMPLES)) samplePicker.add(new Option(name, value))
 samplePicker.value = parameters.get('sample') ?? 'small'
-paintPicker.value = parameters.get('paint') ?? 'page'
+paintPicker.value = parameters.get('paint') ?? 'dom'
 
 let model = new EditorModel()
 let view: EditorView | undefined
@@ -83,7 +83,7 @@ async function show(next: EditorModel): Promise<void> {
   const turn = ++shown
   const paint = paintPicker.value
   if (paint === 'gpu') {
-    if (!(await connectGpu())) loadingNote = 'WebGPU is not available here, so the page renders'
+    if (!(await connectGpu())) loadingNote = 'WebGPU is not available here, so the DOM renders'
     // Another document or renderer was chosen in the meantime.
     if (turn !== shown) return
   }

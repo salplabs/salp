@@ -67,10 +67,10 @@ export function drawFrame(canvas: Canvas, view: EditorView): void {
   canvas.begin(gutterWidth - horizontal.offset, gutterWidth)
   ;(view.under as DrawnBoxes).draw(canvas, left, top)
   for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-    if (all[index]!.labels.length && !all[index]!.isPageDrawn)
+    if (all[index]!.labels.length && !all[index]!.isDomDrawn)
       drawSwatches(canvas, view, all[index]!, left, plan.tops[index]! - vertical.offset)
   for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-    if (!all[index]!.isPageDrawn) canvas.row(all[index]!, plan.tops[index]! - vertical.offset)
+    if (!all[index]!.isDomDrawn) canvas.row(all[index]!, plan.tops[index]! - vertical.offset)
   ;(view.over as DrawnBoxes).draw(canvas, left, top)
   ;(view.carets as DrawnBoxes).draw(canvas, left, top, view.showsCaret)
   canvas.gutter()
@@ -99,15 +99,15 @@ function drawSwatches(canvas: Canvas, view: EditorView, row: Row, left: number, 
   }
 }
 
-/** Keeps the tokens for a surface that draws them. The page draws the few rows with joined letters. */
+/** Keeps the tokens for a surface that draws them. The DOM draws the few rows with joined letters. */
 export class SurfacePainter implements Painter {
   readonly inPage = false
 
-  constructor(private readonly page: Painter) {}
+  constructor(private readonly dom: Painter) {}
 
   paint(row: Row, runs: TokenRuns): void {
-    if (row.isJoined !== row.isPageDrawn) this.setPageDrawn(row, row.isJoined)
-    if (row.isJoined) return this.page.paint(row, runs)
+    if (row.isJoined !== row.isDomDrawn) this.setPageDrawn(row, row.isJoined)
+    if (row.isJoined) return this.dom.paint(row, runs)
     // Marks are often set again as they were, which leaves the glyphs on the GPU as they are.
     if (row.painted.equals(runs)) return
     row.painted.copy(runs)
@@ -115,16 +115,16 @@ export class SurfacePainter implements Painter {
   }
 
   clear(row: Row): void {
-    if (row.isPageDrawn) this.setPageDrawn(row, false)
+    if (row.isDomDrawn) this.setPageDrawn(row, false)
     row.painted.reset()
     row.prepared = 0
   }
 
-  private setPageDrawn(row: Row, isPageDrawn: boolean): void {
-    if (row.isPageDrawn) this.page.clear(row)
+  private setPageDrawn(row: Row, isDomDrawn: boolean): void {
+    if (row.isDomDrawn) this.dom.clear(row)
     row.painted.reset()
-    row.isPageDrawn = isPageDrawn
+    row.isDomDrawn = isDomDrawn
     row.element.style.clipPath = ''
-    if (!isPageDrawn) row.leavePage()
+    if (!isDomDrawn) row.leavePage()
   }
 }
