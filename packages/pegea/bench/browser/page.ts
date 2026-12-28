@@ -20,16 +20,15 @@ function work(): void {
 
 const actions = {
   work,
-  type(): void {
-    const event = { inputType: 'insertText', data: 'x', cancelable: true, bubbles: true }
-    view.content.dispatchEvent(new InputEvent('beforeinput', event))
-  },
   scroll: () => void (view.dom.scrollTop += view.lineHeight),
-  jump: (frame: number) => void (view.dom.scrollTop += (frame % 200 < 100 ? 3 : -3) * view.height)
+  // Turns back before it reaches an end of the text, where there would be nothing to draw.
+  jump: (frame: number) => void (view.dom.scrollTop += (frame % 30 < 15 ? 3 : -3) * view.height)
 }
 
 const bench = {
   isReady: true,
+  nextFrame,
+  length: () => model.text.length,
   generate(size: number): void {
     const lines = ['{']
     for (let index = 0, length = 0; length < size; index++) {

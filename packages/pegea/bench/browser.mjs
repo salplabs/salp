@@ -79,6 +79,10 @@ async function openBrowser(url) {
     if (error) reject(new Error(error.message))
     else resolve(result)
   }
+  socket.onclose = () => {
+    for (const { reject } of waiting.values()) reject(new Error('The browser closed.'))
+    waiting.clear()
+  }
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       waiting.set(++lastId, { resolve, reject })
@@ -116,24 +120,41 @@ async function measure({ send, evaluate, load, metric }) {
     await send('HeapProfiler.collectGarbage')
     return (await metric('JSHeapUsedSize')) / 1e6
   }
-  /** Time of the page's main thread per frame, which includes layout and painting. */
+  const KEY = { key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88 }
+  /** Does something once per frame. Typing uses real keys, so what the browser does for them counts. */
+  const run = async (action, frames) => {
+    if (action !== 'type') return evaluate(`bench.run('${action}', ${frames})`)
+    const length = await evaluate('bench.length()')
+    for (let frame = 0; frame < frames; frame++) {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', text: 'x', ...KEY })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...KEY })
+      await evaluate('bench.nextFrame()')
+    }
+    if ((await evaluate('bench.length()')) !== length + frames) throw new Error('A key got lost.')
+  }
+  /** Milliseconds that the page's main thread works for something, with layout and painting. */
+  const workOf = async action => {
+    const before = await metric('TaskDuration')
+    await action()
+    return ((await metric('TaskDuration')) - before) * 1000
+  }
   const perFrame = async action => {
     const frames = 200
-    await evaluate(`bench.run('${action}', 60)`)
-    const before = await metric('TaskDuration')
-    await evaluate(`bench.run('${action}', ${frames})`)
-    return (((await metric('TaskDuration')) - before) / frames) * 1000
+    await run(action, 60)
+    return (await workOf(() => run(action, frames))) / frames
   }
+  /** Opens the text and shows it. Time spent waiting for the screen does not count. */
+  const openAgain = () => workOf(() => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame)`))
   /** Kilobytes that the page allocates per frame, whether they are still needed or not. */
   const perFrameGarbage = async action => {
     const frames = 200
-    await evaluate(`bench.run('${action}', 20)`)
+    await run(action, 20)
     await send('HeapProfiler.startSampling', {
       samplingInterval: 1024,
       includeObjectsCollectedByMajorGC: true,
       includeObjectsCollectedByMinorGC: true
     })
-    await evaluate(`bench.run('${action}', ${frames})`)
+    await run(action, frames)
     const { profile } = await send('HeapProfiler.stopSampling')
     const sum = ({ selfSize, children }) =>
       children.reduce((total, child) => total + sum(child), selfSize)
@@ -157,10 +178,9 @@ async function measure({ send, evaluate, load, metric }) {
   results['garbage per typed character'] = await perFrameGarbage('type')
   results['garbage per scrolled line'] = await perFrameGarbage('scroll')
   await evaluate(`bench.close(), bench.generate(${MEGABYTE})`)
-  const again = await evaluate(`bench.open(${usesGpu})`)
-  results['open 1 MB, next time'] = again.total
+  results['open 1 MB, next time'] = await openAgain()
   await evaluate(`bench.close(), bench.generate(${20 * MEGABYTE})`)
-  results['open 20 MB, next time'] = (await evaluate(`bench.open(${usesGpu})`)).total
+  results['open 20 MB, next time'] = await openAgain()
   await pause(1500)
   await evaluate('bench.goToMiddle()')
   results['type in 20 MB'] = await perFrame('type')

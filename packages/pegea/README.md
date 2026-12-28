@@ -14,22 +14,24 @@ This opens a demo on port 5199, also for phones in the same network. It has samp
 
 ## How it works
 
-| Part        | Where                    | What it does                                                                                                                                              |
-| ----------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text        | `src/text`               | An immutable balanced tree of chunks. Edits copy only the path to one leaf                                                                                |
-| Lexer state | `src/text/flow.ts`       | Every tree node knows how its text changes the lexer state, packed in one integer. So the color of any line is known without reading the lines before it  |
-| Model       | `src/model`              | Selections, changes and undo, without a page. Undo shares text with the document                                                                          |
-| Brackets    | `src/text/brackets.ts`   | Every tree node knows how its brackets change the depth, so pairs, colors and folds are found without a parser. Read in idle time, a few chunks at a time |
-| Marks       | `src/marks`              | Ranges that move with the text, millions if needed. An edit touches only those next to it                                                                 |
-| Line layout | `src/layout`             | Heights of wrapped, folded and separated lines. All other lines are arithmetic                                                                            |
-| Rows        | `src/view/rows.ts`       | Renders visible rows and reuses their elements. A wrapped line has several                                                                                |
-| Painter     | `src/view/painter.ts`    | Colors tokens with spans                                                                                                                                  |
-| Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                   |
-| Input       | `src/view/input.ts`      | Turns events into edits. Only an IME may edit a row by itself; the row is then read back                                                                  |
-| Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the page; `src/gpu` does this with WebGPU                                                                  |
+| Part        | Where                    | What it does                                                                                                                                             |
+| ----------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text        | `src/text`               | An immutable balanced tree of chunks. Edits copy only the path to one leaf                                                                               |
+| Lexer state | `src/text/flow.ts`       | Every tree node knows how its text changes the lexer state, packed in one integer. So the color of any line is known without reading the lines before it |
+| Model       | `src/model`              | Selections, changes and undo, without a page. Undo shares text with the document                                                                         |
+| Brackets    | `src/text/brackets.ts`   | Every tree node knows how its brackets change the depth, so pairs, colors and folds are found without a parser. Only read as far as needed               |
+| Marks       | `src/marks`              | Ranges that move with the text, millions if needed. An edit touches only those next to it                                                                |
+| Line layout | `src/layout`             | Heights of wrapped, folded and separated lines. All other lines are arithmetic                                                                           |
+| Rows        | `src/view/rows.ts`       | Renders visible rows and reuses their elements. A wrapped line has several                                                                               |
+| Painter     | `src/view/painter.ts`    | Colors tokens with spans                                                                                                                                 |
+| Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                  |
+| Input       | `src/view/input.ts`      | Turns events into edits. Only an IME may edit a row by itself; the row is then read back                                                                 |
+| Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the page; `src/gpu` does this with WebGPU                                                                 |
 
 Good to know:
 
+- While the page scrolls, rows are added a dozen at a time, and nothing is written in between.
+- The colors of brackets depend on everything above them. After a jump in a file of more than 2 MB, they can follow a moment later.
 - After a jump, only the rows on the screen are drawn. Those around them follow once nothing moves.
 - Tokens are spans, not custom highlights. With those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.
 - Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
@@ -55,7 +57,7 @@ const hide = view.showMarks(problems)
 
 ### Limits
 
-Tests fail when typing, scrolling or jumping takes 1 ms of script with everything on, when opening a file of 1 MB takes 5 ms or 3 MB of memory, or when the core reaches 40 KB compressed.
+Tests fail when typing, scrolling or jumping takes 1 ms of script with everything on, when opening a file of 1 MB takes 5 ms or 3 MB of memory, or when the core reaches 42 KB compressed.
 
 `pnpm bench:browser` measures the same in a real browser, along with the first opening after a page loads, and fails beyond `bench/limits.json`. Run it before and after a change to a hot path; `--dom` measures the page renderer. Only raise a limit as a decision of its own.
 
@@ -63,14 +65,17 @@ Whole main thread, at full speed, on an M1:
 
 | Work                  | WebGPU | Page   |
 | --------------------- | ------ | ------ |
-| Open 1 MB, first time | 7 ms   | 11 ms  |
-| Open 1 MB, next time  | 2 ms   | 3 ms   |
-| Open 20 MB, next time | 4 ms   | 5 ms   |
-| Memory with 1 MB open | 1.5 MB | 1.5 MB |
-| Type                  | 0.4 ms | 1.3 ms |
-| Scroll by a line      | 0.5 ms | 1.7 ms |
-| Jump 3 pages          | 0.3 ms | 1.2 ms |
-| Jump 3 pages in 20 MB | 0.7 ms | 2.6 ms |
+| Open 1 MB, first time | 11 ms  | 11 ms  |
+| Open 1 MB, next time  | 2.5 ms | 1.8 ms |
+| Open 20 MB, next time | 4.6 ms | 6.3 ms |
+| Memory with 1 MB open | 1.6 MB | 1.5 MB |
+| Type                  | 0.9 ms | 1.2 ms |
+| Type in 20 MB         | 1.1 ms | 1.4 ms |
+| Scroll by a line      | 0.6 ms | 0.6 ms |
+| Jump 3 pages          | 0.8 ms | 2.2 ms |
+| Jump 3 pages in 20 MB | 0.8 ms | 2.2 ms |
+
+Typing uses real keys, so the work of the browser counts, too.
 
 A computer that waits for keys runs up to 2.5 times slower than a busy one. So the benchmark also times some fixed work, and compares with the limits what is left without that.
 
