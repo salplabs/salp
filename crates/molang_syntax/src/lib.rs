@@ -109,6 +109,9 @@ pub fn compact(source: &str, out: &mut String) -> bool {
             out.push_str(&source[copied..end]);
             copied = range.start;
             if matches!(previous, Ident | Number) && matches!(token.kind, Ident | Number)
+                || (matches!(previous, Ident | Number | RParen | RBracket)
+                    && matches!(token.kind, Minus | Plus)
+                    && source.as_bytes().get(range.end) == source.as_bytes().get(range.start))
                 || matches!(
                     (previous, token.kind),
                     (Plus, Plus | PlusPlus)
@@ -146,5 +149,9 @@ mod tests {
         assert!(!super::compact("q.property('a  b')", &mut out));
         assert!(super::compact("q.a+v.b  ", &mut out));
         assert_eq!(out, "q.a+v.b");
+        for expr in ["v.x -- -1", "v.x ++ +1"] {
+            assert!(super::compact(&format!("  {expr}"), &mut out));
+            assert_eq!(out, expr);
+        }
     }
 }
