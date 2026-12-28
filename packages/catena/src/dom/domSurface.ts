@@ -27,6 +27,8 @@ import {
   type Theme
 } from '../scene'
 
+/** How much is drawn of a wire that is not drawn as a whole, at each end. */
+const STUB = 36
 /** Cards that left the screen and are kept for others. */
 const MOST_SPARE = 64
 
@@ -57,6 +59,7 @@ const STYLE = `
 .catena-card>div>span:last-child{margin-left:auto;max-width:55%;flex:none;font-weight:400;color:var(--catena-muted)}
 .catena-frame{border-radius:12px;border:1px dashed var(--kind);background:color-mix(in srgb,var(--kind) 6%,transparent)}
 .catena-frame>div:first-child{height:${FRAME_HEADER}px;box-shadow:none;background:color-mix(in srgb,var(--kind) 16%,transparent)}
+.catena-card>.catena-row{background:color-mix(in srgb,var(--catena-accent) 18%,transparent)}
 .catena-external{border-style:dashed}
 .catena-hovered{border-color:var(--kind)}
 .catena-warning{border-color:var(--catena-warning)}
@@ -86,6 +89,7 @@ export class DomSurface implements Surface {
   private density = 1
   private theme: Theme | undefined
   private hovered = NONE
+  private selectedRow: HTMLElement | undefined
   private detail = ''
   private transform = ''
 
@@ -184,6 +188,7 @@ export class DomSurface implements Surface {
       if (this.spare.length < MOST_SPARE) this.spare.push(card)
       else card.element.remove()
     }
+    this.selectRow(scene.selectedRow)
     this.drawWires(scene, theme)
     this.drawPins(scene, theme, count)
     changes.clear()
@@ -193,6 +198,16 @@ export class DomSurface implements Surface {
   dispose(): void {
     this.graph.unwatch(this.changes)
     this.element.remove()
+  }
+
+  private selectRow(row: number): void {
+    const card = row === NONE ? undefined : this.cards[this.graph.nodeOfRow(row)]
+    const index = row === NONE ? 0 : this.graph.indexOfRow(row)
+    const element = index ? card?.rows[index]?.element : undefined
+    if (element === this.selectedRow) return
+    if (this.selectedRow) this.selectedRow.className = ''
+    if (element) element.className = 'catena-row'
+    this.selectedRow = element
   }
 
   private create(): Card {
@@ -272,19 +287,14 @@ export class DomSurface implements Surface {
       const isStrong = pass & 1
       let isEmpty = true
       for (let wire = 0; wire < graph.wireEnd; wire++) {
-        if (!graph.isWire(wire) || graph.wireStyle(wire) !== style) continue
+        if (!graph.isWire(wire) || graph.wireStyle(wire) !== style || wire === scene.movedWire)
+          continue
         const from = graph.wireFrom(wire)
         const to = graph.wireTo(wire)
         const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
         const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
         if (start === end && graph.hasFlag(start, COLLAPSED)) continue
-        const isActive =
-          wire === scene.hoveredWire ||
-          wire === scene.selectedWire ||
-          from === scene.hoveredPin ||
-          to === scene.hoveredPin ||
-          graph.hasFlag(start, SELECTED) ||
-          graph.hasFlag(end, SELECTED)
+        const isActive = scene.isActive(wire)
         if (Number(isActive) !== isStrong) continue
         const y0 = graph.pinY(from)
         const y1 = graph.pinY(to)
@@ -296,7 +306,11 @@ export class DomSurface implements Surface {
         if (isEmpty) context.beginPath()
         isEmpty = false
         context.moveTo(x0, y0)
-        context.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
+        if (graph.isBusy(wire) && !isActive) {
+          context.lineTo(x0 + STUB, y0)
+          context.moveTo(x1 - STUB, y1)
+          context.lineTo(x1, y1)
+        } else context.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
       }
       if (isEmpty) continue
       context.strokeStyle = theme.wires[style]!

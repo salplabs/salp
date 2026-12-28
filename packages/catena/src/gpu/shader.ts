@@ -1,4 +1,5 @@
 import {
+  BUSY,
   COLLAPSED,
   EXTERNAL,
   FRAME,
@@ -58,7 +59,7 @@ struct Scene {
   wirePin: i32, wireTarget: i32, wireEnd: vec2f,
   legalTypes: u32, glyphScale: f32, ascent: f32, wireColor: u32,
   marquee: vec4f,
-  padding: array<vec4f, 2>,
+  selectedNode: i32, selectedIndex: i32, movedWire: i32, padding: vec4f,
   colors: array<vec4f, ${COLORS}>
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -136,6 +137,10 @@ struct Card {
   var fill = scene.colors[${CARD}];
   if (isFrame) { fill = kind * select(0.06, 0.16, isHeader); }
   else if (isHeader) { fill = scene.colors[${HEAD}] * (1 - 0.22) + kind * 0.22; }
+  else if (card.node == scene.selectedNode &&
+    i32((fromTop / scene.scale - ${HEADER}.0) / ${ROW}.0) + 1 == scene.selectedIndex) {
+    fill = mix(fill, scene.colors[${ACCENT}], 0.18);
+  }
   var border = scene.colors[${BORDER}];
   if (isFrame) { border = kind * 0.75; }
   var thickness = line;
@@ -213,7 +218,8 @@ struct Curve {
   @location(1) along: f32,
   @location(2) @interpolate(flat) color: vec4f,
   @location(3) @interpolate(flat) half_: f32,
-  @location(4) @interpolate(flat) isDashed: u32
+  @location(4) @interpolate(flat) isDashed: u32,
+  @location(5) @interpolate(flat) ends: f32
 }
 fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashed: u32) -> Curve {
   let delta = end - start;
@@ -238,26 +244,35 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   result.color = color;
   result.half_ = half_;
   result.isDashed = isDashed;
+  // Above 0, only the ends of a wire this long are drawn.
+  result.ends = 0;
   return result;
 }
 @vertex fn wireVertex(
   @builtin(vertex_index) index: u32, @builtin(instance_index) wire: u32, @location(0) ends: vec2i
 ) -> Curve {
   var none: Curve;
-  if (ends.x < 0) { return none; }
+  if (ends.x < 0 || i32(wire) == scene.movedWire) { return none; }
   let from_ = u32(ends.x) & ${PIN_MASK};
   let start = pinPlace(from_);
   let end = pinPlace(u32(ends.y));
   // Both ends in the same collapsed frame.
   if (start.node == end.node && has(looks[start.node].x, ${COLLAPSED})) { return none; }
   let style = u32(ends.x) >> 21;
+  let isBusy = (rows[u32(ends.y) >> 1].y & ${BUSY}) != 0;
   let isActive = i32(wire) == scene.hoveredWire || i32(wire) == scene.selectedWire
+    || (isBusy && (i32(start.node) == scene.hoveredNode || i32(end.node) == scene.hoveredNode))
     || i32(from_) == scene.hoveredPin || ends.y == scene.hoveredPin
     || has(looks[start.node].x, ${SELECTED}) || has(looks[end.node].x, ${SELECTED});
   let strength = select(select(0.7, 1.0, isActive), 0.2, scene.wirePin >= 0);
   let width = clamp(2 * scene.scale / scene.density, 1, 2.5) + select(0.0, 1.0, isActive);
-  return curve(index, start.at, end.at, scene.colors[${WIRES} + style] * strength, width,
+  var result = curve(index, start.at, end.at, scene.colors[${WIRES} + style] * strength, width,
     (scene.dashedWires >> style) & 1);
+  if (isBusy && !isActive) {
+    let delta = pixel(end.at) - pixel(start.at);
+    result.ends = length(delta) + length(delta) * 0.1;
+  }
+  return result;
 }
 @vertex fn looseVertex(@builtin(vertex_index) index: u32) -> Curve {
   let pin = u32(scene.wirePin);
@@ -270,7 +285,12 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
 }
 @fragment fn wireColor(curve: Curve) -> @location(0) vec4f {
   let dash = select(1.0, step(fract(curve.along / (10 * scene.density)), 0.6), curve.isDashed == 1);
-  return curve.color * covered(abs(curve.across) - curve.half_) * dash;
+  var strength = dash;
+  if (curve.ends > 0) {
+    let distance = min(curve.along, curve.ends - curve.along) / max(scene.scale, 0.001);
+    strength *= 1 - smoothstep(16, 56, distance);
+  }
+  return curve.color * covered(abs(curve.across) - curve.half_) * strength;
 }
 
 // Texts

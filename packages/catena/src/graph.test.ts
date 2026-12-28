@@ -1,5 +1,6 @@
 import { expect, it } from 'vite-plus/test'
 import { nodeAt, nodesIn, pinAt, wireAt } from './geometry'
+import { Scene } from './scene'
 import {
   FRAME,
   Graph,
@@ -62,8 +63,8 @@ it('finds pins, wires and nodes at a point', () => {
   expect(pinAt(graph, 203, graph.pinY(right(graph, a, 2)), 8)).toBe(right(graph, a, 2))
   expect(pinAt(graph, 100, 40, 8)).toBe(NONE)
   const y = (graph.pinY(right(graph, a, 2)) + graph.pinY(left(graph, b, 1))) / 2
-  expect(wireAt(graph, 350, y, 4)).toBe(wire)
-  expect(wireAt(graph, 350, y + 60, 4)).toBe(NONE)
+  expect(wireAt(new Scene(graph), 350, y, 4)).toBe(wire)
+  expect(wireAt(new Scene(graph), 350, y + 60, 4)).toBe(NONE)
   const found = new Int32Array(8)
   expect(nodesIn(graph, 450, 0, 600, 600, found)).toBe(1)
   expect(found[0]).toBe(b)

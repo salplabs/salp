@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
+import {
+  FRAME,
+  Graph,
+  heightOf,
+  leftPin,
+  MOST_WIRES_SHOWN,
+  NONE,
+  rightPin,
+  rowBits,
+  SELECTED
+} from './graph'
+import { GraphView, type Host } from './view'
+
+const IN = 1
+const OUT = 2
+let views: GraphView[] = []
+
+beforeEach(() => {
+  vi.stubGlobal('devicePixelRatio', 1)
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800)
+  // Only real pointers can be captured.
+  vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(() => {})
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+})
+afterEach(() => {
+  for (const view of views) view.dispose()
+  views = []
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function open(host: Partial<Host> = {}) {
+  const graph = new Graph()
+  const card = (x: number, y: number, flags = 0, parent = NONE) => {
+    const node = graph.addNode(0, flags, parent)
+    graph.setRowCount(node, 2)
+    graph.setRow(graph.firstRow[node]!, 0, 0, rowBits(IN, OUT))
+    graph.setRow(graph.firstRow[node]! + 1, 0, 0, rowBits(0, OUT))
+    graph.sizeNode(node, 200, flags & FRAME ? 400 : heightOf(2))
+    graph.moveNode(node, x, y)
+    return node
+  }
+  const calls = {
+    legalTypes: vi.fn((pin: number) => (pin & 1 ? 1 << IN : 1 << OUT)),
+    connect: vi.fn(),
+    dropWire: vi.fn(),
+    moveWire: vi.fn(),
+    disconnect: vi.fn(),
+    moved: vi.fn(),
+    menu: vi.fn()
+  }
+  const view = new GraphView(graph, { ...calls, ...host })
+  views.push(view)
+  document.body.append(view.element)
+  view.measure()
+  const send = (type: string, x: number, y: number, more: PointerEventInit = {}) => {
+    const event = new MouseEvent(type, {
+      clientX: x,
+      clientY: y,
+      bubbles: true,
+      cancelable: true,
+      ...more
+    })
+    Object.assign(event, {
+      pointerId: more.pointerId ?? 1,
+      pointerType: more.pointerType ?? 'mouse'
+    })
+    view.element.dispatchEvent(event)
+    view.draw()
+  }
+  const drag = (from: [number, number], to: [number, number], more: PointerEventInit = {}) => {
+    send('pointermove', ...from, more)
+    send('pointerdown', ...from, more)
+    send('pointermove', ...to, more)
+    send('pointerup', ...to, more)
+  }
+  return { graph, view, card, calls, send, drag }
+}
+
+it('connects two cards from either end, and offers a wire that ends on the canvas', () => {
+  const { graph, card, calls, drag } = open()
+  const a = card(100, 100)
+  const b = card(500, 100)
+  const out = rightPin(graph.firstRow[a]!)
+  const into = leftPin(graph.firstRow[b]!)
+  drag([300, 115], [500, 115])
+  drag([500, 115], [300, 115])
+  // Anywhere on a card is enough.
+  drag([300, 115], [600, 130])
+  expect(calls.connect.mock.calls.map(call => call.slice(0, 2))).toEqual([
+    [out, into],
+    [out, into],
+    [out, into]
+  ])
+  drag([300, 115], [400, 400])
+  expect(calls.dropWire).toHaveBeenCalledWith(out, 400, 400, expect.anything())
+})
+
+it('moves one end of a wire, and removes the wire if it ends nowhere', () => {
+  const { graph, card, calls, drag } = open()
+  const [a, b, c] = [card(100, 100), card(500, 100), card(500, 400)]
+  const out = rightPin(graph.firstRow[a]!)
+  const wire = graph.connect(out, leftPin(graph.firstRow[b]!))
+  drag([500, 115], [500, 415], { metaKey: true })
+  expect(calls.moveWire).toHaveBeenCalledWith(
+    wire,
+    out,
+    leftPin(graph.firstRow[c]!),
+    expect.anything()
+  )
+  drag([500, 115], [300, 600], { ctrlKey: true })
+  expect(calls.disconnect).toHaveBeenCalledWith(wire)
+  expect(calls.connect).not.toHaveBeenCalled()
+})
+
+it('snaps cards to the grid unless Alt is held, and puts them back on cancel', () => {
+  const { graph, card, view, calls, send, drag } = open()
+  const node = card(100, 100)
+  drag([150, 110], [187, 142])
+  expect([...graph.box.slice(node * 4, node * 4 + 2)]).toEqual([140, 140])
+  expect(calls.moved).toHaveBeenCalledOnce()
+  drag([190, 150], [197, 153], { altKey: true })
+  expect([...graph.box.slice(node * 4, node * 4 + 2)]).toEqual([147, 143])
+  send('pointerdown', 190, 150)
+  send('pointermove', 400, 400)
+  expect(view.cancel()).toBe(true)
+  expect([...graph.box.slice(node * 4, node * 4 + 2)]).toEqual([147, 143])
+  expect(calls.moved).toHaveBeenCalledTimes(2)
+})
+
+it('draws only the ends of many wires at one pin until somebody looks at them', () => {
+  const { graph, card, view } = open()
+  const group = card(500, 100)
+  const into = leftPin(graph.firstRow[group]!)
+  const wires: number[] = []
+  for (let at = 0; at <= MOST_WIRES_SHOWN; at++) {
+    const node = card(100, at * 100)
+    if (at) expect(graph.isBusy(wires[0]!)).toBe(false)
+    wires.push(graph.connect(rightPin(graph.firstRow[node]!), into))
+  }
+  expect(graph.isBusy(wires[0]!)).toBe(true)
+  expect(view.scene.isActive(wires[0]!)).toBe(false)
+  view.scene.hoveredNode = group
+  expect(view.scene.isActive(wires[0]!)).toBe(true)
+  // The count survives when rows get another place in memory.
+  graph.setRowCount(group, 9)
+  graph.disconnect(wires.pop()!)
+  expect(graph.isBusy(wires[0]!)).toBe(false)
+})
+
+it('opens the menu when the right button goes up, unless it moved the canvas', () => {
+  const { view, card, calls, drag } = open()
+  const node = card(100, 100)
+  drag([150, 110], [150, 110], { button: 2 })
+  expect(calls.menu).toHaveBeenCalledOnce()
+  expect(calls.menu.mock.calls[0]![1]).toBe(node)
+  drag([150, 110], [250, 160], { button: 2 })
+  expect(calls.menu).toHaveBeenCalledOnce()
+  expect([view.scene.x, view.scene.y]).toEqual([-100, -50])
+})
+
+it('pans with one finger and zooms with two', () => {
+  const { view, send } = open()
+  const touch = (pointerId: number) => ({ pointerId, pointerType: 'touch' })
+  send('pointerdown', 400, 400, touch(1))
+  send('pointermove', 450, 400, touch(1))
+  expect(view.scene.x).toBe(-50)
+  send('pointerdown', 550, 400, touch(2))
+  const middle = view.scene.x + 500 / view.scene.scale
+  send('pointermove', 650, 400, touch(2))
+  expect(view.scene.scale).toBeCloseTo(2)
+  expect(view.scene.x + 550 / view.scene.scale).toBeCloseTo(middle)
+})
+
+it('lets go of a wire whose card disappears', () => {
+  const { graph, view, card, calls, send } = open()
+  const node = card(100, 100)
+  send('pointermove', 300, 115)
+  send('pointerdown', 300, 115)
+  send('pointermove', 400, 300)
+  graph.removeNode(node)
+  view.draw()
+  send('pointerup', 400, 300)
+  expect(view.scene.wirePin).toBe(NONE)
+  expect(calls.dropWire).not.toHaveBeenCalled()
+})
+
+it('selects cards with a rectangle, but not the frame around them', () => {
+  const { graph, card, drag } = open()
+  const frame = card(100, 100, FRAME)
+  const inside = card(120, 200, 0, frame)
+  drag([110, 180], [330, 300])
+  expect(graph.hasFlag(inside, SELECTED)).toBe(true)
+  expect(graph.hasFlag(frame, SELECTED)).toBe(false)
+})

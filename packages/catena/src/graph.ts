@@ -44,6 +44,10 @@ export const LEFT_WIRED = 1 << 10
 export const RIGHT_WIRED = 1 << 11
 /** Starts a block of rows, for example a step. */
 export const DIVIDED = 1 << 12
+/** So many wires end at the left pin that only their ends are drawn. */
+export const BUSY = 1 << 13
+/** Up to this many wires at a pin are drawn as a whole. */
+export const MOST_WIRES_SHOWN = 8
 export const rowBits = (left: number, right: number, flags = 0): number =>
   left | (right << OUT_SHIFT) | flags
 
@@ -111,6 +115,9 @@ export class Graph {
   rowTag = new Int32Array(256)
   /** The first wire of every pin. */
   firstWire = new Int32Array(512).fill(NONE)
+
+  /** How many wires end at the left pin of every row. */
+  private endCount = new Int32Array(256)
 
   /** The pins a wire starts and ends at. How it looks is above the first one. */
   wire = new Int32Array(256).fill(NONE)
@@ -267,7 +274,7 @@ export class Graph {
       const row = start + index
       this.row[row * 2] = node | (index << INDEX_SHIFT)
       this.row[row * 2 + 1] = 0
-      this.label[row] = this.detail[row] = 0
+      this.label[row] = this.detail[row] = this.endCount[row] = 0
       this.rowTag[row] = NONE
     }
     this.rowCount[node] = count
@@ -275,7 +282,7 @@ export class Graph {
   }
 
   setRow(row: number, label: number, detail: number, bits: number): void {
-    const wired = LEFT_WIRED | RIGHT_WIRED
+    const wired = LEFT_WIRED | RIGHT_WIRED | BUSY
     const next = bits | (this.row[row * 2 + 1]! & wired)
     if (this.label[row] === label && this.detail[row] === detail && this.row[row * 2 + 1] === next)
       return
@@ -329,6 +336,7 @@ export class Graph {
     this.label[to] = this.label[from]!
     this.detail[to] = this.detail[from]!
     this.rowTag[to] = this.rowTag[from]!
+    this.endCount[to] = this.endCount[from]!
     for (let side = 0; side < 2; side++) {
       const first = this.firstWire[from * 2 + side]!
       this.firstWire[to * 2 + side] = first
@@ -359,6 +367,7 @@ export class Graph {
     this.wireCount++
     this.setWired(from, true)
     this.setWired(to, true)
+    this.countEnds(to >> 1, 1)
     this.markWire(wire)
     return wire
   }
@@ -373,6 +382,7 @@ export class Graph {
     this.wireCount--
     if (this.firstWire[from] === NONE) this.setWired(from, false)
     if (this.firstWire[to] === NONE) this.setWired(to, false)
+    this.countEnds(to >> 1, -1)
     this.markWire(wire)
   }
 
@@ -410,14 +420,27 @@ export class Graph {
     this.nextWire[other * 2 + end] = next
   }
 
+  private countEnds(row: number, change: number): void {
+    const count = (this.endCount[row] = this.endCount[row]! + change)
+    this.setBit(row, BUSY, count > MOST_WIRES_SHOWN)
+  }
+
+  /** Whether only the ends of a wire are drawn while nobody looks at its nodes. */
+  isBusy(wire: number): boolean {
+    return (this.row[(this.wireTo(wire) >> 1) * 2 + 1]! & BUSY) !== 0
+  }
+
   private setWired(pin: number, isWired: boolean): void {
-    const at = pinRow(pin) * 2 + 1
-    const flag = isRight(pin) ? RIGHT_WIRED : LEFT_WIRED
+    this.setBit(pinRow(pin), isRight(pin) ? RIGHT_WIRED : LEFT_WIRED, isWired)
+  }
+
+  private setBit(row: number, flag: number, isOn: boolean): void {
+    const at = row * 2 + 1
     const bits = this.row[at]!
-    const next = isWired ? bits | flag : bits & ~flag
+    const next = isOn ? bits | flag : bits & ~flag
     if (next === bits) return
     this.row[at] = next
-    this.markContent(this.nodeOfRow(pinRow(pin)))
+    this.markContent(this.nodeOfRow(row))
   }
 
   // Changes. Loops over an index, because an iterator would be garbage in every frame.
@@ -453,6 +476,7 @@ export class Graph {
     this.label = grown(this.label, size)
     this.detail = grown(this.detail, size)
     this.rowTag = grown(this.rowTag, size)
+    this.endCount = grown(this.endCount, size)
     this.firstWire = grown(this.firstWire, size * 2, NONE)
   }
 

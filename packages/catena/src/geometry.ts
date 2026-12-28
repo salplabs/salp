@@ -10,6 +10,7 @@ import {
   rightPin,
   ROW
 } from './graph'
+import type { Scene } from './scene'
 
 /** How far a wire leaves its pins sideways. The shader has the same formula. */
 export function wireReach(dx: number, dy: number): number {
@@ -67,12 +68,13 @@ export function pinAt(graph: Graph, x: number, y: number, reach: number): number
   return NONE
 }
 
-/** The wire within `reach` of a point, or {@link NONE}. */
-export function wireAt(graph: Graph, x: number, y: number, reach: number): number {
+/** The wire within `reach` of a point that is drawn as a whole, or {@link NONE}. */
+export function wireAt(scene: Scene, x: number, y: number, reach: number): number {
+  const { graph } = scene
   let nearest = reach * reach
   let found = NONE
   for (let wire = 0; wire < graph.wireEnd; wire++) {
-    if (!graph.isWire(wire)) continue
+    if (!graph.isWire(wire) || (graph.isBusy(wire) && !scene.isActive(wire))) continue
     const from = graph.wireFrom(wire)
     const to = graph.wireTo(wire)
     const y0 = graph.pinY(from)

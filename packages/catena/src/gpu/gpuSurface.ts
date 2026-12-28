@@ -569,6 +569,10 @@ export class GpuSurface implements Surface {
     floats[21] = scene.top
     floats[22] = scene.right
     floats[23] = scene.bottom
+    const { selectedRow } = scene
+    ints[24] = selectedRow === NONE ? NONE : graph.nodeOfRow(selectedRow)
+    ints[25] = selectedRow === NONE ? NONE : graph.indexOfRow(selectedRow)
+    ints[26] = scene.movedWire
     this.device.queue.writeBuffer(this.uniform, 0, this.settings)
   }
 

@@ -1,4 +1,4 @@
-import { type Graph, NONE } from './graph'
+import { type Graph, NONE, SELECTED } from './graph'
 
 /** What is on the screen besides the graph. One object for the life of a view, changed in place. */
 export class Scene {
@@ -16,6 +16,7 @@ export class Scene {
   hoveredPin = NONE
   hoveredWire = NONE
   selectedWire = NONE
+  selectedRow = NONE
 
   /** The pin a new wire starts at, the pin it would connect to, and where its loose end is. */
   wirePin = NONE
@@ -24,6 +25,8 @@ export class Scene {
   wireY = 0
   /** Bits of the pin types the new wire may end at. */
   legalTypes = 0
+  /** The wire that is being moved, which the new one is drawn instead of. */
+  movedWire = NONE
 
   /** A selection rectangle on the canvas, empty when `right` is not larger than `left`. */
   left = 0
@@ -32,6 +35,22 @@ export class Scene {
   bottom = 0
 
   constructor(readonly graph: Graph) {}
+
+  /** Whether a wire stands out: it or one of its ends is selected or below the pointer. */
+  isActive(wire: number): boolean {
+    const { graph, hoveredPin, hoveredNode } = this
+    const from = graph.wireFrom(wire)
+    const to = graph.wireTo(wire)
+    if (wire === this.hoveredWire || wire === this.selectedWire) return true
+    if (from === hoveredPin || to === hoveredPin) return true
+    const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
+    const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
+    if (graph.hasFlag(start, SELECTED) || graph.hasFlag(end, SELECTED)) return true
+    // The whole wires of a busy pin come back as soon as the pointer is at one of the nodes.
+    return (
+      hoveredNode !== NONE && graph.isBusy(wire) && (start === hoveredNode || end === hoveredNode)
+    )
+  }
 }
 
 /** Colors that kinds, pin types and wires refer to with a number. */

@@ -175,7 +175,7 @@ const bench = {
   look(scale: number, x: number, y: number): void {
     view.lookAt(x, y, scale)
   },
-  fit: () => view.fit(),
+  fit: () => view.fit(false, false),
   grab(count: number): void {
     const node = cards.find(card => {
       const [x, y] = screenOf(card)
