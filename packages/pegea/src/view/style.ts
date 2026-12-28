@@ -83,7 +83,8 @@ const CSS_TEXT = `
 .salp-code-native .salp-code-content ::selection{background:var(--salp-code-selection)}
 .salp-code-native .salp-code-caret{display:none}
 .salp-code-row [data-label]::before{
-  content:attr(data-label);color:var(--salp-code-label);background:var(--salp-code-swatch,none) content-box
+  content:attr(data-label);color:var(--salp-code-label);
+  background:linear-gradient(var(--salp-code-swatch,#0000) 0 0) 1px 50%/1.4ch 1.4ch no-repeat
 }
 .salp-code-blocks{position:absolute;inset:0;z-index:1;pointer-events:none}
 .salp-code-block{position:absolute;pointer-events:auto;contain:layout style}
