@@ -6,6 +6,12 @@
 	},
 	"molangContext": "molang/contexts.json#/definitions/particle",
 	"icon": "mdi-snowflake",
+	"numericKeyOrder": [
+		"/particle_effect/components/minecraft:emitter_lifetime_events/timeline",
+		"/particle_effect/components/minecraft:emitter_lifetime_events/travel_distance_events",
+		"/particle_effect/components/minecraft:particle_lifetime_events/timeline",
+		"/particle_effect/components/minecraft:particle_appearance_tinting/color/gradient"
+	],
 	"detect": {
 		"packType": "resourcePack",
 		"scope": "particles/",

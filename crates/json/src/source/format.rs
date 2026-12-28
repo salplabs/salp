@@ -62,19 +62,50 @@ pub fn format_jsonc_with_tokens(
     tab_size: usize,
     insert_spaces: bool,
 ) -> String {
+    format_tokens(source, tokens, tab_size, insert_spaces, false, |_| None)
+}
+
+/// Like [`format_jsonc_with_tokens`], with already quoted replacements for
+/// string values by opening-quote offset. Measure the same bytes we emit,
+/// even when a containing object has moved.
+pub fn format_jsonc_with_strings<'a>(
+    document: &'a crate::JsonDocument,
+    tokens: &[JsonSourceToken],
+    tab_size: usize,
+    insert_spaces: bool,
+    replacement: impl Fn(usize) -> Option<&'a str>,
+) -> String {
+    format_tokens(
+        document.source(),
+        tokens,
+        tab_size,
+        insert_spaces,
+        document.is_tolerant(),
+        replacement,
+    )
+}
+
+fn format_tokens<'a>(
+    source: &'a str,
+    tokens: &[JsonSourceToken],
+    tab_size: usize,
+    insert_spaces: bool,
+    validated: bool,
+    replacement: impl Fn(usize) -> Option<&'a str>,
+) -> String {
     let indent = if insert_spaces {
         " ".repeat(tab_size.max(1))
     } else {
         "\t".to_owned()
     };
-    let spans = container_spans(tokens);
     JsonFormatter {
+        replacement,
         source,
         tokens,
-        spans: &spans,
+        validated,
         indent,
         tab_size: tab_size.max(1),
-        out: String::new(),
+        out: String::with_capacity(source.len()),
         depth: 0,
         line_start: true,
     }
@@ -85,81 +116,31 @@ pub fn format_jsonc_with_tokens(
 /// strings and comments can exceed it because they are never split.
 const FORMAT_LINE_WIDTH: usize = 80;
 
-#[derive(Clone, Copy)]
-struct ContainerSpan {
-    close: usize,
-    kind: JsonSourceTokenKind,
-    has_nested_container: bool,
-    has_comment: bool,
-}
-
-struct OpenContainer {
-    index: usize,
-    kind: JsonSourceTokenKind,
-    has_nested_container: bool,
-    has_comment: bool,
-}
-
-fn container_spans(tokens: &[JsonSourceToken]) -> Vec<Option<ContainerSpan>> {
-    let mut spans = vec![None; tokens.len()];
-    let mut stack: Vec<OpenContainer> = Vec::new();
-
-    for (index, token) in tokens.iter().enumerate() {
+// A leaf ends at the first closing delimiter. Stop at a child or
+// comment instead of allocating a close-index table for every token.
+// Each scan ends before the next opening delimiter, even in deep input.
+fn leaf_close(tokens: &[JsonSourceToken], open: usize) -> Option<usize> {
+    use JsonSourceTokenKind::*;
+    let close = if tokens[open].kind == OpenObject {
+        CloseObject
+    } else {
+        CloseArray
+    };
+    for (i, token) in tokens.iter().enumerate().skip(open + 1) {
         match token.kind {
-            JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::OpenArray => {
-                if let Some(container) = stack.last_mut() {
-                    container.has_nested_container = true;
-                }
-                stack.push(OpenContainer {
-                    index,
-                    kind: token.kind,
-                    has_nested_container: false,
-                    has_comment: false,
-                });
-            }
-            JsonSourceTokenKind::Comment => {
-                if let Some(container) = stack.last_mut() {
-                    container.has_comment = true;
-                }
-            }
-            JsonSourceTokenKind::CloseObject | JsonSourceTokenKind::CloseArray => {
-                let matches = stack.last().is_some_and(|container| {
-                    matches!(
-                        (container.kind, token.kind),
-                        (
-                            JsonSourceTokenKind::OpenObject,
-                            JsonSourceTokenKind::CloseObject
-                        ) | (
-                            JsonSourceTokenKind::OpenArray,
-                            JsonSourceTokenKind::CloseArray
-                        )
-                    )
-                });
-                if matches {
-                    let container = stack.pop().expect("checked non-empty container stack");
-                    spans[container.index] = Some(ContainerSpan {
-                        close: index,
-                        kind: container.kind,
-                        has_nested_container: container.has_nested_container,
-                        has_comment: container.has_comment,
-                    });
-                    if let Some(parent) = stack.last_mut() {
-                        parent.has_nested_container |= container.has_nested_container;
-                        parent.has_comment |= container.has_comment;
-                    }
-                }
-            }
+            CloseObject | CloseArray => return (token.kind == close).then_some(i),
+            OpenObject | OpenArray | Comment => return None,
             _ => {}
         }
     }
-
-    spans
+    None
 }
 
-struct JsonFormatter<'a> {
-    source: &'a str,
+struct JsonFormatter<'a, 's, F> {
+    replacement: F,
+    source: &'s str,
     tokens: &'a [JsonSourceToken],
-    spans: &'a [Option<ContainerSpan>],
+    validated: bool,
     indent: String,
     tab_size: usize,
     out: String,
@@ -167,25 +148,32 @@ struct JsonFormatter<'a> {
     line_start: bool,
 }
 
-impl<'a> JsonFormatter<'a> {
+impl<'s, F: Fn(usize) -> Option<&'s str>> JsonFormatter<'_, 's, F> {
     fn format(mut self) -> String {
+        let mut compact = String::new();
         let mut index = 0;
         while index < self.tokens.len() {
             let token = &self.tokens[index];
             match token.kind {
                 JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::OpenArray => {
-                    if let Some(span) = self.spans[index] {
-                        if !span.has_nested_container && !span.has_comment {
-                            if let Some(compact) =
-                                compact_container(self.source, self.tokens, index, span)
-                            {
-                                // Splitting an empty container would not shorten its line.
-                                let empty = index + 1 == span.close;
-                                if empty || self.fits_on_current_line(&compact, span.close) {
-                                    self.append_inline(&compact);
-                                    index = span.close + 1;
-                                    continue;
-                                }
+                    if let Some(close) = leaf_close(self.tokens, index) {
+                        if compact_container(
+                            self.source,
+                            self.tokens,
+                            index,
+                            close,
+                            self.validated,
+                            &mut compact,
+                            |index| self.token_text(index),
+                        )
+                        .is_some()
+                        {
+                            // Splitting an empty container would not shorten its line.
+                            let empty = index + 1 == close;
+                            if empty || self.fits_on_current_line(&compact, close) {
+                                self.append_inline(&compact);
+                                index = close + 1;
+                                continue;
                             }
                         }
                     }
@@ -205,21 +193,21 @@ impl<'a> JsonFormatter<'a> {
                 }
                 JsonSourceTokenKind::Comment => {
                     if self.line_start {
-                        self.out.push_str(&self.indent.repeat(self.depth));
+                        self.write_indent();
                     }
-                    let text = self.token_text(index).trim().to_owned();
-                    self.out.push_str(&text);
+                    let text = self.token_text(index).trim();
+                    self.out.push_str(text);
                     self.out.push('\n');
                     self.line_start = true;
                 }
                 _ if self.glued(index) => {
                     // Content that is not JSON keeps the text it touches.
-                    let text = self.token_text(index).to_owned();
-                    self.out.push_str(&text);
+                    let text = self.token_text(index);
+                    self.out.push_str(text);
                 }
                 _ => {
-                    let text = self.token_text(index).to_owned();
-                    self.append_inline(&text);
+                    let text = self.token_text(index);
+                    self.append_inline(text);
                 }
             }
             index += 1;
@@ -245,18 +233,34 @@ impl<'a> JsonFormatter<'a> {
         })
     }
 
-    fn token_text(&self, index: usize) -> &str {
-        &self.source[self.tokens[index].range.clone()]
+    fn token_text(&self, index: usize) -> &'s str {
+        let token = &self.tokens[index];
+        if token.kind == JsonSourceTokenKind::String {
+            if let Some(text) = (self.replacement)(token.range.start) {
+                return text;
+            }
+        }
+        &self.source[token.range.clone()]
+    }
+
+    fn write_indent(&mut self) {
+        let width = self.indent.len() * self.depth;
+        if width > 0 {
+            self.out.extend(std::iter::repeat_n(
+                self.indent.as_bytes()[0] as char,
+                width,
+            ));
+        }
     }
 
     fn open_container(&mut self, index: usize) {
         if self.line_start {
-            self.out.push_str(&self.indent.repeat(self.depth));
+            self.write_indent();
         } else if !self.out.ends_with([' ', '\n']) {
             self.out.push(' ');
         }
-        let text = self.token_text(index).to_owned();
-        self.out.push_str(&text);
+        let text = self.token_text(index);
+        self.out.push_str(text);
         self.depth += 1;
         self.out.push('\n');
         self.line_start = true;
@@ -267,15 +271,15 @@ impl<'a> JsonFormatter<'a> {
             self.out.push('\n');
         }
         self.depth = self.depth.saturating_sub(1);
-        self.out.push_str(&self.indent.repeat(self.depth));
-        let text = self.token_text(index).to_owned();
-        self.out.push_str(&text);
+        self.write_indent();
+        let text = self.token_text(index);
+        self.out.push_str(text);
         self.line_start = false;
     }
 
     fn append_inline(&mut self, text: &str) {
         if self.line_start {
-            self.out.push_str(&self.indent.repeat(self.depth));
+            self.write_indent();
             self.line_start = false;
         } else if !self.out.ends_with([' ', '\n']) {
             self.out.push(' ');
@@ -309,37 +313,40 @@ impl<'a> JsonFormatter<'a> {
     }
 }
 
-fn compact_container(
+fn compact_container<'s>(
     source: &str,
     tokens: &[JsonSourceToken],
     open: usize,
-    span: ContainerSpan,
-) -> Option<String> {
-    let mut output = String::new();
+    close: usize,
+    validated: bool,
+    output: &mut String,
+    token_text: impl Fn(usize) -> &'s str,
+) -> Option<()> {
+    output.clear();
     output.push_str(&source[tokens[open].range.clone()]);
-    if open + 1 == span.close {
-        output.push_str(&source[tokens[span.close].range.clone()]);
-        return Some(output);
+    if open + 1 == close {
+        output.push_str(&source[tokens[close].range.clone()]);
+        return Some(());
     }
 
-    let spaced = span.kind == JsonSourceTokenKind::OpenObject;
+    let spaced = tokens[open].kind == JsonSourceTokenKind::OpenObject;
     if spaced {
         output.push(' ');
     }
-    let mut expect = match span.kind {
+    let mut expect = match tokens[open].kind {
         JsonSourceTokenKind::OpenObject => CompactExpectation::ObjectKey,
         JsonSourceTokenKind::OpenArray => CompactExpectation::Value,
         _ => return None,
     };
 
-    for (index, token) in tokens.iter().enumerate().take(span.close).skip(open + 1) {
-        let text = &source[token.range.clone()];
-        match (span.kind, expect, token.kind) {
+    for (index, token) in tokens.iter().enumerate().take(close).skip(open + 1) {
+        let text = token_text(index);
+        match (tokens[open].kind, expect, token.kind) {
             (
                 JsonSourceTokenKind::OpenObject,
                 CompactExpectation::ObjectKey,
                 JsonSourceTokenKind::String,
-            ) if is_valid_json_string(text) => {
+            ) if validated || is_valid_json_string(text) => {
                 output.push_str(text);
                 expect = CompactExpectation::Colon;
             }
@@ -351,15 +358,17 @@ fn compact_container(
                 output.push_str(": ");
                 expect = CompactExpectation::Value;
             }
-            (_, CompactExpectation::Value, kind) if is_primitive_token(source, token, kind) => {
+            (_, CompactExpectation::Value, kind)
+                if is_primitive_token(source, token, kind, validated) =>
+            {
                 output.push_str(text);
                 expect = CompactExpectation::Comma;
             }
             (_, CompactExpectation::Comma, JsonSourceTokenKind::Comma) => {
                 output.push(',');
-                if index + 1 < span.close {
+                if index + 1 < close {
                     output.push(' ');
-                    expect = if span.kind == JsonSourceTokenKind::OpenObject {
+                    expect = if tokens[open].kind == JsonSourceTokenKind::OpenObject {
                         CompactExpectation::ObjectKey
                     } else {
                         CompactExpectation::Value
@@ -381,8 +390,8 @@ fn compact_container(
     if spaced && !matches!(expect, CompactExpectation::TrailingComma) {
         output.push(' ');
     }
-    output.push_str(&source[tokens[span.close].range.clone()]);
-    Some(output)
+    output.push_str(&source[tokens[close].range.clone()]);
+    Some(())
 }
 
 #[derive(Clone, Copy)]
@@ -398,12 +407,17 @@ fn is_valid_json_string(text: &str) -> bool {
     crate::decode_string_literal(text).is_some()
 }
 
-fn is_primitive_token(source: &str, token: &JsonSourceToken, kind: JsonSourceTokenKind) -> bool {
+fn is_primitive_token(
+    source: &str,
+    token: &JsonSourceToken,
+    kind: JsonSourceTokenKind,
+    validated: bool,
+) -> bool {
     if !matches!(
         kind,
         JsonSourceTokenKind::String | JsonSourceTokenKind::Number | JsonSourceTokenKind::Keyword
     ) {
         return false;
     }
-    crate::JsonDocument::scalar_literal(&source[token.range.clone()]).is_some()
+    validated || crate::JsonDocument::scalar_literal(&source[token.range.clone()]).is_some()
 }

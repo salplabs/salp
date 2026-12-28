@@ -3,8 +3,7 @@
 use crate::{ParseDiagnostic, Span};
 use salp_text::char_boundary_at_or_before;
 
-pub const CODE_PARSE: &str = "salp::molang::parse";
-pub const CODE_TOKENIZE: &str = "salp::molang::tokenize";
+pub use salp_molang_syntax::{parse_help, CODE_PARSE, CODE_TOKENIZE};
 pub const CODE_UNKNOWN_MATH: &str = "salp::molang::unknown_math";
 pub const CODE_UNKNOWN_QUERY: &str = "salp::molang::unknown_query";
 pub const CODE_QUERY_CONTEXT: &str = "salp::molang::query_context";
@@ -85,25 +84,6 @@ fn from_parse_at(
         help: diagnostic.help().map(str::to_owned),
         line,
         column,
-    }
-}
-
-/// Provide a concise, actionable suggestion for common parser failures.
-pub fn parse_help(message: &str) -> Option<&'static str> {
-    if message == "unterminated string literal" {
-        Some("close the string with a matching `'`")
-    } else if message == "expected `)`" {
-        Some("add the closing parenthesis")
-    } else if message == "expected `]`" {
-        Some("add the closing bracket")
-    } else if message == "expected `}`" {
-        Some("add the closing brace")
-    } else if message == "expected `;` between statements" {
-        Some("separate adjacent statements with `;`")
-    } else if message == "property access requires a path" {
-        Some("access a named path such as `query.life_time` or `variable.value`")
-    } else {
-        None
     }
 }
 

@@ -38,7 +38,7 @@ export function DebuggerConsole() {
   }
   return (
     <section
-      class="flex min-h-48 flex-1 flex-col overflow-hidden @3xl:min-h-0"
+      class="flex min-h-40 min-w-0 flex-[2] flex-col overflow-hidden @2xl:min-h-0"
       aria-label="Debug console"
     >
       <SectionHeader
@@ -61,7 +61,12 @@ export function DebuggerConsole() {
       >
         <Show when={!debug().output.length}>
           <p class="px-3 py-2 font-sans text-xs text-[var(--salp-text-dimmed)]">
-            console.log output from your scripts appears here.
+            What your scripts log appears here.
+            <Show when={debug().status === 'running'}>
+              {
+                ' To look at their variables, click beside a line number in a script, or press Pause.'
+              }
+            </Show>
           </p>
         </Show>
         <For each={debug().output} keyed={entry => entry.id}>
@@ -152,7 +157,7 @@ export function DebuggerConsole() {
           placeholder={
             debug().status === 'paused'
               ? 'Evaluate in the paused frame, or /command for Minecraft'
-              : 'Run a Minecraft command, for example /say hello'
+              : 'Run a Minecraft command, such as /say hello'
           }
           inputProps={{
             autocomplete: 'off',

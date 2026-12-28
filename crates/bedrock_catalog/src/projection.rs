@@ -33,29 +33,48 @@ impl PackRoots {
     /// Borrowed unless the path changes: a root at its default folder
     /// already names the path the catalog routes by.
     pub fn classification_path<'p>(&self, path: &'p str) -> Cow<'p, str> {
+        Self::route_path(
+            path,
+            [
+                ("behaviorPack", self.behavior_pack.as_deref()),
+                ("resourcePack", self.resource_pack.as_deref()),
+                ("skinPack", self.skin_pack.as_deref()),
+                ("worldTemplate", self.world_template.as_deref()),
+            ],
+        )
+    }
+
+    pub fn project_path<'p>(path: &'p str, packs: &BTreeMap<String, String>) -> Cow<'p, str> {
+        Self::route_path(
+            path,
+            packs
+                .iter()
+                .map(|(id, root)| (id.as_str(), Some(root.as_str()))),
+        )
+    }
+
+    fn route_path<'p, 'r>(
+        path: &'p str,
+        roots: impl IntoIterator<Item = (&'r str, Option<&'r str>)>,
+    ) -> Cow<'p, str> {
         let path = without_dot_slash(forward_slashes(path));
-        let owner = [
-            ("behaviorPack", self.behavior_pack.as_deref()),
-            ("resourcePack", self.resource_pack.as_deref()),
-            ("skinPack", self.skin_pack.as_deref()),
-            ("worldTemplate", self.world_template.as_deref()),
-        ]
-        .into_iter()
-        .filter_map(|(kind, root)| {
-            let root = without_dot_slash(forward_slashes(root?));
-            let root = root.trim_end_matches('/');
-            let root = if root == "." { "" } else { root };
-            let relative = if root.is_empty() {
-                &path
-            } else {
-                path.strip_prefix(root)?.strip_prefix('/')?
-            };
-            let folder = salp_bedrock_data::default_pack_folder(kind)?;
-            // `root/relative` is `folder/relative` exactly when they match.
-            let routed = (root != folder).then(|| format!("{folder}/{relative}"));
-            Some((root.len(), routed))
-        })
-        .max_by_key(|(length, _)| *length);
+        let owner = roots
+            .into_iter()
+            .filter_map(|(kind, root)| {
+                let root = without_dot_slash(forward_slashes(root?));
+                let root = root.trim_end_matches('/');
+                let root = if root == "." { "" } else { root };
+                let relative = if root.is_empty() {
+                    &path
+                } else {
+                    path.strip_prefix(root)?.strip_prefix('/')?
+                };
+                let folder = salp_bedrock_data::default_pack_folder(kind)?;
+                // `root/relative` is `folder/relative` exactly when they match.
+                let routed = (root != folder).then(|| format!("{folder}/{relative}"));
+                Some((root.len(), routed))
+            })
+            .max_by_key(|(length, _)| *length);
         match owner {
             Some((_, Some(routed))) => Cow::Owned(routed),
             _ => path,

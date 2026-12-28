@@ -14,6 +14,7 @@ mod findings;
 mod formatting;
 mod geometry_lints;
 mod handlers;
+mod ignore_hover;
 mod index_warmup;
 mod jobs;
 mod json_document;

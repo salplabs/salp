@@ -89,3 +89,7 @@ harness = false
 [[bench]]
 name = "json_completion_after_edit"
 harness = false
+
+[[bench]]
+name = "format_source"
+harness = false

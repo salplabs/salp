@@ -1502,6 +1502,15 @@ impl DocumentSnapshot {
         }
     }
 
+    /// The comments the parser of `source`, a file of `language`, kept.
+    pub(crate) fn trivia(&self, language: Language, source: &str) -> Option<&salp_syntax::Trivia> {
+        match language {
+            Language::Json => self.json_document_of(source).map(JsonDocument::trivia),
+            Language::Lang => self.lang().map(|lang| lang.trivia()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn cached_formatting(&self, tab_size: usize, insert_spaces: bool) -> String {
         let mut cache = self
             .feature_cache
@@ -1517,7 +1526,26 @@ impl DocumentSnapshot {
                         .map(AsRef::as_ref)
                         .map_or_else(|| self.source.to_string(), CommandDocument::formatted);
                 }
-                format_document_text(&self.source, self.json_tokens(), tab_size, insert_spaces)
+                if let DocumentPayload::Script(script) = &self.payload {
+                    return crate::formatting::format_script(&script.path, &self.source);
+                }
+                let tokens = self.json_tokens();
+                if let (Some(tokens), Some(doc)) = (tokens, self.json_document_of(&self.source)) {
+                    if doc.is_tolerant() {
+                        return crate::formatting::format_json(
+                            doc,
+                            tokens.into(),
+                            salp_bedrock_catalog::BedrockCatalog::formatting_languages(
+                                "",
+                                doc.root(),
+                                self.schema_context(),
+                            ),
+                            tab_size,
+                            insert_spaces,
+                        );
+                    }
+                }
+                format_document_text(&self.source, tokens, tab_size, insert_spaces)
             })
             .clone()
     }
@@ -1529,6 +1557,24 @@ pub(crate) type ParseMolang<'a> = &'a dyn Fn(&str) -> Arc<MolangParsed>;
 pub(crate) type AnalyzeCommand<'a> = &'a dyn Fn(salp_json::NodeId, &str) -> Arc<CommandDocument>;
 /// [`AnalyzeCommand`] for hosts that may lack a parse node (found in text).
 type AnalyzeHost<'a> = &'a dyn Fn(Option<salp_json::NodeId>, &str) -> Arc<CommandDocument>;
+
+/// `text` as the contents of a literal in `quote`s.
+pub(crate) fn escaped_script_string(text: &str, quote: u8) -> String {
+    let quote = quote as char;
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(ch) = rest.next() {
+        if matches!(ch, '\n' | '\r') {
+            out.push_str(if ch == '\n' { "\\n" } else { "\\r" });
+            continue;
+        }
+        if ch == '\\' || ch == quote || quote == '`' && ch == '$' && rest.peek() == Some(&'{') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
 
 /// The command strings a script embeds, as the `script` file definition
 /// declares them.

@@ -14,6 +14,8 @@ pub const SCHEMA_INVENTORY: &str = "schema/inventory.json";
 /// Each file definition's embedded-language automaton and their rules, read
 /// in place.
 pub const EMBEDDED_LANGUAGES: &str = "embeddedLanguages.bin";
+/// Absolute object paths with numeric member ordering, across file definitions.
+const NUMERIC_ORDER: &str = "catalog/numericOrder.bin";
 /// The member names each file definition's schemas declare, by place: an
 /// automaton read in place.
 pub const KNOWN_MEMBERS: &str = "schema/knownMembers.bin";
@@ -177,27 +179,41 @@ pub(crate) fn embedded_languages(
 
 pub(crate) fn known_members(
 ) -> Result<salp_json::PointerAutomaton<'static>, crate::BedrockSchemaError> {
-    let bytes = match MEMBERS.get() {
+    pointers(&MEMBERS, KNOWN_MEMBERS)
+}
+
+/// Formatting needs just this small table from the core bundle, without
+/// constructing a catalog or loading any schemas.
+pub fn numeric_key_order() -> Result<salp_json::PointerAutomaton<'static>, crate::BedrockSchemaError>
+{
+    static ORDER: OnceLock<crate::schema_ir::Bytes> = OnceLock::new();
+    pointers(&ORDER, NUMERIC_ORDER)
+}
+
+fn pointers(
+    slot: &'static OnceLock<crate::schema_ir::Bytes>,
+    name: &str,
+) -> Result<salp_json::PointerAutomaton<'static>, crate::BedrockSchemaError> {
+    let bytes = match slot.get() {
         Some(bytes) => bytes,
         None => {
             let data = salp_bedrock_data::BedrockDataHandle::current()?;
-            let bytes = load_members(&data).map_err(crate::BedrockSchemaError::Data)?;
-            MEMBERS.get_or_init(|| bytes)
+            let bytes = load_pointers(&data, name).map_err(crate::BedrockSchemaError::Data)?;
+            slot.get_or_init(|| bytes)
         }
     };
     salp_json::PointerAutomaton::new(bytes).map_err(crate::BedrockSchemaError::Data)
 }
 
-/// The known-members automaton of `data`, checked once, as lookups trust it.
-fn load_members(data: &salp_bedrock_data::BedrockData) -> Result<crate::schema_ir::Bytes, String> {
-    let bytes = data
-        .compiled(KNOWN_MEMBERS)
-        .map_err(|error| error.to_string())?;
+/// A pointer automaton of `data`, checked once, as lookups trust it.
+fn load_pointers(
+    data: &salp_bedrock_data::BedrockData,
+    name: &str,
+) -> Result<crate::schema_ir::Bytes, String> {
+    let bytes = data.compiled(name).map_err(|error| error.to_string())?;
     salp_json::PointerAutomaton::new(&bytes)
         .and_then(|automaton| automaton.check())
-        .map_err(|error| {
-            format!("compiled/{KNOWN_MEMBERS}: {error}; rebuild with `cargo bedrock-data`")
-        })?;
+        .map_err(|error| format!("compiled/{name}: {error}; rebuild with `cargo bedrock-data`"))?;
     Ok(crate::schema_ir::Bytes::Data(bytes))
 }
 
@@ -230,6 +246,7 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
     crate::catalog::sources::try_json_sources()?;
     let definitions =
         crate::BedrockCatalog::prepare_definitions().map_err(|error| error.to_string())?;
+    let order = salp_json::pointer_automaton::compile_pointers(&definitions.numeric_key_order);
     let definitions_bytes = encode(&definitions);
     let entries = definitions.schema_entries();
     let schemas = crate::catalog::sources::compile_ir(&entries)?;
@@ -276,6 +293,7 @@ pub fn compile() -> Result<Vec<(String, Vec<u8>)>, String> {
         salp_bedrock_data::compiled_path(FILE_DEFINITIONS),
         definitions_bytes,
     ));
+    artifacts.push((salp_bedrock_data::compiled_path(NUMERIC_ORDER), order));
     Ok(artifacts)
 }
 
@@ -327,7 +345,8 @@ pub fn check(data: &salp_bedrock_data::BedrockData) -> Result<(), String> {
     decode::<crate::catalog::PreparedDefinitions>(data, FILE_DEFINITIONS)?;
     decode::<SchemaInventory>(data, SCHEMA_INVENTORY)?;
     Arc::new(load_embedded(data)?).check()?;
-    load_members(data)?;
+    load_pointers(data, KNOWN_MEMBERS)?;
+    load_pointers(data, NUMERIC_ORDER)?;
     // Every chunk is read now, from this data, which need not outlive it.
     let chunks: std::collections::HashMap<String, salp_bedrock_data::DataBytes> = data
         .paths("compiled/schema/ir/")

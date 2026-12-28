@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
 
-/** What reloading after builds saves people, and the Minecraft setting Salp changes for it. */
+/** What the connection does, and the Minecraft settings Salp changes for it. */
 export function AboutMinecraftConnection(props: {
   /** Minecraft connects its worlds to another debugger now. */
   replaces?: boolean
@@ -13,8 +13,8 @@ export function AboutMinecraftConnection(props: {
       : `${props.games[0] ?? 'Minecraft'}’s Creator settings`
   return (
     <>
-      See your changes in the game without typing /reload. For this, Salp turns on “Attach Debugger
-      on Load” in {settings()}.
+      Builds reload your world by themselves, and you can debug scripts and see performance. For
+      this, Salp turns on “Attach Debugger on Load” and “Enable Client Diagnostics” in {settings()}.
       <Show when={props.replaces}>
         <span class="mt-1 block text-[var(--salp-warning)]">
           Minecraft already connects to another debugger, such as VS Code’s. This replaces it.

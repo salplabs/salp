@@ -57,9 +57,15 @@ fn run(payload: &Bundle) -> serde_json::Value {
         )
     };
     let result = execute(&payload.code);
-    let minified =
-        typescript::transpile_bundle("bundle.js", &payload.code, true, SourceMapMode::Off, false)
-            .unwrap();
+    let minified = typescript::transpile_bundle(
+        "bundle.js",
+        &payload.code,
+        true,
+        SourceMapMode::Off,
+        false,
+        &[],
+    )
+    .unwrap();
     assert_eq!(
         execute(&minified.code),
         result,

@@ -71,7 +71,7 @@ export const shellStyles = {
   outputResizer: `salp-shell-output-resizer relative z-20 flex-none`,
   output: `salp-shell-output salp-shell-island ${column} flex-none`,
   outputHeader:
-    'salp-shell-output-header flex min-h-9.5 flex-none items-center gap-1 border-b border-(--salp-island-border) bg-(--salp-island-strip) px-2 py-1',
+    'salp-shell-output-header @container/output-header flex min-h-9.5 flex-none items-center gap-1 border-b border-(--salp-island-border) bg-(--salp-island-strip) px-2 py-1',
   outputTabs:
     'salp-shell-output-tabs flex min-w-0 flex-1 items-center gap-0.5 overflow-auto [scrollbar-width:none]',
   tabBadge:

@@ -1007,6 +1007,15 @@ routes!(HubRequest => HubResponse {
     rename_all_fields = "camelCase"
 )]
 pub enum DebuggerRequest {
+    /// None releases the subscription. Each known collector is explicitly enabled or disabled.
+    Diagnostics {
+        session_id: Option<String>,
+        collectors: Option<BTreeMap<String, bool>>,
+        /// Suppress the schema when the client already has this stream revision.
+        known_connection: Option<u32>,
+        /// Without a session: Minecraft runs on another device, not this computer.
+        remote: bool,
+    },
     Project {
         root_path: String,
         mode: BuildMode,
@@ -1117,8 +1126,15 @@ impl DebuggerCommand {
     rename_all_fields = "camelCase"
 )]
 pub enum DebuggerResponse {
+    Diagnostics {
+        connection: Option<u32>,
+        schema: Option<RawJson>,
+        frames: Vec<RawJson>,
+    },
     Project {
         modules: Vec<DebuggerModule>,
+        /// Where Minecraft on another device reaches this computer.
+        lan_address: Option<String>,
     },
     Sources {
         maps: u32,
@@ -1128,7 +1144,7 @@ pub enum DebuggerResponse {
         session_id: String,
         link: MinecraftLinkState,
         /// The script packs of a connected game that doesn't have the wanted ones.
-        loaded_packs: Option<Vec<String>>,
+        loaded_packs: Option<Vec<DebuggerPlugin>>,
         /// A game has them, but its connection debugs another pack or belongs
         /// to another Salp process: it must join its world again.
         needs_rejoin: bool,
@@ -1136,7 +1152,6 @@ pub enum DebuggerResponse {
     Attached {
         peer_address: String,
         session_id: String,
-        version: u32,
         plugins: Vec<DebuggerPlugin>,
         configured: bool,
         /// The script module it debugs, once configured.
@@ -1156,6 +1171,7 @@ pub enum DebuggerResponse {
     Empty,
 }
 routes!(DebuggerRequest => DebuggerResponse {
+    Diagnostics => Diagnostics,
     Project => Project,
     LoadSources => Sources,
     Configure => Empty,
@@ -1179,8 +1195,12 @@ pub struct DebuggerPlugin {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DebuggerModule {
+    /// The pack's name as Minecraft shows it.
     pub name: String,
     pub module_uuid: String,
+    /// Every UUID the module may have in Minecraft: exports and the Dedicated
+    /// Server get their own. Starts with [`Self::module_uuid`].
+    pub module_uuids: Vec<String>,
     pub pack_path: String,
     pub output_path: Option<String>,
 }

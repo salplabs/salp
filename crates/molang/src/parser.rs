@@ -5,7 +5,6 @@ use salp_text::LineIndex;
 use thiserror::Error;
 
 use crate::ast::{BinaryOp, Kind, MolangDocument, NodeId, PostfixOp, UnaryOp};
-use crate::diagnostics;
 use crate::json_host::EmbeddedMolang;
 use crate::lexer::{self, SpannedToken, TokenKind};
 use crate::math_builtin::MathBuiltin;
@@ -15,65 +14,7 @@ use crate::Span;
 mod variables;
 pub use variables::VariableExpression;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MolangIssueKind {
-    InvalidCharacter,
-    UnterminatedString,
-    ExpectedExpression,
-    ExpectedProperty,
-    ExpectedDigits,
-    ExpectedParen,
-    ExpectedCloseParen,
-    ExpectedCloseBracket,
-    ExpectedCloseBrace,
-    ExpectedComma,
-    ExpectedSeparator,
-    PropertyPath,
-    PreviewTokens,
-    PreviewDepth,
-    TooLarge,
-}
-impl salp_syntax::IssueKind for MolangIssueKind {
-    fn code(self) -> &'static str {
-        if self == Self::InvalidCharacter {
-            diagnostics::CODE_TOKENIZE
-        } else {
-            diagnostics::CODE_PARSE
-        }
-    }
-    fn message(self) -> &'static str {
-        match self {
-            Self::InvalidCharacter => "cannot tokenize character",
-            Self::UnterminatedString => "unterminated string literal",
-            Self::ExpectedExpression => "expected an expression",
-            Self::ExpectedProperty => "expected property name",
-            Self::ExpectedDigits => "expected digits after leading decimal point",
-            Self::ExpectedParen => "expected `(`",
-            Self::ExpectedCloseParen => "expected `)`",
-            Self::ExpectedCloseBracket => "expected `]`",
-            Self::ExpectedCloseBrace => "expected `}`",
-            Self::ExpectedComma => "expected `,`",
-            Self::ExpectedSeparator => "expected `;` between statements",
-            Self::PropertyPath => "property access requires a path",
-            Self::PreviewTokens => "preview exceeds 16384 tokens",
-            Self::PreviewDepth => "preview nesting exceeds 64 levels",
-            Self::TooLarge => "Molang source is larger than 4 GiB",
-        }
-    }
-    fn help(self) -> Option<&'static str> {
-        diagnostics::parse_help(self.message())
-    }
-}
-pub type ParseDiagnostic = salp_syntax::Issue<MolangIssueKind>;
-
-/// Format source-dependent context only at a presentation boundary.
-pub fn diagnostic_message(source: &str, issue: &ParseDiagnostic) -> String {
-    if issue.kind == MolangIssueKind::InvalidCharacter {
-        format!("cannot tokenize character `{}`", issue.span.text(source))
-    } else {
-        issue.message().to_owned()
-    }
-}
+pub use salp_molang_syntax::{diagnostic_message, MolangIssueKind, ParseDiagnostic};
 
 /// Recovering parse result used by IDEs and host-document validation.
 #[derive(Debug, Clone)]
@@ -296,6 +237,59 @@ fn needs_case_fold(source: &str) -> bool {
     rest.iter().any(u8::is_ascii_uppercase)
 }
 
+/// Scratch owned by one formatting pass. Only changed expressions need
+/// syntax validation. Reuse their token buffer and arena across literals.
+#[derive(Default)]
+pub struct ExpressionFormatter {
+    tokens: Vec<SpannedToken>,
+    diagnostics: Vec<ParseDiagnostic>,
+    arena: Option<MolangDocument>,
+}
+
+impl ExpressionFormatter {
+    /// Return true only when `out` contains a valid replacement.
+    pub fn rewrite(&mut self, source: &str, out: &mut String) -> bool {
+        if source.len() > u32::MAX as usize {
+            return false;
+        }
+        self.tokens.clear();
+        self.diagnostics.clear();
+        lexer::lex_into(
+            source,
+            lexer::PARSER_MODE,
+            &mut self.diagnostics,
+            &mut self.tokens,
+            |t| t,
+        );
+        out.clear();
+        if !self.diagnostics.is_empty() || !crate::format::write_tokens(source, &self.tokens, out) {
+            return false;
+        }
+        let owner = std::sync::Arc::from(source);
+        let ast = match self.arena.take() {
+            Some(mut ast) => {
+                ast.reset_parse(owner);
+                ast
+            }
+            None => MolangDocument::new(owner),
+        };
+        let eof = *self.tokens.last().expect("lexer emits Eof");
+        let parser = Parser::<false>::from_parts(
+            source,
+            std::mem::take(&mut self.tokens),
+            eof,
+            Vec::new(),
+            std::mem::take(&mut self.diagnostics),
+            ast,
+        );
+        let (mut ast, tokens, _) = parser.parse_document_with_tokens();
+        self.tokens = tokens;
+        self.diagnostics = std::mem::take(&mut ast.issues);
+        self.arena = Some(ast);
+        self.diagnostics.is_empty()
+    }
+}
+
 struct Parser<'a, const STREAM: bool> {
     fold: bool,
     redirect_scopes: smallvec::SmallVec<[Span; 1]>,
@@ -345,6 +339,17 @@ impl<'a, const STREAM: bool> Parser<'a, STREAM> {
         } else {
             ast.reserve_parse(tokens.len(), text_count, separators);
         }
+        Self::from_parts(source, tokens, lookahead, lexical, diagnostics, ast)
+    }
+
+    fn from_parts(
+        source: &'a str,
+        tokens: Vec<SpannedToken>,
+        lookahead: SpannedToken,
+        lexical: Vec<ParseDiagnostic>,
+        diagnostics: Vec<ParseDiagnostic>,
+        ast: MolangDocument,
+    ) -> Self {
         Self {
             source,
             fold: source.len() > 16384 || needs_case_fold(source),

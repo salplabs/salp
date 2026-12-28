@@ -12,7 +12,6 @@ use salp_json::{
     JsonSourceToken, JsonSourceTokenKind,
 };
 
-use crate::completion::enclosing_property_name;
 use crate::documents::{byte_range_with_index, uri_path_string, DocumentSnapshot};
 use crate::LineIndex;
 
@@ -68,8 +67,10 @@ pub(crate) fn json_hover(
     })
 }
 
-/// The property at `offset` (its name, or a position in its value): the
-/// path of the object holding it, its decoded name and the name's range.
+/// The property whose name or scalar value is under `offset`: the path of
+/// the object holding it, its decoded name and the range of that name or
+/// value. An item of an array belongs to the member holding the array;
+/// comments, punctuation and whitespace belong to no property.
 /// Paths come from the document, which also places malformed input.
 pub(crate) fn json_property_at(
     source: &str,
@@ -77,58 +78,32 @@ pub(crate) fn json_property_at(
     index: &JsonSourceIndex,
     document: Option<&salp_json::JsonDocument>,
 ) -> Option<(Vec<JsonPathSegment>, String, std::ops::Range<usize>)> {
-    let offset = offset.min(source.len());
-    let path_at = |at: usize| {
-        document.map_or_else(
-            || index.path_at_offset(source, at),
-            |document| document.object_path_at(at),
-        )
+    use JsonSourceTokenKind as Kind;
+    let token = index.token_at_offset(source, offset).filter(|token| {
+        // An unfinished value such as `tru` is an invalid token.
+        let is_text = matches!(
+            token.kind,
+            Kind::String | Kind::Number | Kind::Keyword | Kind::Invalid
+        );
+        is_text && token.range.contains(&offset)
+    })?;
+    let start = token.range.start;
+    let name = match index.property_at_offset(source, start) {
+        Some((name, _)) => name,
+        None => index
+            .value_path_at_offset(source, start)?
+            .into_iter()
+            .rev()
+            .find_map(|segment| match segment {
+                JsonPathSegment::Property(name) => Some(name),
+                JsonPathSegment::ArrayIndex(_) => None,
+            })?,
     };
-    if let Some((name, range)) = index.property_at_offset(source, offset) {
-        return Some((path_at(range.start), name, range));
-    }
-    // A quoted name whose colon follows after comments.
-    let tokens = index.tokens();
-    let position = tokens
-        .partition_point(|token| token.range.start <= offset)
-        .checked_sub(1)?;
-    let token = &tokens[position];
-    let colon = tokens[position + 1..]
-        .iter()
-        .find(|token| token.kind != JsonSourceTokenKind::Comment);
-    if token.kind == JsonSourceTokenKind::String
-        && offset <= token.range.end
-        && colon.is_some_and(|colon| colon.kind == JsonSourceTokenKind::Colon)
-    {
-        let name = salp_json::decode_string_literal(source.get(token.range.clone())?)
-            .map(std::borrow::Cow::into_owned)?;
-        return Some((path_at(token.range.start), name, token.range.clone()));
-    }
-    // An unterminated name the lexer ends at its line break.
-    let quote_start = source[..offset].rfind('"');
-    let quote_end = source[offset..].find('"').map(|value| offset + value);
-    if let (Some(mut start), Some(end)) = (quote_start, quote_end) {
-        if source[..start].matches('"').count().is_multiple_of(2) {
-            while start > 0 && source.as_bytes()[start - 1] == b'\\' {
-                start -= 1;
-            }
-            let raw = &source[start..=end];
-            if let Some(name) =
-                salp_json::decode_string_literal(raw).map(std::borrow::Cow::into_owned)
-            {
-                let after = source[end + 1..].find(':').map(|value| end + 1 + value)?;
-                if source[end + 1..after].trim().is_empty() {
-                    return Some((path_at(start), name, start..end + 1));
-                }
-            }
-        }
-    }
-    // A position in a member's value names that member.
-    let name = enclosing_property_name(source, offset, index)?;
-    let colon = source[..offset].rfind(':')?;
-    let key_end = source[..colon].rfind('"')?;
-    let key_start = source[..key_end].rfind('"')?;
-    Some((path_at(key_start), name, key_start..key_end + 1))
+    let path = document.map_or_else(
+        || index.path_at_offset(source, start),
+        |document| document.object_path_at(start),
+    );
+    Some((path, name, token.range.clone()))
 }
 
 pub(crate) fn format_document_text(
@@ -166,6 +141,7 @@ pub(crate) fn range_format_edit_with_index(
     requested: Range,
     line_index: &LineIndex,
     source_tokens: Option<&[JsonSourceToken]>,
+    strings: Option<&crate::formatting::embedded::Strings>,
 ) -> Option<Vec<TextEdit>> {
     if source == formatted || requested.start > requested.end {
         return None;
@@ -211,7 +187,13 @@ pub(crate) fn range_format_edit_with_index(
         if !tokens[first..past]
             .iter()
             .zip(&mapped[first..past])
-            .all(|(a, b)| a.kind == b.kind && source[a.range.clone()] == formatted[b.range.clone()])
+            .all(|(a, b)| {
+                a.kind == b.kind
+                    && strings
+                        .and_then(|s| s.get(a.range.start))
+                        .unwrap_or(&source[a.range.clone()])
+                        == &formatted[b.range.clone()]
+            })
         {
             return None;
         }

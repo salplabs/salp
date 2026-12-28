@@ -610,9 +610,10 @@ pub struct LiveReloadStatus {
     pub link: Option<MinecraftLinkState>,
     /// Games on this computer that builds reload, or that wait to be confirmed.
     pub minecraft: u32,
-    /// Salp couldn't make Minecraft open its world again, so the user must.
+    /// Minecraft was asked to load its packs again and is still in its world.
+    /// Paused in the background, it does that once its window is in front.
     #[serde(default)]
-    pub refused: bool,
+    pub reload_waits: bool,
     /// Builds changed what only opening the world again loads, and wait for the
     /// user to agree.
     #[serde(default)]

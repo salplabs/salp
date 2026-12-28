@@ -11,7 +11,7 @@ salp_syntax.workspace = true
 memchr.workspace = true
 salp_fs.workspace = true
 smallvec.workspace = true
-oxc = { version = "0.164.0", default-features = false }
+oxc = { version = "0.164.0", default-features = false, features = ["semantic"] }
 
 [dev-dependencies]
 # The command AST probe example reports its measurements as JSON.

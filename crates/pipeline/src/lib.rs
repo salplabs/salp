@@ -19,7 +19,7 @@ mod transforms;
 pub use transforms::{extend, import, omit, BuiltinTransform, TransformError};
 
 pub use content::{resolve_relative, AppliedTransformer, ContentKind, ModuleContent};
-pub use encode::{encode_content, encode_content_shared};
+pub use encode::{encode_content, encode_content_shared, encode_with_strings};
 pub use error::PipelineError;
 pub use finalize::{FileGlobs, FinalizeCx, FinalizePack, FinalizedFile, Finalizer, PackReader};
 mod lang_text;

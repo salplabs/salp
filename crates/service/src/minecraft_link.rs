@@ -15,13 +15,15 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use salp_protocol::{ErrorCode, HostError, MinecraftLinkState, PackReload, ReloadPolicy};
+use salp_protocol::{
+    DebuggerPlugin, ErrorCode, HostError, MinecraftLinkState, PackReload, ReloadPolicy,
+};
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-use crate::debugger::connection::{FindWorld, Session, World};
+use crate::debugger::connection::{CloseWorld, Session};
 use crate::error::invalid;
 
 const RETRY: Duration = Duration::from_secs(2);
@@ -34,21 +36,6 @@ const JOIN_WAIT: Duration = Duration::from_secs(1);
 const ABSENT: Duration = Duration::from_secs(10);
 /// How long a game that left to load its packs again counts as connected.
 const REJOIN_WAIT: Duration = Duration::from_secs(90);
-const fn times(real: u64, test: u64) -> Duration {
-    Duration::from_millis(if cfg!(test) { test } else { real })
-}
-/// How often to look at a world that Minecraft closes or opens.
-const LOOK: Duration = times(250, 5);
-/// A world whose folder hasn't changed for this long is saved.
-const SAVED: Duration = times(1_000, 20);
-/// How long a world may take to save.
-const SAVE_LIMIT: Duration = times(30_000, 500);
-/// Minecraft starts to open the world this soon after its link, or ignored it.
-/// Where it took long to leave the world, it gets half as long again as that.
-const ANSWER: Duration = times(5_000, 200);
-const ANSWER_LIMIT: Duration = Duration::from_secs(30);
-/// How often to ask Minecraft to open the world again.
-const LINKS: usize = 3;
 /// How long a process that gave up the port leaves it to the one that asked.
 const YIELD_WAIT: Duration = Duration::from_secs(3);
 
@@ -61,8 +48,8 @@ pub(crate) struct LinkStatus {
     pub(crate) state: MinecraftLinkState,
     /// Games its builds reload, or that wait to be confirmed.
     pub(crate) games: u32,
-    /// The user must load the packs again.
-    pub(crate) refused: bool,
+    /// Minecraft loads its packs again once the user returns to it.
+    pub(crate) waits: bool,
     /// What builds changed that no reload was asked for yet.
     pub(crate) stale: Option<PackReload>,
     /// Whether [`MinecraftLink::leave_world`] can close the world.
@@ -101,7 +88,9 @@ struct Game {
     /// It waits for its passcode.
     locked: bool,
     paused: bool,
-    refused: bool,
+    /// It loads its packs again once the user returns to it.
+    #[serde(default)]
+    waits: bool,
     stale: Option<PackReload>,
     /// The reload that was asked for and still waits.
     #[serde(default)]
@@ -111,6 +100,15 @@ struct Game {
 }
 
 impl Game {
+    fn plugins(&self) -> Vec<DebuggerPlugin> {
+        let packs = self.packs.iter().zip(&self.modules);
+        packs
+            .map(|(name, module_uuid)| DebuggerPlugin {
+                name: name.clone(),
+                module_uuid: module_uuid.clone(),
+            })
+            .collect()
+    }
     /// Whether only the user can say that it tests the project.
     fn asks(&self, wanted: &Wanted) -> bool {
         !self.locked && !self.fits(wanted)
@@ -184,7 +182,9 @@ pub(crate) struct MinecraftLink {
     /// The games connected here.
     snapshot: watch::Sender<Snapshot>,
     reported: Mutex<Reported>,
-    find_world: OnceLock<FindWorld>,
+    close_world: OnceLock<CloseWorld>,
+    /// Games' performance is kept for whoever looks at it later.
+    records: AtomicBool,
 }
 
 #[derive(Default)]
@@ -204,6 +204,10 @@ struct State {
     /// Games that left to load their packs again and connect again soon.
     rejoining: Vec<Rejoin>,
     debuggers: HashMap<String, Debugger>,
+    /// Someone watches a game's performance; true for one on another device.
+    watched: Option<bool>,
+    /// They stopped, but a game that is still connected may come back.
+    watch_ends: bool,
     /// Script modules of the open project, to debug when no debugger chose.
     preferred: Vec<String>,
     /// Given for this run and never saved; `None` is this computer.
@@ -242,7 +246,7 @@ impl Client {
             confirmed: self.confirmed.clone(),
             locked: !session.configured() && session.requires_passcode,
             paused: session.paused(),
-            refused: session.refused(),
+            waits: session.waits(),
             stale: session.stale(),
             pending: session.pending(),
             can_leave: session.can_leave(),
@@ -263,25 +267,8 @@ enum Origin {
 struct Rejoin {
     until: Instant,
     game: Game,
-    /// What builds needed while the game was away. The world loads those from
-    /// before Salp opens it; it may have read its packs before later ones.
+    /// What builds needed since the game left: it may have read its packs before.
     need: Option<PackReload>,
-    /// The world Salp opens again.
-    world: Option<Arc<dyn World>>,
-}
-
-impl Rejoin {
-    fn returns_to(&self, world: &Arc<dyn World>) -> bool {
-        self.world
-            .as_ref()
-            .is_some_and(|left| Arc::ptr_eq(left, world))
-    }
-}
-
-async fn trace(world: &Arc<dyn World>) -> u64 {
-    let world = world.clone();
-    let trace = tokio::task::spawn_blocking(move || world.trace()).await;
-    trace.unwrap_or_default()
 }
 
 struct Debugger {
@@ -327,7 +314,7 @@ pub(crate) enum Join {
     Waiting {
         link: MinecraftLinkState,
         /// The script packs of a connected game that lacks the debugger's.
-        loaded_packs: Option<Vec<String>>,
+        loaded_packs: Option<Vec<DebuggerPlugin>>,
         /// A game has them, but must join its world again first.
         needs_rejoin: bool,
     },
@@ -336,8 +323,10 @@ pub(crate) enum Join {
 /// Why a debugger can't attach yet.
 #[derive(Default)]
 struct Obstacle {
-    loaded_packs: Option<Vec<String>>,
+    loaded_packs: Option<Vec<DebuggerPlugin>>,
     needs_rejoin: bool,
+    /// The Dedicated Server has it, but can't join its world again.
+    needs_restart: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -376,7 +365,8 @@ impl MinecraftLink {
             yields: watch::channel(0).0,
             snapshot: watch::channel(Snapshot::default()).0,
             reported: Mutex::default(),
-            find_world: OnceLock::new(),
+            close_world: OnceLock::new(),
+            records: AtomicBool::default(),
         })
     }
 
@@ -390,81 +380,21 @@ impl MinecraftLink {
                     .join("connection.json");
                 let link = Self::new(salp_protocol::MINECRAFT_LINK_PORT, Some(door));
                 #[cfg(feature = "device")]
-                link.rejoin_with(crate::live_reload::find_world());
+                link.leave_with(Arc::new(crate::live_reload::close_world));
                 link
             })
             .clone()
     }
 
-    /// Load packs again through the world `find` finds.
-    pub(crate) fn rejoin_with(&self, find: FindWorld) {
-        let _ = self.find_world.set(find);
+    /// Leave worlds for good through `close`.
+    pub(crate) fn leave_with(&self, close: CloseWorld) {
+        let _ = self.close_world.set(close);
     }
 
-    /// The world of the only game here. With several, Salp can't tell which
-    /// one has it open.
-    fn find_world(&self) -> Option<Arc<dyn World>> {
-        let find = self.find_world.get()?;
-        (self.connected_games() == 1).then(|| find())?
-    }
-    fn connected_games(&self) -> usize {
-        let state = lock(&self.state);
-        let games = state
-            .clients
-            .iter()
-            .filter(|client| client.origin == Origin::Game && client.session.connected());
-        games.count()
-    }
-
-    /// Minecraft left `world` because Salp asked, `took` after that; take it back
-    /// there. Its link does nothing before the menu shows, and would leave a world
-    /// that is open. So once anything in the world's folder shows that Minecraft
-    /// opens it, the link isn't followed again, even if the world never connects:
-    /// it may be one that the user connected by hand, or connect to another process.
-    async fn return_to(self: Arc<Self>, world: Arc<dyn World>, took: Duration) {
-        // Another link would leave the world that a slow PC is about to open.
-        let answer = (took * 3 / 2).clamp(ANSWER, ANSWER_LIMIT);
-        let left = Instant::now();
-        let mut seen = trace(&world).await;
-        let mut still = Instant::now();
-        while still.elapsed() < SAVED && left.elapsed() < SAVE_LIMIT {
-            tokio::time::sleep(LOOK).await;
-            if self.connected_games() > 0 {
-                return;
-            }
-            let now = trace(&world).await;
-            if now != seen {
-                seen = now;
-                still = Instant::now();
-            }
-        }
-        for _ in 0..LINKS {
-            for rejoin in &mut lock(&self.state).rejoining {
-                if rejoin.returns_to(&world) {
-                    rejoin.need = None;
-                    rejoin.game.stale = None;
-                    rejoin.until = Instant::now() + REJOIN_WAIT;
-                }
-            }
-            self.expire_rejoins();
-            let link = world.clone();
-            let _ = tokio::task::spawn_blocking(move || link.load()).await;
-            let since = Instant::now();
-            while since.elapsed() < answer {
-                tokio::time::sleep(LOOK).await;
-                if self.connected_games() > 0 || trace(&world).await != seen {
-                    return;
-                }
-            }
-        }
-        for rejoin in &mut lock(&self.state).rejoining {
-            if rejoin.returns_to(&world) {
-                rejoin.game.refused = true;
-                rejoin.until = Instant::now() + REJOIN_WAIT;
-            }
-        }
-        self.expire_rejoins();
-        self.changed();
+    /// Close the world of the only game here. With several, Salp can't tell
+    /// which one has it open.
+    fn close_world(&self) -> bool {
+        self.only_game().is_some() && self.close_world.get().is_some_and(|close| close())
     }
 
     /// Wait for Minecraft from now on. Does nothing when it already waits.
@@ -484,8 +414,12 @@ impl MinecraftLink {
         let need = {
             let state = lock(&self.state);
             Need {
-                listen: state.wanted || state.followers > 0 || !state.debuggers.is_empty(),
-                remote: state.debuggers.values().any(|debugger| debugger.remote),
+                listen: state.wanted
+                    || state.followers > 0
+                    || state.watched.is_some()
+                    || !state.debuggers.is_empty(),
+                remote: state.watched == Some(true)
+                    || state.debuggers.values().any(|debugger| debugger.remote),
             }
         };
         self.need
@@ -594,7 +528,7 @@ impl MinecraftLink {
         Some(LinkStatus {
             state: link,
             games: games as u32,
-            refused: fitting.iter().any(|game| game.refused),
+            waits: fitting.iter().any(|game| game.waits),
             stale: fitting
                 .iter()
                 .filter(|game| game.stale > game.pending)
@@ -758,7 +692,6 @@ impl MinecraftLink {
                         ..game
                     },
                     need: None,
-                    world: None,
                 });
             }
             rejoining
@@ -774,6 +707,7 @@ impl MinecraftLink {
         let link = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(REJOIN_WAIT).await;
+            link.end_watch();
             link.changed();
         });
     }
@@ -790,8 +724,11 @@ impl MinecraftLink {
             }
         };
         let link = Arc::downgrade(&self);
-        session.rejoin_with(Arc::new(move || link.upgrade()?.find_world()));
+        session.leave_with(Arc::new(move || {
+            link.upgrade().is_some_and(|link| link.close_world())
+        }));
         let origin = if is_server(&session).await {
+            session.mark_server();
             Origin::Server
         } else if session.loopback {
             Origin::Game
@@ -837,6 +774,10 @@ impl MinecraftLink {
             let _ = tokio::time::timeout(SETUP_LIMIT, session.started()).await;
         }
         self.settle(&session).await;
+        // Any number of devices may connect, and each record takes memory.
+        if origin != Origin::Device {
+            self.record(&session);
+        }
         session.watch(|| self.changed()).await;
         self.forget(&session, origin);
     }
@@ -866,8 +807,7 @@ impl MinecraftLink {
     }
 
     fn forget(self: &Arc<Self>, session: &Arc<Session>, origin: Origin) {
-        let rejoin = session.rejoin().filter(|_| origin == Origin::Game);
-        let world = rejoin.and_then(|_| session.left_world());
+        let rejoins = session.rejoins() && origin == Origin::Game;
         {
             let mut state = lock(&self.state);
             if origin == Origin::Game && session.configured() {
@@ -880,7 +820,7 @@ impl MinecraftLink {
                 .map(|index| state.clients.remove(index));
             // Unless it connects to the process that took the port.
             let here = !state.yielded;
-            if let (Some(need), true) = (rejoin, here) {
+            if rejoins && here {
                 state.rejoining.push(Rejoin {
                     until: Instant::now() + REJOIN_WAIT,
                     game: Game {
@@ -889,25 +829,21 @@ impl MinecraftLink {
                         confirmed: client.map(|client| client.confirmed).unwrap_or_default(),
                         locked: false,
                         paused: false,
-                        refused: false,
+                        waits: false,
                         stale: None,
                         pending: None,
                         can_leave: false,
                     },
-                    need,
-                    world: world.as_ref().map(|(world, _)| world.clone()),
+                    need: None,
                 });
             } else if session.passcode_rejected() {
                 state.passcodes.remove(&passcode_key(session));
             }
         }
-        if rejoin.is_some() {
+        if rejoins {
             self.expire_rejoins();
-            if let Some((world, took)) = world {
-                let link = self.clone();
-                tokio::spawn(async move { link.return_to(world, took).await });
-            }
         }
+        self.end_watch();
         self.changed();
     }
 
@@ -999,12 +935,55 @@ impl MinecraftLink {
         self.pass_on(Ask::Leave);
         lock(&self.state).holder.is_some()
     }
-    fn only_game(&self) -> Option<Arc<Session>> {
+    pub(crate) fn only_game(&self) -> Option<Arc<Session>> {
+        self.only_client(Origin::Game)
+    }
+    /// The game whose performance to show, as asked with [`Self::watch`].
+    pub(crate) fn watched_game(&self, remote: bool) -> Option<Arc<Session>> {
+        self.only_client(if remote { Origin::Device } else { Origin::Game })
+    }
+    /// Keep the performance of games that connect from now on.
+    pub(crate) fn record_performance(&self) {
+        self.records.store(true, Ordering::Release);
+    }
+    pub(crate) fn record(&self, session: &Arc<Session>) {
+        if self.records.load(Ordering::Acquire) {
+            session.record();
+        }
+    }
+    /// Let worlds connect while someone watches their performance.
+    pub(crate) fn watch(self: &Arc<Self>, remote: Option<bool>) {
+        let changed = {
+            let mut state = lock(&self.state);
+            state.watch_ends = false;
+            std::mem::replace(&mut state.watched, remote) != remote
+        };
+        if changed {
+            self.update_need();
+            self.changed();
+        }
+    }
+    /// Nobody watches any more. Games on this computer can still connect again
+    /// until the last one is gone, so that recording goes on after a reload.
+    pub(crate) fn unwatch(self: &Arc<Self>) {
+        lock(&self.state).watch_ends = true;
+        self.end_watch();
+    }
+    fn end_watch(self: &Arc<Self>) {
+        let ends = {
+            let state = lock(&self.state);
+            state.watch_ends && (state.watched == Some(true) || Self::own_games(&state).is_empty())
+        };
+        if ends {
+            self.watch(None);
+        }
+    }
+    fn only_client(&self, origin: Origin) -> Option<Arc<Session>> {
         let state = lock(&self.state);
         let mut games = state
             .clients
             .iter()
-            .filter(|client| client.origin == Origin::Game && client.session.connected());
+            .filter(|client| client.origin == origin && client.session.connected());
         let game = games.next()?;
         games.next().is_none().then(|| game.session.clone())
     }
@@ -1082,8 +1061,7 @@ impl MinecraftLink {
         for rejoin in &mut state.rejoining {
             if rejoin.until > now {
                 rejoin.game.stale = rejoin.game.stale.max(Some(need));
-                // The user opens a refused one, with this build in it.
-                if rejoin.game.fits(wanted) && !rejoin.game.refused {
+                if rejoin.game.fits(wanted) {
                     rejoin.need = rejoin.need.max(run);
                 }
             }
@@ -1202,9 +1180,14 @@ impl MinecraftLink {
                 None => obstacle,
             });
         state.debuggers.insert(id.to_owned(), debugger);
-        if joined.is_err() {
+        if let Err(obstacle) = &joined {
             if let Some(error) = state.unsupported.take() {
                 return Err(error);
+            }
+            if obstacle.needs_restart {
+                return Err(invalid(
+                    "The Dedicated Server debugs another of its packs. Restart the server, then start debugging again.",
+                ));
             }
         }
         Ok(match joined {
@@ -1212,6 +1195,7 @@ impl MinecraftLink {
             Err(Obstacle {
                 loaded_packs,
                 needs_rejoin,
+                ..
             }) => Join::Waiting {
                 link,
                 loaded_packs,
@@ -1251,6 +1235,14 @@ impl MinecraftLink {
     }
 
     #[cfg(test)]
+    pub(crate) fn known_port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    pub(crate) fn needed(&self) -> bool {
+        self.need.borrow().listen
+    }
+    #[cfg(test)]
     pub(crate) async fn test_port(self: &Arc<Self>) -> u16 {
         self.start();
         loop {
@@ -1282,15 +1274,15 @@ impl Holder {
             }
         } else if !loaded {
             return Obstacle {
-                loaded_packs: Some(games[0].packs.clone()),
-                needs_rejoin: false,
+                loaded_packs: Some(games[0].plugins()),
+                ..Obstacle::default()
             };
         } else if rejoin && !std::mem::replace(&mut self.asked_games, true) {
             let _ = self.ask.send(Ask::Yield { rejoin: true });
         }
         Obstacle {
-            loaded_packs: None,
             needs_rejoin: loaded && !self.asked_games,
+            ..Obstacle::default()
         }
     }
 }
@@ -1321,11 +1313,12 @@ fn attach(
         })
         .collect();
     // Who asks for another device doesn't mean the game on this computer.
-    games.sort_by_key(|session| session.loopback);
+    // The Dedicated Server comes last, as it can't join its world again.
+    games.sort_by_key(|session| (session.loopback, session.is_server()));
     let Some(first) = games.first() else {
         return Err(Obstacle::default());
     };
-    let loaded_packs = names(first);
+    let loaded_packs = first.plugins.clone();
     games.retain(|session| loads(session, modules));
     let ready = games.iter().find(|session| {
         !session.configured()
@@ -1346,20 +1339,24 @@ fn attach(
             Ok(session)
         }
         // A connection debugs one pack for good; joining the world again opens another.
+        (None, Some(session)) if session.is_server() => Err(Obstacle {
+            needs_restart: true,
+            ..Obstacle::default()
+        }),
         (None, Some(session)) => {
-            // Offered again when Minecraft ignored it.
-            debugger.asked_rejoin &= !session.refused();
+            // Offered again when Minecraft waits with it.
+            debugger.asked_rejoin &= !session.waits();
             if rejoin && !std::mem::replace(&mut debugger.asked_rejoin, true) {
                 session.ask_reload(PackReload::Packs);
             }
             Err(Obstacle {
-                loaded_packs: None,
                 needs_rejoin: !debugger.asked_rejoin,
+                ..Obstacle::default()
             })
         }
         (None, None) => Err(Obstacle {
             loaded_packs: Some(loaded_packs),
-            needs_rejoin: false,
+            ..Obstacle::default()
         }),
     }
 }

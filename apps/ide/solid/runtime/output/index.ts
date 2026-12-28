@@ -11,14 +11,14 @@ import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebug
 import type { NativeOutputCommands, NativeOutputSnapshot } from '../../output/contracts'
 import { createFileIcons } from '../fileIcons'
 import { createOutputScope, outputData } from './scope'
-import { useOutputDebugger } from './debuggerBridge'
+import { useOutputDebugger, type MinecraftLink } from './debuggerBridge'
 import { useOutputProblems } from './problemsBridge'
 import { writeClipboardText } from '@salpland/ui'
 /** One adapter over the existing five panel owners; no native service is started here. */
 export function useWorkbenchOutput(options: {
   host: PanelHost
   debugger: ScriptDebugger
-  minecraftConnected: () => boolean
+  minecraft: MinecraftLink
   owner: () => unknown
   currentOwner?: () => unknown
   reportError: (cause: unknown) => void
@@ -26,7 +26,7 @@ export function useWorkbenchOutput(options: {
 }) {
   const { host } = options
   const scope = createOutputScope(options.owner, options.reportError, options.currentOwner)
-  const debuggerBridge = useOutputDebugger(options.debugger, scope, options.minecraftConnected)
+  const debuggerBridge = useOutputDebugger(options.debugger, scope, options.minecraft)
   const problems = useOutputProblems(host, scope)
   const fileIcons = createFileIcons(path => {
     const { icon, color } = host.resolveFileIcon(path)

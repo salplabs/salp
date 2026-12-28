@@ -3,7 +3,8 @@
 //! follows the app's builds, so it shows whether the export holds the latest
 //! one; `POST prepare` asks the app to export a newer build.
 
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use crate::debugger::lan_address;
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -305,15 +306,6 @@ fn token() -> String {
             ALPHABET[digit] as char
         })
         .collect()
-}
-
-/// The address other devices reach this computer at: the one its default
-/// route leaves from. Connecting a UDP socket sends nothing.
-fn lan_address() -> Option<IpAddr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
 fn qr(text: &str) -> Option<DeviceQr> {

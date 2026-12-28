@@ -211,6 +211,7 @@ pub fn run() {
                 Some(format_args!("context_ms={context_elapsed_ms:.2}")),
             );
             salp_service::LiveReload::process().can_ask();
+            salp_service::LiveReload::process().record_performance();
             let launch_paths = file_open::launch_paths();
             let has_launch_paths = !launch_paths.is_empty();
             // Only queue here: the window is built below, after the service is

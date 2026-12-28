@@ -2329,6 +2329,18 @@ fn path_matchers_classify_pack_files() {
 #[test]
 fn classification_guesses_external_json_from_file_definition_content() {
     let catalog = catalog();
+    let mut keys = (0..256)
+        .map(|i| format!(r#""item{i}":0"#))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        catalog.classify("settings.json", &format!("{{{}}}", keys.join(","))),
+        None
+    );
+    keys.push(r#""animat\u0069ons":{"animation.walk":{"timeline":{}}}"#.into());
+    assert_eq!(
+        catalog.classify("walk.json", &format!("{{{}}}", keys.join(","))),
+        Some("animation")
+    );
     for (path, source, expected) in [
         ("cow.json", r#"{"minecraft:entity":{}}"#, "entity"),
         (

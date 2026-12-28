@@ -7,6 +7,7 @@ license.workspace = true
 description = "Native Molang parser, evaluator, minifier, diagnostics, and LSP adapter"
 
 [dependencies]
+salp_molang_syntax.workspace = true
 salp_syntax.workspace = true
 salp_editor_types.workspace = true
 smallvec = { workspace = true }

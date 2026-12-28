@@ -3,7 +3,13 @@ import type { DebuggerRequest } from '@salpland/ide-runtime/protocol'
 import { createScriptDebugger, type SetupContext } from './scriptDebugger'
 
 const MODULES = [
-  { name: 'Test', moduleUuid: 'script', packPath: 'BP', outputPath: 'target/dev/BP' }
+  {
+    name: 'Test',
+    moduleUuid: 'script',
+    moduleUuids: ['script'],
+    packPath: 'BP',
+    outputPath: 'target/dev/BP'
+  }
 ]
 const context = (overrides: Partial<SetupContext> = {}): SetupContext => ({
   project: () => ({ rootPath: '/project', mode: 'debug' }),
@@ -28,7 +34,6 @@ function fakeMinecraft(
         return {
           type: 'attached',
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
           configured: false,
           requiresPasscode: false,

@@ -185,7 +185,18 @@ function fixture() {
     Object.defineProperty(host.language, 'log', { get: languageLog[0] })
     const reportError = vi.fn()
     const bridge = useWorkbenchOutput({
-      minecraftConnected: () => false,
+      minecraft: {
+        state: () => ({
+          link: null,
+          setup: null,
+          games: [],
+          connected: false,
+          reloadWaits: false,
+          error: null
+        }),
+        setUp: async () => {},
+        unlock: () => {}
+      },
       host,
       debugger: debug,
       owner: project.project,

@@ -2,6 +2,7 @@
 
 mod builtins;
 mod debug;
+mod embedded;
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 mod javascript_runtime;
 mod language_loader;

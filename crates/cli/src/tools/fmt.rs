@@ -29,19 +29,29 @@ struct FormatReport {
 
 pub async fn run(args: FormatArgs) -> Result<()> {
     let project = project_root(&args.config)?;
-    let indent = match project.fs.read_to_string(&project.config_file).await {
-        Ok(source) => salp_project_config::parse_indent(&source).map_err(miette::Report::new)?,
-        Err(FsError::NotFound { .. }) => Indent::default(),
+    let config = match project.fs.read_to_string(&project.config_file).await {
+        Ok(source) => Some(source),
+        Err(FsError::NotFound { .. }) => None,
         Err(error) => return Err(error).into_diagnostic(),
     };
-    let mut excluded = super::watch::source_exclusions(&project).await;
+    let indent = config
+        .as_deref()
+        .map(salp_project_config::parse_indent)
+        .transpose()
+        .map_err(miette::Report::new)?
+        .unwrap_or_default();
+    let packs = config
+        .as_deref()
+        .and_then(|s| salp_project_config::parse_project_config(s).ok())
+        .map(|config| salp_bedrock::bedrock_pack_roots(&config))
+        .unwrap_or_default();
+    let mut excluded = super::watch::exclusions_from_config(config.as_deref());
     // Explicitly selected aliases resolve to their destination. Exclude those
     // destinations too when a configured output directory is itself a link.
-    for root in excluded.clone() {
-        if let Ok(canonical) = project.fs.canonicalize(&root).await {
-            excluded.push(canonical);
-        }
-    }
+    let canonical =
+        futures_util::future::join_all(excluded.iter().map(|root| project.fs.canonicalize(root)))
+            .await;
+    excluded.extend(canonical.into_iter().flatten());
     let roots = if args.paths.is_empty() {
         vec![Utf8PathBuf::new()]
     } else {
@@ -88,8 +98,10 @@ pub async fn run(args: FormatArgs) -> Result<()> {
             if kind.is_dir() {
                 found.extend(children(&project, &path)?);
             } else if matches!(
-                path.extension(),
-                Some("json" | "jsonc" | "material" | "mcfunction")
+                salp_analysis::Language::detect(path.as_str(), ""),
+                salp_analysis::Language::Json
+                    | salp_analysis::Language::Script
+                    | salp_analysis::Language::Mcfunction
             ) {
                 files.insert(path);
             }
@@ -104,7 +116,7 @@ pub async fn run(args: FormatArgs) -> Result<()> {
     let files: Vec<_> = files.into_iter().collect();
     let formatted: Vec<_> = files
         .par_iter()
-        .map(|path| format_file(&project, path, indent))
+        .map(|path| format_file(&project, path, indent, &packs))
         .collect();
     // Every file is read and valid before the first is written.
     for (path, formatted) in files.iter().zip(formatted) {
@@ -177,7 +189,12 @@ fn children(project: &ProjectRoot, path: &Utf8Path) -> Result<Vec<(Utf8PathBuf, 
 }
 
 /// The formatted text of a file, or nothing if it is formatted already.
-fn format_file(project: &ProjectRoot, path: &Utf8Path, indent: Indent) -> Result<Option<String>> {
+fn format_file(
+    project: &ProjectRoot,
+    path: &Utf8Path,
+    indent: Indent,
+    packs: &salp_bedrock_catalog::PackRoots,
+) -> Result<Option<String>> {
     let bytes = std::fs::read(project.path.join(path))
         .map_err(|error| FsError::from_io(path.to_owned(), "read", error))
         .into_diagnostic()?;
@@ -187,8 +204,11 @@ fn format_file(project: &ProjectRoot, path: &Utf8Path, indent: Indent) -> Result
             source: error.utf8_error(),
         })
         .into_diagnostic()?;
-    let formatted = salp_analysis::format_source(path.as_str(), &source, indent)
-        .map_err(|error| miette::Report::new(error).wrap_err(format!("cannot format `{path}`")))?;
+    let formatted =
+        salp_analysis::format_source(&packs.classification_path(path.as_str()), &source, indent)
+            .map_err(|error| {
+                miette::Report::new(error).wrap_err(format!("cannot format `{path}`"))
+            })?;
     Ok(formatted.filter(|formatted| *formatted != source))
 }
 

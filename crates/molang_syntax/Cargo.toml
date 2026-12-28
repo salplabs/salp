@@ -1,0 +1,10 @@
+[package]
+name = "salp_molang_syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared Molang lexer and whitespace minification for builds and editor tooling"
+
+[dependencies]
+salp_syntax.workspace = true

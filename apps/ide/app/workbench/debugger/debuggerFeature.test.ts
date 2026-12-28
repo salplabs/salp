@@ -39,7 +39,13 @@ function openScript(debug: ReturnType<typeof createScriptDebugger>, path: string
 }
 
 const MODULES = [
-  { name: 'Test', moduleUuid: 'script', packPath: 'BP', outputPath: 'target/dev/BP' }
+  {
+    name: 'Test',
+    moduleUuid: 'script',
+    moduleUuids: ['script'],
+    packPath: 'BP',
+    outputPath: 'target/dev/BP'
+  }
 ]
 const context = {
   project: () => ({ rootPath: '/project', mode: 'debug' as const }),
@@ -56,7 +62,6 @@ function fakeMinecraft() {
         return {
           type: 'attached',
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
           configured: false,
           requiresPasscode: false,

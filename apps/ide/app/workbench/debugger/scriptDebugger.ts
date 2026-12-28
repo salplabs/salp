@@ -33,6 +33,7 @@ import {
   writeStored,
   type PersistentStorage
 } from '~/utils/persistentStorage'
+import { moduleOf, sameUuid } from './scriptModules'
 
 /** Private session phase machine. Callers never import transition helpers — only host commands and projections. */
 
@@ -199,18 +200,16 @@ export type Frame = {
   line: number
   column: number
   unmapped?: boolean
-  generatedLocation?: { filename: string; line: number }
 }
 export type Variable = {
   name: string
   value: string
   type?: string
   variablesReference?: number
-  indexedVariables?: number
 }
 export type Scope = { name: string; reference: number; expensive?: boolean }
 export type SourceLink = { text: string; path: string; line: number; column: number }
-export type ConsoleLevel = 'debug' | 'log' | 'warn' | 'error' | 'input' | 'result' | 'system'
+type ConsoleLevel = 'debug' | 'log' | 'warn' | 'error' | 'input' | 'result' | 'system'
 export type ConsoleEntry = {
   id: number
   level: ConsoleLevel
@@ -227,13 +226,12 @@ export function debuggerPath(path: string): string {
     .replace(/^.*?\/scripts\//, 'scripts/')
     .replace(/^\.\//, '')
 }
-export function errorMessage(error: unknown): string {
+function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
     return error.message
   return String(error)
 }
-const sameUuid = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const isLoopback = (host: string) => ['localhost', '127.0.0.1', '::1'].includes(host.trim())
 
 type Project = { rootPath: string; mode: 'debug' | 'production'; profile?: string }
@@ -251,7 +249,7 @@ type OpenFile = (
 type Attached = Extract<DebuggerResponse, { type: 'attached' }>
 type Waiting = Extract<DebuggerResponse, { type: 'waiting' }>
 /** The service tells when scripts were loaded again, whoever asked for it. */
-type ReloadEvent = { reload: PackReload; state: 'sent' | 'ran' | 'held' | 'needed' | 'refused' }
+type ReloadEvent = { reload: PackReload; state: 'sent' | 'ran' | 'held' | 'needed' | 'waiting' }
 type BreakpointResult = {
   line: number
   boundLine?: number
@@ -272,7 +270,7 @@ const POLL_WAIT_MS = 1500
 /** Where `/script debugger listen` waits unless told otherwise. */
 const MINECRAFT_PORT = 19144
 
-export type DebuggerConnectionSettings = {
+type DebuggerConnectionSettings = {
   mode: ConnectionMode
   host: string
   /** Where Minecraft listens, when Salp connects to it. */
@@ -284,7 +282,7 @@ export type DebuggerConnectionSettings = {
   breakpointsActive: boolean
 }
 
-export type DebuggerConfigurationPatch = {
+type DebuggerConfigurationPatch = {
   target?: string
   passcode?: string
   peerConfirmed?: boolean
@@ -299,6 +297,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     port: MINECRAFT_PORT,
     buildFirst: true,
     connectHost: '',
+    /** Where Minecraft on another device reaches this computer, unless the user knows better. */
+    lanAddress: null as string | null,
     bindHost: '127.0.0.1' as '127.0.0.1' | '0.0.0.0',
     pauseOnExceptions: false,
     breakpointsActive: true,
@@ -315,11 +315,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     /** What Salp waits for while Minecraft isn't attached. */
     link: null as MinecraftLinkState | null,
     /** The script packs of a connected game that lacks this project's. */
-    loadedPacks: null as string[] | null,
+    loadedPacks: null as DebuggerPlugin[] | null,
     /** Debugging this pack takes joining the world again, which the user decides. */
     needsRejoin: false,
     mappingCount: 0,
-    protocolVersion: 0,
     lastBuildFailed: false,
     thread: 0,
     stopReason: '',
@@ -327,6 +326,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     selectedFrame: null as Frame | null,
     sourcePath: null as string | null,
     scopes: [] as Scope[],
+    /** The scopes and watches of the selected frame are being read. */
+    inspecting: false,
     children: {} as Record<number, Variable[]>,
     /** Why the children of a reference couldn't be read, until they are asked for again. */
     childErrors: {} as Record<number, string>,
@@ -371,11 +372,13 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
 
   // Connection settings (persisted by the panel; passcodes never are).
 
-  const commandToCopy = createMemo(() =>
-    read().mode === 'listen'
-      ? `/script debugger connect ${read().bindHost === '127.0.0.1' ? 'localhost' : read().connectHost.trim() || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
-      : `/script debugger listen ${read().port}`
+  /** What Minecraft on another device runs to connect here. */
+  const remoteCommand = createMemo(
+    () =>
+      `/script debugger connect ${read().connectHost.trim() || read().lanAddress || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
   )
+  /** What Minecraft runs so that Salp can connect to it. */
+  const listenCommand = createMemo(() => `/script debugger listen ${read().port}`)
 
   // Session
 
@@ -385,9 +388,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
 
   // Breakpoints and console
 
-  const targetModule = createMemo(
-    () => read().modules.find(module => sameUuid(module.moduleUuid, read().target)) ?? null
-  )
   const connected = createMemo(() => {
     const status = read().status
     return status === 'running' || status === 'paused'
@@ -582,6 +582,9 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     inspection++
     watchRefresh++
     commit(state => {
+      state.inspecting = false
+    })
+    commit(state => {
       state.frames = []
     })
     commit(state => {
@@ -638,7 +641,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       reference: result?.variablesReference || undefined
     }
   }
-  async function refreshWatches() {
+  let watched: Promise<void> = Promise.resolve()
+  /** Resolves early when another refresh takes over, which is {@link watched} then. */
+  const refreshWatches = () => (watched = evaluateWatches())
+  async function evaluateWatches() {
     if (currentStatus() !== 'paused') return
     const run = execution
     const refresh = ++watchRefresh
@@ -678,12 +684,13 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
     void refreshWatches()
   }
-  async function selectFrame(frame: Frame) {
+  async function selectFrame(frame: Frame, open = true) {
     const epoch = generation()
     const run = execution
     const selection = ++inspection
     watchRefresh++
     commit(state => {
+      state.inspecting = true
       state.scopes = []
     })
     commit(state => {
@@ -696,18 +703,43 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     commit(state => {
       state.selectedFrame = frame
     })
-    commit(state => {
-      state.sourcePath = null
-    })
-    if (!frame.unmapped) {
-      const path = await openFile(frame.filename, frame.line, frame.column || 1)
-      if (!isCurrent(epoch) || run !== execution || selection !== inspection) return
+    if (open)
+      commit(state => {
+        state.sourcePath = null
+      })
+    try {
+      await inspect(
+        frame,
+        open,
+        () => isCurrent(epoch) && run === execution && selection === inspection
+      )
+      // Someone may have changed the watches meanwhile.
+      for (let seen; seen !== watched;) await (seen = watched)
+    } finally {
+      // After a rejected step, `control` inspects the frame again.
+      if (isCurrent(epoch) && run === execution && selection === inspection)
+        commit(state => {
+          state.inspecting = false
+        })
+    }
+  }
+  async function inspect(frame: Frame, open: boolean, current: () => boolean) {
+    const epoch = generation()
+    if (open && !frame.unmapped) {
+      let path: string | undefined
+      try {
+        path = await openFile(frame.filename, frame.line, frame.column || 1)
+      } catch (cause) {
+        // Its variables can be read without the file. Why a step was refused matters more.
+        if (!draft.error) fail(epoch, cause)
+      }
+      if (!current()) return
       commit(state => {
         state.sourcePath = path ?? null
       })
     }
     const result = (await command('scopes', { frameId: frame.id })) as Scope[]
-    if (!isCurrent(epoch) || run !== execution || selection !== inspection) return
+    if (!current()) return
     commit(state => {
       state.scopes = result ?? []
     })
@@ -718,27 +750,32 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const first = draft.scopes.find(scope => !scope.expensive)
     await Promise.all([first ? loadChildren(first.reference) : null, refreshWatches()])
   }
+  /** The call stack of this pause isn't here yet, so the frames are of the last one. */
+  let stackPending = false
   async function onStopped(event: Record<string, unknown>, epoch: number) {
     session = enterDebuggerPaused(session)
     commitSession(state => {
       state.thread = Number(event.thread)
       state.stopReason = String(event.reason ?? '')
     })
+    await readStack(epoch)
+  }
+  async function readStack(epoch: number) {
     const run = ++execution
+    stackPending = true
     try {
       const stack = (await command('stackTrace', { threadId: draft.thread })) as Frame[]
       if (!isCurrent(epoch) || run !== execution || currentStatus() !== 'paused') return
+      stackPending = false
       commit(state => {
         state.frames = stack ?? []
-      })
-      commit(state => {
-        state.children = {}
-        state.childErrors = {}
       })
       // Prefer the first frame with authored source so stepping through library code still lands somewhere useful.
       const frame = draft.frames.find(frame => !frame.unmapped) ?? draft.frames[0]
       if (frame) await selectFrame(frame)
+      else clearPausedState()
     } catch (e) {
+      if (isCurrent(epoch) && run === execution && stackPending) clearPausedState()
       fail(epoch, e)
     }
   }
@@ -807,10 +844,20 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     if (isCurrent(epoch) && currentSessionId()) timer = setTimeout(() => void poll(epoch), 0)
   }
 
+  /** The project's module to debug: the one chosen, or the only one. */
+  function ownTarget() {
+    const { modules, target } = draft
+    return (
+      (moduleOf(modules, target) ?? (modules.length === 1 ? modules[0] : null))?.moduleUuid ?? ''
+    )
+  }
   async function refreshProject() {
     const project = context.project()
     if (!project) return
-    const response = (await send({ type: 'project', ...project })) as { modules: DebuggerModule[] }
+    const response = (await send({ type: 'project', ...project })) as {
+      modules: DebuggerModule[]
+      lanAddress: string | null
+    }
     const current = context.project()
     if (
       !current ||
@@ -821,11 +868,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       return
     commit(state => {
       state.modules = response.modules
+      state.lanAddress = response.lanAddress
     })
-    if (!draft.modules.some(module => sameUuid(module.moduleUuid, draft.target)))
-      commit(state => {
-        state.target = draft.modules.length === 1 ? draft.modules[0]!.moduleUuid : ''
-      })
+    commit(state => {
+      state.target = ownTarget()
+    })
   }
   async function revealOutput(path: string) {
     try {
@@ -934,22 +981,25 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       state.requiresPasscode = response.requiresPasscode ?? false
       state.peerAddress = response.peerAddress ?? ''
       state.peerTrusted = response.loopback ?? false
-      state.protocolVersion = response.version ?? 0
       state.link = null
       state.loadedPacks = null
       state.needsRejoin = false
       // The connection already debugs this pack, and can't change it.
       if (response.targetModuleUuid) state.target = response.targetModuleUuid
     })
-    const matching = draft.plugins.filter(
-      plugin =>
-        !draft.modules.length ||
-        draft.modules.some(module => sameUuid(module.moduleUuid, plugin.moduleUuid))
+    let matching = draft.plugins.filter(
+      plugin => !draft.modules.length || moduleOf(draft.modules, plugin.moduleUuid)
     )
-    if (!matching.some(plugin => sameUuid(plugin.moduleUuid, draft.target)))
+    if (anyPack && !matching.length) matching = draft.plugins
+    if (!matching.some(plugin => sameUuid(plugin.moduleUuid, draft.target))) {
+      // The chosen module may be loaded under the UUID of an export.
+      const chosen = moduleOf(draft.modules, draft.target)
+      const loaded = matching.filter(plugin => chosen && moduleOf([chosen], plugin.moduleUuid))
+      const only = [loaded, matching].find(plugins => plugins.length === 1)?.[0]
       commit(state => {
-        state.target = matching.length === 1 ? matching[0]!.moduleUuid : ''
+        state.target = only?.moduleUuid ?? ''
       })
+    }
     if (draft.modules.length && !matching.length) {
       const loaded = draft.plugins.map(plugin => plugin.name).join(', ')
       commit(state => {
@@ -975,12 +1025,17 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       return false
     }
   }
+  /** The UUIDs of the module to debug; none stand for any script pack. */
+  function targetUuids() {
+    const chosen = moduleOf(draft.modules, draft.target)
+    if (chosen) return chosen.moduleUuids
+    if (anyPack) return [draft.target]
+    return draft.modules.flatMap(module => module.moduleUuids)
+  }
   const joinRequest = (sessionId: string | null): DebuggerRequest => ({
     type: 'join',
     sessionId,
-    targetModuleUuids: draft.target
-      ? [draft.target]
-      : draft.modules.map(module => module.moduleUuid),
+    targetModuleUuids: targetUuids(),
     remote: draft.bindHost === '0.0.0.0',
     rejoin: false
   })
@@ -1000,6 +1055,15 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
     clearPausedState()
     void waitForMinecraft(epoch)
+  }
+  /** The user debugs what Minecraft has loaded, though Salp doesn't recognize it. */
+  let anyPack = false
+  function debugLoadedPack(moduleUuid: string) {
+    if (!read().loadedPacks?.some(pack => pack.moduleUuid === moduleUuid)) return
+    anyPack = true
+    commit(state => {
+      state.target = moduleUuid
+    })
   }
   /** The user lets the world be joined again, so its next connection debugs this pack. */
   let rejoin = false
@@ -1047,7 +1111,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     if (
       draft.mode === 'listen' &&
       draft.bindHost === '0.0.0.0' &&
-      (!draft.connectHost.trim() || isLoopback(draft.connectHost))
+      (draft.connectHost.trim() ? isLoopback(draft.connectHost) : !draft.lanAddress)
     ) {
       throw new Error(
         'Enter this computer’s network address (for example 192.168.1.20) so Minecraft can reach Salp.'
@@ -1127,9 +1191,12 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     session = resetDebuggerSession(session)
     // Consent is for the session that asked, not the next one.
     rejoin = false
+    anyPack = false
     execution++
     clearTimeout(timer)
     commitSession(state => {
+      // Back from what Minecraft had loaded to the project's own module.
+      if (state.modules.length) state.target = ownTarget()
       state.peerAddress = ''
       state.peerTrusted = false
       state.link = null
@@ -1139,7 +1206,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       state.plugins = []
       state.requiresPasscode = false
       state.mappingCount = 0
-      state.protocolVersion = 0
       state.stopReason = ''
       state.verified = {}
       state.breakpointMessages = {}
@@ -1184,6 +1250,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         if (action !== 'pause') {
           session = enterDebuggerPaused(session)
           commitSession()
+          // What was still being read about this pause was dropped.
+          if (stackPending) void readStack(epoch)
+          else if (draft.selectedFrame)
+            void selectFrame(draft.selectedFrame, draft.sourcePath === null).catch(() => {})
         }
         fail(epoch, e)
       }
@@ -1197,12 +1267,15 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     await send({ type: 'runCommand', sessionId: id, command: text })
   }
   /** Load scripts again because the user asked; {@link onReload} hears when it ran. */
-  async function reloadScripts() {
+  const reloadScripts = () => reloadMinecraft('reload')
+  /** Everything the packs contain. Minecraft leaves the world and opens it again. */
+  const reloadWorld = () => reloadMinecraft('reload all')
+  async function reloadMinecraft(command: 'reload' | 'reload all') {
     const epoch = generation()
     try {
       if (currentStatus() === 'paused') await control('continue')
       if (currentStatus() !== 'running' || !isCurrent(epoch)) return
-      await runMinecraftCommand('reload')
+      await runMinecraftCommand(command)
     } catch (e) {
       fail(epoch, e)
     }
@@ -1217,10 +1290,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       log('system', 'Build finished. Reload Minecraft to use the new scripts.')
       return
     }
-    if (state === 'refused') {
+    if (state === 'waiting') {
       log(
         'warn',
-        'Couldn’t open the world again. Type /reload all in Minecraft’s chat, or leave the world and open it yourself.'
+        'Return to Minecraft and the world reloads. If it doesn’t, type /reload all in chat.'
       )
       return
     }
@@ -1300,7 +1373,9 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     bindHost: () => read().bindHost,
     pauseOnExceptions: () => read().pauseOnExceptions,
     breakpointsActive: () => read().breakpointsActive,
-    commandToCopy,
+    lanAddress: () => read().lanAddress,
+    remoteCommand,
+    listenCommand,
     // session (projections from phase)
     available: () => read().available,
     status: () => read().status,
@@ -1312,7 +1387,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     modules: () => read().modules,
     plugins: () => read().plugins,
     target: () => read().target,
-    targetModule,
     passcode: () => read().passcode,
     requiresPasscode: () => read().requiresPasscode,
     peerAddress: () => read().peerAddress,
@@ -1324,15 +1398,14 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     loadedPacks: () => read().loadedPacks,
     needsRejoin: () => read().needsRejoin,
     mappingCount: () => read().mappingCount,
-    protocolVersion: () => read().protocolVersion,
     lastBuildFailed: () => read().lastBuildFailed,
     // paused state
     thread: () => read().thread,
-    stopReason: () => read().stopReason,
     frames: () => read().frames,
     selectedFrame: () => read().selectedFrame,
     sourcePath: () => read().sourcePath,
     scopes: () => read().scopes,
+    inspecting: () => read().inspecting,
     children: () => read().children,
     childErrors: () => read().childErrors,
     watches: () => read().watches,
@@ -1351,21 +1424,20 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     continue: continueExecution,
     refreshProject,
     revealOutput,
-    loadSources,
     control,
     selectFrame,
     loadChildren,
     evaluate,
     addWatch,
     removeWatch,
-    refreshWatches,
     setBreakpoints,
     toggleBreakpoint,
     clearBreakpoints,
     submitConsole,
     reloadScripts,
+    reloadWorld,
     rejoinWorld,
-    runMinecraftCommand,
+    debugLoadedPack,
     onBuildSucceeded,
     openLocation,
     clearConsole,
@@ -1379,7 +1451,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 }
 export type ScriptDebugger = ReturnType<typeof createScriptDebugger>
-export const scriptDebuggerKey = createContext<ScriptDebugger | null>(null, 'scriptDebugger')
+const scriptDebuggerKey = createContext<ScriptDebugger | null>(null, 'scriptDebugger')
 export function useScriptDebugger(): ScriptDebugger | null {
   return getOwner() ? (getContext(scriptDebuggerKey) ?? null) : null
 }
@@ -1387,7 +1459,10 @@ export function useScriptDebugger(): ScriptDebugger | null {
 const SETTINGS_KEY = 'salp-script-debugger-connection'
 const breakpointsKey = (root: string) => `salp-script-debugger-breakpoints:${root}`
 
-/** Restores connection preferences and watches; passcodes are never stored. */
+/**
+ * Restores connection preferences and watches. Passcodes are never stored, nor that Minecraft runs
+ * on another device: opening Performance would let the network connect without anyone asking.
+ */
 export function persistDebuggerSettings(
   session: ScriptDebugger,
   storage: PersistentStorage | null = browserStorage()
@@ -1400,8 +1475,6 @@ export function persistDebuggerSettings(
       if (saved.mode === 'listen' || saved.mode === 'attach') patch.mode = saved.mode
       if (typeof saved.host === 'string') patch.host = saved.host
       if (typeof saved.connectHost === 'string') patch.connectHost = saved.connectHost
-      if (saved.bindHost === '127.0.0.1' || saved.bindHost === '0.0.0.0')
-        patch.bindHost = saved.bindHost
       if (Number.isInteger(saved.port) && saved.port > 0 && saved.port <= 65535)
         patch.port = saved.port
       for (const key of ['buildFirst', 'pauseOnExceptions'] as const) {
@@ -1424,7 +1497,6 @@ export function persistDebuggerSettings(
       port: Number(session.port()),
       buildFirst: session.buildFirst(),
       connectHost: session.connectHost(),
-      bindHost: session.bindHost(),
       pauseOnExceptions: session.pauseOnExceptions(),
       watches: session.watches()
     }),

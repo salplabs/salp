@@ -13,7 +13,13 @@ import {
 afterEach(() => vi.useRealTimers())
 
 const MODULES = [
-  { name: 'Test', moduleUuid: 'script', packPath: 'BP', outputPath: 'target/dev/BP' }
+  {
+    name: 'Test',
+    moduleUuid: 'script',
+    moduleUuids: ['script'],
+    packPath: 'BP',
+    outputPath: 'target/dev/BP'
+  }
 ]
 const context = (overrides: Partial<SetupContext> = {}): SetupContext => ({
   project: () => ({ rootPath: '/project', mode: 'debug' }),
@@ -40,7 +46,6 @@ function fakeMinecraft(
         return {
           type: 'attached',
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
           configured: false,
           requiresPasscode: false,
@@ -50,7 +55,6 @@ function fakeMinecraft(
       case 'attach':
         return {
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'script' }],
           configured: false,
           requiresPasscode: false,
@@ -107,7 +111,6 @@ describe('guided debugger session', () => {
       })
     )
     debug.setBreakpoints('BP/scripts/main.ts', [4])
-    expect(debug.commandToCopy()).toBe('/script debugger connect localhost 19155')
     await debug.start()
     await vi.advanceTimersByTimeAsync(1)
     expect(kinds(mc.requests)).toEqual([
@@ -283,6 +286,12 @@ describe('guided debugger session', () => {
     expect(mc.requests.filter(r => r.type !== 'poll')).toEqual([
       { type: 'runCommand', sessionId: 'session', command: 'reload' }
     ])
+    await debug.reloadWorld()
+    expect(mc.requests).toContainEqual({
+      type: 'runCommand',
+      sessionId: 'session',
+      command: 'reload all'
+    })
     await debug.dispose()
   })
 })
@@ -291,7 +300,6 @@ describe('the shared connection', () => {
   const attached = {
     type: 'attached',
     sessionId: 'session',
-    version: 11,
     plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
     configured: true,
     targetModuleUuid: 'SCRIPT',
@@ -408,6 +416,56 @@ describe('the shared connection', () => {
     await debug.dispose()
   })
 
+  it('debugs the project’s pack from an export, which has its own UUIDs', async () => {
+    vi.useFakeTimers()
+    const plugins = [
+      { name: 'Test [dev]', moduleUuid: 'EXPORTED' },
+      { name: 'Other', moduleUuid: 'other' }
+    ]
+    const mc = fakeMinecraft({
+      project: () => ({ modules: [{ ...MODULES[0]!, moduleUuids: ['script', 'exported'] }] }),
+      join: () => ({ ...attached, plugins, configured: false, targetModuleUuid: null })
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    expect(mc.requests[1]).toMatchObject({ targetModuleUuids: ['script', 'exported'] })
+    expect(mc.requests).toContainEqual(
+      expect.objectContaining({ type: 'configure', targetModuleUuid: 'EXPORTED' })
+    )
+    expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'EXPORTED' })
+    await debug.dispose()
+    expect(debug.snapshot().target).toBe('script')
+  })
+
+  it('debugs a pack it does not recognize only when asked to', async () => {
+    vi.useFakeTimers()
+    const plugins = [
+      { name: 'Library', moduleUuid: 'library' },
+      { name: 'Elsewhere [dev]', moduleUuid: 'elsewhere' }
+    ]
+    const mc = fakeMinecraft({
+      join: request =>
+        request.type === 'join' && request.targetModuleUuids[0] === 'elsewhere'
+          ? { ...attached, plugins, configured: false, targetModuleUuid: null }
+          : {
+              type: 'waiting',
+              sessionId: 'session',
+              link: 'connected',
+              loadedPacks: plugins,
+              needsRejoin: false
+            }
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(debug.snapshot().status).toBe('listening')
+    debug.debugLoadedPack('elsewhere')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'elsewhere' })
+    await debug.dispose()
+    expect(debug.snapshot().target).toBe('script')
+  })
+
   it('says why Minecraft is not attached while it waits', async () => {
     vi.useFakeTimers()
     const mc = fakeMinecraft({
@@ -415,7 +473,7 @@ describe('the shared connection', () => {
         type: 'waiting',
         sessionId: 'session',
         link: 'portInUse',
-        loadedPacks: ['Other'],
+        loadedPacks: [{ name: 'Other', moduleUuid: 'other' }],
         needsRejoin: false
       })
     })
@@ -424,7 +482,7 @@ describe('the shared connection', () => {
     expect(debug.snapshot()).toMatchObject({
       status: 'listening',
       link: 'portInUse',
-      loadedPacks: ['Other']
+      loadedPacks: [{ name: 'Other' }]
     })
     await debug.dispose()
     expect(debug.snapshot()).toMatchObject({ status: 'idle', link: null, loadedPacks: null })
@@ -517,10 +575,16 @@ describe('debugger setup', () => {
     const debug = createScriptDebugger(vi.fn(), vi.fn(), context({ build }))
     debug.configureSettings({ bindHost: '0.0.0.0' })
     await whenSettled()
-    expect(debug.commandToCopy()).toContain('<this computer’s address>')
+    expect(debug.remoteCommand()).toContain('<this computer’s address>')
     await debug.start()
     expect(build).not.toHaveBeenCalled()
     expect(debug.snapshot().error).toContain('network address')
+    debug.applyState({ lanAddress: '192.0.2.1' })
+    await whenSettled()
+    expect(debug.remoteCommand()).toBe('/script debugger connect 192.0.2.1 19155')
+    debug.configureSettings({ connectHost: 'localhost' })
+    await debug.start()
+    expect(build).not.toHaveBeenCalled()
   })
 
   it('persists connection settings and watches but never passcodes', async () => {
@@ -534,7 +598,7 @@ describe('debugger setup', () => {
       }
       const debug = createScriptDebugger(vi.fn(), vi.fn(), context())
       owner.run(() => persistDebuggerSettings(debug, storage))
-      debug.configureSettings({ port: 19150 })
+      debug.configureSettings({ port: 19150, bindHost: '0.0.0.0' })
       debug.addWatch('player.location')
       debug.applyConfiguration({ passcode: 'secret' })
       await whenSettled()
@@ -547,6 +611,8 @@ describe('debugger setup', () => {
         owner.run(() => persistDebuggerSettings(restored, storage))
         await whenSettled()
         expect(restored.port()).toBe(19150)
+        // Performance would open the port to the network without a click.
+        expect(restored.bindHost()).toBe('127.0.0.1')
         expect(restored.watches()).toEqual(['player.location'])
       }
     } finally {
@@ -633,6 +699,150 @@ describe('debugger races', () => {
     expect(mc.requests.at(-1)).toEqual({ type: 'detach', sessionId: 'session' })
   })
 
+  it('tells when the variables of a pause are read, also without its file or after a rejected step', async () => {
+    vi.useFakeTimers()
+    let value = 1
+    let rejects = false
+    let release: (() => void) | undefined
+    const mc = fakeMinecraft(
+      {},
+      {
+        stackTrace: () => [
+          { id: value, name: 'tick', filename: 'BP/scripts/main.ts', line: value, column: 1 }
+        ],
+        scopes: () => [{ name: 'Local', reference: 8 }],
+        variables: async () => {
+          if (value > 1) await new Promise<void>(resolve => (release = resolve))
+          return [{ name: 'count', value: String(value) }]
+        },
+        evaluate: () => ({ result: String(value), variablesReference: 8 }),
+        next: () => {
+          if (rejects) throw new Error('rejected')
+        }
+      }
+    )
+    const send = async (request: DebuggerRequest) => {
+      const response = (await mc.send(request)) as { value?: unknown }
+      return response && 'value' in response ? { value: await response.value } : response
+    }
+    const open = vi.fn().mockRejectedValue(new Error('not part of this project'))
+    const debug = createScriptDebugger(send, open, context())
+    debug.addWatch('count')
+    await debug.start()
+    mc.push({ type: 'StoppedEvent', reason: 'breakpoint', thread: 1 })
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: false,
+      error: 'not part of this project',
+      children: { 8: [{ value: '1' }] },
+      watchResults: { count: { value: '1', reference: 8 } }
+    })
+    value = 2
+    await debug.control('next')
+    mc.push({ type: 'StoppedEvent', reason: 'step', thread: 1 })
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(release).toBeDefined()
+    expect(debug.snapshot()).toMatchObject({
+      status: 'paused',
+      inspecting: true
+    })
+    release!()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: false,
+      children: { 8: [{ value: '2' }] },
+      watchResults: { count: { value: '2', reference: 8 } }
+    })
+    // Another step while they are read, which Minecraft refuses.
+    void debug.selectFrame(debug.snapshot().frames[0]!)
+    await vi.advanceTimersByTimeAsync(10)
+    rejects = true
+    const dropped = release!
+    await debug.control('next')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({ status: 'paused', inspecting: true })
+    dropped()
+    release!()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: false,
+      children: { 8: [{ value: '2' }] }
+    })
+    await debug.dispose()
+  })
+
+  it('shows the pause it is in after a step is refused or its stack fails', async () => {
+    vi.useFakeTimers()
+    let line = 1
+    let answer: ((value: unknown) => void) | undefined
+    let slow = false
+    let rejects = false
+    let broken = false
+    const mc = fakeMinecraft(
+      {},
+      {
+        stackTrace: () => {
+          if (broken) throw new Error('no stack')
+          const stack = [
+            { id: line, name: 'tick', filename: 'BP/scripts/main.ts', line, column: 1 }
+          ]
+          return slow ? new Promise(resolve => (answer = () => resolve(stack))) : stack
+        },
+        scopes: () => [],
+        next: () => {
+          if (rejects) throw new Error('refused')
+        }
+      }
+    )
+    const send = async (request: DebuggerRequest) => {
+      const response = (await mc.send(request)) as { value?: unknown }
+      return response && 'value' in response ? { value: await response.value } : response
+    }
+    const open = vi.fn().mockResolvedValue('BP/scripts/main.ts')
+    const debug = createScriptDebugger(send, open, context())
+    await debug.start()
+    const stop = async () => {
+      mc.push({ type: 'StoppedEvent', reason: 'step', thread: 1 })
+      await vi.advanceTimersByTimeAsync(1600)
+    }
+    await stop()
+    expect(debug.snapshot().selectedFrame?.line).toBe(1)
+    await debug.control('next')
+    line = 2
+    slow = true
+    await stop()
+    expect(answer).toBeDefined()
+    // Refused before the stack of this pause is here.
+    slow = false
+    rejects = true
+    await debug.control('next')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({
+      status: 'paused',
+      error: 'refused',
+      selectedFrame: { line: 2 },
+      frames: [{ line: 2 }],
+      inspecting: false
+    })
+    // Refused later, it leaves the editor where it is.
+    open.mockClear()
+    await debug.control('next')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(open).not.toHaveBeenCalled()
+    answer!(null)
+    rejects = false
+    broken = true
+    await debug.control('next')
+    await stop()
+    expect(debug.snapshot()).toMatchObject({
+      status: 'paused',
+      error: 'no stack',
+      frames: [],
+      inspecting: false
+    })
+    await debug.dispose()
+  })
+
   it('says why children could not be read, until they are asked for again', async () => {
     vi.useFakeTimers()
     let failing = true
@@ -670,7 +880,6 @@ describe('debugger races', () => {
       join: () => ({
         type: 'attached',
         sessionId: 'session',
-        version: 11,
         plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
         configured: false,
         requiresPasscode: true,

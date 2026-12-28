@@ -392,7 +392,7 @@ pub(super) fn tie_to_even(value: f64, text: &mut String) {
 }
 
 /// A string as `JSON.stringify` quotes it.
-fn write_js_string(text: &str, out: &mut String) {
+pub(super) fn write_js_string(text: &str, out: &mut String) {
     out.push('"');
     for character in text.chars() {
         match character {

@@ -22,6 +22,13 @@ fn wanted() -> [(&'static str, String); 4] {
         (PORT, MINECRAFT_LINK_PORT.to_string()),
     ]
 }
+/// What [`set_up_minecraft`] changes: that, and the client's own performance
+/// numbers. Worlds connect without those, so nobody is asked again for them.
+fn set_up() -> Vec<(&'static str, String)> {
+    let mut settings = wanted().to_vec();
+    settings.push(("serverbound_client_diagnostics_enabled", "1".into()));
+    settings
+}
 const AUTO_ATTACH: &str = "script_debugger_auto_attach";
 const PORT: &str = "script_debugger_port";
 
@@ -34,20 +41,28 @@ pub fn minecraft_setup() -> MinecraftSetup {
 /// nothing while it runs.
 pub fn set_up_minecraft() -> Result<MinecraftSetup> {
     let files = current_options_files();
-    let setup = setup_of(&files);
-    if !matches!(
-        setup,
-        MinecraftSetup::Needed | MinecraftSetup::OtherDebugger
-    ) {
-        return Ok(setup);
+    if setup_of(&files) == MinecraftSetup::Unknown {
+        return Ok(MinecraftSetup::Unknown);
     }
-    if minecraft_runs()? {
+    set_up_files(&files, minecraft_runs)
+}
+
+fn set_up_files(files: &[PathBuf], runs: impl FnOnce() -> Result<bool>) -> Result<MinecraftSetup> {
+    let settings = set_up();
+    let change = |file: &PathBuf| Ok::<_, Error>(updated(&std::fs::read(file)?, &settings));
+    let mut needed = false;
+    for file in files {
+        needed |= change(file)?.is_some();
+    }
+    if needed && runs()? {
         return Ok(MinecraftSetup::Running);
     }
-    for file in &files {
-        let options = std::fs::read(file)?;
-        if let Some(changed) = connected(&options) {
-            replace(file, &changed)?;
+    if needed {
+        // Read again: Minecraft may have saved its settings and quit just now.
+        for file in files {
+            if let Some(changed) = change(file)? {
+                replace(file, &changed)?;
+            }
         }
     }
     Ok(MinecraftSetup::Done)
@@ -150,12 +165,14 @@ fn options_in(com_mojang: &Path) -> Vec<PathBuf> {
 /// `options` with the settings Salp needs, or `None` if it has them. Everything
 /// else stays byte for byte.
 fn connected(options: &[u8]) -> Option<Vec<u8>> {
+    updated(options, &wanted())
+}
+fn updated(options: &[u8], wanted: &[(&str, String)]) -> Option<Vec<u8>> {
     let newline: &[u8] = if options.windows(2).any(|pair| pair == b"\r\n") {
         b"\r\n"
     } else {
         b"\n"
     };
-    let wanted = wanted();
     let mut missing: Vec<_> = wanted.iter().collect();
     let mut changed = false;
     let mut out = Vec::with_capacity(options.len() + 128);
@@ -232,6 +249,39 @@ fn minecraft_runs() -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_setup_adds_client_diagnostics_but_never_asks_for_them() {
+        let connects = connected(b"other:1\n").unwrap();
+        let all = updated(&connects, &set_up()).unwrap();
+        assert_eq!(
+            all.strip_prefix(connects.as_slice()),
+            Some(b"serverbound_client_diagnostics_enabled:1\n".as_slice())
+        );
+        assert_eq!(connected(&connects), None);
+        assert_eq!(updated(&all, &set_up()), None);
+    }
+
+    #[test]
+    fn keeps_what_minecraft_saves_as_it_quits() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("options.txt");
+        std::fs::write(&file, "volume:1\n").unwrap();
+        let files = [file.clone()];
+        assert_eq!(
+            set_up_files(&files, || Ok(true)).unwrap(),
+            MinecraftSetup::Running
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "volume:1\n");
+        let quits = || {
+            std::fs::write(&file, "volume:2\n")?;
+            Ok(false)
+        };
+        assert_eq!(set_up_files(&files, quits).unwrap(), MinecraftSetup::Done);
+        let saved = std::fs::read(&file).unwrap();
+        assert!(saved.starts_with(b"volume:2\n"));
+        assert_eq!(updated(&saved, &set_up()), None);
+    }
 
     #[test]
     fn changes_only_the_settings_that_connect_minecraft() {

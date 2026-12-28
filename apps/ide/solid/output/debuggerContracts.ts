@@ -1,4 +1,6 @@
 import type {
+  DebuggerRequest,
+  DebuggerResponse,
   DebuggerModule,
   DebuggerPlugin,
   MinecraftLinkState
@@ -13,6 +15,7 @@ import type {
   WatchResult
 } from '../../app/workbench/debugger/scriptDebugger'
 import type { DebuggerShortcuts } from '../../app/workbench/debugger/debuggerActions'
+import type { MinecraftState } from '../minecraft/MinecraftConnection'
 import type { OutputTicket } from './contracts'
 
 export type DebuggerSettings = {
@@ -25,7 +28,7 @@ export type DebuggerSettings = {
   pauseOnExceptions: boolean
   breakpointsActive: boolean
 }
-export type DebuggerConfiguration = {
+type DebuggerConfiguration = {
   target: string
   passcode: string
   peerConfirmed: boolean
@@ -48,19 +51,26 @@ export type DebuggerSnapshot = DebuggerSettings &
     /** What Salp waits for while Minecraft isn't attached. */
     link: MinecraftLinkState | null
     /** The script packs of a connected game that lacks this project's. */
-    loadedPacks: string[] | null
+    loadedPacks: DebuggerPlugin[] | null
     /** Debugging this pack takes joining the world again. */
     needsRejoin: boolean
-    /** Minecraft is connected to Salp, whether or not anyone debugs. */
-    minecraftConnected: boolean
+    /** Minecraft on this computer, whether or not anyone debugs. */
+    minecraft: MinecraftState & { connected: boolean; reloadWaits: boolean; error: string | null }
+    /** This computer's address in the local network. */
+    lanAddress: string | null
     configurationBusy: boolean
     configured: boolean
     mappingCount: number
     lastBuildFailed: boolean
-    commandToCopy: string
+    /** What Minecraft runs so that Salp can connect to it. */
+    listenCommand: string
+    /** What Minecraft on another device runs to connect to Salp. */
+    remoteCommand: string
     frames: Frame[]
     selectedFrame: Frame | null
     scopes: Scope[]
+    /** The scopes and watches of the selected frame are being read. */
+    inspecting: boolean
     children: Record<number, Variable[]>
     /** Why the children of a reference couldn't be read. */
     childErrors: Record<number, string>
@@ -74,7 +84,15 @@ export type DebuggerSnapshot = DebuggerSettings &
     output: ConsoleEntry[]
     history: string[]
   }
+export type PerformanceRequest = (
+  request: Extract<DebuggerRequest, { type: 'diagnostics' }>
+) => Promise<Extract<DebuggerResponse, { type: 'diagnostics' }>>
 export type DebuggerCommands = {
+  performance: PerformanceRequest
+  /** Turn on the settings in Minecraft that connect its worlds to Salp. Resolves once tried. */
+  setUpMinecraft(): Promise<void>
+  /** Answer the debugger passcode Minecraft asks for. */
+  unlockMinecraft(passcode: string): void
   settings(ticket: OutputTicket, patch: Partial<DebuggerSettings>): void
   configure(
     ticket: OutputTicket,
@@ -85,6 +103,7 @@ export type DebuggerCommands = {
   stop(ticket: OutputTicket, session: string | null): void
   /** Let the world be joined again, so this pack can be debugged. */
   rejoinWorld(ticket: OutputTicket, session: string | null): void
+  debugLoadedPack(ticket: OutputTicket, session: string | null, moduleUuid: string): void
   finishConfiguration(ticket: OutputTicket, session: string | null): void
   control(
     ticket: OutputTicket,
@@ -92,6 +111,7 @@ export type DebuggerCommands = {
     action: 'continue' | 'pause' | 'next' | 'stepIn' | 'stepOut'
   ): void
   reload(ticket: OutputTicket, session: string | null): void
+  reloadWorld(ticket: OutputTicket, session: string | null): void
   selectFrame(ticket: OutputTicket, inspection: number, id: number): void
   loadChildren(ticket: OutputTicket, inspection: number, reference: number): void
   addWatch(ticket: OutputTicket, expression: string): void

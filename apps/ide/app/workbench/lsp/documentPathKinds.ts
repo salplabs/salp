@@ -26,5 +26,9 @@ export function isMcfunctionDocumentPath(uri: string): boolean {
 }
 
 export function isFormattableDocumentPath(uri: string): boolean {
-  return isJsonDocumentPath(uri) || isMcfunctionDocumentPath(uri)
+  return (
+    isJsonDocumentPath(uri) ||
+    isMcfunctionDocumentPath(uri) ||
+    /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(uri)
+  )
 }

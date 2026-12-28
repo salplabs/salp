@@ -20,7 +20,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::view::{JsonEntries, MemberLookup};
-use super::write::{write_node, JsonWriteOptions};
+use super::write::{write_node, JsonWriteOptions, StringWriter};
 use super::{JsonDocument, JsonNode, NodeId};
 use crate::read::{JsonRead, JsonView};
 
@@ -396,7 +396,16 @@ impl EditedValue {
     /// Append this value as JSON text in the document writer's format:
     /// untouched subtrees keep their literals verbatim.
     pub fn write_json(&self, out: &mut String, options: JsonWriteOptions) {
-        write_edited(self, out, options, 0, options.omit_root_schema);
+        self.write_with_strings(out, options, ());
+    }
+
+    pub fn write_with_strings(
+        &self,
+        out: &mut String,
+        options: JsonWriteOptions,
+        strings: impl StringWriter,
+    ) {
+        write_edited(self, out, options, 0, options.omit_root_schema, strings);
     }
 
     pub fn to_json_string(&self, options: JsonWriteOptions) -> String {
@@ -482,24 +491,33 @@ fn write_edited(
     options: JsonWriteOptions,
     depth: usize,
     omit_schema: bool,
+    strings: impl StringWriter,
 ) {
     match value {
-        EditedValue::Node(doc) => write_node(doc.node(), out, options, depth, omit_schema),
-        EditedValue::Value(value) => write_value(value, out, options, depth, omit_schema),
-        EditedValue::Array(elements) => {
-            write_elements(elements.iter(), out, options, depth, |value, out, depth| {
-                write_edited(value, out, options, depth, false)
-            })
-        }
+        EditedValue::Node(doc) => write_node(doc.node(), out, options, depth, omit_schema, strings),
+        EditedValue::Value(value) => write_value(value, out, options, depth, omit_schema, strings),
+        EditedValue::Array(elements) => write_elements(
+            elements.iter(),
+            out,
+            options,
+            depth,
+            |value, out, depth, index| {
+                write_edited(value, out, options, depth, false, strings.index(index))
+            },
+        ),
         object => write_members(
             object.members().into_iter().flatten(),
             out,
             options,
             depth,
             omit_schema,
-            |member, out, depth| match member {
-                Member::Edited(value) => write_edited(value, out, options, depth, false),
-                Member::Node(_, node) => write_node(node, out, options, depth, false),
+            |member, out, depth, key| match member {
+                Member::Edited(value) => {
+                    write_edited(value, out, options, depth, false, strings.key(key))
+                }
+                Member::Node(_, node) => {
+                    write_node(node, out, options, depth, false, strings.key(key))
+                }
             },
         ),
     }
@@ -512,6 +530,7 @@ fn write_value(
     options: JsonWriteOptions,
     depth: usize,
     omit_schema: bool,
+    strings: impl StringWriter,
 ) {
     match value {
         Value::Object(object) => write_members(
@@ -520,12 +539,23 @@ fn write_value(
             options,
             depth,
             omit_schema,
-            |value, out, depth| write_value(value, out, options, depth, false),
+            |value, out, depth, key| {
+                write_value(value, out, options, depth, false, strings.key(key))
+            },
         ),
-        Value::Array(array) => {
-            write_elements(array.iter(), out, options, depth, |value, out, depth| {
-                write_value(value, out, options, depth, false)
-            })
+        Value::Array(array) => write_elements(
+            array.iter(),
+            out,
+            options,
+            depth,
+            |value, out, depth, index| {
+                write_value(value, out, options, depth, false, strings.index(index))
+            },
+        ),
+        Value::String(s) => {
+            if !strings.active() || !strings.replace(s, out) {
+                write_quoted(s, out);
+            }
         }
         scalar => out.push_str(&scalar.to_string()),
     }
@@ -537,7 +567,7 @@ fn write_members<K: AsRef<str>, T>(
     options: JsonWriteOptions,
     depth: usize,
     omit_schema: bool,
-    write: impl Fn(T, &mut String, usize),
+    write: impl Fn(T, &mut String, usize, &str),
 ) {
     out.push('{');
     let mut first = true;
@@ -552,9 +582,9 @@ fn write_members<K: AsRef<str>, T>(
         if options.pretty {
             newline(out, depth + 1);
         }
-        write_key(key, out);
+        write_quoted(key, out);
         out.push_str(if options.pretty { ": " } else { ":" });
-        write(value, out, depth + 1);
+        write(value, out, depth + 1, key);
         first = false;
     }
     if options.pretty && !first {
@@ -563,8 +593,8 @@ fn write_members<K: AsRef<str>, T>(
     out.push('}');
 }
 
-/// A key as `serde_json` escapes it; plain keys are copied directly.
-fn write_key(key: &str, out: &mut String) {
+/// Append a quoted JSON string, copying plain text without allocating.
+pub fn write_quoted(key: &str, out: &mut String) {
     if key
         .bytes()
         .all(|byte| byte >= 0x20 && byte != b'"' && byte != b'\\')
@@ -573,7 +603,7 @@ fn write_key(key: &str, out: &mut String) {
         out.push_str(key);
         out.push('"');
     } else {
-        out.push_str(&Value::from(key).to_string());
+        super::js::write_js_string(key, out);
     }
 }
 
@@ -582,18 +612,18 @@ fn write_elements<T>(
     out: &mut String,
     options: JsonWriteOptions,
     depth: usize,
-    write: impl Fn(T, &mut String, usize),
+    write: impl Fn(T, &mut String, usize, usize),
 ) {
     out.push('[');
     let mut first = true;
-    for value in elements {
+    for (index, value) in elements.enumerate() {
         if !first {
             out.push(',');
         }
         if options.pretty {
             newline(out, depth + 1);
         }
-        write(value, out, depth + 1);
+        write(value, out, depth + 1, index);
         first = false;
     }
     if options.pretty && !first {

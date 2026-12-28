@@ -19,10 +19,11 @@ pub mod pointer_automaton;
 mod read;
 
 pub use document::{
-    decode_string_literal, from_node, from_str, DocRef, DocumentBuilder, EditSource, EditedValue,
-    JsRewrites, JsonArray, JsonDeError, JsonDocument, JsonElements, JsonEntries, JsonIndex,
-    JsonIssue, JsonIssueKind, JsonKey, JsonKind, JsonMember, JsonMembers, JsonNode, JsonObject,
-    JsonReadError, JsonWriteOptions, NodeId, ProjectionError, Reparsed, TextChange, MAX_NESTING,
+    decode_string_literal, from_node, from_str, write_quoted, DocRef, DocumentBuilder, EditSource,
+    EditedValue, JsRewrites, JsonArray, JsonDeError, JsonDocument, JsonElements, JsonEntries,
+    JsonIndex, JsonIssue, JsonIssueKind, JsonKey, JsonKind, JsonMember, JsonMembers, JsonNode,
+    JsonObject, JsonReadError, JsonWriteOptions, NodeId, ProjectionError, Reparsed, StringWriter,
+    TextChange, MAX_NESTING,
 };
 pub use fuzzy::{ascii_letters, fuzzy_completion_score, FuzzyQuery};
 pub use salp_syntax::{Comment, CommentKind, Severity, Span, Trivia};
@@ -37,9 +38,9 @@ pub use line_comment::parse_line_top_level_comment;
 pub use pointer_automaton::{PointerAutomaton, PointerNfa, PointerRule, PointerState};
 pub use read::{JsonRead, JsonView};
 pub use source::{
-    for_each_token, format_jsonc, format_jsonc_with_tokens, json_path_at, json_pointer_at,
-    json_pointer_at_with_tokens, minify_json, Indent, JsonPathSegment, JsonSource, JsonSourceIndex,
-    JsonSourceToken, JsonSourceTokenKind,
+    for_each_token, format_jsonc, format_jsonc_with_strings, format_jsonc_with_tokens,
+    json_path_at, json_pointer_at, json_pointer_at_with_tokens, minify_json, Indent,
+    JsonPathSegment, JsonSource, JsonSourceIndex, JsonSourceToken, JsonSourceTokenKind,
 };
 pub use transformer::{
     parse_top_level_comment, parse_transformer_statements, ParseError, TextRange,

@@ -11,7 +11,6 @@ type VariableRow = {
   reference?: number
   value?: string
   type?: string
-  scope?: boolean
   removable?: string
   error?: boolean
   expanded: boolean
@@ -19,7 +18,8 @@ type VariableRow = {
   /** Its children are shown but not there yet, or couldn't be read. */
   wanted?: boolean
 }
-export function DebuggerVariables(props: { mode: 'scopes' | 'watches' }) {
+/** What someone watches first, then the scopes of the selected frame. */
+export function DebuggerVariables() {
   const { state, current } = useOutput()
   const [expanded, setExpanded] = createSignal<ReadonlyMap<string, boolean>>(new Map())
   const rows = createMemo(() => {
@@ -73,34 +73,42 @@ export function DebuggerVariables(props: { mode: 'scopes' | 'watches' }) {
           loading: false
         })
     }
-    if (props.mode === 'scopes')
-      debug.scopes.forEach((scope, index) =>
-        add(
-          {
-            key: `scope:${scope.name}`,
-            name: scope.name,
-            reference: scope.reference,
-            scope: true,
-            depth: 0
-          },
-          index === 0
-        )
-      )
-    else
-      debug.watches.forEach(expression => {
-        const value = debug.status === 'paused' ? debug.watchResults[expression] : undefined
-        add({
-          key: `watch:${expression}`,
-          name: expression,
-          value: debug.status === 'paused' ? (value?.value ?? '…') : 'not available',
-          type: value?.type,
-          reference: value?.reference,
-          error: value?.error,
-          removable: expression,
-          depth: 0
-        })
+    for (const expression of debug.watches) {
+      const value = debug.watchResults[expression]
+      add({
+        key: `watch:${expression}`,
+        name: expression,
+        value: value?.value ?? '…',
+        type: value?.type,
+        reference: value?.reference,
+        error: value?.error,
+        removable: expression,
+        depth: 0
       })
+    }
+    debug.scopes.forEach((scope, index) =>
+      add(
+        {
+          key: `scope:${scope.name}`,
+          name: scope.name,
+          reference: scope.reference,
+          depth: 0
+        },
+        index === 0
+      )
+    )
     return result
+  })
+  /**
+   * After a step, the last rows stay until all that take their place are read,
+   * also those someone expanded, so the list holds still.
+   */
+  const shown = createMemo<{ rows: VariableRow[]; held: boolean }>(last => {
+    const next = rows()
+    const held =
+      !!last?.rows.length &&
+      (state().debugger.inspecting || (last.held && next.some(row => row.loading)))
+    return { rows: held ? last.rows : next, held }
   })
   let inspection = -1
   const requested = new Set<number>()
@@ -134,73 +142,79 @@ export function DebuggerVariables(props: { mode: 'scopes' | 'watches' }) {
   }
   return (
     <Show
-      when={rows().length}
+      when={shown().rows.length}
       fallback={
         <p class="px-3 py-1 text-xs text-[var(--salp-text-dimmed)]">
-          {props.mode === 'watches'
-            ? 'Add an expression to inspect it while paused.'
-            : state().debugger.status === 'paused'
-              ? 'No variables in this frame'
-              : 'Variables appear while paused.'}
+          {state().debugger.inspecting ? 'Reading variables…' : 'No variables in this frame'}
         </p>
       }
     >
-      <OutputTree
-        items={rows()}
-        itemKey={row => row.key}
-        label={props.mode === 'scopes' ? 'Variables' : 'Watch expressions'}
-        revision={state().revision}
-        rowLevel={row => row.depth + 1}
-        rowExpanded={row => (row.reference ? row.expanded : undefined)}
-        onOpen={(row, options) => {
-          if (!options.repeat) toggle(row)
-        }}
-        onExpand={row => toggle(row, true)}
-        onCollapse={row => toggle(row, false)}
-        renderRow={context => (
-          <TooltipArea as="div" content={context.item.name} class="h-full w-full">
-            <TreeRow
-              label={context.item.name}
-              depth={context.item.depth}
-              directory={!!context.item.reference}
-              expanded={context.item.expanded}
-              loading={context.item.loading}
-              selected={context.selected}
-              focused={context.focused}
-              labelClass="font-mono text-xs"
-              actions={
-                <Show when={context.item.removable}>
-                  {expression => (
-                    <TreeActionButton
-                      icon="x"
-                      label={`Remove watch expression ${expression()}`}
-                      onClick={() =>
-                        current()?.debugger.removeWatch(state().revision, expression())
+      <div
+        aria-busy={shown().held ? 'true' : undefined}
+        class={[
+          'flex min-h-0 flex-1 flex-col transition-opacity',
+          // Most steps are too quick to show it.
+          shown().held && 'opacity-60 delay-200'
+        ]}
+      >
+        <OutputTree
+          items={shown().rows}
+          itemKey={row => row.key}
+          label="Variables"
+          revision={state().revision}
+          rowLevel={row => row.depth + 1}
+          rowExpanded={row => (row.reference ? row.expanded : undefined)}
+          onOpen={(row, options) => {
+            if (!options.repeat) toggle(row)
+          }}
+          onExpand={row => toggle(row, true)}
+          onCollapse={row => toggle(row, false)}
+          renderRow={context => (
+            <TooltipArea as="div" content={context.item.name} class="h-full w-full">
+              <TreeRow
+                label={context.item.name}
+                depth={context.item.depth}
+                directory={!!context.item.reference}
+                icon={context.item.removable ? 'eye' : undefined}
+                expanded={context.item.expanded}
+                loading={context.item.loading}
+                selected={context.selected}
+                focused={context.focused}
+                labelClass="font-mono text-xs"
+                actions={
+                  <Show when={context.item.removable}>
+                    {expression => (
+                      <TreeActionButton
+                        icon="x"
+                        label={`Remove watch expression ${expression()}`}
+                        onClick={() =>
+                          current()?.debugger.removeWatch(state().revision, expression())
+                        }
+                      />
+                    )}
+                  </Show>
+                }
+              >
+                <span class="truncate">
+                  {context.item.name}
+                  <Show when={context.item.value !== undefined}>
+                    {': '}
+                    <span
+                      class={
+                        context.item.error
+                          ? 'text-[var(--salp-danger)]'
+                          : valueTone(context.item.value ?? '', context.item.type)
                       }
-                    />
-                  )}
-                </Show>
-              }
-            >
-              <span class="truncate">
-                {context.item.name}
-                <Show when={context.item.value !== undefined}>
-                  :
-                  <span
-                    class={
-                      context.item.error
-                        ? 'text-[var(--salp-danger)]'
-                        : valueTone(context.item.value ?? '', context.item.type)
-                    }
-                  >
-                    {context.item.value}
-                  </span>
-                </Show>
-              </span>
-            </TreeRow>
-          </TooltipArea>
-        )}
-      />
+                    >
+                      {context.item.value}
+                    </span>
+                  </Show>
+                </span>
+              </TreeRow>
+            </TooltipArea>
+          )}
+        />
+      </div>
     </Show>
   )
 }

@@ -40,6 +40,7 @@ salp_analysis = { path = "crates/analysis", default-features = false }
 salp_typescript = { path = "crates/typescript" }
 salp_lsp = { path = "crates/lsp", default-features = false }
 salp_lint = { path = "crates/lint", default-features = false }
+salp_molang_syntax = { path = "crates/molang_syntax" }
 salp_molang = { path = "crates/molang" }
 salp_mcfunction = { path = "crates/mcfunction" }
 salp_project_config = { path = "crates/project_config" }

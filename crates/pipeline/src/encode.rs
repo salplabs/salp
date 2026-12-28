@@ -20,6 +20,15 @@ pub fn encode_content_shared(content: &ModuleContent, mode: BuildMode) -> Arc<[u
 /// JSON uses mode-aware stringify (release strips top-level `$schema`), lang
 /// strips `#` comment lines in release, and other kinds emit their raw bytes.
 pub fn encode_content(content: &ModuleContent, mode: BuildMode) -> Vec<u8> {
+    encode_with_strings(content, mode, ())
+}
+
+/// Encode final JSON with host-selected string replacements in the same pass.
+pub fn encode_with_strings(
+    content: &ModuleContent,
+    mode: BuildMode,
+    strings: impl salp_json::StringWriter,
+) -> Vec<u8> {
     match content {
         // Unwritten documents encode from the arena: literals verbatim.
         ModuleContent::Document {
@@ -29,10 +38,15 @@ pub fn encode_content(content: &ModuleContent, mode: BuildMode) -> Vec<u8> {
         } => match document.root() {
             Some(root) => {
                 let release = mode == BuildMode::Production;
-                let mut out = root.to_json_string(salp_json::JsonWriteOptions {
-                    pretty: !release,
-                    omit_root_schema: release,
-                });
+                let mut out = String::new();
+                root.write_with_strings(
+                    &mut out,
+                    salp_json::JsonWriteOptions {
+                        pretty: !release,
+                        omit_root_schema: release,
+                    },
+                    strings,
+                );
                 if !release {
                     out.push('\n');
                 }
@@ -43,10 +57,15 @@ pub fn encode_content(content: &ModuleContent, mode: BuildMode) -> Vec<u8> {
         // Edited JSON: untouched subtrees encode from their arenas.
         ModuleContent::Edited(value) => {
             let release = mode == BuildMode::Production;
-            let mut out = value.to_json_string(salp_json::JsonWriteOptions {
-                pretty: !release,
-                omit_root_schema: release,
-            });
+            let mut out = String::new();
+            value.write_with_strings(
+                &mut out,
+                salp_json::JsonWriteOptions {
+                    pretty: !release,
+                    omit_root_schema: release,
+                },
+                strings,
+            );
             if !release {
                 out.push('\n');
             }

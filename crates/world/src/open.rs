@@ -1,6 +1,5 @@
-//! The worlds Minecraft has open, and its link that leaves and opens them.
+//! The worlds Minecraft has open, and its link that leaves them.
 
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -82,27 +81,6 @@ fn only_open(roots: &[WorldRoot], guess: bool) -> Option<OpenWorld> {
 }
 
 impl OpenWorld {
-    /// A number that differs once a file of the world was added, removed or
-    /// changed. LevelDB starts new files each time it opens a world. Reads only
-    /// the folders: a file open here could keep Minecraft from loading it.
-    pub fn trace(&self) -> u64 {
-        let mut files: Vec<_> = [self.path.clone(), self.path.join("db")]
-            .iter()
-            .filter_map(|folder| std::fs::read_dir(folder).ok())
-            .flatten()
-            .flatten()
-            .map(|entry| {
-                let data = entry.metadata().ok();
-                let changed = data.as_ref().and_then(|data| data.modified().ok());
-                (entry.path(), data.map(|data| data.len()), changed)
-            })
-            .collect();
-        files.sort();
-        let mut hasher = std::hash::DefaultHasher::new();
-        files.hash(&mut hasher);
-        hasher.finish()
-    }
-
     fn link(&self) -> Option<String> {
         let app = if self.preview {
             "minecraft-preview"
@@ -113,10 +91,11 @@ impl OpenWorld {
         Some(format!("{app}://?load={id}"))
     }
 
-    /// Follow the link that loads the world. While Minecraft has a world open,
-    /// it only leaves that; from its menu it opens this one. Only on Windows do
-    /// links reach Minecraft, which stays behind the window the user works in.
-    pub fn load(&self) -> std::io::Result<()> {
+    /// Leave the world: while Minecraft has one open, following a link that
+    /// loads it does only that. Call it only then, as the link opens the world
+    /// from the menu. Only on Windows do links reach Minecraft, which stays
+    /// behind the window the user works in.
+    pub fn leave(&self) -> std::io::Result<()> {
         let link = self.link().ok_or(std::io::ErrorKind::InvalidFilename)?;
         follow(&link)
     }
@@ -209,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_world_is_loaded_by_its_link() {
+    fn the_open_world_is_left_by_its_link() {
         let root = tempfile::tempdir().unwrap();
         let roots = [false, true].map(|preview| WorldRoot {
             path: root.path().join(preview.to_string()),
@@ -228,11 +207,6 @@ mod tests {
         world(&roots[0], "Ab_c=", 1);
         let first = only_open(&roots, true).unwrap();
         assert_eq!(first.link().unwrap(), "minecraft://?load=Ab_c%3D");
-        let trace = first.trace();
-        assert_eq!(first.trace(), trace);
-        world(&roots[0], "Ab_c=", 2);
-        assert_ne!(first.trace(), trace);
-
         let preview = world(&roots[1], "two", 3);
         let link = |guess| only_open(&roots, guess)?.link();
         assert_eq!(link(true).unwrap(), "minecraft-preview://?load=two");
