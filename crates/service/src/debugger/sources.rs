@@ -520,11 +520,9 @@ impl SourceMappings {
                     frame["line"].as_u64().unwrap_or(0) as u32,
                     frame["column"].as_u64().unwrap_or(0) as u32,
                 ) {
-                    frame["generatedLocation"] = serde_json::json!({"filename":remote,"line":frame["line"],"column":frame["column"]});
                     frame["filename"] = Value::String(pos.path);
                     frame["line"] = pos.line.into();
                     frame["column"] = pos.column.into();
-                    frame["mapped"] = true.into();
                 } else if self.pack.is_some() {
                     if let Some((source, _)) = self
                         .raw_files

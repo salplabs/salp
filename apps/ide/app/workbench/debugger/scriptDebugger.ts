@@ -200,18 +200,16 @@ export type Frame = {
   line: number
   column: number
   unmapped?: boolean
-  generatedLocation?: { filename: string; line: number }
 }
 export type Variable = {
   name: string
   value: string
   type?: string
   variablesReference?: number
-  indexedVariables?: number
 }
 export type Scope = { name: string; reference: number; expensive?: boolean }
 export type SourceLink = { text: string; path: string; line: number; column: number }
-export type ConsoleLevel = 'debug' | 'log' | 'warn' | 'error' | 'input' | 'result' | 'system'
+type ConsoleLevel = 'debug' | 'log' | 'warn' | 'error' | 'input' | 'result' | 'system'
 export type ConsoleEntry = {
   id: number
   level: ConsoleLevel
@@ -228,7 +226,7 @@ export function debuggerPath(path: string): string {
     .replace(/^.*?\/scripts\//, 'scripts/')
     .replace(/^\.\//, '')
 }
-export function errorMessage(error: unknown): string {
+function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
     return error.message
@@ -272,7 +270,7 @@ const POLL_WAIT_MS = 1500
 /** Where `/script debugger listen` waits unless told otherwise. */
 const MINECRAFT_PORT = 19144
 
-export type DebuggerConnectionSettings = {
+type DebuggerConnectionSettings = {
   mode: ConnectionMode
   host: string
   /** Where Minecraft listens, when Salp connects to it. */
@@ -284,7 +282,7 @@ export type DebuggerConnectionSettings = {
   breakpointsActive: boolean
 }
 
-export type DebuggerConfigurationPatch = {
+type DebuggerConfigurationPatch = {
   target?: string
   passcode?: string
   peerConfirmed?: boolean
@@ -1409,7 +1407,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 }
 export type ScriptDebugger = ReturnType<typeof createScriptDebugger>
-export const scriptDebuggerKey = createContext<ScriptDebugger | null>(null, 'scriptDebugger')
+const scriptDebuggerKey = createContext<ScriptDebugger | null>(null, 'scriptDebugger')
 export function useScriptDebugger(): ScriptDebugger | null {
   return getOwner() ? (getContext(scriptDebuggerKey) ?? null) : null
 }

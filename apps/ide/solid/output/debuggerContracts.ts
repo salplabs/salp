@@ -28,7 +28,7 @@ export type DebuggerSettings = {
   pauseOnExceptions: boolean
   breakpointsActive: boolean
 }
-export type DebuggerConfiguration = {
+type DebuggerConfiguration = {
   target: string
   passcode: string
   peerConfirmed: boolean
