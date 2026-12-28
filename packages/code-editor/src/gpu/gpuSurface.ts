@@ -171,6 +171,8 @@ export class GpuSurface implements Surface, Canvas {
     const height = Math.max(1, Math.round(metrics.height * scale))
     element.style.width = `${metrics.width}px`
     element.style.height = `${metrics.height}px`
+    // It takes up no room, because what sticks to the top after it would start a screen further down.
+    element.style.marginBottom = `${-metrics.height}px`
     if (!old?.fits(width, height)) {
       const { spareScreen: spare } = gpu
       if (spare?.fits(width, height)) {
