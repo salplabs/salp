@@ -476,7 +476,7 @@ loadedPacks: Array<string> | null,
  * A game has them, but its connection debugs another pack or belongs
  * to another Salp process: it must join its world again.
  */
-needsRejoin: boolean, } | { "type": "attached", peerAddress: string, sessionId: string, version: number, plugins: Array<DebuggerPlugin>, configured: boolean,
+needsRejoin: boolean, } | { "type": "attached", peerAddress: string, sessionId: string, plugins: Array<DebuggerPlugin>, configured: boolean,
 /**
  * The script module it debugs, once configured.
  */

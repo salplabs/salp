@@ -321,7 +321,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     /** Debugging this pack takes joining the world again, which the user decides. */
     needsRejoin: false,
     mappingCount: 0,
-    protocolVersion: 0,
     lastBuildFailed: false,
     thread: 0,
     stopReason: '',
@@ -945,7 +944,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       state.requiresPasscode = response.requiresPasscode ?? false
       state.peerAddress = response.peerAddress ?? ''
       state.peerTrusted = response.loopback ?? false
-      state.protocolVersion = response.version ?? 0
       state.link = null
       state.loadedPacks = null
       state.needsRejoin = false
@@ -1171,7 +1169,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       state.plugins = []
       state.requiresPasscode = false
       state.mappingCount = 0
-      state.protocolVersion = 0
       state.stopReason = ''
       state.verified = {}
       state.breakpointMessages = {}
@@ -1360,11 +1357,9 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     loadedPacks: () => read().loadedPacks,
     needsRejoin: () => read().needsRejoin,
     mappingCount: () => read().mappingCount,
-    protocolVersion: () => read().protocolVersion,
     lastBuildFailed: () => read().lastBuildFailed,
     // paused state
     thread: () => read().thread,
-    stopReason: () => read().stopReason,
     frames: () => read().frames,
     selectedFrame: () => read().selectedFrame,
     sourcePath: () => read().sourcePath,
@@ -1387,14 +1382,12 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     continue: continueExecution,
     refreshProject,
     revealOutput,
-    loadSources,
     control,
     selectFrame,
     loadChildren,
     evaluate,
     addWatch,
     removeWatch,
-    refreshWatches,
     setBreakpoints,
     toggleBreakpoint,
     clearBreakpoints,
@@ -1403,7 +1396,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     reloadWorld,
     rejoinWorld,
     debugLoadedPack,
-    runMinecraftCommand,
     onBuildSucceeded,
     openLocation,
     clearConsole,

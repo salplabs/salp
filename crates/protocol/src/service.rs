@@ -1152,7 +1152,6 @@ pub enum DebuggerResponse {
     Attached {
         peer_address: String,
         session_id: String,
-        version: u32,
         plugins: Vec<DebuggerPlugin>,
         configured: bool,
         /// The script module it debugs, once configured.

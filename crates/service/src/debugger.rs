@@ -345,7 +345,6 @@ fn attached(session: &Session, session_id: String, requires_passcode: bool) -> D
     DebuggerResponse::Attached {
         peer_address: session.peer.to_string(),
         session_id,
-        version: session.version,
         plugins: session.plugins.clone(),
         configured: session.configured(),
         target_module_uuid: session.target(),

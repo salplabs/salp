@@ -46,7 +46,6 @@ function fakeMinecraft(
         return {
           type: 'attached',
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
           configured: false,
           requiresPasscode: false,
@@ -56,7 +55,6 @@ function fakeMinecraft(
       case 'attach':
         return {
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'script' }],
           configured: false,
           requiresPasscode: false,
@@ -302,7 +300,6 @@ describe('the shared connection', () => {
   const attached = {
     type: 'attached',
     sessionId: 'session',
-    version: 11,
     plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
     configured: true,
     targetModuleUuid: 'SCRIPT',
@@ -734,7 +731,6 @@ describe('debugger races', () => {
       join: () => ({
         type: 'attached',
         sessionId: 'session',
-        version: 11,
         plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
         configured: false,
         requiresPasscode: true,

@@ -298,7 +298,7 @@ pub(crate) struct Session {
     pub(crate) peer: SocketAddr,
     pub(crate) loopback: bool,
     inbound: bool,
-    pub(crate) version: u32,
+    version: u32,
     pub(crate) plugins: Vec<DebuggerPlugin>,
     pub(crate) requires_passcode: bool,
     configured: Arc<AtomicBool>,
