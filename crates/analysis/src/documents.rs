@@ -1502,6 +1502,15 @@ impl DocumentSnapshot {
         }
     }
 
+    /// The comments the parser of `source`, a file of `language`, kept.
+    pub(crate) fn trivia(&self, language: Language, source: &str) -> Option<&salp_syntax::Trivia> {
+        match language {
+            Language::Json => self.json_document_of(source).map(JsonDocument::trivia),
+            Language::Lang => self.lang().map(|lang| lang.trivia()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn cached_formatting(&self, tab_size: usize, insert_spaces: bool) -> String {
         let mut cache = self
             .feature_cache

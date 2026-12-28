@@ -3,12 +3,12 @@
 
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 use salp_bedrock_catalog::format_text_card;
-use salp_syntax::{is_file_rule, is_syntax_rule, mentions_ignore};
+use salp_syntax::{is_syntax_rule, mentions_ignore};
 
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, Document};
 use crate::json_document::{line_end_offset, line_start_offset};
-use crate::rules::rule_description;
+use crate::rules::{needs_file_ignore, rule_description};
 
 pub(crate) fn ignore_hover(
     analysis: &Analysis,
@@ -24,7 +24,12 @@ pub(crate) fn ignore_hover(
     if !mentions_ignore(&source[line]) {
         return None;
     }
-    let part = salp_language_analysis::ignores(&document.uri, source, None)?.part_at(offset)?;
+    let part = salp_language_analysis::ignores(
+        &document.uri,
+        source,
+        snapshot.trivia(document.language, source),
+    )?
+    .part_at(offset)?;
     let place = match &part.line {
         None => "in this file".to_owned(),
         // Nothing follows the comment.
@@ -38,23 +43,19 @@ pub(crate) fn ignore_hover(
         None => format_text_card(
             "Ignore comment",
             &source[part.range.clone()],
-            &format!("Hides problems of the rules it names {place}."),
+            &format!("Hides problems {place} that the rules named here report."),
         ),
         Some(rule) => {
             let installed = analysis.languages.installed().map(AsRef::as_ref);
             let description = rule_description(rule, installed)?;
             let effect = if is_syntax_rule(rule) {
                 "Syntax errors can't be ignored.".to_owned()
-            } else if part.line.is_some() && is_file_rule(rule) {
-                "Only `salp-ignore-file` can ignore this rule.".to_owned()
+            } else if part.line.is_some() && needs_file_ignore(rule) {
+                "Only `salp-ignore-file` can ignore this.".to_owned()
             } else {
                 format!("Ignored {place}.")
             };
-            format_text_card(
-                "Ignored rule",
-                rule,
-                &format!("{description}\n\n*{effect}*"),
-            )
+            format_text_card("Rule", rule, &format!("{description}\n\n*{effect}*"))
         }
     };
     Some(Hover {
@@ -138,6 +139,8 @@ mod tests {
                 "std",
                 "Only `salp-ignore-file`",
             ),
+            ("salp-ignore std/asset/*", "std", "Only `salp-ignore-file`"),
+            ("salp-ignore std/lang/*", "std", "Ignored on line 2"),
             ("salp-ignore demo/no-todo", "demo", "extension `demo`"),
         ] {
             let source = format!("// {comment}\n{{}}");
@@ -147,6 +150,7 @@ mod tests {
         for (comment, needle) in [
             ("salp-ignore std/molang/unknown-qurey", "std"),
             ("salp-ignore std/schema/deprecated: reason", "reason"),
+            ("salp-ignore /deprecated", "/deprecated"),
             ("salp-ignore std/schema/deprecated because", "std"),
             ("ignore std/schema/deprecated", "std"),
         ] {

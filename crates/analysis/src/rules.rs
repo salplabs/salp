@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 
 use salp_project_config::{RuleSet, RuleSeverity};
-use salp_syntax::{is_syntax_rule, IgnorePass, UNUSED_IGNORE_RULE};
+use salp_syntax::{is_file_rule, is_syntax_rule, IgnorePass, UNUSED_IGNORE_RULE};
 
 /// A name nothing in the project defines, but a script, a player or another
 /// add-on may, wherever it is used.
@@ -165,6 +165,23 @@ const RULE_DESCRIPTIONS: &[(&str, &str)] = &[
     ("std/typescript/check", "A problem the JavaScript and TypeScript checker found."),
 ];
 
+/// The rules of a group such as `std/molang/` that a comment can ignore.
+fn group_rules(group: &str) -> impl Iterator<Item = &'static str> + '_ {
+    let ids = RULE_DESCRIPTIONS.iter().map(|(id, _)| *id);
+    ids.filter(move |id| group.ends_with('/') && id.starts_with(group) && !is_syntax_rule(id))
+}
+
+/// Whether only a `salp-ignore-file` can ignore anything `rule` names.
+pub(crate) fn needs_file_ignore(rule: &str) -> bool {
+    match rule.strip_suffix('*') {
+        Some(group) => {
+            let mut rules = group_rules(group).peekable();
+            rules.peek().is_some() && rules.all(is_file_rule)
+        }
+        None => is_file_rule(rule),
+    }
+}
+
 /// What `rule`, a rule id or a group such as `std/molang/*`, reports. `None`
 /// for an id that names no known rule; without the ids of the `installed`
 /// extensions, any extension may have it.
@@ -173,7 +190,7 @@ pub(crate) fn rule_description(
     installed: Option<&[String]>,
 ) -> Option<Cow<'static, str>> {
     let (extension, name) = rule.split_once('/')?;
-    if name.is_empty() || rule.contains(char::is_whitespace) {
+    if extension.is_empty() || name.is_empty() || rule.contains(char::is_whitespace) {
         return None;
     }
     if extension != "std" {
@@ -190,11 +207,7 @@ pub(crate) fn rule_description(
         let (_, description) = RULE_DESCRIPTIONS.iter().find(|(id, _)| *id == rule)?;
         return Some((*description).into());
     };
-    let rules: Vec<_> = RULE_DESCRIPTIONS
-        .iter()
-        .filter(|(id, _)| group.ends_with('/') && id.starts_with(group) && !is_syntax_rule(id))
-        .map(|(id, _)| format!("- `{id}`"))
-        .collect();
+    let rules: Vec<_> = group_rules(group).map(|id| format!("- `{id}`")).collect();
     (!rules.is_empty()).then(|| format!("Every rule of this group:\n\n{}", rules.join("\n")).into())
 }
 

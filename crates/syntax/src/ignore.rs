@@ -20,6 +20,14 @@ pub const UNUSED_IGNORE_RULE: &str = "std/check/unused-ignore";
 /// Project-wide checks report these, so no pass over a single file's text can
 /// tell whether an ignore for them is used.
 const PROJECT_WIDE_RULES: &[&str] = &["std/asset/unreferenced", "std/plugin/error"];
+/// Reported at the start of a file for what it says or lacks as a whole, so no
+/// comment stands above them. A pass over the file's text reports them.
+const FILE_RULES: &[&str] = &[
+    "std/lang/missing-catalog",
+    "std/lang/missing-english",
+    "std/lang/missing-locale-file",
+    "std/lang/unlisted-locale",
+];
 /// Rules in [`STD_GROUPS`] that only `salp.check.rules` can change.
 const CONFIG_ONLY_RULES: &[&str] = &["std/plugin/load", "std/typescript/acquisition"];
 /// The groups of Salp's rules that a comment can ignore, for suggesting the
@@ -44,7 +52,7 @@ const STD_GROUPS: &[&str] = &[
 /// Whether findings of `rule` are about the whole file, so that only a
 /// `salp-ignore-file` silences them.
 pub fn is_file_rule(rule: &str) -> bool {
-    rule == UNUSED_IGNORE_RULE || PROJECT_WIDE_RULES.contains(&rule)
+    rule == UNUSED_IGNORE_RULE || PROJECT_WIDE_RULES.contains(&rule) || FILE_RULES.contains(&rule)
 }
 
 /// Whether `rule` reports text that does not parse. Such findings cannot be
@@ -475,6 +483,10 @@ mod tests {
             ("// salp-ignore , \nx", "Name the rule"),
             (
                 "// salp-ignore std/asset/unreferenced\nx",
+                "Use `salp-ignore-file",
+            ),
+            (
+                "// salp-ignore std/lang/unlisted-locale\nx",
                 "Use `salp-ignore-file",
             ),
             (

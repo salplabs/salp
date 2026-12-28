@@ -231,11 +231,7 @@ pub(crate) fn document_findings(
     normalize_findings(&mut diagnostics);
     let configuration_checked = configuration.is_some();
     diagnostics.extend(configuration.unwrap_or_default());
-    let trivia = match language {
-        Language::Json => snapshot.json_document_of(text).map(|json| json.trivia()),
-        Language::Lang => snapshot.lang().map(|lang| lang.trivia()),
-        _ => None,
-    };
+    let trivia = snapshot.trivia(language, text);
     // An unfinished JSON document is not validated yet.
     let complete = || {
         configuration_checked
