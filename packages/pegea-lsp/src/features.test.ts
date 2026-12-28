@@ -396,6 +396,27 @@ it('underlines links while the command key is held, and not without the focus', 
   expect(shown()).toBe(0)
 })
 
+it('knows the links for a click whose key was pressed elsewhere, and asks again after a failure', async () => {
+  const { host, server, view } = await open('one', { capabilities: { documentLinkProvider: {} } })
+  const method = 'textDocument/documentLink'
+  const count = () => server.methods().filter(name => name === method).length
+  const held = { ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }
+  view.content.dispatchEvent(new KeyboardEvent('keydown', held))
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(0)
+  view.content.dispatchEvent(new KeyboardEvent('keydown', held))
+  expect(count()).toBe(1)
+  view.content.dispatchEvent(new KeyboardEvent('keyup'))
+  vi.spyOn(view, 'positionAt').mockReturnValue(1)
+  vi.spyOn(view, 'gutterPartAt').mockReturnValue(undefined)
+  view.canvas.dispatchEvent(new MouseEvent('mousedown', held))
+  expect(count()).toBe(2)
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
+  server.answer(method, [{ range, target: 'file:///b.json' }])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.openLink).toHaveBeenCalledWith('file:///b.json')
+})
+
 it('releases everything with the editor', async () => {
   const { features, server, view, model } = await open('{}')
   features.dispose()

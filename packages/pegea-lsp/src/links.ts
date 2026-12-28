@@ -9,7 +9,7 @@ import {
   type EditorView
 } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { LspConnection } from './connection'
+import type { Call, LspConnection } from './connection'
 import type { OpenDocument } from './documents'
 import { LONGEST_EXAMINED } from './labels'
 import { offsetOf } from './positions'
@@ -33,6 +33,9 @@ export class Links {
   /** The version of the text whose links are known, or being asked for. */
   private askedVersion = -1
   private asked = Promise.resolve()
+  private call: Call<'textDocument/documentLink'> | undefined
+  /** Whether the last request got no answer, so that the next press of the key asks again. */
+  private hasFailed = false
   private readonly untrack: () => void
   private readonly abort = new AbortController()
   private hide: (() => void) | undefined
@@ -57,6 +60,7 @@ export class Links {
 
   dispose(): void {
     this.abort.abort()
+    this.call?.cancel()
     this.show(false)
     this.untrack()
   }
@@ -75,17 +79,21 @@ export class Links {
 
   private show(isShown: boolean): void {
     if (isShown) {
-      // Few texts are ever clicked in, so the server only reads them for links from here on.
-      const { version } = this.file.document
-      if (version !== this.askedVersion) {
-        this.askedVersion = version
-        this.asked = this.ask(version)
-      }
+      this.askOnce()
       this.hide ??= this.view.showMarks(this.marks)
     } else {
       this.hide?.()
       this.hide = undefined
+      if (this.hasFailed) this.askedVersion = -1
     }
+  }
+
+  /** Few texts are ever clicked in, so the server only reads them for links once that is likely. */
+  private askOnce(): void {
+    const { version } = this.file.document
+    if (version === this.askedVersion) return
+    this.askedVersion = version
+    this.asked = this.ask(version)
   }
 
   private readonly clicked = (event: MouseEvent): void => {
@@ -93,6 +101,8 @@ export class Links {
     if (this.view.gutterPartAt(event.clientX)) return
     event.preventDefault()
     event.stopImmediatePropagation()
+    // The key may have been pressed while something else had the focus.
+    this.askOnce()
     void this.follow(this.view.positionAt(event.clientX, event.clientY))
   }
 
@@ -113,10 +123,17 @@ export class Links {
   private async ask(version: number): Promise<void> {
     const { connection, file, marks, abort } = this
     const { text } = file.document
+    this.call?.cancel()
+    this.hasFailed = false
     if (!connection.capabilities?.documentLinkProvider || text.length > LONGEST_EXAMINED) return
-    const links = await connection
-      .request('textDocument/documentLink', { textDocument: { uri: file.uri } })
-      .orUndefined()
+    const call = connection.request('textDocument/documentLink', {
+      textDocument: { uri: file.uri }
+    })
+    this.call = call
+    const links = await call.orUndefined()
+    if (this.call !== call) return
+    this.call = undefined
+    this.hasFailed = links === undefined
     if (abort.signal.aborted || file.document.version !== version) return
     if (links === undefined || (!links?.length && !marks.length)) return
     const sorted = (links ?? []).toSorted(
