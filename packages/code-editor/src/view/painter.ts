@@ -209,6 +209,10 @@ let highlightPainter: HighlightPainter | undefined
 
 export const supportsHighlights = () => typeof CSS !== 'undefined' && 'highlights' in CSS
 
+/** @internal */
+export const isWebKit = (): boolean =>
+  /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent)
+
 /**
  * Highlights take less script time and leave the row to the IME. But for every line it paints,
  * WebKit compares all highlighted ranges, which drops frames with a screen full of tokens. That is
@@ -216,8 +220,7 @@ export const supportsHighlights = () => typeof CSS !== 'undefined' && 'highlight
  * there too once the versions we ship on have it.
  */
 export function defaultPaintMode(): PaintMode {
-  const isWebKit = /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent)
-  return supportsHighlights() && !isWebKit ? 'highlights' : 'spans'
+  return supportsHighlights() && !isWebKit() ? 'highlights' : 'spans'
 }
 
 export function createPainter(mode: PaintMode = defaultPaintMode()): Painter {

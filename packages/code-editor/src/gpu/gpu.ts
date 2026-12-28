@@ -1,4 +1,5 @@
 import { FONT_SMOOTHING, GlyphAtlas } from './atlas'
+import type { Screen } from './screen'
 import { BOX_SIZE, GLYPH_FIELDS, SHADER } from './shader'
 
 /** What all surfaces of the page share: the connection to the GPU, its programs and the glyphs. */
@@ -9,6 +10,8 @@ export interface Gpu {
   readonly boxPipeline: GPURenderPipeline
   readonly glyphPipeline: GPURenderPipeline
   readonly atlases: Map<string, GlyphAtlas>
+  /** The last one that went out of use. Another editor takes it over, which a new one would delay. */
+  spareScreen?: Screen | undefined
 }
 
 let shared: Promise<Gpu | null> | undefined

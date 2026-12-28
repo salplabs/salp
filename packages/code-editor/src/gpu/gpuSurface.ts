@@ -3,11 +3,12 @@ import { BoxList, drawFrame, SurfacePainter } from '../view/drawn'
 import { labelColumns, type Label } from '../view/labels'
 import type { EditorView } from '../view/editorView'
 import type { Painter } from '../view/painter'
-import { BACKGROUND, LABEL, MOST_COLORS, PALETTE } from '../view/palette'
+import { LABEL, MOST_COLORS, PALETTE } from '../view/palette'
 import type { Row } from '../view/row'
 import type { Canvas, Surface, SurfaceMetrics } from '../view/surface'
 import { GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
 import { releaseAtlas, useAtlas, type Gpu } from './gpu'
+import { Screen } from './screen'
 import {
   BOX_SIZE,
   COLORS,
@@ -48,16 +49,20 @@ interface RowLayout {
  * So scrolling only sends the places of the rows, and typing only the glyphs of one row.
  */
 export class GpuSurface implements Surface, Canvas {
-  readonly element = document.createElement('canvas')
+  readonly element = document.createElement('div')
   scale = 0
 
-  private readonly context: GPUCanvasContext
+  /** Set with the size, before the first frame. */
+  private screen!: Screen
+  /** The one before, which stays visible until the current one can take its place. */
+  private lastScreen: Screen | undefined
   private readonly device: GPUDevice
   private readonly settings: GPUBuffer
   /** Shared with other surfaces. Set with the font, before the first frame. */
   private atlas!: GlyphAtlas
   /** Reused for every frame, with the texture that the frame draws to. */
   private readonly target = {
+    clearValue: { r: 0, g: 0, b: 0, a: 0 },
     loadOp: 'clear',
     storeOp: 'store'
   } as unknown as GPURenderPassColorAttachment
@@ -117,9 +122,7 @@ export class GpuSurface implements Surface, Canvas {
     this.device = device
     this.element.className = 'salp-code-surface'
     this.element.setAttribute('aria-hidden', 'true')
-    const context = this.element.getContext('webgpu')
-    if (!context) throw new Error('The page has no more room for the GPU')
-    this.context = context
+    this.element.style.overflow = 'hidden'
     this.settings = device.createBuffer({
       size: SETTINGS_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
@@ -140,11 +143,9 @@ export class GpuSurface implements Surface, Canvas {
   configure(host: HTMLElement, metrics: SurfaceMetrics): void {
     this.metrics = metrics
     this.scale = devicePixelRatio
-    const { element, scale } = this
-    element.style.width = `${metrics.width}px`
-    element.style.height = `${metrics.height}px`
-    element.width = Math.max(1, Math.round(metrics.width * scale))
-    element.height = Math.max(1, Math.round(metrics.height * scale))
+    this.resize()
+    const { scale } = this
+    const { canvas } = this.screen
     const { atlas: old } = this
     this.atlas = useAtlas(this.gpu, getComputedStyle(host), metrics.lineHeight, scale)
     if (old) releaseAtlas(this.gpu, old)
@@ -153,8 +154,8 @@ export class GpuSurface implements Surface, Canvas {
     this.digitsRight = NaN
     this.generation++
     const settings = new Float32Array(SETTINGS_SIZE / 4)
-    settings[0] = element.width
-    settings[1] = element.height
+    settings[0] = canvas.width
+    settings[1] = canvas.height
     settings[2] = this.atlas.height
     settings[3] = Math.max(1, Math.round(scale))
     const colors = PALETTE.map(name => `var(--salp-code-${name}, gray)`)
@@ -162,16 +163,43 @@ export class GpuSurface implements Surface, Canvas {
     this.host = host
     this.colors.clear()
     this.device.queue.writeBuffer(this.settings, 0, settings)
-    const [r, g, b, a] = settings.subarray(4 + BACKGROUND * 4)
-    // Behind a surface that lets something through is the same background, drawn by the page.
-    const isOpaque = a === 1
-    this.target.clearValue = isOpaque ? { r: r!, g: g!, b: b!, a } : { r: 0, g: 0, b: 0, a: 0 }
-    const { device, format } = this.gpu
-    this.context.configure({ device, format, alphaMode: isOpaque ? 'opaque' : 'premultiplied' })
+  }
+
+  private resize(): void {
+    const { element, metrics, scale, gpu, screen: old } = this
+    const width = Math.max(1, Math.round(metrics.width * scale))
+    const height = Math.max(1, Math.round(metrics.height * scale))
+    element.style.width = `${metrics.width}px`
+    element.style.height = `${metrics.height}px`
+    if (!old?.fits(width, height)) {
+      const { spareScreen: spare } = gpu
+      if (spare?.fits(width, height)) {
+        this.screen = spare
+        gpu.spareScreen = undefined
+      } else this.screen = new Screen(gpu, width, height)
+      element.append(this.screen.canvas)
+      if (old && old.isFilled && !this.screen.isFilled) {
+        this.lastScreen?.dispose()
+        this.lastScreen = old
+      } else old?.dispose()
+    }
+    const { canvas } = this.screen
+    canvas.style.width = `${canvas.width / scale}px`
+    canvas.style.height = `${canvas.height / scale}px`
   }
 
   draw(view: EditorView): void {
+    const { screen } = this
+    const wasFilled = screen.isFilled
     drawFrame(this, view)
+    if (wasFilled) return
+    if (!screen.isFilled) return view.requestRender()
+    void this.device.queue.onSubmittedWorkDone().then(() => {
+      screen.show()
+      if (screen !== this.screen) return
+      this.lastScreen?.dispose()
+      this.lastScreen = undefined
+    })
   }
 
   begin(left: number, visibleLeft: number): void {
@@ -182,18 +210,19 @@ export class GpuSurface implements Surface, Canvas {
       this.generation++
     }
     this.left = left * this.scale
-    this.visibleLeft = Math.min(Math.round(visibleLeft * this.scale), this.element.width)
+    this.visibleLeft = Math.min(Math.round(visibleLeft * this.scale), this.screen.canvas.width)
     this.frame.fill(HIDDEN, FRAME_HEADER, FRAME_HEADER + this.slots)
     this.boxes = this.boxesBelowText = this.boxesBelowGutter = this.slots = 0
   }
 
   box(paint: number, left: number, top: number, width: number, height: number): void {
-    const { scale, element } = this
+    const { scale } = this
+    const { canvas } = this.screen
     // Clipped to the surface, because selections in long lines exceed 16 bits.
     const x = Math.max(0, Math.round(left * scale))
     const y = Math.max(0, Math.round(top * scale))
-    const right = Math.min(element.width, Math.round((left + width) * scale))
-    const bottom = Math.min(element.height, Math.round((top + height) * scale))
+    const right = Math.min(canvas.width, Math.round((left + width) * scale))
+    const bottom = Math.min(canvas.height, Math.round((top + height) * scale))
     if (right > x && bottom > y) this.addBox(x, y, right - x, bottom - y, 0, paint)
   }
 
@@ -203,7 +232,7 @@ export class GpuSurface implements Surface, Canvas {
     if (slot >= MAX_ROWS) return
     this.boxesBelowText = this.boxes
     const from = -this.left - row.firstColumn * this.metrics.charWidth * this.scale
-    const to = from + this.element.width
+    const to = from + this.metrics.width * this.scale
     if (
       row.prepared !== this.generation ||
       from < this.coveredFrom[slot]! ||
@@ -265,7 +294,8 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   end(): void {
-    const { device, frame, glyphs, target, slots, boxes, boxesBelowText, element } = this
+    const { device, frame, glyphs, target, slots, boxes, boxesBelowText } = this
+    const { canvas } = this.screen
     const boxesInText = this.boxesBelowGutter - boxesBelowText
     const { queue } = device
     this.atlas.flush()
@@ -285,12 +315,12 @@ export class GpuSurface implements Surface, Canvas {
       this.changedFrom = Infinity
       this.changedTo = 0
     }
-    target.view = this.context.getCurrentTexture().createView()
+    target.view = this.screen.nextTexture().createView()
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass(this.pass)
     pass.setBindGroup(0, this.bindings!)
     const { visibleLeft } = this
-    pass.setScissorRect(visibleLeft, 0, element.width - visibleLeft, element.height)
+    pass.setScissorRect(visibleLeft, 0, canvas.width - visibleLeft, canvas.height)
     if (boxesBelowText) {
       pass.setPipeline(this.gpu.boxPipeline)
       pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
@@ -302,7 +332,7 @@ export class GpuSurface implements Surface, Canvas {
     pass.setPipeline(this.gpu.boxPipeline)
     pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
     pass.draw(4, boxesInText, 0, boxesBelowText)
-    pass.setScissorRect(0, 0, element.width, element.height)
+    pass.setScissorRect(0, 0, canvas.width, canvas.height)
     pass.draw(4, boxes - this.boxesBelowGutter, 0, this.boxesBelowGutter)
     pass.end()
     queue.submit([encoder.finish()])
@@ -332,7 +362,13 @@ export class GpuSurface implements Surface, Canvas {
 
   dispose(): void {
     this.element.remove()
-    this.context.unconfigure()
+    const { screen, gpu } = this
+    this.lastScreen?.dispose()
+    if (screen?.isFilled) {
+      gpu.spareScreen?.dispose()
+      screen.canvas.remove()
+      gpu.spareScreen = screen
+    } else screen?.dispose()
     this.settings.destroy()
     this.frameBuffer.destroy()
     this.glyphBuffer.destroy()

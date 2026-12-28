@@ -43,6 +43,7 @@ function attach(view: EditorView, to: Gpu): void {
     view.setSurface(new GpuSurface(to))
   } catch (error) {
     views.delete(view)
+    view.setSurface()
     console.warn('The page draws this code editor, because the GPU could not.', error)
   }
 }
