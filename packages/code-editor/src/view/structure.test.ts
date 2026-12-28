@@ -21,6 +21,8 @@ it('keeps blocks when text is typed within a line', () => {
   const at = TEXT.indexOf('1')
   expect(edit(TEXT, at, at, '23').keeps).toBe(true)
   expect(edit(TEXT, at, at + 1, '[{}]').keeps).toBe(true)
+  expect(edit(TEXT, 1, 1, ' ').keeps).toBe(true)
+  expect(edit(TEXT, TEXT.lastIndexOf('}'), TEXT.lastIndexOf('}'), ' ').keeps).toBe(true)
 })
 
 it('looks for blocks again when a bracket, a comment or a line begins or ends', () => {

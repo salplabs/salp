@@ -8,8 +8,8 @@ import type { Text } from '../text/text'
 const LONGEST_LINE = 1000
 
 /**
- * Whether an edit leaves all blocks of several lines where they are: it stays within a line whose
- * brackets all belong together, before as well as after it.
+ * Whether an edit leaves all blocks of several lines where they are: it stays within a line that
+ * still closes as many blocks of the lines above it, and opens as many for those below.
  */
 export function keepsBlocks({ before, after, changes }: Update, language: Language): boolean {
   const [change] = changes
@@ -19,21 +19,31 @@ export function keepsBlocks({ before, after, changes }: Update, language: Langua
   if (!language.findBrackets) return indentOf(before, line) === indentOf(after, line)
   const from = before.lineStart(line)
   const state = before.stateAt(from)
-  const end = endOfWhole(before, line, from, state, language)
-  return end >= 0 && end === endOfWhole(after, line, from, state, language)
+  if (!readLine(before, line, from, state, language)) return false
+  const end = stateBehind
+  const riseBefore = rise
+  const lowestBefore = lowest
+  return (
+    readLine(after, line, from, state, language) &&
+    end === stateBehind &&
+    riseBefore === rise &&
+    lowestBefore === lowest
+  )
 }
 
-/** The state behind a line, or -1 if it has a bracket whose other one is elsewhere. */
-function endOfWhole(
+let stateBehind = 0
+
+/** Adds up the brackets of a line that starts in `state`, unless it is too long. */
+function readLine(
   text: Text,
   line: number,
   from: number,
   state: number,
   language: Language
-): number {
-  const to = text.lineEnd(line)
-  if (to - from > LONGEST_LINE) return -1
-  const content = { from: 0, chunk: { text: text.slice(from, to) } }
-  const end = readPiece(content, 0, to - from, state, language)
-  return rise || lowest ? -1 : end
+): boolean {
+  const length = text.lineEnd(line) - from
+  if (length > LONGEST_LINE) return false
+  const content = { from: 0, chunk: { text: text.slice(from, from + length) } }
+  stateBehind = readPiece(content, 0, length, state, language)
+  return true
 }
