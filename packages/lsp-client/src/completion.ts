@@ -220,10 +220,11 @@ export class Completion {
     const at = this.file.offsetAt(about, positionOf(text, start), -1)
     if (at < 0) return this.close()
     this.from = at
-    const byText = items.map((item, index) => ({ text: item.sortText ?? item.label, index }))
-    byText.sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : a.index - b.index))
-    const ranks = new Int32Array(items.length)
-    byText.forEach(({ index }, rank) => (ranks[index] = rank))
+    const texts = items.map(item => item.sortText ?? item.label)
+    // Sorting numbers makes no object for each item, and servers often send them in order.
+    const order = Int32Array.from(texts, (_, index) => index).sort((a, b) =>
+      texts[a]! < texts[b]! ? -1 : texts[a]! > texts[b]! ? 1 : a - b
+    )
     this.list = {
       items,
       defaults,
@@ -231,7 +232,7 @@ export class Completion {
       about,
       matcher: new Matcher(
         names,
-        ranks,
+        order,
         items.findIndex(item => item.preselect)
       ),
       isInString: isJsonFile && start > 0 && text.slice(start - 1, start) === '"'

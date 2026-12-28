@@ -82,29 +82,32 @@ export class Matcher {
   readonly matches: Int32Array
   count = 0
   private readonly lower: string[]
+  /** The place of each name in `order`. */
+  private readonly ranks: Int32Array
   private readonly keys: Float64Array
   private readonly candidates: Int32Array
   private candidateCount: number
   private typed = ''
 
-  /** Names that match equally well come in the order of `ranks`. */
+  /** Names that match equally well come in this order of indices. Nothing matches before `filter`. */
   constructor(
     private readonly names: readonly string[],
-    private readonly ranks: ArrayLike<number>,
+    private readonly order: Int32Array,
     /** Names that are likely to be meant. They come first among similar ones. */
     private readonly preselected: number = -1
   ) {
     const { length } = names
     this.lower = names.map(name => name.toLowerCase())
+    this.ranks = new Int32Array(length)
+    for (let rank = 0; rank < length; rank++) this.ranks[order[rank]!] = rank
     this.matches = new Int32Array(length)
     this.keys = new Float64Array(length)
-    this.candidates = Int32Array.from(names, (_, index) => index)
+    this.candidates = order.slice()
     this.candidateCount = length
-    this.filter('')
   }
 
   filter(typed: string): void {
-    const { names, lower, ranks, keys, matches, candidates } = this
+    const { names, lower, order, ranks, keys, matches, candidates } = this
     const { length } = names
     // Whatever did not match before does not match with more characters either.
     if (!typed.startsWith(this.typed)) {
@@ -125,14 +128,6 @@ export class Matcher {
     }
     this.count = this.candidateCount = count
     const sorted = keys.subarray(0, count).sort()
-    for (let at = 0; at < count; at++) matches[at] = this.byRank[sorted[at]! % length]!
-  }
-
-  private inverse: Int32Array | undefined
-  private get byRank(): Int32Array {
-    if (this.inverse) return this.inverse
-    const inverse = new Int32Array(this.names.length)
-    for (let index = 0; index < inverse.length; index++) inverse[this.ranks[index]!] = index
-    return (this.inverse = inverse)
+    for (let at = 0; at < count; at++) matches[at] = order[sorted[at]! % length]!
   }
 }
