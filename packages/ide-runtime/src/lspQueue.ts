@@ -25,15 +25,18 @@ const SYNCHRONIZING = new Set([
   'workspace/didChangeWatchedFiles'
 ])
 
-/** Requests nobody waits for. A newer one of the same kind about a file replaces an older one. */
-const BACKGROUND = new Map([
-  ['textDocument/semanticTokens/full', 'semanticTokens'],
-  ['textDocument/semanticTokens/full/delta', 'semanticTokens'],
-  ['textDocument/semanticTokens/range', 'semanticTokens'],
-  ['textDocument/documentLink', 'documentLink'],
-  ['textDocument/foldingRange', 'foldingRange'],
-  ['textDocument/inlayHint', 'inlayHint'],
-  ['textDocument/documentColor', 'documentColor']
+/**
+ * Requests nobody waits for. Whoever asks again cancels the older one: here, it could as well be of
+ * another editor that shows the same file.
+ */
+const BACKGROUND = new Set([
+  'textDocument/semanticTokens/full',
+  'textDocument/semanticTokens/full/delta',
+  'textDocument/semanticTokens/range',
+  'textDocument/documentLink',
+  'textDocument/foldingRange',
+  'textDocument/inlayHint',
+  'textDocument/documentColor'
 ])
 
 const CANCEL = '$/cancelRequest'
@@ -63,21 +66,15 @@ export class LspSendQueue {
   send(message: string, info: MessageInfo): void {
     if (this.failure) return
     const { method } = info
-    const kind = BACKGROUND.get(method)
     if (method === CANCEL) {
       // The host has never seen a request that still waits, so nothing has to be sent.
       const isRequest = (queued: QueuedMessage) =>
         queued.info.id === info.id && queued.info.method !== CANCEL
       if (this.cancelQueued(this.background, isRequest)) return
       if (this.cancelQueued(this.foreground, isRequest)) return
-    } else if (kind && info.uri) {
-      this.cancelQueued(
-        this.background,
-        queued => queued.info.uri === info.uri && BACKGROUND.get(queued.info.method) === kind
-      )
     }
     if (SYNCHRONIZING.has(method)) this.admittedSyncs++
-    ;(kind ? this.background : this.foreground).push({ message, info })
+    ;(BACKGROUND.has(method) ? this.background : this.foreground).push({ message, info })
     this.schedule()
   }
 

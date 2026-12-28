@@ -100,7 +100,7 @@ export class LanguageClient {
         textDocument: { uri: file.uri },
         position: positionOf(file.document.text, position)
       })
-      .orNull()
+      .orUndefined()
     const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
     return list.map(found =>
       'targetUri' in found ? { uri: found.targetUri, range: found.targetSelectionRange } : found

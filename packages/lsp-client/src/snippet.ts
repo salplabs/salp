@@ -176,6 +176,11 @@ const ACTIVE_FIELD = defineMark({
   place: 'text'
 })
 
+interface Place {
+  readonly from: number
+  readonly to: number
+}
+
 interface Session extends Fields {
   readonly stops: number
   active: number
@@ -202,36 +207,47 @@ export class Snippets {
     for (const cleanup of this.cleanups) cleanup()
   }
 
-  /** Inserts a snippet in place of a part of the text, along with other changes elsewhere. */
+  /**
+   * Inserts a snippet in place of one or more parts of the text, along with other changes
+   * elsewhere. With several parts, its stops are in all of them at once, and the
+   * first one gets the main caret.
+   */
   insert(
-    from: number,
-    to: number,
+    places: readonly Place[],
     template: string,
     options: { others?: readonly Change[]; keepsIndent?: boolean } = {}
   ): boolean {
     const { model, indentUnit } = this.view
     const { text } = model
-    const { from: lineStart } = text.line(text.lineAt(from))
-    const indent = /^[ \t]*/.exec(text.slice(lineStart, Math.min(from, lineStart + 256)))![0]
     const parsed = parseSnippet(template.replace(/\r\n?/g, '\n'))
-    const snippet = options.keepsIndent ? parsed : indentSnippet(parsed, indent, indentUnit)
-    const change = { from, to, insert: text.create(snippet.text) }
-    const others = options.others ?? []
-    const start =
-      from +
-      others.reduce((sum, o) => sum + (o.from < from ? o.insert.length - o.to + o.from : 0), 0)
-    const session: Session = {
-      stops: snippet.stops,
-      active: 0,
-      stop: snippet.stop,
-      from: snippet.from.map(offset => offset + start),
-      to: snippet.to.map(offset => offset + start)
+    const changes = [...(options.others ?? [])]
+    const session: Session = { stops: parsed.stops, active: 0, stop: [], from: [], to: [] }
+    for (const { from, to } of places) {
+      const lineStart = text.lineStart(text.lineAt(from))
+      const indent = /^[ \t]*/.exec(text.slice(lineStart, Math.min(from, lineStart + 256)))![0]
+      const snippet = options.keepsIndent ? parsed : indentSnippet(parsed, indent, indentUnit)
+      changes.push({ from, to, insert: text.create(snippet.text) })
+      session.stop.push(...snippet.stop)
+      session.from.push(...snippet.from)
+      session.to.push(...snippet.to)
     }
+    // What is inserted right at a place comes before the snippet.
+    const { length } = parsed.stop
+    places.forEach(({ from }, place) => {
+      let start = from
+      for (const change of changes)
+        if (change.to <= from && change !== changes[changes.length - places.length + place])
+          start += change.insert.length - (change.to - change.from)
+      for (let field = place * length; field < (place + 1) * length; field++) {
+        session.from[field]! += start
+        session.to[field]! += start
+      }
+    })
     const isInserted = model.edit({
-      changes: [...others, change],
+      changes,
       selection: selectionAt(session, 0)
     })
-    if (isInserted && snippet.stops > 1) {
+    if (isInserted && session.stops > 1) {
       this.sessions.push(session)
       this.show()
     }

@@ -248,7 +248,7 @@ export class ServerHover implements HoverSource {
         })
       : null)
     const [answer, sections = []] = await Promise.all([
-      call?.orNull(),
+      call?.orUndefined(),
       this.host.sections?.(position)
     ])
     if (call !== this.call) return null

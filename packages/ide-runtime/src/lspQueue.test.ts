@@ -104,36 +104,32 @@ describe('LspSendQueue', () => {
     ])
   })
 
-  it('supersedes queued background work for the same URI without a host round trip', async () => {
+  it('keeps the requests of two editors that show the same file', async () => {
     const { queue, executed, responses, releaseSync } = blockedQueue()
-    const semanticFor = (id: number, uri: string) =>
+    const request = (id: number) =>
       JSON.stringify({
         jsonrpc: '2.0',
         id,
-        method: 'textDocument/semanticTokens/full',
-        params: { textDocument: { uri } }
+        method: 'textDocument/inlayHint',
+        params: { textDocument: { uri: 'file:///w/a.json' } }
       })
 
     send(queue, '{"jsonrpc":"2.0","id":1,"method":"initialize"}')
     await Promise.resolve()
-    send(queue, semanticFor(8, 'file:///w/a.json'))
-    // Only the latest queued request for this document reaches the server.
-    send(queue, semanticFor(9, 'file:///w/a.json'))
-    // Different document: unaffected by superseding.
-    send(queue, semanticFor(10, 'file:///w/b.json'))
+    send(queue, request(8))
+    send(queue, request(9))
     releaseSync()
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    const delivered = executed.flat()
-    expect(delivered.filter(method => method === 'textDocument/semanticTokens/full')).toHaveLength(
-      2
-    )
-    const cancels = delivered.filter(method => method === '$/cancelRequest')
-    expect(cancels).toHaveLength(0)
-    expect(responses.map(response => response.id)).toEqual([8])
+    expect(executed).toEqual([
+      ['initialize'],
+      ['textDocument/inlayHint'],
+      ['textDocument/inlayHint']
+    ])
+    expect(responses).toEqual([])
   })
 
-  it('does not let one background feature supersede another for the same uri', async () => {
+  it('sends background requests one at a time', async () => {
     const executed: string[][] = []
     const queue = new LspSendQueue(
       async messages => {
@@ -159,38 +155,6 @@ describe('LspSendQueue', () => {
       ['textDocument/foldingRange'],
       ['textDocument/documentLink']
     ])
-  })
-
-  it('bounds a typing burst to the latest background request with every superseded promise settled', async () => {
-    const executed: string[][] = []
-    const responses: ServerMessage[] = []
-    const queue = new LspSendQueue(
-      async messages => {
-        executed.push(messages)
-      },
-      {
-        onResponse: response => responses.push(response)
-      }
-    )
-    for (let id = 1; id <= 100; id++) {
-      send(
-        queue,
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id,
-          method: 'textDocument/semanticTokens/range',
-          params: { textDocument: { uri: 'file:///w/a.json' } }
-        })
-      )
-    }
-    expect(queue.queuedCount).toBe(1)
-    await new Promise(resolve => setTimeout(resolve, 0))
-
-    expect(executed.flat().map(message => JSON.parse(message).id)).toEqual([100])
-    expect(responses.map(response => response.id)).toEqual(
-      Array.from({ length: 99 }, (_, index) => index + 1)
-    )
-    expect(responses.every(response => response.error?.code === -32800)).toBe(true)
   })
 
   it('forwards cancellation when the request has already reached the host', async () => {

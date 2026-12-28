@@ -56,14 +56,9 @@ impl Dispatcher {
                 .diagnostics
                 .pending_due(&uri)
                 .unwrap_or_else(web_time::Instant::now);
-            return self.semantic_tokens.schedule(
-                request_id,
-                uri,
-                version,
-                range,
-                previous_result_id,
-                due,
-            );
+            self.semantic_tokens
+                .schedule(request_id, uri, version, range, previous_result_id, due);
+            return Vec::new();
         }
         let tokens = self.analysis.semantic_token_data(
             &uri,

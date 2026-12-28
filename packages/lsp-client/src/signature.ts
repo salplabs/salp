@@ -100,7 +100,7 @@ export class SignatureHelp {
       context
     })
     this.call = call
-    void call.orNull().then(answer => {
+    void call.orUndefined().then(answer => {
       if (this.call !== call) return
       this.call = null
       if (!answer?.signatures.length) return this.close()

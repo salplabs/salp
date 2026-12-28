@@ -48,6 +48,8 @@ export class SemanticColors {
   private to = 0
   private isStale = true
   private call: Call<'textDocument/semanticTokens/range'> | null = null
+  /** Whether the last request got no answer. */
+  private hasFailed = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private readonly cleanups: (() => void)[]
 
@@ -75,6 +77,7 @@ export class SemanticColors {
   dispose(): void {
     clearTimeout(this.timer)
     this.call?.cancel()
+    this.call = null
     for (const cleanup of this.cleanups) cleanup()
   }
 
@@ -114,11 +117,16 @@ export class SemanticColors {
       }
     })
     this.call = call
-    const answer = await call.orNull()
+    const answer = await call.orUndefined()
     if (this.call !== call) return
     this.call = null
     // After an edit, the next request is already waiting.
-    if (!answer || this.file.document.version !== version) return
+    if (this.file.document.version !== version) return
+    const failedBefore = this.hasFailed
+    this.hasFailed = answer === undefined
+    // Nothing else would ask for the same colors again.
+    if (this.hasFailed && !failedBefore) this.schedule(DELAY_AFTER_EDIT)
+    if (!answer) return
     this.show(text, answer.data, text.lineStart(first), text.lineEnd(last))
     this.rendered()
   }

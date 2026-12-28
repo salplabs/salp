@@ -38,10 +38,10 @@ describe('LspConnection', () => {
     const { server, connection, started, onError } = await start()
     await started
     const call = connection.request('textDocument/hover', hover)
-    const answer = call.orNull()
+    const answer = call.orUndefined()
     call.cancel()
     server.answer('textDocument/hover', { contents: 'late' })
-    expect(await answer).toBeNull()
+    expect(await answer).toBeUndefined()
     expect(server.last('$/cancelRequest')).toEqual({ id: call.id })
     expect(onError).not.toHaveBeenCalled()
   })

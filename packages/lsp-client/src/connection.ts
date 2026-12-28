@@ -75,14 +75,17 @@ export class Call<M extends Method = Method> {
     })
   }
 
-  /** The answer, or null if there is none. Problems go to `onError`. */
-  async orNull(): Promise<Result<M> | null> {
+  /**
+   * The answer, or undefined if the request failed or was cancelled. That is not the same as null,
+   * with which the server says that there is nothing. Problems go to `onError`.
+   */
+  async orUndefined(): Promise<Result<M> | undefined> {
     try {
       return await this.answer
     } catch (error) {
       if (!(error instanceof LspError)) throw error
       if (!error.isTransient) this.connection.options.onError?.(error, this.method)
-      return null
+      return undefined
     }
   }
 

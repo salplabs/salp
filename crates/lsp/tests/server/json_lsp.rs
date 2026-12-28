@@ -64,42 +64,46 @@ fn jsonc_update(uri: &str, version: i32, text: &str) -> Value {
 }
 
 #[test]
-fn superseded_deferred_semantic_request_receives_cancellation_response() {
+fn two_views_of_a_document_both_receive_their_semantic_tokens() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    let uri = "file:///workspace/superseded.json";
+    let uri = "file:///workspace/shown-twice.json";
     server.handle_deferred(notification(
         "textDocument/didOpen",
-        json!({ "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": "{\"value\":1}" } }),
+        json!({ "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": "{\"value\":1,\n\"other\":2}" } }),
     ));
-    assert!(server
-        .handle_deferred(request(
-            730,
-            "textDocument/semanticTokens/full",
-            json!({ "textDocument": { "uri": uri } }),
-        ))
-        .is_empty());
+    for (id, line) in [(730, 0), (731, 1)] {
+        assert!(server
+            .handle_deferred(request(
+                id,
+                "textDocument/semanticTokens/range",
+                json!({ "textDocument": { "uri": uri }, "range": {
+                    "start": { "line": line, "character": 0 },
+                    "end": { "line": line, "character": 11 }
+                }}),
+            ))
+            .is_empty());
+    }
 
-    let superseded = server.handle_deferred(request(
-        731,
-        "textDocument/semanticTokens/full",
-        json!({ "textDocument": { "uri": uri } }),
-    ));
-    assert_eq!(superseded.len(), 1);
-    assert_eq!(superseded[0]["id"], 730);
-    assert_eq!(superseded[0]["error"]["code"], -32800);
-
-    let mut latest_resolved = false;
+    let mut answered = Vec::new();
     for _ in 0..200 {
-        latest_resolved = server
-            .poll_diagnostics(true)
-            .iter()
-            .any(|response| response.get("id") == Some(&json!(731)));
-        if latest_resolved {
+        answered.extend(
+            server
+                .poll_diagnostics(true)
+                .into_iter()
+                .filter(|response| response.get("id").is_some()),
+        );
+        if answered.len() == 2 {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(latest_resolved, "latest semantic request never resolved");
+    for id in [730, 731] {
+        let answer = answered.iter().find(|response| response["id"] == id);
+        assert!(
+            answer.is_some_and(|response| response["result"]["data"].is_array()),
+            "request {id} got no tokens: {answered:?}"
+        );
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

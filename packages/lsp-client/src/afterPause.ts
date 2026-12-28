@@ -21,11 +21,11 @@ export class AfterPause {
     this.schedule(0)
   }
 
-  /** The answer to a request, or undefined if it came too late to be of use. */
-  async latest<T>(call: Call<any> & { orNull(): Promise<T> }): Promise<T | undefined> {
+  /** The answer to a request, or undefined if it failed or came too late to be of use. */
+  async latest<T>(call: Call<any> & { orUndefined(): Promise<T> }): Promise<T | undefined> {
     this.calls.add(call)
     const { version } = this.file.document
-    const answer = await call.orNull()
+    const answer = await call.orUndefined()
     this.calls.delete(call)
     return this.isDisposed || this.file.document.version !== version ? undefined : answer
   }

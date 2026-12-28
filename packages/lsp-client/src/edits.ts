@@ -47,7 +47,7 @@ export async function requestFormat(
     range
       ? connection.request('textDocument/rangeFormatting', { textDocument, options, range })
       : connection.request('textDocument/formatting', { textDocument, options })
-  ).orNull()
+  ).orUndefined()
   // What the user typed meanwhile is worth more than the format.
   if (!answer?.length || file.document.version !== about.version) return null
   const changes = changesFrom(file, about, answer)

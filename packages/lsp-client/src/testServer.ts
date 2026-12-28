@@ -44,6 +44,12 @@ export class TestServer implements Transport {
     this.handler({ id, result })
   }
 
+  /** Answers the last request of a kind with an error. */
+  fail(method: string, code: number): void {
+    const { id } = this.sent.findLast(sent => sent.method === method)!
+    this.handler({ id, error: { code, message: 'failed' } })
+  }
+
   notify(method: string, params: unknown): void {
     this.handler({ method, params })
   }

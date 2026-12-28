@@ -44,7 +44,7 @@ fn exhausted_budget_still_delivers_completed_semantic_requests() {
         "method": "textDocument/didOpen",
         "params": {"textDocument": {"uri": uri, "languageId": "molang", "version": 1, "text": "1"}}
     }));
-    let _ = server.semantic_tokens.schedule(
+    server.semantic_tokens.schedule(
         json!(123),
         uri.into(),
         1,

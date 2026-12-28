@@ -52,7 +52,8 @@ const CAPABILITIES: ServerCapabilities = {
     range: true
   },
   signatureHelpProvider: { triggerCharacters: ['('] },
-  hoverProvider: true
+  hoverProvider: true,
+  inlayHintProvider: true
 }
 
 interface OpenOptions extends Partial<AttachOptions> {
@@ -145,6 +146,34 @@ it('replaces the range of an item where it is now, along with its other edits', 
   expect(model.text.toString()).toBe('import a\nfoob')
 })
 
+it('puts the caret behind the text if another edit is right in front of it', async () => {
+  const { type, answer, press, model } = await open('', { languageId: 'javascript' })
+  type('f')
+  const start = { line: 0, character: 0 }
+  await answer([
+    {
+      label: 'foo',
+      additionalTextEdits: [{ range: { start, end: start }, newText: 'import foo\n' }]
+    }
+  ])
+  press('Tab')
+  expect(model.text.toString()).toBe('import foo\nfoo')
+  expect(mainRange(model.selection).head).toBe(model.text.length)
+})
+
+it('completes at every caret, and goes through the stops of all', async () => {
+  const { type, answer, press, model } = await open('a\n\tb\n', { languageId: 'javascript' })
+  const carets = [1, 4, 5].map(head => ({ anchor: head, head }))
+  model.select({ ranges: carets, main: 2 })
+  type('fo')
+  await answer([{ label: 'foo', insertText: 'foo($1);\n', insertTextFormat: 2 }])
+  press('Tab')
+  typeText(model, 'x')
+  expect(model.text.toString()).toBe('afoo(x);\n\n\tbfoo(x);\n\t\nfoo(x);\n')
+  press('Tab')
+  expect(model.selection.ranges.map(({ head }) => head)).toEqual([9, 21, 30])
+})
+
 it('asks again for incomplete lists and for characters that start something', async () => {
   const { type, answer, requests, server, shown } = await open('{ "" }', { caret: 3 })
   type('a')
@@ -227,11 +256,11 @@ it('only has elements for the visible items of a long list', async () => {
 
 it('leads through snippets inside of snippets', async () => {
   const { features, model, press } = await open('  x', { languageId: 'javascript' })
-  features.snippets.insert(2, 3, 'if ($1) {\n\t$2\n}$0')
+  features.snippets.insert([{ from: 2, to: 3 }], 'if ($1) {\n\t$2\n}$0')
   expect(model.text.toString()).toBe('  if () {\n    \n  }')
   const at = () => mainRange(model.selection).head
   expect(at()).toBe(6)
-  features.snippets.insert(6, 6, 'call(${1:a}, ${2:b})')
+  features.snippets.insert([{ from: 6, to: 6 }], 'call(${1:a}, ${2:b})')
   expect(model.selection).toEqual(singleSelection(11, 12))
   expect(press('Tab')).toBe(true)
   expect(model.selection).toEqual(singleSelection(14, 15))
@@ -302,6 +331,42 @@ it('colors what is visible, and moves the colors until there are new ones', asyn
   await vi.advanceTimersByTimeAsync(200)
   expect(server.methods().filter(name => name.includes('semanticTokens'))).toHaveLength(2)
   view.dispose()
+})
+
+it('asks once more for colors that it got no answer for', async () => {
+  const { server, view } = await open('one', { languageId: 'javascript' })
+  const method = 'textDocument/semanticTokens/range'
+  const requests = () => server.methods().filter(name => name === method).length
+  await vi.advanceTimersByTimeAsync(50)
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(200)
+  expect(requests()).toBe(2)
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(requests()).toBe(2)
+  view.dispose()
+})
+
+it('keeps labels when a request fails, and removes them when there are none', async () => {
+  const { server, view, model } = await open('one', { languageId: 'javascript' })
+  const method = 'textDocument/inlayHint'
+  const labels = () => !!view.dom.querySelector('[data-label]')
+  const edit = async () => {
+    typeText(model, 'x')
+    await vi.advanceTimersByTimeAsync(1000)
+  }
+  await vi.advanceTimersByTimeAsync(1000)
+  server.answer(method, [{ position: { line: 0, character: 3 }, label: 'hint' }])
+  await vi.advanceTimersByTimeAsync(50)
+  expect(labels()).toBe(true)
+  await edit()
+  server.fail(method, -32800)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(labels()).toBe(true)
+  await edit()
+  server.answer(method, null)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(labels()).toBe(false)
 })
 
 it('releases everything with the editor', async () => {

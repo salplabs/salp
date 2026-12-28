@@ -122,7 +122,7 @@ export class ServerLabels {
         color,
         range: rangeOf(text, from, to)
       })
-      .orNull()
+      .orUndefined()
     const [presentation] = answer ?? []
     if (!presentation || file.document.text !== text) return
     const insert = text.create(presentation.textEdit?.newText ?? presentation.label)

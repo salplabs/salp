@@ -205,7 +205,7 @@ export class Completion {
     about: Snapshot,
     position: number
   ): Promise<void> {
-    const answer = await call.orNull()
+    const answer = await call.orUndefined()
     if (this.call !== call) return
     this.call = null
     const list = Array.isArray(answer) ? { isIncomplete: false, items: answer } : answer
@@ -317,7 +317,7 @@ export class Completion {
     if (!documentation && item.data != null) {
       const call = this.connection.request('completionItem/resolve', item)
       this.detailsCall = call
-      documentation = (await call.orNull())?.documentation
+      documentation = (await call.orUndefined())?.documentation
       if (this.detailsCall !== call) return
       this.detailsCall = null
     }
@@ -352,11 +352,23 @@ export class Completion {
     const end = range ? file.offsetAt(about, range.end, 1) : head
     const from = start < 0 ? typedFrom : Math.min(start, head)
     const to = Math.max(end, head)
+    // The other carets complete the same word, or get the text where they are.
+    const typed = model.text.slice(from, to)
+    const places = [{ from, to }]
+    for (const { head: caret } of model.selection.ranges) {
+      const start = caret - (head - from)
+      const end = caret + (to - head)
+      const isSame =
+        start >= 0 && end <= model.text.length && model.text.slice(start, end) === typed
+      const place = isSame ? { from: start, to: end } : { from: caret, to: caret }
+      if (caret !== head && places.every(({ from, to }) => place.to <= from || place.from >= to))
+        places.push(place)
+    }
     const others: Change[] = []
     for (const edit of item.additionalTextEdits ?? []) {
       const otherFrom = file.offsetAt(about, edit.range.start, 1)
       const otherTo = file.offsetAt(about, edit.range.end, -1)
-      const isApart = otherTo <= from || otherFrom >= to
+      const isApart = places.every(({ from, to }) => otherTo <= from || otherFrom >= to)
       if (otherFrom >= 0 && otherTo >= otherFrom && isApart)
         others.push({ from: otherFrom, to: otherTo, insert: model.text.create(edit.newText) })
     }
@@ -367,11 +379,11 @@ export class Completion {
     this.isAccepting = true
     // Text without stops goes the same way, apart from its dollar signs.
     const template = format === SNIPPET ? text : text.replace(/[$}\\]/g, '\\$&')
-    this.snippets.insert(from, to, template, { others, keepsIndent })
+    this.snippets.insert(places, template, { others, keepsIndent })
     this.isAccepting = false
     if (item.command?.command === SUGGEST_AGAIN) this.ask({ triggerKind: INVOKED })
     else if (item.command)
-      void this.connection.request('workspace/executeCommand', item.command).orNull()
+      void this.connection.request('workspace/executeCommand', item.command).orUndefined()
   }
 }
 
