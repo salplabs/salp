@@ -1,6 +1,9 @@
 //! Focused project computations shared by editor and service consumers.
 
-use crate::{analysis::Analysis, documents::Language, transformer::TransformerInfo};
+use crate::{
+    analysis::Analysis, documents::Language, jobs::JobContext, transformer::TransformerInfo,
+};
+use salp_editor_types::SchemaReferencePlace;
 use salp_json::{TextRange, TransformerArgument, TransformerComment as ParsedTransformerComment};
 use serde_json::Value;
 use std::{ops::Range, sync::Arc};
@@ -69,6 +72,33 @@ impl Analysis {
                 Err(_) => return vec![None; pointers.len()],
             }
         }
+    }
+
+    /// Every place below a pointer whose schema refers to a kind of name.
+    pub fn schema_reference_places(
+        &self,
+        uri: &str,
+        pointer: &str,
+        kind: &str,
+        key: &str,
+    ) -> Vec<SchemaReferencePlace> {
+        let context = JobContext::new(self, Some(uri), false);
+        let (Some(document), Some(file), Some(catalog)) = (
+            self.document_info(uri),
+            self.source_file(uri),
+            context.catalog,
+        ) else {
+            return Vec::new();
+        };
+        crate::queries::schema_reference_places(
+            &context.db,
+            catalog,
+            context.workspace,
+            file,
+            document.version,
+            pointer,
+            (kind, key),
+        )
     }
 
     pub fn json_transformer_comment(&self, uri: &str) -> Option<SourceTransformerComment> {

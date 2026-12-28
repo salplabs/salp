@@ -170,6 +170,15 @@ pub enum LanguageQuery {
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         skip_validation: Option<bool>,
     },
+    /// Every place below a pointer whose schema refers to a kind and key of
+    /// names, whether the document has it or not. For example all places in
+    /// the components of an entity that can trigger an event.
+    SchemaReferencePlaces {
+        uri: String,
+        pointer: String,
+        kind: String,
+        key: String,
+    },
     /// The document's top-level transformer comment and the transformers the
     /// project knows, for visual editing of `@import(…)`-style statements.
     JsonTransformers {
@@ -826,6 +835,9 @@ pub enum LanguageQueryResult {
     /// One entry per requested pointer, in request order.
     JsonEditorModels {
         models: Vec<Option<std::sync::Arc<JsonEditorModel>>>,
+    },
+    SchemaReferencePlaces {
+        places: Vec<SchemaReferencePlace>,
     },
     JsonTransformers {
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]

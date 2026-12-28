@@ -2,7 +2,7 @@ import { runLanguageQuery, type LanguageQueryConnection } from './languageQuerie
 import { oneShotRequest, type LspRequestConnection } from './lspRequests'
 import type { TransformerComment, TransformerDescriptor } from '@salpland/protocol'
 
-import type { JsonEditorModel, JsonEditorValue } from '@salpland/protocol'
+import type { JsonEditorModel, JsonEditorValue, SchemaReferencePlace } from '@salpland/protocol'
 export type {
   JsonEditorProperty,
   JsonEditorConstraints,
@@ -59,6 +59,17 @@ export async function requestJsonEditorModels(
     { beforeIndexed: options?.beforeIndexed }
   )
   return result.models
+}
+
+/** Every place below a pointer whose schema refers to a kind of name, for example `entity` `event`. */
+export async function requestSchemaReferencePlaces(
+  connection: LanguageQueryConnection,
+  query: { uri: string; pointer: string; kind: string; key: string },
+  signal?: AbortSignal
+): Promise<SchemaReferencePlace[]> {
+  const type = 'schemaReferencePlaces'
+  const result = await runLanguageQuery(connection, { type, ...query }, type, signal)
+  return result.places
 }
 
 /**

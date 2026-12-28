@@ -59,7 +59,7 @@ use thiserror::Error;
 pub use salp_editor_types::{
     BedrockDynamicProperty, BedrockEmbeddedLanguage, BedrockPropertyNamePattern,
     BedrockSchemaConstraints, BedrockSchemaProperty, BedrockSchemaReference, BedrockSchemaValue,
-    EmbeddedMcfunctionLeadingSlash,
+    EmbeddedMcfunctionLeadingSlash, SchemaReferencePlace,
 };
 
 use salp_json::JsonPathSegment;
@@ -1174,6 +1174,7 @@ use metadata_values::{
     ValueIndex,
 };
 mod model_projection;
+mod reference_places;
 mod schema_shape;
 pub use model_projection::BedrockPropertyProjection;
 

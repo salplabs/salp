@@ -217,6 +217,14 @@ pub(super) fn answer_layered(
                 skip_validation.unwrap_or(false),
             ),
         },
+        LanguageQuery::SchemaReferencePlaces {
+            uri,
+            pointer,
+            kind,
+            key,
+        } => LanguageQueryResult::SchemaReferencePlaces {
+            places: analysis.schema_reference_places(&uri, &pointer, &kind, &key),
+        },
         LanguageQuery::JsonTransformers { uri } => LanguageQueryResult::JsonTransformers {
             comment: analysis
                 .json_transformer_comment(&uri)

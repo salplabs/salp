@@ -23,9 +23,9 @@ pub use json::{
 #[cfg(test)]
 pub(crate) use json_editor::pointer_path;
 pub use json_editor::{
-    json_editor_model, json_schema_diagnostics, validation_context_for_parsed, warm_project_index,
-    JsonEditorDiagnostic, JsonEditorModel, JsonEditorModelLimit, JsonEditorModelOptions,
-    JsonEditorModelView, JsonSchemaDiagnosticEntry,
+    json_editor_model, json_schema_diagnostics, schema_reference_places,
+    validation_context_for_parsed, warm_project_index, JsonEditorDiagnostic, JsonEditorModel,
+    JsonEditorModelLimit, JsonEditorModelOptions, JsonEditorModelView, JsonSchemaDiagnosticEntry,
 };
 pub use line_index::{line_index as source_line_index, LineIndexView};
 pub use mcfunction::{
