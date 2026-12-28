@@ -163,7 +163,7 @@ it.each([1, 20])('draws fast in %i MB with every feature on', megabytes => {
 })
 
 it('opens fast', () => {
-  const time = typicalTime(15, () => open(MEGABYTE).view.dispose())
+  const time = typicalTime(31, () => open(MEGABYTE).view.dispose())
   console.log(`Open 1 MB: ${time.toFixed(2)} ms`)
   expect(time).toBeLessThan(LONGEST_OPENING_MS)
 })
