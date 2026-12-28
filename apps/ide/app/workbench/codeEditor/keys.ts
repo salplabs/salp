@@ -14,10 +14,11 @@ import {
 } from './editorKeymapMetadata'
 import type { EditorPanels } from './panels'
 
+/** A command and one of its shortcuts, in one flat list that every key goes through. */
 interface BoundCommand {
   readonly meta: ConfigurableEditorCommandMeta
   readonly name: keyof typeof editorCommands
-  readonly keybinds: readonly ActionKeybind[]
+  readonly keybind: ActionKeybind
 }
 
 /** All editors have the same keys, and read them again only after the user changed one. */
@@ -29,21 +30,25 @@ function boundCommands(): readonly BoundCommand[] {
     watchesKeybinds = true
     onKeybindChange(() => (bound = undefined))
   }
-  return (bound ??= configurableEditorCommandMetadata.map(meta => ({
-    meta,
-    name: meta.id.slice('editor.'.length) as BoundCommand['name'],
-    keybinds: activeEditorKeybinds(meta)
-  })))
+  return (bound ??= configurableEditorCommandMetadata.flatMap(meta =>
+    activeEditorKeybinds(meta).map(keybind => ({
+      meta,
+      name: meta.id.slice('editor.'.length) as BoundCommand['name'],
+      keybind
+    }))
+  ))
 }
 
 /** Runs the commands whose keys the user can change. */
 function runConfigured(view: EditorView, event: KeyboardEvent, mac: boolean): boolean {
   const pressed = pressedKeys(event, mac)
-  for (const { meta, name, keybinds } of boundCommands())
-    for (const keybind of keybinds)
-      if (pressesKeybind(pressed, keybind))
-        // The second stroke of a chord is never text, even if the command has nothing to do.
-        return runCommand(view, editorCommands[name]) || !!meta.preventDefault || !!keybind.second
+  const commands = boundCommands()
+  for (let index = 0; index < commands.length; index++) {
+    const { meta, name, keybind } = commands[index]!
+    if (!pressesKeybind(pressed, keybind)) continue
+    // The second stroke of a chord is never text, even if the command has nothing to do.
+    return runCommand(view, editorCommands[name]) || !!meta.preventDefault || !!keybind.second
+  }
   return false
 }
 

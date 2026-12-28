@@ -25,9 +25,12 @@ function chordStart(
   let start: KeybindStroke | undefined
   let chord = 0
   let single = 0
-  for (const { keybinds, customized } of targets) {
+  // Runs for every key, too rarely for iterators to be optimized away.
+  for (let index = 0; index < targets.length; index++) {
+    const { keybinds, customized } = targets[index]!
     const rank = customized ? 2 : 1
-    for (const keybind of keybinds) {
+    for (let at = 0; at < keybinds.length; at++) {
+      const keybind = keybinds[at]!
       if (!pressesStroke(pressed, keybind)) continue
       if (!keybind.second) single = Math.max(single, rank)
       else if (rank > chord) {
