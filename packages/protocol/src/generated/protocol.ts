@@ -471,7 +471,7 @@ lanAddress: string | null, } | { "type": "sources", maps: number, warnings: Arra
 /**
  * The script packs of a connected game that doesn't have the wanted ones.
  */
-loadedPacks: Array<string> | null,
+loadedPacks: Array<DebuggerPlugin> | null,
 /**
  * A game has them, but its connection debugs another pack or belongs
  * to another Salp process: it must join its world again.

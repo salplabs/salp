@@ -166,7 +166,7 @@ export class SeriesPlot {
 
   /**
    * The tick to inspect at `position`, 0 to 1. A pixel covers several ticks, so
-   * this takes the highest one under the pointer: a spike is one tick wide.
+   * this takes the one furthest from the average: a spike or drop is one tick wide.
    */
   tickAt({ start, end }: TimeSeriesData, position: number, width: number, bars: boolean) {
     if (end < start) return null
@@ -174,14 +174,29 @@ export class SeriesPlot {
     const { totals } = this
     const center = Math.round(start + position * (end - start))
     const reach = Math.ceil(((end - start) / Math.max(1, width)) * 1.5)
-    let best: number | null = null
-    for (let tick = Math.max(start, center - reach); tick <= Math.min(end, center + reach); tick++)
-      if (
-        Number.isFinite(totals[tick % totals.length]) &&
-        (best === null || totals[tick % totals.length]! > totals[best % totals.length]!)
-      )
+    const valueAt = (tick: number) => totals[tick % totals.length]!
+    let sum = 0,
+      count = 0
+    for (let tick = start; tick <= end; tick++) {
+      const value = valueAt(tick)
+      if (!Number.isFinite(value)) continue
+      sum += value
+      count++
+    }
+    let best = center,
+      furthest = -1
+    for (
+      let tick = Math.max(start, center - reach);
+      tick <= Math.min(end, center + reach);
+      tick++
+    ) {
+      const distance = Math.abs(valueAt(tick) - sum / count)
+      if (distance > furthest) {
         best = tick
-    return best ?? center
+        furthest = distance
+      }
+    }
+    return best
   }
 
   /** Where `tick` is drawn, 0 to 1. */

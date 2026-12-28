@@ -51,7 +51,7 @@ export type DebuggerSnapshot = DebuggerSettings &
     /** What Salp waits for while Minecraft isn't attached. */
     link: MinecraftLinkState | null
     /** The script packs of a connected game that lacks this project's. */
-    loadedPacks: string[] | null
+    loadedPacks: DebuggerPlugin[] | null
     /** Debugging this pack takes joining the world again. */
     needsRejoin: boolean
     /** Minecraft on this computer, whether or not anyone debugs. */
@@ -69,6 +69,8 @@ export type DebuggerSnapshot = DebuggerSettings &
     frames: Frame[]
     selectedFrame: Frame | null
     scopes: Scope[]
+    /** The variables shown are the last ones, until the new ones are here. */
+    inspecting: boolean
     children: Record<number, Variable[]>
     /** Why the children of a reference couldn't be read. */
     childErrors: Record<number, string>
@@ -101,7 +103,7 @@ export type DebuggerCommands = {
   stop(ticket: OutputTicket, session: string | null): void
   /** Let the world be joined again, so this pack can be debugged. */
   rejoinWorld(ticket: OutputTicket, session: string | null): void
-  debugLoadedPack(ticket: OutputTicket, session: string | null): void
+  debugLoadedPack(ticket: OutputTicket, session: string | null, moduleUuid: string): void
   finishConfiguration(ticket: OutputTicket, session: string | null): void
   control(
     ticket: OutputTicket,

@@ -439,16 +439,19 @@ describe('the shared connection', () => {
 
   it('debugs a pack it does not recognize only when asked to', async () => {
     vi.useFakeTimers()
-    const plugins = [{ name: 'Elsewhere [dev]', moduleUuid: 'elsewhere' }]
+    const plugins = [
+      { name: 'Library', moduleUuid: 'library' },
+      { name: 'Elsewhere [dev]', moduleUuid: 'elsewhere' }
+    ]
     const mc = fakeMinecraft({
       join: request =>
-        request.type === 'join' && !request.targetModuleUuids.length
+        request.type === 'join' && request.targetModuleUuids[0] === 'elsewhere'
           ? { ...attached, plugins, configured: false, targetModuleUuid: null }
           : {
               type: 'waiting',
               sessionId: 'session',
               link: 'connected',
-              loadedPacks: ['Elsewhere [dev]'],
+              loadedPacks: plugins,
               needsRejoin: false
             }
     })
@@ -456,7 +459,7 @@ describe('the shared connection', () => {
     await debug.start()
     await vi.advanceTimersByTimeAsync(200)
     expect(debug.snapshot().status).toBe('listening')
-    debug.debugLoadedPack()
+    debug.debugLoadedPack('elsewhere')
     await vi.advanceTimersByTimeAsync(200)
     expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'elsewhere' })
     await debug.dispose()
@@ -470,7 +473,7 @@ describe('the shared connection', () => {
         type: 'waiting',
         sessionId: 'session',
         link: 'portInUse',
-        loadedPacks: ['Other'],
+        loadedPacks: [{ name: 'Other', moduleUuid: 'other' }],
         needsRejoin: false
       })
     })
@@ -479,7 +482,7 @@ describe('the shared connection', () => {
     expect(debug.snapshot()).toMatchObject({
       status: 'listening',
       link: 'portInUse',
-      loadedPacks: ['Other']
+      loadedPacks: [{ name: 'Other' }]
     })
     await debug.dispose()
     expect(debug.snapshot()).toMatchObject({ status: 'idle', link: null, loadedPacks: null })
@@ -595,7 +598,7 @@ describe('debugger setup', () => {
       }
       const debug = createScriptDebugger(vi.fn(), vi.fn(), context())
       owner.run(() => persistDebuggerSettings(debug, storage))
-      debug.configureSettings({ port: 19150 })
+      debug.configureSettings({ port: 19150, bindHost: '0.0.0.0' })
       debug.addWatch('player.location')
       debug.applyConfiguration({ passcode: 'secret' })
       await whenSettled()
@@ -608,6 +611,8 @@ describe('debugger setup', () => {
         owner.run(() => persistDebuggerSettings(restored, storage))
         await whenSettled()
         expect(restored.port()).toBe(19150)
+        // Performance would open the port to the network without a click.
+        expect(restored.bindHost()).toBe('127.0.0.1')
         expect(restored.watches()).toEqual(['player.location'])
       }
     } finally {
@@ -692,6 +697,59 @@ describe('debugger races', () => {
     await vi.advanceTimersByTimeAsync(1)
     // Without it, Minecraft stays paused with nobody to resume it.
     expect(mc.requests.at(-1)).toEqual({ type: 'detach', sessionId: 'session' })
+  })
+
+  it('keeps the variables in place during a step until the new ones are here', async () => {
+    vi.useFakeTimers()
+    let value = 1
+    let release: (() => void) | undefined
+    const mc = fakeMinecraft(
+      {},
+      {
+        stackTrace: () => [
+          { id: value, name: 'tick', filename: 'BP/scripts/main.ts', line: value, column: 1 }
+        ],
+        scopes: () => [{ name: 'Local', reference: 8 }],
+        variables: async () => {
+          if (value > 1) await new Promise<void>(resolve => (release = resolve))
+          return [{ name: 'count', value: String(value) }]
+        },
+        evaluate: () => ({ result: String(value), variablesReference: 8 })
+      }
+    )
+    const send = async (request: DebuggerRequest) => {
+      const response = (await mc.send(request)) as { value?: unknown }
+      return response && 'value' in response ? { value: await response.value } : response
+    }
+    const debug = createScriptDebugger(send, vi.fn(), context())
+    debug.addWatch('count')
+    await debug.start()
+    mc.push({ type: 'StoppedEvent', reason: 'breakpoint', thread: 1 })
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: false,
+      children: { 8: [{ value: '1' }] },
+      watchResults: { count: { value: '1', reference: 8 } }
+    })
+    value = 2
+    await debug.control('next')
+    mc.push({ type: 'StoppedEvent', reason: 'step', thread: 1 })
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(release).toBeDefined()
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: true,
+      scopes: [{ name: 'Local' }],
+      children: { 8: [{ value: '1' }] },
+      watchResults: { count: { value: '1' } }
+    })
+    release!()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({
+      inspecting: false,
+      children: { 8: [{ value: '2' }] },
+      watchResults: { count: { value: '2', reference: 8 } }
+    })
+    await debug.dispose()
   })
 
   it('says why children could not be read, until they are asked for again', async () => {

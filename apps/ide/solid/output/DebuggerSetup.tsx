@@ -1,4 +1,4 @@
-import { createMemo, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import {
   Badge,
   Button,
@@ -49,7 +49,7 @@ export function DebuggerSetup() {
         if (packs?.length)
           return {
             title: `${name()} isn’t in this world`,
-            detail: `Turn on its behavior pack there. Minecraft runs ${packs.join(', ')}.`,
+            detail: `Turn on its behavior pack there. Minecraft runs ${packs.map(pack => pack.name).join(', ')}.`,
             tone: 'warning'
           }
         if (packs)
@@ -136,20 +136,28 @@ export function DebuggerSetup() {
                             Rejoin world
                           </Button>
                         </Show>
-                        <Show when={debug().status === 'listening' && debug().loadedPacks?.length}>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              current()?.debugger.debugLoadedPack(
-                                state().revision,
-                                debug().sessionId
-                              )
-                            }
-                          >
-                            Debug it anyway
-                          </Button>
-                        </Show>
+                        <For
+                          each={debug().status === 'listening' ? (debug().loadedPacks ?? []) : []}
+                          keyed={false}
+                        >
+                          {pack => (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                current()?.debugger.debugLoadedPack(
+                                  state().revision,
+                                  debug().sessionId,
+                                  pack().moduleUuid
+                                )
+                              }
+                            >
+                              {debug().loadedPacks?.length === 1
+                                ? 'Debug it anyway'
+                                : `Debug ${pack().name} anyway`}
+                            </Button>
+                          )}
+                        </For>
                         <Button
                           size="sm"
                           variant="outline"

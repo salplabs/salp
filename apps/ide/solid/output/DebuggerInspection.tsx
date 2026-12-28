@@ -122,7 +122,15 @@ function Variables() {
           />
         </form>
       </Show>
-      <DebuggerVariables />
+      <div
+        aria-busy={state().debugger.inspecting ? 'true' : undefined}
+        class={[
+          'flex min-h-0 flex-1 flex-col transition-opacity',
+          state().debugger.inspecting && 'opacity-60'
+        ]}
+      >
+        <DebuggerVariables />
+      </div>
     </section>
   )
 }

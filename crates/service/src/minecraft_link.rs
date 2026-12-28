@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use salp_protocol::{ErrorCode, HostError, MinecraftLinkState, PackReload, ReloadPolicy};
+use salp_protocol::{
+    DebuggerPlugin, ErrorCode, HostError, MinecraftLinkState, PackReload, ReloadPolicy,
+};
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
@@ -98,6 +100,15 @@ struct Game {
 }
 
 impl Game {
+    fn plugins(&self) -> Vec<DebuggerPlugin> {
+        let packs = self.packs.iter().zip(&self.modules);
+        packs
+            .map(|(name, module_uuid)| DebuggerPlugin {
+                name: name.clone(),
+                module_uuid: module_uuid.clone(),
+            })
+            .collect()
+    }
     /// Whether only the user can say that it tests the project.
     fn asks(&self, wanted: &Wanted) -> bool {
         !self.locked && !self.fits(wanted)
@@ -195,6 +206,8 @@ struct State {
     debuggers: HashMap<String, Debugger>,
     /// Someone watches a game's performance; true for one on another device.
     watched: Option<bool>,
+    /// They stopped, but a game that is still connected may come back.
+    watch_ends: bool,
     /// Script modules of the open project, to debug when no debugger chose.
     preferred: Vec<String>,
     /// Given for this run and never saved; `None` is this computer.
@@ -301,7 +314,7 @@ pub(crate) enum Join {
     Waiting {
         link: MinecraftLinkState,
         /// The script packs of a connected game that lacks the debugger's.
-        loaded_packs: Option<Vec<String>>,
+        loaded_packs: Option<Vec<DebuggerPlugin>>,
         /// A game has them, but must join its world again first.
         needs_rejoin: bool,
     },
@@ -310,7 +323,7 @@ pub(crate) enum Join {
 /// Why a debugger can't attach yet.
 #[derive(Default)]
 struct Obstacle {
-    loaded_packs: Option<Vec<String>>,
+    loaded_packs: Option<Vec<DebuggerPlugin>>,
     needs_rejoin: bool,
 }
 
@@ -692,6 +705,7 @@ impl MinecraftLink {
         let link = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(REJOIN_WAIT).await;
+            link.end_watch();
             link.changed();
         });
     }
@@ -712,6 +726,7 @@ impl MinecraftLink {
             link.upgrade().is_some_and(|link| link.close_world())
         }));
         let origin = if is_server(&session).await {
+            session.mark_server();
             Origin::Server
         } else if session.loopback {
             Origin::Game
@@ -757,7 +772,10 @@ impl MinecraftLink {
             let _ = tokio::time::timeout(SETUP_LIMIT, session.started()).await;
         }
         self.settle(&session).await;
-        self.record(&session);
+        // Any number of devices may connect, and each record takes memory.
+        if origin != Origin::Device {
+            self.record(&session);
+        }
         session.watch(|| self.changed()).await;
         self.forget(&session, origin);
     }
@@ -823,6 +841,7 @@ impl MinecraftLink {
         if rejoins {
             self.expire_rejoins();
         }
+        self.end_watch();
         self.changed();
     }
 
@@ -932,9 +951,29 @@ impl MinecraftLink {
     }
     /// Let worlds connect while someone watches their performance.
     pub(crate) fn watch(self: &Arc<Self>, remote: Option<bool>) {
-        if std::mem::replace(&mut lock(&self.state).watched, remote) != remote {
+        let changed = {
+            let mut state = lock(&self.state);
+            state.watch_ends = false;
+            std::mem::replace(&mut state.watched, remote) != remote
+        };
+        if changed {
             self.update_need();
             self.changed();
+        }
+    }
+    /// Nobody watches any more. Games on this computer can still connect again
+    /// until the last one is gone, so that recording goes on after a reload.
+    pub(crate) fn unwatch(self: &Arc<Self>) {
+        lock(&self.state).watch_ends = true;
+        self.end_watch();
+    }
+    fn end_watch(self: &Arc<Self>) {
+        let ends = {
+            let state = lock(&self.state);
+            state.watch_ends && (state.watched == Some(true) || Self::own_games(&state).is_empty())
+        };
+        if ends {
+            self.watch(None);
         }
     }
     fn only_client(&self, origin: Origin) -> Option<Arc<Session>> {
@@ -1227,7 +1266,7 @@ impl Holder {
             }
         } else if !loaded {
             return Obstacle {
-                loaded_packs: Some(games[0].packs.clone()),
+                loaded_packs: Some(games[0].plugins()),
                 needs_rejoin: false,
             };
         } else if rejoin && !std::mem::replace(&mut self.asked_games, true) {
@@ -1270,7 +1309,7 @@ fn attach(
     let Some(first) = games.first() else {
         return Err(Obstacle::default());
     };
-    let loaded_packs = names(first);
+    let loaded_packs = first.plugins.clone();
     games.retain(|session| loads(session, modules));
     let ready = games.iter().find(|session| {
         !session.configured()

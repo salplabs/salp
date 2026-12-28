@@ -73,13 +73,11 @@ impl DebuggerSessions {
                 known_connection,
                 remote,
             } => {
-                // While someone watches, worlds can connect as for a debugger. One on
-                // this computer still can afterwards, so recording goes on after it
-                // reloads; the network can't.
+                // While someone watches, worlds can connect as for a debugger.
                 if collectors.is_some() {
                     self.link.watch(Some(remote));
-                } else if remote || self.link.watched_game(false).is_none() {
-                    self.link.watch(None);
+                } else {
+                    self.link.unwatch();
                 }
                 let game = session_id
                     .as_deref()

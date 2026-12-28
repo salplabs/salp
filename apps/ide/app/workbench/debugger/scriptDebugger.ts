@@ -315,7 +315,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     /** What Salp waits for while Minecraft isn't attached. */
     link: null as MinecraftLinkState | null,
     /** The script packs of a connected game that lacks this project's. */
-    loadedPacks: null as string[] | null,
+    loadedPacks: null as DebuggerPlugin[] | null,
     /** Debugging this pack takes joining the world again, which the user decides. */
     needsRejoin: false,
     mappingCount: 0,
@@ -326,6 +326,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     selectedFrame: null as Frame | null,
     sourcePath: null as string | null,
     scopes: [] as Scope[],
+    /** The variables shown are of the last pause or frame, until the new ones are here. */
+    inspecting: false,
     children: {} as Record<number, Variable[]>,
     /** Why the children of a reference couldn't be read, until they are asked for again. */
     childErrors: {} as Record<number, string>,
@@ -580,6 +582,9 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     inspection++
     watchRefresh++
     commit(state => {
+      state.inspecting = false
+    })
+    commit(state => {
       state.frames = []
     })
     commit(state => {
@@ -681,40 +686,68 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const run = execution
     const selection = ++inspection
     watchRefresh++
+    const stale = () => !isCurrent(epoch) || run !== execution || selection !== inspection
+    // The last variables stay until all new ones are here, so the list holds still.
     commit(state => {
-      state.scopes = []
-    })
-    commit(state => {
-      state.children = {}
-      state.childErrors = {}
-    })
-    commit(state => {
-      state.watchResults = {}
-    })
-    commit(state => {
+      state.inspecting = true
       state.selectedFrame = frame
-    })
-    commit(state => {
       state.sourcePath = null
     })
     if (!frame.unmapped) {
       const path = await openFile(frame.filename, frame.line, frame.column || 1)
-      if (!isCurrent(epoch) || run !== execution || selection !== inspection) return
+      if (stale()) return
       commit(state => {
         state.sourcePath = path ?? null
       })
     }
-    const result = (await command('scopes', { frameId: frame.id })) as Scope[]
-    if (!isCurrent(epoch) || run !== execution || selection !== inspection) return
-    commit(state => {
-      state.scopes = result ?? []
-    })
-    commit(state => {
-      state.children = {}
-      state.childErrors = {}
-    })
-    const first = draft.scopes.find(scope => !scope.expensive)
-    await Promise.all([first ? loadChildren(first.reference) : null, refreshWatches()])
+    const replace = (scopes: Scope[], children: Record<number, Variable[]> = {}) => {
+      // References are reused, so answers to requests for the old ones don't count.
+      inspection++
+      commit(state => {
+        state.scopes = scopes
+        state.children = children
+        state.childErrors = {}
+        state.watchResults = Object.fromEntries(
+          Object.entries(draft.watchResults).map(([watch, { reference: _, ...result }]) => [
+            watch,
+            result
+          ])
+        )
+      })
+    }
+    try {
+      const scopes = ((await command('scopes', { frameId: frame.id })) as Scope[] | null) ?? []
+      if (stale()) return
+      const first = scopes.find(scope => !scope.expensive)
+      const children: Record<number, Variable[]> = {}
+      let failed: { cause: unknown } | undefined
+      if (first?.reference)
+        try {
+          children[first.reference] =
+            ((await command('variables', { variablesReference: first.reference })) as
+              | Variable[]
+              | null) ?? []
+        } catch (cause) {
+          failed = { cause }
+        }
+      if (stale()) return
+      replace(scopes, children)
+      if (failed) {
+        commit(state => {
+          state.childErrors = { [first!.reference]: errorMessage(failed.cause) }
+        })
+        throw failed.cause
+      }
+      await refreshWatches()
+    } catch (cause) {
+      if (!stale()) replace([])
+      throw cause
+    } finally {
+      if (isCurrent(epoch) && run === execution && draft.selectedFrame === frame)
+        commit(state => {
+          state.inspecting = false
+        })
+    }
   }
   async function onStopped(event: Record<string, unknown>, epoch: number) {
     session = enterDebuggerPaused(session)
@@ -729,13 +762,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       commit(state => {
         state.frames = stack ?? []
       })
-      commit(state => {
-        state.children = {}
-        state.childErrors = {}
-      })
       // Prefer the first frame with authored source so stepping through library code still lands somewhere useful.
       const frame = draft.frames.find(frame => !frame.unmapped) ?? draft.frames[0]
       if (frame) await selectFrame(frame)
+      else clearPausedState()
     } catch (e) {
       fail(epoch, e)
     }
@@ -990,7 +1020,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   function targetUuids() {
     const chosen = moduleOf(draft.modules, draft.target)
     if (chosen) return chosen.moduleUuids
-    if (anyPack) return draft.target ? [draft.target] : []
+    if (anyPack) return [draft.target]
     return draft.modules.flatMap(module => module.moduleUuids)
   }
   const joinRequest = (sessionId: string | null): DebuggerRequest => ({
@@ -1019,11 +1049,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
   /** The user debugs what Minecraft has loaded, though Salp doesn't recognize it. */
   let anyPack = false
-  function debugLoadedPack() {
-    if (!read().loadedPacks?.length) return
+  function debugLoadedPack(moduleUuid: string) {
+    if (!read().loadedPacks?.some(pack => pack.moduleUuid === moduleUuid)) return
     anyPack = true
     commit(state => {
-      state.target = ''
+      state.target = moduleUuid
     })
   }
   /** The user lets the world be joined again, so its next connection debugs this pack. */
@@ -1362,6 +1392,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     selectedFrame: () => read().selectedFrame,
     sourcePath: () => read().sourcePath,
     scopes: () => read().scopes,
+    inspecting: () => read().inspecting,
     children: () => read().children,
     childErrors: () => read().childErrors,
     watches: () => read().watches,
@@ -1415,7 +1446,10 @@ export function useScriptDebugger(): ScriptDebugger | null {
 const SETTINGS_KEY = 'salp-script-debugger-connection'
 const breakpointsKey = (root: string) => `salp-script-debugger-breakpoints:${root}`
 
-/** Restores connection preferences and watches; passcodes are never stored. */
+/**
+ * Restores connection preferences and watches. Passcodes are never stored, nor that Minecraft runs
+ * on another device: opening Performance would let the network connect without anyone asking.
+ */
 export function persistDebuggerSettings(
   session: ScriptDebugger,
   storage: PersistentStorage | null = browserStorage()
@@ -1428,8 +1462,6 @@ export function persistDebuggerSettings(
       if (saved.mode === 'listen' || saved.mode === 'attach') patch.mode = saved.mode
       if (typeof saved.host === 'string') patch.host = saved.host
       if (typeof saved.connectHost === 'string') patch.connectHost = saved.connectHost
-      if (saved.bindHost === '127.0.0.1' || saved.bindHost === '0.0.0.0')
-        patch.bindHost = saved.bindHost
       if (Number.isInteger(saved.port) && saved.port > 0 && saved.port <= 65535)
         patch.port = saved.port
       for (const key of ['buildFirst', 'pauseOnExceptions'] as const) {
@@ -1452,7 +1484,6 @@ export function persistDebuggerSettings(
       port: Number(session.port()),
       buildFirst: session.buildFirst(),
       connectHost: session.connectHost(),
-      bindHost: session.bindHost(),
       pauseOnExceptions: session.pauseOnExceptions(),
       watches: session.watches()
     }),

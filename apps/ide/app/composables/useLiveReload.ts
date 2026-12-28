@@ -42,7 +42,7 @@ export function useLiveReload(options: {
   /** Whether builds go into Minecraft on this computer. */
   reaches: Accessor<boolean>
   /** A debugger that is attached to a game, maybe one that builds don't reach. */
-  debugger?: { connected(): boolean; reloadWorld(): unknown }
+  debugger?: { connected(): boolean; peerTrusted(): boolean; reloadWorld(): unknown }
   /** Say what a reload the user asked for did. */
   notify?(title: string, description?: string): void
 }) {
@@ -135,7 +135,11 @@ export function useLiveReload(options: {
    */
   const debugsElsewhere = () =>
     options.debugger?.connected() === true &&
-    !(options.reaches() && ['connected', 'confirmWorld'].includes(status[0]()?.link ?? ''))
+    !(
+      options.debugger.peerTrusted() &&
+      options.reaches() &&
+      ['connected', 'confirmWorld'].includes(status[0]()?.link ?? '')
+    )
 
   const native = createMemo(() => options.projectPath() !== null)
   createEffect(

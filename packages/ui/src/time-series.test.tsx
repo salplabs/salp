@@ -62,6 +62,14 @@ describe('time series', () => {
     plot.prepare(buffer.snapshot(), 'stacked-line', 80)
     expect(plot.tickAt(buffer.snapshot(), 0.055, 80, false)).toBe(123)
     expect(plot.positionOf(buffer.snapshot(), 123, false)).toBeCloseTo(123 / 2399)
+    // So does pointing near a drop, such as in the frame rate.
+    const rate = new TimeSeriesBuffer(2400)
+    const rates = Array(2400).fill(60)
+    rates[123] = 5
+    rate.write(2399, [{ label: 'FPS', values: rates }])
+    const drop = new SeriesPlot(2400)
+    drop.prepare(rate.snapshot(), 'line', 80)
+    expect(drop.tickAt(rate.snapshot(), 0.055, 80, false)).toBe(123)
     const view = render(() => (
       <TimeSeriesChart
         title="Duration"
