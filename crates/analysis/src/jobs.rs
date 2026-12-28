@@ -96,6 +96,10 @@ impl DiagnosticJob {
         &self.uri
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
     pub(crate) fn new(
         context: JobContext,
         uri: String,
@@ -655,6 +659,12 @@ pub struct SemanticJob {
     file: Option<SourceFile>,
     range: Option<crate::SourceRange>,
     cancelled: Arc<AtomicBool>,
+}
+
+impl SemanticJob {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
 }
 
 pub struct SemanticResult {

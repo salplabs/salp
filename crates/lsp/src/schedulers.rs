@@ -53,10 +53,54 @@ pub(crate) enum SubmitError<J> {
     Closed(J),
 }
 
+/// Jobs that wait for a worker thread. Unlike in a channel, those that nobody
+/// needs any more can be taken out.
+#[cfg(not(target_arch = "wasm32"))]
+struct JobQueue<J> {
+    /// The waiting jobs, or `None` once either side is gone.
+    waiting: std::sync::Mutex<Option<std::collections::VecDeque<J>>>,
+    changed: std::sync::Condvar,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<J> JobQueue<J> {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Option<std::collections::VecDeque<J>>> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn next(&self) -> Option<J> {
+        let mut waiting = self.waiting();
+        loop {
+            if let Some(job) = waiting.as_mut()?.pop_front() {
+                return Some(job);
+            }
+            waiting = self
+                .changed
+                .wait(waiting)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+}
+
+/// Closes the queue when the worker or its thread goes away.
+#[cfg(not(target_arch = "wasm32"))]
+struct QueueEnd<J>(Arc<JobQueue<J>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<J> Drop for QueueEnd<J> {
+    fn drop(&mut self) {
+        let jobs = self.0.waiting().take();
+        self.0.changed.notify_all();
+        drop(jobs);
+    }
+}
+
 /// Runs jobs off the actor where the platform allows it.
 pub(crate) struct Worker<J, R> {
     #[cfg(not(target_arch = "wasm32"))]
-    jobs: std::sync::mpsc::SyncSender<J>,
+    jobs: QueueEnd<J>,
     #[cfg(not(target_arch = "wasm32"))]
     results: std::sync::mpsc::Receiver<R>,
     #[cfg(target_arch = "wasm32")]
@@ -75,12 +119,16 @@ impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
     pub(crate) fn spawn(name: &str, run: fn(J) -> R, wake: BackgroundWake) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (jobs, job_receiver) = std::sync::mpsc::sync_channel::<J>(WORKER_QUEUE_CAPACITY);
+            let jobs = Arc::new(JobQueue {
+                waiting: std::sync::Mutex::new(Some(Default::default())),
+                changed: Default::default(),
+            });
+            let queue = QueueEnd(Arc::clone(&jobs));
             let (results, result_receiver) = std::sync::mpsc::channel::<R>();
             std::thread::Builder::new()
                 .name(name.into())
                 .spawn(move || {
-                    while let Ok(job) = job_receiver.recv() {
+                    while let Some(job) = queue.0.next() {
                         if results.send(run(job)).is_err() {
                             break;
                         }
@@ -89,7 +137,7 @@ impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
                 })
                 .expect("failed to start LSP worker thread");
             Self {
-                jobs,
+                jobs: QueueEnd(jobs),
                 results: result_receiver,
                 done: Vec::new(),
             }
@@ -107,16 +155,34 @@ impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
     pub(crate) fn submit(&mut self, job: J) -> Result<(), SubmitError<J>> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.jobs.try_send(job).map_err(|error| match error {
-                std::sync::mpsc::TrySendError::Full(job) => SubmitError::Full(job),
-                std::sync::mpsc::TrySendError::Disconnected(job) => SubmitError::Closed(job),
-            })
+            let queue = &self.jobs.0;
+            match queue.waiting().as_mut() {
+                None => return Err(SubmitError::Closed(job)),
+                Some(waiting) if waiting.len() >= WORKER_QUEUE_CAPACITY => {
+                    return Err(SubmitError::Full(job))
+                }
+                Some(waiting) => waiting.push_back(job),
+            }
+            queue.changed.notify_one();
+            Ok(())
         }
         #[cfg(target_arch = "wasm32")]
         {
             self.done.push((self.run)(job));
             Ok(())
         }
+    }
+
+    /// Drop the jobs that have not started and are of no use any more. Each
+    /// holds a database handle, and an edit waits until all of them are gone,
+    /// while the job that is running can take long to finish without one.
+    pub(crate) fn drop_waiting(&mut self, is_cancelled: fn(&J) -> bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(waiting) = self.jobs.0.waiting().as_mut() {
+            waiting.retain(|job| !is_cancelled(job));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = is_cancelled;
     }
 
     /// Results finished since the last call.
@@ -185,6 +251,13 @@ impl<J: Send + 'static, R: Send + 'static> WorkerPool<J, R> {
             }
         }
         Err(SubmitError::Full(job))
+    }
+
+    /// See [`Worker::drop_waiting`].
+    pub(crate) fn drop_waiting(&mut self, is_cancelled: fn(&J) -> bool) {
+        for worker in &mut self.workers {
+            worker.drop_waiting(is_cancelled);
+        }
     }
 
     pub(crate) fn completed(&mut self) -> Vec<R> {
@@ -257,6 +330,7 @@ impl DiagnosticScheduler {
             cancel(&mut self.documents.get_mut(id).in_flight);
             self.documents.release(id);
         }
+        self.worker.drop_waiting(DiagnosticJob::is_cancelled);
     }
 
     /// When the earliest pending document becomes due. In-flight jobs wake
@@ -307,6 +381,7 @@ impl DiagnosticScheduler {
             document.pending = None;
             cancel(&mut document.in_flight);
             self.documents.release(id);
+            self.worker.drop_waiting(DiagnosticJob::is_cancelled);
         }
     }
 
@@ -680,11 +755,14 @@ impl WorkspaceDiagnosticScheduler {
 
     /// An edit is about to write the database. Queued and running jobs each
     /// hold a database handle the write must wait for; cancelled jobs release
-    /// theirs as soon as the worker sees them. Their files are analyzed later.
+    /// theirs early. Their files are analyzed later.
     pub(crate) fn yield_to_edit(&mut self) {
         for id in std::mem::take(&mut self.in_flight) {
             cancel(&mut self.files.get_mut(id).in_flight);
             self.enqueue(id);
+        }
+        if let Some(worker) = &mut self.worker {
+            worker.drop_waiting(DiagnosticJob::is_cancelled);
         }
     }
 
@@ -1140,9 +1218,12 @@ impl SemanticScheduler {
             .filter(|(_, request)| request.uri == uri)
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
-        keys.into_iter()
+        let responses = keys
+            .into_iter()
             .flat_map(|key| self.terminate(&key, -32800, "request cancelled"))
-            .collect()
+            .collect();
+        self.worker.drop_waiting(SemanticJob::is_cancelled);
+        responses
     }
 
     /// Answer a request with an error and stop its job if it is running.
@@ -1288,6 +1369,45 @@ mod tests {
             .expect("worker must wake the host");
         assert!(cursor.poll(&waker).is_ready());
         assert_eq!(worker.completed(), vec![42]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn waiting_jobs_that_were_cancelled_let_go_of_what_they_hold() {
+        struct Job {
+            cancelled: bool,
+            started: std::sync::mpsc::Sender<()>,
+            go: std::sync::mpsc::Receiver<()>,
+            _database: Arc<()>,
+        }
+        fn run(job: Job) {
+            let _ = job.started.send(());
+            let _ = job.go.recv();
+        }
+        let database = Arc::new(());
+        let mut worker = Worker::spawn("drop-test", run, BackgroundWake::default());
+        let (started, has_started) = std::sync::mpsc::channel();
+        let mut submit = |cancelled| {
+            let (go, wait) = std::sync::mpsc::channel();
+            let job = Job {
+                cancelled,
+                started: started.clone(),
+                go: wait,
+                _database: Arc::clone(&database),
+            };
+            assert!(worker.submit(job).is_ok());
+            go
+        };
+        let first = submit(true);
+        has_started.recv().unwrap();
+        let _second = submit(true);
+        let _third = submit(false);
+        assert_eq!(Arc::strong_count(&database), 4);
+        worker.drop_waiting(|job| job.cancelled);
+        // The running job and the one that is still of use keep theirs.
+        assert_eq!(Arc::strong_count(&database), 3);
+        first.send(()).unwrap();
+        has_started.recv().unwrap();
     }
 
     #[test]
