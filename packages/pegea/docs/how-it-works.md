@@ -13,8 +13,8 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 | Rows        | `src/view/rows.ts`       | Renders visible rows and reuses their elements. A wrapped line has several                                                                               |
 | Painter     | `src/view/painter.ts`    | Colors tokens with spans                                                                                                                                 |
 | Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                  |
-| Input       | `src/view/input.ts`      | Turns events into edits. Only an IME may edit a row by itself; the row is then read back                                                                 |
-| Input field | `src/view/inputField.ts` | Has the keyboard while a surface draws the rows, with the text around the caret for IMEs, screen readers and menus                                       |
+| Input       | `src/view/input.ts`      | Turns events into edits. What an IME writes into the field, or on touch devices into a row, is read back                                                 |
+| Input field | `src/view/inputField.ts` | Has the keyboard except on touch devices, with the text around the caret for IMEs, screen readers and menus                                              |
 | Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the DOM; `src/gpu` does this with WebGPU                                                                  |
 
 ## Good to know
