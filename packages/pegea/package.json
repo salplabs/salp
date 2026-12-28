@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./document": "./src/document.ts",
     "./languages": "./src/language/index.ts",
+    "./files": "./src/files/files.ts",
     "./features": "./src/features/index.ts",
     "./diff": "./src/diff/index.ts",
     "./gpu": "./src/gpu/index.ts"

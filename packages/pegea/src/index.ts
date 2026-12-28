@@ -49,6 +49,5 @@ export {
 } from './view/palette'
 export { installStyle } from './view/style'
 export type { Surface, SurfaceMetrics } from './view/surface'
-export { appendText, loadFile, toBlob, type LineEnding } from './files/files'
 export { editing, editorCommands, runCommand, type Command } from './view/keymap'
 export { insertNewline, type Indentation } from './model/newline'

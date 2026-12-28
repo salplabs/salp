@@ -4,12 +4,12 @@ import {
   characterAt,
   deleteBackward,
   deleteTo,
-  indentSelection,
   moveByCharacter,
   moveByWord,
   typeText,
   wordAt
 } from './commands'
+import { copySelection, pasteText } from './copy'
 import { EditorDocument } from './document'
 import { EditorModel } from './editorModel'
 import {
@@ -18,6 +18,7 @@ import {
   commentLines,
   copyLines,
   deleteLines,
+  indentSelection,
   moveLines,
   selectLines,
   splitLine,
@@ -135,12 +136,23 @@ it('comments lines and blocks, and takes it back', () => {
   expect(after('|a', model => commentLines(model, 'remove'))).toBe('|a')
   expect(after(' a|', commentBlocks)).toBe(' /* a| */')
   expect(after(' /* a| */', commentBlocks)).toBe(' a|')
+  expect(after(' a| b|\nc|', commentBlocks)).toBe(' /* a| b| */\n/* c| */')
 })
 
 it('splits lines and swaps characters', () => {
   expect(after('a|b', splitLine)).toBe('a|\nb')
   expect(after('a|b', transposeCharacters)).toBe('ba|')
   expect(after('ab|', transposeCharacters)).toBe('ba|')
+})
+
+it('pastes a line at every caret, and whole lines above theirs', () => {
+  const paste = (text: string) => (model: EditorModel) => pasteText(model, text)
+  expect(after('a|\nb|', paste('1\r\n2\r\n'))).toBe('a1|\nb2|')
+  expect(after('a|\nb|', paste('1\n2\n3'))).toBe('a1\n2\n3|\nb1\n2\n3|')
+  const copyAnd = (model: EditorModel) => pasteText(model, copySelection(model)!.text)
+  expect(after('a|b\nc', copyAnd)).toBe('ab\na|b\nc')
+  expect(after('a|b\nc|', copyAnd)).toBe('ab\na|b\nc\nc|')
+  expect(after('a|\n', paste('other\n'))).toBe('aother\n|\n')
 })
 
 it('finds the other bracket of a pair', () => {
@@ -169,10 +181,13 @@ it('moves over whole characters and words', () => {
 it('indents and outdents selected lines', () => {
   const model = new EditorModel(new EditorDocument('a\nb\nc'))
   model.select(singleSelection(0, 4))
-  indentSelection(model, '  ', false)
+  const spaces = { unit: '  ', tabSize: 4 }
+  indentSelection(model, spaces, false)
   expect(model.text.toString()).toBe('  a\n  b\nc')
-  indentSelection(model, '  ', true)
+  indentSelection(model, spaces, true)
   expect(model.text.toString()).toBe('a\nb\nc')
+  const outdent = (model: EditorModel) => indentSelection(model, { unit: '\t', tabSize: 4 }, true)
+  expect(after('      a|\n\t\tb|\n  c|', outdent)).toBe('  a|\n\tb|\nc|')
 })
 
 it('finds the whole character at an offset', () => {

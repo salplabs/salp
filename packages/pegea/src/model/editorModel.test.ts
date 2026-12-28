@@ -155,6 +155,9 @@ it('finds the change between a text and a string', () => {
   }
   const [change] = changesTo(Text.of(long), `${long.slice(0, 70_000)}TYPED${long.slice(70_000)}`)
   expect([change!.from, change!.to, change!.insert.toString()]).toEqual([70_000, 70_000, 'TYPED'])
+  // Both start with the same unit, and then both end with the same one.
+  expect(changesTo(Text.of('a😀b'), 'a😁b')[0]).toMatchObject({ from: 1, to: 3 })
+  expect(changesTo(Text.of('a\u{1f600}b'), 'a\u{1fa00}b')[0]).toMatchObject({ from: 1, to: 3 })
 })
 
 it('changes nothing while the application refuses edits', () => {

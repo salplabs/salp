@@ -2,13 +2,14 @@ import type { Text } from '../text/text'
 import type { Change } from './changes'
 import { insertText, moveByCharacter } from './commands'
 import type { EditorModel } from './editorModel'
+import type { Indentation } from './newline'
 import {
+  clampSelection,
   createSelection,
   isCaret,
   mainRange,
   rangeFrom,
   rangeTo,
-  type Selection,
   type SelectionRange
 } from './selection'
 
@@ -44,15 +45,6 @@ const shifted = (range: SelectionRange, by: number): SelectionRange => ({
   head: range.head + by
 })
 
-const clamped = (selection: SelectionRange[], main: number, length: number): Selection =>
-  createSelection(
-    selection.map(({ anchor, head }) => ({
-      anchor: Math.max(0, Math.min(anchor, length)),
-      head: Math.max(0, Math.min(head, length))
-    })),
-    main
-  )
-
 /** Swaps the selected lines with the one above or below them. */
 export function moveLines(model: EditorModel, direction: -1 | 1): boolean {
   const { text } = model
@@ -86,7 +78,7 @@ export function moveLines(model: EditorModel, direction: -1 | 1): boolean {
   if (!changes.length) return false
   return model.edit({
     changes,
-    selection: clamped(ranges, model.selection.main, text.length)
+    selection: clampSelection({ ranges, main: model.selection.main }, text.length)
   })
 }
 
@@ -164,6 +156,35 @@ export function caretsAtLineEnds(model: EditorModel): boolean {
   return true
 }
 
+/**
+ * Indents or outdents the selected lines. With only carets, this inserts an indent, unless `always`
+ * asks for their lines.
+ */
+export function indentSelection(
+  model: EditorModel,
+  { unit, tabSize }: Indentation,
+  outdent: boolean,
+  always = false
+): void {
+  const { text, selection } = model
+  if (!outdent && !always && selection.ranges.every(isCaret)) return insertText(model, unit)
+  const changes: Change[] = []
+  const most = unit === '\t' ? tabSize : unit.length
+  for (const { first, last } of selectedBlocks(model))
+    for (let line = first; line <= last; line++) {
+      const { from, to } = text.line(line)
+      const start = text.slice(from, Math.min(to, from + most))
+      const width = start[0] === '\t' ? 1 : /^ */.exec(start)![0].length
+      if (outdent ? width : start)
+        changes.push({
+          from,
+          to: outdent ? from + width : from,
+          insert: text.create(outdent ? '' : unit)
+        })
+    }
+  model.edit({ changes })
+}
+
 /** Adds, removes or toggles line comments. A block comment stands in for languages without them. */
 export function commentLines(model: EditorModel, mode: 'add' | 'remove' | 'toggle'): boolean {
   const { text, language } = model
@@ -236,12 +257,23 @@ export function commentBlocks(model: EditorModel): boolean {
   const { text, language } = model
   if (!language.blockComment) return false
   const [open, close] = language.blockComment
-  const parts = model.selection.ranges.map(range => {
-    if (!isCaret(range)) return { from: rangeFrom(range), to: rangeTo(range) }
-    const { from, to } = text.line(text.lineAt(range.head))
-    const line = text.slice(from, Math.min(to, from + LONGEST_PREFIX))
-    return { from: from + /^\s*/.exec(line)![0].length, to }
-  })
+  const parts: { from: number; to: number }[] = []
+  for (const range of model.selection.ranges) {
+    let from = rangeFrom(range)
+    let to = rangeTo(range)
+    if (from === to) {
+      const line = text.line(text.lineAt(from))
+      to = line.to
+      const start = text.slice(line.from, Math.min(to, line.from + LONGEST_PREFIX))
+      from = line.from + /^\s*/.exec(start)![0].length
+    }
+    // Several carets can be in one line.
+    const last = parts.at(-1)
+    if (last && (from < last.to || from === last.from)) {
+      last.from = Math.min(last.from, from)
+      last.to = Math.max(last.to, to)
+    } else parts.push({ from, to })
+  }
   const around = parts.map(({ from, to }) => {
     // The markers can be inside the selection, or right around it.
     for (const outside of [0, open.length + 1, open.length]) {

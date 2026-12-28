@@ -1,3 +1,4 @@
+import { changesTo } from '../model/changes'
 import {
   deleteBackward,
   deleteTo,
@@ -8,7 +9,7 @@ import {
   typeText,
   wordAt
 } from '../model/commands'
-import { copySelection } from '../model/copy'
+import { copySelection, pasteText } from '../model/copy'
 import { alignCloser, insertNewline } from '../model/newline'
 import {
   createSelection,
@@ -158,17 +159,19 @@ export function attachInput(view: EditorView): InputHandler {
       run(() => insertNewline(model, view.indentation))
     else if (inputType.startsWith('insert') && data) {
       const insert = data.replace(/\r\n?/g, '\n')
+      let isTyped = inputType === 'insertText'
       run(() => {
         // Replaces a letter with its accented form, or a word with a suggestion.
         if (target && !isCaret(target))
           replaceSelections(model, () => ({ from: rangeFrom(target), to: rangeTo(target), insert }))
-        else if (inputType !== 'insertText') insertText(model, insert)
-        else if (!view.textHandlers.some(handle => handle(insert))) {
+        else if (!isTyped) insertText(model, insert)
+        else if (view.textHandlers.some(handle => handle(insert))) isTyped = false
+        else {
           typeText(model, insert, view.options.closeBrackets !== false)
           if ('}])'.includes(insert)) alignCloser(model, view.indentation)
         }
       })
-      if (inputType === 'insertText') view.onTyped?.(insert)
+      if (isTyped) view.onTyped?.(insert)
     } else if (inputType.startsWith('delete')) {
       const direction = inputType.endsWith('Forward') ? 1 : -1
       run(() => {
@@ -193,29 +196,21 @@ export function attachInput(view: EditorView): InputHandler {
     if (!selection?.focusNode || !row) return undefined
     const edited = row.element.textContent
     const { text: old } = row
-    if (edited !== old) {
-      const shorter = Math.min(edited.length, old.length)
-      let start = 0
-      while (start < shorter && edited[start] === old[start]) start++
-      let end = 0
-      while (end < shorter - start && edited.at(-1 - end) === old.at(-1 - end)) end++
-      const from = model.text.lineStart(row.line) + row.start
+    const [change] = changesTo(model.text.create(old), edited)
+    if (change) {
+      const { insert } = change
+      const start = model.text.lineStart(row.line) + row.start
+      const from = start + change.from
       // The row already shows this text, so only its description changes.
       row.setText(edited)
-      const caret = view.positionFromDom(selection.focusNode, selection.focusOffset)
+      const head = view.positionFromDom(selection.focusNode, selection.focusOffset)
       const isAccepted = model.edit({
-        changes: [
-          {
-            from: from + start,
-            to: from + old.length - end,
-            insert: model.text.create(edited.slice(start, edited.length - end))
-          }
-        ],
-        selection: singleSelection(caret ?? from + edited.length - end),
+        changes: [{ from, to: start + change.to, insert }],
+        selection: singleSelection(head ?? from + insert.length),
         group: 'type'
       })
       if (!isAccepted) row.stale = true
-      else if (end + start < edited.length) view.onTyped?.(edited.slice(start, edited.length - end))
+      else if (insert.length) view.onTyped?.(insert.toString())
     }
     if (composed) composed = { from: composed.from, to: mainRange(model.selection).head }
     view.reveal()
@@ -359,15 +354,14 @@ export function attachInput(view: EditorView): InputHandler {
     if (!copied) return
     event.clipboardData?.setData('text/plain', copied.text)
     if (!cut || readOnly) return
-    let index = 0
-    run(() => replaceSelections(model, () => ({ ...copied.parts[index++]!, insert: '' })))
+    run(() => replaceSelections(model, (_, index) => ({ ...copied.parts[index]!, insert: '' })))
   }
   on('copy', event => copy(event, false))
   on('cut', event => copy(event, true))
   on('paste', event => {
     event.preventDefault()
-    const pasted = event.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n')
-    if (pasted && !readOnly) run(() => insertText(model, pasted))
+    const pasted = event.clipboardData?.getData('text/plain')
+    if (pasted && !readOnly) run(() => pasteText(model, pasted))
   })
   on('dragstart', event => event.preventDefault())
 

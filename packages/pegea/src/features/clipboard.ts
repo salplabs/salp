@@ -1,5 +1,5 @@
-import { insertText, replaceSelections } from '../model/commands'
-import { copySelection } from '../model/copy'
+import { replaceSelections } from '../model/commands'
+import { copySelection, pasteText } from '../model/copy'
 import { isCaret } from '../model/selection'
 import type { EditorView } from '../view/editorView'
 
@@ -27,8 +27,7 @@ export async function cutToClipboard(view: EditorView): Promise<boolean> {
   // Only what was copied may go away.
   if (document.version !== version || model.selection !== selection) return false
   const { parts } = copySelection(model)!
-  let index = 0
-  replaceSelections(model, () => ({ ...parts[index++]!, insert: '' }))
+  replaceSelections(model, (_, index) => ({ ...parts[index]!, insert: '' }))
   view.reveal()
   return true
 }
@@ -51,7 +50,7 @@ export async function pasteFromClipboard(view: EditorView): Promise<boolean> {
     const text = await navigator.clipboard.readText()
     if (pastedInto.version !== version || view.options.readOnly || !view.dom.isConnected)
       return false
-    insertText(view.model, text.replace(/\r\n?/g, '\n'))
+    pasteText(view.model, text)
     view.reveal()
     view.focus()
     return true

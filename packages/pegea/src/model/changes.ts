@@ -85,6 +85,9 @@ export function changesTo(text: Text, next: string): Changes {
     at++
   )
     end++
+  // Characters that take two units are only replaced as a whole.
+  if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
+  if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--
   const insert = text.create(next.slice(start, next.length - end))
   return [{ from: start, to: text.length - end, insert }]
 }

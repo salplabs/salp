@@ -117,6 +117,7 @@ export class GpuSurface implements Surface, Canvas {
   private host: HTMLElement | undefined
   /** Colors that are not in the palette, by their CSS. */
   private readonly colors = new Map<string, number>()
+  private nextColor = MOST_COLORS
 
   constructor(private readonly gpu: Gpu) {
     const { device } = gpu
@@ -288,7 +289,8 @@ export class GpuSurface implements Surface, Canvas {
     const known = this.colors.get(css)
     if (known !== undefined) return known
     // With too many, the first ones are replaced. A screen does not show that many.
-    const color = MOST_COLORS + (this.colors.size % (COLORS - MOST_COLORS))
+    const color = this.nextColor
+    this.nextColor = color + 1 < COLORS ? color + 1 : MOST_COLORS
     for (const [old, index] of this.colors) if (index === color) this.colors.delete(old)
     this.colors.set(css, color)
     const values = readColors(this.host!, [css])
@@ -469,11 +471,12 @@ export class GpuSurface implements Surface, Canvas {
     let runEndsAt = painted.length ? runEnd(runs[0]!) : 0
     const layout = row.measurable ? undefined : this.layoutOf(row)
     const length = layout ? layout.clusters.length : text.length
-    // Without tabs, the first character in the range can be computed.
-    let index = layout || row.hasTabs || isWhole ? 0 : Math.max(0, Math.floor(from / advance))
     const { labels, labelOffsets } = row
-    let label = 0
     const hasLabels = labels.length > 0
+    // Without tabs and labels, the first character in the range can be computed.
+    let index =
+      layout || row.hasTabs || hasLabels || isWhole ? 0 : Math.max(0, Math.floor(from / advance))
+    let label = 0
     let column = index
     for (; index <= length; index++) {
       const isEnd = index === length

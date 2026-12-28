@@ -6,15 +6,13 @@ import {
   EditorView,
   json,
   LabelSet,
-  loadFile,
   MarkSet,
   paintOf,
   plainText,
   singleSelection,
-  toBlob,
-  WAVE,
-  type LineEnding
+  WAVE
 } from '../src/index'
+import { loadFile, toBlob, type LineEnding } from '../src/files/files'
 import { connectGpu, drawWithGpu } from '../src/gpu'
 import { runBenchmark } from './benchmark'
 import { loadSample, SAMPLES } from './samples'

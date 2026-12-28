@@ -1,3 +1,4 @@
+import { replaceSelections } from './commands'
 import type { EditorModel } from './editorModel'
 import { isCaret, rangeFrom, rangeTo } from './selection'
 
@@ -9,6 +10,9 @@ export interface Copy {
   readonly text: string
   readonly parts: readonly { readonly from: number; readonly to: number }[]
 }
+
+/** What was copied last, if that was whole lines because nothing was selected. */
+let copiedLines: string | undefined
 
 /** The selected text, each selection on lines of its own. A caret stands for its whole line. */
 export function copySelection({ text, selection }: EditorModel): Copy | null {
@@ -32,5 +36,27 @@ export function copySelection({ text, selection }: EditorModel): Copy | null {
     copied += text.slice(from, to)
     if (isCaret(selection.ranges[index]!) && !copied.endsWith('\n')) copied += '\n'
   })
+  copiedLines = selection.ranges.every(isCaret) ? copied : undefined
   return { text: copied, parts }
+}
+
+/**
+ * Inserts text from the clipboard. If it has a line for every caret, each gets its own. Lines that
+ * were copied as a whole go above those of the carets.
+ */
+export function pasteText(model: EditorModel, pasted: string): void {
+  const { text, selection } = model
+  const { ranges } = selection
+  const insert = pasted.replace(/\r\n?/g, '\n')
+  const lines = ranges.length > 1 ? insert.replace(/\n$/, '').split('\n') : []
+  const starts = ranges.map(({ head }) => text.lineStart(text.lineAt(head)))
+  const isAbove =
+    insert === copiedLines && ranges.every(isCaret) && new Set(starts).size === starts.length
+  replaceSelections(model, ({ head }, index) => {
+    const from = starts[index]!
+    const line = lines.length === ranges.length ? lines[index]! + (isAbove ? '\n' : '') : insert
+    return isAbove
+      ? { from, to: from, insert: line, caret: line.length + head - from }
+      : { insert: line }
+  })
 }

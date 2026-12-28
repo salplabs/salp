@@ -123,7 +123,7 @@ export function selectAll(model: EditorModel): void {
 /** Replaces every selection at once and leaves a caret in each. */
 export function replaceSelections(
   model: EditorModel,
-  replace: (range: SelectionRange) => Replacement,
+  replace: (range: SelectionRange, index: number) => Replacement,
   group?: string
 ): void {
   const changes: Change[] = []
@@ -131,8 +131,8 @@ export function replaceSelections(
   const { ranges, main } = model.selection
   let shift = 0
   let end = 0
-  for (const range of ranges) {
-    const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range)
+  ranges.forEach((range, index) => {
+    const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
@@ -141,7 +141,7 @@ export function replaceSelections(
     const head = start + shift + (caret ?? insert.length)
     carets.push({ anchor: head, head })
     shift += insert.length - (end - start)
-  }
+  })
   if (changes.length) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
@@ -233,38 +233,6 @@ export function deleteBackward(model: EditorModel, inPairs = true): void {
   if (inPair)
     replaceSelections(model, ({ head }) => ({ from: head - 1, to: head + 1, insert: '' }), 'delete')
   else deleteTo(model, position => moveByCharacter(text, position, -1))
-}
-
-/**
- * Indents or outdents the selected lines. With only carets, this inserts an indent, unless `always`
- * asks for their lines.
- */
-export function indentSelection(
-  model: EditorModel,
-  unit: string,
-  outdent: boolean,
-  always = false
-): void {
-  const { text } = model
-  const { ranges } = model.selection
-  if (!outdent && !always && ranges.every(isCaret)) return insertText(model, unit)
-  const changes: Change[] = []
-  let next = 0
-  for (const range of ranges) {
-    const last = text.lineAt(rangeTo(range))
-    for (let line = Math.max(next, text.lineAt(rangeFrom(range))); line <= last; line++) {
-      const { from, to } = text.line(line)
-      // A selection that ends at a line start does not include that line.
-      if (!isCaret(range) && from === rangeTo(range)) break
-      if (outdent) {
-        const start = text.slice(from, Math.min(to, from + unit.length))
-        const width = start.startsWith('\t') ? 1 : /^ */.exec(start)![0].length
-        if (width) changes.push({ from, to: from + width, insert: text.create('') })
-      } else if (to > from) changes.push({ from, to: from, insert: text.create(unit) })
-      next = line + 1
-    }
-  }
-  if (changes.length) model.edit({ changes })
 }
 
 /** Goes back to one caret or selection. Returns whether there was something to drop. */

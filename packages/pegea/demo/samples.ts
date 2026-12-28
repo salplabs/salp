@@ -1,4 +1,5 @@
-import { appendText, type EditorDocument } from '../src/index'
+import { appendText } from '../src/files/files'
+import type { EditorDocument } from '../src/index'
 
 const entry = (index: number) =>
   `  "minecraft:thing_${index}": { "value": ${index}, "name": "entry ${index}", "on": true },`
