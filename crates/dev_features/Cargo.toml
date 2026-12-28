@@ -56,3 +56,12 @@ nix = { version = "0.32.0", default-features = false, features = ["poll"] }
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["sysinfoapi"] }
+
+# Compiles the C code of QuickJS and ring. The bundle compiler's zstd turns on
+# `parallel`, so without it here those crates would build twice.
+[build-dependencies]
+cc = { version = "1.16.0", features = ["parallel"] }
+
+[lints.cargo]
+# Selected for its features, not used by a build script.
+unused_dependencies = "allow"

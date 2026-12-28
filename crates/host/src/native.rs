@@ -74,6 +74,18 @@ pub fn blocking<T: Send + 'static>(
     })
 }
 
+/// TLS settings for every ureq agent. ureq is built without a crypto provider of
+/// its own, so an agent without these settings panics on its first HTTPS request.
+#[expect(
+    deprecated,
+    reason = "ring has no post-quantum key exchange; these agents only fetch public files, and aws-lc is slow to build"
+)]
+pub fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build()
+}
+
 /// The response at the end of the redirects from `url`, of which there may be `max`.
 /// `get` requests one URL and must not follow redirects itself: ureq panics if the
 /// server closes the connection within the chunked body of one.
@@ -106,7 +118,12 @@ impl HttpClient {
         let user_agent = self.user_agent.clone();
         blocking(move || {
             static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-            let agent = AGENT.get_or_init(ureq::Agent::new_with_defaults);
+            let agent = AGENT.get_or_init(|| {
+                ureq::Agent::config_builder()
+                    .tls_config(tls_config())
+                    .build()
+                    .into()
+            });
             let started = Instant::now();
             let get = |url: &str| {
                 let mut get = agent
@@ -335,6 +352,22 @@ pub fn tree_size(directory: &std::path::Path) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a crypto provider the request panics before it sends anything.
+    #[test]
+    fn https_requests_start_a_tls_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut record = [0; 1];
+            stream.read_exact(&mut record).unwrap();
+            record[0]
+        });
+        block_on(HttpClient::default().get(HttpRequest::get(url))).unwrap_err();
+        const HANDSHAKE_RECORD: u8 = 22;
+        assert_eq!(server.join().unwrap(), HANDSHAKE_RECORD);
+    }
 
     #[test]
     fn streamed_http_reads_report_progress_and_enforce_the_byte_limit() {
