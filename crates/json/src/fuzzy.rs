@@ -1,12 +1,11 @@
-//! Shared completion matching compatible with CodeMirror's default fuzzy mode.
+//! Matching of completion items, the same for all editors.
 
 /// Score a completion candidate against editor input. Higher scores are
 /// better; `None` means the candidate does not match.
 ///
-/// The ranking mirrors CodeMirror's important ordering guarantees: exact and
-/// prefix matches win, followed by word-boundary and contiguous matches, with
+/// Exact and prefix matches win, followed by word-boundary and contiguous matches, with
 /// general subsequences available for queries of at least three characters.
-/// Like CodeMirror, a one-character query only matches the start of a label so
+/// A one-character query only matches the start of a label so
 /// very broad menus remain useful.
 pub fn fuzzy_completion_score(candidate: &str, query: &str) -> Option<i32> {
     if query.is_empty() {
@@ -128,7 +127,7 @@ impl<'a> FuzzyQuery<'a> {
             return Some(-100 - word_gap * 100 - candidate_chars.len() as i32);
         }
 
-        // CodeMirror deliberately rejects broad two-character gapped matches.
+        // Two characters with a gap between them match far too much.
         if query_chars.len() == 2 {
             return None;
         }

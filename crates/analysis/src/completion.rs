@@ -31,11 +31,6 @@ impl JsonCompletionResult {
     }
 }
 
-/// CodeMirror's LSP adapter supports tab stops and default placeholders but
-/// not VS Code choice placeholders (`${1|one,two|}`). Lower choices only for
-/// that client; other LSP clients retain the standard snippet syntax. The
-/// first choice is a valid editable starter, while transformer option
-/// completion still exposes every choice separately.
 /// Completion lists are capped for clients that page with `isIncomplete`.
 pub(crate) const MAX_JSON_COMPLETION_ITEMS: usize = 512;
 

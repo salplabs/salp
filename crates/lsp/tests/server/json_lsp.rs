@@ -7,9 +7,7 @@ fn empty_key_completion(source: &str, initialize_id: i32, completion_id: i32) ->
         initialize_id,
         "initialize",
         json!({
-            "capabilities": {
-                "experimental": { "salp": { "adapter": "codemirror" } }
-            }
+            "capabilities": {}
         }),
     ));
     server.handle(notification(
@@ -602,11 +600,7 @@ fn json_documents_publish_syntax_diagnostics_and_transformer_completions() {
 #[test]
 fn transformer_snippets_keep_standard_choice_placeholders() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    server.handle(request(
-        6,
-        "initialize",
-        json!({ "capabilities": { "experimental": { "salp": { "adapter": "codemirror" } } } }),
-    ));
+    server.handle(request(6, "initialize", json!({ "capabilities": {} })));
     server.handle(notification(
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": JSON_URI, "languageId": "jsonc", "version": 1, "text": "/**\n * @im\n */\n{}" } }),
@@ -943,11 +937,7 @@ fn schema_value_completions_preserve_mixed_literals_and_false() {
 #[test]
 fn texture_atlas_value_completions_are_prefix_filtered_and_bounded() {
     let mut server = Dispatcher::try_new().expect("language server init");
-    server.handle(request(
-        1,
-        "initialize",
-        json!({ "capabilities": { "experimental": { "salp": { "adapter": "codemirror" } } } }),
-    ));
+    server.handle(request(1, "initialize", json!({ "capabilities": {} })));
 
     for (index, file_name) in ["item_texture.json", "terrain_texture.json"]
         .into_iter()
@@ -1854,9 +1844,7 @@ fn imported_entity_empty_slot_completes_a_structural_property() {
         355,
         "initialize",
         json!({
-            "capabilities": {
-                "experimental": { "salp": { "adapter": "codemirror" } }
-            }
+            "capabilities": {}
         }),
     ));
     server.handle(notification(
@@ -1901,9 +1889,7 @@ fn imported_entity_component_completion_replaces_quoted_and_unquoted_prefixes() 
         357,
         "initialize",
         json!({
-            "capabilities": {
-                "experimental": { "salp": { "adapter": "codemirror" } }
-            }
+            "capabilities": {}
         }),
     ));
 
