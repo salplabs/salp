@@ -6,7 +6,7 @@ import {
   requestJsonEditorModel,
   requestJsonEditorModels
 } from './jsonEditor'
-import type { LspRequestConnection } from './lspRequests'
+import { answeringConnection } from './lspRequestsTesting'
 import { dynamicEntryStarter } from './jsonDynamicProperties'
 
 function modelQuery(model: unknown): LanguageQueryConnection {
@@ -151,34 +151,9 @@ describe('requestJsonEditorModel', () => {
   })
 })
 
-function completionConnection(
-  result: unknown,
-  checkTrigger?: (kind: number) => void
-): LspRequestConnection {
-  const handlers = new Set<(value: string) => boolean>()
-  return {
-    ready: Promise.resolve(),
-    send(message: string) {
-      const request = JSON.parse(message) as {
-        id: string
-        params: { context: { triggerKind: number } }
-      }
-      checkTrigger?.(request.params.context.triggerKind)
-      queueMicrotask(() => {
-        for (const handler of handlers)
-          handler(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
-      })
-    },
-    subscribeRequest(handler: (value: string) => boolean) {
-      handlers.add(handler)
-    },
-    unsubscribeRequest(handler: (value: string) => boolean) {
-      handlers.delete(handler)
-    },
-    subscribe() {},
-    unsubscribe() {}
-  }
-}
+const completionConnection = (result: unknown, checkTrigger?: (kind: number) => void) =>
+  answeringConnection(result, ({ params }) => checkTrigger?.(params.context.triggerKind))
+
 describe('requestJsonEditorCompletionPage', () => {
   it('requests an incomplete-completion page and normalizes typed values', async () => {
     const connection = completionConnection(

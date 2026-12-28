@@ -4,6 +4,7 @@ export {
   LspError,
   type ConnectionOptions,
   type MessageInfo,
+  type ServerMessage,
   type Transport
 } from './connection'
 export { LspDocuments, OpenDocument } from './documents'

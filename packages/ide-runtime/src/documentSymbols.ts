@@ -56,7 +56,6 @@ export function requestDocumentSymbols(
     connection,
     'textDocument/documentSymbol',
     { textDocument: { uri: fileUri } },
-    'salp-doc-symbols',
     result => {
       const list = Array.isArray(result) ? (result as LspSymbol[]) : []
       const out: CommandBarSymbol[] = []
@@ -89,7 +88,6 @@ export function requestWorkspaceSymbols(
     connection,
     'workspace/symbol',
     { query },
-    'salp-workspace-symbols',
     result => {
       const list = Array.isArray(result) ? (result as LspWorkspaceSymbol[]) : []
       const out: CommandBarSymbol[] = []

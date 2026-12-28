@@ -1,7 +1,5 @@
-export type { Transport } from '@salpland/codemirror-lsp'
-
 export type { WorkspaceFileChange } from '@salpland/protocol'
-import type { Transport } from '@salpland/codemirror-lsp'
+import type { LspRequestConnection } from './lspRequests'
 import type { WorkspaceFileChange, LspWorkspaceSnapshot } from '@salpland/protocol'
 import type { JigsawPreviewInput, JigsawPreviewResult } from './jigsawPreview'
 import type { LanguageQueryConnection } from './languageQueries'
@@ -9,10 +7,10 @@ export type WorkspaceSnapshot = LspWorkspaceSnapshot<string>
 
 /**
  * Runtime-neutral language-server connection used by web workers and Tauri.
- * Implements the CodeMirror `Transport` shape plus typed project queries,
- * URI helpers and disposal.
+ * Carries the messages of the editors, and adds typed project queries, URI
+ * helpers and disposal.
  */
-export type LanguageServerConnection = Transport &
+export type LanguageServerConnection = LspRequestConnection &
   LanguageQueryConnection & {
     rootUri: string
     sessionId: string

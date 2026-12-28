@@ -200,8 +200,10 @@ describe('web language server', () => {
     const received = vi.fn()
     connection.subscribe(received)
     ServiceWorker.backgroundMessages = [[], [diagnostics]]
-    connection.send('{"jsonrpc":"2.0","method":"textDocument/didChange"}')
-    await vi.waitFor(() => expect(received).toHaveBeenCalledWith(diagnostics))
+    connection.send('{"jsonrpc":"2.0","method":"textDocument/didChange"}', {
+      method: 'textDocument/didChange'
+    })
+    await vi.waitFor(() => expect(received).toHaveBeenCalledWith(JSON.parse(diagnostics)))
     const worker = ServiceWorker.instances[0]!
     const waits = worker.requests.filter(type => type === 'awaitMessages').length
     await connection.dispose()
@@ -223,7 +225,9 @@ describe('web language server', () => {
       ServiceWorker.backgroundMessages = [
         ['{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics"}']
       ]
-      connection.send('{"jsonrpc":"2.0","method":"textDocument/didChange"}')
+      connection.send('{"jsonrpc":"2.0","method":"textDocument/didChange"}', {
+        method: 'textDocument/didChange'
+      })
       await vi.waitFor(() => expect(pulls()).toBe(initialPulls + 1))
       expect(request).not.toHaveBeenCalled()
       await connection.applyWorkspaceFileChange({ path: 'BP/new.json', source: '{}' })
@@ -533,7 +537,9 @@ describe('web language server', () => {
       const onConnectionError = vi.fn()
       const connection = await open('worker-stall-test', onConnectionError)
       await connection.ready
-      connection.send('{"jsonrpc":"2.0","id":1,"method":"textDocument/foldingRange"}')
+      connection.send('{"jsonrpc":"2.0","id":1,"method":"textDocument/foldingRange"}', {
+        method: 'textDocument/foldingRange'
+      })
       await vi.advanceTimersByTimeAsync(16_000)
       expect(onConnectionError).toHaveBeenCalledOnce()
       expect(onConnectionError.mock.calls[0]?.[0]).toMatchObject({

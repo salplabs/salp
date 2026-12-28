@@ -1,5 +1,5 @@
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { Transport } from './connection'
+import type { ServerMessage, Transport } from './connection'
 
 interface Sent {
   readonly id?: number
@@ -11,14 +11,14 @@ interface Sent {
 export class TestServer implements Transport {
   readonly sent: Sent[] = []
   readonly texts = new Map<string, string>()
-  private handler: (message: string) => void = () => {}
+  private handler: (message: ServerMessage) => void = () => {}
 
   constructor(
     private readonly startsAtOnce = true,
     private readonly capabilities: lsp.ServerCapabilities = {}
   ) {}
 
-  subscribe(handler: (message: string) => void): () => void {
+  subscribe(handler: (message: ServerMessage) => void): () => void {
     this.handler = handler
     return () => (this.handler = () => {})
   }
@@ -41,11 +41,11 @@ export class TestServer implements Transport {
   /** Answers the last request of a kind. */
   answer(method: string, result: unknown): void {
     const { id } = this.sent.findLast(sent => sent.method === method)!
-    this.handler(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    this.handler({ id, result })
   }
 
   notify(method: string, params: unknown): void {
-    this.handler(JSON.stringify({ jsonrpc: '2.0', method, params }))
+    this.handler({ method, params })
   }
 
   methods(): string[] {

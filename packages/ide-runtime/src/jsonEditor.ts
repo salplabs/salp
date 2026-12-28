@@ -138,7 +138,6 @@ export function requestJsonEditorCompletionPage(
       position,
       context: { triggerKind: 3 }
     },
-    'salp-json-editor-completion',
     result => {
       const list = result as {
         items?: unknown

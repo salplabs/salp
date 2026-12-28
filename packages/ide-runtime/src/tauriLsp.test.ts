@@ -140,7 +140,8 @@ describe('desktop language session', () => {
           textDocument: { uri: 'file:///workspace/a.json', version: 2 },
           contentChanges: []
         }
-      })
+      }),
+      { method: 'textDocument/didChange' }
     )
     const query = connection.query({
       type: 'lightningFind',
@@ -178,7 +179,8 @@ describe('desktop language session', () => {
         jsonrpc: '2.0',
         method: 'textDocument/didOpen',
         params: { textDocument: { uri: 'file:///workspace/demo.json' } }
-      })
+      }),
+      { method: 'textDocument/didOpen' }
     )
     await vi.waitFor(() => expect(onConnectionError).toHaveBeenCalledOnce())
     expect(onConnectionError.mock.calls[0]?.[0]).toMatchObject({
@@ -188,7 +190,7 @@ describe('desktop language session', () => {
   })
 
   it('keeps awaiting until background work is drained, then stops', async () => {
-    const delivered: string[] = []
+    const delivered: unknown[] = []
     let waits = 0
     const invoke = service({
       setWorkspaceSnapshot: () => ({
@@ -215,7 +217,7 @@ describe('desktop language session', () => {
       configSource: '{}',
       files: []
     })
-    await vi.waitFor(() => expect(delivered).toEqual(['{"wait":1}', '{"wait":2}', '{"wait":3}']))
+    await vi.waitFor(() => expect(delivered).toEqual([{ wait: 1 }, { wait: 2 }, { wait: 3 }]))
     await new Promise(resolve => setTimeout(resolve, 5))
     expect(calls(invoke, 'awaitMessages')).toHaveLength(3)
     await connection.dispose()
@@ -257,7 +259,7 @@ it('routes native LSP work through generated request envelopes', async () => {
     domain: 'language',
     request: { type: 'awaitWorkspaceSeed', sessionId: 'typed-lsp' }
   })
-  connection.send('{"jsonrpc":"2.0","method":"initialized","params":{}}')
+  connection.send('{"jsonrpc":"2.0","method":"initialized","params":{}}', { method: 'initialized' })
   await vi.waitFor(() =>
     expect(invoke).toHaveBeenCalledWith({
       domain: 'language',

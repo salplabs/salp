@@ -11,16 +11,28 @@ import {
 export interface MessageInfo {
   readonly method: string
   /** The request that this message makes or cancels. */
-  readonly id?: number
+  readonly id?: number | string
   /** The file it is about. */
   readonly uri?: string
+}
+
+/** A message of the server. */
+export interface ServerMessage {
+  readonly id?: number | string
+  readonly method?: string
+  readonly params?: unknown
+  readonly result?: any
+  readonly error?: { readonly code: number; readonly message: string }
 }
 
 /** Carries messages to a language server and back, in order. */
 export interface Transport {
   send(message: string, info: MessageInfo): void
-  /** Returns a function that ends the subscription. */
-  subscribe(handler: (message: string) => void): () => void
+  /**
+   * Gets every message as an object, because everyone who listens then shares the work of parsing
+   * it. Returns a function that ends the subscription.
+   */
+  subscribe(handler: (message: ServerMessage) => void): () => void
 }
 
 export type FailureReason = 'cancelled' | 'timeout' | 'closed' | 'server'
@@ -216,9 +228,7 @@ export class LspConnection {
     }
   }
 
-  private receive(text: string): void {
-    const message = parse(text)
-    if (!message) return
+  private receive(message: ServerMessage): void {
     if (message.method === undefined) {
       // The answer to a request that was cancelled or took too long is not needed.
       const call = this.calls.get(message.id as number)
@@ -240,23 +250,6 @@ export class LspConnection {
         method: 'response'
       })
     }
-  }
-}
-
-interface Message {
-  readonly id?: number | string
-  readonly method?: string
-  readonly params?: unknown
-  readonly result?: any
-  readonly error?: { readonly code: number; readonly message: string }
-}
-
-function parse(text: string): Message | null {
-  try {
-    return JSON.parse(text) as Message | null
-  } catch {
-    console.warn('[lsp] Received a message that is not JSON')
-    return null
   }
 }
 

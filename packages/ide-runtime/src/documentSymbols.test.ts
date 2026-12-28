@@ -1,31 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { requestWorkspaceSymbols } from './documentSymbols'
+import { answeringConnection } from './lspRequestsTesting'
 
 function scriptedConnection(result: unknown) {
-  const handlers = new Set<(value: string) => boolean>()
   const sent: Array<{ method: string; params: unknown }> = []
-  return {
-    sent,
-    connection: {
-      ready: Promise.resolve(),
-      send(message: string) {
-        const request = JSON.parse(message) as { id: string; method: string; params: unknown }
-        sent.push({ method: request.method, params: request.params })
-        queueMicrotask(() => {
-          for (const handler of handlers)
-            handler(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
-        })
-      },
-      subscribeRequest(handler: (value: string) => boolean) {
-        handlers.add(handler)
-      },
-      unsubscribeRequest(handler: (value: string) => boolean) {
-        handlers.delete(handler)
-      },
-      subscribe() {},
-      unsubscribe() {}
-    }
-  }
+  return { sent, connection: answeringConnection(result, request => sent.push(request)) }
 }
 
 describe('requestWorkspaceSymbols', () => {

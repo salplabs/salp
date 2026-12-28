@@ -1,140 +1,56 @@
-/** One-off LSP requests issued by the IDE itself, outside CodeMirror. */
+import type { ServerMessage, Transport } from '@salpland/lsp-client'
 
-/** A transport that lets the IDE claim responses to its own LSP requests. */
-export type LspRequestConnection = {
-  send: (message: string) => void
-  subscribe: (handler: (value: string) => void) => void
-  unsubscribe: (handler: (value: string) => void) => void
-  subscribeRequest?: (handler: (value: string, message?: () => unknown) => boolean) => void
-  unsubscribeRequest?: (handler: (value: string, message?: () => unknown) => boolean) => void
+/** A transport for the editors that also carries requests the app makes by itself. */
+export type LspRequestConnection = Transport & {
+  /** Hands over the answer to one request, and to nobody else. Returns a function to stop waiting. */
+  expectAnswer(id: string, handler: (message: ServerMessage) => void): () => void
   ready: Promise<void>
 }
 
-function parseMessage(raw: string): unknown {
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return undefined
-  }
-}
+const TIMEOUT_MS = 30_000
+let lastRequest = 0
 
-export function oneShotRequest<T>(
+const aborted = () => new DOMException('The request was aborted.', 'AbortError')
+
+/** Asks the server something once, outside of any editor. */
+export async function oneShotRequest<T>(
   connection: LspRequestConnection,
   method: string,
   params: Record<string, unknown>,
-  idPrefix: string,
   parse: (result: unknown) => T,
   signal?: AbortSignal
 ): Promise<T> {
-  const request = connection.ready.then(
-    () =>
-      new Promise<T>((resolve, reject) => {
-        if (signal?.aborted) {
-          reject(new DOMException('The request was aborted.', 'AbortError'))
-          return
-        }
-        const id = `${idPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        let removeAbortListener: (() => void) | undefined
-        let settled = false
-        const unsubscribe = () => {
-          if (connection.unsubscribeRequest) connection.unsubscribeRequest(handler)
-          else connection.unsubscribe(handler)
-          removeAbortListener?.()
-        }
-        const settle = () => {
-          if (settled) return false
-          settled = true
-          unsubscribe()
-          if (timeout) clearTimeout(timeout)
-          return true
-        }
-        const handler = (raw: string, parsed?: () => unknown): boolean => {
-          // Request transports share one parse of each message across handlers.
-          const message = (parsed ? parsed() : parseMessage(raw)) as
-            | {
-                id?: string | number
-                result?: unknown
-                error?: { message?: string }
-              }
-            | undefined
-          // A malformed unrelated message still belongs to the regular LSP
-          // transport, so do not hide it from CodeMirror.
-          if (!message || typeof message !== 'object' || message.id !== id) return false
-
-          if (!settle()) return true
-          if (message.error) {
-            reject(new Error(message.error.message ?? `${method} failed`))
-            return true
-          }
-          try {
-            resolve(parse(message.result))
-          } catch (error) {
-            reject(error)
-          }
-          return true
-        }
-        if (connection.subscribeRequest) connection.subscribeRequest(handler)
-        else connection.subscribe(handler)
-        timeout = setTimeout(() => {
-          if (settle()) reject(new Error(`${method} timed out`))
-        }, 30_000)
-        if (signal) {
-          const abort = () => {
-            if (settle()) reject(new DOMException('The request was aborted.', 'AbortError'))
-          }
-          signal.addEventListener('abort', abort, { once: true })
-          removeAbortListener = () => signal.removeEventListener('abort', abort)
-          if (signal.aborted) {
-            abort()
-            return
-          }
-        }
-        try {
-          connection.send(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id,
-              method,
-              params
-            })
-          )
-        } catch (error) {
-          if (settle()) reject(error)
-        }
+  if (signal?.aborted) throw aborted()
+  const { promise, resolve, reject } = Promise.withResolvers<ServerMessage>()
+  let stop: (() => void) | undefined
+  const abort = () => reject(aborted())
+  // Also while the connection is still getting ready.
+  signal?.addEventListener('abort', abort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // Editors number their requests, so a name is always different from theirs.
+  const id = `ide-${++lastRequest}`
+  let isAnswered = false
+  try {
+    await Promise.race([connection.ready, promise])
+    stop = connection.expectAnswer(id, resolve)
+    timer = setTimeout(() => reject(new Error(`${method} timed out`)), TIMEOUT_MS)
+    const { uri } = (params.textDocument ?? {}) as { uri?: string }
+    connection.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), { method, id, uri })
+    const { result, error } = await promise
+    isAnswered = true
+    if (error) throw new Error(error.message ?? `${method} failed`)
+    return parse(result)
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+    stop?.()
+    // The server does not have to finish what nobody waits for.
+    if (stop && !isAnswered) {
+      const cancel = '$/cancelRequest'
+      connection.send(JSON.stringify({ jsonrpc: '2.0', method: cancel, params: { id } }), {
+        method: cancel,
+        id
       })
-  )
-  if (!signal) return request
-
-  // Abort while the transport is still becoming ready as well as after the
-  // request has been subscribed. Without this outer guard a disconnected
-  // worker could keep every stale visual-editor refresh pending indefinitely.
-  return new Promise<T>((resolve, reject) => {
-    let settled = false
-    const abort = () => {
-      if (settled) return
-      settled = true
-      reject(new DOMException('The request was aborted.', 'AbortError'))
     }
-    const cleanup = () => signal.removeEventListener('abort', abort)
-    if (signal.aborted) {
-      abort()
-      return
-    }
-    signal.addEventListener('abort', abort, { once: true })
-    request.then(
-      value => {
-        if (settled) return
-        settled = true
-        cleanup()
-        resolve(value)
-      },
-      error => {
-        if (settled) return
-        settled = true
-        cleanup()
-        reject(error)
-      }
-    )
-  })
+  }
 }

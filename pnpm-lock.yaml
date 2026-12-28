@@ -743,12 +743,12 @@ importers:
       '@salpland/agent-host':
         specifier: workspace:*
         version: link:../agent-host
-      '@salpland/codemirror-lsp':
-        specifier: workspace:*
-        version: link:../codemirror-lsp-client
       '@salpland/json-source':
         specifier: workspace:*
         version: link:../json-source
+      '@salpland/lsp-client':
+        specifier: workspace:*
+        version: link:../lsp-client
       '@salpland/protocol':
         specifier: workspace:*
         version: link:../protocol
