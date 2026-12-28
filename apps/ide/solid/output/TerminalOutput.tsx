@@ -47,12 +47,15 @@ export function TerminalOutput() {
   let boundSessionId: string | null = null,
     cursor = 0,
     retainedStart = 0
+  // The last output ended mid-line, so `writeAboveLine` already moved past its line break.
+  let brokeLine = false
   const revision = createMemo(() => state().revision)
 
   // Interrupts are echoed only in xterm, so the shell's output cursor never counts them.
   const [hasInterrupt, setHasInterrupt] = createSignal(false)
   const clearScreen = () => {
     setHasInterrupt(false)
+    brokeLine = false
     controller?.write(RESET_TERMINAL)
   }
 
@@ -74,7 +77,10 @@ export function TerminalOutput() {
   }
   const writeAboveLine = (id: string, text: string) => {
     if (!controller || !text) return
-    controller.write(lineFor(id).erase + text + (text.endsWith('\n') ? '' : '\r\n'))
+    // A shell may send a line and its line break separately; do not show the break twice.
+    const rest = brokeLine ? text.replace(/^\r?\n/, '') : text
+    brokeLine = !text.endsWith('\n')
+    if (rest) controller.write(lineFor(id).erase + rest + (brokeLine ? '\r\n' : ''))
   }
 
   /** Mirror the session's retained output into xterm, writing only what is new. */

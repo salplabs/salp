@@ -181,6 +181,29 @@ describe('terminal output sync', () => {
     }
   })
 
+  it('shows a line break once when the shell sends it apart from its line', async () => {
+    const { Terminal } = await loadXterm()
+    const term = new Terminal({ convertEol: true })
+    terminal = term
+    const { view, setStore } = await mountSessions('')
+    const row = (index: number) => term.buffer.active.getLine(index)?.translateToString(true)
+    try {
+      for (const chunk of ['version', '\r\n', 'copyright', '\r\n\r\n', 'end\r\n']) {
+        setStore(draft => {
+          draft.terminal.sessions[0]!.output += chunk
+        })
+        flush()
+      }
+      await new Promise<void>(resolve => term.write('', resolve))
+      expect([0, 1, 2, 3].map(row)).toEqual(['version', 'copyright', '', 'end'])
+      expect(row(4)).toContain('p $')
+    } finally {
+      view.unmount()
+      term.dispose()
+      terminal = undefined
+    }
+  })
+
   it('places the caret before an entire emoji in xterm', async () => {
     const { Terminal } = await loadXterm()
     const term = new Terminal()

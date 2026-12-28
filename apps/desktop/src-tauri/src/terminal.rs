@@ -29,6 +29,10 @@ const OUTPUT_BUFFER_SIZE: usize = 8192;
 /// Keeps helper processes of the windowed app from flashing a console.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The panel draws its own prompt. `cmd` prints one even when piped, so make it a
+/// cwd report, which the panel reads and hides like the output of `cwd_probe`.
+#[cfg(windows)]
+const CMD_PROMPT: &str = "__SALP_CWD__$P__SALP_CWD_END__";
 
 struct TerminalHandle {
     stdin: Arc<AsyncMutex<ChildStdin>>,
@@ -421,7 +425,10 @@ fn default_shell() -> ShellProfile {
             .unwrap_or_else(|| PathBuf::from("cmd.exe"));
         return ShellProfile {
             program: shell,
-            args: vec!["/Q".into(), "/D".into()],
+            // Starting with a `/K` command also skips the version and copyright banner.
+            args: ["/Q", "/D", "/K", "prompt", CMD_PROMPT]
+                .map(String::from)
+                .to_vec(),
             label: "Command Prompt".into(),
             cwd_probe: "echo __SALP_CWD__%cd%__SALP_CWD_END__".into(),
             init: None,
@@ -464,7 +471,7 @@ mod tests {
     fn default_shell_has_stdin_mode() {
         let args = default_shell().args;
         #[cfg(windows)]
-        assert_eq!(args, ["/Q", "/D"]);
+        assert_eq!(args, ["/Q", "/D", "/K", "prompt", super::CMD_PROMPT]);
         #[cfg(not(windows))]
         assert_eq!(args, ["-s"]);
     }
