@@ -1,6 +1,8 @@
+#[cfg(feature = "build")]
+use salp_protocol::{BuildRequest, BuildResponse};
 use salp_protocol::{
-    BuildRequest, BuildResponse, DraftDiscardRequest, DraftKeepRequest, DraftKnownChange,
-    DraftOpenRequest, FsRequest, ProjectRootRequest, Request, Response,
+    DraftDiscardRequest, DraftKeepRequest, DraftKnownChange, DraftOpenRequest, FsRequest,
+    ProjectRootRequest, Request, Response,
 };
 
 use super::*;
@@ -73,6 +75,7 @@ fn replace(path: &str, find: &str, with: &str) -> DraftEdit {
     }
 }
 
+#[cfg(all(feature = "language", feature = "lint"))]
 #[tokio::test]
 async fn a_batch_edits_the_draft_only_and_reports_what_it_broke() {
     let service = service();
@@ -277,6 +280,7 @@ async fn a_draft_cannot_turn_a_virtual_case_alias_into_a_distinct_folder() {
     }
 }
 
+#[cfg(feature = "build")]
 #[tokio::test]
 async fn other_requests_work_in_a_draft_by_its_root() {
     let service = service();
@@ -358,6 +362,7 @@ async fn other_requests_work_in_a_draft_by_its_root() {
 }
 
 /// A device gets the draft, the project and the draft again: each installs over the last.
+#[cfg(feature = "build")]
 #[tokio::test]
 async fn exports_of_a_draft_and_its_project_share_one_version_history() {
     const MANIFEST: &str = r#"{"format_version":2,"header":{"name":"Moth","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","version":[1,0,0]}]}"#;
@@ -499,6 +504,7 @@ async fn keep_merges_and_discard_removes() {
     assert_eq!(drafts[0].id, "other");
 }
 
+#[cfg(all(feature = "language", feature = "lint"))]
 #[tokio::test]
 async fn the_full_check_covers_files_the_draft_did_not_touch() {
     let service = service();
@@ -681,6 +687,7 @@ async fn a_draft_stays_on_the_one_it_was_stacked_on() {
     assert!(moved.unwrap_err().message.contains("part of draft `job`"));
 }
 
+#[cfg(all(feature = "language", feature = "lint"))]
 #[tokio::test]
 async fn a_part_answers_for_its_own_problems_only() {
     let service = service();
@@ -721,6 +728,7 @@ async fn a_part_answers_for_its_own_problems_only() {
 }
 
 /// The project's problem is new again in a part that brings it back.
+#[cfg(all(feature = "language", feature = "lint"))]
 #[tokio::test]
 async fn a_part_is_checked_against_the_draft_below_it() {
     const BAD: &str = "BP/functions/bad.mcfunction";
