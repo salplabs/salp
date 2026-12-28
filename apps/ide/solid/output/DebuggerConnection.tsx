@@ -9,7 +9,8 @@ import {
   Popover,
   SegmentedControl,
   Select,
-  Switch
+  Switch,
+  classes
 } from '@salpland/ui'
 import { MinecraftConnection } from '../minecraft/MinecraftConnection'
 import { useOutput } from './OutputContext'
@@ -126,10 +127,10 @@ export function MinecraftCard(props: {
   return (
     <section
       aria-label="Minecraft"
-      class={[
+      class={classes(
         'flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)] p-3',
         props.class
-      ]}
+      )}
     >
       <div class="flex items-center gap-2">
         <SegmentedControl

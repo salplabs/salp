@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { TreeActionButton, TreeRow, TooltipArea } from '@salpland/ui'
+import { TreeActionButton, TreeRow, TooltipArea, classes } from '@salpland/ui'
 import { valueTone } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
 import { OutputTree } from './OutputTree'
@@ -151,11 +151,11 @@ export function DebuggerVariables() {
     >
       <div
         aria-busy={shown().held ? 'true' : undefined}
-        class={[
+        class={classes(
           'flex min-h-0 flex-1 flex-col transition-opacity',
           // Most steps are too quick to show it.
           shown().held && 'opacity-60 delay-200'
-        ]}
+        )}
       >
         <OutputTree
           items={shown().rows}

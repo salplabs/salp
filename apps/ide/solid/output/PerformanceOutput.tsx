@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { PerformanceRequest } from './debuggerContracts'
-import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart } from '@salpland/ui'
+import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
 import { MinecraftCard } from './DebuggerConnection'
 import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
@@ -181,10 +181,10 @@ export function PerformanceOutput(props: {
           <Show when={connection()}>
             <span class="hidden shrink-0 items-center gap-1.5 @xl/output-header:flex text-[11px] text-[var(--salp-text-muted)]">
               <span
-                class={[
+                class={classes(
                   'size-1.5 rounded-full',
                   paused() ? 'bg-[var(--salp-warning)]' : 'bg-[var(--salp-success)]'
-                ]}
+                )}
               />
               {paused() ? 'Paused' : 'Live'}
             </span>
@@ -207,10 +207,10 @@ export function PerformanceOutput(props: {
         </Show>
         <Show when={connection() !== null && missingClient()}>
           <div
-            class={[
+            class={classes(
               'flex flex-wrap items-center gap-3 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] px-4 py-3',
               waitingForClient() && 'flex-1'
-            ]}
+            )}
           >
             <span class="grid size-9 place-items-center rounded-lg bg-[var(--salp-surface-elevated)] text-[var(--salp-info)]">
               <Icon name="monitor" size={19} />
