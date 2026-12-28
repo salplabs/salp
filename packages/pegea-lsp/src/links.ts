@@ -9,13 +9,11 @@ import {
   type EditorView
 } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
-import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'
 import type { OpenDocument } from './documents'
 import { LONGEST_EXAMINED } from './labels'
 import { offsetOf } from './positions'
 
-const DELAY = 400
 const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
 const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
@@ -32,7 +30,9 @@ export class Links {
   private readonly marks = new MarkSet()
   private readonly found = new MarkBuffer()
   private links: readonly lsp.DocumentLink[] = []
-  private readonly refresher: AfterPause
+  /** The version of the text whose links are known, or being asked for. */
+  private askedVersion = -1
+  private asked = Promise.resolve()
   private readonly untrack: () => void
   private readonly abort = new AbortController()
   private hide: (() => void) | undefined
@@ -44,7 +44,6 @@ export class Links {
     private readonly host: LinkHost
   ) {
     this.untrack = file.document.track(this.marks)
-    this.refresher = new AfterPause(file, DELAY, () => void this.ask())
     const options = { signal: this.abort.signal }
     const { canvas, content } = view
     const show = (event: KeyboardEvent | MouseEvent) => this.show(isHeld(event))
@@ -59,13 +58,12 @@ export class Links {
   dispose(): void {
     this.abort.abort()
     this.show(false)
-    this.refresher.dispose()
     this.untrack()
   }
 
   /** Asks for the links again, for example because the server has started. */
   refresh(): void {
-    this.refresher.schedule(0)
+    this.askedVersion = -1
   }
 
   /** Goes to where the name at a position comes from. Returns whether that is known. */
@@ -76,8 +74,15 @@ export class Links {
   }
 
   private show(isShown: boolean): void {
-    if (isShown) this.hide ??= this.view.showMarks(this.marks)
-    else {
+    if (isShown) {
+      // Few texts are ever clicked in, so the server only reads them for links from here on.
+      const { version } = this.file.document
+      if (version !== this.askedVersion) {
+        this.askedVersion = version
+        this.asked = this.ask(version)
+      }
+      this.hide ??= this.view.showMarks(this.marks)
+    } else {
       this.hide?.()
       this.hide = undefined
     }
@@ -88,24 +93,31 @@ export class Links {
     if (this.view.gutterPartAt(event.clientX)) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    const position = this.view.positionAt(event.clientX, event.clientY)
+    void this.follow(this.view.positionAt(event.clientX, event.clientY))
+  }
+
+  private async follow(position: number): Promise<void> {
+    const { document } = this.file
+    const { version } = document
+    await this.asked
+    if (document.version !== version || this.abort.signal.aborted) return
     this.found.clear()
     this.marks.collect(position, position, this.found)
     const target = this.found.length
       ? this.links[markData(this.found.value[0]!)]?.target
       : undefined
     if (target) this.host.openLink(target)
-    else void this.openDefinition(position)
+    else await this.openDefinition(position)
   }
 
-  private async ask(): Promise<void> {
-    const { connection, file, marks } = this
+  private async ask(version: number): Promise<void> {
+    const { connection, file, marks, abort } = this
     const { text } = file.document
     if (!connection.capabilities?.documentLinkProvider || text.length > LONGEST_EXAMINED) return
-    const call = connection.request('textDocument/documentLink', {
-      textDocument: { uri: file.uri }
-    })
-    const links = await this.refresher.latest(call)
+    const links = await connection
+      .request('textDocument/documentLink', { textDocument: { uri: file.uri } })
+      .orUndefined()
+    if (abort.signal.aborted || file.document.version !== version) return
     if (links === undefined || (!links?.length && !marks.length)) return
     const sorted = (links ?? []).toSorted(
       ({ range: { start: a } }, { range: { start: b } }) =>

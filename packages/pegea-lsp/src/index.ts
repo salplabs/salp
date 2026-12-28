@@ -13,13 +13,11 @@ export { LanguageClient, LanguageFeatures, type AttachOptions, type LanguageHost
 export type { CompletionOptions } from './completion'
 export { Diagnostics, FileDiagnostics, type Problem } from './diagnostics'
 export {
-  decorateDocumentation,
   renderDocumentation,
   type DocumentationHost,
   type DocumentationTheme
 } from './documentation'
-export { changesFrom, FileCommands, type FormatOptions, type Rename } from './edits'
+export { changesFrom, type FileCommands, type FormatOptions, type Rename } from './edits'
 export { Hover, sectionHover, type HoverSection, type HoverSource } from './hover'
 export { Popup } from './popup'
 export type { Requests } from './protocol'
-export { parseSnippet, Snippets } from './snippet'

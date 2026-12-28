@@ -68,11 +68,12 @@ pnpm -C packages/pegea dev
 
 Open <http://localhost:5199>, pick the 1 GB sample and scroll. It works on a phone in the same network, too.
 
-Four lines put an editor on a page of your own in this repository:
+A few lines put an editor on a page of your own in this repository:
 
 ```ts
-import { EditorDocument, EditorModel, EditorView, json } from '@salpland/pegea'
+import { EditorDocument, EditorModel, EditorView } from '@salpland/pegea'
 import { drawWithGpu } from '@salpland/pegea/gpu'
+import { json } from '@salpland/pegea/languages'
 
 const model = new EditorModel(new EditorDocument('{ "hello": "world" }', json))
 const view = new EditorView(document.body, model)

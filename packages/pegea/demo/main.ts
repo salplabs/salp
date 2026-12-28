@@ -4,7 +4,6 @@ import {
   EditorDocument,
   EditorModel,
   EditorView,
-  json,
   LabelSet,
   MarkSet,
   paintOf,
@@ -14,6 +13,7 @@ import {
 } from '../src/index'
 import { loadFile, toBlob, type LineEnding } from '../src/files/files'
 import { connectGpu, drawWithGpu } from '../src/gpu'
+import { json } from '../src/language/json'
 import { runBenchmark } from './benchmark'
 import { loadSample, SAMPLES } from './samples'
 

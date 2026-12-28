@@ -3,13 +3,13 @@ import {
   EditorDocument,
   EditorModel,
   EditorView,
-  json,
   mainRange,
   MarkBuffer,
   plainText,
   singleSelection,
   typeText
 } from '@salpland/pegea'
+import { json } from '@salpland/pegea/languages'
 import type {
   CompletionItem,
   CompletionList,
@@ -379,13 +379,19 @@ it('underlines links while the command key is held, and not without the focus', 
     return view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
   }
   await vi.advanceTimersByTimeAsync(1000)
-  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
-  server.answer('textDocument/documentLink', [{ range, target: 'file:///b.json' }])
-  await vi.advanceTimersByTimeAsync(50)
+  const method = 'textDocument/documentLink'
+  const count = () => server.methods().filter(name => name === method).length
+  expect(count()).toBe(0)
   field.focus()
-  expect(shown()).toBe(0)
-  view.content.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, metaKey: true }))
+  const hold = () =>
+    view.content.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, metaKey: true }))
+  hold()
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
+  server.answer(method, [{ range, target: 'file:///b.json' }])
+  await vi.advanceTimersByTimeAsync(50)
   expect(shown()).toBe(1)
+  hold()
+  expect(count()).toBe(1)
   field.blur()
   expect(shown()).toBe(0)
 })

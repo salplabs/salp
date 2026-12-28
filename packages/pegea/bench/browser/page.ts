@@ -1,4 +1,5 @@
-import { EditorDocument, EditorModel, EditorView, json, singleSelection } from '../../src/index'
+import { EditorDocument, EditorModel, EditorView, singleSelection } from '../../src/index'
+import { json } from '../../src/language/json'
 import { connectGpu, drawWithGpu } from '../../src/gpu'
 
 /** The page that `bench/browser.mjs` drives. */

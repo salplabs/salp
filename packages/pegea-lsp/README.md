@@ -21,4 +21,4 @@ const features = client.attach(view, uri, languageId)
 
 ## Limits
 
-Tests fail when the client reaches 22 KB compressed, or when filtering 5,000 suggestions takes 0.7 ms. The Markdown parser is not part of that. It loads with the first text to show.
+Tests fail when the client reaches 21.5 KB compressed, or when filtering 5,000 suggestions takes 0.7 ms. What shows Markdown is not part of that. It loads with the first text to show.

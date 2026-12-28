@@ -41,7 +41,7 @@ Tests fail when Pegea gets slow or big:
 
 - Typing, scrolling and jumping may take 1 ms of script with everything turned on.
 - Opening 1 MB may take 5 ms and 3 MB of memory.
-- The core may reach 42 KB compressed.
+- The core may reach 41 KB compressed.
 
 The browser benchmark has stricter limits in `bench/limits.json`. Only raise one as a decision of its own.
 
