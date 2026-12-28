@@ -1,2 +1,3 @@
 export { drawWithGpu } from './drawWithGpu'
-export { connectGpu } from './gpu'
+export { connectGpu, type Gpu } from './gpu'
+export { Screen } from './screen'

@@ -10,7 +10,8 @@
     "./files": "./src/files/files.ts",
     "./features": "./src/features/index.ts",
     "./diff": "./src/diff/index.ts",
-    "./gpu": "./src/gpu/index.ts"
+    "./gpu": "./src/gpu/index.ts",
+    "./bench": "./bench/chromium.mjs"
   },
   "scripts": {
     "dev": "vp dev --config demo/vite.config.mjs",
