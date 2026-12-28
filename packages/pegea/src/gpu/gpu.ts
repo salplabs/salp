@@ -87,6 +87,9 @@ async function connect(): Promise<Gpu | null> {
   return { device, format, layout, boxPipeline, glyphPipeline, atlases }
 }
 
+/** The glyphs of the last connection. Fonts that finish loading change them. */
+let latest: Gpu['atlases'] | undefined
+
 /** Has the browser load the font of an editor and draw it, which would delay the first one. */
 function prepareGlyphs(device: GPUDevice, atlases: Gpu['atlases']): void {
   installStyle()
@@ -104,9 +107,12 @@ function prepareGlyphs(device: GPUDevice, atlases: Gpu['atlases']): void {
   editor.remove()
   atlas.prepare()
   releaseAtlas({ atlases }, atlas)
-  document.fonts.addEventListener('loadingdone', () => {
-    for (const atlas of atlases.values()) atlas.readFont()
-  })
+  // Only once, so that lost connections are let go, and glyphs always hear of it before the views.
+  if (!latest)
+    document.fonts.addEventListener('loadingdone', () => {
+      for (const atlas of latest!.values()) atlas.readFont()
+    })
+  latest = atlases
 }
 
 /** The glyphs of a font, for as long as a surface uses them. */

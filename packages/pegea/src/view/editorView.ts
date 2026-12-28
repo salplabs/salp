@@ -1100,14 +1100,17 @@ export class EditorView {
       this.width - this.gutterWidth
     )
     if (this.caretMoved || !this.input.focused) this.blink()
-    if (this.surface) {
-      this.surface.draw(this)
-      if (this.surface.incomplete) this.surface.draw(this)
-    }
+    this.drawSurface()
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
     this.scrollListeners.forEach(listener => listener())
     options.onRender?.(performance.now() - start)
+  }
+
+  /** Draws again if the glyphs did not fit, which makes room for them. */
+  private drawSurface(): void {
+    this.surface?.draw(this)
+    if (this.surface?.incomplete) this.surface.draw(this)
   }
 
   /** @internal Whether brackets get colors by their depth, and it is known already. */
@@ -1652,7 +1655,7 @@ export class EditorView {
       this.caretShownAt = performance.now()
       this.showCaret(!this.isCaretShown)
       // Nothing else changed, unless a frame is on its way already.
-      if (!this.frame) this.surface?.draw(this)
+      if (!this.frame) this.drawSurface()
     }
     this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }

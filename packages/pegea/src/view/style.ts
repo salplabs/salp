@@ -6,6 +6,8 @@ import { TOKEN_CSS } from './painter'
  *
  * Touch devices (`native`) keep their own caret, selection handles and magnifier.
  *
+ * The input field is above the rows, so that a menu can open for it.
+ *
  * A surface (`drawn`) shows everything, and the DOM only holds the text that the IME edits.
  */
 const CSS_TEXT = `
@@ -67,7 +69,7 @@ const CSS_TEXT = `
 .salp-code-content{outline:none;cursor:text;caret-color:transparent;-webkit-tap-highlight-color:transparent}
 .salp-code-layer{pointer-events:none}
 .salp-code-input{
-  position:absolute;left:0;top:0;width:4px;height:1lh;margin:0;padding:0;border:0;outline:0;opacity:0;
+  position:absolute;z-index:1;left:0;top:0;width:4px;height:1lh;margin:0;padding:0;border:0;outline:0;opacity:0;
   resize:none;overflow:hidden;white-space:pre;contain:strict;font:inherit;caret-color:transparent;pointer-events:none
 }
 .salp-code-row{position:absolute;width:100%;height:1lh;white-space:pre;contain:layout size style}
