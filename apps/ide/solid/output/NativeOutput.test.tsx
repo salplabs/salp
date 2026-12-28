@@ -266,6 +266,38 @@ describe('native output presentation', () => {
     view.actions.remove()
     view.unmount()
   })
+  it('restores a custom category when the schema arrives after reconnecting', async () => {
+    const { state, commands } = fixture()
+    const send = vi.mocked(commands.debugger.performance)
+    const schema = {
+      event: { descriptors: [{ name: 'Custom', stat_group_id: 'custom', display_type: 'table' }] }
+    }
+    const packet = { type: 'diagnostics' as const, connection: 1, schema, frames: [] }
+    send.mockResolvedValue(packet)
+    const view = mount(state, commands, 'performance')
+    const picker = await screen.findByRole('combobox', { name: 'Performance category' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'Custom' }))
+    flush()
+    expect(await view.findByRole('table', { name: 'Custom' })).toBeTruthy()
+    send
+      .mockResolvedValueOnce({ ...packet, connection: null, schema: null })
+      .mockResolvedValueOnce({ ...packet, connection: 2, schema: null })
+      .mockResolvedValue({ ...packet, connection: 3 })
+    await view.findByText('Connect a Minecraft world')
+    await view.findByRole('table', { name: 'Custom' }, { timeout: 2500 })
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          knownConnection: 3,
+          collectors: expect.objectContaining({ custom: true, entities: false })
+        })
+      )
+    )
+    view.unmount()
+    view.actions.remove()
+  })
   it('preserves Problems filters across tab switches and opens real one-based locations', () => {
     const { state, commands } = fixture(),
       view = mount(state, commands, 'problems')

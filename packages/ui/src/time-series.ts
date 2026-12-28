@@ -85,9 +85,7 @@ export class SeriesPlot {
     width: number,
     target = 0
   ) {
-    const count = end - start + 1
-    const bins = Math.max(1, Math.min(count, Math.floor(width / (style === 'stacked-bar' ? 5 : 2))))
-    const { indices, totals } = this
+    const { totals } = this
     totals.fill(NaN)
     let peak = target
     for (const { samples } of columns) {
@@ -103,6 +101,28 @@ export class SeriesPlot {
     }
     const step = 10 ** Math.floor(Math.log10(peak || 1) - 0.6)
     this.max = peak ? Math.ceil((peak * 1.04) / step) * step : 1
+    this.select(
+      start,
+      end,
+      width,
+      style === 'stacked-bar',
+      style === 'line' ? columns[0]?.samples : totals
+    )
+  }
+
+  // Independent lines have different extrema. Reuse the index buffer for
+  // each line, while stacked series share the ticks chosen from their sum.
+  select(
+    start: number,
+    end: number,
+    width: number,
+    bars: boolean,
+    values: Float64Array = this.totals
+  ) {
+    const count = end - start + 1
+    const capacity = values.length
+    const bins = Math.max(1, Math.min(count, Math.floor(width / (bars ? 5 : 2))))
+    const indices = this.indices
     this.length = 0
     if (!count) return
     for (let bin = 0; bin < bins; bin++) {
@@ -112,21 +132,25 @@ export class SeriesPlot {
         high = from
       for (let i = from + 1; i < to; i++) {
         if (
-          !Number.isFinite(totals[high % capacity]) ||
-          totals[i % capacity]! > totals[high % capacity]!
+          !Number.isFinite(values[high % capacity]) ||
+          values[i % capacity]! > values[high % capacity]!
         )
           high = i
         if (
-          !Number.isFinite(totals[low % capacity]) ||
-          totals[i % capacity]! <= totals[low % capacity]!
+          !Number.isFinite(values[low % capacity]) ||
+          values[i % capacity]! <= values[low % capacity]!
         )
           low = i
       }
-      if (style === 'stacked-bar') indices[this.length++] = high - start
+      if (bars) indices[this.length++] = high - start
       else {
         indices[this.length++] = Math.min(low, high) - start
         if (low !== high) indices[this.length++] = Math.max(low, high) - start
       }
     }
+  }
+
+  barIndex(position: number) {
+    return this.indices[Math.min(this.length - 1, Math.floor(position * this.length))] ?? 0
   }
 }

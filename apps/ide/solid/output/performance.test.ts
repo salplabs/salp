@@ -31,6 +31,32 @@ describe('Minecraft performance', () => {
     ])
     expect(data.series.end - data.series.start + 1).toBe(2400)
   })
+  it('does not let invalid collector names break all subscriptions', () => {
+    const groups = tabs({
+      event: {
+        descriptors: [{ name: 'Invalid', stat_group_id: 'x'.repeat(513), display_type: 'table' }]
+      }
+    })
+    expect(groups.has('Invalid')).toBe(false)
+    expect(groups.has('World')).toBe(true)
+  })
+  it('ignores legacy string rows in script charts before consuming the series limit', () => {
+    const view = {
+      name: 'Scripts',
+      stat_group_id: 'scripting_stats_root',
+      display_type: 'stacked_line_chart'
+    }
+    const rows = Array.from({ length: 32 }, (_, i) => ({
+      name: 'Task ' + i,
+      values: ['running', 7]
+    }))
+    const frame = packet([
+      { name: view.stat_group_id, children: [...rows, { name: 'work', values: [42] }] }
+    ])
+    const data = update(view, emptyData(), [frame])
+    expect(data.series.columns.map(column => column.label)).toEqual(['Work'])
+    expect(data.series.columns[0]!.samples[10]).toBe(42)
+  })
   it('keeps incremental table rows and uses the latest value in single-column tables', () => {
     const view = { name: 'Scripts', stat_group_id: 'scripting_stats_root', display_type: 'table' }
     const frames = ['a', 'b'].map(name =>

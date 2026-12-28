@@ -27,6 +27,19 @@ describe('time series', () => {
     expect([...a]).toEqual([5, 2, 3, 4])
     expect(data.start).toBe(17)
   })
+  it('retains a spike beneath a larger independent line', () => {
+    const buffer = new TimeSeriesBuffer(6)
+    buffer.write(5, [
+      { label: 'allocated', values: [100, 100, 100, 100, 100, 100] },
+      { label: 'used', values: [1, 1, 7, 1, 1, 1] }
+    ])
+    const data = buffer.snapshot()
+    const plot = new SeriesPlot(6)
+    plot.prepare(data, 'line', 2)
+    plot.select(data.start, data.end, 2, false, data.columns[1]!.samples)
+    expect(plot.indices.subarray(0, plot.length)).toContain(2)
+    expect(plot.max).toBeGreaterThanOrEqual(100)
+  })
   it('keeps spikes and their matching stack at low resolution', () => {
     const buffer = new TimeSeriesBuffer(2400)
     const values = Array(2400).fill(1)
@@ -43,6 +56,8 @@ describe('time series', () => {
     plot.prepare(buffer.snapshot(), 'stacked-bar', 80)
     expect(plot.length).toBe(16)
     expect(plot.indices[0]).toBe(123)
+    expect(plot.barIndex(0.03)).toBe(123)
+    expect(plot.barIndex(1)).toBe(plot.indices[15])
     const view = render(() => (
       <TimeSeriesChart
         title="Duration"

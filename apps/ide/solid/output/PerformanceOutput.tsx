@@ -25,7 +25,11 @@ const chartIcons: Record<string, string> = {
 }
 export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: string | null }) {
   const [groups, setGroups] = createSignal(tabs(null))
-  const [selected, select] = createSignal('World')
+  // A rejoining world can connect before its schema arrives.
+  const [preferred, select] = createSignal('World')
+  const category = (available: ReturnType<typeof tabs>) =>
+    available.has(preferred()) ? preferred() : 'World'
+  const selected = createMemo(() => category(groups()))
   const [connection, connect] = createSignal<number | null>(null)
   const [paused, pause] = createSignal(false)
   const [error, setError] = createSignal('')
@@ -114,11 +118,10 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
           available = tabs(result.schema)
           setGroups(available)
           connect(result.connection)
-          if (!available.has(name) && result.connection !== null) select('World')
         }
         if (changed || result.frames.length)
           setData(
-            (available.get(name) ?? []).map((view, i) =>
+            (available.get(category(available)) ?? []).map((view, i) =>
               update(view, changed ? emptyData() : (data()[i] ?? emptyData()), result.frames)
             )
           )

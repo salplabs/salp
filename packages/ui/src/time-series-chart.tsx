@@ -82,6 +82,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
     bases.fill(0, 0, length)
     for (let c = 0; c < columns.length; c++) {
       const samples = columns[c]!.samples
+      if (style === 'line' && c > 0) plot.select(start, end, w, false, samples)
       const ink = css.getPropertyValue(palette[(c + offset) % palette.length]!).trim()
       context.fillStyle = ink
       context.strokeStyle = ink
@@ -91,11 +92,11 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       let drawing = false
       let lastX = 0,
         lastY = 0
-      for (let i = 0; i < length; i++) {
+      for (let i = 0; i < plot.length; i++) {
         const offset = indices[i]!
         const value = samples[(start + offset) % capacity]!
         if (!Number.isFinite(value)) continue
-        const base = bases[i]!
+        const base = style === 'line' ? 0 : bases[i]!
         const top = base + value
         if (style !== 'line') bases[i] = top
         if (bars) {
@@ -129,7 +130,14 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       }
     }
   })
-  const offset = () => Math.round((1 - (cursor() ?? 1)) * (props.data.end - props.data.start))
+  const offset = () => {
+    const position = cursor()
+    if (position === null) return 0
+    const span = props.data.end - props.data.start
+    return variant() === 'stacked-bar'
+      ? span - plot().plot.barIndex(position)
+      : Math.round((1 - position) * span)
+  }
   const slot = () => (props.data.end - offset()) % props.data.capacity
   const headline = () =>
     variant() === 'line' && props.data.columns.length === 1

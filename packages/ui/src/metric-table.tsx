@@ -85,7 +85,8 @@ export function MetricTable(props: MetricTableProps) {
               {(row, i) => (
                 <tr
                   aria-rowindex={range().start + i + 2}
-                  class="h-7 border-t border-[var(--salp-border-muted)] hover:bg-[var(--salp-surface-muted)]"
+                  style={{ height: rowHeight + 'px' }}
+                  class="border-t border-[var(--salp-border-muted)] hover:bg-[var(--salp-surface-muted)]"
                 >
                   <td class="truncate text-start">{row().label}</td>
                   <For each={row().values} keyed={false}>

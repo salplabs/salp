@@ -112,6 +112,8 @@ export function tabs(schema: Record<string, unknown> | null) {
         typeof d.name !== 'string' ||
         typeof d.stat_group_id !== 'string' ||
         typeof d.display_type !== 'string' ||
+        !d.name ||
+        d.stat_group_id.length > 512 ||
         !d.stat_group_id
       )
         continue
@@ -171,6 +173,7 @@ export function update(view: View, data: Data, frames: Record<string, unknown>[]
         root >= 0 &&
         Array.isArray(node.values) &&
         node.values.length &&
+        (table || node.values.every(Number.isFinite)) &&
         (!id || flatScript || (script ? path[root + 1] === id : path.includes(id))) &&
         (!view.statistic_ids?.length || view.statistic_ids.includes(node.name))
       ) {
