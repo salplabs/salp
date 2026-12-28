@@ -381,8 +381,10 @@ export async function mountFeatureModelView(input: {
       )
     return url
   }
-  const texture = (loaded.texturePath && (await textureUrl(loaded.texturePath))) || ''
-  const { ModelEditorViewport } = await import('@salpland/model-viewer')
+  const [texture, { ModelEditorViewport }] = await Promise.all([
+    loaded.texturePath ? textureUrl(loaded.texturePath).then(url => url || '') : '',
+    import('@salpland/model-viewer')
+  ])
   const viewport = new ModelEditorViewport(canvas, loaded.geometry, texture, {
     antialias: window.devicePixelRatio < 2,
     transparentBackground: true,

@@ -1116,13 +1116,13 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
           markProjectMissing(entry.id)
           throw new Error(missingFolderMessage(entry))
         }
-        const session = await sessionPort.open(
-          { kind: 'native', path: entry.locationKey },
-          {
-            mode: commandState.buildMode
-          }
-        )
-        const desktop = await loadDesktopRuntime()
+        const [session, desktop] = await Promise.all([
+          sessionPort.open(
+            { kind: 'native', path: entry.locationKey },
+            { mode: commandState.buildMode }
+          ),
+          loadDesktopRuntime()
+        ])
         // Update recents metadata in the background so project activation is not stalled by disk I/O.
         void desktop
           .saveNativeRecentProject({

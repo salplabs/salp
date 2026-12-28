@@ -137,8 +137,10 @@ export function createParticleParts(options: {
     root: ParticleEffectTrace,
     current: () => boolean
   ) {
-    const { Group } = await import('three')
-    const { traceParticleEffect } = await import('@salpland/particle-renderer/three')
+    const [{ Group }, { traceParticleEffect }] = await Promise.all([
+      import('three'),
+      import('@salpland/particle-renderer/three')
+    ])
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))
     const locator = options.locator()
     const result: Record<string, ParticlePartRun> = {}

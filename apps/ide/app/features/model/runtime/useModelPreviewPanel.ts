@@ -1323,8 +1323,10 @@ export function useModelPreviewPanel(
       texture.asset?.release()
       return
     }
-    let material = await resolveMaterialContext(input)
-    let materialCatalog = await projectMaterialCatalog()
+    let [material, materialCatalog] = await Promise.all([
+      resolveMaterialContext(input),
+      projectMaterialCatalog()
+    ])
     let published = false
     try {
       while (current()) {
@@ -3043,8 +3045,10 @@ export function useModelPreviewPanel(
         const description = definition.description as { identifier?: unknown } | undefined
         const identifier =
           typeof description?.identifier === 'string' ? description.identifier : 'entity'
-        const entityText = await context.readText(owner)
-        const found = await exposed.controllerFile(id, 'renderController')
+        const [entityText, found] = await Promise.all([
+          context.readText(owner),
+          exposed.controllerFile(id, 'renderController')
+        ])
         const original =
           found && !found.startsWith('__vanilla__/')
             ? { path: found, text: await context.readText(found) }

@@ -95,12 +95,12 @@ export function createSetupCommands(bindings: Bindings) {
     idTypes: SetupFileType[] = []
   ): Promise<P | { error: string }> {
     const context = bindings.context()
-    const listed = new Set<string>(
-      await Promise.resolve(context?.listFiles?.() ?? []).catch(() => [] as string[])
-    )
-    const ids = new Set(
-      (await Promise.all(idTypes.map(type => commands.identifiersOf(type)))).flat()
-    )
+    const [files, found] = await Promise.all([
+      Promise.resolve(context?.listFiles?.() ?? []).catch(() => [] as string[]),
+      Promise.all(idTypes.map(type => commands.identifiersOf(type)))
+    ])
+    const listed = new Set<string>(files)
+    const ids = new Set(found.flat())
     const present = (path: string) =>
       context ? bindings.ownFileExists(context, path) : Promise.resolve(false)
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -371,16 +371,16 @@ export function createSetupCommands(bindings: Bindings) {
       const context = bindings.context()
       if (!context?.writeText) return { error: 'This preview cannot change files.' }
       const resourcePack = commands.resourcePack()
-      const terrainTexture = await bindings
-        .readOwnText(context, terrainTexturePath(resourcePack))
-        .catch(() => null)
-      const [found] = await context
-        .requestLightningFind({
-          fileType: 'block',
-          cacheKey: 'identifier',
-          matches: [options.identifier]
-        })
-        .catch(() => [] as string[])
+      const [terrainTexture, [found]] = await Promise.all([
+        bindings.readOwnText(context, terrainTexturePath(resourcePack)).catch(() => null),
+        context
+          .requestLightningFind({
+            fileType: 'block',
+            cacheKey: 'identifier',
+            matches: [options.identifier]
+          })
+          .catch(() => [] as string[])
+      ])
       const existingText = found
         ? await bindings.readOwnText(context, found).catch(() => null)
         : null
