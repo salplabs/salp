@@ -113,7 +113,10 @@ codegen-units = 1
 # debugger rely on `catch_unwind`, and the hot paths stay at opt-level 3.
 strip = "symbols"
 
-[profile.release.package."*"]
+# Dependencies already build at level 3. Do not add `package."*"` here: it also
+# optimizes proc macros and build scripts, ~20% of a clean desktop build's CPU
+# time. Only brotli runs long enough at build time, compressing the frontend.
+[profile.release.package.brotli]
 opt-level = 3
 
 # Optimized builds for iterating on performance work, never for shipping.

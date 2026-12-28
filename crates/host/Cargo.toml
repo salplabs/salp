@@ -11,7 +11,10 @@ sha2.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 futures-channel = "0.3.34"
-ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip"] }
+# ureq's `rustls` feature would build aws-lc, a large C library, next to the ring
+# provider that the desktop updater uses.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 url = "2.5.9"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
