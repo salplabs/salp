@@ -141,6 +141,7 @@ export function useOutputDebugger(
     finishConfiguration: (ticket, id) => session(ticket, id, () => debug.configure()),
     control: (ticket, id, action) => session(ticket, id, () => debug.control(action)),
     reload: (ticket, id) => session(ticket, id, () => debug.reloadScripts()),
+    reloadWorld: (ticket, id) => session(ticket, id, () => debug.reloadWorld()),
     selectFrame: (ticket, version, id) =>
       run(ticket, () => {
         const current = debug.snapshot(),

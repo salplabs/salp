@@ -1,7 +1,7 @@
-import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { PerformanceRequest } from './debuggerContracts'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart } from '@salpland/ui'
-import { MinecraftPlace, MinecraftSteps } from './DebuggerConnection'
+import { MinecraftCard } from './DebuggerConnection'
 import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
 import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
@@ -36,7 +36,15 @@ function diagnostics(schema: Parameters<typeof tabs>[0]) {
   return { groups, decode: untrack(() => createDecoder([...groups.values()].flat())) }
 }
 
-export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: string | null }) {
+type Diagnostics = Awaited<ReturnType<PerformanceRequest>>
+type Frames = Parameters<ReturnType<typeof createDecoder>>[0]
+
+/** Stays mounted once shown, so its history does too. Salp records what it misses meanwhile. */
+export function PerformanceOutput(props: {
+  send: PerformanceRequest
+  sessionId: string | null
+  active: boolean
+}) {
   const [source, setSource] = createSignal(diagnostics(null))
   const groups = () => source().groups
   // A rejoining world can connect before its schema arrives.
@@ -44,6 +52,14 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
   const selected = createMemo(() => (groups().has(preferred()) ? preferred() : 'World'))
   const [connection, connect] = createSignal<number | null>(null)
   const [paused, pause] = createSignal(false)
+  /** The tick someone points at. All charts show it and stand still meanwhile. */
+  const [cursor, setCursor] = createSignal<number | null>(null)
+  let held: Frames = []
+  const inspect = (tick: number | null) => {
+    setCursor(tick)
+    if (tick !== null || !held.length) return
+    untrack(source).decode(held.splice(0))
+  }
   const [error, setError] = createSignal('')
   const views = createMemo(() => groups().get(selected()) ?? [])
   const missing = (view: ReturnType<typeof metric>) =>
@@ -54,9 +70,8 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
   const waitingForClient = () => views().length > 0 && views().every(missing)
   const collectors = createMemo(() => {
     const states: Record<string, boolean> = Object.create(null)
-    const active = !paused()
     for (const group of groups().values())
-      for (const view of group) states[view.stat_group_id] = active
+      for (const view of group) states[view.stat_group_id] = true
     return states
   })
   let closed = false
@@ -82,55 +97,62 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
         return 'Salp found no Minecraft settings on this computer. Turn it on in Minecraft.'
     }
   }
-  onSettled(() => {
-    const send = props.send
-    let timer: ReturnType<typeof setTimeout>
-    let sessionId = props.sessionId
-    const release = () =>
-      send({
-        type: 'diagnostics',
-        sessionId,
-        knownConnection: connection(),
-        collectors: null,
-        remote: remote()
-      }).catch(() => undefined)
-    async function poll() {
-      if (closed) return
-      try {
-        if (sessionId !== props.sessionId) {
-          await release()
-          sessionId = props.sessionId
+  onSettled(() => () => {
+    closed = true
+  })
+  function show(result: Diagnostics) {
+    if (closed) return
+    setError('')
+    let available = source()
+    if (result.connection !== connection()) {
+      available = diagnostics(result.schema)
+      held = []
+      setSource(available)
+      connect(result.connection)
+      setCursor(null)
+    }
+    if (!result.frames.length) return
+    if (cursor() === null) available.decode(result.frames)
+    else held = [...held, ...result.frames].slice(-2400)
+  }
+  // Pausing stops only this view: resuming shows what happened meanwhile.
+  createEffect(
+    () => ({ watching: props.active && !paused(), sessionId: props.sessionId, remote: remote() }),
+    ({ watching, sessionId, remote }) => {
+      if (!watching) return
+      const send = props.send
+      let stopped = false
+      let timer: ReturnType<typeof setTimeout>
+      async function poll() {
+        try {
+          show(
+            await send({
+              type: 'diagnostics',
+              sessionId,
+              knownConnection: untrack(connection),
+              collectors: untrack(collectors),
+              remote
+            })
+          )
+        } catch (e) {
+          if (!stopped) setError(String(e))
         }
-        if (closed) return
-        const result = await send({
+        if (!stopped) timer = setTimeout(() => void poll(), connection() ? 250 : 750)
+      }
+      void poll()
+      return () => {
+        stopped = true
+        clearTimeout(timer)
+        void send({
           type: 'diagnostics',
           sessionId,
-          knownConnection: connection(),
-          collectors: collectors(),
-          remote: remote()
-        })
-        if (closed || result.type !== 'diagnostics') return
-        setError('')
-        let available = source()
-        if (result.connection !== connection()) {
-          available = diagnostics(result.schema)
-          setSource(available)
-          connect(result.connection)
-        }
-        if (!paused() && result.frames.length) available.decode(result.frames)
-      } catch (e) {
-        if (!closed) setError(String(e))
-      } finally {
-        if (!closed) timer = setTimeout(() => void poll(), connection() ? 250 : 750)
+          knownConnection: untrack(connection),
+          collectors: null,
+          remote
+        }).catch(() => undefined)
       }
     }
-    void poll()
-    return () => {
-      closed = true
-      clearTimeout(timer)
-      void release()
-    }
-  })
+  )
   return (
     <div class="flex h-full flex-col bg-[var(--salp-surface-muted)] text-xs text-[var(--salp-text)]">
       <OutputToolbarSlot id="performance">
@@ -151,7 +173,9 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
               )
             }))}
             onValueChange={name => {
-              if (name !== null) select(name)
+              if (name === null) return
+              inspect(null)
+              select(name)
             }}
           />
           <Show when={connection()}>
@@ -228,22 +252,10 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
         <Show
           when={connection()}
           fallback={
-            <div class="m-auto flex w-full max-w-xl flex-col gap-3 p-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="text-sm font-medium text-[var(--salp-text-highlighted)]">
-                  Connect a Minecraft world
-                </h3>
-                <Show when={!props.sessionId}>
-                  <MinecraftPlace />
-                </Show>
-              </div>
-              <Show when={!remote() && debug().minecraft.connected} fallback={<MinecraftSteps />}>
-                <p role="status">
-                  Minecraft is connected. Waiting for its first samples… If none arrive, close other
-                  Salp windows, salp dev and any second Minecraft.
-                </p>
-              </Show>
-            </div>
+            <MinecraftCard
+              class="m-auto w-full max-w-xl"
+              connected="Waiting for its first samples. If none arrive, close other Salp windows, salp dev and any second Minecraft."
+            />
           }
         >
           <Show when={!waitingForClient()}>
@@ -287,6 +299,8 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
                               unit={view.y_label}
                               target={view.target_value}
                               paused={paused()}
+                              cursor={cursor()}
+                              onCursorChange={inspect}
                               colorOffset={i()}
                             />
                           </Show>

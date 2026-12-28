@@ -60,6 +60,12 @@ export function DebuggerOutput() {
         run: () => current()?.debugger.reload(state().revision, debug().sessionId)
       },
       {
+        id: 'reloadWorld',
+        label: 'Reload Minecraft World',
+        icon: 'globe',
+        run: () => current()?.debugger.reloadWorld(state().revision, debug().sessionId)
+      },
+      {
         id: 'stop',
         label: 'Stop Debugging',
         icon: 'square',

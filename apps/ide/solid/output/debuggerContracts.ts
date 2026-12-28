@@ -108,6 +108,7 @@ export type DebuggerCommands = {
     action: 'continue' | 'pause' | 'next' | 'stepIn' | 'stepOut'
   ): void
   reload(ticket: OutputTicket, session: string | null): void
+  reloadWorld(ticket: OutputTicket, session: string | null): void
   selectFrame(ticket: OutputTicket, inspection: number, id: number): void
   loadChildren(ticket: OutputTicket, inspection: number, reference: number): void
   addWatch(ticket: OutputTicket, expression: string): void

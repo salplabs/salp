@@ -172,6 +172,8 @@ pub(crate) struct MinecraftLink {
     snapshot: watch::Sender<Snapshot>,
     reported: Mutex<Reported>,
     close_world: OnceLock<CloseWorld>,
+    /// Games' performance is kept for whoever looks at it later.
+    records: AtomicBool,
 }
 
 #[derive(Default)]
@@ -349,6 +351,7 @@ impl MinecraftLink {
             snapshot: watch::channel(Snapshot::default()).0,
             reported: Mutex::default(),
             close_world: OnceLock::new(),
+            records: AtomicBool::default(),
         })
     }
 
@@ -754,6 +757,7 @@ impl MinecraftLink {
             let _ = tokio::time::timeout(SETUP_LIMIT, session.started()).await;
         }
         self.settle(&session).await;
+        self.record(&session);
         session.watch(|| self.changed()).await;
         self.forget(&session, origin);
     }
@@ -916,6 +920,15 @@ impl MinecraftLink {
     /// The game whose performance to show, as asked with [`Self::watch`].
     pub(crate) fn watched_game(&self, remote: bool) -> Option<Arc<Session>> {
         self.only_client(if remote { Origin::Device } else { Origin::Game })
+    }
+    /// Keep the performance of games that connect from now on.
+    pub(crate) fn record_performance(&self) {
+        self.records.store(true, Ordering::Release);
+    }
+    pub(crate) fn record(&self, session: &Arc<Session>) {
+        if self.records.load(Ordering::Acquire) {
+            session.record();
+        }
     }
     /// Let worlds connect while someone watches their performance.
     pub(crate) fn watch(self: &Arc<Self>, remote: Option<bool>) {

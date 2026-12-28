@@ -1349,6 +1349,60 @@ async fn the_port_is_free_while_nothing_needs_it() {
     status_is(&link, MinecraftLinkState::Connected, 1).await;
 }
 
+#[tokio::test]
+async fn performance_is_recorded_until_someone_looks() {
+    let link = MinecraftLink::new(0, None);
+    link.record_performance();
+    let sessions = DebuggerSessions::new(link.clone());
+    let look = async |watching: bool, known_connection| {
+        let request = DebuggerRequest::Diagnostics {
+            session_id: None,
+            collectors: watching
+                .then(|| [("entities".into(), true), ("areas".into(), true)].into()),
+            known_connection,
+            remote: false,
+        };
+        match sessions.handle_session(request).await.unwrap() {
+            DebuggerResponse::Diagnostics {
+                connection, frames, ..
+            } => (connection, frames.len()),
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    let set = |names: &[&str], active: bool| json!({"type":"diagnostics-set-active","collector_names":names,"active":active});
+    let mut game = Game::connect(&link, json!({"version":11})).await;
+    game.connects().await;
+    // The built-in charts first, then those the world describes, without tables.
+    assert_eq!(game.next().await["active"], true);
+    game.event(json!({"type":"SchemaEvent","descriptors":[
+        {"name":"World","stat_group_id":"entities","display_type":"line_chart"},
+        {"name":"World","stat_group_id":"areas","display_type":"table"},
+    ]}))
+    .await;
+    assert_eq!(game.next().await["active"], false);
+    let session = link.only_game().unwrap();
+    session.follow();
+    let ticks = async |game: &mut Game, count: usize| {
+        for tick in 0..count {
+            game.event(json!({"type":"StatEvent2","tick":tick,"stats":[]}))
+                .await;
+        }
+        game.event(json!({"type":"PrintEvent","message":"done"}))
+            .await;
+        session.poll(Duration::from_secs(2)).await;
+    };
+    ticks(&mut game, 2_500).await;
+    let (connection, frames) = look(true, None).await;
+    assert_eq!(frames, 2_400);
+    assert_eq!(game.next().await, set(&["areas"], true));
+    // Whoever stops looking finds the rest later.
+    ticks(&mut game, 3).await;
+    assert_eq!(look(false, connection).await, (connection, 0));
+    assert_eq!(game.next().await, set(&["areas"], false));
+    ticks(&mut game, 4).await;
+    assert_eq!(look(true, connection).await, (connection, 7));
+}
+
 // Entity samples from Mojang/minecraft-debugger test/diagnostics-replay-{compressed,
 // uncompressed}.mcstats (3c5dc77). The recordings have no version metadata.
 // Replay them across both wire handshakes, including a world with no scripts.
@@ -1449,7 +1503,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
         else {
             panic!()
         };
-        assert_eq!(frames.len(), 32);
+        assert_eq!(frames.len(), 40);
         assert_eq!(serde_json::to_value(&frames[0]).unwrap()["event"], event);
         sessions
             .handle_session(DebuggerRequest::Diagnostics {

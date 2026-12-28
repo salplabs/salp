@@ -58,6 +58,10 @@ describe('time series', () => {
     expect(plot.indices[0]).toBe(123)
     expect(plot.barIndex(0.03)).toBe(123)
     expect(plot.barIndex(1)).toBe(plot.indices[15])
+    // Pointing near a spike finds it, even where a pixel covers 30 ticks.
+    plot.prepare(buffer.snapshot(), 'stacked-line', 80)
+    expect(plot.tickAt(buffer.snapshot(), 0.055, 80, false)).toBe(123)
+    expect(plot.positionOf(buffer.snapshot(), 123, false)).toBeCloseTo(123 / 2399)
     const view = render(() => (
       <TimeSeriesChart
         title="Duration"

@@ -113,14 +113,20 @@ export function NativeOutput(props: {
                   </Loading>
                 </Show>
               </div>
-              <Show when={props.visible && props.activeTab === 'performance'}>
-                <Loading>
-                  <PerformanceOutput
-                    send={commands.debugger.performance}
-                    sessionId={props.state!.debugger.sessionId}
-                  />
-                </Loading>
-              </Show>
+              <div
+                class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
+                hidden={props.activeTab !== 'performance'}
+              >
+                <Show when={mounted('performance')}>
+                  <Loading>
+                    <PerformanceOutput
+                      active={props.visible && props.activeTab === 'performance'}
+                      send={commands.debugger.performance}
+                      sessionId={props.state!.debugger.sessionId}
+                    />
+                  </Loading>
+                </Show>
+              </div>
               <div
                 class="flex h-full min-h-0 flex-col [&[hidden]]:hidden"
                 hidden={props.activeTab !== 'server'}

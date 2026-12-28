@@ -41,6 +41,8 @@ export function useLiveReload(options: {
   projectPath: Accessor<string | null>
   /** Whether builds go into Minecraft on this computer. */
   reaches: Accessor<boolean>
+  /** A debugger that is attached to a game, maybe one that builds don't reach. */
+  debugger?: { connected(): boolean; reloadWorld(): unknown }
   /** Say what a reload the user asked for did. */
   notify?(title: string, description?: string): void
 }) {
@@ -127,6 +129,14 @@ export function useLiveReload(options: {
     }
   )
 
+  /**
+   * Builds don't reload the game someone debugs, such as one on another device,
+   * so that's left to the user.
+   */
+  const debugsElsewhere = () =>
+    options.debugger?.connected() === true &&
+    !(options.reaches() && ['connected', 'confirmWorld'].includes(status[0]()?.link ?? ''))
+
   const native = createMemo(() => options.projectPath() !== null)
   createEffect(
     () => native(),
@@ -178,6 +188,7 @@ export function useLiveReload(options: {
     connected: () => ['connected', 'confirmWorld'].includes(status[0]()?.link ?? ''),
     /** What the user should do so that Minecraft gets new builds; null when all is well. */
     attention: (): MinecraftAttention | null => {
+      if (debugsElsewhere()) return { label: 'Reload World', action: 'work.reloadMinecraft' }
       const current = status[0]()
       if (!options.reaches() || !current) return null
       const label = attentionOf(current, setup[0]())
@@ -190,6 +201,10 @@ export function useLiveReload(options: {
      * connect.
      */
     async reload(policy?: ReloadPolicy) {
+      if (untrack(debugsElsewhere)) {
+        await options.debugger?.reloadWorld()
+        return
+      }
       const path = untrack(options.projectPath)
       if (!path) return
       let failed: string | null = null

@@ -1,10 +1,10 @@
-import { createSignal, Match, Show, Switch } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import {
   MINECRAFT_LINK_PORT,
   type MinecraftLinkState,
   type MinecraftSetup
 } from '@salpland/protocol'
-import { Button, CommandRow, Field, Input } from '@salpland/ui'
+import { Button, CommandRow, Field, Icon, Input } from '@salpland/ui'
 import { AboutMinecraftConnection } from './AboutMinecraftConnection'
 
 const OPEN_WORLD_COMMAND = `/script debugger connect localhost ${MINECRAFT_LINK_PORT}`
@@ -19,6 +19,13 @@ export type MinecraftState = {
   games: readonly string[]
 }
 
+type Step = {
+  title: string
+  detail: string
+  icon: string
+  tone?: 'success' | 'warning'
+}
+
 /**
  * The next step that connects Minecraft to Salp. The connection window, the
  * debugger and Performance all show this, so setting it up once is enough.
@@ -27,94 +34,152 @@ export function MinecraftConnection(props: {
   minecraft: MinecraftState
   /** What to run in Minecraft on another device; without it, this computer is meant. */
   remoteCommand?: string | null
+  /** What happens now that a world is connected; without it, none is. */
+  connected?: string | null
+  /** Say what the setup changes and why, where there is room. */
+  explain?: boolean
   onSetUp(): void
   onUnlock(passcode: string): void
   /** Rejects when the clipboard doesn't take it. */
   onCopy(text: string): Promise<void>
 }) {
   const link = () => props.minecraft.link
-  return (
-    <div class="flex max-w-xl flex-col gap-2 text-xs leading-relaxed text-[var(--salp-text)]">
-      <Switch>
-        <Match when={link() === 'portInUse'}>
-          <p role="status" class="text-[var(--salp-warning)]">
-            {`Port ${MINECRAFT_LINK_PORT} is in use by another program. Salp connects once it’s free.`}
-          </p>
-        </Match>
-        <Match when={props.remoteCommand}>
-          {command => (
-            <>
-              <CommandRow
-                label="Run this in chat on the other device"
-                command={command()}
-                onCopy={text => props.onCopy(text)}
-              />
-              <p class="text-[var(--salp-text-muted)]">
-                Both devices must be on the same network, and this computer’s firewall must let Salp
-                through.
-              </p>
-            </>
-          )}
-        </Match>
-        <Match when={link() === 'passcodeNeeded' || link() === 'passcodeWrong'}>
-          <Show when={link() === 'passcodeWrong'}>
-            <p role="status" class="text-[var(--salp-warning)]">
-              Minecraft didn’t accept that passcode. Enter it again, then reopen the world.
-            </p>
-          </Show>
-          <PasscodeForm onSubmit={passcode => props.onUnlock(passcode)} />
-        </Match>
-        <Match when={true}>
-          <Setup minecraft={props.minecraft} onSetUp={() => props.onSetUp()} />
-          <CommandRow
-            label="World already open? Run this in chat, with cheats on"
-            command={OPEN_WORLD_COMMAND}
-            onCopy={text => props.onCopy(text)}
-          />
-        </Match>
-      </Switch>
-    </div>
-  )
-}
-
-/** The settings in Minecraft that connect worlds as they open: Salp changes them where it can. */
-function Setup(props: { minecraft: MinecraftState; onSetUp(): void }) {
   const setup = () => props.minecraft.setup
+  const offers = () => setup() === 'needed' || setup() === 'otherDebugger'
+  const locked = () =>
+    !props.remoteCommand && (link() === 'passcodeNeeded' || link() === 'passcodeWrong')
+  const step = (): Step => {
+    if (props.connected)
+      return {
+        title: 'Minecraft is connected',
+        detail: props.connected,
+        icon: 'circle-check',
+        tone: 'success'
+      }
+    if (link() === 'portInUse')
+      return {
+        title: `Port ${MINECRAFT_LINK_PORT} is in use`,
+        detail: 'Quit the other program that uses it. Salp connects once it’s free.',
+        icon: 'triangle-alert',
+        tone: 'warning'
+      }
+    if (props.remoteCommand)
+      return {
+        title: 'Connect from the other device',
+        detail: 'Use the same network, and let Salp through this computer’s firewall.',
+        icon: 'wifi'
+      }
+    if (link() === 'passcodeWrong')
+      return {
+        title: 'That passcode is wrong',
+        detail: 'Enter it again, then reopen the world.',
+        icon: 'lock',
+        tone: 'warning'
+      }
+    if (link() === 'passcodeNeeded')
+      return {
+        title: 'Minecraft asks for a passcode',
+        detail: 'It’s the one in Minecraft’s Creator settings.',
+        icon: 'lock'
+      }
+    switch (setup()) {
+      case 'needed':
+        return {
+          title: 'Set up Minecraft once',
+          detail: 'After that, every world you open connects by itself.',
+          icon: 'plug-zap'
+        }
+      case 'otherDebugger':
+        return {
+          title: 'Minecraft uses another debugger',
+          detail: 'The setup connects it to Salp instead.',
+          icon: 'plug-zap',
+          tone: 'warning'
+        }
+      case 'running':
+        return {
+          title: `Quit ${props.minecraft.games.join(' and ') || 'Minecraft'} once`,
+          detail: 'Salp finishes the setup as soon as the game is closed. Keep Salp open.',
+          icon: 'plug-zap',
+          tone: 'warning'
+        }
+      case 'unknown':
+        return {
+          title: 'Connect Minecraft',
+          detail: 'Salp found no Minecraft here to set up. Run this command in a world.',
+          icon: 'plug-zap'
+        }
+      default:
+        return {
+          title: 'Open a world',
+          detail: 'It connects by itself.',
+          icon: 'globe'
+        }
+    }
+  }
   return (
-    <Switch>
-      <Match when={setup() === 'done'}>
-        <p role="status">Open a world in Minecraft. It connects by itself.</p>
-      </Match>
-      <Match when={setup() === 'running'}>
-        <p role="status">
-          {`Quit ${props.minecraft.games.join(' and ') || 'Minecraft'} once to finish the setup. Salp makes the change as soon as the game is closed, so keep Salp open.`}
-        </p>
-      </Match>
-      <Match when={setup() === 'needed' || setup() === 'otherDebugger'}>
-        <p>
+    <div class="flex min-w-0 flex-col gap-3">
+      <div class="flex items-center gap-3">
+        <span
+          class={[
+            'grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--salp-surface-elevated)]',
+            step().tone === 'success'
+              ? 'text-[var(--salp-success)]'
+              : step().tone === 'warning'
+                ? 'text-[var(--salp-warning)]'
+                : 'text-[var(--salp-text-muted)]'
+          ]}
+        >
+          <Icon name={step().icon} size={18} />
+        </span>
+        <div class="min-w-0 flex-1" role="status">
+          <h4 class="text-ui font-medium text-[var(--salp-text-highlighted)]">{step().title}</h4>
+          <p class="text-xs text-[var(--salp-text-muted)]">{step().detail}</p>
+        </div>
+        <Show
+          when={
+            offers() &&
+            !props.connected &&
+            !props.remoteCommand &&
+            !locked() &&
+            link() !== 'portInUse'
+          }
+        >
+          <Button size="sm" variant="outline" onClick={() => props.onSetUp()}>
+            Set up Minecraft
+          </Button>
+        </Show>
+      </div>
+      <Show when={props.explain && offers()}>
+        <p class="text-xs leading-relaxed text-[var(--salp-text-muted)]">
           <AboutMinecraftConnection
             replaces={setup() === 'otherDebugger'}
             games={props.minecraft.games}
           />
         </p>
-        <Button class="self-start" size="sm" variant="outline" onClick={() => props.onSetUp()}>
-          Set up Minecraft
-        </Button>
-      </Match>
-      <Match when={setup() === 'unknown'}>
-        <p>
-          Salp found no Minecraft on this computer. If it is here, do this once in its Settings →
-          Creator:
+      </Show>
+      <Show when={locked() && !props.connected}>
+        <PasscodeForm onSubmit={passcode => props.onUnlock(passcode)} />
+      </Show>
+      <Show when={!props.connected && !locked() && link() !== 'portInUse'}>
+        <CommandRow
+          label={
+            props.remoteCommand
+              ? 'Run in chat on the other device'
+              : 'World already open? Run in chat, with cheats on'
+          }
+          command={props.remoteCommand ?? OPEN_WORLD_COMMAND}
+          onCopy={text => props.onCopy(text)}
+        />
+      </Show>
+      <Show when={setup() === 'unknown' && props.explain && !props.remoteCommand}>
+        <p class="text-xs leading-relaxed text-[var(--salp-text-muted)]">
+          To connect worlds by themselves, turn on <strong>Attach Debugger on Load</strong> in
+          Minecraft under Settings → Creator. Choose <strong>connect</strong>, keep{' '}
+          <strong>localhost</strong> and set the port to <strong>{MINECRAFT_LINK_PORT}</strong>.
         </p>
-        <ul class="list-disc pl-5">
-          <li>Turn on Attach Debugger on Load.</li>
-          <li>
-            Choose <strong>connect</strong>, keep <strong>localhost</strong> and set the port to{' '}
-            <strong>{MINECRAFT_LINK_PORT}</strong>.
-          </li>
-        </ul>
-      </Match>
-    </Switch>
+      </Show>
+    </div>
   )
 }
 
@@ -130,11 +195,7 @@ function PasscodeForm(props: { onSubmit(passcode: string): void }) {
         if (text) props.onSubmit(text)
       }}
     >
-      <Field
-        label="Debugger passcode"
-        size="sm"
-        description="Minecraft asks for the one in its Creator settings. Salp keeps it until you quit."
-      >
+      <Field label="Debugger passcode" size="sm" description="Salp keeps it until you quit.">
         <Input
           size="sm"
           type="password"

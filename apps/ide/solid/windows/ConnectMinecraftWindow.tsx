@@ -73,6 +73,7 @@ export function ConnectMinecraftWindow(props: { model: LiveReloadModel }) {
           <Match when={status()?.link}>
             {link => (
               <MinecraftConnection
+                explain
                 minecraft={{ link: link(), setup: state().setup, games: state().games }}
                 onSetUp={() => commands().setUp()}
                 onUnlock={passcode => commands().unlock(passcode)}

@@ -289,6 +289,12 @@ describe('guided debugger session', () => {
     expect(mc.requests.filter(r => r.type !== 'poll')).toEqual([
       { type: 'runCommand', sessionId: 'session', command: 'reload' }
     ])
+    await debug.reloadWorld()
+    expect(mc.requests).toContainEqual({
+      type: 'runCommand',
+      sessionId: 'session',
+      command: 'reload all'
+    })
     await debug.dispose()
   })
 })

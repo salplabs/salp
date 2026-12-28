@@ -56,6 +56,10 @@ impl LiveReload {
     pub fn can_ask(&self) {
         self.asks.store(true, Ordering::Relaxed);
     }
+    /// This host shows performance, so keep the last minutes of connected games.
+    pub fn record_performance(&self) {
+        self.link.record_performance();
+    }
     fn asked(&self, policy: ReloadPolicy) -> ReloadPolicy {
         match policy {
             ReloadPolicy::Ask if !self.asks.load(Ordering::Relaxed) => ReloadPolicy::Smart,

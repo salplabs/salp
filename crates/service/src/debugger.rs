@@ -73,8 +73,14 @@ impl DebuggerSessions {
                 known_connection,
                 remote,
             } => {
-                // While someone watches, worlds can connect as for a debugger.
-                self.link.watch(collectors.is_some().then_some(remote));
+                // While someone watches, worlds can connect as for a debugger. One on
+                // this computer still can afterwards, so recording goes on after it
+                // reloads; the network can't.
+                if collectors.is_some() {
+                    self.link.watch(Some(remote));
+                } else if remote || self.link.watched_game(false).is_none() {
+                    self.link.watch(None);
+                }
                 let game = session_id
                     .as_deref()
                     .and_then(|id| self.get(id).ok())
@@ -119,6 +125,7 @@ impl DebuggerSessions {
                         .configure(target.as_deref(), passcode.as_deref())
                         .await?;
                 }
+                self.link.record(&session);
                 let response = attached(&session, id, session.requires_passcode);
                 reservation.publish(Mutex::new(Connection::Attached(session)))?;
                 Ok(response)

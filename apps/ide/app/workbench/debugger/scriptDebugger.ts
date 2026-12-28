@@ -1234,12 +1234,15 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     await send({ type: 'runCommand', sessionId: id, command: text })
   }
   /** Load scripts again because the user asked; {@link onReload} hears when it ran. */
-  async function reloadScripts() {
+  const reloadScripts = () => reloadMinecraft('reload')
+  /** Everything the packs contain. Minecraft leaves the world and opens it again. */
+  const reloadWorld = () => reloadMinecraft('reload all')
+  async function reloadMinecraft(command: 'reload' | 'reload all') {
     const epoch = generation()
     try {
       if (currentStatus() === 'paused') await control('continue')
       if (currentStatus() !== 'running' || !isCurrent(epoch)) return
-      await runMinecraftCommand('reload')
+      await runMinecraftCommand(command)
     } catch (e) {
       fail(epoch, e)
     }
@@ -1403,6 +1406,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     clearBreakpoints,
     submitConsole,
     reloadScripts,
+    reloadWorld,
     rejoinWorld,
     debugLoadedPack,
     runMinecraftCommand,

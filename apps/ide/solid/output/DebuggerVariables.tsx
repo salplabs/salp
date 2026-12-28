@@ -185,7 +185,7 @@ export function DebuggerVariables(props: { mode: 'scopes' | 'watches' }) {
               <span class="truncate">
                 {context.item.name}
                 <Show when={context.item.value !== undefined}>
-                  :
+                  {': '}
                   <span
                     class={
                       context.item.error

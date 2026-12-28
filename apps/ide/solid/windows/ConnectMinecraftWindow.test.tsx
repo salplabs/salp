@@ -38,7 +38,7 @@ function show(overrides: Partial<LiveReloadSnapshot> = {}) {
 
 it('shows the one-time setting, the command for an open world and the way to its setting', () => {
   const view = show()
-  expect(view.getByText('Turn on Attach Debugger on Load.')).toBeTruthy()
+  expect(view.getByText('Attach Debugger on Load')).toBeTruthy()
   expect(view.queryByText(/doesn’t build into Minecraft/)).toBeNull()
   fireEvent.click(view.getByRole('button', { name: /^Copy/ }))
   expect(commands.copy).toHaveBeenCalledWith('/script debugger connect localhost 19155')
@@ -118,7 +118,7 @@ it('offers to turn reloading on while it is off', () => {
       canLeave: false
     }
   })
-  expect(view.getByText('Turn on Attach Debugger on Load.')).toBeTruthy()
+  expect(view.getByText('Attach Debugger on Load')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Turn on' }))
   expect(commands.turnOn).toHaveBeenCalledOnce()
   view.unmount()
@@ -188,7 +188,7 @@ it('says when Minecraft waits with a reload or refused a passcode', () => {
       canLeave: false
     }
   })
-  expect(wrong.getByText(/didn’t accept that passcode/)).toBeTruthy()
+  expect(wrong.getByText(/passcode is wrong/)).toBeTruthy()
   expect(wrong.getByLabelText('Debugger passcode')).toBeTruthy()
   wrong.unmount()
 })
