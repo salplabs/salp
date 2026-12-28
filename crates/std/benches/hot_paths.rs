@@ -282,7 +282,12 @@ fn bench_embedded(c: &mut Criterion) {
                     &BTreeMap::new(),
                 )
                 .unwrap();
-            pipeline.encode_builtin(&loaded.output_path, &loaded.content, BuildMode::Production)
+            pipeline.encode_builtin(
+                &BTreeMap::new(),
+                &loaded.output_path,
+                &loaded.content,
+                BuildMode::Production,
+            )
         };
         let result = run(&source);
         let text = std::str::from_utf8(&result).unwrap();

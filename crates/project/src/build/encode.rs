@@ -20,6 +20,7 @@ use super::types::BuildError;
 /// host effects.
 pub(crate) fn encode_module(
     pipeline: &dyn super::types::BuildPipeline,
+    packs: &std::collections::BTreeMap<String, String>,
     output: &camino::Utf8Path,
     loader: &str,
     content: &salp_pipeline::ModuleContent,
@@ -27,7 +28,7 @@ pub(crate) fn encode_module(
 ) -> Result<Option<Arc<[u8]>>, BuildError> {
     pipeline.registry().check_cancelled()?;
     if pipeline.registry().uses_builtin_encoder(loader) {
-        Ok(Some(pipeline.encode_builtin(output, content, mode)))
+        Ok(Some(pipeline.encode_builtin(packs, output, content, mode)))
     } else {
         pipeline
             .registry()

@@ -23,8 +23,12 @@ pub(super) fn compact<'a>(
     program: &mut Program<'a>,
     rules: &[LiteralRule],
 ) {
-    if !rules.is_empty() {
+    let source = program.source_text;
+    if !rules.is_empty()
+        && (source.contains("\\u") || rules.iter().any(|rule| source.contains(&*rule.method)))
+    {
         Literals {
+            objects: salp_language_analysis::LocalObjects::collect(program),
             allocator,
             rules,
             scratch: String::new(),
@@ -34,6 +38,7 @@ pub(super) fn compact<'a>(
 }
 
 struct Literals<'a, 'r> {
+    objects: salp_language_analysis::LocalObjects,
     allocator: &'a Allocator,
     rules: &'r [LiteralRule],
     scratch: String,
@@ -42,6 +47,9 @@ struct Literals<'a, 'r> {
 impl<'a> VisitMut<'a> for Literals<'a, '_> {
     fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {
         if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression() {
+            if self.objects.contains(&member.object) {
+                return walk_mut::walk_call_expression(self, call);
+            }
             for rule in self.rules {
                 if member.property.name.as_str() != &*rule.method {
                     continue;

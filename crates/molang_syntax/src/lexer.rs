@@ -518,7 +518,7 @@ pub fn lex_with<T>(
 
 /// Append tokens to caller-owned storage, including the final Eof.
 #[inline]
-pub(crate) fn lex_into<T>(
+pub fn lex_into<T>(
     source: &str,
     mode: LexerMode,
     diagnostics: &mut Vec<crate::ParseDiagnostic>,

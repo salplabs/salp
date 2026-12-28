@@ -575,7 +575,7 @@ pub fn function_name_from_path(path: &str) -> Option<String> {
 fn message_after(name: &str) -> usize {
     match name {
         "say" | "me" => 0,
-        "tell" | "msg" | "w" | "scriptevent" => 1,
+        "tell" | "msg" | "w" | "kick" | "scriptevent" => 1,
         "title" => 2,
         _ => usize::MAX,
     }
@@ -673,6 +673,10 @@ mod tests {
         let mut out = String::new();
         for (input, expected) in [
             (" \t/tag  @s\t add  demo  ", "/tag @s add demo"),
+            (
+                "kick  @s Server  maintenance",
+                "kick @s Server  maintenance",
+            ),
             ("say   a  b", "say a  b"),
             ("execute  as @s run say  a  b", "execute as @s run say a  b"),
             (

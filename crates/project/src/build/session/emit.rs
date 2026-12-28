@@ -486,7 +486,12 @@ impl BuildHost {
                 let node = graph
                     .node_at(input.source)
                     .expect("encode inputs are graph modules");
-                let bytes = pipeline.encode_builtin(&node.output_path, &node.content, mode);
+                let bytes = pipeline.encode_builtin(
+                    &self.config.packs,
+                    &node.output_path,
+                    &node.content,
+                    mode,
+                );
                 let record = parallel.then(|| crate::cache::CachedOutput::from_bytes(&bytes));
                 *encoding = Encoding::Done(bytes, record);
             }
@@ -512,6 +517,7 @@ impl BuildHost {
                         .expect("encode inputs are graph modules");
                     let Some(bytes) = encode::encode_module(
                         pipeline,
+                        &self.config.packs,
                         &node.output_path,
                         &node.loader,
                         &node.content,

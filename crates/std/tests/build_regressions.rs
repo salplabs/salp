@@ -886,6 +886,9 @@ async fn embedded_literals_only_compact_in_production() {
     let script = r#"player.runCommand("tag  @s   add demo");
         player.playAnimation("test", {stopExpression:"q.life_time > 0"});
         player.runCommand("tag  " + target);
+        const logger = {runCommand(s) {console.log(s)}};
+        logger.runCommand("custom  spaces");
+        player.runCommand("kick  @s Server  maintenance");
         player.other("keep  spaces");"#;
     for (mode, bundle, minify) in [
         (BuildMode::Debug, true, true),
@@ -894,7 +897,7 @@ async fn embedded_literals_only_compact_in_production() {
         (BuildMode::Production, false, false),
     ] {
         let config = serde_json::json!({
-            "name":"demo","packs":{"behaviorPack":"BP"},
+            "name":"demo","packs":{"behaviorPack":"BP","resourcePack":"assets"},
             "salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]},
                 {"name":"script","include":["**/*.ts"],"options":{"bundle":bundle,"minify":minify}}]}}
         });
@@ -902,6 +905,10 @@ async fn embedded_literals_only_compact_in_production() {
             (
                 "BP/manifest.json",
                 br#"{"modules":[{"type":"script","entry":"scripts/main.js"}]}"#.as_slice(),
+            ),
+            (
+                "assets/animations/a.json",
+                br#"{"animations":{"animation.a":{"blend_weight":"q.life_time > 0"}}}"#.as_slice(),
             ),
             ("BP/animations/demo.json", json.as_bytes()),
             ("BP/scripts/main.ts", script.as_bytes()),
@@ -935,6 +942,22 @@ async fn embedded_literals_only_compact_in_production() {
             .read_to_string(Utf8Path::new("out/BP/scripts/main.js"))
             .await
             .unwrap();
+        let client = output
+            .read_to_string(Utf8Path::new("out/assets/animations/a.json"))
+            .await
+            .unwrap();
+        assert!(
+            client.contains(if mode == BuildMode::Production {
+                "q.life_time>0"
+            } else {
+                "q.life_time > 0"
+            }),
+            "{client}"
+        );
+        assert!(
+            js.contains("custom  spaces") && js.contains("Server  maintenance"),
+            "{js}"
+        );
         let compact = mode == BuildMode::Production && minify;
         for text in if compact {
             ["tag @s add demo", "q.life_time>0"]

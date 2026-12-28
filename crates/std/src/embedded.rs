@@ -6,11 +6,18 @@ use salp_pipeline::ModuleContent;
 use salp_project_config::BuildMode;
 use std::cell::RefCell;
 
-pub(super) fn encode(path: &str, content: &ModuleContent, mode: BuildMode) -> Option<Vec<u8>> {
+pub(super) fn encode(
+    packs: &std::collections::BTreeMap<String, String>,
+    path: &str,
+    content: &ModuleContent,
+    mode: BuildMode,
+) -> Option<Vec<u8>> {
     if mode != BuildMode::Production {
         return None;
     }
-    let rules = BedrockCatalog::formatting_languages(path, Some(content.read()?), None)?;
+    let root = content.read()?;
+    let path = salp_bedrock_catalog::PackRoots::project_path(path, packs);
+    let rules = BedrockCatalog::formatting_languages(&path, Some(root), None)?;
     let paths = rules.automaton();
     let scratch = RefCell::new(String::new());
     let writer = Cursor {
@@ -175,8 +182,8 @@ mod tests {
             "other":"v.foo = 1 + 2;"
         }));
         let path = "BP/animations/demo.json";
-        assert!(encode(path, &value, BuildMode::Debug).is_none());
-        let bytes = encode(path, &value, BuildMode::Production).unwrap();
+        assert!(encode(&Default::default(), path, &value, BuildMode::Debug).is_none());
+        let bytes = encode(&Default::default(), path, &value, BuildMode::Production).unwrap();
         let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             result["animations"]["animation.demo"]["timeline"]["0"],

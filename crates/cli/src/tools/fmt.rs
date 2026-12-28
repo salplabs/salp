@@ -40,6 +40,11 @@ pub async fn run(args: FormatArgs) -> Result<()> {
         .transpose()
         .map_err(miette::Report::new)?
         .unwrap_or_default();
+    let packs = config
+        .as_deref()
+        .and_then(|s| salp_project_config::parse_project_config(s).ok())
+        .map(|config| salp_bedrock::bedrock_pack_roots(&config))
+        .unwrap_or_default();
     let mut excluded = super::watch::exclusions_from_config(config.as_deref());
     // Explicitly selected aliases resolve to their destination. Exclude those
     // destinations too when a configured output directory is itself a link.
@@ -111,7 +116,7 @@ pub async fn run(args: FormatArgs) -> Result<()> {
     let files: Vec<_> = files.into_iter().collect();
     let formatted: Vec<_> = files
         .par_iter()
-        .map(|path| format_file(&project, path, indent))
+        .map(|path| format_file(&project, path, indent, &packs))
         .collect();
     // Every file is read and valid before the first is written.
     for (path, formatted) in files.iter().zip(formatted) {
@@ -184,7 +189,12 @@ fn children(project: &ProjectRoot, path: &Utf8Path) -> Result<Vec<(Utf8PathBuf, 
 }
 
 /// The formatted text of a file, or nothing if it is formatted already.
-fn format_file(project: &ProjectRoot, path: &Utf8Path, indent: Indent) -> Result<Option<String>> {
+fn format_file(
+    project: &ProjectRoot,
+    path: &Utf8Path,
+    indent: Indent,
+    packs: &salp_bedrock_catalog::PackRoots,
+) -> Result<Option<String>> {
     let bytes = std::fs::read(project.path.join(path))
         .map_err(|error| FsError::from_io(path.to_owned(), "read", error))
         .into_diagnostic()?;
@@ -194,8 +204,11 @@ fn format_file(project: &ProjectRoot, path: &Utf8Path, indent: Indent) -> Result
             source: error.utf8_error(),
         })
         .into_diagnostic()?;
-    let formatted = salp_analysis::format_source(path.as_str(), &source, indent)
-        .map_err(|error| miette::Report::new(error).wrap_err(format!("cannot format `{path}`")))?;
+    let formatted =
+        salp_analysis::format_source(&packs.classification_path(path.as_str()), &source, indent)
+            .map_err(|error| {
+                miette::Report::new(error).wrap_err(format!("cannot format `{path}`"))
+            })?;
     Ok(formatted.filter(|formatted| *formatted != source))
 }
 

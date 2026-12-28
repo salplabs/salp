@@ -116,7 +116,7 @@ impl Encoder for DefaultEncoder {
         content: &ModuleContent,
     ) -> Result<Option<Vec<u8>>, PipelineError> {
         Ok(Some(
-            crate::embedded::encode(&cx.path, content, cx.mode)
+            crate::embedded::encode(&Default::default(), &cx.path, content, cx.mode)
                 .unwrap_or_else(|| encode_content(content, cx.mode)),
         ))
     }

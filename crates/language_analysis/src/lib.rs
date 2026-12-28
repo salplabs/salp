@@ -7,7 +7,9 @@ pub use command::{
 mod comments;
 pub mod features;
 pub mod lang;
+mod receivers;
 mod script_select;
+pub use receivers::LocalObjects;
 pub mod tokenize;
 pub use comments::{ignores, insert_ignore};
 pub use features::*;

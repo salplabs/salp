@@ -224,6 +224,7 @@ pub trait BuildPipeline: Send + Sync {
     /// and byte-for-byte copies follow their own paths.
     fn encode_builtin(
         &self,
+        _packs: &std::collections::BTreeMap<String, String>,
         _path: &Utf8Path,
         content: &ModuleContent,
         mode: BuildMode,

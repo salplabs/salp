@@ -189,3 +189,52 @@ fn empty_object_and_array_values_place_the_cursor_inside() {
         assert_eq!(item["insertTextFormat"], 2);
     }
 }
+
+#[test]
+fn embedded_formatting_reaches_scripts_and_selected_literals() {
+    let mut server = Dispatcher::try_new().unwrap();
+    for (uri, language, source, expected) in [
+        (
+            "file:///workspace/BP/scripts/main.ts",
+            "typescript",
+            "player.runCommand('tag  @s add test');",
+            "tag @s add test",
+        ),
+        (
+            "file:///workspace/BP/animations/a.json",
+            "json",
+            r#"{"animations":{"animation.a":{"timeline":{"0":"v.x=1;"}}}}"#,
+            "v.x = 1;",
+        ),
+    ] {
+        server.handle(notification(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"languageId":language,"version":1,"text":source}}),
+        ));
+        for method in ["textDocument/formatting", "textDocument/rangeFormatting"] {
+            let result=server.handle(request(2,method,json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":source.len()}}})));
+            assert!(
+                result[0]["result"].to_string().contains(expected),
+                "{method} {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn embedded_range_keeps_adjacent_expressions_on_the_same_line() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/BP/animations/a.json";
+    let source = r#"{"animations":{"animation.a":{"timeline":{"0":["v.x=1;","v.y=2;"]}}}}"#;
+    server.handle(notification(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"json","version":1,"text":source}}),
+    ));
+    let start = source.find("\"v.x").unwrap();
+    let result=server.handle(request(2,"textDocument/rangeFormatting",json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true},"range":{"start":{"line":0,"character":start},"end":{"line":0,"character":start+8}}})));
+    let text = result[0]["result"][0]["newText"].as_str().unwrap();
+    assert!(
+        text.contains("v.x = 1;") && text.contains("v.y=2;"),
+        "{text}"
+    );
+}
