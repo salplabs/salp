@@ -29,19 +29,24 @@ struct FormatReport {
 
 pub async fn run(args: FormatArgs) -> Result<()> {
     let project = project_root(&args.config)?;
-    let indent = match project.fs.read_to_string(&project.config_file).await {
-        Ok(source) => salp_project_config::parse_indent(&source).map_err(miette::Report::new)?,
-        Err(FsError::NotFound { .. }) => Indent::default(),
+    let config = match project.fs.read_to_string(&project.config_file).await {
+        Ok(source) => Some(source),
+        Err(FsError::NotFound { .. }) => None,
         Err(error) => return Err(error).into_diagnostic(),
     };
-    let mut excluded = super::watch::source_exclusions(&project).await;
+    let indent = config
+        .as_deref()
+        .map(salp_project_config::parse_indent)
+        .transpose()
+        .map_err(miette::Report::new)?
+        .unwrap_or_default();
+    let mut excluded = super::watch::exclusions_from_config(config.as_deref());
     // Explicitly selected aliases resolve to their destination. Exclude those
     // destinations too when a configured output directory is itself a link.
-    for root in excluded.clone() {
-        if let Ok(canonical) = project.fs.canonicalize(&root).await {
-            excluded.push(canonical);
-        }
-    }
+    let canonical =
+        futures_util::future::join_all(excluded.iter().map(|root| project.fs.canonicalize(root)))
+            .await;
+    excluded.extend(canonical.into_iter().flatten());
     let roots = if args.paths.is_empty() {
         vec![Utf8PathBuf::new()]
     } else {

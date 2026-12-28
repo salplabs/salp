@@ -3,18 +3,20 @@
 use salp_bedrock::{script_format_literals, ScriptLanguage};
 use salp_bedrock_catalog::{EmbeddedLanguages, EmbeddedRule};
 use salp_json::JsonDocument;
-use salp_syntax::FastMap;
-use std::ops::Range;
 
 #[derive(Default)]
 pub(super) struct Strings {
-    ranges: FastMap<usize, Range<usize>>,
-    bytes: Vec<u8>,
+    // One word per 32 source bytes. High bits index the first edit
+    // in the block, low bits mark opening quotes with replacements.
+    blocks: Vec<u64>,
+    ends: Vec<usize>,
+    text: String,
 }
 
 impl Strings {
     pub fn collect(doc: &JsonDocument, rules: &EmbeddedLanguages) -> Self {
         let mut strings = Self::default();
+        let mut bytes = Vec::new();
         let mut scratch = String::new();
         let mut molang = salp_molang::parser::ExpressionFormatter::default();
         rules.walk(doc, |hit, rule| {
@@ -26,23 +28,41 @@ impl Strings {
                 return;
             };
             if rewrite(&mut molang, language, value, &mut scratch) {
-                let start = strings.bytes.len();
-                serde_json::to_writer(&mut strings.bytes, &scratch).expect("writing to a Vec");
-                strings
-                    .ranges
-                    .insert(hit.node.span().start as usize, start..strings.bytes.len());
+                let offset = hit.node.span().start as usize;
+                let block = offset / 32;
+                let bit = 1u64 << (offset % 32);
+                // The walk visits literals in source order. Multiple
+                // matching rules for a literal share its slot.
+                if block >= strings.blocks.len() {
+                    strings.blocks.resize(block + 1, 0);
+                    strings.blocks[block] = (strings.ends.len() as u64) << 32;
+                } else if strings.blocks[block] & bit != 0 {
+                    strings.ends.pop();
+                    bytes.truncate(strings.ends.last().copied().unwrap_or(0));
+                }
+                strings.blocks[block] |= bit;
+                serde_json::to_writer(&mut bytes, &scratch).expect("writing to a Vec");
+                strings.ends.push(bytes.len());
             }
         });
+        strings.text = String::from_utf8(bytes).expect("JSON is UTF-8");
         strings
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
+        self.ends.is_empty()
     }
 
     pub fn get(&self, offset: usize) -> Option<&str> {
-        let range = self.ranges.get(&offset)?;
-        std::str::from_utf8(&self.bytes[range.clone()]).ok()
+        let block = *self.blocks.get(offset / 32)?;
+        let bit = 1u32 << (offset % 32);
+        let mask = block as u32;
+        if mask & bit == 0 {
+            return None;
+        }
+        let index = (block >> 32) as usize + (mask & (bit - 1)).count_ones() as usize;
+        let start = if index == 0 { 0 } else { self.ends[index - 1] };
+        Some(&self.text[start..self.ends[index]])
     }
 }
 
@@ -110,6 +130,21 @@ mod tests {
         let edits = analysis.format_document(serde_json::from_value(request).unwrap());
         assert_eq!(edits.first().map_or(source, |e| &e.new_text), pretty);
         pretty
+    }
+
+    #[test]
+    fn packed_edits_survive_every_block_alignment_and_keyframe_sorting() {
+        for pad in 0..32 {
+            let source = " ".repeat(pad)
+                + r#"{"animations":{"animation.demo":{"timeline":{"2":["v.x=1;","v.y=2;"],"1":"v.z=3;"}}}}"#;
+            let result = format_source("BP/animations/demo.json", &source, Indent::Tab)
+                .unwrap()
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_str(&result).unwrap();
+            let timeline = &json["animations"]["animation.demo"]["timeline"];
+            assert_eq!(timeline["2"], serde_json::json!(["v.x = 1;", "v.y = 2;"]));
+            assert_eq!(timeline["1"], "v.z = 3;");
+        }
     }
 
     #[test]

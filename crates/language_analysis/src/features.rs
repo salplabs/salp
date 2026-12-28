@@ -586,34 +586,45 @@ fn message_after(name: &str) -> usize {
 pub fn format_embedded_command(value: &str, out: &mut String) -> bool {
     use crate::{command_name, CommandSyntax};
     out.clear();
-    if value.contains(['\n', '\r'])
-        || !(value.starts_with(' ')
-            || value.ends_with(' ')
-            || value.contains('\t')
-            || value.contains("  "))
-    {
-        return false;
-    }
-    // Plain words have no quoting, structured arguments or coordinate
-    // boundaries. Keep nested commands and message tails on the parser.
-    if value
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"/@:_-.+ \t".contains(&b))
-    {
-        let mut words = value.split_ascii_whitespace();
-        let Some(first) = words.next() else {
-            return false;
-        };
-        let name = command_name(first);
-        if name != "execute" && message_after(name) == usize::MAX {
-            out.push_str(first);
-            for word in words {
-                out.push(' ');
-                out.push_str(word);
+    // Classify once. Plain commands need only separator edits, without
+    // building a syntax arena or copying individual words.
+    let mut copied = 0;
+    let mut space = true;
+    let mut parse = false;
+    for (i, b) in value.bytes().enumerate() {
+        match b {
+            b'\n' | b'\r' => return false,
+            b' ' | b'\t' => {
+                if space || b == b'\t' {
+                    out.push_str(&value[copied..i]);
+                    if !space {
+                        out.push(' ');
+                    }
+                    copied = i + 1;
+                }
+                space = true;
             }
-            return out != value;
+            _ => {
+                parse |= !b.is_ascii_alphanumeric()
+                    && !matches!(b, b'/' | b'@' | b':' | b'_' | b'-' | b'.' | b'+');
+                space = false;
+            }
         }
     }
+    if copied == 0 && !space {
+        return false;
+    }
+    if !parse {
+        out.push_str(&value[copied..]);
+        if space {
+            out.pop();
+        }
+        let name = command_name(out.split(' ').next().unwrap_or_default());
+        if name != "execute" && message_after(name) == usize::MAX {
+            return !out.is_empty();
+        }
+    }
+    out.clear();
     let syntax = CommandSyntax::parse(value);
     if !syntax.issues().is_empty() {
         return false;
@@ -656,6 +667,24 @@ pub fn format_document(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_separators_preserve_structured_and_free_text_arguments() {
+        let mut out = String::new();
+        for (input, expected) in [
+            (" \t/tag  @s\t add  demo  ", "/tag @s add demo"),
+            ("say   a  b", "say a  b"),
+            ("execute  as @s run say  a  b", "execute as @s run say a  b"),
+            (
+                "tag  @e[name=\"a  b\"] add x",
+                "tag @e[name=\"a  b\"] add x",
+            ),
+        ] {
+            assert!(format_embedded_command(input, &mut out));
+            assert_eq!(out, expected);
+            assert!(!format_embedded_command(expected, &mut out));
+        }
+    }
 
     #[test]
     fn run_in_score_conditions_is_an_objective() {
