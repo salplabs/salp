@@ -73,9 +73,10 @@ export class SpanPainter implements Painter {
             (to <= start && from === oldFrom && to === oldTo) ||
             (from >= end && from === oldFrom + grown && to === oldTo + grown)
           if (!isSame) {
-            const part = text.slice(from, to)
-            if (oldTo - oldFrom !== to - from || !paintedText.startsWith(part, oldFrom))
-              node.data = part
+            let at = oldTo - oldFrom === to - from ? from : to + 1
+            while (at < to && text.charCodeAt(at) === paintedText.charCodeAt(oldFrom + at - from))
+              at++
+            if (at !== to) node.data = text.slice(from, to)
           }
         } else {
           const outer = oldRole === PLAIN ? node : node.parentElement!

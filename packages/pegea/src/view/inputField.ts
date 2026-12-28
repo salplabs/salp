@@ -20,8 +20,8 @@ export interface FieldChange {
 }
 
 /**
- * A small text field that has the keyboard while a surface draws the editor. Editable rows would
- * have the browser work out their layout and paint them with every key, although nobody sees them.
+ * A small text field that has the keyboard. Editable rows would have the browser look through all of
+ * them with every key, to find out what it changes and where its own caret is.
  *
  * It holds the text around the selection for all that has to know it: IMEs, screen readers, menus
  * and whatever else of the system changes text. As the editor handles keys by itself, the field

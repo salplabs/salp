@@ -128,7 +128,7 @@ describe('panels of the code editor', () => {
     fireEvent.keyDown(replacement, { key: 'Escape' })
     flush()
     expect(screen.queryByRole('textbox', { name: 'Find in file' })).toBeNull()
-    expect(document.activeElement).toBe(view.content)
+    expect(view.hasFocus).toBe(true)
   })
 
   it('keeps the caret while typing in the find field instead of reselecting its text', async () => {
@@ -229,7 +229,7 @@ describe('panels of the code editor', () => {
     fireEvent.submit(input.closest('form')!)
     flush()
     expect(await result).toBe('after')
-    expect(document.activeElement).toBe(view.content)
+    expect(view.hasFocus).toBe(true)
     panels.showMessage('Check the selected file.', 'warning')
     flush()
     expect(screen.getByText('Check the selected file.')).toBeDefined()
@@ -308,7 +308,7 @@ describe('panels of the code editor', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Extract constant' }))
     flush()
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-    expect(run.mock.results[0]?.value).toBe(view.content)
+    expect(view.content.contains(run.mock.results[0]?.value)).toBe(true)
     expect(screen.queryByRole('menu', { name: 'Code actions' })).toBeNull()
   })
 

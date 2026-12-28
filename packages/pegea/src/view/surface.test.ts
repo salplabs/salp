@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi
+} from 'vite-plus/test'
 import { mainRange, singleSelection, type Selection } from '../model/selection'
 import { createEditor, stubPage } from '../testPage'
 import { BoxList, drawFrame, SurfacePainter } from './drawn'
@@ -51,29 +60,13 @@ it('takes over from the DOM and gives back, without losing the place', () => {
   expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
 
   view.setSurface()
-  expect(document.activeElement).toBe(view.content)
+  expect(document.activeElement).toBe(view.textbox)
   expect(surface.dispose).toHaveBeenCalledOnce()
   expect(rows()).toEqual(['{', '  "a": 1', '}'])
   expect(view.dom.querySelectorAll('.salp-code-line-numbers > *')).toHaveLength(3)
-  expect(getSelection()!.focusOffset).toBe(1)
   model.edit({ changes: [{ from: 0, to: 1, insert: model.text.create('[') }] })
   view.flush()
   expect(rows()[0]).toBe('[')
-  view.dispose()
-})
-
-it('waits until an IME is done', () => {
-  const { view } = createEditor(TEXT)
-  view.focus()
-  view.flush()
-  const send = (type: string) =>
-    view.content.dispatchEvent(new CompositionEvent(type, { bubbles: true }))
-  const { surface, drawn } = createSurface()
-  send('compositionstart')
-  view.setSurface(surface)
-  expect(drawn).toEqual([])
-  send('compositionend')
-  expect(drawn).toHaveLength(3)
   view.dispose()
 })
 
@@ -97,7 +90,9 @@ it('leaves lines with joined letters to the DOM', () => {
   view.dispose()
 })
 
-it('keeps what an IME wrote although WebKit dropped its row', () => {
+it('edits the rows of touch devices, where WebKit may drop the one that an IME writes to', () => {
+  stubPage(400, 200, true)
+  onTestFinished(() => stubPage())
   const { view, model } = createEditor('abc')
   view.focus()
   model.select(singleSelection(0, 3))
@@ -112,10 +107,20 @@ it('keeps what an IME wrote although WebKit dropped its row', () => {
   expect(model.text.toString()).toBe('日本')
   expect(mainRange(model.selection).head).toBe(2)
   expect([...view.content.children].map(row => row.textContent)).toEqual(['日本'])
+  // The page selects in the rows, so they are in order.
+  const lines = Array.from({ length: 99 }, (_, line) => `line ${line}`)
+  model.edit({ changes: [{ from: 0, to: 2, insert: model.text.create(lines.join('\n')) }] })
+  for (const top of [300, 900, 840, 0]) {
+    view.dom.scrollTop = top
+    view.dom.dispatchEvent(new Event('scroll'))
+    const shown = [...view.content.children].map(row => row.textContent)
+    expect(shown).toEqual(lines.filter(line => shown.includes(line)))
+    expect(shown).toContain(`line ${top / 20}`)
+  }
   view.dispose()
 })
 
-describe('the field that has the keyboard', () => {
+describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', renderer => {
   const PAUSE = 60
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
@@ -123,7 +128,7 @@ describe('the field that has the keyboard', () => {
   /** An editor whose field has what is around the selection. */
   function open(text: string, selection: Selection = singleSelection(0), options = {}) {
     const editor = createEditor(text, options)
-    editor.view.setSurface(createSurface().surface)
+    if (renderer === 'WebGPU') editor.view.setSurface(createSurface().surface)
     editor.model.select(selection)
     editor.view.focus()
     editor.view.flush()

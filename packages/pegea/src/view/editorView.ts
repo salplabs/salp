@@ -229,7 +229,8 @@ export class EditorView {
       language: () => model.language,
       tabSize: () => this.tabSize,
       colorsBrackets: () => this.colorsBrackets,
-      hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line))
+      hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line)),
+      isSelectable: this.nativeSelection
     })
     parent.append(this.dom)
     this.input = attachInput(this)
@@ -294,11 +295,6 @@ export class EditorView {
   setSurface(surface?: Surface): void {
     if (this.isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
     if (!surface && !this.surface) return
-    if (this.input.composing) {
-      // The IME would lose the text that it edits.
-      const wait = () => this.setSurface(surface)
-      return this.dom.addEventListener('compositionend', wait, { once: true })
-    }
     this.surface?.dispose()
     this.surface = surface
     this.dom.classList.toggle('salp-code-drawn', !!surface)
@@ -309,10 +305,7 @@ export class EditorView {
     this.rows.setPainter(this.painter)
     clearTimeout(this.blinkTimer)
     for (const row of this.rows.all) row.placedTop = row.left = NaN
-    // The selection of the page was in rows that are written again.
-    this.caretMoved = true
     this.configureSurface()
-    this.input.setDrawn(!!surface)
     // Waiting for the next frame would show an empty one, unless there was none yet.
     if (this.rows.all.length) this.render()
     else this.requestRender()
@@ -944,7 +937,7 @@ export class EditorView {
     )
     let lastPin = -1
     // The page needs both ends of its own selection.
-    if (this.input.focused && !this.surface) {
+    if (this.nativeSelection && this.input.focused) {
       const main = mainRange(model.selection)
       const firstPin = rangeFrom(main)
       lastPin = isCaret(main) ? -1 : rangeTo(main)
@@ -1083,8 +1076,9 @@ export class EditorView {
     }
     this.readBrackets()
     const { widestColumn } = rows
-    // The browser owns the composed row until the composition ends, if it is in the DOM.
-    if (!this.input.composing || this.surface) rows.update(text, this.plan, this.textChanged)
+    // The browser owns the row that it edits until the composition ends.
+    if (!this.input.composing || !this.nativeSelection)
+      rows.update(text, this.plan, this.textChanged)
     this.textChanged = false
     if (rows.widestColumn !== widestColumn && !this.columns) {
       this.resizeCanvas()
@@ -1304,7 +1298,7 @@ export class EditorView {
       const hinted = this.gutterHint && this.rows.get(this.hoveredLine)
       if (hinted) this.placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
       const composed = this.input.composed
-      if (composed && this.surface)
+      if (composed && !this.nativeSelection)
         this.placeRange(composed.from, composed.to, over, PLAIN, this.lineHeight - 3, 1, false)
     }
     under.finish()

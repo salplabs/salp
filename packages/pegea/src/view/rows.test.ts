@@ -41,7 +41,10 @@ it('needs no elements of their own for spaces', () => {
   expect(htmlOf('   ')).toBe('   ')
 })
 
-it('shows the same as a new page through random edits, scrolling and selections', () => {
+it.each([
+  ['where they are', false],
+  ['in order', true]
+])('keeps rows %s through random edits, scrolling and selections', (_, isSelectable) => {
   let seed = 7
   const next = (limit: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -53,7 +56,8 @@ it('shows the same as a new page through random edits, scrolling and selections'
   const rows = new Rows(container, new SpanPainter(), {
     language: () => json,
     tabSize: () => 4,
-    colorsBrackets: () => false
+    colorsBrackets: () => false,
+    isSelectable
   })
   model.subscribe(update => rows.apply(update))
   const plan = new RowPlan()
@@ -87,7 +91,8 @@ it('shows the same as a new page through random edits, scrolling and selections'
     expect(rows.all.map(row => row.line)).toEqual(expected)
     expect(rows.all.map(row => row.from)).toEqual(expected.map(line => model.text.lineStart(line)))
     const source = model.text.toString()
-    expect([...container.children].map(row => row.innerHTML)).toEqual(
+    const elements = isSelectable ? [...container.children] : rows.all.map(row => row.element)
+    expect(elements.map(row => row.innerHTML)).toEqual(
       expected.map(line => expectedRow(source, line))
     )
     for (const line of expected) expect(rows.get(line)?.line).toBe(line)

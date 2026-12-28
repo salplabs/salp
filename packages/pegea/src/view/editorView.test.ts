@@ -19,7 +19,7 @@ it('places every row right after the width changed', () => {
   const { view } = create(`${LINE}\n${LINE}\nshort\nshort\nshort`, { wraps: true })
   stubPage(200)
   view.measure()
-  const tops = [...view.content.children].map(row => parseInt((row as HTMLElement).style.top))
+  const tops = view.rows.all.map(({ element }) => parseInt(element.style.top))
   expect(tops).toEqual(tops.map((_, index) => index * view.lineHeight))
   stubPage()
   view.dispose()

@@ -98,7 +98,7 @@ function compare(old: string, next: string, onComment?: (line: number, text: str
     }
   return {
     diff,
-    rows: flushed(() => [...view.content.children].map(row => row.textContent)),
+    rows: flushed(() => view.rows.all.map(({ element }) => element.textContent)),
     removed: flushed(() =>
       [...view.dom.querySelectorAll('.salp-code-removed-line')].map(row => row.textContent)
     ),
@@ -132,7 +132,7 @@ it('takes comments on lines', () => {
   const onComment = vi.fn()
   const { diff } = compare('a\nb', 'a\nc', onComment)
   diff.view.gutterHandlers.at(-1)!(1, 'number', new MouseEvent('mousedown'))
-  const field = () => diff.view.dom.querySelector('textarea')
+  const field = () => diff.view.dom.querySelector<HTMLTextAreaElement>('textarea[placeholder]')
   expect(document.activeElement).toBe(field())
   field()!.value = ' Why? '
   field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))

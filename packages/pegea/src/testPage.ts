@@ -6,7 +6,7 @@ import { EditorModel } from './model/editorModel'
 import { EditorView, type EditorViewOptions } from './view/editorView'
 
 /** The page has no layout in tests, so every element gets a size. Lines are 20 pixels high. */
-export function stubPage(width = 400, height = 200): void {
+export function stubPage(width = 400, height = 200, isTouch = false): void {
   vi.stubGlobal(
     'DOMRect',
     class {
@@ -14,7 +14,7 @@ export function stubPage(width = 400, height = 200): void {
     }
   )
   vi.stubGlobal('matchMedia', () => ({
-    matches: false,
+    matches: isTouch,
     addEventListener() {},
     removeEventListener() {}
   }))
@@ -46,6 +46,6 @@ export function createEditor(
   const view = new EditorView(document.body, model, options)
   view.measure()
   view.flush()
-  const rows = () => [...view.content.children].map(row => row.textContent)
+  const rows = () => view.rows.all.map(({ element }) => element.textContent)
   return { model, view, rows }
 }

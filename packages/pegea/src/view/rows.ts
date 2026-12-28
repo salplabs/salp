@@ -42,9 +42,11 @@ export interface RowOptions {
   colorsBrackets(): boolean
   /** How many lines are hidden below a line. */
   hiddenBelow?(line: number): number
+  /** Whether the browser selects text in the rows, which then have to follow each other. */
+  readonly isSelectable?: boolean
 }
 
-/** Keeps the rendered rows in document order and reuses them while scrolling. */
+/** Keeps the rendered rows and reuses them while scrolling. */
 export class Rows {
   /** Rendered rows, in order. All but those for the selection are consecutive. */
   private live: Row[] = []
@@ -74,6 +76,13 @@ export class Rows {
     for (const row of this.live) this.repair(row)
     for (const row of this.spare) this.repair(row)
     this.painter = painter
+  }
+
+  private create(): Row {
+    const row = new Row(this.created++)
+    // Screen readers read the field that has the keyboard. The rows are in no order.
+    if (!this.options.isSelectable) row.element.setAttribute('aria-hidden', 'true')
+    return row
   }
 
   get all(): readonly Row[] {
@@ -182,7 +191,7 @@ export class Rows {
       let isPlaced = true
       if (row?.line === line && row.segment === segment) kept--
       else {
-        row = spare.pop() ?? new Row(this.created++)
+        row = spare.pop() ?? this.create()
         row.line = line
         row.segment = segment
         row.stale = true
@@ -193,8 +202,12 @@ export class Rows {
       row.breaks = plan.breaks[index]!
       if (this.painter.inPage || row.isDomDrawn) {
         const { element } = row
-        // The page works out the styles of everything in an element that moves again.
-        if (!row.isInPage || (!isPlaced && element.nextSibling !== below)) {
+        // The page works out the styles of everything in an element that moves again. So it stays
+        // where it is, as every row has its place on the screen anyway.
+        if (
+          !row.isInPage ||
+          (this.options.isSelectable && !isPlaced && element.nextSibling !== below)
+        ) {
           this.container.insertBefore(element, below)
           row.isInPage = true
           row.stale = true
