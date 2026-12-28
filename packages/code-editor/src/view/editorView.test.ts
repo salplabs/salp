@@ -1,52 +1,15 @@
 // @vitest-environment jsdom
-import { beforeAll, expect, it, vi } from 'vite-plus/test'
-import { json } from '../language/json'
+import { beforeAll, expect, it } from 'vite-plus/test'
 import { MarkSet } from '../marks/markSet'
-import { EditorDocument } from '../model/document'
-import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
-import { EditorView, type EditorViewOptions } from './editorView'
+import { createEditor, stubPage } from '../testPage'
 import { editorCommands, runCommand } from './keymap'
 import { LabelSet } from './labels'
 import { moveByRows } from './movement'
 import { defineColor, defineMark, markValue } from './palette'
 
-const WIDTH = 400
-const HEIGHT = 200
-
-/** The page has no layout in tests, so the editor is 200 pixels high, with lines of 20. */
-beforeAll(() => {
-  vi.stubGlobal(
-    'DOMRect',
-    class {
-      width = 0
-    }
-  )
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {}
-  }))
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    }
-  )
-  Range.prototype.getBoundingClientRect = () => new DOMRect()
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => WIDTH })
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => HEIGHT })
-})
-
-const create = (text: string, options: EditorViewOptions = {}) => {
-  const model = new EditorModel(new EditorDocument(text, json))
-  const view = new EditorView(document.body, model, { paint: 'spans', ...options })
-  view.measure()
-  view.flush()
-  const rows = () => [...view.content.children].map(row => row.textContent)
-  return { model, view, rows }
-}
+beforeAll(() => stubPage())
+const create = createEditor
 
 const LINE = 'one two three four five six seven eight nine ten eleven twelve'
 

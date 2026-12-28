@@ -2,6 +2,8 @@ import { mapPosition, type Changes } from '../model/changes'
 
 /** Marks per chunk. An edit rewrites the marks of one chunk and moves the others as a whole. */
 const CHUNK = 256
+/** Marks per chunk where more are to come. */
+const ROOMY = 192
 /** Numbers per mark: start and end, both relative to the chunk, and the value. */
 const FIELDS = 3
 
@@ -40,6 +42,9 @@ function enlarged(array: Int32Array<ArrayBuffer>): Int32Array<ArrayBuffer> {
   return larger
 }
 
+/** What {@link MarkSet.replace} puts together. */
+const merged = new MarkBuffer()
+
 /**
  * Ranges that move along with the text: diagnostics, semantic tokens, search results and so on.
  * Each has a number that its owner gives a meaning.
@@ -77,35 +82,59 @@ export class MarkSet {
 
   /** Replaces all marks. They have to be sorted by their start. */
   set(from: ArrayLike<number>, to: ArrayLike<number>, value: ArrayLike<number>): void {
-    const { length } = from
+    this.fill(from, to, value, from.length, CHUNK)
+  }
+
+  /** Leaves room in each chunk, if marks are about to be added here and there. */
+  private fill(
+    from: ArrayLike<number>,
+    to: ArrayLike<number>,
+    value: ArrayLike<number>,
+    length: number,
+    perChunk: number
+  ): void {
     this.version++
     this.total = length
-    this.chunks = Math.ceil(length / CHUNK)
+    this.chunks = Math.ceil(length / perChunk)
     this.shiftedFrom = this.chunks
     this.shift = this.longestReach = 0
-    if (this.marks.length < length * FIELDS) this.marks = new Int32Array(length * FIELDS)
+    const size = this.chunks * CHUNK * FIELDS
+    // Without room to grow, the last chunk needs no more than what it has.
+    const needed = perChunk === CHUNK ? length * FIELDS : size
+    if (this.marks.length < needed) this.marks = new Int32Array(needed)
     if (this.base.length < this.chunks) {
       this.base = new Int32Array(this.chunks)
       this.reach = new Int32Array(this.chunks)
       this.counts = new Int32Array(this.chunks)
     }
-    const { marks } = this
-    for (let chunk = 0, index = 0; chunk < this.chunks; chunk++) {
-      const base = from[index]!
-      const end = Math.min(length, index + CHUNK)
-      this.base[chunk] = base
-      this.counts[chunk] = end - index
-      let reach = 0
-      for (let at = index * FIELDS; index < end; index++, at += FIELDS) {
-        const markEnd = to[index]! - base
-        marks[at] = from[index]! - base
-        marks[at + 1] = markEnd
-        marks[at + 2] = value[index]!
-        if (markEnd > reach) reach = markEnd
-      }
-      this.reach[chunk] = reach
-      if (reach > this.longestReach) this.longestReach = reach
+    for (let chunk = 0; chunk < this.chunks; chunk++) {
+      const first = chunk * perChunk
+      this.write(chunk, from, to, value, first, Math.min(length, first + perChunk))
     }
+  }
+
+  private write(
+    chunk: number,
+    from: ArrayLike<number>,
+    to: ArrayLike<number>,
+    value: ArrayLike<number>,
+    first: number,
+    end: number
+  ): void {
+    const { marks } = this
+    const base = from[first]!
+    let reach = 0
+    for (let index = first, at = chunk * CHUNK * FIELDS; index < end; index++, at += FIELDS) {
+      const markEnd = to[index]! - base
+      marks[at] = from[index]! - base
+      marks[at + 1] = markEnd
+      marks[at + 2] = value[index]!
+      if (markEnd > reach) reach = markEnd
+    }
+    this.base[chunk] = base
+    this.counts[chunk] = end - first
+    this.reach[chunk] = reach
+    if (reach > this.longestReach) this.longestReach = reach
   }
 
   clear(): void {
@@ -116,33 +145,76 @@ export class MarkSet {
 
   /**
    * Replaces the marks that start in part of the text, for answers about that part only. The new
-   * ones have to be sorted and start in it as well.
+   * ones have to be sorted and start in it as well. As long as they fit, only the chunks there are
+   * written again.
    */
   replace(from: number, to: number, marks: MarkBuffer): void {
-    const kept = new MarkBuffer()
+    if (!this.chunks) return this.fill(marks.from, marks.to, marks.value, marks.length, ROOMY)
+    const first = Math.max(0, this.chunkFrom(from) - 1)
+    const end = Math.max(first + 1, this.chunkFrom(to))
+    this.merge(first, end, from, to, marks)
+    const { length } = merged
+    if (length > (end - first) * CHUNK) {
+      this.merge(0, this.chunks, from, to, marks)
+      return this.fill(merged.from, merged.to, merged.value, merged.length, ROOMY)
+    }
+    this.version++
+    this.moveShift(end)
+    const size = this.chunks * CHUNK * FIELDS
+    if (this.marks.length < size) {
+      const larger = new Int32Array(size)
+      larger.set(this.marks)
+      this.marks = larger
+    }
+    const perChunk = Math.ceil(length / (end - first))
+    for (let chunk = first, index = 0; chunk < end; chunk++) {
+      const next = Math.min(length, index + perChunk)
+      this.total += next - index - this.counts[chunk]!
+      if (next > index) this.write(chunk, merged.from, merged.to, merged.value, index, next)
+      else {
+        this.counts[chunk] = this.reach[chunk] = 0
+        // An empty chunk still has to be in order.
+        if (length) this.base[chunk] = merged.from[length - 1]!
+      }
+      index = next
+    }
+  }
+
+  /** Collects the marks of some chunks, with those in part of the text replaced by others. */
+  private merge(first: number, end: number, from: number, to: number, marks: MarkBuffer): void {
+    merged.clear()
     let isInserted = false
     const insert = () => {
       isInserted = true
       for (let index = 0; index < marks.length; index++)
-        kept.push(marks.from[index]!, marks.to[index]!, marks.value[index]!)
+        merged.push(marks.from[index]!, marks.to[index]!, marks.value[index]!)
     }
-    for (let chunk = 0; chunk < this.chunks; chunk++) {
+    for (let chunk = first; chunk < end; chunk++) {
       const base = this.startOf(chunk)
       let at = chunk * CHUNK * FIELDS
-      for (const end = at + this.counts[chunk]! * FIELDS; at < end; at += FIELDS) {
+      for (const last = at + this.counts[chunk]! * FIELDS; at < last; at += FIELDS) {
         const start = base + this.marks[at]!
         if (start >= from && start < to) continue
         if (start >= to && !isInserted) insert()
-        kept.push(start, base + this.marks[at + 1]!, this.marks[at + 2]!)
+        merged.push(start, base + this.marks[at + 1]!, this.marks[at + 2]!)
       }
     }
     if (!isInserted) insert()
-    const { length } = kept
-    this.set(
-      kept.from.subarray(0, length),
-      kept.to.subarray(0, length),
-      kept.value.subarray(0, length)
-    )
+  }
+
+  /** How many marks start before a position. */
+  countBefore(position: number): number {
+    const last = this.chunkFrom(position) - 1
+    if (last < 0) return 0
+    let count = 0
+    for (let chunk = 0; chunk < last; chunk++) count += this.counts[chunk]!
+    const base = this.startOf(last)
+    let at = last * CHUNK * FIELDS
+    for (const end = at + this.counts[last]! * FIELDS; at < end; at += FIELDS) {
+      if (base + this.marks[at]! >= position) break
+      count++
+    }
+    return count
   }
 
   /** Moves the marks along with the text. Marks whose text was deleted disappear. */

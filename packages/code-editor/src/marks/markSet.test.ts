@@ -105,3 +105,36 @@ it('replaces the marks of one part', () => {
   expect(set.nearest(15, -1)?.value).toBe(7)
   expect(set.nearest(21, 1)).toBeNull()
 })
+
+it('equals replacing marks in a list, along with edits', () => {
+  const next = random(5)
+  const set = new MarkSet()
+  let expected: Mark[] = []
+  let length = 100_000
+  for (let round = 0; round < 600; round++) {
+    const from = next(length)
+    const to = Math.min(length, from + 1 + next(next(8) ? 200 : 40_000))
+    const added = new MarkBuffer()
+    const marks: Mark[] = []
+    for (let at = from + next(9); at < to; at += 1 + next(60)) marks.push([at, at + next(9), round])
+    for (const mark of marks) added.push(...mark)
+    set.replace(from, to, added)
+    expected = [
+      ...expected.filter(mark => mark[0] < from),
+      ...marks,
+      ...expected.filter(mark => mark[0] >= to)
+    ]
+    const at = next(length)
+    const changes = [change(at, at, 'x'.repeat(next(30)))]
+    length += changes[0]!.insert.length
+    set.apply(changes)
+    expected = expected.map(([start, end, value]) => [
+      mapPosition(start, changes, 1),
+      end === start ? mapPosition(start, changes, 1) : mapPosition(end, changes, -1),
+      value
+    ])
+    expect(set.length).toBe(expected.length)
+    expect(set.countBefore(at)).toBe(expected.filter(mark => mark[0] < at).length)
+    if (round % 20 === 0) expect(find(set, 0, length + 99)).toEqual(expected)
+  }
+})

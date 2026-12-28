@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { beforeAll, expect, it, vi } from 'vite-plus/test'
+import { beforeAll, expect, it } from 'vite-plus/test'
 import { json } from './language/json'
 import { MarkSet } from './marks/markSet'
 import { typeText } from './model/commands'
 import { EditorDocument } from './model/document'
 import { EditorModel } from './model/editorModel'
 import { singleSelection } from './model/selection'
+import { stubPage } from './testPage'
 import { EditorView } from './view/editorView'
 import { LabelSet } from './view/labels'
 import { defineColor, defineMark, markValue, OUTLINE, paintOf, WAVE } from './view/palette'
@@ -21,22 +22,7 @@ const LONGEST_FRAME_MS = 1
 const LONGEST_OPENING_MS = 5
 const LARGEST_HEAP_MB = 3
 
-beforeAll(() => {
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {}
-  }))
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    }
-  )
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 1200 })
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 1000 })
-})
+beforeAll(() => stubPage(1200, 1000))
 
 /** Stands in for the graphics card, whose part of a frame is not the editor's work. */
 const createSurface = (): Surface => ({

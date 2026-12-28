@@ -28,6 +28,8 @@ const CSS_TEXT = `
   --salp-code-guide:light-dark(#00000014,#ffffff14);
   --salp-code-label:light-dark(#8f8783,#8f8783);
   --salp-code-bracket-pair:light-dark(#0000004d,#ffffff66);
+  --salp-code-match:light-dark(#fde68a,#6b5312);
+  --salp-code-same-text:light-dark(#0000001a,#ffffff21);
   --salp-code-error:light-dark(#dc2626,#f87171);
   --salp-code-warning:light-dark(#d97706,#fbbf24);
   --salp-code-info:light-dark(#2563eb,#60a5fa);
