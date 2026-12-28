@@ -61,10 +61,8 @@ function watchPage(): void {
     attributeFilter: ['class', 'style', 'data-theme']
   })
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', measure)
-  document.fonts.addEventListener('loadingdone', () => {
-    for (const atlas of gpu?.atlases.values() ?? []) atlas.readFont()
-    measure()
-  })
+  // The glyphs were told already, because they got there first.
+  document.fonts.addEventListener('loadingdone', measure)
   // The window moved to a display with other pixels, or the page was zoomed.
   const watchScale = () =>
     matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(

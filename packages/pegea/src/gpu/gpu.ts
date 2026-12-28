@@ -1,4 +1,5 @@
 import { FONT_SMOOTHING, GlyphAtlas } from './atlas'
+import { installStyle } from '../view/style'
 import type { Screen } from './screen'
 import { BOX_SIZE, GLYPH_FIELDS, SHADER } from './shader'
 
@@ -68,7 +69,7 @@ async function connect(): Promise<Gpu | null> {
       fragment: { module, targets: [{ format, blend: { color: blend, alpha: blend } }] },
       primitive: { topology: 'triangle-strip' }
     })
-  const [boxPipeline, glyphPipeline] = await Promise.all([
+  const pipelines = Promise.all([
     createPipeline('box', BOX_SIZE, [
       { shaderLocation: 0, offset: 0, format: 'sint16x4' },
       { shaderLocation: 1, offset: 8, format: 'uint32' },
@@ -79,12 +80,38 @@ async function connect(): Promise<Gpu | null> {
       { shaderLocation: 1, offset: 4, format: 'uint32' }
     ])
   ])
-  return { device, format, layout, boxPipeline, glyphPipeline, atlases: new Map() }
+  const atlases = new Map<string, GlyphAtlas>()
+  // While the GPU compiles its programs, this has nothing else to do.
+  prepareGlyphs(device, atlases)
+  const [boxPipeline, glyphPipeline] = await pipelines
+  return { device, format, layout, boxPipeline, glyphPipeline, atlases }
+}
+
+/** Has the browser load the font of an editor and draw it, which would delay the first one. */
+function prepareGlyphs(device: GPUDevice, atlases: Gpu['atlases']): void {
+  installStyle()
+  const editor = document.createElement('div')
+  editor.className = 'salp-code'
+  editor.hidden = true
+  document.body.append(editor)
+  const style = getComputedStyle(editor)
+  const atlas = useAtlas(
+    { device, atlases },
+    style,
+    Math.round(parseFloat(style.lineHeight)),
+    devicePixelRatio
+  )
+  editor.remove()
+  atlas.prepare()
+  releaseAtlas({ atlases }, atlas)
+  document.fonts.addEventListener('loadingdone', () => {
+    for (const atlas of atlases.values()) atlas.readFont()
+  })
 }
 
 /** The glyphs of a font, for as long as a surface uses them. */
 export function useAtlas(
-  { device, atlases }: Gpu,
+  { device, atlases }: Pick<Gpu, 'device' | 'atlases'>,
   style: CSSStyleDeclaration,
   lineHeight: number,
   scale: number
@@ -101,7 +128,7 @@ export function useAtlas(
 }
 
 /** The glyphs that went out of use last are kept, because the next editor likely needs them. */
-export function releaseAtlas({ atlases }: Gpu, atlas: GlyphAtlas): void {
+export function releaseAtlas({ atlases }: Pick<Gpu, 'atlases'>, atlas: GlyphAtlas): void {
   if (--atlas.users) return
   for (const [key, other] of atlases)
     if (!other.users && other !== atlas) {
