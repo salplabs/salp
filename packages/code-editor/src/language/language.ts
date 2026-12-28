@@ -1,3 +1,4 @@
+import type { BracketFinder } from '../text/brackets'
 import { scanNothing, type FlowScanner } from '../text/flow'
 import type { TokenRuns } from './tokens'
 
@@ -6,6 +7,7 @@ export interface Language {
   readonly lineComment?: string
   /** Maintains the lexer state in the text tree. */
   readonly scan: FlowScanner
+  readonly findBrackets?: BracketFinder
   /**
    * Adds the tokens in part of a line. `state` is the lexer state where the part starts, which can
    * be in the middle of a token. Returns the state at the start of the next line, provided that the

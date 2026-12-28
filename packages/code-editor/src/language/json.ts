@@ -96,6 +96,47 @@ function scan(text: string): Flow {
   return packFlow(ends)
 }
 
+/** What a character in code can start: nothing, a string, a comment or a bracket. */
+const starts = new Uint8Array(128)
+starts[QUOTE] = starts[SLASH_CHAR] = 1
+starts[123] = starts[91] = 2
+starts[125] = starts[93] = 3
+
+function findBrackets(
+  text: string,
+  from: number,
+  to: number,
+  state: number,
+  found: Uint16Array
+): number {
+  let count = 0
+  let at = from
+  while (at < to) {
+    if (state === IN_STRING) {
+      let char = 0
+      while (at < to && (char = text.charCodeAt(at)) !== QUOTE) {
+        if (char === NEWLINE || char === BACKSLASH) break
+        at++
+      }
+      if (at < to) state = char === BACKSLASH ? ESCAPE : CODE
+    } else if (state === CODE) {
+      let start = 0
+      while (at < to) {
+        const char = text.charCodeAt(at)
+        if (char < 128 && (start = starts[char]!)) break
+        at++
+      }
+      if (start > 1) found[count++] = ((at - from) << 1) | (start & 1)
+      else if (start) state = text.charCodeAt(at) === QUOTE ? IN_STRING : SLASH
+    } else {
+      const char = text.charCodeAt(at)
+      state = NEXT_STATE[(char < 128 ? classes[char]! : OTHER) * 8 + state]!
+    }
+    at++
+  }
+  return count
+}
+
 const COLON = 58
 /** Characters of numbers, `true`, `false`, `null` and words that are not valid JSON. */
 const isWord = (char: number) =>
@@ -167,7 +208,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): number {
 }
 
 /** JSON with comments, as Minecraft reads it. */
-export const json: Language = { name: 'JSON', lineComment: '//', scan, tokenize }
+export const json: Language = { name: 'JSON', lineComment: '//', scan, findBrackets, tokenize }
 
 /** The state after `text`, for tests and callers without a text tree. */
 export const jsonStateAfter = (text: string, state = CODE) => stateAfter(scan(text), state)
