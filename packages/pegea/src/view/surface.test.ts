@@ -97,6 +97,24 @@ it('leaves lines with joined letters to the page', () => {
   view.dispose()
 })
 
+it('keeps what an IME wrote although WebKit dropped its row', () => {
+  const { view, model } = createEditor('abc')
+  view.focus()
+  model.select(singleSelection(0, 3))
+  view.flush()
+  const send = (type: string, data = '') =>
+    view.content.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }))
+  send('compositionstart')
+  view.content.textContent = '日本'
+  getSelection()!.setPosition(view.content.firstChild, 2)
+  view.content.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  send('compositionend', '日本')
+  expect(model.text.toString()).toBe('日本')
+  expect(mainRange(model.selection).head).toBe(2)
+  expect([...view.content.children].map(row => row.textContent)).toEqual(['日本'])
+  view.dispose()
+})
+
 describe('the field that has the keyboard', () => {
   const PAUSE = 60
   beforeEach(() => void vi.useFakeTimers())
@@ -207,7 +225,9 @@ describe('the field that has the keyboard', () => {
     // Holding a key down selects its letter before the accent replaces it.
     field.setSelectionRange(7, 8)
     type('é')
+    document.dispatchEvent(new Event('selectionchange'))
     expect(text()).toBe('one café two')
+    expect(mainRange(model.selection)).toEqual({ anchor: 8, head: 8 })
     view.flush()
     vi.advanceTimersByTime(PAUSE)
     // Dictation and corrections do not ask first.

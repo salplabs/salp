@@ -251,21 +251,27 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('compositionstart', () => {
     view.columnGoals = undefined
-    const start = rangeFrom(mainRange(model.selection))
-    composed = { from: start, to: start }
     // Composition edits a single place in a single row.
     const main = mainRange(model.selection)
     if (model.selection.ranges.length > 1) model.select({ ranges: [main], main: 0 })
     if (!field && model.text.lineAt(main.anchor) !== model.text.lineAt(main.head))
       replaceSelections(model, () => ({ insert: '' }))
+    const replaced = mainRange(model.selection)
+    composed = { from: rangeFrom(replaced), to: rangeTo(replaced) }
     prepareField()
     view.flush()
     composing = true
   })
   on('compositionupdate', event => (composedLength = event.data.length))
-  on('compositionend', () => {
+  on('compositionend', event => {
     if (field) readField(field)
     const row = field ? undefined : readBack()
+    // WebKit drops a row that is empty for a moment, so the text ends up outside of all rows.
+    if (!field && !row && composed) {
+      const change = { ...composed, insert: model.text.create(event.data) }
+      const selection = singleSelection(composed.from + event.data.length)
+      model.edit({ changes: [change], selection, group: 'type' })
+    }
     composing = false
     composed = undefined
     if (!field) return view.repairRows(row)

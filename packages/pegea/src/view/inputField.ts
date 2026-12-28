@@ -1,4 +1,5 @@
 import { mainRange, rangeFrom, rangeTo, type SelectionRange } from '../model/selection'
+import type { Text } from '../text/text'
 import type { EditorView } from './editorView'
 
 /** How many characters around the selection the field has, and of a long one at both of its ends. */
@@ -29,6 +30,8 @@ export class InputField {
   readonly element = document.createElement('textarea')
   /** Whether the editor went on since the field was filled. */
   isStale = true
+  /** The document that the field was filled from. */
+  private source: Text | undefined
   /** What the field has, and the part that is selected. */
   private text = ''
   private start = 0
@@ -74,6 +77,7 @@ export class InputField {
         ? text.slice(first, from + AROUND) + text.slice(to - AROUND, last)
         : text.slice(first, last)
     this.isStale = false
+    this.source = text
     this.start = from - first
     this.end = content.length - (last - to)
     if (content !== this.text) element.value = this.text = content
@@ -111,7 +115,8 @@ export class InputField {
 
   /** What the browser selected in the field by itself. */
   get selected(): SelectionRange | 'all' | undefined {
-    if (this.isStale || this.isUntouched) return undefined
+    // What was selected to be replaced no longer is once that happened.
+    if (this.source !== this.view.model.text || this.isUntouched) return undefined
     const { selectionStart: start, selectionEnd: end } = this.element
     if (!start && end > 0 && end === this.text.length) return 'all'
     return { anchor: this.positionOf(start), head: this.positionOf(end) }

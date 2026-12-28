@@ -797,7 +797,7 @@ export class EditorView {
   repairRows(edited?: Row): void {
     const { all } = this.rows
     for (const row of edited ? [edited] : all) this.rows.repair(row)
-    if (this.content.childNodes.length !== all.length)
+    if (!edited || this.content.childNodes.length !== all.length)
       this.content.replaceChildren(...all.map(row => row.element))
     this.textChanged = true
     this.caretMoved = true
