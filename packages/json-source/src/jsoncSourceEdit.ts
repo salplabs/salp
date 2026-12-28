@@ -924,6 +924,14 @@ function appendAtContainer(
   key: string | null,
   value: unknown
 ): string {
+  const body = source.slice(container.start, container.end)
+  // A container on one line stays on it, unless the new value needs lines of its own.
+  if (!container.empty && !/[\r\n]/.test(body) && (value === null || typeof value !== 'object')) {
+    const at = container.trailingCommaEnd ?? container.lastValueEnd
+    const name = key === null ? '' : `${JSON.stringify(key)}: `
+    const [before, after] = container.trailingCommaEnd ? [' ', ','] : [', ', '']
+    return `${source.slice(0, at)}${before}${name}${JSON.stringify(value)}${after}${source.slice(at)}`
+  }
   const lineEnding = source.includes('\r\n') ? '\r\n' : '\n'
   const closeLineStart = source.lastIndexOf('\n', container.end - 2) + 1
   const closeIndent = source.slice(closeLineStart, container.end - 1).match(/^[\t ]*/)?.[0] ?? ''
