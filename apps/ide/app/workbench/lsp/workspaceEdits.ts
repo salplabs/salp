@@ -105,8 +105,14 @@ export class WorkspaceEdits {
       if ('kind' in step) {
         if (!(await this.applyFileStep(step))) return false
       } else if (step.edits.length) {
-        const ready = prepared.get(step) ?? (await this.prepare([step], texts))?.get(step)
-        if (!ready || !ready.document.edit({ changes: ready.changes })) return false
+        let ready = prepared.get(step)
+        const isTracked = texts.has(this.client.documents.get(step.textDocument.uri)!)
+        // The user can go on typing while files move. Only of the files that the server knew is it
+        // known where an edit belongs then.
+        if (!ready || (isTracked && ready.document.version !== ready.version))
+          ready = (await this.prepare([step], texts))?.get(step)
+        if (!ready || ready.document.version !== ready.version) return false
+        if (!ready.document.edit({ changes: ready.changes })) return false
       }
       isApplied = true
     }

@@ -111,6 +111,20 @@ describe('files', () => {
     expect(client.follows(uriOf('old'))).toBe(false)
   })
 
+  it('puts text where it belongs if the user types while a file moves', async () => {
+    const { apply, project, textOf, documents } = await openProject({ a: 'one two' })
+    project.renameFile.mockImplementation((async () => {
+      documents.get('a')!.edit({ changes: [{ from: 0, to: 0, insert: Text.of('zero ') }] })
+      return true
+    }) as never)
+    const documentChanges: lsp.WorkspaceEdit['documentChanges'] = [
+      { kind: 'rename', oldUri: uriOf('old'), newUri: uriOf('new') },
+      inFile('a', [replace(4, 7, '2')])
+    ]
+    expect(await apply({ documentChanges })).toBe(true)
+    expect(textOf('a')).toBe('zero one 2')
+  })
+
   it('stops at the first step that fails', async () => {
     const { apply, project } = await openProject({})
     project.deleteFile.mockResolvedValue(false)
