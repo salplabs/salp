@@ -232,7 +232,14 @@ describe('native output presentation', () => {
     await view.findByText('42')
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
-        collectors: expect.objectContaining({ entities: true, chunks: true, commands: false })
+        collectors: expect.objectContaining({
+          entities: true,
+          chunks: true,
+          commands: true,
+          packets: true,
+          app_memory: true,
+          client_memory: true
+        })
       })
     )
     expect(view.container.querySelector('[role=tablist]')).toBeNull()
@@ -243,7 +250,12 @@ describe('native output presentation', () => {
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(
         expect.objectContaining({
-          collectors: expect.objectContaining({ entities: false, chunks: false })
+          collectors: expect.objectContaining({
+            entities: false,
+            chunks: false,
+            new: false,
+            commands: false
+          })
         })
       )
     )
@@ -252,10 +264,12 @@ describe('native output presentation', () => {
     flush()
     fireEvent.click(await screen.findByRole('option', { name: 'Custom' }))
     flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    flush()
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(
         expect.objectContaining({
-          collectors: expect.objectContaining({ new: true, entities: false })
+          collectors: expect.objectContaining({ new: true, entities: true })
         })
       )
     )
@@ -265,6 +279,51 @@ describe('native output presentation', () => {
     expect(view.actions.contains(picker)).toBe(false)
     view.actions.remove()
     view.unmount()
+  })
+  it('collects hidden categories from the same frame and resets on reconnect', async () => {
+    const { state, commands } = fixture()
+    const send = vi.mocked(commands.debugger.performance)
+    const packet = { type: 'diagnostics' as const, connection: 1, schema: null, frames: [] }
+    send
+      .mockResolvedValueOnce({
+        ...packet,
+        frames: [
+          {
+            event: {
+              type: 'StatEvent2',
+              tick: 1,
+              stats: [
+                { name: 'entities', values: [42] },
+                { name: 'commands', values: [17] }
+              ]
+            }
+          }
+        ]
+      })
+      .mockResolvedValue(packet)
+    const view = mount(state, commands, 'performance')
+    await view.findByText('42')
+    const picker = screen.getByRole('combobox', { name: 'Performance category' })
+    async function choose(name: string) {
+      fireEvent.keyDown(picker, { key: 'ArrowDown' })
+      flush()
+      fireEvent.click(await screen.findByRole('option', { name }))
+      flush()
+    }
+    await choose('Timing')
+    expect(view.getByText('17')).toBeTruthy()
+    expect(view.queryByText('42')).toBeNull()
+    await choose('World')
+    expect(view.getByText('42')).toBeTruthy()
+    await choose('Timing')
+    send.mockResolvedValue({ ...packet, connection: 2 })
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ knownConnection: 2 }))
+    )
+    await choose('World')
+    expect(view.queryByText('42')).toBeNull()
+    view.unmount()
+    view.actions.remove()
   })
   it('restores a custom category when the schema arrives after reconnecting', async () => {
     const { state, commands } = fixture()
@@ -291,7 +350,7 @@ describe('native output presentation', () => {
       expect(send).toHaveBeenCalledWith(
         expect.objectContaining({
           knownConnection: 3,
-          collectors: expect.objectContaining({ custom: true, entities: false })
+          collectors: expect.objectContaining({ custom: true, entities: true })
         })
       )
     )
