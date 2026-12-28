@@ -170,7 +170,7 @@ pub async fn run(
                 if let (Some(reload), false) = (ran, json || quiet) {
                     let does = match reload {
                         PackReload::Scripts => "/reload",
-                        PackReload::Packs => "opens the world again",
+                        PackReload::Packs => "/reload all",
                     };
                     println!("  Minecraft  {does}");
                 }
@@ -261,7 +261,7 @@ fn start_live_reload(
         policy: ReloadPolicy::Smart,
         link: Some(MinecraftLinkState::Waiting),
         minecraft: 0,
-        refused: false,
+        reload_waits: false,
         needs_reload: false,
         can_leave: false,
     });
@@ -273,9 +273,9 @@ fn start_live_reload(
                 &mut *before.lock().unwrap_or_else(|error| error.into_inner()),
                 status.clone(),
             );
-            if status.refused && !before.refused {
+            if status.reload_waits && !before.reload_waits {
                 print(ui::warning(
-                    "Couldn't open the world again. Type /reload all in Minecraft's chat, or leave the world and open it yourself",
+                    "Minecraft reloads once you return to its window. If it doesn't, type /reload all in its chat",
                 ));
             }
             let Some(link) = status.link else { return };

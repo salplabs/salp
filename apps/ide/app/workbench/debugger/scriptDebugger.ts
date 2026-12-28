@@ -251,7 +251,7 @@ type OpenFile = (
 type Attached = Extract<DebuggerResponse, { type: 'attached' }>
 type Waiting = Extract<DebuggerResponse, { type: 'waiting' }>
 /** The service tells when scripts were loaded again, whoever asked for it. */
-type ReloadEvent = { reload: PackReload; state: 'sent' | 'ran' | 'held' | 'needed' | 'refused' }
+type ReloadEvent = { reload: PackReload; state: 'sent' | 'ran' | 'held' | 'needed' | 'waiting' }
 type BreakpointResult = {
   line: number
   boundLine?: number
@@ -299,6 +299,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     port: MINECRAFT_PORT,
     buildFirst: true,
     connectHost: '',
+    /** Where Minecraft on another device reaches this computer, unless the user knows better. */
+    lanAddress: null as string | null,
     bindHost: '127.0.0.1' as '127.0.0.1' | '0.0.0.0',
     pauseOnExceptions: false,
     breakpointsActive: true,
@@ -371,11 +373,17 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
 
   // Connection settings (persisted by the panel; passcodes never are).
 
-  const commandToCopy = createMemo(() =>
-    read().mode === 'listen'
-      ? `/script debugger connect ${read().bindHost === '127.0.0.1' ? 'localhost' : read().connectHost.trim() || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
-      : `/script debugger listen ${read().port}`
+  /** What Minecraft on another device runs to connect here. */
+  const remoteCommand = createMemo(
+    () =>
+      `/script debugger connect ${read().connectHost.trim() || read().lanAddress || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
   )
+  const commandToCopy = createMemo(() => {
+    if (read().mode === 'attach') return `/script debugger listen ${read().port}`
+    return read().bindHost === '0.0.0.0'
+      ? remoteCommand()
+      : `/script debugger connect localhost ${MINECRAFT_LINK_PORT}`
+  })
 
   // Session
 
@@ -808,12 +816,17 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   /** The project's module to debug: the one chosen, or the only one. */
   function ownTarget() {
     const { modules, target } = draft
-    return (moduleOf(modules, target) ?? (modules.length === 1 ? modules[0] : null))?.moduleUuid ?? ''
+    return (
+      (moduleOf(modules, target) ?? (modules.length === 1 ? modules[0] : null))?.moduleUuid ?? ''
+    )
   }
   async function refreshProject() {
     const project = context.project()
     if (!project) return
-    const response = (await send({ type: 'project', ...project })) as { modules: DebuggerModule[] }
+    const response = (await send({ type: 'project', ...project })) as {
+      modules: DebuggerModule[]
+      lanAddress: string | null
+    }
     const current = context.project()
     if (
       !current ||
@@ -824,6 +837,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       return
     commit(state => {
       state.modules = response.modules
+      state.lanAddress = response.lanAddress
     })
     commit(state => {
       state.target = ownTarget()
@@ -1067,7 +1081,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     if (
       draft.mode === 'listen' &&
       draft.bindHost === '0.0.0.0' &&
-      (!draft.connectHost.trim() || isLoopback(draft.connectHost))
+      (draft.connectHost.trim() ? isLoopback(draft.connectHost) : !draft.lanAddress)
     ) {
       throw new Error(
         'Enter this computer’s network address (for example 192.168.1.20) so Minecraft can reach Salp.'
@@ -1240,10 +1254,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       log('system', 'Build finished. Reload Minecraft to use the new scripts.')
       return
     }
-    if (state === 'refused') {
+    if (state === 'waiting') {
       log(
         'warn',
-        'Couldn’t open the world again. Type /reload all in Minecraft’s chat, or leave the world and open it yourself.'
+        'Return to Minecraft and the world reloads. If it doesn’t, type /reload all in chat.'
       )
       return
     }
@@ -1323,6 +1337,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     bindHost: () => read().bindHost,
     pauseOnExceptions: () => read().pauseOnExceptions,
     breakpointsActive: () => read().breakpointsActive,
+    lanAddress: () => read().lanAddress,
+    remoteCommand,
     commandToCopy,
     // session (projections from phase)
     available: () => read().available,

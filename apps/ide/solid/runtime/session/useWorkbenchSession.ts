@@ -120,7 +120,18 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   })
   const editorBridge = useWorkbenchEditorWorkspace()
   const outputBridge = useWorkbenchOutput({
-    minecraftConnected: page.liveReload.connected,
+    minecraft: {
+      state: () => ({
+        link: page.liveReload.status()?.link ?? null,
+        setup: page.liveReload.setup(),
+        games: page.shell.minecraftSync.games(),
+        connected: page.liveReload.connected(),
+        reloadWaits: page.liveReload.status()?.reloadWaits ?? false,
+        error: page.liveReload.error()
+      }),
+      setUp: () => page.liveReload.setUp(),
+      unlock: passcode => page.liveReload.unlock(passcode)
+    },
     host: output.host,
     debugger: output.debugger,
     owner: page.library.workspace.project,

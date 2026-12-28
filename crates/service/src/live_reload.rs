@@ -1,5 +1,5 @@
 //! Live reload: every build that publishes into Minecraft on this computer runs
-//! `/reload` there or opens its world again, over the [`MinecraftLink`]. Hosts only start it; builds
+//! `/reload` or `/reload all` there, over the [`MinecraftLink`]. Hosts only start it; builds
 //! reach it as they commit, like the Dedicated Server.
 
 use std::collections::HashMap;
@@ -13,7 +13,6 @@ use salp_protocol::{
     ReloadPolicy,
 };
 
-use crate::debugger::connection::{FindWorld, World};
 use crate::device::lock;
 use crate::minecraft_link::{MinecraftLink, OnLinkChange, Wanted};
 
@@ -70,10 +69,16 @@ impl LiveReload {
         PROCESS.get_or_init(|| Self::new(salp_host::data_root(), MinecraftLink::process()))
     }
 
+    /// Call `on_change` when the connection changes, also one that only a
+    /// debugger or Performance waits for.
+    pub fn on_change(&self, on_change: OnLinkChange) {
+        self.link.on_change(on_change);
+    }
+
     /// Wait for Minecraft on this computer, whatever the project's policy, so a
     /// reload the user asks for reaches it. Call it on a Tokio runtime.
     pub fn start(&self, project: &Path, on_change: OnLinkChange) -> LiveReloadStatus {
-        self.link.on_change(on_change);
+        self.on_change(on_change);
         self.link.start();
         self.status(project)
     }
@@ -91,7 +96,7 @@ impl LiveReload {
             policy,
             link: status.map(|status| status.state),
             minecraft: status.map_or(0, |status| status.games),
-            refused: status.is_some_and(|status| status.refused),
+            reload_waits: status.is_some_and(|status| status.waits),
             needs_reload: policy == ReloadPolicy::Ask
                 && status.is_some_and(|status| status.stale == Some(PackReload::Packs)),
             // Elsewhere nothing makes Minecraft leave a world.
@@ -119,14 +124,10 @@ impl LiveReload {
 
     /// Whether Minecraft connects its worlds to Salp by itself.
     pub fn minecraft_setup(&self) -> MinecraftSetup {
-        match salp_world::minecraft_setup() {
-            MinecraftSetup::Needed | MinecraftSetup::OtherDebugger
-                if self.setup_waits.load(Ordering::Acquire) =>
-            {
-                MinecraftSetup::Running
-            }
-            setup => setup,
+        if self.setup_waits.load(Ordering::Acquire) {
+            return MinecraftSetup::Running;
         }
+        salp_world::minecraft_setup()
     }
 
     /// Change Minecraft's settings so that it does. While Minecraft runs that
@@ -265,17 +266,9 @@ impl LiveReload {
     }
 }
 
-impl World for salp_world::OpenWorld {
-    fn load(&self) -> bool {
-        salp_world::OpenWorld::load(self).is_ok()
-    }
-    fn trace(&self) -> u64 {
-        salp_world::OpenWorld::trace(self)
-    }
-}
-
-pub(crate) fn find_world() -> FindWorld {
-    Arc::new(|| Some(Arc::new(salp_world::open_world()?)))
+/// Take Minecraft on this computer out of its open world.
+pub(crate) fn close_world() -> bool {
+    salp_world::open_world().is_some_and(|world| world.leave().is_ok())
 }
 
 /// The manifests of the packs of `project`. None for an unreadable project.

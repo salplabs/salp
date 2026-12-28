@@ -23,7 +23,7 @@ function attentionOf(status: LiveReloadStatus, setup: MinecraftSetup | null): st
     case 'confirmWorld':
       return status.policy === 'manual' ? null : 'Reload this world?'
     case 'connected':
-      return status.refused ? 'Minecraft didn’t reload' : null
+      return status.reloadWaits ? 'Return to Minecraft to reload' : null
     default:
       return null
   }
@@ -121,7 +121,8 @@ export function useLiveReload(options: {
       if (previous?.path && previous.reaches && !(path && reaches))
         queue = queue.then(async () => (await runtime()).stopLiveReload()).catch(() => {})
       if (!path) return
-      if (reaches) void readSetup()
+      // Debugging and performance need Minecraft whatever the profile builds.
+      void readSetup()
       void (reaches ? start(path) : update(path, module => module.liveReloadStatus(path)))
     }
   )
@@ -139,7 +140,7 @@ export function useLiveReload(options: {
             const path = untrack(options.projectPath)
             if (path) void update(path, current => current.liveReloadStatus(path))
             // The user may also have changed it in the game.
-            if (untrack(options.reaches) || untrack(setup[0]) === 'running') void readSetup()
+            if (path || untrack(setup[0]) === 'running') void readSetup()
           })
         )
         .then(unlisten => {
@@ -201,7 +202,10 @@ export function useLiveReload(options: {
               'Scripts are paused at a breakpoint.'
             )
           else if (asked.reload === 'packs')
-            options.notify?.('Reloading the world', 'Minecraft leaves it and opens it again.')
+            options.notify?.(
+              'Reloading the world',
+              'If Minecraft is paused in the background, that happens once you return to it.'
+            )
           else options.notify?.('Sent /reload to Minecraft')
           return
         }

@@ -1,7 +1,8 @@
-import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
 import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { PerformanceRequest } from './debuggerContracts'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart } from '@salpland/ui'
+import { MinecraftPlace, MinecraftSteps } from './DebuggerConnection'
+import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
 import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
 
@@ -44,8 +45,6 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
   const [connection, connect] = createSignal<number | null>(null)
   const [paused, pause] = createSignal(false)
   const [error, setError] = createSignal('')
-  const [setup, message] = createSignal('')
-  const [pending, setPending] = createSignal(false)
   const views = createMemo(() => groups().get(selected()) ?? [])
   const missing = (view: ReturnType<typeof metric>) =>
     view.data_source === 'client' &&
@@ -61,26 +60,27 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
     return states
   })
   let closed = false
-  let retry: ReturnType<typeof setTimeout> | undefined
+  const { state, current } = useOutput()
+  const debug = () => state().debugger
+  /** Minecraft on another device; while a debugger is attached, its game is shown. */
+  const remote = () => !props.sessionId && debug().bindHost === '0.0.0.0'
+  /** The user asked for client diagnostics, so this says how that went. */
+  const [asked, ask] = createSignal<'pending' | 'done' | null>(null)
   async function enable() {
-    setPending(true)
-    try {
-      const reply = await props.send({ type: 'enableClientDiagnostics' })
-      if (closed || reply.type !== 'clientDiagnostics') return
-      if (reply.setup === 'running') {
-        message('Quit Minecraft to apply the change. Keep Performance open while you quit.')
-        retry = setTimeout(() => void enable(), 2000)
-        return
-      }
-      message(
-        reply.setup === 'done'
-          ? 'Enabled. Start Minecraft and reopen your world.'
-          : 'No local Minecraft settings found. Enable diagnostics in Minecraft.'
-      )
-    } catch (e) {
-      message(String(e))
+    ask('pending')
+    await current()?.debugger.setUpMinecraft()
+    if (!closed) ask('done')
+  }
+  const enabled = () => {
+    if (asked() !== 'done' || debug().minecraft.error) return debug().minecraft.error
+    switch (debug().minecraft.setup) {
+      case 'running':
+        return 'Quit Minecraft once. Salp changes the setting as soon as the game is closed.'
+      case 'done':
+        return 'Turned on. Start Minecraft and open your world.'
+      default:
+        return 'Salp found no Minecraft settings on this computer. Turn it on in Minecraft.'
     }
-    setPending(false)
   }
   onSettled(() => {
     const send = props.send
@@ -91,7 +91,8 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
         type: 'diagnostics',
         sessionId,
         knownConnection: connection(),
-        collectors: null
+        collectors: null,
+        remote: remote()
       }).catch(() => undefined)
     async function poll() {
       if (closed) return
@@ -105,7 +106,8 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
           type: 'diagnostics',
           sessionId,
           knownConnection: connection(),
-          collectors: collectors()
+          collectors: collectors(),
+          remote: remote()
         })
         if (closed || result.type !== 'diagnostics') return
         setError('')
@@ -126,7 +128,6 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
     return () => {
       closed = true
       clearTimeout(timer)
-      clearTimeout(retry)
       void release()
     }
   })
@@ -180,11 +181,11 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
             {error()}
           </p>
         </Show>
-        <Show when={missingClient() || pending()}>
+        <Show when={connection() !== null && missingClient()}>
           <div
             class={[
               'flex flex-wrap items-center gap-3 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] px-4 py-3',
-              waitingForClient() && connection() !== null && 'flex-1'
+              waitingForClient() && 'flex-1'
             ]}
           >
             <span class="grid size-9 place-items-center rounded-lg bg-[var(--salp-surface-elevated)] text-[var(--salp-info)]">
@@ -196,39 +197,53 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
               </h3>
               Turn on <strong>Settings → Creator → Enable Client Diagnostics</strong> and reopen
               your world.
+              <Show when={!remote() && debug().minecraft.setup === 'otherDebugger'}>
+                {' '}
+                Salp can do that, and connects Minecraft to itself instead of your other debugger.
+              </Show>
               <br />
               <span class="text-[var(--salp-text-muted)]">
                 Restart Minecraft to see client memory.
               </span>
             </div>
-            <Button size="xs" variant="outline" disabled={pending()} onClick={() => void enable()}>
-              {pending() ? 'Waiting for Minecraft…' : 'Enable on this computer'}
-            </Button>
+            <Show when={!remote() && debug().minecraft.setup !== 'unknown'}>
+              <Button
+                size="xs"
+                variant="outline"
+                loading={asked() === 'pending'}
+                onClick={() => void enable()}
+              >
+                Turn on
+              </Button>
+            </Show>
+            <Show when={asked() === 'done' && enabled()}>
+              {message => (
+                <p role="status" class="w-full">
+                  {message()}
+                </p>
+              )}
+            </Show>
           </div>
-        </Show>
-        <Show when={setup()}>
-          <p role="status" class="px-3 py-1">
-            {setup()}
-          </p>
         </Show>
         <Show
           when={connection()}
           fallback={
-            <Empty
-              variant="panel"
-              class="m-auto"
-              icon="unplug"
-              title="Connect a Minecraft world"
-              description={
-                <>
-                  Open a world with auto-attach enabled or run{' '}
-                  <code class="inline-block rounded bg-[var(--salp-surface-elevated)] px-1.5 py-1 text-[var(--salp-text)]">
-                    /script debugger connect localhost {MINECRAFT_LINK_PORT}
-                  </code>{' '}
-                  in chat.
-                </>
-              }
-            />
+            <div class="m-auto flex w-full max-w-xl flex-col gap-3 p-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-medium text-[var(--salp-text-highlighted)]">
+                  Connect a Minecraft world
+                </h3>
+                <Show when={!props.sessionId}>
+                  <MinecraftPlace />
+                </Show>
+              </div>
+              <Show when={!remote() && debug().minecraft.connected} fallback={<MinecraftSteps />}>
+                <p role="status">
+                  Minecraft is connected. Waiting for its first samples… If none arrive, close other
+                  Salp windows, salp dev and any second Minecraft.
+                </p>
+              </Show>
+            </div>
           }
         >
           <Show when={!waitingForClient()}>

@@ -574,6 +574,12 @@ describe('debugger setup', () => {
     await debug.start()
     expect(build).not.toHaveBeenCalled()
     expect(debug.snapshot().error).toContain('network address')
+    debug.applyState({ lanAddress: '192.0.2.1' })
+    await whenSettled()
+    expect(debug.commandToCopy()).toBe('/script debugger connect 192.0.2.1 19155')
+    debug.configureSettings({ connectHost: 'localhost' })
+    await debug.start()
+    expect(build).not.toHaveBeenCalled()
   })
 
   it('persists connection settings and watches but never passcodes', async () => {

@@ -40,12 +40,12 @@ const read = async (path: string): Promise<LiveReloadStatus> => {
     ? {
         policy,
         minecraft,
-        refused: false,
+        reloadWaits: false,
         needsReload,
         canLeave: minecraft > 0,
         link: link ?? (minecraft ? 'connected' : 'waiting')
       }
-    : { policy, minecraft: 0, refused: false, needsReload: false, canLeave: false }
+    : { policy, minecraft: 0, reloadWaits: false, needsReload: false, canLeave: false }
 }
 
 beforeEach(() => {
@@ -180,7 +180,7 @@ it('keeps a policy per project', async () => {
   expect(live.status()).toEqual({
     policy: 'manual',
     minecraft: 0,
-    refused: false,
+    reloadWaits: false,
     needsReload: false,
     canLeave: false,
     link: 'waiting'

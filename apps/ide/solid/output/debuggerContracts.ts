@@ -15,6 +15,7 @@ import type {
   WatchResult
 } from '../../app/workbench/debugger/scriptDebugger'
 import type { DebuggerShortcuts } from '../../app/workbench/debugger/debuggerActions'
+import type { MinecraftState } from '../minecraft/MinecraftConnection'
 import type { OutputTicket } from './contracts'
 
 export type DebuggerSettings = {
@@ -53,13 +54,17 @@ export type DebuggerSnapshot = DebuggerSettings &
     loadedPacks: string[] | null
     /** Debugging this pack takes joining the world again. */
     needsRejoin: boolean
-    /** Minecraft is connected to Salp, whether or not anyone debugs. */
-    minecraftConnected: boolean
+    /** Minecraft on this computer, whether or not anyone debugs. */
+    minecraft: MinecraftState & { connected: boolean; reloadWaits: boolean; error: string | null }
+    /** This computer's address in the local network. */
+    lanAddress: string | null
     configurationBusy: boolean
     configured: boolean
     mappingCount: number
     lastBuildFailed: boolean
     commandToCopy: string
+    /** The same for another device, whatever is chosen. */
+    remoteCommand: string
     frames: Frame[]
     selectedFrame: Frame | null
     scopes: Scope[]
@@ -77,10 +82,14 @@ export type DebuggerSnapshot = DebuggerSettings &
     history: string[]
   }
 export type PerformanceRequest = (
-  request: Extract<DebuggerRequest, { type: 'diagnostics' | 'enableClientDiagnostics' }>
-) => Promise<Extract<DebuggerResponse, { type: 'diagnostics' | 'clientDiagnostics' }>>
+  request: Extract<DebuggerRequest, { type: 'diagnostics' }>
+) => Promise<Extract<DebuggerResponse, { type: 'diagnostics' }>>
 export type DebuggerCommands = {
   performance: PerformanceRequest
+  /** Turn on the settings in Minecraft that connect its worlds to Salp. Resolves once tried. */
+  setUpMinecraft(): Promise<void>
+  /** Answer the debugger passcode Minecraft asks for. */
+  unlockMinecraft(passcode: string): void
   settings(ticket: OutputTicket, patch: Partial<DebuggerSettings>): void
   configure(
     ticket: OutputTicket,

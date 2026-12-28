@@ -22,6 +22,13 @@ fn wanted() -> [(&'static str, String); 4] {
         (PORT, MINECRAFT_LINK_PORT.to_string()),
     ]
 }
+/// What [`set_up_minecraft`] changes: that, and the client's own performance
+/// numbers. Worlds connect without those, so nobody is asked again for them.
+fn set_up() -> Vec<(&'static str, String)> {
+    let mut settings = wanted().to_vec();
+    settings.push(("serverbound_client_diagnostics_enabled", "1".into()));
+    settings
+}
 const AUTO_ATTACH: &str = "script_debugger_auto_attach";
 const PORT: &str = "script_debugger_port";
 
@@ -34,36 +41,23 @@ pub fn minecraft_setup() -> MinecraftSetup {
 /// nothing while it runs.
 pub fn set_up_minecraft() -> Result<MinecraftSetup> {
     let files = current_options_files();
-    let setup = setup_of(&files);
-    if !matches!(
-        setup,
-        MinecraftSetup::Needed | MinecraftSetup::OtherDebugger
-    ) {
-        return Ok(setup);
-    }
-    apply_options(&files, &wanted())
-}
-
-/// Opt in independently of auto-attach, even when another debugger owns the port.
-pub fn enable_client_diagnostics() -> Result<MinecraftSetup> {
-    apply_options(
-        &current_options_files(),
-        &[("serverbound_client_diagnostics_enabled", "1".into())],
-    )
-}
-
-fn apply_options(files: &[PathBuf], settings: &[(&str, String)]) -> Result<MinecraftSetup> {
-    if files.is_empty() {
+    if setup_of(&files) == MinecraftSetup::Unknown {
         return Ok(MinecraftSetup::Unknown);
+    }
+    let mut changes = Vec::new();
+    for file in &files {
+        if let Some(changed) = updated(&std::fs::read(file)?, &set_up()) {
+            changes.push((file, changed));
+        }
+    }
+    if changes.is_empty() {
+        return Ok(MinecraftSetup::Done);
     }
     if minecraft_runs()? {
         return Ok(MinecraftSetup::Running);
     }
-    for file in files {
-        let options = std::fs::read(file)?;
-        if let Some(changed) = updated(&options, settings) {
-            replace(file, &changed)?;
-        }
+    for (file, changed) in changes {
+        replace(file, &changed)?;
     }
     Ok(MinecraftSetup::Done)
 }
@@ -248,21 +242,19 @@ fn minecraft_runs() -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn client_diagnostics_preserves_debugger_and_other_options() {
-        let settings = [("serverbound_client_diagnostics_enabled", "1".into())];
-        let result = super::updated(
-            b"script_debugger_port:1234\r\nserverbound_client_diagnostics_enabled:0\r\n",
-            &settings,
-        )
-        .unwrap();
-        assert_eq!(
-            result,
-            b"script_debugger_port:1234\r\nserverbound_client_diagnostics_enabled:1\r\n"
-        );
-        assert!(super::updated(&result, &settings).is_none());
-    }
     use super::*;
+
+    #[test]
+    fn the_setup_adds_client_diagnostics_but_never_asks_for_them() {
+        let connects = connected(b"other:1\n").unwrap();
+        let all = updated(&connects, &set_up()).unwrap();
+        assert_eq!(
+            all.strip_prefix(connects.as_slice()),
+            Some(b"serverbound_client_diagnostics_enabled:1\n".as_slice())
+        );
+        assert_eq!(connected(&connects), None);
+        assert_eq!(updated(&all, &set_up()), None);
+    }
 
     #[test]
     fn changes_only_the_settings_that_connect_minecraft() {

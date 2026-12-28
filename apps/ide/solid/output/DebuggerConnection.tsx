@@ -1,6 +1,7 @@
-import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
+import { MINECRAFT_LINK_PORT, type MinecraftLinkState } from '@salpland/protocol'
 import { createSignal, Show } from 'solid-js'
 import { Button, Field, Input, NumberField, Popover, Select, Switch } from '@salpland/ui'
+import { MinecraftConnection } from '../minecraft/MinecraftConnection'
 import { useOutput } from './OutputContext'
 import type { DebuggerSettings } from './debuggerContracts'
 
@@ -43,28 +44,13 @@ export function DebuggerConnection() {
             ]}
           />
         </Field>
-        <Show when={debug().mode === 'listen'}>
-          <Field label="Where is Minecraft running?" size="sm">
-            <Select
-              size="sm"
-              value={debug().bindHost}
-              onValueChange={value => {
-                if (value === '127.0.0.1' || value === '0.0.0.0') update({ bindHost: value })
-              }}
-              options={[
-                { value: '127.0.0.1', label: 'On this computer' },
-                { value: '0.0.0.0', label: 'On another device or server' }
-              ]}
-            />
-          </Field>
-        </Show>
         <Show when={debug().mode === 'listen' && debug().bindHost === '0.0.0.0'}>
           <Field label="This computer’s network address" size="sm">
             <Input
               size="sm"
               value={debug().connectHost}
               onValueChange={connectHost => update({ connectHost })}
-              placeholder="192.168.1.20"
+              placeholder={debug().lanAddress ?? '192.168.1.20'}
             />
           </Field>
         </Show>
@@ -111,5 +97,53 @@ export function DebuggerConnection() {
         </Show>
       </div>
     </Popover>
+  )
+}
+
+/** Where the Minecraft to debug or measure runs. The debugger and Performance share the choice. */
+export function MinecraftPlace() {
+  const { state, current } = useOutput()
+  return (
+    <Select
+      size="sm"
+      class="w-44"
+      ariaLabel="Where Minecraft runs"
+      disabled={state().debugger.status !== 'idle'}
+      value={state().debugger.bindHost}
+      onValueChange={value => {
+        if (value === '127.0.0.1' || value === '0.0.0.0')
+          current()?.debugger.settings(state().revision, { bindHost: value })
+      }}
+      options={[
+        { value: '127.0.0.1', label: 'On this computer' },
+        { value: '0.0.0.0', label: 'On another device' }
+      ]}
+    />
+  )
+}
+
+/** The next step that connects the chosen Minecraft; `link` is what a waiting debugger sees. */
+export function MinecraftSteps(props: { link?: MinecraftLinkState | null }) {
+  const { state, current } = useOutput()
+  const debug = () => state().debugger
+  return (
+    <>
+      <MinecraftConnection
+        minecraft={{ ...debug().minecraft, link: props.link ?? debug().minecraft.link }}
+        remoteCommand={debug().bindHost === '0.0.0.0' ? debug().remoteCommand : null}
+        onSetUp={() => void current()?.debugger.setUpMinecraft()}
+        onUnlock={passcode => current()?.debugger.unlockMinecraft(passcode)}
+        onCopy={async text => {
+          if (!(await current()?.copy(state().revision, text))) throw new Error('Not copied')
+        }}
+      />
+      <Show when={debug().minecraft.error}>
+        {message => (
+          <p role="alert" class="text-xs text-[var(--salp-danger)]">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </>
   )
 }

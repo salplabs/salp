@@ -1013,8 +1013,9 @@ pub enum DebuggerRequest {
         collectors: Option<BTreeMap<String, bool>>,
         /// Suppress the schema when the client already has this stream revision.
         known_connection: Option<u32>,
+        /// Without a session: Minecraft runs on another device, not this computer.
+        remote: bool,
     },
-    EnableClientDiagnostics,
     Project {
         root_path: String,
         mode: BuildMode,
@@ -1130,11 +1131,10 @@ pub enum DebuggerResponse {
         schema: Option<RawJson>,
         frames: Vec<RawJson>,
     },
-    ClientDiagnostics {
-        setup: MinecraftSetup,
-    },
     Project {
         modules: Vec<DebuggerModule>,
+        /// Where Minecraft on another device reaches this computer.
+        lan_address: Option<String>,
     },
     Sources {
         maps: u32,
@@ -1173,7 +1173,6 @@ pub enum DebuggerResponse {
 }
 routes!(DebuggerRequest => DebuggerResponse {
     Diagnostics => Diagnostics,
-    EnableClientDiagnostics => ClientDiagnostics,
     Project => Project,
     LoadSources => Sources,
     Configure => Empty,

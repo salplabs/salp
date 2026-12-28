@@ -26,6 +26,15 @@ function fixture() {
     statusLabel: debug.statusLabel(),
     connected: debug.connected(),
     commandToCopy: debug.commandToCopy(),
+    remoteCommand: debug.remoteCommand(),
+    minecraft: {
+      link: null,
+      setup: 'needed',
+      games: ['Minecraft'],
+      connected: false,
+      reloadWaits: false,
+      error: null
+    },
     inspection: 0,
     shortcuts: debuggerShortcuts()
   }
@@ -137,6 +146,8 @@ function fixture() {
     },
     debugger: {
       performance: vi.fn(),
+      setUpMinecraft: vi.fn(async () => {}),
+      unlockMinecraft: vi.fn(),
       settings: vi.fn(),
       configure: vi.fn(),
       start: vi.fn(),
@@ -355,6 +366,36 @@ describe('native output presentation', () => {
           collectors: expect.objectContaining({ custom: true, entities: true })
         })
       )
+    )
+    view.unmount()
+    view.actions.remove()
+  })
+  it('shares the setup and the place of Minecraft between the debugger and Performance', async () => {
+    const { state, commands } = fixture()
+    vi.mocked(commands.debugger.performance).mockResolvedValue({
+      type: 'diagnostics',
+      connection: null,
+      schema: null,
+      frames: []
+    })
+    for (const tab of ['debugger', 'performance']) {
+      const view = mount(state, commands, tab)
+      fireEvent.click(await view.findByRole('button', { name: 'Set up Minecraft' }))
+      expect(view.getByRole('combobox', { name: 'Where Minecraft runs' })).toBeTruthy()
+      view.unmount()
+      view.actions.remove()
+    }
+    expect(commands.debugger.setUpMinecraft).toHaveBeenCalledTimes(2)
+    state.debugger = {
+      ...state.debugger,
+      bindHost: '0.0.0.0',
+      remoteCommand: '/script debugger connect 192.0.2.1 19155'
+    }
+    const view = mount(state, commands, 'performance')
+    expect(await view.findByText('/script debugger connect 192.0.2.1 19155')).toBeTruthy()
+    expect(view.queryByRole('button', { name: 'Set up Minecraft' })).toBeNull()
+    expect(commands.debugger.performance).toHaveBeenCalledWith(
+      expect.objectContaining({ remote: true })
     )
     view.unmount()
     view.actions.remove()

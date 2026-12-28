@@ -6,11 +6,17 @@ import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebug
 import type { DebuggerCommands, DebuggerSnapshot } from '../../output/debuggerContracts'
 import { outputData, type OutputScope } from './scope'
 
+/** Minecraft on this computer, which live reload, the debugger and Performance share. */
+export type MinecraftLink = {
+  state: () => DebuggerSnapshot['minecraft']
+  setUp: () => Promise<void>
+  unlock: (passcode: string) => void
+}
+
 export function useOutputDebugger(
   debug: ScriptDebugger,
   scope: OutputScope,
-  /** Minecraft is connected to Salp, whether or not anyone debugs. */
-  minecraftConnected: () => boolean
+  minecraft: MinecraftLink
 ) {
   const inspection = debug.inspectionRevision
   const keybindRevision = createSignal(0)
@@ -48,12 +54,14 @@ export function useOutputDebugger(
       link: debug.link(),
       loadedPacks: debug.loadedPacks(),
       needsRejoin: debug.needsRejoin(),
-      minecraftConnected: minecraftConnected(),
+      minecraft: minecraft.state(),
+      lanAddress: debug.lanAddress(),
       configurationBusy: debug.configurationBusy(),
       configured: debug.configured(),
       mappingCount: debug.mappingCount(),
       lastBuildFailed: debug.lastBuildFailed(),
       commandToCopy: debug.commandToCopy(),
+      remoteCommand: debug.remoteCommand(),
       frames: debug.frames(),
       selectedFrame: debug.selectedFrame(),
       scopes: debug.scopes(),
@@ -77,9 +85,11 @@ export function useOutputDebugger(
     async performance(request) {
       const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
       const result = await tauriServiceRequest({ domain: 'debugger', request })
-      if (result.type === 'diagnostics' || result.type === 'clientDiagnostics') return result
+      if (result.type === 'diagnostics') return result
       throw new Error('Unexpected diagnostics response')
     },
+    setUpMinecraft: () => minecraft.setUp(),
+    unlockMinecraft: passcode => minecraft.unlock(passcode),
     settings: (ticket, patch) =>
       run(ticket, () => {
         const accepted: Parameters<typeof debug.configureSettings>[0] = {}
