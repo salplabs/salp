@@ -23,7 +23,7 @@ function show(overrides: Partial<LiveReloadSnapshot> = {}) {
       policy: 'smart',
       link: 'waiting',
       minecraft: 0,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     },
@@ -38,9 +38,9 @@ function show(overrides: Partial<LiveReloadSnapshot> = {}) {
 
 it('shows the one-time setting, the command for an open world and the way to its setting', () => {
   const view = show()
-  expect(view.getByText('Turn on Attach Debugger on Load.')).toBeTruthy()
+  expect(view.getByText('Attach Debugger on Load')).toBeTruthy()
   expect(view.queryByText(/doesn’t build into Minecraft/)).toBeNull()
-  fireEvent.click(view.getByRole('button', { name: 'Copy command' }))
+  fireEvent.click(view.getByRole('button', { name: /^Copy/ }))
   expect(commands.copy).toHaveBeenCalledWith('/script debugger connect localhost 19155')
   fireEvent.click(view.getByRole('button', { name: 'Settings' }))
   expect(commands.openSettings).toHaveBeenCalledOnce()
@@ -53,7 +53,7 @@ it('says who is connected and when the port is taken', () => {
       policy: 'smart',
       link: 'connected',
       minecraft: 1,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     }
@@ -66,7 +66,7 @@ it('says who is connected and when the port is taken', () => {
       policy: 'smart',
       link: 'portInUse',
       minecraft: 0,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     }
@@ -81,7 +81,7 @@ it('asks for the passcode Minecraft requires', () => {
       policy: 'smart',
       link: 'passcodeNeeded',
       minecraft: 0,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     }
@@ -113,12 +113,12 @@ it('offers to turn reloading on while it is off', () => {
       policy: 'manual',
       link: 'waiting',
       minecraft: 0,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     }
   })
-  expect(view.getByText('Turn on Attach Debugger on Load.')).toBeTruthy()
+  expect(view.getByText('Attach Debugger on Load')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Turn on' }))
   expect(commands.turnOn).toHaveBeenCalledOnce()
   view.unmount()
@@ -130,12 +130,14 @@ it('explains and offers the setup, and waits while Minecraft runs', () => {
   expect(running.queryByRole('button', { name: 'Set up Minecraft' })).toBeNull()
   running.unmount()
   const view = show({ setup: 'needed' })
-  expect(view.getByText(/Salp turns on “Attach Debugger on Load”/)).toBeTruthy()
+  expect(
+    view.getByText(/Salp turns on “Attach Debugger on Load” and “Enable Client Diagnostics”/)
+  ).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Set up Minecraft' }))
   expect(commands.setUp).toHaveBeenCalledOnce()
   view.unmount()
   const done = show({ setup: 'done' })
-  expect(done.getByText(/Minecraft is set up/)).toBeTruthy()
+  expect(done.getByText(/It connects by itself/)).toBeTruthy()
   expect(done.queryByRole('button', { name: 'Set up Minecraft' })).toBeNull()
   done.unmount()
 })
@@ -153,7 +155,7 @@ it('asks before builds reload a world that may not test the project', () => {
       policy: 'smart',
       link: 'confirmWorld',
       minecraft: 1,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     }
@@ -163,30 +165,30 @@ it('asks before builds reload a world that may not test the project', () => {
   view.unmount()
 })
 
-it('says when Minecraft ignored a reload or a passcode', () => {
-  const refused = show({
+it('says when Minecraft waits with a reload or refused a passcode', () => {
+  const waits = show({
     status: {
       policy: 'smart',
       link: 'connected',
       minecraft: 1,
-      refused: true,
+      reloadWaits: true,
       needsReload: false,
       canLeave: false
     }
   })
-  expect(refused.getByText(/Couldn’t open the world again/)).toBeTruthy()
-  refused.unmount()
+  expect(waits.getByText(/Return to Minecraft and the world reloads/)).toBeTruthy()
+  waits.unmount()
   const wrong = show({
     status: {
       policy: 'smart',
       link: 'passcodeWrong',
       minecraft: 0,
-      refused: false,
+      reloadWaits: false,
       needsReload: false,
       canLeave: false
     }
   })
-  expect(wrong.getByText(/didn’t accept that passcode/)).toBeTruthy()
+  expect(wrong.getByText(/passcode is wrong/)).toBeTruthy()
   expect(wrong.getByLabelText('Debugger passcode')).toBeTruthy()
   wrong.unmount()
 })

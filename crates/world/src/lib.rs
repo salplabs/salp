@@ -56,7 +56,7 @@ mod world_save;
 mod world_wire;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use options::{enable_client_diagnostics, minecraft_setup, set_up_minecraft};
+pub use options::{minecraft_setup, set_up_minecraft};
 
 pub use chunk_preview::{
     build_chunk_preview, ChunkPreview, ChunkPreviewError, RawChunkRecord, MAX_QUADS_PER_PREVIEW,

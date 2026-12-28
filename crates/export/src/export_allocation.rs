@@ -37,6 +37,26 @@ struct Record {
     last: u64,
     sequence: u64,
 }
+/// The channels `ledger` has allocated versions on.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn channels(ledger: &str) -> Option<Vec<String>> {
+    let ledger: Ledger = serde_json::from_str(ledger).ok()?;
+    let labels: BTreeSet<_> = ledger
+        .records
+        .values()
+        .map(|record| &record.label)
+        .collect();
+    Some(
+        labels
+            .into_iter()
+            .map(|label| channel(label, &ledger.authority))
+            .collect(),
+    )
+}
+/// The channel a `label` has under one history, or one CI scope.
+fn channel(label: &str, authority: &str) -> String {
+    format!("{label}-{authority}")
+}
 /// One version for several archives, each with its own allocation.
 #[derive(Debug)]
 pub(crate) struct Reservation {
@@ -214,7 +234,7 @@ pub(crate) fn build_allocations(
     let authority = digest(format!("salp.export-scope.v1\0{scope}").as_bytes())[..32].to_owned();
     let version = Version {
         identity: ExportIdentity {
-            channel: format!("{label}-{authority}"),
+            channel: channel(label, &authority),
             version: decode(version),
         },
         authority,
@@ -441,7 +461,7 @@ fn advance(
     }
     let version = Version {
         identity: ExportIdentity {
-            channel: format!("{label}-{}", ledger.authority),
+            channel: channel(label, &ledger.authority),
             version: decode(version),
         },
         authority: ledger.authority.clone(),

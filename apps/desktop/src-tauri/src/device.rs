@@ -269,15 +269,24 @@ pub async fn live_reload_start(
     app: AppHandle,
     project_path: PathBuf,
 ) -> Result<LiveReloadStatus, AppError> {
-    let on_change = Arc::new(move || {
-        let _ = app.emit(LIVE_RELOAD_EVENT, ());
-    });
-    Ok(LiveReload::process().start(&project_path, on_change))
+    Ok(LiveReload::process().start(&project_path, tells(app)))
 }
 
+fn tells(app: AppHandle) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || {
+        let _ = app.emit(LIVE_RELOAD_EVENT, ());
+    })
+}
+
+/// How the connection does, from then on told with [`LIVE_RELOAD_EVENT`].
 #[tauri::command]
-pub async fn live_reload_status(project_path: PathBuf) -> Result<LiveReloadStatus, AppError> {
-    Ok(LiveReload::process().status(&project_path))
+pub async fn live_reload_status(
+    app: AppHandle,
+    project_path: PathBuf,
+) -> Result<LiveReloadStatus, AppError> {
+    let live_reload = LiveReload::process();
+    live_reload.on_change(tells(app));
+    Ok(live_reload.status(&project_path))
 }
 
 /// Remember what builds of the project do in Minecraft.

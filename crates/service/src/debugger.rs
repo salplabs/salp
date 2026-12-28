@@ -9,6 +9,7 @@ use connection::{Session, TIMEOUT};
 use salp_protocol::{DebuggerRequest, DebuggerResponse, HostError, JsonDocument};
 use serde_json::json;
 use std::{
+    net::{IpAddr, Ipv4Addr, UdpSocket},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -66,28 +67,25 @@ impl DebuggerSessions {
         request: DebuggerRequest,
     ) -> Result<DebuggerResponse, HostError> {
         match request {
-            DebuggerRequest::EnableClientDiagnostics => {
-                #[cfg(feature = "world")]
-                {
-                    let setup = tokio::task::spawn_blocking(salp_world::enable_client_diagnostics)
-                        .await
-                        .map_err(internal)?
-                        .map_err(internal)?;
-                    Ok(DebuggerResponse::ClientDiagnostics { setup })
-                }
-                #[cfg(not(feature = "world"))]
-                Err(invalid("Minecraft settings are unavailable"))
-            }
             DebuggerRequest::Diagnostics {
                 session_id,
                 collectors,
                 known_connection,
+                remote,
             } => {
+                // While someone watches, worlds can connect as for a debugger. One on
+                // this computer still can afterwards, so recording goes on after it
+                // reloads; the network can't.
+                if collectors.is_some() {
+                    self.link.watch(Some(remote));
+                } else if remote || self.link.watched_game(false).is_none() {
+                    self.link.watch(None);
+                }
                 let game = session_id
                     .as_deref()
                     .and_then(|id| self.get(id).ok())
                     .map(|op| op.session.clone())
-                    .or_else(|| self.link.only_game());
+                    .or_else(|| self.link.watched_game(remote));
                 match game.filter(|game| game.connected() && game.configured()) {
                     Some(game) => game.diagnostics(collectors, known_connection).await,
                     None => Ok(DebuggerResponse::Diagnostics {
@@ -127,6 +125,7 @@ impl DebuggerSessions {
                         .configure(target.as_deref(), passcode.as_deref())
                         .await?;
                 }
+                self.link.record(&session);
                 let response = attached(&session, id, session.requires_passcode);
                 reservation.publish(Mutex::new(Connection::Attached(session)))?;
                 Ok(response)
@@ -301,6 +300,7 @@ impl DebuggerSessions {
     }
     /// Detach every debugger, because the window they belong to is gone.
     pub(crate) async fn detach_all(&self) {
+        self.link.watch(None);
         for session_id in self.sessions.keys().unwrap_or_default() {
             let _ = self
                 .handle_session(DebuggerRequest::Detach { session_id })
@@ -332,11 +332,19 @@ impl DebuggerSessions {
     }
 }
 
+/// The address other devices reach this computer at: the one its default
+/// route leaves from. Connecting a UDP socket sends nothing.
+pub(crate) fn lan_address() -> Option<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
 fn attached(session: &Session, session_id: String, requires_passcode: bool) -> DebuggerResponse {
     DebuggerResponse::Attached {
         peer_address: session.peer.to_string(),
         session_id,
-        version: session.version,
         plugins: session.plugins.clone(),
         configured: session.configured(),
         target_module_uuid: session.target(),
@@ -362,10 +370,13 @@ pub(crate) async fn handle<H: crate::Host>(
             service.state.debugger.link.prefer(
                 modules
                     .iter()
-                    .map(|module| module.module_uuid.clone())
+                    .flat_map(|module| module.module_uuids.iter().cloned())
                     .collect(),
             );
-            Ok(DebuggerResponse::Project { modules })
+            Ok(DebuggerResponse::Project {
+                modules,
+                lan_address: lan_address().map(|address| address.to_string()),
+            })
         }
         DebuggerRequest::LoadSources {
             session_id,
@@ -396,7 +407,6 @@ pub(crate) async fn handle<H: crate::Host>(
             })
         }
         request @ (DebuggerRequest::Diagnostics { .. }
-        | DebuggerRequest::EnableClientDiagnostics
         | DebuggerRequest::Configure { .. }
         | DebuggerRequest::Join { .. }
         | DebuggerRequest::Attach { .. }

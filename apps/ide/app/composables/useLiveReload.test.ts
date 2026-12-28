@@ -25,6 +25,8 @@ let minecraft: number
 let needsReload: boolean
 let link: LiveReloadStatus['link']
 const toast = vi.fn()
+const debugging = createSignal(false)
+const debug = { connected: debugging[0], reloadWorld: vi.fn() }
 let notify: () => void
 const owners: ReturnType<typeof createLifetime>[] = []
 
@@ -40,12 +42,12 @@ const read = async (path: string): Promise<LiveReloadStatus> => {
     ? {
         policy,
         minecraft,
-        refused: false,
+        reloadWaits: false,
         needsReload,
         canLeave: minecraft > 0,
         link: link ?? (minecraft ? 'connected' : 'waiting')
       }
-    : { policy, minecraft: 0, refused: false, needsReload: false, canLeave: false }
+    : { policy, minecraft: 0, reloadWaits: false, needsReload: false, canLeave: false }
 }
 
 beforeEach(() => {
@@ -84,6 +86,7 @@ function setup(initial: { path?: string | null; reaches?: boolean } = {}) {
     useLiveReload({
       projectPath: path[0],
       reaches: reaches[0],
+      debugger: debug,
       notify: toast
     })
   )
@@ -180,7 +183,7 @@ it('keeps a policy per project', async () => {
   expect(live.status()).toEqual({
     policy: 'manual',
     minecraft: 0,
-    refused: false,
+    reloadWaits: false,
     needsReload: false,
     canLeave: false,
     link: 'waiting'
@@ -298,4 +301,25 @@ it('finishes the setup once Minecraft quits, and says so', async () => {
   expect(live.setup()).toBe('done')
   expect(toast).toHaveBeenCalledTimes(2)
   expect(toast).toHaveBeenLastCalledWith('Minecraft is set up', expect.any(String))
+})
+
+it('reloads a debugged game that builds don’t reach', async () => {
+  const { live, reaches } = setup({ reaches: false })
+  await settle()
+  expect(live.attention()).toBeNull()
+  debugging[1](true)
+  await settle()
+  expect(live.attention()).toEqual({ label: 'Reload World', action: 'work.reloadMinecraft' })
+  await live.reload()
+  expect(debug.reloadWorld).toHaveBeenCalledOnce()
+  expect(native.reloadMinecraft).not.toHaveBeenCalled()
+  // Live reload knows better what a game needs that it reaches.
+  minecraft = 1
+  reaches[1](true)
+  await settle()
+  expect(live.attention()).toBeNull()
+  native.reloadMinecraft.mockResolvedValueOnce({ reload: 'scripts', held: false })
+  await live.reload()
+  expect(native.reloadMinecraft).toHaveBeenCalledOnce()
+  debugging[1](false)
 })

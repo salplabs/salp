@@ -25,7 +25,16 @@ function fixture() {
     ...debug.snapshot(),
     statusLabel: debug.statusLabel(),
     connected: debug.connected(),
-    commandToCopy: debug.commandToCopy(),
+    listenCommand: debug.listenCommand(),
+    remoteCommand: debug.remoteCommand(),
+    minecraft: {
+      link: null,
+      setup: 'needed',
+      games: ['Minecraft'],
+      connected: false,
+      reloadWaits: false,
+      error: null
+    },
     inspection: 0,
     shortcuts: debuggerShortcuts()
   }
@@ -137,6 +146,8 @@ function fixture() {
     },
     debugger: {
       performance: vi.fn(),
+      setUpMinecraft: vi.fn(async () => {}),
+      unlockMinecraft: vi.fn(),
       settings: vi.fn(),
       configure: vi.fn(),
       start: vi.fn(),
@@ -144,6 +155,7 @@ function fixture() {
       finishConfiguration: vi.fn(),
       control: vi.fn(),
       reload: vi.fn(),
+      reloadWorld: vi.fn(),
       selectFrame: vi.fn(),
       loadChildren: vi.fn(),
       addWatch: vi.fn(),
@@ -215,7 +227,7 @@ function mount(initial: NativeOutputSnapshot, commands: NativeOutputCommands, in
   return { ...view, tab, publish, actions }
 }
 describe('native output presentation', () => {
-  it('subscribes only while Performance is visible and freezes samples on pause', async () => {
+  it('watches only while Performance is visible and not paused, and keeps its samples', async () => {
     const { state, commands } = fixture()
     const send = vi.mocked(commands.debugger.performance)
     send.mockResolvedValue({
@@ -248,17 +260,11 @@ describe('native output presentation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     flush()
     await vi.waitFor(() =>
-      expect(send).toHaveBeenCalledWith(
-        expect.objectContaining({
-          collectors: expect.objectContaining({
-            entities: false,
-            chunks: false,
-            new: false,
-            commands: false
-          })
-        })
-      )
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ collectors: null }))
     )
+    const calls = send.mock.calls.length
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(send).toHaveBeenCalledTimes(calls)
     expect(view.getByText('42')).toBeTruthy()
     fireEvent.keyDown(picker, { key: 'ArrowDown' })
     flush()
@@ -267,7 +273,7 @@ describe('native output presentation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     flush()
     await vi.waitFor(() =>
-      expect(send).toHaveBeenCalledWith(
+      expect(send).toHaveBeenLastCalledWith(
         expect.objectContaining({
           collectors: expect.objectContaining({ new: true, entities: true })
         })
@@ -277,6 +283,17 @@ describe('native output presentation', () => {
     flush()
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ collectors: null }))
     expect(view.actions.contains(picker)).toBe(false)
+    // Coming back shows the samples from before at once.
+    send.mockReturnValue(new Promise(() => {}))
+    view.tab('performance')
+    flush()
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Performance category' }), {
+      key: 'ArrowDown'
+    })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'World' }))
+    flush()
+    expect(view.getByText('42')).toBeTruthy()
     view.actions.remove()
     view.unmount()
   })
@@ -316,8 +333,6 @@ describe('native output presentation', () => {
     await choose('World')
     expect(view.getByText('42')).toBeTruthy()
     await choose('Timing')
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    flush()
     send.mockResolvedValue({ ...packet, connection: 2 })
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ knownConnection: 2 }))
@@ -326,6 +341,45 @@ describe('native output presentation', () => {
     expect(view.queryByText('42')).toBeNull()
     view.unmount()
     view.actions.remove()
+  })
+  it('shows the values under the pointer in every chart and holds new samples meanwhile', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
+    const { state, commands } = fixture()
+    const send = vi.mocked(commands.debugger.performance)
+    const frame = (tick: number, entities: number, loaded: number) => ({
+      event: {
+        type: 'StatEvent2',
+        tick,
+        stats: [
+          { name: 'entities', values: [entities] },
+          { name: 'chunks', children: [{ name: 'loaded', values: [loaded] }] }
+        ]
+      }
+    })
+    const packet = { type: 'diagnostics' as const, connection: 1, schema: null, frames: [] }
+    send
+      .mockResolvedValueOnce({ ...packet, frames: [frame(1, 71, 81), frame(21, 72, 82)] })
+      .mockResolvedValue(packet)
+    const view = mount(state, commands, 'performance')
+    await view.findByText('72')
+    const chart = view.getByLabelText('Entities')
+    fireEvent.pointerMove(chart, { clientX: 0, clientY: 0 })
+    flush()
+    const values = await screen.findByText('1s ago')
+    expect(values.parentElement!.textContent).toContain('71')
+    expect(view.getByText('81')).toBeTruthy()
+    send.mockResolvedValueOnce({ ...packet, frames: [frame(41, 73, 83)] })
+    const calls = send.mock.calls.length
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(calls + 1), 3000)
+    expect(view.queryByText('73')).toBeNull()
+    fireEvent.pointerLeave(chart)
+    flush()
+    expect(view.getByText('73')).toBeTruthy()
+    expect(view.getByText('83')).toBeTruthy()
+    expect(screen.queryByText('1s ago')).toBeNull()
+    view.unmount()
+    view.actions.remove()
+    width.mockRestore()
   })
   it('restores a custom category when the schema arrives after reconnecting', async () => {
     const { state, commands } = fixture()
@@ -346,7 +400,7 @@ describe('native output presentation', () => {
       .mockResolvedValueOnce({ ...packet, connection: null, schema: null })
       .mockResolvedValueOnce({ ...packet, connection: 2, schema: null })
       .mockResolvedValue({ ...packet, connection: 3 })
-    await view.findByText('Connect a Minecraft world')
+    await view.findByText('Set up Minecraft once')
     await view.findByRole('table', { name: 'Custom' }, { timeout: 2500 })
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(
@@ -355,6 +409,36 @@ describe('native output presentation', () => {
           collectors: expect.objectContaining({ custom: true, entities: true })
         })
       )
+    )
+    view.unmount()
+    view.actions.remove()
+  })
+  it('shares the setup and the place of Minecraft between the debugger and Performance', async () => {
+    const { state, commands } = fixture()
+    vi.mocked(commands.debugger.performance).mockResolvedValue({
+      type: 'diagnostics',
+      connection: null,
+      schema: null,
+      frames: []
+    })
+    for (const tab of ['debugger', 'performance']) {
+      const view = mount(state, commands, tab)
+      fireEvent.click(await view.findByRole('button', { name: 'Set up Minecraft' }))
+      expect(view.getByRole('radiogroup', { name: 'Where Minecraft runs' })).toBeTruthy()
+      view.unmount()
+      view.actions.remove()
+    }
+    expect(commands.debugger.setUpMinecraft).toHaveBeenCalledTimes(2)
+    state.debugger = {
+      ...state.debugger,
+      bindHost: '0.0.0.0',
+      remoteCommand: '/script debugger connect 192.0.2.1 19155'
+    }
+    const view = mount(state, commands, 'performance')
+    expect(await view.findByText('/script debugger connect 192.0.2.1 19155')).toBeTruthy()
+    expect(view.queryByRole('button', { name: 'Set up Minecraft' })).toBeNull()
+    expect(commands.debugger.performance).toHaveBeenCalledWith(
+      expect.objectContaining({ remote: true })
     )
     view.unmount()
     view.actions.remove()
@@ -573,7 +657,7 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
   })
-  it('requires remote debugger passcode confirmation and renders inspection/actions natively', () => {
+  it('requires remote debugger passcode confirmation and renders inspection/actions natively', async () => {
     const { state, commands } = fixture()
     state.debugger = {
       ...state.debugger,
@@ -622,9 +706,70 @@ describe('native output presentation', () => {
     })
     flush()
     expect(view.getByRole('tree', { name: 'Variables' }).textContent).toMatch(/count:\s*12/)
-    expect(view.getByRole('tree', { name: 'Watch expressions' }).textContent).toContain('24')
+    expect(view.getByRole('tree', { name: 'Variables' }).textContent).toMatch(/count \* 2:\s*24/)
+    fireEvent.click(view.actions.querySelector('[aria-label="Reload Minecraft"]')!)
+    flush()
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Reload World/ }))
+    await vi.waitFor(() =>
+      expect(commands.debugger.reloadWorld).toHaveBeenCalledWith(1, 'debug-one')
+    )
     fireEvent.click(view.actions.querySelector('[aria-label="Step Over"]')!)
     expect(commands.debugger.control).toHaveBeenCalledWith(1, 'debug-one', 'next')
+    view.unmount()
+    view.actions.remove()
+  })
+  it('gives a running game to the console and keeps still during a step', () => {
+    vi.useFakeTimers()
+    const { state, commands } = fixture()
+    const show = (status: 'running' | 'paused', frames = 0): NativeOutputSnapshot => ({
+      ...state,
+      debugger: {
+        ...state.debugger,
+        status,
+        statusLabel: status === 'paused' ? 'Paused on breakpoint' : 'Running',
+        connected: true,
+        sessionId: 'debug-one',
+        breakpoints: { 'BP/main.ts': [7] },
+        frames: Array.from({ length: frames }, (_, id) => ({
+          id,
+          name: 'tick',
+          filename: 'BP/main.ts',
+          line: 7,
+          column: 1
+        }))
+      }
+    })
+    const view = mount(show('running'), commands, 'debugger')
+    const publish = (next: NativeOutputSnapshot) => {
+      view.publish(next)
+      flush()
+    }
+    const inspected = () =>
+      !view
+        .getByLabelText('Variables', { selector: 'section' })
+        .parentElement!.classList.contains('hidden')
+    const steps = () => view.actions.querySelector('[aria-label="Step Over"]')
+    expect(inspected()).toBe(false)
+    expect(steps()).toBeNull()
+    publish(show('paused', 1))
+    expect(inspected()).toBe(true)
+    expect(view.getByText('Paused on breakpoint')).toBeTruthy()
+    // A step keeps the frames, and pauses again or runs on.
+    publish(show('running', 1))
+    expect(inspected()).toBe(true)
+    expect(steps()!.getAttribute('aria-disabled')).toBe('true')
+    vi.advanceTimersByTime(600)
+    flush()
+    expect(inspected()).toBe(false)
+    // Continuing clears them, so the console has the panel again at once.
+    publish(show('paused', 1))
+    publish(show('running'))
+    expect(inspected()).toBe(false)
+    vi.useRealTimers()
+    fireEvent.click(view.actions.querySelector('[aria-label="Breakpoints"]')!)
+    flush()
+    fireEvent.click(screen.getByRole('button', { name: 'main.ts:7' }))
+    expect(commands.debugger.openLocation).toHaveBeenCalledWith(1, 'BP/main.ts', 7)
     view.unmount()
     view.actions.remove()
   })

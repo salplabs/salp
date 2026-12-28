@@ -423,7 +423,16 @@ export type ContentLogResponse = { "type": "snapshot", paths: Array<string>, pat
 
 export type DebuggerCommand = "setBreakpoints" | "stackTrace" | "scopes" | "variables" | "evaluate" | "continue" | "pause" | "next" | "stepIn" | "stepOut" | "resume";
 
-export type DebuggerModule = { name: string, moduleUuid: string, packPath: string, outputPath: string | null, };
+export type DebuggerModule = {
+/**
+ * The pack's name as Minecraft shows it.
+ */
+name: string, moduleUuid: string,
+/**
+ * Every UUID the module may have in Minecraft: exports and the Dedicated
+ * Server get their own. Starts with [`Self::module_uuid`].
+ */
+moduleUuids: Array<string>, packPath: string, outputPath: string | null, };
 
 export type DebuggerPlugin = { name: string, moduleUuid: string, };
 
@@ -431,7 +440,11 @@ export type DebuggerRequest = { "type": "diagnostics", sessionId: string | null,
 /**
  * Suppress the schema when the client already has this stream revision.
  */
-knownConnection: number | null, } | { "type": "enableClientDiagnostics" } | { "type": "project", rootPath: string, mode: BuildMode,
+knownConnection: number | null,
+/**
+ * Without a session: Minecraft runs on another device, not this computer.
+ */
+remote: boolean, } | { "type": "project", rootPath: string, mode: BuildMode,
 /**
  * The build profile whose output Minecraft runs; the mode's own
  * profile without one.
@@ -450,7 +463,11 @@ remote: boolean,
  */
 rejoin: boolean, } | { "type": "attach", host: string, port: number, targetModuleUuid: string | null, passcode: string | null, } | { "type": "command", sessionId: string, command: DebuggerCommand, args: JsonDocument, } | { "type": "poll", sessionId: string, waitMs?: number | null, } | { "type": "runCommand", sessionId: string, command: string, } | { "type": "setPauseOnExceptions", sessionId: string, enabled: boolean, } | { "type": "detach", sessionId: string, };
 
-export type DebuggerResponse = { "type": "diagnostics", connection: number | null, schema: RawJson | null, frames: Array<RawJson>, } | { "type": "clientDiagnostics", setup: MinecraftSetup, } | { "type": "project", modules: Array<DebuggerModule>, } | { "type": "sources", maps: number, warnings: Array<string>, } | { "type": "waiting", sessionId: string, link: MinecraftLinkState,
+export type DebuggerResponse = { "type": "diagnostics", connection: number | null, schema: RawJson | null, frames: Array<RawJson>, } | { "type": "project", modules: Array<DebuggerModule>,
+/**
+ * Where Minecraft on another device reaches this computer.
+ */
+lanAddress: string | null, } | { "type": "sources", maps: number, warnings: Array<string>, } | { "type": "waiting", sessionId: string, link: MinecraftLinkState,
 /**
  * The script packs of a connected game that doesn't have the wanted ones.
  */
@@ -459,7 +476,7 @@ loadedPacks: Array<string> | null,
  * A game has them, but its connection debugs another pack or belongs
  * to another Salp process: it must join its world again.
  */
-needsRejoin: boolean, } | { "type": "attached", peerAddress: string, sessionId: string, version: number, plugins: Array<DebuggerPlugin>, configured: boolean,
+needsRejoin: boolean, } | { "type": "attached", peerAddress: string, sessionId: string, plugins: Array<DebuggerPlugin>, configured: boolean,
 /**
  * The script module it debugs, once configured.
  */
@@ -1539,9 +1556,10 @@ link?: MinecraftLinkState,
  */
 minecraft: number,
 /**
- * Salp couldn't make Minecraft open its world again, so the user must.
+ * Minecraft was asked to load its packs again and is still in its world.
+ * Paused in the background, it does that once its window is in front.
  */
-refused: boolean,
+reloadWaits: boolean,
 /**
  * Builds changed what only opening the world again loads, and wait for the
  * user to agree.
@@ -2592,7 +2610,6 @@ export const SERVICE_ROUTES = {
   },
   debugger: {
     diagnostics: ['diagnostics'],
-    enableClientDiagnostics: ['clientDiagnostics'],
     project: ['project'],
     loadSources: ['sources'],
     configure: ['empty'],

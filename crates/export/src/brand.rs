@@ -305,6 +305,16 @@ fn defines(text: &str, key: &str) -> bool {
         .any(|(name, _)| name == key)
 }
 
+/// What the language file `text` shows for `key`.
+pub fn translated<'t>(text: &'t str, key: &str) -> Option<&'t str> {
+    let (_, value) = text
+        .lines()
+        .filter_map(translation)
+        .find(|(name, _)| *name == key)?;
+    let name = value.split("\t#").next().unwrap_or(value).trim();
+    (!name.is_empty()).then_some(name)
+}
+
 fn translation(line: &str) -> Option<(&str, &str)> {
     let (key, value) = line.split_once('=')?;
     let key = key.trim_start_matches('\u{feff}').trim();

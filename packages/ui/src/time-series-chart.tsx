@@ -1,5 +1,6 @@
 import { createMemo, createSignal, createEffect, For, Show, onSettled } from 'solid-js'
-import { SeriesPlot, type TimeSeriesData, type TimeSeriesStyle } from './time-series'
+import { Portal } from '@solidjs/web'
+import { sampleAt, SeriesPlot, type TimeSeriesData, type TimeSeriesStyle } from './time-series'
 import { Icon } from './primitives'
 
 const palette = [
@@ -24,6 +25,9 @@ export type TimeSeriesChartProps = {
   secondsPerSample: number
   paused?: boolean
   colorOffset?: number
+  /** The tick to show the values of, for charts that are inspected together. */
+  cursor?: number | null
+  onCursorChange?(tick: number | null): void
 }
 
 export function TimeSeriesChart(props: TimeSeriesChartProps) {
@@ -32,7 +36,9 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   let bases = new Float64Array(0)
   const [width, setWidth] = createSignal(0)
   const [height, setHeight] = createSignal(0)
-  const [cursor, inspect] = createSignal<number | null>(null)
+  const [own, setOwn] = createSignal<number | null>(null)
+  /** Where the pointer is on screen, for the values beside it. */
+  const [pointer, setPointer] = createSignal<{ x: number; y: number } | null>(null)
   const variant = () => props.variant ?? 'line'
   const color = (i: number) => palette[(i + (props.colorOffset ?? 0)) % palette.length]!
   const plot = createMemo(() => {
@@ -130,24 +136,48 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       }
     }
   })
-  const offset = () => {
-    const position = cursor()
-    if (position === null) return 0
-    const span = props.data.end - props.data.start
-    return variant() === 'stacked-bar'
-      ? span - plot().plot.barIndex(position)
-      : Math.round((1 - position) * span)
+  const bars = () => variant() === 'stacked-bar'
+  /** The inspected tick, while the chart still shows it. */
+  const cursor = createMemo(() => {
+    const tick = props.cursor === undefined ? own() : props.cursor
+    return tick !== null && tick >= props.data.start && tick <= props.data.end ? tick : null
+  })
+  const inspect = (event: PointerEvent | null) => {
+    const position = event && width() ? Math.min(1, Math.max(0, event.offsetX / width())) : null
+    const current = plot()
+    const tick =
+      position === null ? null : current.plot.tickAt(current.data, position, width(), bars())
+    setPointer(event && tick !== null ? { x: event.clientX, y: event.clientY } : null)
+    setOwn(tick)
+    props.onCursorChange?.(tick)
   }
-  const slot = () => (props.data.end - offset()) % props.data.capacity
+  const tick = () => cursor() ?? props.data.end
   const headline = () =>
-    variant() === 'line' && props.data.columns.length === 1
-      ? props.data.columns[0]!.samples[slot()]!
-      : plot().plot.totals[slot()]!
+    sampleAt(
+      props.data,
+      variant() === 'line' && props.data.columns.length === 1
+        ? props.data.columns[0]!.samples
+        : plot().plot.totals,
+      tick()
+    )
+  const left = () => `${100 * plot().plot.positionOf(props.data, cursor()!, bars())}%`
+  /** Every series at the inspected tick, with where its line is. */
+  const inspected = createMemo(() => {
+    const at = cursor()
+    if (at === null) return []
+    let base = 0
+    return props.data.columns.map((series, i) => {
+      const value = sampleAt(props.data, series.samples, at)
+      const top = variant() === 'line' ? value : (base += value || 0)
+      return { label: series.label, value, color: `var(${color(i)})`, top }
+    })
+  })
+  const ago = () => props.data.end - tick()
   const duration = (samples: number) => {
     const s = samples * props.secondsPerSample
-    return s >= 60
-      ? formatMetric(Math.round(s / 6) / 10) + 'm'
-      : formatMetric(s >= 1 ? Math.round(s) : s) + 's'
+    if (s < 59.5) return formatMetric(s >= 10 ? Math.round(s) : s) + 's'
+    const whole = Math.round(s)
+    return `${Math.floor(whole / 60)}m` + (whole % 60 ? ` ${whole % 60}s` : '')
   }
   return (
     <>
@@ -186,14 +216,74 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
           ref={canvas}
           aria-label={props.title}
           class="absolute inset-0 size-full cursor-crosshair"
-          onPointerMove={e => inspect(Math.min(1, Math.max(0, e.offsetX / width())))}
+          onPointerMove={inspect}
           onPointerLeave={() => inspect(null)}
         />
         <Show when={cursor() !== null}>
           <div
             class="pointer-events-none absolute inset-y-0 border-l border-[var(--salp-text-muted)]"
-            style={{ left: cursor()! * 100 + '%' }}
+            style={{ left: left() }}
           />
+          <Show when={!bars()}>
+            <For each={inspected()}>
+              {series => (
+                <Show when={Number.isFinite(series.value)}>
+                  <span
+                    class="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--salp-surface)]"
+                    style={{
+                      left: left(),
+                      top: `${100 * (1 - series.top / plot().plot.max)}%`,
+                      background: series.color
+                    }}
+                  />
+                </Show>
+              )}
+            </For>
+          </Show>
+        </Show>
+        <Show when={cursor() !== null && pointer()}>
+          {at => (
+            <Portal>
+              <div
+                role="status"
+                class="pointer-events-none fixed z-50 min-w-28 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] px-2.5 py-1.5 text-2xs text-[var(--salp-text)] tabular-nums shadow-lg"
+                style={{
+                  left: `${at().x}px`,
+                  top: `${at().y}px`,
+                  transform: `translate(${at().x > window.innerWidth / 2 ? 'calc(-100% - 12px)' : '12px'}, ${at().y > window.innerHeight / 2 ? 'calc(-100% - 8px)' : '8px'})`
+                }}
+              >
+                <div class="mb-0.5 text-[var(--salp-text-muted)]">
+                  {ago() ? `${duration(ago())} ago` : 'Now'}
+                </div>
+                <For each={inspected().slice(0, 12)}>
+                  {series => (
+                    <div class="flex items-center gap-1.5">
+                      <span class="size-2 rounded-full" style={{ background: series.color }} />
+                      <span class="flex-1 pe-3">{series.label}</span>
+                      <strong class="font-semibold text-[var(--salp-text-highlighted)]">
+                        {formatMetric(series.value)}
+                      </strong>
+                      <Show when={props.unit}>
+                        <span class="text-[var(--salp-text-muted)]">{props.unit}</span>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+                <Show when={variant() !== 'line' && inspected().length > 1}>
+                  <div class="mt-0.5 flex gap-1.5 border-t border-[var(--salp-border)] pt-0.5">
+                    <span class="flex-1 pe-3">Total</span>
+                    <strong class="font-semibold text-[var(--salp-text-highlighted)]">
+                      {formatMetric(headline())}
+                    </strong>
+                    <Show when={props.unit}>
+                      <span class="text-[var(--salp-text-muted)]">{props.unit}</span>
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+            </Portal>
+          )}
         </Show>
         <Show when={props.target != null}>
           <div
@@ -208,22 +298,17 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       </div>
       <div class="ms-9 flex justify-between text-[10px] text-[var(--salp-text-muted)]">
         <span>−{duration(props.data.end - props.data.start)}</span>
-        <span>
-          {cursor() !== null ? '−' + duration(offset()) : props.paused ? 'Paused' : 'Now'}
-        </span>
+        <span>{props.paused ? 'Paused' : 'Now'}</span>
       </div>
       <Show when={props.data.columns.length > 1}>
         <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
           <For each={props.data.columns.slice()}>
             {(series, i) => (
               <span class="inline-flex items-center gap-1.5">
-                <span
-                  class="size-2 rounded-full"
-                  style={{ background: 'var(' + color(i()) + ')' }}
-                />
+                <span class="size-2 rounded-full" style={{ background: `var(${color(i())})` }} />
                 {series.label}
                 <span class="text-[var(--salp-text-muted)] tabular-nums">
-                  {formatMetric(series.samples[slot()]!)}
+                  {formatMetric(sampleAt(props.data, series.samples, tick()))}
                 </span>
               </span>
             )}

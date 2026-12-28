@@ -1013,8 +1013,9 @@ pub enum DebuggerRequest {
         collectors: Option<BTreeMap<String, bool>>,
         /// Suppress the schema when the client already has this stream revision.
         known_connection: Option<u32>,
+        /// Without a session: Minecraft runs on another device, not this computer.
+        remote: bool,
     },
-    EnableClientDiagnostics,
     Project {
         root_path: String,
         mode: BuildMode,
@@ -1130,11 +1131,10 @@ pub enum DebuggerResponse {
         schema: Option<RawJson>,
         frames: Vec<RawJson>,
     },
-    ClientDiagnostics {
-        setup: MinecraftSetup,
-    },
     Project {
         modules: Vec<DebuggerModule>,
+        /// Where Minecraft on another device reaches this computer.
+        lan_address: Option<String>,
     },
     Sources {
         maps: u32,
@@ -1152,7 +1152,6 @@ pub enum DebuggerResponse {
     Attached {
         peer_address: String,
         session_id: String,
-        version: u32,
         plugins: Vec<DebuggerPlugin>,
         configured: bool,
         /// The script module it debugs, once configured.
@@ -1173,7 +1172,6 @@ pub enum DebuggerResponse {
 }
 routes!(DebuggerRequest => DebuggerResponse {
     Diagnostics => Diagnostics,
-    EnableClientDiagnostics => ClientDiagnostics,
     Project => Project,
     LoadSources => Sources,
     Configure => Empty,
@@ -1197,8 +1195,12 @@ pub struct DebuggerPlugin {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DebuggerModule {
+    /// The pack's name as Minecraft shows it.
     pub name: String,
     pub module_uuid: String,
+    /// Every UUID the module may have in Minecraft: exports and the Dedicated
+    /// Server get their own. Starts with [`Self::module_uuid`].
+    pub module_uuids: Vec<String>,
     pub pack_path: String,
     pub output_path: Option<String>,
 }

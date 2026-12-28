@@ -13,7 +13,13 @@ import {
 afterEach(() => vi.useRealTimers())
 
 const MODULES = [
-  { name: 'Test', moduleUuid: 'script', packPath: 'BP', outputPath: 'target/dev/BP' }
+  {
+    name: 'Test',
+    moduleUuid: 'script',
+    moduleUuids: ['script'],
+    packPath: 'BP',
+    outputPath: 'target/dev/BP'
+  }
 ]
 const context = (overrides: Partial<SetupContext> = {}): SetupContext => ({
   project: () => ({ rootPath: '/project', mode: 'debug' }),
@@ -40,7 +46,6 @@ function fakeMinecraft(
         return {
           type: 'attached',
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
           configured: false,
           requiresPasscode: false,
@@ -50,7 +55,6 @@ function fakeMinecraft(
       case 'attach':
         return {
           sessionId: 'session',
-          version: 11,
           plugins: [{ name: 'Test', moduleUuid: 'script' }],
           configured: false,
           requiresPasscode: false,
@@ -107,7 +111,6 @@ describe('guided debugger session', () => {
       })
     )
     debug.setBreakpoints('BP/scripts/main.ts', [4])
-    expect(debug.commandToCopy()).toBe('/script debugger connect localhost 19155')
     await debug.start()
     await vi.advanceTimersByTimeAsync(1)
     expect(kinds(mc.requests)).toEqual([
@@ -283,6 +286,12 @@ describe('guided debugger session', () => {
     expect(mc.requests.filter(r => r.type !== 'poll')).toEqual([
       { type: 'runCommand', sessionId: 'session', command: 'reload' }
     ])
+    await debug.reloadWorld()
+    expect(mc.requests).toContainEqual({
+      type: 'runCommand',
+      sessionId: 'session',
+      command: 'reload all'
+    })
     await debug.dispose()
   })
 })
@@ -291,7 +300,6 @@ describe('the shared connection', () => {
   const attached = {
     type: 'attached',
     sessionId: 'session',
-    version: 11,
     plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
     configured: true,
     targetModuleUuid: 'SCRIPT',
@@ -408,6 +416,53 @@ describe('the shared connection', () => {
     await debug.dispose()
   })
 
+  it('debugs the project’s pack from an export, which has its own UUIDs', async () => {
+    vi.useFakeTimers()
+    const plugins = [
+      { name: 'Test [dev]', moduleUuid: 'EXPORTED' },
+      { name: 'Other', moduleUuid: 'other' }
+    ]
+    const mc = fakeMinecraft({
+      project: () => ({ modules: [{ ...MODULES[0]!, moduleUuids: ['script', 'exported'] }] }),
+      join: () => ({ ...attached, plugins, configured: false, targetModuleUuid: null })
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    expect(mc.requests[1]).toMatchObject({ targetModuleUuids: ['script', 'exported'] })
+    expect(mc.requests).toContainEqual(
+      expect.objectContaining({ type: 'configure', targetModuleUuid: 'EXPORTED' })
+    )
+    expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'EXPORTED' })
+    await debug.dispose()
+    expect(debug.snapshot().target).toBe('script')
+  })
+
+  it('debugs a pack it does not recognize only when asked to', async () => {
+    vi.useFakeTimers()
+    const plugins = [{ name: 'Elsewhere [dev]', moduleUuid: 'elsewhere' }]
+    const mc = fakeMinecraft({
+      join: request =>
+        request.type === 'join' && !request.targetModuleUuids.length
+          ? { ...attached, plugins, configured: false, targetModuleUuid: null }
+          : {
+              type: 'waiting',
+              sessionId: 'session',
+              link: 'connected',
+              loadedPacks: ['Elsewhere [dev]'],
+              needsRejoin: false
+            }
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(debug.snapshot().status).toBe('listening')
+    debug.debugLoadedPack()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'elsewhere' })
+    await debug.dispose()
+    expect(debug.snapshot().target).toBe('script')
+  })
+
   it('says why Minecraft is not attached while it waits', async () => {
     vi.useFakeTimers()
     const mc = fakeMinecraft({
@@ -517,10 +572,16 @@ describe('debugger setup', () => {
     const debug = createScriptDebugger(vi.fn(), vi.fn(), context({ build }))
     debug.configureSettings({ bindHost: '0.0.0.0' })
     await whenSettled()
-    expect(debug.commandToCopy()).toContain('<this computer’s address>')
+    expect(debug.remoteCommand()).toContain('<this computer’s address>')
     await debug.start()
     expect(build).not.toHaveBeenCalled()
     expect(debug.snapshot().error).toContain('network address')
+    debug.applyState({ lanAddress: '192.0.2.1' })
+    await whenSettled()
+    expect(debug.remoteCommand()).toBe('/script debugger connect 192.0.2.1 19155')
+    debug.configureSettings({ connectHost: 'localhost' })
+    await debug.start()
+    expect(build).not.toHaveBeenCalled()
   })
 
   it('persists connection settings and watches but never passcodes', async () => {
@@ -670,7 +731,6 @@ describe('debugger races', () => {
       join: () => ({
         type: 'attached',
         sessionId: 'session',
-        version: 11,
         plugins: [{ name: 'Test', moduleUuid: 'SCRIPT' }],
         configured: false,
         requiresPasscode: true,

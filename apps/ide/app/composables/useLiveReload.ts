@@ -23,7 +23,7 @@ function attentionOf(status: LiveReloadStatus, setup: MinecraftSetup | null): st
     case 'confirmWorld':
       return status.policy === 'manual' ? null : 'Reload this world?'
     case 'connected':
-      return status.refused ? 'Minecraft didn’t reload' : null
+      return status.reloadWaits ? 'Return to Minecraft to reload' : null
     default:
       return null
   }
@@ -41,6 +41,8 @@ export function useLiveReload(options: {
   projectPath: Accessor<string | null>
   /** Whether builds go into Minecraft on this computer. */
   reaches: Accessor<boolean>
+  /** A debugger that is attached to a game, maybe one that builds don't reach. */
+  debugger?: { connected(): boolean; reloadWorld(): unknown }
   /** Say what a reload the user asked for did. */
   notify?(title: string, description?: string): void
 }) {
@@ -121,10 +123,19 @@ export function useLiveReload(options: {
       if (previous?.path && previous.reaches && !(path && reaches))
         queue = queue.then(async () => (await runtime()).stopLiveReload()).catch(() => {})
       if (!path) return
-      if (reaches) void readSetup()
+      // Debugging and performance need Minecraft whatever the profile builds.
+      void readSetup()
       void (reaches ? start(path) : update(path, module => module.liveReloadStatus(path)))
     }
   )
+
+  /**
+   * Builds don't reload the game someone debugs, such as one on another device,
+   * so that's left to the user.
+   */
+  const debugsElsewhere = () =>
+    options.debugger?.connected() === true &&
+    !(options.reaches() && ['connected', 'confirmWorld'].includes(status[0]()?.link ?? ''))
 
   const native = createMemo(() => options.projectPath() !== null)
   createEffect(
@@ -139,7 +150,7 @@ export function useLiveReload(options: {
             const path = untrack(options.projectPath)
             if (path) void update(path, current => current.liveReloadStatus(path))
             // The user may also have changed it in the game.
-            if (untrack(options.reaches) || untrack(setup[0]) === 'running') void readSetup()
+            if (path || untrack(setup[0]) === 'running') void readSetup()
           })
         )
         .then(unlisten => {
@@ -177,6 +188,7 @@ export function useLiveReload(options: {
     connected: () => ['connected', 'confirmWorld'].includes(status[0]()?.link ?? ''),
     /** What the user should do so that Minecraft gets new builds; null when all is well. */
     attention: (): MinecraftAttention | null => {
+      if (debugsElsewhere()) return { label: 'Reload World', action: 'work.reloadMinecraft' }
       const current = status[0]()
       if (!options.reaches() || !current) return null
       const label = attentionOf(current, setup[0]())
@@ -189,6 +201,10 @@ export function useLiveReload(options: {
      * connect.
      */
     async reload(policy?: ReloadPolicy) {
+      if (untrack(debugsElsewhere)) {
+        await options.debugger?.reloadWorld()
+        return
+      }
       const path = untrack(options.projectPath)
       if (!path) return
       let failed: string | null = null
@@ -201,7 +217,10 @@ export function useLiveReload(options: {
               'Scripts are paused at a breakpoint.'
             )
           else if (asked.reload === 'packs')
-            options.notify?.('Reloading the world', 'Minecraft leaves it and opens it again.')
+            options.notify?.(
+              'Reloading the world',
+              'If Minecraft is paused in the background, that happens once you return to it.'
+            )
           else options.notify?.('Sent /reload to Minecraft')
           return
         }

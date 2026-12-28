@@ -66,6 +66,20 @@ export class TimeSeriesBuffer {
   }
 }
 
+/** Not every tick reports every value, so this takes the closest one within a second. */
+export function sampleAt(
+  { start, end, capacity }: TimeSeriesData,
+  samples: Float64Array,
+  tick: number
+) {
+  for (let distance = 0; distance <= 20; distance++)
+    for (const near of [tick - distance, tick + distance]) {
+      const value = samples[near % capacity]!
+      if (near >= start && near <= end && Number.isFinite(value)) return value
+    }
+  return NaN
+}
+
 export type TimeSeriesStyle = 'line' | 'stacked-line' | 'stacked-bar'
 
 // Pick actual samples, including the other series at the time of a spike.
@@ -148,6 +162,33 @@ export class SeriesPlot {
         if (low !== high) indices[this.length++] = Math.max(low, high) - start
       }
     }
+  }
+
+  /**
+   * The tick to inspect at `position`, 0 to 1. A pixel covers several ticks, so
+   * this takes the highest one under the pointer: a spike is one tick wide.
+   */
+  tickAt({ start, end }: TimeSeriesData, position: number, width: number, bars: boolean) {
+    if (end < start) return null
+    if (bars) return start + this.barIndex(position)
+    const { totals } = this
+    const center = Math.round(start + position * (end - start))
+    const reach = Math.ceil(((end - start) / Math.max(1, width)) * 1.5)
+    let best: number | null = null
+    for (let tick = Math.max(start, center - reach); tick <= Math.min(end, center + reach); tick++)
+      if (
+        Number.isFinite(totals[tick % totals.length]) &&
+        (best === null || totals[tick % totals.length]! > totals[best % totals.length]!)
+      )
+        best = tick
+    return best ?? center
+  }
+
+  /** Where `tick` is drawn, 0 to 1. */
+  positionOf({ start, end }: TimeSeriesData, tick: number, bars: boolean) {
+    if (!bars) return end === start ? 1 : (tick - start) / (end - start)
+    const bar = Math.floor(((tick - start) * this.length) / (end - start + 1))
+    return (bar + 0.5) / Math.max(1, this.length)
   }
 
   barIndex(position: number) {

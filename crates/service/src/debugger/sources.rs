@@ -8,6 +8,7 @@ use base64::Engine;
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_sourcemap::{SourceMap, Token};
 use salp_fs::{project_child, project_path, ProjectFs, ProjectFsExt};
+use salp_project_config::TargetName;
 use salp_protocol::{BuildMode, DebuggerModule, HostError};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -65,13 +66,22 @@ pub(super) async fn project<H: Host>(
             .get(path)
             .map(|(_, _, manifest)| manifest.as_bytes())
     });
+    let channels = channels(host, root);
     let mut modules = Vec::new();
     for (pack_path, pack, manifest) in manifests.values() {
         let (name, uuids) = script_modules(manifest)?;
+        if uuids.is_empty() {
+            continue;
+        }
+        let name = match name {
+            Some(name) => shown_name(&*source, pack, name, &config.name).await,
+            None => pack_path.to_string(),
+        };
         let compiled = resolved.resolve_primary(&config, &project_child(pack, "manifest.json"));
         modules.extend(uuids.into_iter().map(|module_uuid| {
             DebuggerModule {
-                name: name.clone().unwrap_or_else(|| pack_path.to_string()),
+                name: name.clone(),
+                module_uuids: identities(&module_uuid, &channels),
                 module_uuid,
                 pack_path: pack.to_string(),
                 output_path: compiled
@@ -85,6 +95,45 @@ pub(super) async fn project<H: Host>(
         output,
         source,
     })
+}
+/// The channels whose packs carry their own UUIDs: this computer's exports,
+/// and builds for the project's Dedicated Server.
+fn channels<H: Host>(host: &H, root: &str) -> Vec<String> {
+    let server = host
+        .target_resolver(root)
+        .identity(TargetName::Server)
+        .map(|identity| identity.ledger.into_std_path_buf());
+    host.export_ledger_path()
+        .ok()
+        .into_iter()
+        .chain(server)
+        .flat_map(|history| salp_export::channels(&history))
+        .collect()
+}
+/// The UUIDs of the module authored as `uuid`, on its own and in `channels`.
+fn identities(uuid: &str, channels: &[String]) -> Vec<String> {
+    let exported = channels
+        .iter()
+        .filter_map(|channel| salp_export::export_identity::channel_uuid(uuid, channel).ok());
+    std::iter::once(uuid.to_owned()).chain(exported).collect()
+}
+/// What Minecraft shows for the `name` in the manifest of `pack`, which is
+/// often a key of its language files. `project` stands in for a missing one.
+async fn shown_name(
+    source: &dyn ProjectFs,
+    pack: &Utf8Path,
+    name: String,
+    project: &str,
+) -> String {
+    let lang = source
+        .read_to_string(&project_child(pack, "texts/en_US.lang"))
+        .await
+        .unwrap_or_default();
+    match salp_export::translated(&lang, &name) {
+        Some(shown) => shown.to_owned(),
+        None if name == "pack.name" => project.to_owned(),
+        None => name,
+    }
 }
 /// A pack's name and the UUIDs of its script modules, from its manifest.
 pub(crate) fn script_modules(manifest: &str) -> Result<(Option<String>, Vec<String>), HostError> {
@@ -140,11 +189,19 @@ impl SourceMappings {
         project: ProjectSources,
         module_uuid: &str,
     ) -> Result<(Self, Vec<String>), HostError> {
-        let module = project
-            .modules
-            .iter()
-            .find(|m| m.module_uuid.eq_ignore_ascii_case(module_uuid))
-            .ok_or_else(|| invalid("The selected script module is not in this project"))?;
+        let module = project.modules.iter().find(|module| {
+            let mut uuids = module.module_uuids.iter();
+            uuids.any(|uuid| uuid.eq_ignore_ascii_case(module_uuid))
+        });
+        // The user can debug a pack Salp doesn't recognize, such as one
+        // exported on another computer.
+        let module = match (module, project.modules.as_slice()) {
+            (Some(module), _) | (None, [module]) => module,
+            (None, _) => {
+                let warning = "Salp can't tell which of this project's packs Minecraft runs, so breakpoints don't work.";
+                return Ok((Self::default(), vec![warning.into()]));
+            }
+        };
         let mut mappings = Self {
             maps: Vec::new(),
             index: BTreeMap::new(),
@@ -463,11 +520,9 @@ impl SourceMappings {
                     frame["line"].as_u64().unwrap_or(0) as u32,
                     frame["column"].as_u64().unwrap_or(0) as u32,
                 ) {
-                    frame["generatedLocation"] = serde_json::json!({"filename":remote,"line":frame["line"],"column":frame["column"]});
                     frame["filename"] = Value::String(pos.path);
                     frame["line"] = pos.line.into();
                     frame["column"] = pos.column.into();
-                    frame["mapped"] = true.into();
                 } else if self.pack.is_some() {
                     if let Some((source, _)) = self
                         .raw_files
@@ -556,6 +611,42 @@ mod tests {
         assert_eq!(frames[0]["line"], 2);
         assert_eq!(frames[0]["id"], 10);
         assert!(maps.generated("BP/scripts/main.ts", 99).is_empty());
+    }
+    /// Read what an export really writes, so both sides agree on its UUIDs.
+    #[tokio::test]
+    async fn exported_packs_are_recognized_and_named_like_in_minecraft() {
+        const MANIFEST: &str = r#"{"format_version":2,"header":{"name":"pack.name","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"script","uuid":"22222222-2222-4222-8222-222222222222","version":[1,0,0]}]}"#;
+        let host = MemHost::new(&[
+            ("config.json", CONFIG),
+            ("BP/manifest.json", MANIFEST),
+            ("BP/texts/en_US.lang", "pack.name=Blightbound\t# shown\n"),
+            ("target/packs/BP/scripts/main.js", "run();"),
+        ]);
+        let mut export = [("BP/manifest.json".to_owned(), MANIFEST.into())].into();
+        let ledger = crate::host::HostFs::export_ledger_path(&host).unwrap();
+        let (allocation, _) = salp_export::Channel {
+            label: "dev",
+            history: salp_export::History::File(&ledger),
+            minimum: None,
+        }
+        .assign_one(&export)
+        .unwrap();
+        salp_export::apply_identity(&mut export, &allocation).unwrap();
+        let exported = std::str::from_utf8(&export["BP/manifest.json"]).unwrap();
+        let exported = script_modules(exported).unwrap().1;
+
+        let project = project(&host, "/project", BuildMode::Debug, None)
+            .await
+            .unwrap();
+        let module = &project.modules[0];
+        assert_eq!(module.name, "Blightbound");
+        assert_eq!(
+            module.module_uuids,
+            [module.module_uuid.clone(), exported[0].clone()]
+        );
+        assert_ne!(module.module_uuid, exported[0]);
+        let (maps, _) = SourceMappings::load(project, &exported[0]).await.unwrap();
+        assert_eq!(maps.pack.as_deref(), Some("BP"));
     }
     #[tokio::test]
     async fn missing_maps_never_guess_bundled_or_typescript_lines() {

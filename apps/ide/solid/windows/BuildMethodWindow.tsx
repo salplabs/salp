@@ -1,7 +1,7 @@
 import { createSignal, Show } from 'solid-js'
 import { Button, Checkbox, ChoiceCards, Window } from '@salpland/ui'
 import { BUILD_METHODS, type BuildMethod } from '~/composables/useBuildMethod'
-import { AboutMinecraftConnection } from './AboutMinecraftConnection'
+import { AboutMinecraftConnection } from '../minecraft/AboutMinecraftConnection'
 import type { DeviceModel } from './deviceContracts'
 import { useWindowModel } from './useWindowModel'
 

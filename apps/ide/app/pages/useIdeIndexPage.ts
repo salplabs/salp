@@ -1183,6 +1183,7 @@ export function useIdeIndexPage() {
     }
   )
   const liveReload = useLiveReload({
+    debugger: scriptDebugger,
     projectPath: createMemo(() => {
       const project = workspace.project()
       return workspace.runtimeKind() === 'tauri' && project?.origin === 'native'

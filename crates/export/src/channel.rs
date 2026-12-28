@@ -149,6 +149,16 @@ fn unchanged(
         .then(|| previous.into_iter().cloned().collect()))
 }
 
+/// The channels of the version history at `path`, whose exports carry their
+/// own UUIDs. None without a readable history.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn channels(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|ledger| export_allocation::channels(&ledger))
+        .unwrap_or_default()
+}
+
 /// Give archive entries `allocation`'s identity: channel UUIDs for every pack
 /// and its version, with dependencies between the packs following them.
 pub fn apply_identity(files: &mut ArchiveFiles, allocation: &ExportAllocation) -> Result<()> {

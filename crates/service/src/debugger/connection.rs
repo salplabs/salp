@@ -27,27 +27,25 @@ const MAX_FRAME: usize = 8 * 1024 * 1024;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 /// A step that finds no more code to stop in lets scripts run on.
 const STEP_LIMIT: Duration = Duration::from_secs(1);
-/// How long Minecraft may take to leave its world. Reloads asked for meanwhile
-/// would get lost with the world.
-const LEAVE_LIMIT: Duration = Duration::from_millis(if cfg!(test) { 3_000 } else { 30_000 });
-/// How long a world that just connected may still be loading. Its link isn't
-/// followed until then.
-const LOAD_TIME: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 10_000 });
-/// How long a world that closes after Salp asked for that is opened again.
-const REJOIN_LIMIT: Duration = Duration::from_secs(60);
-
-/// A world Minecraft on this computer has open. Loading it is how its packs
-/// load again: only the host player may run `/reload all`, and a debugger's
-/// commands come from no player.
-pub(crate) trait World: Send + Sync {
-    /// Follow its link. In a world, Minecraft leaves that; from its menu, it
-    /// opens this one. Returns whether the link reached it.
-    fn load(&self) -> bool;
-    /// Differs once anything in its folder changed, such as when it is opened.
-    fn trace(&self) -> u64;
+const fn times(real: u64, test: u64) -> Duration {
+    Duration::from_millis(if cfg!(test) { test } else { real })
 }
-/// Finds the open world, if Salp can tell which it is.
-pub(crate) type FindWorld = Arc<dyn Fn() -> Option<Arc<dyn World>> + Send + Sync>;
+/// Loads every pack again: Minecraft leaves the world and opens it by itself.
+/// Only the host player may do that, and a debugger's commands come from no
+/// player. Dedicated servers ignore it.
+const RELOAD_PACKS: &str = "execute as @a run reload all";
+/// Minecraft that is still in its world this long after [`RELOAD_PACKS`] is
+/// paused in the background, and runs it once its window is in front again.
+const RELOAD_WAIT: Duration = times(5_000, 1_500);
+/// How long Minecraft may take to leave its world for good.
+const LEAVE_LIMIT: Duration = times(30_000, 3_000);
+/// How long a world that just connected may still be loading. Until then, it
+/// may have no player yet and doesn't close.
+const LOAD_TIME: Duration = times(10_000, 100);
+
+/// Makes Minecraft on this computer leave its open world, if Salp can tell
+/// which it is. Returns whether that reached it.
+pub(crate) type CloseWorld = Arc<dyn Fn() -> bool + Send + Sync>;
 
 type Pending = Arc<Mutex<HashMap<u32, oneshot::Sender<Result<Value, HostError>>>>>;
 type Answer = oneshot::Receiver<Result<Value, HostError>>;
@@ -191,12 +189,13 @@ struct Flow {
     pending: Option<PackReload>,
     /// What builds since the connection opened still need.
     stale: Option<PackReload>,
-    /// When Minecraft was asked to leave its world, to open it again.
-    rejoining: Option<Instant>,
+    /// When Minecraft was asked to load its packs again. The connection ends
+    /// once it does, and what builds until then is loaded with them.
+    reloading: Option<Instant>,
+    /// It didn't yet, so it most likely waits for its window to be in front.
+    waits: bool,
     /// The user wants out of the world. Nothing reloads it any more.
     leaving: bool,
-    /// It couldn't be asked or stayed there, so that is left to the user.
-    refused: bool,
 }
 
 /// The parts of a message that say whether it matters here. Minecraft streams
@@ -299,7 +298,7 @@ pub(crate) struct Session {
     pub(crate) peer: SocketAddr,
     pub(crate) loopback: bool,
     inbound: bool,
-    pub(crate) version: u32,
+    version: u32,
     pub(crate) plugins: Vec<DebuggerPlugin>,
     pub(crate) requires_passcode: bool,
     configured: Arc<AtomicBool>,
@@ -314,9 +313,7 @@ pub(crate) struct Session {
     subscription: tokio::sync::Mutex<Subscription>,
     sequence: AtomicU32,
     reader: JoinHandle<()>,
-    find_world: OnceLock<FindWorld>,
-    /// The world it was asked to leave.
-    world: Mutex<Option<Arc<dyn World>>>,
+    close_world: OnceLock<CloseWorld>,
     opened: Instant,
 }
 impl Drop for Session {
@@ -390,9 +387,9 @@ impl Session {
                     thread: None,
                     pending: None,
                     stale: None,
-                    rejoining: None,
+                    reloading: None,
+                    waits: false,
                     leaving: false,
-                    refused: false,
                 })
                 .0,
             ),
@@ -460,8 +457,7 @@ impl Session {
             subscription: Default::default(),
             sequence: AtomicU32::new(1),
             reader,
-            find_world: OnceLock::new(),
-            world: Mutex::default(),
+            close_world: OnceLock::new(),
             opened: Instant::now(),
         });
         tokio::spawn(supervise(
@@ -471,9 +467,9 @@ impl Session {
         Ok(session)
     }
 
-    /// Load packs again through the world `find` finds.
-    pub(crate) fn rejoin_with(&self, find: FindWorld) {
-        let _ = self.find_world.set(find);
+    /// Leave the world for good through `close`.
+    pub(crate) fn leave_with(&self, close: CloseWorld) {
+        let _ = self.close_world.set(close);
     }
     fn flow(&self) -> Flow {
         *self.inbox.flow.borrow()
@@ -687,22 +683,14 @@ impl Session {
         (events, connected)
     }
 
-    /// Whether the connection ended so that the packs load again, and what
-    /// builds since need. The user may do that whenever they like.
-    pub(crate) fn rejoin(&self) -> Option<Option<PackReload>> {
+    /// Whether the connection ended so that the packs load again.
+    pub(crate) fn rejoins(&self) -> bool {
         let flow = self.flow();
-        (!flow.leaving && (flow.refused || flow.rejoining.is_some())).then_some(flow.pending)
+        !flow.leaving && flow.reloading.is_some()
     }
-    /// The world Minecraft left because Salp asked, to open again now, and how
-    /// long it took to leave.
-    pub(crate) fn left_world(&self) -> Option<(Arc<dyn World>, Duration)> {
-        let took = self.flow().rejoining?.elapsed();
-        let world = self.world.lock().unwrap().take()?;
-        (took < REJOIN_LIMIT).then_some((world, took))
-    }
-    /// Whether the user must load the packs again.
-    pub(crate) fn refused(&self) -> bool {
-        self.flow().refused
+    /// Whether Minecraft loads its packs again only once the user returns to it.
+    pub(crate) fn waits(&self) -> bool {
+        self.flow().waits
     }
     /// Whether reloads wait for a debugger to continue.
     pub(crate) fn paused(&self) -> bool {
@@ -720,17 +708,41 @@ impl Session {
     /// A build needs `need` loaded again; `run` is what the project's policy
     /// makes of that.
     pub(crate) fn built(&self, need: PackReload, run: Option<PackReload>) {
-        self.inbox
-            .flow
-            .send_modify(|flow| flow.stale = flow.stale.max(Some(need)));
+        let mut covered = false;
+        self.inbox.flow.send_modify(|flow| {
+            covered = flow.reloading.is_some();
+            if !covered {
+                flow.stale = flow.stale.max(Some(need));
+            }
+        });
         match run {
-            Some(run) => self.ask_reload(run),
+            // Asking on each build would reload the world as often once the user is back.
+            Some(PackReload::Packs) if covered => {}
+            Some(run) => self.queue(run),
+            None if covered => {}
             None => self.tell_reload(need, "needed"),
         }
     }
-    /// Reload as soon as scripts run; while they are paused, the strongest
-    /// reload asked for waits until they continue.
+    /// Reload as soon as scripts run, also where Minecraft was asked already
+    /// and waits: the user may have missed that, or it got lost.
     pub(crate) fn ask_reload(&self, reload: PackReload) {
+        if reload == PackReload::Packs {
+            let mut asked = false;
+            self.inbox.flow.send_modify(|flow| {
+                if std::mem::take(&mut flow.waits) {
+                    flow.reloading = None;
+                }
+                asked = flow.reloading.is_some();
+            });
+            if asked {
+                return;
+            }
+        }
+        self.queue(reload);
+    }
+    /// While scripts are paused, the strongest reload asked for waits until
+    /// they continue.
+    fn queue(&self, reload: PackReload) {
         let mut held = false;
         self.inbox.flow.send_modify(|flow| {
             flow.pending = flow.pending.max(Some(reload));
@@ -740,32 +752,26 @@ impl Session {
             self.tell_reload(reload, "held");
         }
     }
+    /// Minecraft never says whether that worked.
     async fn reload(&self, reload: PackReload) -> Result<(), HostError> {
+        let packs = reload == PackReload::Packs;
         self.inbox.flow.send_modify(|flow| {
             flow.pending = flow.pending.filter(|pending| *pending > reload);
             flow.stale = flow.stale.filter(|stale| *stale > reload);
-            flow.refused = false;
-            flow.rejoining = (reload == PackReload::Packs).then(Instant::now);
-        });
-        if reload == PackReload::Packs {
-            if self.leave_world().await {
-                self.tell_reload(reload, "sent");
-                return Ok(());
+            if packs {
+                flow.reloading = Some(Instant::now());
+                flow.waits = false;
             }
-            self.inbox.flow.send_modify(|flow| flow.rejoining = None);
-        }
-        // Minecraft never says whether that worked.
-        self.send_command("reload").await?;
-        self.tell_reload(PackReload::Scripts, "sent");
-        if reload == PackReload::Packs {
-            self.refuse();
-        }
+        });
+        self.send_command(if packs { RELOAD_PACKS } else { "reload" })
+            .await?;
+        self.tell_reload(reload, "sent");
         Ok(())
     }
     /// Whether Minecraft can be asked to leave its world for good.
     pub(crate) fn can_leave(&self) -> bool {
         let flow = self.flow();
-        let busy = flow.leaving || (flow.rejoining.is_some() && !flow.refused);
+        let busy = flow.leaving || (flow.reloading.is_some() && !flow.waits);
         flow.connected && flow.phase == Phase::Running && !busy
     }
     /// Take Minecraft back to its menu. Returns whether it left the world.
@@ -777,7 +783,7 @@ impl Session {
         // A world that is still loading doesn't close.
         tokio::time::sleep_until(self.opened + LOAD_TIME).await;
         let mut flow = self.inbox.flow.subscribe();
-        let left = self.leave_world().await
+        let left = self.close_world().await
             && tokio::time::timeout(LEAVE_LIMIT, flow.wait_for(|flow| !flow.connected))
                 .await
                 .is_ok();
@@ -786,27 +792,22 @@ impl Session {
         }
         left
     }
-    /// Ask Minecraft to leave its world. Returns whether that reached it.
-    async fn leave_world(&self) -> bool {
-        let Some(find) = self.find_world.get().cloned() else {
+    async fn close_world(&self) -> bool {
+        let Some(close) = self.close_world.get().cloned() else {
             return false;
         };
         // Files and another program, so not on this thread.
-        let Ok(Some(world)) = tokio::task::spawn_blocking(move || find()).await else {
-            return false;
-        };
-        *self.world.lock().unwrap() = Some(world.clone());
-        tokio::task::spawn_blocking(move || world.load())
+        tokio::task::spawn_blocking(move || close())
             .await
             .unwrap_or(false)
     }
-    /// Loading the packs again is left to the user.
-    fn refuse(&self) {
+    /// Minecraft still has its packs to load.
+    fn wait_for_minecraft(&self) {
         self.inbox.flow.send_modify(|flow| {
-            flow.refused = true;
+            flow.waits = true;
             flow.stale = Some(PackReload::Packs);
         });
-        self.tell_reload(PackReload::Packs, "refused");
+        self.tell_reload(PackReload::Packs, "waiting");
     }
     /// Scripts were loaded again, however that happened.
     pub(crate) fn tell_reload(&self, reload: PackReload, state: &str) {
@@ -1034,14 +1035,14 @@ async fn supervise(session: Weak<Session>, mut changes: watch::Receiver<Flow>) {
         }
         let pending = flow.pending.filter(|_| !flow.leaving);
         let mut until = flow
-            .rejoining
-            .filter(|_| !flow.refused)
-            .map(|at| at + LEAVE_LIMIT);
+            .reloading
+            .filter(|_| !flow.waits)
+            .map(|at| at + RELOAD_WAIT);
         if until.is_some_and(|limit| limit <= Instant::now()) {
             let Some(session) = session.upgrade() else {
                 return;
             };
-            session.refuse();
+            session.wait_for_minecraft();
             continue;
         }
         match (flow.phase, pending) {
