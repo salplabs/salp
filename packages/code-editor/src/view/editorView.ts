@@ -1,5 +1,6 @@
 import { characterAt } from '../model/commands'
-import type { EditorModel, Update } from '../model/editorModel'
+import type { Update } from '../model/document'
+import type { EditorModel } from '../model/editorModel'
 import { PLAIN, runEnd } from '../language/tokens'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import { columnAt, offsetAt } from '../text/columns'
@@ -375,7 +376,7 @@ export class EditorView {
     const { lines, length } = this.model.text
     if (lines !== this.lineCount || !this.gutterWidth) {
       this.lineCount = lines
-      const loaded = length ? Math.min(1, length / this.model.expectedLength) : 1
+      const loaded = length ? Math.min(1, length / this.model.document.expectedLength) : 1
       // Never shrinks, because deleting and undoing would move the text back and forth.
       this.digits = Math.max(this.digits, Math.floor(Math.log10(lines / loaded)) + 1)
       const gutterWidth = Math.ceil(this.digits * this.charWidth) + GUTTER_PADDING

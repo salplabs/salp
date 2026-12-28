@@ -1,4 +1,4 @@
-import { appendText, type EditorModel } from '../src/index'
+import { appendText, type EditorDocument } from '../src/index'
 
 const entry = (index: number) =>
   `  "minecraft:thing_${index}": { "value": ${index}, "name": "entry ${index}", "on": true },`
@@ -29,26 +29,26 @@ const HEAD = `// A sample. Type /* in the line below: everything after it turns 
 /** Generates a sample part by part, like a file that is loading. */
 export async function loadSample(
   { size, singleLine }: Sample,
-  model: EditorModel,
+  document: EditorDocument,
   signal: AbortSignal,
   onProgress: (loaded: number, total: number) => void
 ): Promise<void> {
   let index = 0
-  model.expectedLength = size
-  if (!singleLine) appendText(model, HEAD)
-  while (model.text.length < size) {
+  document.expectedLength = size
+  if (!singleLine) appendText(document, HEAD)
+  while (document.text.length < size) {
     const lines: string[] = []
-    for (let length = 0; length < Math.min(PART, size - model.text.length);) {
+    for (let length = 0; length < Math.min(PART, size - document.text.length);) {
       const line = entry(index++)
       lines.push(line)
       length += line.length + 1
     }
     // The empty line ends the last one. Appending to the joined string would keep both in memory.
     lines.push('')
-    appendText(model, lines.join(singleLine ? ' ' : '\n'))
-    onProgress(model.text.length, size)
+    appendText(document, lines.join(singleLine ? ' ' : '\n'))
+    onProgress(document.text.length, size)
     await new Promise(resolve => setTimeout(resolve))
     signal.throwIfAborted()
   }
-  if (!singleLine) appendText(model, '  "end": true\n}\n')
+  if (!singleLine) appendText(document, '  "end": true\n}\n')
 }

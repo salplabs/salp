@@ -1,4 +1,4 @@
-import type { EditorModel } from '../model/editorModel'
+import type { EditorDocument } from '../model/document'
 import type { Text } from '../text/text'
 
 /** Small enough that taking in one part never delays a frame. */
@@ -17,7 +17,7 @@ export interface LoadOptions {
  */
 export async function loadFile(
   file: Blob,
-  model: EditorModel,
+  document: EditorDocument,
   { signal, onProgress }: LoadOptions = {}
 ): Promise<LineEnding> {
   const decoder = new TextDecoder()
@@ -26,7 +26,7 @@ export async function loadFile(
   const read = (offset: number) => file.slice(offset, offset + READ_SIZE).arrayBuffer()
   // The next part is read while this one is taken in.
   let next = read(0)
-  model.expectedLength = file.size
+  document.expectedLength = file.size
   for (let offset = 0; offset < file.size; offset += READ_SIZE) {
     const bytes = await next
     signal?.throwIfAborted()
@@ -42,17 +42,17 @@ export async function loadFile(
     if (heldReturn) part = part.slice(0, -1)
     if (!ending && part.includes('\n')) ending = part.includes('\r\n') ? '\r\n' : '\n'
     if (part.includes('\r')) part = part.replace(/\r\n?/g, '\n')
-    appendText(model, part)
+    appendText(document, part)
     onProgress?.(Math.min(file.size, offset + READ_SIZE), file.size)
   }
-  model.expectedLength = 0
+  document.expectedLength = 0
   return ending ?? '\n'
 }
 
-export function appendText(model: EditorModel, part: string): void {
-  const end = model.text.length
-  model.edit({
-    changes: [{ from: end, to: end, insert: model.text.create(part) }],
+export function appendText(document: EditorDocument, part: string): void {
+  const end = document.text.length
+  document.edit({
+    changes: [{ from: end, to: end, insert: document.text.create(part) }],
     history: false
   })
 }

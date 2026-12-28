@@ -12,13 +12,14 @@ import {
   typeText,
   wordAt
 } from './commands'
+import { EditorDocument } from './document'
 import { EditorModel } from './editorModel'
 import { mainRange, singleSelection } from './selection'
 
 /** Builds a model from text with `|` at each caret, and shows one in the same way. */
 function parse(marked: string): EditorModel {
   const parts = marked.split('|')
-  const model = new EditorModel(parts.join(''), json)
+  const model = new EditorModel(new EditorDocument(parts.join(''), json))
   let at = 0
   const ranges = parts.slice(0, -1).map(part => ({ anchor: (at += part.length), head: at }))
   model.select({ ranges, main: 0 })
@@ -61,7 +62,7 @@ it('deletes adjacent carets once', () => {
 })
 
 it('moves over whole characters and words', () => {
-  const { text } = new EditorModel('a👨‍👩‍👧b foo_bar: 1')
+  const { text } = new EditorModel(new EditorDocument('a👨‍👩‍👧b foo_bar: 1'))
   expect(moveByCharacter(text, 1, 1)).toBe(9)
   expect(moveByCharacter(text, 9, -1)).toBe(1)
   expect(moveByWord(text, 10, 1)).toBe(18)
@@ -78,7 +79,7 @@ it('remembers the column across short lines', () => {
 })
 
 it('indents and outdents selected lines', () => {
-  const model = new EditorModel('a\nb\nc')
+  const model = new EditorModel(new EditorDocument('a\nb\nc'))
   model.select(singleSelection(0, 4))
   indentSelection(model, '  ', false)
   expect(model.text.toString()).toBe('  a\n  b\nc')

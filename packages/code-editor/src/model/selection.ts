@@ -57,3 +57,16 @@ export function sameSelection(a: Selection, b: Selection): boolean {
     )
   )
 }
+
+/** Keeps positions from another version of a text inside of it. */
+export function clampSelection(selection: Selection, length: number): Selection {
+  const last = selection.ranges.at(-1)!
+  if (rangeTo(last) <= length) return selection
+  return createSelection(
+    selection.ranges.map(({ anchor, head }) => ({
+      anchor: Math.min(anchor, length),
+      head: Math.min(head, length)
+    })),
+    selection.main
+  )
+}

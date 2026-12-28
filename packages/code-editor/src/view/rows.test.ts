@@ -2,6 +2,7 @@
 import { expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
 import { runEnd, runRole, TOKEN_ROLES, TokenRuns } from '../language/tokens'
+import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { createPainter } from './painter'
 import { Rows } from './rows'
@@ -34,7 +35,7 @@ it('shows the same as a new page through random edits, scrolling and selections'
     return Math.floor((seed / 2 ** 32) * limit)
   }
   const pieces = ['x', '1', '"', '/*', '*/', '\n', '\n\n\n', '"key": true,\n', '// a\n', '']
-  const model = new EditorModel('{ "a": [1, 2], "b": "c" },\n'.repeat(60), json)
+  const model = new EditorModel(new EditorDocument('{ "a": [1, 2], "b": "c" },\n'.repeat(60), json))
   const container = document.createElement('div')
   const rows = new Rows(container, createPainter('spans'), json, 4)
   model.subscribe(update => rows.apply(update))

@@ -221,6 +221,12 @@ function treeOf(text: string, scan: FlowScanner): MaybeTree {
   return buildTree(leaves, 0, leaves.length)
 }
 
+function rescanTree(tree: Tree, scan: FlowScanner): Tree {
+  return isLeaf(tree)
+    ? cutLeaf(tree.chunk, tree.from, tree.length, scan)
+    : branch(rescanTree(tree.left, scan), rescanTree(tree.right, scan))
+}
+
 export interface Line {
   /** Zero-based line number. */
   readonly number: number
@@ -264,10 +270,16 @@ export class Text {
     return text ? new Text(treeOf(text, this.scan), this.scan, this.empty) : this.empty
   }
 
+  /** The same text for another lexer, sharing the characters. */
+  rescan(scan: FlowScanner): Text {
+    if (scan === this.scan) return this
+    const empty = new Text(null, scan)
+    return this.root ? new Text(rescanTree(this.root, scan), scan, empty) : empty
+  }
+
   replace(from: number, to: number, insert: Text): Text {
     this.checkRange(from, to)
-    if (insert.scan !== this.scan && insert.length)
-      throw new Error('Inserted text belongs to another language')
+    insert = insert.rescan(this.scan)
     if (this.root && insert.length < MERGE_SIZE) {
       const text = insert.root ? sliceTree(insert.root, 0, insert.length) : ''
       const edited = editLeaf(this.root, from, to, text, this.scan)

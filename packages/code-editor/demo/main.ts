@@ -1,5 +1,6 @@
 import {
   defaultPaintMode,
+  EditorDocument,
   EditorModel,
   EditorView,
   json,
@@ -80,8 +81,11 @@ const onProgress = (loaded: number, total: number) => {
 
 const openSample = () => {
   fileName = 'sample.json'
-  const next = new EditorModel('', json)
-  return open(signal => loadSample(SAMPLES[samplePicker.value]!, next, signal, onProgress), next)
+  const next = new EditorModel(new EditorDocument('', json))
+  return open(
+    signal => loadSample(SAMPLES[samplePicker.value]!, next.document, signal, onProgress),
+    next
+  )
 }
 
 samplePicker.addEventListener('change', openSample)
@@ -91,8 +95,8 @@ filePicker.addEventListener('change', () => {
   if (!file) return
   fileName = file.name
   const language = /\.(json|jsonc|material)$/i.test(file.name) ? json : plainText
-  const next = new EditorModel('', language)
-  void open(signal => loadFile(file, next, { signal, onProgress }), next)
+  const next = new EditorModel(new EditorDocument('', language))
+  void open(signal => loadFile(file, next.document, { signal, onProgress }), next)
 })
 lineField.addEventListener('change', () => {
   const line = Math.max(1, Math.min(lineField.valueAsNumber || 1, model.text.lines))

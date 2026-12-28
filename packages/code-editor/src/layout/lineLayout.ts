@@ -1,4 +1,4 @@
-import type { Update } from '../model/editorModel'
+import type { Update } from '../model/document'
 
 /** Something of its own height above or below a line, such as a comment. */
 export interface Block {
@@ -7,197 +7,216 @@ export interface Block {
   height: number
 }
 
-/** Numbers sorted by line, for lines that differ from the others. */
-class LineTable {
-  lines = new Int32Array(16)
-  values = new Int32Array(16)
-  length = 0
+/** Numbers per entry: its line, where the line starts, and what makes it different. */
+const FIELDS = 7
+const LINE = 0
+const TOP = 1
+/** Rows that the line wraps to. */
+const ROWS = 2
+/** Lines that are hidden below it, and the key of what they contain. */
+const HIDDEN = 3
+const FOLD = 4
+/** Height of the blocks above and below it. */
+const ABOVE = 5
+const BELOW = 6
 
-  /** Index of the first entry at or after a line. */
-  find(line: number): number {
-    let low = 0
-    let high = this.length
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (this.lines[middle]! < line) low = middle + 1
-      else high = middle
-    }
-    return low
-  }
-
-  get(line: number): number {
-    const index = this.find(line)
-    return index < this.length && this.lines[index] === line ? this.values[index]! : 0
-  }
-
-  /** Returns whether anything changed. A value of 0 removes the line. */
-  set(line: number, value: number): boolean {
-    const index = this.find(line)
-    const isKnown = index < this.length && this.lines[index] === line
-    if (isKnown ? this.values[index] === value : !value) return false
-    if (isKnown && value) this.values[index] = value
-    else if (isKnown) {
-      this.lines.copyWithin(index, index + 1, this.length)
-      this.values.copyWithin(index, index + 1, this.length)
-      this.length--
-    } else {
-      if (this.length === this.lines.length) {
-        const { lines, values } = this
-        this.lines = new Int32Array(this.length * 2)
-        this.values = new Int32Array(this.length * 2)
-        this.lines.set(lines)
-        this.values.set(values)
-      }
-      this.lines.copyWithin(index + 1, index, this.length)
-      this.values.copyWithin(index + 1, index, this.length)
-      this.lines[index] = line
-      this.values[index] = value
-      this.length++
-    }
-    return true
-  }
+/** What a folded line hides: entries that are relative to it, and their height. */
+interface Hidden {
+  readonly entries: Int32Array
+  readonly height: number
 }
 
 /**
- * Where each line is vertically. Most lines have the same height, so only the others are stored:
- * wrapped lines, lines that hide the ones below them, and lines with blocks. Everything else is
- * arithmetic, so a file of any size costs nothing here.
+ * Where each line is vertically. Only lines that differ from the others are stored: those that
+ * wrap, hide the lines below them, or have blocks. The rest is arithmetic, whatever the file size.
+ *
+ * The entries are in one array, sorted by line, with a gap where the last edit was. Those behind
+ * the gap count from the end of the document, so an edit does not have to touch any of them.
  */
 export class LineLayout {
-  /** Number of rows of each wrapped line. */
-  private readonly wraps = new LineTable()
-  /** Number of lines that each folded line hides below it. */
-  private readonly folds = new LineTable()
-  private blocks: Block[] = []
-
-  /** The lines above combined, without those that are hidden. Rebuilt when they change. */
-  private lines = new Int32Array(16)
-  /** By entry: where the line starts, where its text does, and where the next visible line does. */
-  private tops = new Float64Array(16)
-  private textTops = new Float64Array(16)
-  private ends = new Float64Array(16)
-  /** By entry: the next visible line. */
-  private following = new Int32Array(16)
+  private data = new Int32Array(16 * FIELDS)
   private count = 0
-  private isOutdated = false
-  /** Changes with every line that got another height. */
+  /** Index of the first entry behind the gap. */
+  private gap = 0
+  private readonly folds = new Map<number, Hidden>()
+  private lastFold = 0
+  private blocks: readonly Block[] = []
+  /** Height of all lines together. */
+  height: number
+  /** Changes whenever a line gets another height. */
   version = 0
 
   constructor(
     public lineHeight: number,
     public lineCount: number
-  ) {}
-
-  /** Height of all lines together. */
-  get height(): number {
-    return this.topOf(this.lineCount)
+  ) {
+    this.height = lineHeight * lineCount
   }
 
-  resize(lineHeight: number, lineCount: number): void {
-    if (lineHeight !== this.lineHeight) this.changed()
+  /** Starts over with another font, or another width for the lines. Folds stay. */
+  reset(lineHeight: number): void {
+    const folded: number[] = []
+    for (let index = 0; index < this.count; index++)
+      if (this.get(index, HIDDEN)) folded.push(this.get(index, LINE), this.get(index, HIDDEN))
+    this.count = this.gap = 0
+    this.folds.clear()
     this.lineHeight = lineHeight
-    this.lineCount = lineCount
+    this.height = lineHeight * this.lineCount
+    this.version++
+    this.setBlocks(this.blocks)
+    for (let at = 0; at < folded.length; at += 2) this.fold(folded[at]!, folded[at + 1]!)
   }
 
   setRows(line: number, rows: number): void {
-    if (this.wraps.set(line, rows > 1 ? rows : 0)) this.changed()
+    this.set(line, ROWS, rows)
   }
 
   rowsOf(line: number): number {
-    return this.wraps.length ? this.wraps.get(line) || 1 : 1
+    return this.valueOf(line, ROWS)
   }
 
-  /** Forgets how lines wrap, because the space for them changed. */
-  clearRows(): void {
-    if (!this.wraps.length) return
-    this.wraps.length = 0
-    this.changed()
+  /** Call this again after the height of a block changed. */
+  setBlocks(blocks: readonly Block[]): void {
+    for (const { line, isAbove } of this.blocks) this.set(line, isAbove ? ABOVE : BELOW, 0)
+    this.blocks = blocks
+    for (const block of blocks) this.place(block)
   }
 
-  /** Hides a number of lines below a line, or shows them again. */
+  /** Hides a number of lines below a line. */
   fold(line: number, hidden: number): void {
-    if (this.folds.set(line, hidden)) this.changed()
+    if (this.isHidden(line)) return
+    this.unfold(line)
+    let next = Math.min(line + 1 + hidden, this.lineCount)
+    const first = this.indexOf(line + 1)
+    // The last hidden line may hide more lines itself.
+    const inner = this.indexOf(next) - 1
+    if (inner >= first) next = Math.max(next, this.lineBelow(inner))
+    hidden = next - line - 1
+    if (hidden <= 0) return
+    // Blocks can come and go while they are hidden, so the entries are kept without them.
+    for (const block of this.blocks)
+      if (block.line > line && block.line < next)
+        this.set(block.line, block.isAbove ? ABOVE : BELOW, 0)
+    const last = this.indexOf(next)
+    const top = this.outerTopOf(line + 1)
+    const height = this.outerTopOf(next) - top
+    const entries = new Int32Array((last - first) * FIELDS)
+    for (let index = first, at = 0; index < last; index++, at += FIELDS) {
+      const from = this.offsetOf(index)
+      entries.set(this.data.subarray(from, from + FIELDS), at)
+      entries[at + LINE] = this.get(index, LINE) - line
+      entries[at + TOP] = this.get(index, TOP) - top
+    }
+    this.moveGap(first)
+    this.count -= last - first
+    this.height -= height
+    this.set(line, HIDDEN, hidden)
+    this.set(line, FOLD, ++this.lastFold)
+    this.folds.set(this.lastFold, { entries, height })
+  }
+
+  /** Shows the lines again that a line hides. */
+  unfold(line: number): void {
+    const key = this.valueOf(line, FOLD)
+    if (!key) return
+    const { entries, height } = this.folds.get(key)!
+    const next = line + 1 + this.hiddenBelow(line)
+    this.folds.delete(key)
+    this.set(line, FOLD, 0)
+    this.set(line, HIDDEN, 0)
+    const top = this.outerTopOf(line + 1)
+    const index = this.indexOf(line + 1)
+    const added = entries.length / FIELDS
+    this.moveGap(index)
+    this.reserve(added)
+    this.data.set(entries, index * FIELDS)
+    for (let at = index * FIELDS; at < (index + added) * FIELDS; at += FIELDS) {
+      this.data[at + LINE]! += line
+      this.data[at + TOP]! += top
+    }
+    this.gap += added
+    this.count += added
+    this.height += height
+    this.version++
+    for (const block of this.blocks) if (block.line > line && block.line < next) this.place(block)
   }
 
   /** How many lines are hidden below a line that is folded itself. */
   hiddenBelow(line: number): number {
-    return this.folds.length ? this.folds.get(line) : 0
-  }
-
-  get isFolded(): boolean {
-    return this.folds.length > 0
-  }
-
-  unfoldAll(): void {
-    if (!this.folds.length) return
-    this.folds.length = 0
-    this.changed()
+    return this.valueOf(line, HIDDEN)
   }
 
   /** Shows a line by opening every fold that hides it. */
   reveal(line: number): void {
-    const { folds } = this
-    for (let index = folds.find(line) - 1; index >= 0; index--)
-      if (folds.lines[index]! + folds.values[index]! >= line) this.fold(folds.lines[index]!, 0)
+    while (this.isHidden(line)) this.unfold(this.visibleLine(line))
   }
 
-  /** The blocks have to be sorted by line. Call this again after the height of one changed. */
-  setBlocks(blocks: Block[]): void {
-    if (!blocks.length && !this.blocks.length) return
-    this.blocks = blocks
-    this.changed()
+  unfoldAll(): void {
+    for (let index = 0; index < this.count; index++)
+      if (this.get(index, HIDDEN)) this.unfold(this.get(index--, LINE))
   }
 
   /** Moves everything along with the lines of the text. */
   apply({ before, changes }: Update): void {
     for (let index = changes.length - 1; index >= 0; index--) {
       const { from, to, insert } = changes[index]!
-      if (!this.wraps.length && !this.folds.length && !this.blocks.length) break
+      const inserted = insert.lines - 1
+      if (from === to && !inserted && !this.folds.size) continue
       const first = before.lineAt(from)
       const last = from === to ? first : before.lineAt(to)
-      const added = insert.lines - 1 - (last - first)
-      if (last === first && !added) continue
-      this.moveWraps(first, last, added)
-      this.moveFolds(first, last, added)
+      const isSplit = inserted > 0 || last > first
+      if (this.folds.size) this.openAround(first, last, isSplit)
+      if (!isSplit) continue
+      const top = this.outerTopOf(first + 1)
+      const bottom = this.outerTopOf(last + 1)
+      const next = this.indexOf(last + 1)
+      // From here on, all entries below count from the end.
+      this.moveGap(this.indexOf(first + 1))
+      this.count -= next - this.gap
+      this.lineCount += inserted - (last - first)
+      this.height += inserted * this.lineHeight - (bottom - top)
+      this.version++
       for (const block of this.blocks)
-        if (block.line > last) block.line += added
-        else if (block.line > first) block.line = first
-      this.changed()
+        if (block.line > last) block.line += inserted - (last - first)
+        else if (block.line > first) {
+          block.line = first
+          this.place(block)
+        }
     }
   }
 
   /** Where the text of a line starts. A hidden line is where the line is that hides it. */
   topOf(line: number): number {
-    if (this.isOutdated) this.rebuild()
     const index = this.entryBefore(line)
     if (index < 0) return line * this.lineHeight
-    if (this.lines[index] === line || line < this.following[index]!) return this.textTops[index]!
-    return this.ends[index]! + (line - this.following[index]!) * this.lineHeight
+    const next = this.lineBelow(index)
+    return line < next
+      ? this.get(index, TOP) + this.get(index, ABOVE)
+      : this.bottomOf(index) + (line - next) * this.lineHeight
   }
 
   /** Where the space of a line starts, which includes the blocks above it. */
   outerTopOf(line: number): number {
-    if (this.isOutdated) this.rebuild()
-    const index = this.entryBefore(line)
-    return index >= 0 && this.lines[index] === line ? this.tops[index]! : this.topOf(line)
+    return this.topOf(line) - this.valueOf(line, ABOVE)
   }
 
   /** The visible line at a vertical position. */
   lineAt(y: number): number {
-    if (this.isOutdated) this.rebuild()
     let low = 0
     let high = this.count
     while (low < high) {
       const middle = (low + high) >> 1
-      if (this.tops[middle]! <= y) low = middle + 1
+      if (this.get(middle, TOP) <= y) low = middle + 1
       else high = middle
     }
     const index = low - 1
-    let line: number
-    if (index < 0) line = Math.floor(y / this.lineHeight)
-    else if (y < this.ends[index]!) return this.lines[index]!
-    else line = this.following[index]! + Math.floor((y - this.ends[index]!) / this.lineHeight)
-    return Math.max(0, Math.min(line, this.lastVisible))
+    let line = Math.floor(y / this.lineHeight)
+    if (index >= 0) {
+      const bottom = this.bottomOf(index)
+      if (y < bottom) return this.get(index, LINE)
+      line = this.lineBelow(index) + Math.floor((y - bottom) / this.lineHeight)
+    }
+    return line < this.lineCount ? Math.max(0, line) : this.visibleLine(this.lineCount - 1)
   }
 
   isHidden(line: number): boolean {
@@ -206,128 +225,144 @@ export class LineLayout {
 
   /** The line itself, or the one that hides it. */
   visibleLine(line: number): number {
-    if (!this.folds.length) return line
-    if (this.isOutdated) this.rebuild()
+    if (!this.folds.size) return line
     const index = this.entryBefore(line)
-    return index >= 0 && line < this.following[index]! ? this.lines[index]! : line
-  }
-
-  nextLine(line: number): number {
-    if (!this.folds.length) return line + 1
-    if (this.isOutdated) this.rebuild()
-    const index = this.entryBefore(line)
-    return index >= 0 && line < this.following[index]! ? this.following[index]! : line + 1
+    return index >= 0 && line < this.lineBelow(index) ? this.get(index, LINE) : line
   }
 
   /** The visible line that is a number of visible lines away, or -1 or `lineCount` beyond them. */
   moveBy(line: number, lines: number): number {
-    if (!this.folds.length) return Math.max(-1, Math.min(line + lines, this.lineCount))
-    for (; lines > 0 && line < this.lineCount; lines--) line = this.nextLine(line)
-    for (; lines < 0 && line >= 0; lines++) line = line ? this.visibleLine(line - 1) : -1
-    return Math.min(line, this.lineCount)
+    if (this.folds.size) {
+      for (; lines > 0 && line < this.lineCount; lines--) line += 1 + this.hiddenBelow(line)
+      for (; lines < 0 && line >= 0; lines++) line = line ? this.visibleLine(line - 1) : -1
+    }
+    return Math.max(-1, Math.min(line + lines, this.lineCount))
   }
 
-  private get lastVisible(): number {
-    return this.visibleLine(this.lineCount - 1)
+  /** Opens folds that hide part of an edit, and those of lines that it splits or joins. */
+  private openAround(first: number, last: number, isSplit: boolean): void {
+    this.reveal(first)
+    if (!isSplit) return
+    this.unfold(first)
+    for (let index = this.indexOf(first + 1); index < this.count; index++) {
+      const line = this.get(index, LINE)
+      if (line > last) return
+      if (this.get(index, HIDDEN)) {
+        this.unfold(line)
+        // Without its fold, the line may no longer need an entry.
+        index--
+      }
+    }
+  }
+
+  private place({ line, isAbove, height }: Block): void {
+    const field = isAbove ? ABOVE : BELOW
+    if (!this.isHidden(line)) this.set(line, field, this.valueOf(line, field) + height)
+  }
+
+  private valueOf(line: number, field: number): number {
+    const index = this.entryBefore(line)
+    return index >= 0 && this.get(index, LINE) === line
+      ? this.get(index, field)
+      : Number(field === ROWS)
+  }
+
+  private set(line: number, field: number, value: number): void {
+    const index = this.indexOf(line)
+    const isKnown = index < this.count && this.get(index, LINE) === line
+    const old = isKnown ? this.get(index, field) : Number(field === ROWS)
+    if (value === old || (!isKnown && this.isHidden(line))) return
+    const { data } = this
+    if (isKnown) this.moveGap(index + 1)
+    else {
+      const top = this.outerTopOf(line)
+      this.moveGap(index)
+      this.reserve(1)
+      this.data.fill(0, index * FIELDS, (index + 1) * FIELDS)
+      this.data[index * FIELDS + LINE] = line
+      this.data[index * FIELDS + TOP] = top
+      this.data[index * FIELDS + ROWS] = 1
+      this.gap++
+      this.count++
+    }
+    const at = index * FIELDS
+    this.data[at + field] = value
+    if (field === ROWS) this.height += (value - old) * this.lineHeight
+    else if (field === ABOVE || field === BELOW) this.height += value - old
+    this.version++
+    const isDefault =
+      data === this.data &&
+      data[at + ROWS] === 1 &&
+      !(data[at + HIDDEN]! | data[at + FOLD]! | data[at + ABOVE]! | data[at + BELOW]!)
+    if (isDefault) {
+      this.gap--
+      this.count--
+    }
+  }
+
+  private offsetOf(index: number): number {
+    return index < this.gap ? index * FIELDS : this.data.length - (this.count - index) * FIELDS
+  }
+
+  private get(index: number, field: number): number {
+    const value = this.data[this.offsetOf(index) + field]!
+    if (index < this.gap || field > TOP) return value
+    return (field === LINE ? this.lineCount : this.height) - value
+  }
+
+  /** The next visible line below that of an entry, and where its space starts. */
+  private lineBelow(index: number): number {
+    return this.get(index, LINE) + this.get(index, HIDDEN) + 1
+  }
+
+  private bottomOf(index: number): number {
+    return (
+      this.get(index, TOP) +
+      this.get(index, ABOVE) +
+      this.get(index, ROWS) * this.lineHeight +
+      this.get(index, BELOW)
+    )
+  }
+
+  /** Index of the first entry at or after a line. */
+  private indexOf(line: number): number {
+    let low = 0
+    let high = this.count
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (this.get(middle, LINE) < line) low = middle + 1
+      else high = middle
+    }
+    return low
   }
 
   /** The last entry at or before a line, or -1. */
   private entryBefore(line: number): number {
-    const { lines, count } = this
-    if (!count || lines[0]! > line) return -1
-    let low = 1
-    let high = count
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (lines[middle]! <= line) low = middle + 1
-      else high = middle
-    }
-    return low - 1
+    return this.count ? this.indexOf(line + 1) - 1 : -1
   }
 
-  private changed(): void {
-    this.isOutdated = true
-    this.version++
+  private reserve(added: number): void {
+    const { data, count, gap } = this
+    if ((count + added) * FIELDS <= data.length) return
+    const behind = (count - gap) * FIELDS
+    this.data = new Int32Array((count + added) * 2 * FIELDS)
+    this.data.set(data.subarray(0, gap * FIELDS))
+    this.data.set(data.subarray(data.length - behind), this.data.length - behind)
   }
 
-  private moveWraps(first: number, last: number, added: number): void {
-    const { lines, values, length } = this.wraps
-    let kept = this.wraps.find(first)
-    for (let index = kept; index < length; index++) {
-      const line = lines[index]!
-      // The first line is measured again, but keeps its height until then.
-      if (line > first && line <= last) continue
-      lines[kept] = line > last ? line + added : line
-      values[kept++] = values[index]!
+  private moveGap(to: number): void {
+    const { data, gap } = this
+    if (to === gap) return
+    const from = this.offsetOf(Math.min(to, gap))
+    const isDown = to > gap
+    const size = Math.abs(to - gap) * FIELDS
+    const source = isDown ? this.offsetOf(gap) : from
+    this.gap = to
+    const target = isDown ? gap * FIELDS : this.offsetOf(to)
+    data.copyWithin(target, source, source + size)
+    for (let at = target; at < target + size; at += FIELDS) {
+      data[at + LINE] = this.lineCount - data[at + LINE]!
+      data[at + TOP] = this.height - data[at + TOP]!
     }
-    this.wraps.length = kept
-  }
-
-  private moveFolds(first: number, last: number, added: number): void {
-    const { lines, values, length } = this.folds
-    let kept = 0
-    for (let index = 0; index < length; index++) {
-      let line = lines[index]!
-      let hidden = values[index]!
-      if (line > last) line += added
-      else if (line >= first) {
-        // Splitting or joining the folded line itself opens it.
-        continue
-      } else if (line + hidden >= first) {
-        // An edit across the end of a fold opens it. One inside of it changes what it hides.
-        if (line + hidden < last || hidden + added <= 0) continue
-        hidden += added
-      }
-      lines[kept] = line
-      values[kept++] = hidden
-    }
-    this.folds.length = kept
-  }
-
-  private rebuild(): void {
-    this.isOutdated = false
-    const { wraps, folds, blocks, lineHeight } = this
-    const most = wraps.length + folds.length + blocks.length
-    if (most > this.lines.length) {
-      const size = most * 2
-      this.lines = new Int32Array(size)
-      this.following = new Int32Array(size)
-      this.tops = new Float64Array(size)
-      this.textTops = new Float64Array(size)
-      this.ends = new Float64Array(size)
-    }
-    let wrap = 0
-    let fold = 0
-    let block = 0
-    let count = 0
-    /** The next visible line after the last entry, and where it starts. */
-    let next = 0
-    let y = 0
-    while (true) {
-      while (wrap < wraps.length && wraps.lines[wrap]! < next) wrap++
-      while (fold < folds.length && folds.lines[fold]! < next) fold++
-      while (block < blocks.length && blocks[block]!.line < next) block++
-      const line = Math.min(
-        wrap < wraps.length ? wraps.lines[wrap]! : Infinity,
-        fold < folds.length ? folds.lines[fold]! : Infinity,
-        block < blocks.length ? blocks[block]!.line : Infinity
-      )
-      if (line === Infinity) break
-      y += (line - next) * lineHeight
-      let above = 0
-      let below = 0
-      for (; block < blocks.length && blocks[block]!.line === line; block++)
-        if (blocks[block]!.isAbove) above += blocks[block]!.height
-        else below += blocks[block]!.height
-      const rows = wrap < wraps.length && wraps.lines[wrap] === line ? wraps.values[wrap]! : 1
-      const hidden = fold < folds.length && folds.lines[fold] === line ? folds.values[fold]! : 0
-      this.lines[count] = line
-      this.tops[count] = y
-      this.textTops[count] = y + above
-      y += above + rows * lineHeight + below
-      this.ends[count] = y
-      next = this.following[count++] = line + hidden + 1
-    }
-    this.count = count
   }
 }

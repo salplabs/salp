@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { applyChanges, sortChanges } from '../model/changes'
+import { applyChanges } from '../model/changes'
 import { Text } from '../text/text'
 import { LineLayout, type Block } from './lineLayout'
 import { wrapLine } from './wrap'
@@ -21,7 +21,7 @@ it('places lines around wrapped, folded and separated ones', () => {
   expect([0, 9, 10, 26, 27, 56, 57, 77, 91, 92, 5000].map(y => layout.lineAt(y))).toEqual([
     0, 0, 1, 1, 2, 2, 3, 5, 5, 10, 99
   ])
-  expect(layout.nextLine(5)).toBe(10)
+  expect(layout.moveBy(5, 1)).toBe(10)
   expect(layout.moveBy(10, -2)).toBe(4)
   expect(layout.isHidden(9)).toBe(true)
   layout.reveal(9)
@@ -34,33 +34,57 @@ it('moves with the lines of the text', () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return (seed >>> 8) % limit
   }
-  for (let round = 0; round < 300; round++) {
+  for (let round = 0; round < 400; round++) {
     let text = Text.of('ab\n'.repeat(60))
     const layout = new LineLayout(1, text.lines)
+    /** The same, one number per line. */
+    let rows = Array.from({ length: text.lines }, () => 1)
     const blocks: Block[] = []
-    for (let line = random(4); line < 58; line += 1 + random(8)) {
-      layout.setRows(line, 1 + random(3))
-      if (random(3) === 0) layout.fold(line, 1 + random(3))
+    for (let line = random(4); line < 58; line += 1 + random(8))
       if (random(3) === 0) blocks.push({ line, isAbove: random(2) === 0, height: 3 })
-    }
     layout.setBlocks(blocks)
-    for (let edit = 0; edit < 5; edit++) {
-      const from = random(text.length)
-      const to = Math.min(text.length, from + random(9))
-      const changes = sortChanges([{ from, to, insert: text.create('x\n'.repeat(random(4))) }])
-      const after = applyChanges(text, changes)
-      layout.apply({ before: text, after, changes })
-      text = after
-      layout.resize(1, text.lines)
+    for (let step = 0; step < 12; step++) {
+      const line = random(text.lines)
+      if (random(3)) {
+        const count = 1 + random(3)
+        if (!layout.isHidden(line)) {
+          layout.setRows(line, count)
+          rows[line] = count
+        }
+      } else if (random(4)) layout.fold(line, 1 + random(6))
+      else layout.unfold(line)
+
+      if (random(2)) {
+        const from = random(text.length)
+        const to = Math.min(text.length, from + random(9))
+        const changes = [{ from, to, insert: text.create('x\n'.repeat(random(4))) }]
+        const first = text.lineAt(from)
+        const last = text.lineAt(to)
+        const after = applyChanges(text, changes)
+        layout.apply({ before: text, after, changes })
+        rows = [
+          ...rows.slice(0, first + 1),
+          ...Array.from({ length: changes[0]!.insert.lines - 1 }, () => 1),
+          ...rows.slice(last + 1)
+        ]
+        text = after
+        expect(layout.isHidden(first)).toBe(false)
+      }
       let y = 0
-      for (let line = 0; line < text.lines; line = layout.nextLine(line)) {
+      const spaceOf = (line: number, isAbove: boolean) =>
+        blocks.reduce((sum, b) => sum + (b.line === line && b.isAbove === isAbove ? 3 : 0), 0)
+      for (let line = 0; line < text.lines; line = layout.moveBy(line, 1)) {
         expect(layout.outerTopOf(line)).toBe(y)
         expect(layout.lineAt(y)).toBe(line)
-        y = layout.topOf(line) + layout.rowsOf(line)
-        for (const block of blocks) if (block.line === line && !block.isAbove) y += block.height
+        y += spaceOf(line, true)
+        expect(layout.topOf(line)).toBe(y)
+        expect(layout.rowsOf(line)).toBe(rows[line])
+        y += rows[line]! + spaceOf(line, false)
       }
       expect(layout.height).toBe(y)
     }
+    layout.unfoldAll()
+    expect(layout.height).toBe(rows.reduce((sum, count) => sum + count, blocks.length * 3))
   }
 })
 

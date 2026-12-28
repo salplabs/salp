@@ -1,6 +1,6 @@
 import type { Language } from '../language/language'
 import { TokenRuns } from '../language/tokens'
-import type { Update } from '../model/editorModel'
+import type { Update } from '../model/document'
 import type { Text as DocumentText } from '../text/text'
 import type { Painter } from './painter'
 

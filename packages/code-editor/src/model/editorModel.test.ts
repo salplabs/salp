@@ -1,6 +1,8 @@
 import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
+import { MarkSet } from '../marks/markSet'
 import { mapPosition } from './changes'
+import { EditorDocument, UndoHistory } from './document'
 import { EditorModel } from './editorModel'
 import { createSelection, singleSelection } from './selection'
 
@@ -13,7 +15,7 @@ const insert = (model: EditorModel, at: number, text: string, group?: string) =>
 
 it('undoes typing in one step and restores the selection', () => {
   let time = 0
-  const model = new EditorModel('ab', json, () => time)
+  const model = new EditorModel(new EditorDocument('ab', json, new UndoHistory(() => time)))
   model.select(singleSelection(1))
   insert(model, 1, 'x', 'type')
   insert(model, 2, 'y', 'type')
@@ -31,7 +33,7 @@ it('undoes typing in one step and restores the selection', () => {
 })
 
 it('applies several changes at once and undoes them together', () => {
-  const model = new EditorModel('one two three')
+  const model = new EditorModel(new EditorDocument('one two three'))
   const text = model.text.create('X')
   model.edit({
     changes: [
@@ -45,7 +47,7 @@ it('applies several changes at once and undoes them together', () => {
 })
 
 it('keeps undo correct while a file is still loading', () => {
-  const model = new EditorModel('head\n')
+  const model = new EditorModel(new EditorDocument('head\n'))
   insert(model, 0, '> ')
   model.edit({
     changes: [
@@ -81,4 +83,33 @@ it('merges overlapping carets and selections', () => {
     ],
     main: 1
   })
+})
+
+it('shares a document between editors that each have a selection', () => {
+  const document = new EditorDocument('one two', json)
+  const marks = new MarkSet()
+  marks.set([4], [7], [1])
+  document.track(marks)
+  const first = new EditorModel(document)
+  const second = new EditorModel(document)
+  second.select(singleSelection(4, 7))
+  insert(first, 0, '>> ')
+  expect(second.text.toString()).toBe('>> one two')
+  expect([first.selection, second.selection]).toEqual([singleSelection(3), singleSelection(7, 10)])
+  expect(marks.nearest(0, 1)).toEqual({ from: 7, to: 10, value: 1 })
+  second.undo()
+  expect(first.text.toString()).toBe('one two')
+  expect(first.selection).toEqual(singleSelection(0))
+})
+
+it('changes the language of a text and of what undoing brings back', () => {
+  const document = new EditorDocument('/* a')
+  const model = new EditorModel(document)
+  insert(model, 4, ' b')
+  document.language = json
+  expect(model.text.stateAt(6)).not.toBe(0)
+  model.undo()
+  model.redo()
+  expect(model.text.toString()).toBe('/* a b')
+  expect(model.text.stateAt(6)).not.toBe(0)
 })
