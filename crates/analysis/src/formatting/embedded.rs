@@ -199,6 +199,7 @@ mod tests {
     fn script_edits_only_static_arguments() {
         let source = r#"const untouched = 'say  hi';
 const logger = { runCommand(s) { console.log(s); } }; logger.runCommand("keep  spaces");
+(logger?.runCommand)("keep  spaces");
 class Logger { runCommand(s) { console.log(s); } }
 new Logger().runCommand("keep  spaces");
 function f() { const player = {}; }

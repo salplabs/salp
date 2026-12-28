@@ -1019,10 +1019,11 @@ struct QueryCollector<'a, F> {
 
 impl<'a, F: FnMut(usize, ScriptQueryHit<&'a str>)> Visit<'a> for QueryCollector<'_, F> {
     fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
-        if let (Some(objects), Expression::StaticMemberExpression(member)) =
-            (&self.objects, node.callee.get_inner_expression())
-        {
-            if objects.contains(&member.object) {
+        if let Some(objects) = &self.objects {
+            // Match the production visitor. Parenthesized chains can hide
+            // private fields or calls on unrelated local objects.
+            if !matches!(node.callee.get_inner_expression(), Expression::StaticMemberExpression(member) if !objects.contains(&member.object))
+            {
                 return walk::walk_call_expression(self, node);
             }
         }

@@ -299,7 +299,9 @@ impl Execute {
             self.score_operator = Some(index + 3);
         }
         self.condition = matches!(word, "if" | "unless");
-        std::mem::replace(&mut self.after_run, word == "run")
+        // A target may itself be named run. In that case the next
+        // subcommand (including the real run) still belongs to execute.
+        std::mem::replace(&mut self.after_run, word == "run") && !is_subcommand(word)
     }
 }
 
