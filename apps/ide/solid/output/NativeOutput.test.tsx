@@ -316,6 +316,8 @@ describe('native output presentation', () => {
     await choose('World')
     expect(view.getByText('42')).toBeTruthy()
     await choose('Timing')
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    flush()
     send.mockResolvedValue({ ...packet, connection: 2 })
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ knownConnection: 2 }))

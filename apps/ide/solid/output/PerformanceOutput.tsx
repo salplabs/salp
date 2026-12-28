@@ -1,9 +1,9 @@
 import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { PerformanceRequest } from './debuggerContracts'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart } from '@salpland/ui'
 import { OutputToolbarSlot } from './OutputToolbar'
-import { emptyData, isTable, tabs, update, type View } from './performance'
+import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
 
 const categoryIcons: Record<string, string> = {
   World: 'globe',
@@ -32,11 +32,12 @@ function metric(view: View) {
 function diagnostics(schema: Parameters<typeof tabs>[0]) {
   const groups = new Map<string, ReturnType<typeof metric>[]>()
   for (const [name, views] of tabs(schema)) groups.set(name, views.map(metric))
-  return groups
+  return { groups, decode: untrack(() => createDecoder([...groups.values()].flat())) }
 }
 
 export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: string | null }) {
-  const [groups, setGroups] = createSignal(diagnostics(null))
+  const [source, setSource] = createSignal(diagnostics(null))
+  const groups = () => source().groups
   // A rejoining world can connect before its schema arrives.
   const [preferred, select] = createSignal('World')
   const selected = createMemo(() => (groups().has(preferred()) ? preferred() : 'World'))
@@ -108,16 +109,13 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
         })
         if (closed || result.type !== 'diagnostics') return
         setError('')
-        if (paused()) return
-        let available = groups()
+        let available = source()
         if (result.connection !== connection()) {
           available = diagnostics(result.schema)
-          setGroups(available)
+          setSource(available)
           connect(result.connection)
         }
-        if (result.frames.length)
-          for (const group of available.values())
-            for (const view of group) view.publish(update(view, view.current(), result.frames))
+        if (!paused() && result.frames.length) available.decode(result.frames)
       } catch (e) {
         if (!closed) setError(String(e))
       } finally {
