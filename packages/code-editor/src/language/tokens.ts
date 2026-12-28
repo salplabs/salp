@@ -79,6 +79,27 @@ export class TokenRuns {
     this.end = end
   }
 
+  /**
+   * Makes spaces part of the token before them, or behind them at the start. Nobody sees their
+   * color, and the page has fewer nodes then.
+   */
+  joinSpaces(text: string): void {
+    const { data, length } = this
+    let count = 0
+    let start = 0
+    for (let index = 0; index < length; index++) {
+      const run = data[index]!
+      const end = runEnd(run)
+      if (runRole(run) === PLAIN && length > 1 && isSpace(text, start, end)) {
+        // The run in front of it now ends here, and one behind it starts where this would have.
+        if (count) data[count - 1] = (end << ROLE_BITS) | runRole(data[count - 1]!)
+        else if (runRole(data[1]!) & AFTER_LABEL) data[count++] = run
+      } else data[count++] = run
+      start = end
+    }
+    this.length = count
+  }
+
   /** Becomes a copy of other runs, keeping its own memory. */
   copy({ data, length }: TokenRuns): void {
     if (this.data.length < length) this.data = new Int32Array(data.length)
@@ -118,6 +139,11 @@ export class TokenRuns {
       this.next++
     }
   }
+}
+
+function isSpace(text: string, from: number, to: number): boolean {
+  while (from < to && text.charCodeAt(from) === 32) from++
+  return from === to
 }
 
 export const runEnd = (run: number) => run >> ROLE_BITS

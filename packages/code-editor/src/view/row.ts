@@ -63,10 +63,9 @@ export class Row {
   labels: readonly Label[] = NO_LABELS
   labelOffsets: readonly number[] = []
 
-  /** What the painter wrote last, to write only differences. One node or range per run. */
+  /** What the painter wrote last, to write only differences. One node per run. */
   readonly painted = new TokenRuns()
   readonly nodes: globalThis.Text[] = []
-  readonly ranges: (AbstractRange | null)[] = []
   paintedText = ''
   hasPaintedLabels = false
   /** Which preparation by the surface is current, or 0 since what it shows has changed. */

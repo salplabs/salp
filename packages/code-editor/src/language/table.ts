@@ -3,15 +3,19 @@ import type { Lexer } from '../text/lexer'
 import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
 
 const STATES = 8
-/** Characters above this one all belong to class 0. */
-const KNOWN_CHARS = 128
+/**
+ * Tables have an entry for each byte. The bytes of characters that take several are all of class 0,
+ * so they do the same as `OTHER`, which stands for all characters that have no entry.
+ */
+const CODES = 256
+const OTHER = 128
 
 /** A block of text as UTF-8, whose bytes are much faster to read than the characters of a string. */
 const bytes = new Uint8Array(BLOCK_SIZE * 3)
 const encoder = new TextEncoder()
 
 export interface TableOptions {
-  /** The characters of each class but the first, which has all other characters. */
+  /** The characters of each class but the first, which has all others. They have to be ASCII. */
   readonly classes: readonly string[]
   /**
    * The next state for each class, one row per class, starting with the first. A second character of
@@ -35,36 +39,63 @@ export function createTableLexer({
   brackets
 }: TableOptions): Lexer {
   const stateCount = rows[0]!.length
-  const classes = new Uint8Array(KNOWN_CHARS)
+  const classes = new Uint8Array(CODES)
   characters.forEach((members, index) => {
     for (let at = 0; at < members.length; at++) classes[members.charCodeAt(at)] = index + 1
   })
   const next = new Uint8Array(rows.length * STATES)
   rows.forEach((row, kind) => next.set(row, kind * STATES))
-  /** For each state and character: 0 if nothing happens, 1 for a new state, or 2 and 3 for brackets. */
-  const events = new Uint8Array(STATES * KNOWN_CHARS)
+  /** For each state and code: the new state times `CODES`, to look up what follows with it. */
+  const bases = new Uint16Array(STATES * CODES)
+  /** For each state and code: 0 if nothing happens, 1 for a new state, or 2 and 3 for brackets. */
+  const events = new Uint8Array(STATES * CODES)
   for (let state = 0; state < stateCount; state++) {
-    for (let char = 0; char < KNOWN_CHARS; char++)
-      if (next[classes[char]! * STATES + state] !== state) events[state * KNOWN_CHARS + char] = 1
+    const base = state * CODES
+    for (let code = 0; code < CODES; code++) {
+      const after = next[classes[code]! * STATES + state]!
+      bases[base + code] = after * CODES
+      events[base + code] = +(after !== state)
+    }
     if (brackets?.states.includes(state))
       for (let at = 0; at < brackets.pairs.length; at++)
-        events[state * KNOWN_CHARS + brackets.pairs.charCodeAt(at)] = 2 + (at & 1)
+        events[base + brackets.pairs.charCodeAt(at)] = 2 + (at & 1)
   }
 
-  /** Whether a character of class 0 changes each state. */
-  const otherEvents = new Uint8Array(STATES)
-  for (let state = 0; state < stateCount; state++) otherEvents[state] = +(next[state] !== state)
-
-  function advance(text: string, from: number, to: number, state: number): number {
-    let base = state * KNOWN_CHARS
+  function findBrackets(
+    text: string,
+    from: number,
+    to: number,
+    state: number,
+    found?: BracketList
+  ): number {
+    let base = state * CODES
     for (let at = from; at < to; at++) {
       const char = text.charCodeAt(at)
+      const place = base + (char < CODES ? char : OTHER)
+      const event = events[place]!
       // Most characters change nothing, so this branch is easy to predict.
-      if ((char < KNOWN_CHARS ? events[base + char]! : otherEvents[state]!) === 0) continue
-      state = next[(char < KNOWN_CHARS ? classes[char]! : 0) * STATES + state]!
-      base = state * KNOWN_CHARS
+      if (event === 0) continue
+      if (event > 1) found?.add(at - from, event & 1)
+      base = bases[place]!
     }
-    return state
+    return base / CODES
+  }
+
+  function sumBrackets(block: string, state: number): number {
+    const { written } = encoder.encodeInto(block, bytes)
+    let base = state * CODES
+    let rise = 0
+    let lowest = 0
+    for (let at = 0; at < written; at++) {
+      const place = base + bytes[at]!
+      const event = events[place]!
+      if (event === 0) continue
+      base = bases[place]!
+      if (event === 2) rise++
+      else if (event === 3 && --rise < lowest) lowest = rise
+    }
+    setSum(rise, lowest)
+    return base / CODES
   }
 
   /** Where the lexer is now for each state it could have started in. Reused by every scan. */
@@ -92,7 +123,7 @@ export function createTableLexer({
     let previous = -1
     for (let at = from; at < to; at++) {
       const char = text.charCodeAt(at)
-      const kind = char < KNOWN_CHARS ? classes[char]! : 0
+      const kind = classes[char < CODES ? char : OTHER]!
       if (kind === 0 && previous === 0) continue
       previous = kind
       let meets = false
@@ -119,56 +150,10 @@ export function createTableLexer({
     return packFlow(ends)
   }
 
-  function findBrackets(
-    text: string,
-    from: number,
-    to: number,
-    state: number,
-    found: BracketList
-  ): number {
-    let base = state * KNOWN_CHARS
-    for (let at = from; at < to; at++) {
-      const char = text.charCodeAt(at)
-      const event = char < KNOWN_CHARS ? events[base + char]! : otherEvents[state]!
-      if (event === 0) continue
-      if (event > 1) found.add(at - from, event & 1)
-      state = next[(char < KNOWN_CHARS ? classes[char]! : 0) * STATES + state]!
-      base = state * KNOWN_CHARS
-    }
-    return state
+  const lexer = {
+    advance: (text: string, from: number, to: number, state: number) =>
+      findBrackets(text, from, to, state),
+    scan
   }
-
-  /**
-   * The new state and the event of each byte in each state. Bytes of characters that take several are
-   * all of class 0, so they do the same as the character.
-   */
-  const byteStates = new Uint8Array(STATES * 256)
-  const byteEvents = new Uint8Array(STATES * 256)
-  if (brackets)
-    for (let state = 0; state < stateCount; state++)
-      for (let byte = 0; byte < 256; byte++) {
-        const isKnown = byte < KNOWN_CHARS
-        const at = state * 256 + byte
-        byteStates[at] = next[(isKnown ? classes[byte]! : 0) * STATES + state]!
-        byteEvents[at] = isKnown ? events[state * KNOWN_CHARS + byte]! : otherEvents[state]!
-      }
-
-  function sumBrackets(block: string, state: number): number {
-    const { written } = encoder.encodeInto(block, bytes)
-    let base = state * 256
-    let rise = 0
-    let lowest = 0
-    for (let at = 0; at < written; at++) {
-      const place = base + bytes[at]!
-      const event = byteEvents[place]!
-      if (event === 0) continue
-      base = byteStates[place]! * 256
-      if (event === 2) rise++
-      else if (event === 3 && --rise < lowest) lowest = rise
-    }
-    setSum(rise, lowest)
-    return base >> 8
-  }
-
-  return brackets ? { advance, scan, findBrackets, sumBrackets } : { advance, scan }
+  return brackets ? { ...lexer, findBrackets, sumBrackets } : lexer
 }

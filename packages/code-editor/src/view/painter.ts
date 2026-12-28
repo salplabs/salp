@@ -55,6 +55,7 @@ export class SpanPainter implements Painter {
   readonly inPage = true
 
   paint(row: Row, runs: TokenRuns): void {
+    runs.joinSpaces(row.text)
     if (row.labels.length || row.hasPaintedLabels) this.clear(row)
     row.hasPaintedLabels = row.labels.length > 0
     const { element, nodes, painted, paintedText, text } = row

@@ -41,6 +41,8 @@ import type { Surface } from './surface'
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
 const ROWS_AHEAD = 24
 const ROWS_BEHIND = 6
+/** How long nothing moves after a jump before they are added. */
+const AHEAD_DELAY_MS = 30
 /** Room for icons in front of the line numbers. */
 const ICON_WIDTH = 16
 const STRIPE_WIDTH = 3
@@ -328,6 +330,7 @@ export class EditorView {
     this.isDisposed = true
     cancelAnimationFrame(this.frame)
     clearTimeout(this.idle)
+    clearTimeout(this.ahead)
     clearInterval(this.blinkTimer)
     for (const cleanup of this.cleanups) cleanup()
     this.resizeObserver.disconnect()
@@ -855,13 +858,21 @@ export class EditorView {
     if (top !== null) this.dom.scrollTop = top
   }
 
+  /** Where the last frame was, and whether the current one is at least a screen away from it. */
+  private shownOffset = NaN
+  private isFar = false
+  private ahead = 0
+
   /** Decides which rows to show. Lines that were not on the screen before are measured. */
   private planRows(): void {
     const { plan, layout, model, lineHeight, scrollDirection } = this
     const { offset } = this.vertical
     // A surface only shows what is drawn for the current position, so rows ahead are no use.
-    const before = this.surface ? 0 : scrollDirection < 0 ? ROWS_AHEAD : ROWS_BEHIND
-    const after = this.surface ? 0 : scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND
+    // After a jump, the rows on the screen are all new and come first. Others follow later.
+    this.isFar = !(Math.abs(offset - this.shownOffset) < this.height)
+    const hasMargins = !this.surface && !this.isFar
+    const before = hasMargins ? (scrollDirection < 0 ? ROWS_AHEAD : ROWS_BEHIND) : 0
+    const after = hasMargins ? (scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND) : 0
     const from = Math.max(0, offset - before * lineHeight)
     const to = offset + this.height + after * lineHeight
     plan.clear()
@@ -1026,6 +1037,10 @@ export class EditorView {
     if (rows.widestColumn > widestColumn && !this.columns) this.resizeCanvas()
     this.anchorLine = layout.lineAt(this.vertical.offset)
     this.anchorTop = layout.topOf(this.anchorLine)
+    this.shownOffset = this.vertical.offset
+    clearTimeout(this.ahead)
+    if (this.isFar && !this.surface)
+      this.ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
     this.placeRows()
     this.renderBoxes()
     this.blocks.place(

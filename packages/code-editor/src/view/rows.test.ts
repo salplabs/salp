@@ -16,6 +16,7 @@ function expectedRow(source: string, line: number): string {
   const runs = new TokenRuns()
   json.tokenize(text, jsonStateAfter(before.join('')), runs)
   runs.finish(text.length)
+  runs.joinSpaces(text)
   let from = 0
   let html = ''
   for (const run of runs.data.subarray(0, runs.length)) {
@@ -28,6 +29,17 @@ function expectedRow(source: string, line: number): string {
   }
   return html || '<br>'
 }
+
+it('needs no elements of their own for spaces', () => {
+  const htmlOf = (line: string) => expectedRow(line, 0)
+  expect(htmlOf('  "a": 1  ')).toBe(
+    '<span class="salp-code-property">  "a"</span>: <span class="salp-code-number">1  </span>'
+  )
+  expect(htmlOf('true false')).toBe(
+    '<span class="salp-code-keyword">true </span><span class="salp-code-keyword">false</span>'
+  )
+  expect(htmlOf('   ')).toBe('   ')
+})
 
 it('shows the same as a new page through random edits, scrolling and selections', () => {
   let seed = 7

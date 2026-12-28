@@ -71,6 +71,7 @@ export class Rows {
   /** Has another painter write all rows again. */
   setPainter(painter: Painter): void {
     for (const row of this.live) this.repair(row)
+    for (const row of this.spare) this.repair(row)
     this.painter = painter
   }
 
@@ -191,13 +192,13 @@ export class Rows {
     this.previous = old
     this.paintRows(text, plan, textChanged || this.isOutdated)
 
-    // Rows that were not needed again leave the page. Those from earlier frames already have.
+    // Rows that were not needed again leave the page, but keep their nodes for when they return.
+    // Those from earlier frames already have.
     for (let index = spare.length - 1; index >= 0; index--) {
       const row = spare[index]!
       if (row.line < 0) break
       row.line = -1
       row.element.remove()
-      this.painter.clear(row)
     }
   }
 

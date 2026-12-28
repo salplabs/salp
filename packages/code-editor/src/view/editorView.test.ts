@@ -162,7 +162,7 @@ it('draws marks, colors and labels that move with the text', () => {
   view.showColors(colors)
   view.flush()
   expect(boxes('test')).toEqual([[2, 5]])
-  expect(view.content.querySelector('.salp-code-type')?.textContent).toBe('12')
+  expect(view.content.querySelector('.salp-code-type')?.textContent).toBe('12 ')
 
   const labels = new LabelSet()
   labels.setLabels([0, 9], [{ text: 'ab' }, { text: 'n: ' }])
@@ -173,8 +173,8 @@ it('draws marks, colors and labels that move with the text', () => {
   expect(boxes('test')).toEqual([[4, 5]])
   const labelled = [...view.content.querySelectorAll<HTMLElement>('[data-label]')]
   expect(labelled.map(({ dataset, textContent }) => [dataset.label, textContent])).toEqual([
-    ['ab', '{'],
-    ['n: ', '12']
+    ['ab', '{ '],
+    ['n: ', '12 ']
   ])
   view.dispose()
 })
