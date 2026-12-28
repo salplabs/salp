@@ -116,11 +116,21 @@ export class FlowLayoutFile {
     return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null
   }
 
-  /** What has to change for an entry to say this. There are no changes if it does already. */
-  write(key: string, layout: Omit<FlowLayout, 'isOld'>): Changes {
+  /**
+   * What has to change for an entry to say this, or to be gone. There are no changes if it is so
+   * already.
+   */
+  write(key: string, layout: Omit<FlowLayout, 'isOld'> | null): Changes {
     const { tape, document } = this
     const { error, isEmpty, version } = this
     if (error) return []
+    if (!layout) {
+      const entry = isEmpty ? NONE : this.entry(key)
+      if (entry === NONE) return []
+      const edits = new Edits(tape)
+      edits.remove(entry)
+      return edits.finish()
+    }
     if (isEmpty || version < VERSION) {
       const layouts: Record<string, unknown> = {}
       if (!isEmpty) {

@@ -96,7 +96,7 @@ export class FlowDocument {
   /** The last edit after which every card was still right. */
   private seen = new Int32Array(64)
   private round = 1
-  /** Where the next new card goes, for example where a wire was dropped. */
+  /** Where the next new cards go, for example where a wire was dropped. */
   nextPlace: Point | null = null
   /** The entity in the file, or {@link NONE}. */
   entity = NONE
@@ -119,6 +119,8 @@ export class FlowDocument {
   private unstacked: number[] = []
   private unplaced: number[] = []
   /** The places of cards that disappeared, in case they come back with an undo. */
+  /** The components that can trigger events. All might, until somebody knows. */
+  private triggers: { has(name: string): boolean } | null = null
   private readonly remembered = new Map<string, readonly [number, number]>()
   private readonly collapsed = new Set<string>()
   private readonly pointers = new Map<number, string>()
@@ -285,15 +287,29 @@ export class FlowDocument {
     graph.setParent(node, frame)
     this.release(node)
     this.begin()
+    const name = tape.keyText(entry)
     this.row(
-      tape.keyText(entry).replace(/^minecraft:/, ''),
+      name.replace(/^minecraft:/, ''),
       tape.kind(entry) === OBJECT ? '' : this.summary(entry),
-      rowBits(0, FIRE),
+      rowBits(0, !this.triggers || this.triggers.has(name) ? FIRE : 0),
       entry
     )
     this.projectProperties(node, entry)
     this.end(node)
     this.unstack(frame)
+  }
+
+  /** Only these components keep a pin to trigger events with. */
+  setTriggers(triggers: { has(name: string): boolean }): void {
+    const { graph, tape } = this
+    this.triggers = triggers
+    for (let at = 0; at < graph.nodeCount; at++) {
+      const node = graph.order[at]!
+      if (kindOf(graph.look[node * 2]!) !== COMPONENT) continue
+      const row = graph.firstRow[node]!
+      const bits = rowBits(0, triggers.has(tape.keyText(graph.tag[node]!)) ? FIRE : 0)
+      graph.setRow(row, graph.label[row]!, graph.detail[row]!, bits)
+    }
   }
 
   /** Simple values are shown as they are, and anything that triggers events with its pins. */
@@ -481,7 +497,7 @@ export class FlowDocument {
     if (kind === STRING) return tape.string(entry)!
     if (kind === LITERAL) return tape.source(entry)
     if (kind === ARRAY)
-      return tape.after(entry) === entry + 1 ? '' : `${tape.childCount(entry)} items`
+      return tape.after(entry) === entry + 1 ? '' : countOf(tape.childCount(entry), 'item')
     const value = tape.named(entry, 'value')
     if (value !== NONE && tape.kind(value) > ARRAY) return this.summary(value)
     // The first simple member often says the most.
@@ -934,21 +950,20 @@ export class FlowDocument {
       } else rest.push(node)
     }
     unplaced.length = 0
+    const { nextPlace } = this
     if (isFirst && rest.length === this.pointers.size + this.mentioned.length) {
       this.arrange()
       return
     }
     for (const node of rest) {
       const owner = this.ownerOf(node)
-      const { nextPlace } = this
       if (owner !== NONE && graph.isLive(owner)) {
         const at = owner * 4
         this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
-      } else if (nextPlace) {
-        this.nextPlace = null
-        this.putNear(node, nextPlace.x, nextPlace.y)
-      } else this.putNear(node, ...this.startOf(node))
+      } else if (nextPlace) this.putNear(node, nextPlace.x, nextPlace.y)
+      else this.putNear(node, ...this.startOf(node))
     }
+    if (rest.length) this.nextPlace = null
   }
 
   private componentCount(): number {
@@ -963,7 +978,9 @@ export class FlowDocument {
   private startOf(node: number): [number, number] {
     const { graph } = this
     const kind = kindOf(graph.look[node * 2]!)
-    let x = kind === EVENT ? FRAME_WIDTH + COLUMN_GAP * 2 : 0
+    let x = 0
+    if (kind === EVENT) x = FRAME_WIDTH + COLUMN_GAP * 2
+    else if (kind === GROUP) x = FRAME_WIDTH + CARD_WIDTH * 2 + COLUMN_GAP * 4
     let y = 0
     for (let at = 0; at < graph.nodeCount; at++) {
       const other = graph.order[at]!
@@ -1001,20 +1018,22 @@ export class FlowDocument {
   }
 
   /**
-   * Arranges all cards: components and groups on the left, events right of them with their steps,
-   * each about as high as what triggers it.
+   * Arranges all cards the way things happen: what the entity always has, the events that triggers,
+   * their steps, and then the groups they add and remove. Most wires run to the right that way, and
+   * each card is about as high as what leads to it.
    */
   arrange(): void {
     const { graph } = this
     const { box, order } = graph
-    const frames: number[] = []
+    const groups: number[] = []
     const events: number[] = []
     const steps = new Map<number, number[]>()
+    let defaults = NONE
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = order[at]!
       const kind = kindOf(graph.look[node * 2]!)
-      if (kind === DEFAULTS) frames.unshift(node)
-      else if (kind === GROUP) frames.push(node)
+      if (kind === DEFAULTS) defaults = node
+      else if (kind === GROUP) groups.push(node)
       else if (kind === EVENT) events.push(node)
       else if (kind !== COMPONENT) {
         const owner = this.ownerOf(node)
@@ -1024,71 +1043,72 @@ export class FlowDocument {
       }
     }
     // Columns are as high as they need to be for a picture that is a bit wider than high.
-    const area = (nodes: number[]) =>
-      nodes.reduce((sum, node) => sum + box[node * 4 + 3]! + CARD_GAP, 0)
-    const total =
-      frames.reduce((sum, node) => sum + box[node * 4 + 2]! * box[node * 4 + 3]!, 0) +
-      area(events) * CARD_WIDTH * 2
+    let total = 0
+    for (const node of groups) total += box[node * 4 + 2]! * box[node * 4 + 3]!
+    for (const node of events) total += (box[node * 4 + 3]! + CARD_GAP) * CARD_WIDTH * 2
     const limit = Math.max(900, Math.sqrt(total) * 1.1)
-    let x = 0
+    let left = 0
+    let right = 0
     let y = 0
-    let edge = 0
-    for (const frame of frames) {
-      if (y && y + box[frame * 4 + 3]! > limit) {
-        x = edge + COLUMN_GAP / 2
-        y = 0
-      }
-      graph.moveNode(frame, x, y)
-      this.stack(frame)
-      edge = Math.max(edge, x + box[frame * 4 + 2]!)
-      y += box[frame * 4 + 3]! + CARD_GAP
+    if (defaults !== NONE) {
+      graph.moveNode(defaults, 0, 0)
+      this.stack(defaults)
+      left = right = box[defaults * 4 + 2]! + COLUMN_GAP
     }
-    /** Puts a card with all its steps, and returns how much room they take. */
-    const put = (node: number, left: number, top: number): [number, number] => {
-      graph.moveNode(node, left, top)
-      let right = left + box[node * 4 + 2]!
+    /** Puts a card with all its steps, and returns how far down they go. */
+    const put = (node: number, x: number, top: number): number => {
+      graph.moveNode(node, x, top)
+      if (graph.hasFlag(node, FRAME)) this.stack(node)
+      right = Math.max(right, x + box[node * 4 + 2]!)
       let bottom = top + box[node * 4 + 3]!
       let next = top
       for (const step of steps.get(node) ?? []) {
-        const [stepRight, stepBottom] = put(step, left + CARD_WIDTH + COLUMN_GAP, next)
+        const stepBottom = put(step, x + CARD_WIDTH + COLUMN_GAP, next)
         next = stepBottom + CARD_GAP
-        right = Math.max(right, stepRight)
         bottom = Math.max(bottom, stepBottom)
       }
       steps.delete(node)
-      return [right, bottom]
+      return bottom
     }
-    const sourceOf = (event: number): number => {
-      let highest = Infinity
-      let wire = graph.firstWire[leftPin(graph.firstRow[event]!)]!
-      for (; wire !== NONE; wire = graph.nextWire[wire * 2 + 1]!) {
-        const from = graph.nodeOfRow(graph.wireFrom(wire) >> 1)
-        if (graph.parent[from] !== NONE)
-          highest = Math.min(highest, box[from * 4]! * 1e6 + box[from * 4 + 1]!)
-      }
-      return highest
-    }
-    const sources = new Map(events.map(event => [event, sourceOf(event)]))
-    events.sort((a, b) => sources.get(a)! - sources.get(b)! || graph.tag[a]! - graph.tag[b]!)
-    let left = edge + COLUMN_GAP * 1.5
-    let right = left
-    y = 0
-    for (const event of events) {
-      if (y && y + box[event * 4 + 3]! > limit) {
-        left = right + COLUMN_GAP
-        y = 0
-      }
-      const [eventRight, bottom] = put(event, left, y)
-      right = Math.max(right, eventRight)
-      y = bottom + CARD_GAP
-    }
-    // What components mention.
-    y = 0
-    for (const nodes of steps.values())
+    /** Puts cards below each other, in as many columns as they need. */
+    const fill = (nodes: readonly number[], gap: number): void => {
+      y = 0
       for (const node of nodes) {
-        graph.moveNode(node, right + COLUMN_GAP, y)
-        y += box[node * 4 + 3]! + CARD_GAP
+        if (y && y + box[node * 4 + 3]! > limit) {
+          left = right + gap
+          y = 0
+        }
+        y = put(node, left, y) + CARD_GAP
       }
+    }
+    /** How high the cards are that lead to one, without those that have no place yet. */
+    const sourceOf = (node: number, isPlaced: (from: number) => boolean): number => {
+      let sum = 0
+      let count = 0
+      let wire = graph.firstWire[leftPin(graph.firstRow[node]!)]!
+      for (; wire !== NONE; wire = graph.nextWire[wire * 2 + 1]!) {
+        const from = graph.wireFrom(wire) >> 1
+        if (!isPlaced(graph.nodeOfRow(from))) continue
+        sum += graph.pinY(rightPin(from))
+        count++
+      }
+      return count ? sum / count : Infinity
+    }
+    const sort = (nodes: number[], isPlaced: (from: number) => boolean): void => {
+      const sources = new Map(nodes.map(node => [node, sourceOf(node, isPlaced)]))
+      nodes.sort((a, b) => {
+        const [first, second] = [sources.get(a)!, sources.get(b)!]
+        return first === second ? graph.tag[a]! - graph.tag[b]! : first - second
+      })
+    }
+    sort(events, from => graph.parent[from] === defaults && defaults !== NONE)
+    fill(events, COLUMN_GAP)
+    if (events.length) left = right + COLUMN_GAP * 1.5
+    sort(groups, from => graph.parent[from] === NONE)
+    fill(groups, COLUMN_GAP / 2)
+    // What components mention.
+    left = right + COLUMN_GAP
+    fill([...steps.values()].flat(), COLUMN_GAP)
   }
 
   /** Moves cards down that cover others, for places from when cards were smaller. */
@@ -1132,6 +1152,8 @@ export class FlowDocument {
     return nodes
   }
 }
+
+const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
 
 /** What an event definition consists of, next to what it is for. */
 const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'

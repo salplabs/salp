@@ -106,3 +106,11 @@ describe('the layout file', () => {
     }
   )
 })
+
+it('removes an entry', () => {
+  const document = new EditorDocument('{ "version": 3, "layouts": { "a": { "cards": {} } } }')
+  const file = new FlowLayoutFile(document)
+  document.edit({ changes: file.write('a', null) })
+  expect(file.read('a')).toBeNull()
+  expect(file.write('a', null)).toEqual([])
+})

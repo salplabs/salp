@@ -1,34 +1,25 @@
-import type { JsonEditorProperty } from '@salpland/protocol'
+import type { SchemaReferencePlace } from '@salpland/protocol'
 import { readableName } from '@salpland/json-source'
 import type { EventSlot } from './actions'
 
-const DEEPEST = 5
-
-/** Whether the schema says that a value is the name of an event of this or another entity. */
-const isEvent = ({ reference }: JsonEditorProperty) =>
-  reference?.kind === 'entity' && reference.key === 'event'
-
-const isDefinition = (property: JsonEditorProperty) =>
-  property.properties.some(member => member.name === 'event' && isEvent(member))
-
-/** All places in a component that can trigger an event, whether it has them yet or not. */
-export function eventSlots(properties: readonly JsonEditorProperty[]): EventSlot[] {
-  const slots: EventSlot[] = []
-  const add = (property: JsonEditorProperty, path: readonly string[], title: string) => {
-    if (isEvent(property)) slots.push({ path, title, isDefinition: false })
-    else if (isDefinition(property)) slots.push({ path, title, isDefinition: true })
-    else if (path.length < DEEPEST) {
-      if (property.items) add(property.items, [...path, '*'], title)
-      walk(property.properties, path, title)
-    }
+/**
+ * The places of every component that can trigger an event, whether a component has them yet or not.
+ * The first key of a place is the component.
+ */
+export function eventSlots(places: readonly SchemaReferencePlace[]): Map<string, EventSlot[]> {
+  const slots = new Map<string, EventSlot[]>()
+  for (const { path, titles } of places) {
+    // `{ "event": ... }` is what the component calls it, except when it is the whole component.
+    const isDefinition = path.length > 2 && path.at(-1) === 'event'
+    const end = isDefinition ? path.length - 1 : path.length
+    const words: string[] = []
+    for (let at = 1; at < end; at++)
+      if (path[at] !== '*')
+        words.push(titles[at]?.replace(/^Event: /, '') || readableName(path[at]!))
+    const slot = { path: path.slice(1, end), title: words.join(' › '), isDefinition }
+    const others = slots.get(path[0]!)
+    if (others) others.push(slot)
+    else slots.set(path[0]!, [slot])
   }
-  const walk = (members: readonly JsonEditorProperty[], path: readonly string[], title: string) => {
-    for (const member of members) {
-      if (member.deprecated || !member.name) continue
-      const name = member.title || readableName(member.name)
-      add(member, [...path, member.name], title ? `${title} › ${name}` : name)
-    }
-  }
-  walk(properties, [], '')
   return slots
 }

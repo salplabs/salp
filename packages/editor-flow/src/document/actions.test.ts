@@ -390,3 +390,25 @@ describe('copies', () => {
     expect(actions.paste(clip, flow.cardOf('a:y', true))).toBeNull()
   })
 })
+
+it('moves the start of a wire to another event', () => {
+  const { actions, graph, pin, apply, flow } = open(ENTITY)
+  const wire = graph.firstWire[rightPin(pin('a:two', 1))]!
+  apply(actions.rewire(wire, rightPin(pin('a:one')), graph.wireTo(wire)) as never)
+  const events = (flow.tape.value(flow.entity) as { events: Record<string, unknown> }).events
+  expect(events['a:one']).toEqual({ add: { component_groups: ['a:x'] } })
+  expect(events['a:two']).toEqual({ trigger: 'a:one' })
+})
+
+it('removes everything at a pin, and nothing next to it', () => {
+  const source = ENTITY.replace(
+    '"a:one": {}',
+    '"a:one": { "add": { "component_groups": ["a:x", "a:y"] }, "trigger": "a:two" }'
+  )
+  const { actions, flow, pin, apply } = open(source)
+  apply(actions.disconnectAll(rightPin(pin('a:one', 1))))
+  const events = () => (flow.tape.value(flow.entity) as { events: Record<string, unknown> }).events
+  expect(events()['a:one']).toEqual({ trigger: 'a:two' })
+  apply(actions.disconnectAll(leftPin(pin('a:two'))))
+  expect(events()['a:one']).toEqual({})
+})

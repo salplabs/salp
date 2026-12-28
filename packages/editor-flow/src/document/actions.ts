@@ -479,6 +479,26 @@ export class FlowActions {
     )
   }
 
+  /**
+   * Gives a wire other ends. Null means that both parts of the edit are in the same place, so that
+   * the wire has to be removed before a new one is drawn.
+   */
+  rewire(wire: number, from: number, to: number): Changes | Question | null {
+    if (from === this.flow.graph.wireFrom(wire)) {
+      const redirected = this.redirect(wire, to)
+      if (redirected) return redirected
+    }
+    const added = this.connect(from, to)
+    if (!added || 'kind' in added) return added
+    const removed = this.disconnect(wire)
+    if (!removed) return null
+    const changes = [...removed, ...added].sort((a, b) => a.from - b.from || a.to - b.to)
+    // Commas belong to both sides, so parts that touch each other do not count as separate.
+    for (let at = 1; at < changes.length; at++)
+      if (changes[at]!.from <= changes[at - 1]!.to) return null
+    return changes
+  }
+
   /** Has a wire end at another pin, and leaves everything around it as it is. */
   redirect(wire: number, to: number): Changes | null {
     const { flow } = this
@@ -620,41 +640,54 @@ export class FlowActions {
       const kind = kindOf(graph.look[node * 2]!)
       if (kind !== DEFAULTS && kind !== MENTIONED) removed.push(flow.entryOf(node))
     }
+    const pins = nodes
+      .filter(node => {
+        const kind = kindOf(graph.look[node * 2]!)
+        const isNamed = kind === EVENT || kind === GROUP
+        return isNamed && flow.cardOf(tape.keyText(flow.entryOf(node)), kind === GROUP) === node
+      })
+      .map(node => leftPin(graph.firstRow[node]!))
+    removed.push(...this.mentions(pins))
+    return this.removeEntries(removed)
+  }
+
+  /** Removes what all wires at a pin stand for. */
+  disconnectAll(pin: number): Changes | null {
+    const { flow } = this
+    const { graph } = flow
+    const wire = graph.firstWire[pin]!
+    if (wire === NONE || flow.isBroken) return null
+    if (!isRight(pin)) return this.removeEntries(this.mentions([pin]))
+    const style = graph.wireStyle(wire)
+    return style === ADDS || style === REMOVES
+      ? this.removeEntries([flow.entryOfRow(pinRow(pin))])
+      : this.disconnect(wire)
+  }
+
+  /** What has to go for nothing to refer to some events and groups. */
+  private mentions(pins: readonly number[]): number[] {
+    const { flow, tape } = this
+    const { graph } = flow
     const mentions: { entry: number; response: number; style: number }[] = []
-    for (const node of nodes) {
-      const kind = kindOf(graph.look[node * 2]!)
-      if (
-        (kind !== EVENT && kind !== GROUP) ||
-        flow.cardOf(tape.keyText(flow.entryOf(node)), kind === GROUP) !== node
-      )
-        continue
-      for (
-        let wire = graph.firstWire[leftPin(graph.firstRow[node]!)]!;
-        wire !== NONE;
-        wire = graph.nextWire[wire * 2 + 1]!
-      )
-        mentions.push({
-          entry: flow.entryOfWire(wire),
-          response: flow.entryOfRow(pinRow(graph.wireFrom(wire))),
-          style: graph.wireStyle(wire)
-        })
-    }
+    for (const pin of pins)
+      for (let wire = graph.firstWire[pin]!; wire !== NONE; wire = graph.nextWire[wire * 2 + 1]!) {
+        const entry = flow.entryOfWire(wire)
+        if (entry === NONE) continue
+        const response = flow.entryOfRow(pinRow(graph.wireFrom(wire)))
+        mentions.push({ entry, response, style: graph.wireStyle(wire) })
+      }
     // Lists that lose all of their names go as a whole.
     const lists = new Map<number, number>()
     for (const { response, style } of mentions)
       if (style === ADDS || style === REMOVES) lists.set(response, (lists.get(response) ?? 0) + 1)
-    for (const { entry, response, style } of mentions) {
-      if (style === ADDS || style === REMOVES) {
-        const list = flow.groupList(response)
-        const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
-        if (lists.get(response)! < count) removed.push(entry)
-        else removed.push(list === response || tape.childCount(response) === 1 ? response : list)
-      } else {
-        const only = tape.kind(response) !== OBJECT || !hasOther(tape, response)
-        removed.push(only ? response : entry)
-      }
-    }
-    return this.removeEntries(removed)
+    return mentions.map(({ entry, response, style }) => {
+      if (style !== ADDS && style !== REMOVES)
+        return tape.kind(response) !== OBJECT || !hasOther(tape, response) ? response : entry
+      const list = flow.groupList(response)
+      const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
+      if (lists.get(response)! < count) return entry
+      return list === response || tape.childCount(response) === 1 ? response : list
+    })
   }
 
   /** Removes entries, leaving out those in others that are removed as well. */
