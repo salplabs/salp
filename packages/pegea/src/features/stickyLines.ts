@@ -13,6 +13,8 @@ const LONGEST_LINE = 1000
 const FARTHEST = 2000
 /** Deeper blocks than this are not looked at. */
 const DEEPEST = 100
+/** Lines that are searched for the ends of blocks beyond those that matter, for the lines below. */
+const LINES_AHEAD = 64
 /** Lines with nothing but brackets and separators do not say what they start. */
 const SAYS_NOTHING = /^[\s{}[\](),:;]*$/
 
@@ -34,6 +36,11 @@ const CSS_TEXT = `
 interface Blocks {
   line: number
   count: number
+  /** The bracket that the innermost one starts with, in a text. */
+  opener: number
+  text: Text | undefined
+  /** Blocks whose end is not known go on at least until this line. */
+  soughtTo: number
   readonly headers: Int32Array
   readonly ends: Int32Array
 }
@@ -61,6 +68,9 @@ export class StickyLines {
   private readonly known: Blocks[] = Array.from({ length: 8 }, () => ({
     line: -1,
     count: 0,
+    opener: -1,
+    text: undefined,
+    soughtTo: 0,
     headers: new Int32Array(DEEPEST),
     ends: new Int32Array(DEEPEST)
   }))
@@ -190,11 +200,30 @@ export class StickyLines {
       )
         add(header, this.endOf(header))
     } else {
-      let opener = text.openerBefore(text.lineStart(line))
       let from = text.lineStart(line)
+      let opener = text.openerBefore(from)
       // Where a block ends only matters close to its header. Looking for the end of the outermost
       // one would read the whole text.
-      const last = view.layout.moveBy(line, this.mostLines + FEWEST_LINES)
+      const nearest = view.layout.moveBy(line, this.mostLines + FEWEST_LINES)
+      blocks.opener = opener
+      blocks.text = text
+      // Most neighbours are in the same blocks, which scrolling line by line makes use of.
+      for (let side = -1; side < 2; side += 2) {
+        const near = this.known[(line + side) & 7]!
+        if (
+          near.line !== line + side ||
+          near.opener !== opener ||
+          near.text !== text ||
+          near.soughtTo < nearest
+        )
+          continue
+        headers.set(near.headers)
+        ends.set(near.ends)
+        blocks.soughtTo = near.soughtTo
+        blocks.count = near.count
+        return blocks
+      }
+      const last = (blocks.soughtTo = nearest + LINES_AHEAD)
       const to = last < text.lines ? text.lineEnd(last) : text.length
       while (opener >= 0 && count < DEEPEST) {
         const closer = from < 0 ? -1 : text.closerAfter(from, to)

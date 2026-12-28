@@ -172,6 +172,7 @@ export class EditorView {
   private readonly blocks: Blocks
   private blinkTimer = 0
   private isCaretShown = true
+  private caretShownAt = 0
   /** @internal */
   readonly plan = new RowPlan()
   /** Columns that lines wrap at, or 0. */
@@ -300,7 +301,7 @@ export class EditorView {
     const page = new SpanPainter()
     this.painter = surface?.createPainter(page) ?? page
     this.rows.setPainter(this.painter)
-    clearInterval(this.blinkTimer)
+    clearTimeout(this.blinkTimer)
     for (const row of this.rows.all) row.placedTop = row.left = NaN
     // The selection of the page was in rows that are written again.
     this.caretMoved = true
@@ -337,7 +338,7 @@ export class EditorView {
     cancelAnimationFrame(this.frame)
     clearTimeout(this.idle)
     clearTimeout(this.ahead)
-    clearInterval(this.blinkTimer)
+    clearTimeout(this.blinkTimer)
     for (const cleanup of this.cleanups) cleanup()
     this.resizeObserver.disconnect()
     this.input.dispose()
@@ -1437,16 +1438,19 @@ export class EditorView {
     if (!this.model.language.findBrackets || !isCaret(range) || !this.input.focused) return
     const { pair } = this
     // The other one may have come into view.
-    if (range.head !== this.pairedAt || text !== this.pairedText || (pair && pair.to < 0)) {
+    const isUnknown = pair && pair.to < 0 && this.endOfView > this.pairSoughtTo
+    if (range.head !== this.pairedAt || text !== this.pairedText || isUnknown) {
       this.pairedAt = range.head
       this.pairedText = text
-      this.pair = bracketPair(text, range.head, this.endOfView)
+      this.pairSoughtTo = Math.min(text.length, this.endOfView + SOUGHT_AHEAD)
+      this.pair = bracketPair(text, range.head, this.pairSoughtTo)
     }
     if (!this.pair) return
     this.placeFrame(this.pair.from)
     if (this.pair.to >= 0) this.placeFrame(this.pair.to)
   }
-  /** What is farther away than this is not looked for, because that could be a lot to read. */
+
+  /** What is much farther away than this is not looked for, because that could be a lot to read. */
   private get endOfView(): number {
     const { text } = this.model
     const line = this.layout.moveBy(this.plan.lines[this.plan.lastVisible]!, 2)
@@ -1454,6 +1458,7 @@ export class EditorView {
   }
   private pairedAt = -1
   private pairedText: Text | undefined
+  private pairSoughtTo = 0
   private pair: { readonly from: number; readonly to: number } | undefined
 
   private placeFrame(position: number): void {
@@ -1539,9 +1544,11 @@ export class EditorView {
     const { text, selection } = this.model
     const { head } = mainRange(selection)
     // The end of the block may have come into view.
-    if (head !== this.scopedAt || text !== this.scopedText || this.scopeEnd === text.lines) {
+    const isUnknown = this.scopeEnd === text.lines && this.endOfView > this.scopeSoughtTo
+    if (head !== this.scopedAt || text !== this.scopedText || isUnknown) {
       this.scopedAt = head
       this.scopedText = text
+      this.scopeSoughtTo = Math.min(text.length, Math.max(head, this.endOfView) + SOUGHT_AHEAD)
       this.findScope(head)
     }
     const { scopedLine: line, scopeEnd, layout } = this
@@ -1558,12 +1565,13 @@ export class EditorView {
   /** First and last line of the block around the caret, if there is more than one between them. */
   private scopedLine = -1
   private scopeEnd = -1
+  private scopeSoughtTo = 0
 
   private findScope(head: number): void {
     const { text, language } = this.model
     this.scopedLine = this.scopeEnd = -1
     if (language.findBrackets) {
-      const to = Math.max(head, this.endOfView)
+      const to = this.scopeSoughtTo
       let from = head
       for (let opener = text.openerBefore(head); opener >= 0; opener = text.openerBefore(opener)) {
         const closer = text.closerAfter(from, to)
@@ -1625,14 +1633,22 @@ export class EditorView {
 
   /** Shows the caret and starts blinking anew, or stops without focus. */
   private blink(): void {
-    clearInterval(this.blinkTimer)
     this.showCaret(this.input.focused)
-    this.blinkTimer = this.input.focused
-      ? window.setInterval(() => {
-          this.showCaret(!this.isCaretShown)
-          if (this.surface) this.requestRender()
-        }, CARET_BLINK_MS)
-      : 0
+    this.caretShownAt = performance.now()
+    this.blinkTimer ||= window.setTimeout(this.blinkAgain, CARET_BLINK_MS)
+  }
+
+  /** Keys come faster than this, so they do not start a timer each. */
+  private readonly blinkAgain = (): void => {
+    this.blinkTimer = 0
+    if (!this.input.focused) return
+    const rest = this.caretShownAt + CARET_BLINK_MS - performance.now()
+    if (rest <= 1) {
+      this.caretShownAt = performance.now()
+      this.showCaret(!this.isCaretShown)
+      if (this.surface) this.requestRender()
+    }
+    this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }
 
   /** An animation in CSS would keep the page busy with every frame. */
@@ -1681,6 +1697,8 @@ export class EditorView {
 const isPlacedBefore = (line: number, segment: number, other: number, otherSegment: number) =>
   line >= 0 && other >= 0 && (line < other || (line === other && segment < otherSegment))
 
+/** Characters behind the screen that are searched too, so that few frames of a scroll have to. */
+const SOUGHT_AHEAD = 16_384
 /** Folding by indentation gives up behind this many lines. */
 const MOST_INDENTED_LINES = 10_000
 /** This has to be found out whenever the caret moves, so farther than a few screens is too far. */
