@@ -21,7 +21,8 @@ const rounds = Number(process.argv.find(name => name.startsWith('--rounds='))?.s
 const MEGABYTE = 1 << 20
 /** How long the fixed work took on the computer that the limits are for, at full speed. */
 const FIXED_WORK_MS = 0.4
-const isTime = name => !name.startsWith('memory')
+const unitOf = name => (name.startsWith('memory') ? 'MB' : name.startsWith('garbage') ? 'KB' : 'ms')
+const isTime = name => unitOf(name) === 'ms'
 
 const BROWSERS = [
   process.env.CHROME_PATH,
@@ -123,6 +124,21 @@ async function measure({ send, evaluate, load, metric }) {
     await evaluate(`bench.run('${action}', ${frames})`)
     return (((await metric('TaskDuration')) - before) / frames) * 1000
   }
+  /** Kilobytes that the page allocates per frame, whether they are still needed or not. */
+  const perFrameGarbage = async action => {
+    const frames = 200
+    await evaluate(`bench.run('${action}', 20)`)
+    await send('HeapProfiler.startSampling', {
+      samplingInterval: 1024,
+      includeObjectsCollectedByMajorGC: true,
+      includeObjectsCollectedByMinorGC: true
+    })
+    await evaluate(`bench.run('${action}', ${frames})`)
+    const { profile } = await send('HeapProfiler.stopSampling')
+    const sum = ({ selfSize, children }) =>
+      children.reduce((total, child) => total + sum(child), selfSize)
+    return sum(profile.head) / frames / 1024
+  }
   const results = {}
   await load()
   const empty = await heap()
@@ -138,6 +154,8 @@ async function measure({ send, evaluate, load, metric }) {
   results['type'] = await perFrame('type')
   results['scroll by a line'] = await perFrame('scroll')
   results['jump 3 pages'] = await perFrame('jump')
+  results['garbage per typed character'] = await perFrameGarbage('type')
+  results['garbage per scrolled line'] = await perFrameGarbage('scroll')
   await evaluate(`bench.close(), bench.generate(${MEGABYTE})`)
   const again = await evaluate(`bench.open(${usesGpu})`)
   results['open 1 MB, next time'] = again.total
@@ -191,7 +209,7 @@ for (const name of Object.keys(runs[0].results)) {
   const limit = limits[name]
   const isOver = value > limit
   if (isOver) failures++
-  const unit = isTime(name) ? 'ms' : 'MB'
+  const unit = unitOf(name)
   console.log(
     `${name.padEnd(42)}${measured.toFixed(2).padStart(8)} ${unit}${value.toFixed(2).padStart(12)} ${unit}` +
       `${limit === undefined ? '' : String(limit).padStart(8)}${isOver ? '  TOO MUCH' : ''}`
