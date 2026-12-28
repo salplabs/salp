@@ -1,0 +1,400 @@
+import {
+  type Changes,
+  COLLAPSED,
+  DIVIDED,
+  EXTERNAL,
+  FRAME,
+  FRAME_HEADER,
+  type Graph,
+  HEADER,
+  isRight,
+  kindOf,
+  leftPin,
+  NONE,
+  PIN_TYPES,
+  ROW,
+  SELECTED,
+  WARNING
+} from '../graph'
+import { nodesIn, wireReach } from '../geometry'
+import {
+  FONT_SIZE,
+  HEADERS_SCALE,
+  ROWS_SCALE,
+  type Scene,
+  type Surface,
+  TEXT_INSET,
+  type Theme
+} from '../scene'
+
+/** Cards that left the screen and are kept for others. */
+const MOST_SPARE = 64
+
+interface Card {
+  readonly element: HTMLElement
+  readonly rows: Row[]
+  node: number
+  /** The frame it was last visible in. */
+  seen: number
+}
+
+interface Row {
+  readonly element: HTMLElement
+  readonly label: Text
+  readonly detail: Text
+}
+
+const STYLE = `
+.catena-world{position:absolute;left:0;top:0;transform-origin:0 0}
+.catena-card{position:absolute;left:0;top:0;box-sizing:border-box;contain:strict;border-radius:8px;
+ border:1px solid var(--catena-border);background:var(--catena-card);font:${FONT_SIZE}px var(--catena-font);
+ color:var(--catena-muted);overflow:hidden;white-space:nowrap}
+.catena-card>div{position:absolute;left:0;right:0;display:flex;align-items:center;gap:8px;
+ height:${ROW}px;padding:0 ${TEXT_INSET - 1}px;box-sizing:border-box}
+.catena-card>div:first-child{top:-1px;height:${HEADER}px;font-weight:600;color:var(--catena-text);
+ background:color-mix(in srgb,var(--kind) 22%,var(--catena-header));box-shadow:inset 3px 0 var(--kind)}
+.catena-card>div>span{overflow:hidden;text-overflow:ellipsis}
+.catena-card>div>span:last-child{margin-left:auto;max-width:55%;flex:none;font-weight:400;color:var(--catena-muted)}
+.catena-frame{border-radius:12px;border:1px dashed var(--kind);background:color-mix(in srgb,var(--kind) 6%,transparent)}
+.catena-frame>div:first-child{height:${FRAME_HEADER}px;box-shadow:none;background:color-mix(in srgb,var(--kind) 16%,transparent)}
+.catena-external{border-style:dashed}
+.catena-hovered{border-color:var(--kind)}
+.catena-warning{border-color:var(--catena-warning)}
+.catena-selected{border:2px solid var(--catena-accent)}
+.catena-headers .catena-card:not(.catena-frame)>div:not(:first-child){display:none}
+.catena-boxes .catena-card:not(.catena-frame)>div>span{display:none}
+`
+
+/**
+ * Draws with elements where there is no GPU to draw with. Only what is visible has elements, they
+ * are used again for other cards, and moving the camera changes a single style. Wires and pins are
+ * on two canvases, below and above the cards.
+ */
+export class DomSurface implements Surface {
+  readonly element = document.createElement('div')
+  private readonly world = document.createElement('div')
+  private readonly under = document.createElement('canvas')
+  private readonly over = document.createElement('canvas')
+  private readonly underContext = this.under.getContext('2d')
+  private readonly overContext = this.over.getContext('2d')
+  private readonly changes: Changes
+  private readonly cards: (Card | undefined)[] = []
+  private readonly spare: Card[] = []
+  private readonly live: Card[] = []
+  private shown = new Int32Array(64)
+  private frame = 0
+  private density = 1
+  private theme: Theme | undefined
+  private hovered = NONE
+  private detail = ''
+  private transform = ''
+
+  constructor(private readonly graph: Graph) {
+    this.changes = graph.watch()
+    const { element, world, under, over } = this
+    element.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
+    under.style.cssText = over.style.cssText =
+      'position:absolute;left:0;top:0;width:100%;height:100%'
+    world.className = 'catena-world'
+    const style = document.createElement('style')
+    style.textContent = STYLE
+    element.append(style, under, world, over)
+  }
+
+  setTheme(theme: Theme): void {
+    this.theme = theme
+    const { style } = this.element
+    for (const name of [
+      'card',
+      'header',
+      'border',
+      'text',
+      'muted',
+      'accent',
+      'warning',
+      'font'
+    ] as const)
+      style.setProperty(`--catena-${name}`, theme[name])
+    for (const card of this.live) this.paint(card)
+  }
+
+  resize(width: number, height: number, density: number): void {
+    this.density = density
+    for (const canvas of [this.under, this.over]) {
+      canvas.width = Math.max(1, Math.round(width * density))
+      canvas.height = Math.max(1, Math.round(height * density))
+    }
+  }
+
+  draw(scene: Scene): boolean {
+    const { graph, changes, world, theme } = this
+    if (!theme) return false
+    this.frame++
+    const { scale } = scene
+    const transform = `translate(${-scene.x * scale}px,${-scene.y * scale}px) scale(${scale})`
+    if (transform !== this.transform) world.style.transform = this.transform = transform
+    const willChange = scene.isMoving ? 'transform' : ''
+    // Without its own layer, the browser draws the text again in its new size.
+    if (world.style.willChange !== willChange) world.style.willChange = willChange
+    const detail =
+      scale < HEADERS_SCALE
+        ? 'catena-boxes catena-headers'
+        : scale < ROWS_SCALE
+          ? 'catena-headers'
+          : ''
+    if (detail !== this.detail) world.className = `catena-world ${(this.detail = detail)}`
+
+    if (this.shown.length < graph.nodeCount) this.shown = new Int32Array(graph.order.length)
+    // Keeps a bit more than what is visible, so not every step of a pan needs new cards.
+    const margin = 120 / scale
+    const count = nodesIn(
+      graph,
+      scene.x - margin,
+      scene.y - margin,
+      scene.x + scene.width / scale + margin,
+      scene.y + scene.height / scale + margin,
+      this.shown
+    )
+    for (let at = 0; at < count; at++) {
+      const node = this.shown[at]!
+      let card = this.cards[node]
+      const isNew = !card
+      if (!card) {
+        card = this.spare.pop() ?? this.create()
+        card.node = node
+        this.cards[node] = card
+        this.live.push(card)
+        card.element.style.display = ''
+      }
+      card.seen = this.frame
+      if (isNew || changes.contents.has(node)) this.write(card)
+      if (isNew || changes.nodes.has(node)) this.place(card)
+      if (isNew || changes.nodes.has(node) || node === this.hovered || node === scene.hoveredNode)
+        this.classify(card, scene.hoveredNode)
+      if (isNew || changes.order) card.element.style.zIndex = String(at)
+    }
+    this.hovered = scene.hoveredNode
+    for (let at = this.live.length - 1; at >= 0; at--) {
+      const card = this.live[at]!
+      if (card.seen === this.frame) continue
+      this.cards[card.node] = undefined
+      this.live[at] = this.live[this.live.length - 1]!
+      this.live.pop()
+      card.element.style.display = 'none'
+      if (this.spare.length < MOST_SPARE) this.spare.push(card)
+      else card.element.remove()
+    }
+    this.drawWires(scene, theme)
+    this.drawPins(scene, theme, count)
+    changes.clear()
+    return false
+  }
+
+  dispose(): void {
+    this.graph.unwatch(this.changes)
+    this.element.remove()
+  }
+
+  private create(): Card {
+    const element = document.createElement('div')
+    this.world.append(element)
+    return { element, rows: [], node: NONE, seen: 0 }
+  }
+
+  private place({ element, node }: Card): void {
+    const { box } = this.graph
+    const at = node * 4
+    element.style.transform = `translate(${box[at]}px,${box[at + 1]}px)`
+    element.style.width = `${box[at + 2]}px`
+    element.style.height = `${box[at + 3]}px`
+  }
+
+  private classify(card: Card, hovered: number): void {
+    const look = this.graph.look[card.node * 2]!
+    let name = 'catena-card'
+    if (look & FRAME) name += look & COLLAPSED ? ' catena-frame catena-collapsed' : ' catena-frame'
+    if (look & EXTERNAL) name += ' catena-external'
+    if (card.node === hovered) name += ' catena-hovered'
+    if (look & WARNING) name += ' catena-warning'
+    if (look & SELECTED) name += ' catena-selected'
+    if (card.element.className !== name) card.element.className = name
+    this.paint(card)
+  }
+
+  private paint(card: Card): void {
+    const color = this.theme?.kinds[kindOf(this.graph.look[card.node * 2]!)] ?? ''
+    if (card.element.style.getPropertyValue('--kind') !== color)
+      card.element.style.setProperty('--kind', color)
+  }
+
+  private write(card: Card): void {
+    const { graph } = this
+    const first = graph.firstRow[card.node]!
+    const count = graph.rowCount[card.node]!
+    for (let index = 0; index < count; index++) {
+      let row = card.rows[index]
+      if (!row) {
+        const element = document.createElement('div')
+        const label = document.createTextNode('')
+        const detail = document.createTextNode('')
+        const left = document.createElement('span')
+        const right = document.createElement('span')
+        left.append(label)
+        right.append(detail)
+        element.append(left, right)
+        if (index) element.style.top = `${HEADER + (index - 1) * ROW - 1}px`
+        card.element.append(element)
+        card.rows.push((row = { element, label, detail }))
+      }
+      const label = graph.strings.text(graph.label[first + index]!)
+      const detail = graph.strings.text(graph.detail[first + index]!)
+      if (row.label.data !== label) row.label.data = label
+      if (row.detail.data !== detail) row.detail.data = detail
+      if (row.element.hidden) row.element.hidden = false
+      const border =
+        graph.row[(first + index) * 2 + 1]! & DIVIDED ? '1px solid var(--catena-border)' : ''
+      if (row.element.style.borderTop !== border) row.element.style.borderTop = border
+    }
+    // Also gives back the elements of a card that was much longer.
+    while (card.rows.length > count) card.rows.pop()!.element.remove()
+  }
+
+  private drawWires(scene: Scene, theme: Theme): void {
+    const { graph, underContext: context, density } = this
+    if (!context) return
+    this.clear(context, scene, theme)
+    const { x, y, scale, width, height } = scene
+    const right = x + width / scale
+    const bottom = y + height / scale
+    // One path per style and strength, because every stroke costs a lot more than its length.
+    for (let pass = 0; pass < theme.wires.length * 2; pass++) {
+      const style = pass >> 1
+      const isStrong = pass & 1
+      let isEmpty = true
+      for (let wire = 0; wire < graph.wireEnd; wire++) {
+        if (!graph.isWire(wire) || graph.wireStyle(wire) !== style) continue
+        const from = graph.wireFrom(wire)
+        const to = graph.wireTo(wire)
+        const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
+        const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
+        if (start === end && graph.hasFlag(start, COLLAPSED)) continue
+        const isActive =
+          wire === scene.hoveredWire ||
+          wire === scene.selectedWire ||
+          from === scene.hoveredPin ||
+          to === scene.hoveredPin ||
+          graph.hasFlag(start, SELECTED) ||
+          graph.hasFlag(end, SELECTED)
+        if (Number(isActive) !== isStrong) continue
+        const y0 = graph.pinY(from)
+        const y1 = graph.pinY(to)
+        if (Math.max(y0, y1) < y || Math.min(y0, y1) > bottom) continue
+        const x0 = graph.pinX(from)
+        const x1 = graph.pinX(to)
+        const reach = wireReach(x1 - x0, y1 - y0)
+        if (Math.max(x0, x1) + reach < x || Math.min(x0, x1) - reach > right) continue
+        if (isEmpty) context.beginPath()
+        isEmpty = false
+        context.moveTo(x0, y0)
+        context.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
+      }
+      if (isEmpty) continue
+      context.strokeStyle = theme.wires[style]!
+      context.globalAlpha = scene.wirePin !== NONE ? 0.2 : isStrong ? 1 : 0.7
+      context.lineWidth = Math.max(2, 1 / scale) + (isStrong ? 1 / scale : 0)
+      context.setLineDash(theme.dashed[style] ? [6 / scale, 4 / scale] : [])
+      context.stroke()
+    }
+    context.globalAlpha = 1
+    context.setTransform(density, 0, 0, density, 0, 0)
+  }
+
+  private drawPins(scene: Scene, theme: Theme, count: number): void {
+    const { graph, overContext: context } = this
+    if (!context) return
+    this.clear(context, scene)
+    if (scene.scale > 0.2)
+      for (let type = 1; type < Math.min(PIN_TYPES, theme.pins.length); type++)
+        for (let isFilled = 0; isFilled < 2; isFilled++) {
+          let isEmpty = true
+          for (let at = 0; at < count; at++) {
+            const node = this.shown[at]!
+            const first = graph.firstRow[node]!
+            for (let pin = leftPin(first); pin < leftPin(first + graph.rowCount[node]!); pin++) {
+              if (graph.pinType(pin) !== type) continue
+              const isActive =
+                pin === scene.hoveredPin || pin === scene.wireTarget || pin === scene.wirePin
+              if (Number(isActive || graph.firstWire[pin] !== NONE) !== isFilled) continue
+              if (isEmpty) context.beginPath()
+              isEmpty = false
+              const isLegal =
+                scene.wirePin !== NONE &&
+                isRight(pin) !== isRight(scene.wirePin) &&
+                (scene.legalTypes >> type) & 1
+              const radius = 4.5 * (isActive ? 1.5 : isLegal ? 1.35 : 1)
+              const x = graph.pinX(pin)
+              const y = graph.pinY(pin)
+              context.moveTo(x - radius * 0.75, y - radius * 0.9)
+              context.lineTo(x + radius * 0.1, y - radius * 0.9)
+              context.lineTo(x + radius, y)
+              context.lineTo(x + radius * 0.1, y + radius * 0.9)
+              context.lineTo(x - radius * 0.75, y + radius * 0.9)
+              context.closePath()
+            }
+          }
+          if (isEmpty) continue
+          context.globalAlpha =
+            scene.wirePin !== NONE && !((scene.legalTypes >> type) & 1) ? 0.3 : 1
+          context.fillStyle = isFilled ? theme.pins[type]! : theme.card
+          context.fill()
+          context.strokeStyle = theme.pins[type]!
+          context.lineWidth = 1.4
+          context.stroke()
+        }
+    context.globalAlpha = 1
+    if (scene.wirePin !== NONE) {
+      const pin = scene.wirePin
+      const isStart = isRight(pin)
+      const target = scene.wireTarget
+      const tx = target === NONE ? scene.wireX : graph.pinX(target)
+      const ty = target === NONE ? scene.wireY : graph.pinY(target)
+      const [x0, x1] = isStart ? [graph.pinX(pin), tx] : [tx, graph.pinX(pin)]
+      const [y0, y1] = isStart ? [graph.pinY(pin), ty] : [ty, graph.pinY(pin)]
+      const reach = wireReach(x1 - x0, y1 - y0)
+      context.beginPath()
+      context.moveTo(x0, y0)
+      context.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
+      context.strokeStyle = theme.pins[graph.pinType(pin)]!
+      context.lineWidth = 2.5 / scene.scale
+      context.stroke()
+    }
+    if (scene.right > scene.left) {
+      context.fillStyle = context.strokeStyle = theme.accent
+      context.lineWidth = 1 / scene.scale
+      context.globalAlpha = 0.12
+      context.fillRect(scene.left, scene.top, scene.right - scene.left, scene.bottom - scene.top)
+      context.globalAlpha = 0.9
+      context.strokeRect(scene.left, scene.top, scene.right - scene.left, scene.bottom - scene.top)
+      context.globalAlpha = 1
+    }
+  }
+
+  private clear(context: CanvasRenderingContext2D, scene: Scene, theme?: Theme): void {
+    const { density } = this
+    const { canvas } = context
+    context.setTransform(1, 0, 0, 1, 0, 0)
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    context.setLineDash([])
+    const scale = scene.scale * density
+    if (theme) {
+      const step = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(10 / (20 * scene.scale)))) * scale
+      const size = 1.5 * density
+      context.fillStyle = theme.grid
+      const top = ((-scene.y * scale) % step) - step
+      const left = ((-scene.x * scale) % step) - step
+      for (let y = top; y < canvas.height; y += step)
+        for (let x = left; x < canvas.width; x += step) context.fillRect(x, y, size, size)
+    }
+    context.setTransform(scale, 0, 0, scale, -scene.x * scale, -scene.y * scale)
+  }
+}

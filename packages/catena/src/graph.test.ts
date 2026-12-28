@@ -1,0 +1,147 @@
+import { expect, it } from 'vite-plus/test'
+import { nodeAt, nodesIn, pinAt, wireAt } from './geometry'
+import {
+  FRAME,
+  Graph,
+  HIDDEN,
+  heightOf,
+  isRight,
+  leftPin,
+  LEFT_WIRED,
+  NONE,
+  rightPin,
+  RIGHT_WIRED,
+  rowBits,
+  SELECTED
+} from './graph'
+
+function addCard(graph: Graph, rows: number, x = 0, y = 0): number {
+  const node = graph.addNode(1)
+  graph.setRowCount(node, rows)
+  for (let index = 0; index < rows; index++)
+    graph.setRow(graph.firstRow[node]! + index, graph.strings.id(`row ${index}`), 0, rowBits(1, 2))
+  graph.sizeNode(node, 200, heightOf(rows))
+  graph.moveNode(node, x, y)
+  return node
+}
+const left = (graph: Graph, node: number, row = 0) => leftPin(graph.firstRow[node]! + row)
+const right = (graph: Graph, node: number, row = 0) => rightPin(graph.firstRow[node]! + row)
+
+it('keeps wires at their rows when a node gets more rows than it had room for', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 2)
+  const b = addCard(graph, 2)
+  const wire = graph.connect(right(graph, a, 1), left(graph, b), 3)
+  const other = graph.connect(right(graph, b), left(graph, a, 1), 4)
+  graph.setRowCount(a, 9)
+  expect(graph.wireFrom(wire)).toBe(right(graph, a, 1))
+  expect(graph.wireTo(other)).toBe(left(graph, a, 1))
+  expect(graph.wireStyle(wire)).toBe(3)
+  expect(graph.findWire(right(graph, a, 1), left(graph, b))).toBe(wire)
+  graph.setRowCount(a, 1)
+  expect(graph.wireCount).toBe(0)
+})
+
+it('puts frames below everything else', () => {
+  const graph = new Graph()
+  const card = addCard(graph, 1)
+  const frame = graph.addNode(2, FRAME)
+  graph.sizeNode(frame, 400, 400)
+  expect([...graph.order.subarray(0, graph.nodeCount)]).toEqual([frame, card])
+  expect(nodeAt(graph, 10, 10)).toBe(card)
+  expect(nodeAt(graph, 10, 300)).toBe(frame)
+  graph.setFlag(card, HIDDEN, true)
+  expect(nodeAt(graph, 10, 10)).toBe(frame)
+})
+
+it('finds pins, wires and nodes at a point', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 3)
+  const b = addCard(graph, 3, 500, 200)
+  const wire = graph.connect(right(graph, a, 2), left(graph, b, 1))
+  expect(pinAt(graph, 203, graph.pinY(right(graph, a, 2)), 8)).toBe(right(graph, a, 2))
+  expect(pinAt(graph, 100, 40, 8)).toBe(NONE)
+  const y = (graph.pinY(right(graph, a, 2)) + graph.pinY(left(graph, b, 1))) / 2
+  expect(wireAt(graph, 350, y, 4)).toBe(wire)
+  expect(wireAt(graph, 350, y + 60, 4)).toBe(NONE)
+  const found = new Int32Array(8)
+  expect(nodesIn(graph, 450, 0, 600, 600, found)).toBe(1)
+  expect(found[0]).toBe(b)
+})
+
+it('stays consistent through random edits', () => {
+  let seed = 7
+  const random = (limit: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return (seed >>> 8) % limit
+  }
+  const graph = new Graph()
+  const nodes: number[] = []
+  const wires = new Map<number, [number, number, number, number]>()
+  const dropWiresOf = (node: number, from: number) => {
+    for (const [wire, [a, i, b, j]] of wires)
+      if ((a === node && i >= from) || (b === node && j >= from)) wires.delete(wire)
+  }
+  for (let step = 0; step < 6000; step++) {
+    const action = random(10)
+    const node = nodes[random(nodes.length || 1)]
+    if (action < 3 || node === undefined) nodes.push(addCard(graph, 1 + random(12)))
+    else if (action < 4) {
+      dropWiresOf(node, 0)
+      graph.removeNode(node)
+      nodes.splice(nodes.indexOf(node), 1)
+    } else if (action < 6) {
+      const rows = 1 + random(20)
+      dropWiresOf(node, rows)
+      graph.setRowCount(node, rows)
+    } else if (action < 9) {
+      const other = nodes[random(nodes.length)]!
+      const i = random(graph.rowCount[node]!)
+      const j = random(graph.rowCount[other]!)
+      wires.set(graph.connect(right(graph, node, i), left(graph, other, j)), [node, i, other, j])
+    } else {
+      const wire = [...wires.keys()][random(wires.size || 1)]
+      if (wire === undefined) continue
+      wires.delete(wire)
+      graph.disconnect(wire)
+    }
+  }
+  expect(graph.nodeCount).toBe(nodes.length)
+  expect(graph.wireCount).toBe(wires.size)
+  for (const [wire, [a, i, b, j]] of wires) {
+    expect(graph.wireFrom(wire)).toBe(right(graph, a, i))
+    expect(graph.wireTo(wire)).toBe(left(graph, b, j))
+  }
+  // Every wire is in the lists of both pins, and pins know whether they have one.
+  let ends = 0
+  for (const node of nodes)
+    for (let row = 0; row < graph.rowCount[node]!; row++)
+      for (const pin of [left(graph, node, row), right(graph, node, row)]) {
+        let count = 0
+        const end = isRight(pin) ? 0 : 1
+        for (
+          let wire = graph.firstWire[pin]!;
+          wire !== NONE;
+          wire = graph.nextWire[wire * 2 + end]!
+        )
+          count++
+        ends += count
+        const flag = isRight(pin) ? RIGHT_WIRED : LEFT_WIRED
+        expect((graph.row[(pin >> 1) * 2 + 1]! & flag) !== 0).toBe(count > 0)
+      }
+  expect(ends).toBe(wires.size * 2)
+})
+
+it('reports every change once', () => {
+  const graph = new Graph()
+  const node = addCard(graph, 1)
+  const changes = graph.watch()
+  changes.clear()
+  graph.moveNode(node, 5, 5)
+  graph.setFlag(node, SELECTED, true)
+  expect(changes.nodes.count).toBe(1)
+  expect(changes.contents.count).toBe(0)
+  changes.clear()
+  graph.moveNode(node, 5, 5)
+  expect(changes.isEmpty).toBe(true)
+})

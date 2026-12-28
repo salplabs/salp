@@ -1,0 +1,462 @@
+import { grown, Ranges, SlotSet } from './slots'
+import { Strings } from './strings'
+
+/**
+ * A graph as flat arrays. A node, a row and a wire are numbers: the place of their data, which
+ * stays the same for as long as they exist. The arrays have the layout the GPU reads, so an edit
+ * uploads the numbers that changed, and nothing is converted.
+ *
+ * A card is a list of rows. The first one is its header. Each row can have a pin on both sides, so
+ * a pin needs no data of its own: it is twice its row, plus one for the right side.
+ */
+
+export const NONE = -1
+
+/** What a node is. The highest bits of {@link Graph.look}, next to its slot, so a pass over all nodes reads one array. */
+export const SLOT_BITS = 18
+export const SLOT_MASK = (1 << SLOT_BITS) - 1
+const KIND_MASK = 15
+export const FLAGS_SHIFT = SLOT_BITS + 4
+export const LIVE = 1 << FLAGS_SHIFT
+/** Contains other nodes and is drawn below all wires. */
+export const FRAME = 2 << FLAGS_SHIFT
+export const SELECTED = 4 << FLAGS_SHIFT
+/** In a frame that is collapsed. Its wires end at the frame. */
+export const HIDDEN = 8 << FLAGS_SHIFT
+export const COLLAPSED = 16 << FLAGS_SHIFT
+export const WARNING = 32 << FLAGS_SHIFT
+/** Exists only as a reference, for example in another file. */
+export const EXTERNAL = 64 << FLAGS_SHIFT
+
+export const kindOf = (look: number): number => (look >> SLOT_BITS) & KIND_MASK
+
+/** {@link Graph.row} has two numbers per row: its node and index, and what it shows. */
+const INDEX_SHIFT = SLOT_BITS
+const INDEX_MASK = 4095
+export const MOST_ROWS = INDEX_MASK
+
+/** The second number: the types of both pins, or 0 without a pin, and flags. */
+export const PIN_TYPES = 32
+const OUT_SHIFT = 5
+export const LEFT_WIRED = 1 << 10
+export const RIGHT_WIRED = 1 << 11
+/** Starts a block of rows, for example a step. */
+export const DIVIDED = 1 << 12
+export const rowBits = (left: number, right: number, flags = 0): number =>
+  left | (right << OUT_SHIFT) | flags
+
+/** Wires keep how they look above the pin they start at. */
+const PIN_BITS = 21
+export const PIN_MASK = (1 << PIN_BITS) - 1
+
+export const leftPin = (row: number): number => row * 2
+export const rightPin = (row: number): number => row * 2 + 1
+export const pinRow = (pin: number): number => pin >> 1
+export const isRight = (pin: number): boolean => (pin & 1) === 1
+
+/** In units of the canvas. */
+export const HEADER = 30
+export const ROW = 22
+export const FOOTER = 6
+export const FRAME_HEADER = 36
+
+export const heightOf = (rows: number): number =>
+  rows < 2 ? HEADER : HEADER + (rows - 1) * ROW + FOOTER
+
+/** What a surface has to draw again. */
+export class Changes {
+  /** Nodes with another place, size or state. */
+  readonly nodes = new SlotSet()
+  /** Nodes with other texts, rows or pins. */
+  readonly contents = new SlotSet()
+  readonly wires = new SlotSet()
+  /** A node was added, removed or raised. */
+  order = true
+
+  get isEmpty(): boolean {
+    return !this.nodes.count && !this.contents.count && !this.wires.count && !this.order
+  }
+
+  clear(): void {
+    this.nodes.clear()
+    this.contents.clear()
+    this.wires.clear()
+    this.order = false
+  }
+}
+
+export class Graph {
+  /** Left, top, width and height per node: whoever reads one of them reads them all. */
+  box = new Float32Array(256)
+  /** Kind and flags per node, and how high it lies. */
+  look = new Int32Array(128)
+  parent = new Int32Array(64)
+  firstRow = new Int32Array(64)
+  rowCount = new Int32Array(64)
+  /** For the owner of the graph. */
+  tag = new Int32Array(64)
+  /** All nodes from the lowest to the highest. Frames are below everything else. */
+  order = new Int32Array(64)
+  nodeCount = 0
+  frameCount = 0
+  /** No node has a slot from here on. */
+  nodeEnd = 0
+
+  row = new Int32Array(512)
+  label = new Int32Array(256)
+  detail = new Int32Array(256)
+  /** For the owner of the graph, usually where the row is in a file. */
+  rowTag = new Int32Array(256)
+  /** The first wire of every pin. */
+  firstWire = new Int32Array(512).fill(NONE)
+
+  /** The pins a wire starts and ends at. How it looks is above the first one. */
+  wire = new Int32Array(256).fill(NONE)
+  /** The next wire at the pin it starts at, and at the one it ends at. */
+  nextWire = new Int32Array(256)
+  wireTag = new Int32Array(128)
+  wireCount = 0
+  wireEnd = 0
+
+  readonly strings: Strings
+  private readonly rows = new Ranges()
+  private freeNodes: number[] = []
+  private freeWires: number[] = []
+  private level = 1
+  private readonly watchers: Changes[] = []
+
+  constructor(strings = new Strings()) {
+    this.strings = strings
+  }
+
+  /** No row has a slot from here on. */
+  get rowEnd(): number {
+    return this.rows.end
+  }
+
+  /** Collects what changes from now on. */
+  watch(): Changes {
+    const changes = new Changes()
+    for (let at = 0; at < this.nodeCount; at++) {
+      changes.nodes.add(this.order[at]!)
+      changes.contents.add(this.order[at]!)
+    }
+    for (let wire = 0; wire < this.wireEnd; wire++) changes.wires.add(wire)
+    this.watchers.push(changes)
+    return changes
+  }
+
+  unwatch(changes: Changes): void {
+    const at = this.watchers.indexOf(changes)
+    if (at >= 0) this.watchers.splice(at, 1)
+  }
+
+  // Nodes
+
+  addNode(kind: number, flags = 0, parent = NONE): number {
+    const node = this.freeNodes.pop() ?? this.nodeEnd++
+    if (node > SLOT_MASK) throw new RangeError('The graph has too many nodes')
+    if (node >= this.parent.length) this.growNodes(node + 1)
+    this.look[node * 2] = node | (kind << SLOT_BITS) | LIVE | flags
+    this.look[node * 2 + 1] = this.level++
+    this.box.fill(0, node * 4, node * 4 + 4)
+    this.parent[node] = parent
+    this.rowCount[node] = 0
+    this.tag[node] = NONE
+    if (flags & FRAME) {
+      this.order.copyWithin(this.frameCount + 1, this.frameCount, this.nodeCount)
+      this.order[this.frameCount++] = node
+    } else this.order[this.nodeCount] = node
+    this.nodeCount++
+    this.markOrder()
+    this.markNode(node)
+    return node
+  }
+
+  removeNode(node: number): void {
+    this.setRowCount(node, 0)
+    const at = this.order.indexOf(node)
+    this.order.copyWithin(at, at + 1, this.nodeCount)
+    this.nodeCount--
+    if (at < this.frameCount) this.frameCount--
+    this.look[node * 2] = 0
+    this.freeNodes.push(node)
+    this.markOrder()
+    this.markNode(node)
+  }
+
+  isLive(node: number): boolean {
+    return (this.look[node * 2]! & LIVE) !== 0
+  }
+
+  moveNode(node: number, left: number, top: number): void {
+    const at = node * 4
+    const { box } = this
+    if (box[at] === left && box[at + 1] === top) return
+    box[at] = left
+    box[at + 1] = top
+    this.markNode(node)
+  }
+
+  sizeNode(node: number, width: number, height: number): void {
+    const at = node * 4
+    const { box } = this
+    if (box[at + 2] === width && box[at + 3] === height) return
+    // Texts are cut off at the width.
+    if (box[at + 2] !== width) this.markContent(node)
+    box[at + 2] = width
+    box[at + 3] = height
+    this.markNode(node)
+  }
+
+  setFlag(node: number, flag: number, isOn: boolean): void {
+    const look = this.look[node * 2]!
+    const next = isOn ? look | flag : look & ~flag
+    if (next === look) return
+    this.look[node * 2] = next
+    this.markNode(node)
+  }
+
+  hasFlag(node: number, flag: number): boolean {
+    return (this.look[node * 2]! & flag) !== 0
+  }
+
+  setParent(node: number, parent: number): void {
+    if (this.parent[node] === parent) return
+    this.parent[node] = parent
+    this.markOrder()
+    this.markNode(node)
+  }
+
+  /** Puts a node above all others. */
+  raise(node: number): void {
+    const { order } = this
+    const at = order.indexOf(node)
+    const end = at < this.frameCount ? this.frameCount : this.nodeCount
+    if (at === end - 1) return
+    order.copyWithin(at, at + 1, end)
+    order[end - 1] = node
+    this.look[node * 2 + 1] = this.level++
+    this.markOrder()
+    this.markNode(node)
+  }
+
+  // Rows
+
+  /** New rows are empty. Wires at rows that remain stay connected. */
+  setRowCount(node: number, count: number): void {
+    const before = this.rowCount[node]!
+    if (before === count) return
+    if (count > MOST_ROWS) throw new RangeError('The node has too many rows')
+    const first = this.firstRow[node]!
+    for (let row = first + count; row < first + before; row++) this.clearRow(row)
+    const size = before ? Ranges.sizeFor(before) : 0
+    const nextSize = count ? Ranges.sizeFor(count) : 0
+    if (size !== nextSize) {
+      const next = nextSize ? this.rows.take(nextSize) : 0
+      if (this.rows.end > this.label.length) this.growRows(this.rows.end)
+      for (let index = 0; index < Math.min(before, count); index++)
+        this.moveRow(first + index, next + index)
+      if (size) this.rows.release(first, size)
+      this.firstRow[node] = next
+    }
+    const start = this.firstRow[node]!
+    for (let index = before; index < count; index++) {
+      const row = start + index
+      this.row[row * 2] = node | (index << INDEX_SHIFT)
+      this.row[row * 2 + 1] = 0
+      this.label[row] = this.detail[row] = 0
+      this.rowTag[row] = NONE
+    }
+    this.rowCount[node] = count
+    this.markContent(node)
+  }
+
+  setRow(row: number, label: number, detail: number, bits: number): void {
+    const wired = LEFT_WIRED | RIGHT_WIRED
+    const next = bits | (this.row[row * 2 + 1]! & wired)
+    if (this.label[row] === label && this.detail[row] === detail && this.row[row * 2 + 1] === next)
+      return
+    this.label[row] = label
+    this.detail[row] = detail
+    this.row[row * 2 + 1] = next
+    this.markContent(this.nodeOfRow(row))
+  }
+
+  nodeOfRow(row: number): number {
+    return this.row[row * 2]! & SLOT_MASK
+  }
+
+  indexOfRow(row: number): number {
+    return (this.row[row * 2]! >> INDEX_SHIFT) & INDEX_MASK
+  }
+
+  /** The type of a pin, or 0 if the row has none on that side. */
+  pinType(pin: number): number {
+    return (this.row[pinRow(pin) * 2 + 1]! >> (isRight(pin) ? OUT_SHIFT : 0)) & (PIN_TYPES - 1)
+  }
+
+  pinX(pin: number): number {
+    const node = this.visibleNode(this.nodeOfRow(pinRow(pin))) * 4
+    return this.box[node]! + (isRight(pin) ? this.box[node + 2]! : 0)
+  }
+
+  pinY(pin: number): number {
+    const row = pinRow(pin)
+    const owner = this.nodeOfRow(row)
+    const node = this.visibleNode(owner)
+    const index = node === owner ? this.indexOfRow(row) : 0
+    const header = this.look[node * 2]! & FRAME ? FRAME_HEADER : HEADER
+    return this.box[node * 4 + 1]! + (index ? header + (index - 0.5) * ROW : header / 2)
+  }
+
+  /** The node itself, or the collapsed frame it is in. */
+  visibleNode(node: number): number {
+    return this.look[node * 2]! & HIDDEN ? this.parent[node]! : node
+  }
+
+  private clearRow(row: number): void {
+    for (let pin = row * 2; pin < row * 2 + 2; pin++)
+      while (this.firstWire[pin] !== NONE) this.disconnect(this.firstWire[pin]!)
+    this.row[row * 2] = this.row[row * 2 + 1] = 0
+  }
+
+  private moveRow(from: number, to: number): void {
+    this.row[to * 2] = this.row[from * 2]!
+    this.row[to * 2 + 1] = this.row[from * 2 + 1]!
+    this.label[to] = this.label[from]!
+    this.detail[to] = this.detail[from]!
+    this.rowTag[to] = this.rowTag[from]!
+    for (let side = 0; side < 2; side++) {
+      const first = this.firstWire[from * 2 + side]!
+      this.firstWire[to * 2 + side] = first
+      this.firstWire[from * 2 + side] = NONE
+      // Wires start on the right and end on the left.
+      const end = 1 - side
+      for (let wire = first; wire !== NONE; wire = this.nextWire[wire * 2 + end]!) {
+        const at = wire * 2 + end
+        this.wire[at] = (this.wire[at]! & ~PIN_MASK) | (to * 2 + side)
+        for (const watcher of this.watchers) watcher.wires.add(wire)
+      }
+    }
+    this.row[from * 2] = this.row[from * 2 + 1] = 0
+  }
+
+  // Wires
+
+  /** From a pin on the right of a node to one on the left of another. */
+  connect(from: number, to: number, style = 0): number {
+    const wire = this.freeWires.pop() ?? this.wireEnd++
+    if (wire >= this.wireTag.length) this.growWires(wire + 1)
+    this.wire[wire * 2] = from | (style << PIN_BITS)
+    this.wire[wire * 2 + 1] = to
+    this.nextWire[wire * 2] = this.firstWire[from]!
+    this.nextWire[wire * 2 + 1] = this.firstWire[to]!
+    this.firstWire[from] = this.firstWire[to] = wire
+    this.wireTag[wire] = NONE
+    this.wireCount++
+    this.setWired(from, true)
+    this.setWired(to, true)
+    this.markWire(wire)
+    return wire
+  }
+
+  disconnect(wire: number): void {
+    const from = this.wireFrom(wire)
+    const to = this.wireTo(wire)
+    this.unlink(wire, from, 0)
+    this.unlink(wire, to, 1)
+    this.wire[wire * 2] = this.wire[wire * 2 + 1] = NONE
+    this.freeWires.push(wire)
+    this.wireCount--
+    if (this.firstWire[from] === NONE) this.setWired(from, false)
+    if (this.firstWire[to] === NONE) this.setWired(to, false)
+    this.markWire(wire)
+  }
+
+  isWire(wire: number): boolean {
+    return this.wire[wire * 2] !== NONE
+  }
+
+  wireFrom(wire: number): number {
+    return this.wire[wire * 2]! & PIN_MASK
+  }
+
+  wireTo(wire: number): number {
+    return this.wire[wire * 2 + 1]!
+  }
+
+  wireStyle(wire: number): number {
+    return this.wire[wire * 2]! >> PIN_BITS
+  }
+
+  /** The wire between two pins, or {@link NONE}. */
+  findWire(from: number, to: number): number {
+    let wire = this.firstWire[from]!
+    while (wire !== NONE && this.wireTo(wire) !== to) wire = this.nextWire[wire * 2]!
+    return wire
+  }
+
+  private unlink(wire: number, pin: number, end: 0 | 1): void {
+    const next = this.nextWire[wire * 2 + end]!
+    let other = this.firstWire[pin]!
+    if (other === wire) {
+      this.firstWire[pin] = next
+      return
+    }
+    while (this.nextWire[other * 2 + end] !== wire) other = this.nextWire[other * 2 + end]!
+    this.nextWire[other * 2 + end] = next
+  }
+
+  private setWired(pin: number, isWired: boolean): void {
+    const at = pinRow(pin) * 2 + 1
+    const flag = isRight(pin) ? RIGHT_WIRED : LEFT_WIRED
+    const bits = this.row[at]!
+    const next = isWired ? bits | flag : bits & ~flag
+    if (next === bits) return
+    this.row[at] = next
+    this.markContent(this.nodeOfRow(pinRow(pin)))
+  }
+
+  // Changes. Loops over an index, because an iterator would be garbage in every frame.
+
+  private markNode(node: number): void {
+    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.nodes.add(node)
+  }
+
+  private markContent(node: number): void {
+    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.contents.add(node)
+  }
+
+  private markWire(wire: number): void {
+    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.wires.add(wire)
+  }
+
+  private markOrder(): void {
+    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.order = true
+  }
+
+  private growNodes(size: number): void {
+    this.box = grown(this.box, size * 4)
+    this.look = grown(this.look, size * 2)
+    this.parent = grown(this.parent, size)
+    this.firstRow = grown(this.firstRow, size)
+    this.rowCount = grown(this.rowCount, size)
+    this.tag = grown(this.tag, size)
+    this.order = grown(this.order, size)
+  }
+
+  private growRows(size: number): void {
+    this.row = grown(this.row, size * 2)
+    this.label = grown(this.label, size)
+    this.detail = grown(this.detail, size)
+    this.rowTag = grown(this.rowTag, size)
+    this.firstWire = grown(this.firstWire, size * 2, NONE)
+  }
+
+  private growWires(size: number): void {
+    this.wire = grown(this.wire, size * 2, NONE)
+    this.nextWire = grown(this.nextWire, size * 2)
+    this.wireTag = grown(this.wireTag, size)
+  }
+}

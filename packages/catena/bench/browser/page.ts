@@ -1,0 +1,222 @@
+import {
+  FRAME,
+  Graph,
+  GraphView,
+  heightOf,
+  leftPin,
+  NONE,
+  rightPin,
+  rowBits,
+  SELECTED,
+  type Theme
+} from '../../src/index'
+
+/** The page that `bench/browser.mjs` drives. */
+const theme: Theme = {
+  kinds: ['#64748b', '#0ea5e9', '#8b5cf6', '#ec4899', '#6366f1'],
+  pins: ['', '#f59e0b', '#8b5cf6', '#e5e7eb'],
+  wires: ['#f59e0b', '#22c55e', '#ef4444', '#cbd5e1'],
+  dashed: [false, false, true, false],
+  font: 'system-ui, sans-serif',
+  card: '#1e2128',
+  header: '#262a33',
+  border: '#3a404c',
+  text: '#eef0f4',
+  muted: '#a3abba',
+  accent: '#4c9ffe',
+  warning: '#f87171',
+  grid: '#2b303a'
+}
+const TRIGGER = 1
+const GROUP = 2
+
+let graph: Graph
+let view: GraphView
+let cards: number[] = []
+
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
+
+const numbers = new Int32Array(4096)
+/** Always the same work. How long it takes says how fast the computer runs right now. */
+function work(): void {
+  let hash = 1
+  for (let index = 0; index < 150_000; index++) {
+    hash = Math.imul(hash ^ index, 16_777_619)
+    numbers[(hash >>> 8) & 4095]! += hash
+  }
+}
+
+function addCard(
+  kind: number,
+  name: string,
+  rows: number,
+  x: number,
+  y: number,
+  parent = NONE
+): number {
+  const node = graph.addNode(kind, 0, parent)
+  graph.setRowCount(node, rows)
+  const first = graph.firstRow[node]!
+  const { strings } = graph
+  graph.setRow(first, strings.id(name), 0, rowBits(TRIGGER, TRIGGER))
+  for (let row = 1; row < rows; row++)
+    graph.setRow(
+      first + row,
+      strings.id(`Property ${row}`),
+      strings.id(`value ${(node * 7 + row) % 50}`),
+      rowBits(0, row % 2 ? TRIGGER : GROUP)
+    )
+  graph.sizeNode(node, 240, heightOf(rows))
+  graph.moveNode(node, x, y)
+  cards.push(node)
+  return node
+}
+
+const element = document.getElementById('graph')!
+const pointer = (type: string, x: number, y: number) =>
+  view.element.dispatchEvent(
+    new PointerEvent(type, {
+      clientX: x,
+      clientY: y,
+      pointerId: 1,
+      button: type === 'pointermove' ? -1 : 0,
+      bubbles: true
+    })
+  )
+
+/** Where a node is on the screen. */
+const screenOf = (node: number): [number, number] => [
+  (graph.box[node * 4]! + 60 - view.scene.x) * view.scene.scale,
+  (graph.box[node * 4 + 1]! + 12 - view.scene.y) * view.scene.scale
+]
+
+let grabbed: [number, number] = [0, 0]
+const actions: Record<string, (frame: number) => void> = {
+  work,
+  pan: frame => view.pan(frame % 200 < 100 ? 7 : -7, frame % 200 < 100 ? 5 : -5),
+  zoom: frame => view.zoom(frame % 60 < 30 ? 1.02 : 1 / 1.02, 700, 500),
+  drag: frame =>
+    pointer('pointermove', grabbed[0] + ((frame * 5) % 300), grabbed[1] + ((frame * 3) % 200)),
+  hover: frame => pointer('pointermove', 200 + ((frame * 13) % 900), 200 + ((frame * 7) % 600)),
+  select: frame => {
+    view.selectNone()
+    graph.setFlag(cards[(frame * 37) % cards.length]!, SELECTED, true)
+    view.invalidate()
+  },
+  connect: frame => {
+    const from = rightPin(graph.firstRow[cards[frame % cards.length]!]!)
+    const to = leftPin(graph.firstRow[cards[(frame * 31 + 7) % cards.length]!]!)
+    const wire = graph.findWire(from, to)
+    if (wire === NONE) graph.connect(from, to, frame % 4)
+    else graph.disconnect(wire)
+    view.invalidate()
+  },
+  rename: frame => {
+    const row = graph.firstRow[cards[(frame * 37) % cards.length]!]!
+    graph.setRow(row, graph.strings.id(`event ${frame % 90}`), 0, rowBits(TRIGGER, TRIGGER))
+    view.invalidate()
+  }
+}
+
+const bench = {
+  isReady: true,
+  nextFrame,
+  async open(count: number, usesGpu: boolean): Promise<number> {
+    const start = performance.now()
+    graph = new Graph()
+    cards = []
+    const columns = Math.ceil(Math.sqrt(count / 2))
+    const frames = Math.ceil(count / 30)
+    for (let index = 0; index < frames; index++) {
+      const x = -700
+      const y = index * 420
+      const frame = graph.addNode(2, FRAME)
+      graph.setRowCount(frame, 1)
+      graph.setRow(
+        graph.firstRow[frame]!,
+        graph.strings.id(`demo:group_${index}`),
+        0,
+        rowBits(GROUP, TRIGGER)
+      )
+      graph.moveNode(frame, x, y)
+      graph.sizeNode(frame, 280, 380)
+      for (let row = 0; row < 4; row++)
+        addCard(1, `minecraft:component_${row}`, 2, x + 20, y + 50 + row * 80, frame)
+    }
+    const events = count - cards.length - frames
+    for (let index = 0; index < events; index++)
+      addCard(
+        3 + (index % 2),
+        `demo:event_${index}`,
+        2 + (index % 6),
+        (index % columns) * 320,
+        Math.floor(index / columns) * 220
+      )
+    for (let index = 0; index < count * 1.6; index++) {
+      const from = cards[(index * 17) % cards.length]!
+      // Most wires are short, as in a graph that somebody has put in order.
+      const to =
+        cards[
+          index % 9
+            ? (((index * 17) % cards.length) + 1 + (index % 5)) % cards.length
+            : (index * 101) % cards.length
+        ]!
+      const row = graph.firstRow[from]! + (index % graph.rowCount[from]!)
+      const type = graph.pinType(rightPin(row))
+      if (type) graph.connect(rightPin(row), leftPin(graph.firstRow[to]!), index % 4)
+    }
+    view = new GraphView(graph, { legalTypes: () => 1 << TRIGGER, connect() {} })
+    view.setTheme(theme)
+    element.append(view.element)
+    if (usesGpu && !(await view.useGpu())) throw new Error('This browser has no WebGPU')
+    view.measure()
+    return performance.now() - start
+  },
+  look(scale: number, x: number, y: number): void {
+    view.lookAt(x, y, scale)
+  },
+  fit: () => view.fit(),
+  grab(count: number): void {
+    const node = cards.find(card => {
+      const [x, y] = screenOf(card)
+      return x > 100 && y > 60 && x < 1000 && y < 800 && graph.parent[card] === NONE
+    })!
+    for (const card of cards.slice(-count)) graph.setFlag(card, SELECTED, true)
+    graph.setFlag(node, SELECTED, true)
+    grabbed = screenOf(node)
+    pointer('pointermove', ...grabbed)
+    pointer('pointerdown', ...grabbed)
+  },
+  drop: () => void pointer('pointerup', ...grabbed),
+  pull(): void {
+    const node = cards.find(card => {
+      const [x, y] = screenOf(card)
+      return x > 100 && y > 60 && x < 1000 && y < 800 && graph.parent[card] === NONE
+    })!
+    const pin = rightPin(graph.firstRow[node]!)
+    const x = (graph.pinX(pin) - view.scene.x) * view.scene.scale
+    const y = (graph.pinY(pin) - view.scene.y) * view.scene.scale
+    pointer('pointerdown', x, y)
+    pointer('pointermove', x + 180, y + 120)
+  },
+  async run(name: string, frames: number): Promise<void> {
+    for (let frame = 0; frame < frames; frame++) {
+      actions[name]!(frame)
+      await nextFrame()
+    }
+  },
+  counts: () => ({
+    nodes: graph.nodeCount,
+    wires: graph.wireCount,
+    elements: document.querySelectorAll('*').length,
+    isGpu: view.isGpu
+  }),
+  close: () => view.dispose()
+}
+
+declare global {
+  interface Window {
+    bench: typeof bench
+  }
+}
+window.bench = bench
