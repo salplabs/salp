@@ -1,9 +1,9 @@
 import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { PerformanceRequest } from './debuggerContracts'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart } from '@salpland/ui'
 import { OutputToolbarSlot } from './OutputToolbar'
-import { emptyData, isTable, tabs, update, type Data } from './performance'
+import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
 
 const categoryIcons: Record<string, string> = {
   World: 'globe',
@@ -23,44 +23,43 @@ const chartIcons: Record<string, string> = {
   client_memory: 'memory-stick',
   packets: 'network'
 }
+function metric(view: View) {
+  const [current, publish] = createSignal(emptyData())
+  return { ...view, current, publish }
+}
+
+// Allocate one bounded history per view for the lifetime of the connection.
+function diagnostics(schema: Parameters<typeof tabs>[0]) {
+  const groups = new Map<string, ReturnType<typeof metric>[]>()
+  for (const [name, views] of tabs(schema)) groups.set(name, views.map(metric))
+  return { groups, decode: untrack(() => createDecoder([...groups.values()].flat())) }
+}
+
 export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: string | null }) {
-  const [groups, setGroups] = createSignal(tabs(null))
+  const [source, setSource] = createSignal(diagnostics(null))
+  const groups = () => source().groups
   // A rejoining world can connect before its schema arrives.
   const [preferred, select] = createSignal('World')
-  const category = (available: ReturnType<typeof tabs>) =>
-    available.has(preferred()) ? preferred() : 'World'
-  const selected = createMemo(() => category(groups()))
+  const selected = createMemo(() => (groups().has(preferred()) ? preferred() : 'World'))
   const [connection, connect] = createSignal<number | null>(null)
   const [paused, pause] = createSignal(false)
   const [error, setError] = createSignal('')
   const [setup, message] = createSignal('')
   const [pending, setPending] = createSignal(false)
-  const [data, setData] = createSignal<Data[]>([])
   const views = createMemo(() => groups().get(selected()) ?? [])
-  const missingClient = () =>
-    views().some(
-      (v, i) =>
-        v.data_source === 'client' && !data()[i]?.rows.length && !data()[i]?.series.columns.length
-    )
-  const waitingForClient = () =>
-    views().length > 0 &&
-    views().every(
-      (v, i) =>
-        v.data_source === 'client' && !data()[i]?.rows.length && !data()[i]?.series.columns.length
-    )
+  const missing = (view: ReturnType<typeof metric>) =>
+    view.data_source === 'client' &&
+    !view.current().rows.length &&
+    !view.current().series.columns.length
+  const missingClient = () => views().some(missing)
+  const waitingForClient = () => views().length > 0 && views().every(missing)
   const collectors = createMemo(() => {
     const states: Record<string, boolean> = Object.create(null)
+    const active = !paused()
     for (const group of groups().values())
-      for (const view of group) states[view.stat_group_id] = false
-    if (!paused()) for (const view of views()) states[view.stat_group_id] = true
+      for (const view of group) states[view.stat_group_id] = active
     return states
   })
-  function choose(name: string) {
-    if (name === selected()) return
-    select(name)
-    setData([])
-    pause(false)
-  }
   let closed = false
   let retry: ReturnType<typeof setTimeout> | undefined
   async function enable() {
@@ -96,7 +95,6 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
       }).catch(() => undefined)
     async function poll() {
       if (closed) return
-      const name = selected()
       try {
         if (sessionId !== props.sessionId) {
           await release()
@@ -111,20 +109,13 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
         })
         if (closed || result.type !== 'diagnostics') return
         setError('')
-        if (paused() || name !== selected()) return
-        let available = groups()
-        const changed = result.connection !== connection()
-        if (changed) {
-          available = tabs(result.schema)
-          setGroups(available)
+        let available = source()
+        if (result.connection !== connection()) {
+          available = diagnostics(result.schema)
+          setSource(available)
           connect(result.connection)
         }
-        if (changed || result.frames.length)
-          setData(
-            (available.get(category(available)) ?? []).map((view, i) =>
-              update(view, changed ? emptyData() : (data()[i] ?? emptyData()), result.frames)
-            )
-          )
+        if (!paused() && result.frames.length) available.decode(result.frames)
       } catch (e) {
         if (!closed) setError(String(e))
       } finally {
@@ -159,7 +150,7 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
               )
             }))}
             onValueChange={name => {
-              if (name !== null) choose(name)
+              if (name !== null) select(name)
             }}
           />
           <Show when={connection()}>
@@ -244,7 +235,7 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
             <div class="grid min-h-0 flex-1 auto-rows-[minmax(9rem,1fr)] grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-2">
               <For each={views()}>
                 {(view, i) => {
-                  const current = () => data()[i()]
+                  const current = view.current
                   const icon = Object.hasOwn(chartIcons, view.stat_group_id)
                     ? chartIcons[view.stat_group_id]!
                     : 'chart-line'
@@ -255,7 +246,7 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
                         when={isTable(view)}
                         fallback={
                           <Show
-                            when={current()?.series.columns.length}
+                            when={current().series.columns.length}
                             fallback={
                               <Empty
                                 class="m-auto"
@@ -269,7 +260,7 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
                             <TimeSeriesChart
                               title={title}
                               icon={icon}
-                              data={current()!.series}
+                              data={current().series}
                               secondsPerSample={0.05}
                               variant={
                                 view.display_type === 'stacked_bar_chart'
@@ -291,7 +282,7 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
                           icon={icon}
                           keyLabel={view.key_label}
                           valueLabels={view.value_labels}
-                          rows={current()?.rows ?? []}
+                          rows={current().rows}
                           empty="Waiting for samples…"
                         />
                       </Show>

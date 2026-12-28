@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest'
-import { tabs, update, emptyData } from './performance'
+import { tabs, createDecoder, emptyData, type View, type Data } from './performance'
+
+function update(view: View, data: Data, frames: Record<string, unknown>[]) {
+  createDecoder([
+    {
+      ...view,
+      current: () => data,
+      publish: next => {
+        data = next
+      }
+    }
+  ])(frames)
+  return data
+}
 
 const packet = (stats: unknown[], tick = 10) => ({ event: { type: 'StatEvent2', tick, stats } })
 describe('Minecraft performance', () => {
@@ -30,6 +43,40 @@ describe('Minecraft performance', () => {
       packet([{ name: 'entities', values: Array(3000).fill(3) }], 3000)
     ])
     expect(data.series.end - data.series.start + 1).toBe(2400)
+  })
+  it('routes shared groups across polls and keeps their columns separate', () => {
+    const [packets, bandwidth] = tabs(null)
+      .get('Network')!
+      .map(view => {
+        let data = emptyData()
+        return {
+          ...view,
+          current: () => data,
+          publish: (next: Data) => {
+            data = next
+          }
+        }
+      })
+    const decode = createDecoder([packets!, bandwidth!])
+    for (const tick of [1, 2])
+      decode([
+        packet(
+          [
+            {
+              name: 'packets',
+              children: [
+                { name: 'sent', values: [tick] },
+                { name: 'sent_bytes', values: [2000 * tick] }
+              ]
+            }
+          ],
+          tick
+        )
+      ])
+    expect(packets!.current().series.columns).toHaveLength(1)
+    expect(bandwidth!.current().series.columns).toHaveLength(1)
+    expect([...packets!.current().series.columns[0]!.samples.slice(1, 3)]).toEqual([1, 2])
+    expect([...bandwidth!.current().series.columns[0]!.samples.slice(1, 3)]).toEqual([2, 4])
   })
   it('does not let invalid collector names break all subscriptions', () => {
     const groups = tabs({

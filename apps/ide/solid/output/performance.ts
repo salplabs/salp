@@ -151,70 +151,108 @@ export function tabs(schema: Record<string, unknown> | null) {
 export const isTable = (view: View) => view.display_type.endsWith('table')
 export const pretty = (s: string) => s.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
 
-// Use a single path stack for the packet. Chart columns borrow the wire arrays
-// until write() has copied the new samples into their fixed-size buffers.
-export function update(view: View, data: Data, frames: Record<string, unknown>[]): Data {
-  const group = view.stat_group_id
-  const id = view.statistic_id
-  const script = group === 'scripting_stats_root'
+type Metric = View & { current: () => Data; publish: (data: Data) => void }
+
+function collector(view: Metric) {
   const table = isTable(view)
-  const path: string[] = []
+  const script = view.stat_group_id === 'scripting_stats_root'
+  const id = view.statistic_id
   const batch: MetricRow[] = []
-  let rows = data.rows
+  const { history, rows: initialRows } = view.current()
+  let rows = initialRows
   let changed = false
-  function visit(nodes: unknown[], parent: number) {
-    for (const node of nodes) {
-      if (batch.length >= (table ? 2000 : 32) || path.length > 32) return
-      if (!object(node) || typeof node.name !== 'string') continue
-      const root = parent < 0 && node.name === group ? path.length : parent
-      path.push(node.name)
-      const flatScript = script && path.length === root + 2 && view.display_type !== 'line_chart'
-      if (
-        root >= 0 &&
-        Array.isArray(node.values) &&
-        node.values.length &&
-        (table || node.values.every(Number.isFinite)) &&
-        (!id || flatScript || (script ? path[root + 1] === id : path.includes(id))) &&
-        (!view.statistic_ids?.length || view.statistic_ids.includes(node.name))
-      ) {
-        let label = ''
-        for (let i = 0; i < path.length; i++) {
-          const part = path[i]!
-          if (i !== root && part !== 'client_stats' && part !== id)
-            label += (label ? ' / ' : '') + part
-        }
-        let values = node.values
-        if (table) {
-          if (view.display_type === 'table') values = [values.at(-1)]
-          values = values.map(n =>
-            typeof n === 'number' ? n * (view.value_scalar ?? 1) : typeof n === 'string' ? n : ''
-          )
-        }
-        batch.push({ label: table ? label || node.name : pretty(label || node.name), values })
+  function collect(path: string[], root: number, raw: unknown[]) {
+    if (batch.length >= (table ? 2000 : 32)) return
+    const name = path[path.length - 1]!
+    const flatScript = script && path.length === root + 2 && view.display_type !== 'line_chart'
+    if (
+      (table || raw.every(Number.isFinite)) &&
+      (!id || flatScript || (script ? path[root + 1] === id : path.includes(id))) &&
+      (!view.statistic_ids?.length || view.statistic_ids.includes(name))
+    ) {
+      let label = ''
+      for (let i = 0; i < path.length; i++) {
+        const part = path[i]!
+        if (i !== root && part !== 'client_stats' && part !== id)
+          label += (label ? ' / ' : '') + part
       }
-      if (Array.isArray(node.children)) visit(node.children, root)
-      path.pop()
+      let values = raw as (number | string)[]
+      if (table) {
+        if (view.display_type === 'table') values = [values.at(-1)!]
+        values = values.map(n =>
+          typeof n === 'number' ? n * (view.value_scalar ?? 1) : typeof n === 'string' ? n : ''
+        )
+      }
+      batch.push({ label: table ? label || name : pretty(label || name), values })
     }
   }
-  for (const frame of frames) {
-    const event = frame.event
-    if (
-      !object(event) ||
-      event.type !== 'StatEvent2' ||
-      typeof event.tick !== 'number' ||
-      !Array.isArray(event.stats)
-    )
-      continue
-    batch.length = 0
-    visit(event.stats, -1)
-    if (!batch.length) continue
+  function commit(tick: number) {
+    if (!batch.length) return
     changed = true
-    if (!table) data.history.write(event.tick, batch, view.value_scalar)
+    if (!table) history.write(tick, batch, view.value_scalar)
     else if (script || view.display_type === 'dynamic_properties_table') {
       const byName = new Map(rows.map(row => [row.label, row]))
       for (const row of batch) byName.set(row.label, row)
       rows = [...byName.values()].slice(-2000)
     } else rows = batch.slice()
+
+    batch.length = 0
   }
-  return changed ? { rows, history: data.history, series: data.history.snapshot() } : data
+  function publish() {
+    if (changed) view.publish({ rows, history, series: history.snapshot() })
+    changed = false
+  }
+  return { collect, commit, publish }
+}
+
+// Walk each packet once. A group can feed multiple charts (e.g. packets and bandwidth).
+export function createDecoder(views: Metric[]) {
+  const all = views.map(collector)
+  type Group = { root: number; metrics: typeof all }
+  const groups = new Map<string, Group>()
+  for (const [i, view] of views.entries()) {
+    const group = groups.get(view.stat_group_id) ?? { root: -1, metrics: [] }
+    group.metrics.push(all[i]!)
+    groups.set(view.stat_group_id, group)
+  }
+  const path: string[] = []
+  const active: Group[] = []
+  function visit(nodes: unknown[]) {
+    if (path.length > 32) return
+    for (const node of nodes) {
+      if (!object(node) || typeof node.name !== 'string') continue
+      const group = groups.get(node.name)
+      const enter = group && group.root < 0
+      if (enter) {
+        group.root = path.length
+        active.push(group)
+      }
+      path.push(node.name)
+      if (Array.isArray(node.values) && node.values.length) {
+        for (const { root, metrics } of active)
+          for (const metric of metrics) metric.collect(path, root, node.values)
+      }
+      if (Array.isArray(node.children)) visit(node.children)
+      path.pop()
+      if (enter) {
+        active.pop()
+        group.root = -1
+      }
+    }
+  }
+  return (frames: Record<string, unknown>[]) => {
+    for (const frame of frames) {
+      const event = frame.event
+      if (
+        !object(event) ||
+        event.type !== 'StatEvent2' ||
+        typeof event.tick !== 'number' ||
+        !Array.isArray(event.stats)
+      )
+        continue
+      visit(event.stats)
+      for (const metric of all) metric.commit(event.tick)
+    }
+    for (const metric of all) metric.publish()
+  }
 }
