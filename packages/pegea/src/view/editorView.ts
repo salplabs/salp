@@ -229,8 +229,7 @@ export class EditorView {
       language: () => model.language,
       tabSize: () => this.tabSize,
       colorsBrackets: () => this.colorsBrackets,
-      hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line)),
-      isSelectable: this.nativeSelection
+      hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line))
     })
     parent.append(this.dom)
     this.input = attachInput(this)

@@ -107,16 +107,23 @@ it('edits the rows of touch devices, where WebKit may drop the one that an IME w
   expect(model.text.toString()).toBe('日本')
   expect(mainRange(model.selection).head).toBe(2)
   expect([...view.content.children].map(row => row.textContent)).toEqual(['日本'])
-  // The page selects in the rows, so they are in order.
+  view.dispose()
+})
+
+it('keeps the rows in order for screen readers', () => {
   const lines = Array.from({ length: 99 }, (_, line) => `line ${line}`)
-  model.edit({ changes: [{ from: 0, to: 2, insert: model.text.create(lines.join('\n')) }] })
-  for (const top of [300, 900, 840, 0]) {
+  const { view } = createEditor(lines.join('\n'))
+  for (const top of [300, 340, 900, 840, 0]) {
     view.dom.scrollTop = top
     view.dom.dispatchEvent(new Event('scroll'))
-    const shown = [...view.content.children].map(row => row.textContent)
+    view.flush()
+    const rows = [...view.content.querySelectorAll('.salp-code-row')]
+    const shown = rows.map(row => row.textContent!)
     expect(shown).toEqual(lines.filter(line => shown.includes(line)))
     expect(shown).toContain(`line ${top / 20}`)
   }
+  expect(view.content.closest('[aria-hidden]')).toBeNull()
+  expect(view.content.querySelector('[aria-hidden]')).toBeNull()
   view.dispose()
 })
 
