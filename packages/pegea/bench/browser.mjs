@@ -122,13 +122,14 @@ async function measure({ send, evaluate, load, metric }) {
   }
   const KEY = { key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88 }
   /** Does something once per frame. Typing uses real keys, so what the browser does for them counts. */
-  const run = async (action, frames) => {
+  const run = async (action, frames, rest = 0) => {
     if (action !== 'type') return evaluate(`bench.run('${action}', ${frames})`)
     const length = await evaluate('bench.length()')
     for (let frame = 0; frame < frames; frame++) {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', text: 'x', ...KEY })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...KEY })
       await evaluate('bench.nextFrame()')
+      if (rest) await pause(rest)
     }
     if ((await evaluate('bench.length()')) !== length + frames) throw new Error('A key got lost.')
   }
@@ -176,7 +177,10 @@ async function measure({ send, evaluate, load, metric }) {
   await evaluate('bench.goToMiddle()')
   const slowdown = (await perFrame('work')) / FIXED_WORK_MS
   results['type'] = await perFrame('type')
+  // As fast as people type. The processor slows down in between, so each key takes longer.
+  results['type, 8 keys a second'] = (await workOf(() => run('type', 40, 125))) / 40
   results['scroll by a line'] = await perFrame('scroll')
+  results['scroll by a line, slowest frames'] = await evaluate(`bench.slowest('scroll', 300)`)
   results['jump 3 pages'] = await perFrame('jump')
   results['garbage per typed character'] = await perFrameGarbage('type')
   results['garbage per scrolled line'] = await perFrameGarbage('scroll')
@@ -190,6 +194,9 @@ async function measure({ send, evaluate, load, metric }) {
   await evaluate('bench.goToMiddle()')
   results['type in 20 MB'] = await perFrame('type')
   results['jump 3 pages in 20 MB'] = await perFrame('jump')
+  await evaluate('bench.close(), bench.forgetText()')
+  await pause(500)
+  results['memory after closing 20 MB'] = (await heap()) - empty
   const scaled = Object.fromEntries(
     Object.entries(results).map(([name, value]) => [name, isTime(name) ? value / slowdown : value])
   )
