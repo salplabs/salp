@@ -10,6 +10,8 @@ const MEASURABLE = /^[\t\x20-\x7e]*$/
 const UNUSUAL =
   // oxlint-disable-next-line no-control-regex
   /[\0-\x08\x0a-\x1f\x7f-\x9f\xad\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff\ufff9-\ufffc]/g
+/** Hebrew, Arabic, Mongolian and their neighbors, which join their letters or start at the right. */
+const JOINED = /[\u0590-\u08ff\u1800-\u18af\ufb1d-\ufdff\ufe70-\ufefc]/
 const NO_OFFSETS: readonly number[] = []
 const NO_LABELS: readonly Label[] = []
 
@@ -45,6 +47,10 @@ export class Row {
   /** Whether positions can be computed without asking the browser. */
   measurable = true
   hasTabs = false
+  /** Whether only the page can draw its text, because letters depend on those around them. */
+  isJoined = false
+  /** Whether the page shows it although a surface draws the other rows. */
+  isPageDrawn = false
   /** Offsets of the characters in it that cannot be seen. */
   unusual: readonly number[] = NO_OFFSETS
   stale = true
@@ -91,6 +97,7 @@ export class Row {
     this.text = text
     this.measurable = MEASURABLE.test(text)
     this.hasTabs = text.includes('\t')
+    this.isJoined = !this.measurable && JOINED.test(text)
     this.unusual = this.measurable
       ? NO_OFFSETS
       : Array.from(text.matchAll(UNUSUAL), found => found.index)

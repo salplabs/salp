@@ -18,7 +18,7 @@ import {
   type LineEnding,
   type PaintMode
 } from '../src/index'
-import { GpuSurface } from '../src/gpu'
+import { connectGpu, drawWithGpu } from '../src/gpu'
 import { runBenchmark } from './benchmark'
 import { loadSample, SAMPLES } from './samples'
 
@@ -91,23 +91,21 @@ async function show(next: EditorModel): Promise<void> {
   model = next
   const turn = ++shown
   const paint = paintPicker.value
-  let surface: GpuSurface | null = null
   if (paint === 'gpu') {
-    surface = await GpuSurface.create(() => void show(model))
-    if (!surface) loadingNote = 'WebGPU is not available here, so the page renders'
+    if (!(await connectGpu())) loadingNote = 'WebGPU is not available here, so the page renders'
     // Another document or renderer was chosen in the meantime.
-    if (turn !== shown) return surface?.dispose()
+    if (turn !== shown) return
   }
   view?.dispose()
   view = new EditorView(get('editor'), model, {
     wraps: parameters.has('wrap'),
     paint: paint === 'gpu' ? undefined : (paint as PaintMode),
-    surface: surface ?? undefined,
     onRender: duration => {
       renderTimes.push(duration)
       if (renderTimes.length > 240) renderTimes.shift()
     }
   })
+  if (paint === 'gpu') drawWithGpu(view)
 }
 
 async function open(load: (signal: AbortSignal) => Promise<LineEnding | void>, next: EditorModel) {

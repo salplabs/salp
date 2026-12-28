@@ -64,9 +64,15 @@ export class Rows {
 
   constructor(
     private readonly container: HTMLElement,
-    private readonly painter: Painter,
+    private painter: Painter,
     private readonly options: RowOptions
   ) {}
+
+  /** Has another painter write all rows again. */
+  setPainter(painter: Painter): void {
+    for (const row of this.live) this.repair(row)
+    this.painter = painter
+  }
 
   get all(): readonly Row[] {
     return this.live
@@ -166,7 +172,7 @@ export class Rows {
       row.isWrapped = plan.ends[index]! >= 0
       row.breaks = plan.breaks[index]!
       const { element } = row
-      if (this.painter.inPage || this.isPinned(row)) {
+      if (this.painter.inPage || row.isPageDrawn || this.isPinned(row)) {
         if (!isPlaced || !element.parentNode) {
           this.container.insertBefore(element, below)
           row.stale = true
@@ -350,6 +356,7 @@ export class Rows {
     }
     this.placeLabels(row, to)
     this.painter.paint(row, runs, this.composing)
+    if (row.isPageDrawn && !row.element.parentNode) this.container.append(row.element)
   }
 
   private placeLabels(row: Row, to: number): void {

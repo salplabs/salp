@@ -1,10 +1,12 @@
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
+import { BoxList, SurfacePainter } from '../view/drawn'
 import { labelColumns, type Label } from '../view/labels'
+import type { Painter } from '../view/painter'
 import { BACKGROUND, LABEL, MOST_COLORS, PALETTE } from '../view/palette'
 import type { Row } from '../view/row'
 import type { Surface, SurfaceMetrics } from '../view/surface'
 import { GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
-import { connectGpu, releaseAtlas, useAtlas, type Gpu } from './gpu'
+import { releaseAtlas, useAtlas, type Gpu } from './gpu'
 import {
   BOX_SIZE,
   COLORS,
@@ -57,7 +59,6 @@ export class GpuSurface implements Surface {
     storeOp: 'store'
   } as unknown as GPURenderPassColorAttachment
   private readonly pass: GPURenderPassDescriptor = { colorAttachments: [this.target] }
-  private isDisposed = false
 
   /** Everything that changes with a frame, sent at once: the places of the rows, then the boxes. */
   private frame = new Int32Array((FRAME_SIZE + 512 * BOX_SIZE) / 4)
@@ -68,6 +69,9 @@ export class GpuSurface implements Surface {
   private boundTexture: GPUTexture | undefined
   private boxes = 0
   private boxesBelowText = 0
+  private boxesBelowGutter = 0
+  /** Where the text is cut off, in device pixels. */
+  private visibleLeft = 0
   /** Slots up to the last one that the frame shows. */
   private slots = 0
   private left = 0
@@ -100,22 +104,14 @@ export class GpuSurface implements Surface {
   private readonly colors = new Map<string, number>()
   private readonly segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-  /** Returns null where WebGPU is not available. `onLost` runs when the GPU stops working. */
-  static async create(onLost?: () => void): Promise<GpuSurface | null> {
-    const gpu = await connectGpu()
-    if (!gpu) return null
-    const surface = new GpuSurface(gpu)
-    void gpu.device.lost.then(() => surface.isDisposed || onLost?.())
-    return surface
-  }
-
-  private constructor(private readonly gpu: Gpu) {
-    const { device, format } = gpu
+  constructor(private readonly gpu: Gpu) {
+    const { device } = gpu
     this.device = device
     this.element.className = 'salp-code-surface'
     this.element.setAttribute('aria-hidden', 'true')
-    this.context = this.element.getContext('webgpu')!
-    this.context.configure({ device, format, alphaMode: 'opaque' })
+    const context = this.element.getContext('webgpu')
+    if (!context) throw new Error('The page has no more room for the GPU')
+    this.context = context
     this.settings = device.createBuffer({
       size: SETTINGS_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
@@ -123,6 +119,14 @@ export class GpuSurface implements Surface {
     this.frameBuffer = this.createBuffer(this.frame)
     this.glyphs = this.createGlyphs()
     this.glyphBuffer = this.createBuffer(this.glyphs)
+  }
+
+  createPainter(page: Painter): Painter {
+    return new SurfacePainter(page)
+  }
+
+  createBoxes(): BoxList {
+    return new BoxList()
   }
 
   configure(host: HTMLElement, metrics: SurfaceMetrics): void {
@@ -150,10 +154,14 @@ export class GpuSurface implements Surface {
     this.colors.clear()
     this.device.queue.writeBuffer(this.settings, 0, settings)
     const [r, g, b, a] = settings.subarray(4 + BACKGROUND * 4)
-    this.target.clearValue = { r: r!, g: g!, b: b!, a: a! }
+    // Behind a surface that lets something through is the same background, drawn by the page.
+    const isOpaque = a === 1
+    this.target.clearValue = isOpaque ? { r: r!, g: g!, b: b!, a } : { r: 0, g: 0, b: 0, a: 0 }
+    const { device, format } = this.gpu
+    this.context.configure({ device, format, alphaMode: isOpaque ? 'opaque' : 'premultiplied' })
   }
 
-  begin(left: number): void {
+  begin(left: number, visibleLeft: number): void {
     // Glyphs of the last frame did not fit. Those of this one get the whole atlas.
     if (this.atlas.overflowed) this.atlas.reset()
     if (this.atlasGeneration !== this.atlas.generation) {
@@ -161,8 +169,9 @@ export class GpuSurface implements Surface {
       this.generation++
     }
     this.left = left * this.scale
+    this.visibleLeft = Math.min(Math.round(visibleLeft * this.scale), this.element.width)
     this.frame.fill(HIDDEN, FRAME_HEADER, FRAME_HEADER + this.slots)
-    this.boxes = this.boxesBelowText = this.slots = 0
+    this.boxes = this.boxesBelowText = this.boxesBelowGutter = this.slots = 0
   }
 
   box(paint: number, left: number, top: number, width: number, height: number): void {
@@ -190,6 +199,10 @@ export class GpuSurface implements Surface {
       this.prepare(row, from, to)
     this.frame[FRAME_HEADER + slot] = Math.round(top * this.scale)
     if (slot >= this.slots) this.slots = slot + 1
+  }
+
+  gutter(): void {
+    this.boxesBelowGutter = this.boxes
   }
 
   number(value: number, right: number, top: number, color: number): void {
@@ -230,7 +243,8 @@ export class GpuSurface implements Surface {
   }
 
   end(): void {
-    const { device, frame, glyphs, target, slots, boxes, boxesBelowText } = this
+    const { device, frame, glyphs, target, slots, boxes, boxesBelowText, element } = this
+    const boxesInText = this.boxesBelowGutter - boxesBelowText
     const { queue } = device
     this.atlas.flush()
     frame[0] = Math.round(this.left)
@@ -253,6 +267,8 @@ export class GpuSurface implements Surface {
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass(this.pass)
     pass.setBindGroup(0, this.bindings!)
+    const { visibleLeft } = this
+    pass.setScissorRect(visibleLeft, 0, element.width - visibleLeft, element.height)
     if (boxesBelowText) {
       pass.setPipeline(this.gpu.boxPipeline)
       pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
@@ -263,7 +279,9 @@ export class GpuSurface implements Surface {
     pass.draw(4, slots * this.glyphsPerRow)
     pass.setPipeline(this.gpu.boxPipeline)
     pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
-    pass.draw(4, boxes - boxesBelowText, 0, boxesBelowText)
+    pass.draw(4, boxesInText, 0, boxesBelowText)
+    pass.setScissorRect(0, 0, element.width, element.height)
+    pass.draw(4, boxes - this.boxesBelowGutter, 0, this.boxesBelowGutter)
     pass.end()
     queue.submit([encoder.finish()])
   }
@@ -287,7 +305,6 @@ export class GpuSurface implements Surface {
   }
 
   dispose(): void {
-    this.isDisposed = true
     this.element.remove()
     this.context.unconfigure()
     this.settings.destroy()

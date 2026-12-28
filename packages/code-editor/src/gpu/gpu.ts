@@ -18,13 +18,17 @@ let shared: Promise<Gpu | null> | undefined
  * calls it while it starts has nothing left to wait for when the first editor opens.
  */
 export function connectGpu(): Promise<Gpu | null> {
-  return (shared ??= connect())
+  return (shared ??= connect().catch(error => {
+    console.warn('The page draws the code editor, because the GPU did not start.', error)
+    return null
+  }))
 }
 
 async function connect(): Promise<Gpu | null> {
   if (typeof navigator === 'undefined' || !navigator.gpu) return null
   const adapter = await navigator.gpu.requestAdapter()
-  if (!adapter) return null
+  // Without a graphics card, the browser would compute every pixel in software.
+  if (!adapter || adapter.info?.isFallbackAdapter) return null
   const device = await adapter.requestDevice()
   void device.lost.then(() => (shared = undefined))
   const format = navigator.gpu.getPreferredCanvasFormat()

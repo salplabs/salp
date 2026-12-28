@@ -1,2 +1,2 @@
-export { GpuSurface } from './gpuSurface'
+export { drawWithGpu } from './drawWithGpu'
 export { connectGpu } from './gpu'

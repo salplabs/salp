@@ -13,6 +13,7 @@ import { stubPage } from './testPage'
 import { EditorView } from './view/editorView'
 import { LabelSet } from './view/labels'
 import { defineColor, defineMark, markValue, OUTLINE, paintOf, WAVE } from './view/palette'
+import { BoxList, SurfacePainter } from './view/drawn'
 import type { Surface } from './view/surface'
 
 /**
@@ -30,8 +31,11 @@ const createSurface = (): Surface => ({
   element: document.createElement('canvas'),
   scale: devicePixelRatio,
   incomplete: false,
+  createPainter: page => new SurfacePainter(page),
+  createBoxes: () => new BoxList(),
   configure() {},
   begin() {},
+  gutter() {},
   box() {},
   row() {},
   number() {},
@@ -78,7 +82,8 @@ function typicalTime(runs: number, run: (index: number) => void): number {
 
 function open(text: string) {
   const model = new EditorModel(new EditorDocument(text, json))
-  const view = new EditorView(document.body, model, { surface: createSurface(), wraps: true })
+  const view = new EditorView(document.body, model, { wraps: true })
+  view.setSurface(createSurface())
   view.flush()
   return { model, view }
 }

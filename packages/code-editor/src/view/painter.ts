@@ -28,7 +28,7 @@ export const TOKEN_CSS = ROLE_CLASSES.slice(1)
   .join('')
 
 /** Makes a row a single text node, without touching nodes that already show the text. */
-function writeText({ element, text }: Row, composing: boolean): globalThis.Text {
+export function writeText({ element, text }: Row, composing: boolean): globalThis.Text {
   const { firstChild, childNodes } = element
   if (firstChild instanceof Text) {
     // An empty row needs a line break to hold the caret.
@@ -201,24 +201,6 @@ function addLabels({ labels, labelOffsets }: Row, offset: number, span: HTMLElem
   span.dataset.label = here.map(({ text }) => text).join('')
   const swatch = here.find(label => label.swatch)?.swatch
   if (swatch) span.style.setProperty('--salp-code-swatch', swatch)
-}
-
-/** Keeps the tokens for a surface that draws them. The page only gets the text, for the IME. */
-export class SurfacePainter implements Painter {
-  readonly keepsNodes = true
-  readonly inPage = false
-
-  paint(row: Row, runs: TokenRuns, composing: boolean): void {
-    if (row.element.parentNode) row.nodes[0] = writeText(row, composing)
-    row.painted.copy(runs)
-    row.prepared = 0
-  }
-
-  clear({ painted, nodes, element }: Row): void {
-    painted.reset()
-    nodes.length = 0
-    element.textContent = ''
-  }
 }
 
 export type PaintMode = 'highlights' | 'spans'

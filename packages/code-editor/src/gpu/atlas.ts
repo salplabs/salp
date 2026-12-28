@@ -37,7 +37,7 @@ export class GlyphAtlas {
   private nextLine = 0
   /** Glyphs of the current line that start before this are in the texture already. */
   private sentLeft = 0
-  private readonly baseline: number
+  private baseline = 0
   /**
    * The line of the texture that is being filled. The first canvas in the page would take over 20 ms
    * to start, one outside of it takes 2.
@@ -47,7 +47,7 @@ export class GlyphAtlas {
   /** All sizes are in device pixels. */
   constructor(
     private readonly device: GPUDevice,
-    font: string,
+    private readonly font: string,
     readonly height: number,
     private readonly scale: number
   ) {
@@ -56,9 +56,17 @@ export class GlyphAtlas {
       willReadFrequently: true
     })!
     this.context = context
-    context.font = font
     context.fontKerning = 'none'
     context.fillStyle = '#fff'
+    this.readFont()
+  }
+
+  /** Has to be called again when the font has loaded, because until then another one stands in. */
+  readFont(): void {
+    const { context, height } = this
+    context.font = this.font
+    this.advances.clear()
+    this.reset()
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
       context.measureText('0')
     this.baseline = Math.round((height - ascent - descent) / 2 + ascent)

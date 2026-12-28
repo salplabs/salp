@@ -1,5 +1,5 @@
 import { EditorDocument, EditorModel, EditorView, json, singleSelection } from '../../src/index'
-import { connectGpu, GpuSurface } from '../../src/gpu'
+import { connectGpu, drawWithGpu } from '../../src/gpu'
 
 /** The page that `bench/browser.mjs` drives. */
 let view: EditorView
@@ -44,19 +44,17 @@ const bench = {
     const start = performance.now()
     model = new EditorModel(new EditorDocument(text, json))
     const loaded = performance.now()
-    const surface = usesGpu ? await GpuSurface.create() : null
-    if (usesGpu && !surface) throw new Error('This browser has no WebGPU')
-    const created = performance.now()
-    view = new EditorView(document.getElementById('editor')!, model, {
-      surface: surface ?? undefined
-    })
+    if (usesGpu && !(await connectGpu())) throw new Error('This browser has no WebGPU')
+    const connected = performance.now()
+    view = new EditorView(document.getElementById('editor')!, model)
+    if (usesGpu) drawWithGpu(view)
     view.flush()
     void view.content.offsetHeight
     const drawn = performance.now()
     return {
       document: loaded - start,
-      surface: created - loaded,
-      view: drawn - created,
+      gpu: connected - loaded,
+      view: drawn - connected,
       total: drawn - start
     }
   },

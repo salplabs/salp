@@ -96,7 +96,7 @@ const CSS_TEXT = `
 /* A surface shows everything, and the page only holds the text that the IME edits. */
 .salp-code-surface{position:sticky;left:0;top:0;display:block;pointer-events:none}
 .salp-code-drawn .salp-code-gutter,.salp-code-drawn .salp-code-layer{display:none}
-.salp-code-drawn .salp-code-row{color:transparent}
+.salp-code-drawn .salp-code-row:not(.salp-code-row-shown){color:transparent}
 ${TOKEN_CSS}`
 
 const installed = new Set<string>()

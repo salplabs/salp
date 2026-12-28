@@ -73,28 +73,29 @@ Whole main thread, at full speed, on an M1:
 
 A computer that waits for keys runs up to 2.5 times slower than a busy one. So the benchmark also times some fixed work, and compares with the limits what is left without that.
 
-Call `connectGpu()` from `@salpland/code-editor/gpu` while the application starts, so the first editor does not wait for the GPU.
-
 ## WebGPU
 
 ```ts
-import { GpuSurface } from '@salpland/code-editor/gpu'
+import { connectGpu, drawWithGpu } from '@salpland/code-editor/gpu'
 
-const surface = await GpuSurface.create(() => {
-  /* The GPU stopped working. Create a new view. */
-})
-new EditorView(parent, model, { surface: surface ?? undefined })
+void connectGpu() // While the application starts, so the first editor does not wait.
+const view = new EditorView(parent, model)
+const stop = drawWithGpu(view)
 ```
+
+The IDE draws all files and text comparisons this way, unless the user turns off **GPU rendering**. Expression fields stay with the page.
 
 Every row has a slot in a buffer on the GPU, with 8 bytes per character, where it stays until its text changes. So scrolling only sends where the rows are, and typing sends one row. Glyphs come from a texture that the browser's own text renderer fills. The page keeps only the rows that hold the selection, invisibly, so that keyboards and IMEs work as usual.
 
-The IDE does not use it yet. It is an option beside the page renderer, which has to stay:
+The page renderer has to stay, because `drawWithGpu` leaves some work to it. `EditorView.setSurface` changes between both without losing anything:
 
-- `create` returns null without WebGPU: in WebKitGTK, so in our Linux app, and on pages without HTTPS other than localhost.
-- Touch devices ignore the surface, because their selection handles need the text in the page.
-- Screen readers only get the rows that hold the selection, and the browser's search finds nothing else either.
-- Joined scripts like Arabic show as separate letters.
-- Call `measure()` after a theme change that is not a change of the system's color scheme.
+- Until the GPU is ready, and after it failed until it is back.
+- Without WebGPU: in WebKitGTK, so in our Linux app, without a graphics card, and on pages without HTTPS other than localhost.
+- On touch devices, because their selection handles need the text in the page.
+- Single rows with joined letters or text from the right, such as Arabic.
+- Screen readers only get the rows that hold the selection, so their users have to turn the GPU off. A page cannot find out about them.
+
+A surface reads fonts and colors when they change: with attributes of the root element, the color scheme, loaded fonts and the scale of the display. After any other change, call `measure()`.
 
 ## What is missing
 

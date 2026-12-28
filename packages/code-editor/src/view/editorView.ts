@@ -12,12 +12,11 @@ import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import { Blocks, type BlockContent, type BlockHandle } from './blocks'
-import { BoxList, Shapes, type Boxes } from './boxes'
+import { Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
 import type { Label, LabelSet } from './labels'
 import {
   ACTIVE_LINE,
-  BACKGROUND,
   BLINKING,
   BRACKET_PAIR,
   CARET,
@@ -30,12 +29,12 @@ import {
   paintOf,
   SELECTION
 } from './palette'
-import { createPainter, SurfacePainter, type Painter, type PaintMode } from './painter'
+import { createPainter, type Painter, type PaintMode } from './painter'
 import { LONGEST_WHOLE_LINE, RowPlan, type Row } from './row'
 import { Rows } from './rows'
 import { ScrollAxis } from './scrollAxis'
 import { installStyle } from './style'
-import type { Surface } from './surface'
+import type { DrawnBoxes, Surface } from './surface'
 
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
 const ROWS_AHEAD = 24
@@ -85,8 +84,6 @@ export interface EditorViewOptions {
   readonly mostRows?: number
   /** For comparing renderers; by default the fastest one the browser supports. */
   readonly paint?: PaintMode
-  /** Draws the editor instead of the page. The view disposes of it. Not used on touch devices. */
-  readonly surface?: Surface
   /** Called with the time spent rendering, in milliseconds. */
   onRender?(duration: number): void
 }
@@ -117,15 +114,16 @@ export class EditorView {
   readonly layout: LineLayout
 
   private readonly gutter: HTMLElement
+  private readonly underLayer: HTMLElement
+  private readonly overLayer: HTMLElement
   private readonly caretLayer: HTMLElement
   private readonly layers: HTMLElement[] = []
   private readonly rows: Rows
-  private readonly painter: Painter
+  private painter: Painter
   private readonly input: InputHandler
   private readonly vertical = new ScrollAxis()
   private readonly horizontal = new ScrollAxis()
   private readonly resizeObserver = new ResizeObserver(() => this.measure())
-  private readonly colorScheme = matchMedia('(prefers-color-scheme: dark)')
   private readonly cleanups: (() => void)[] = []
   private readonly scrollListeners = new Set<() => void>()
 
@@ -143,14 +141,15 @@ export class EditorView {
   private canvasWidth = 0
   private canvasHeight = 0
   private lineCount = 0
-  private readonly surface: Surface | undefined
+  /** Draws the view instead of the page. */
+  private surface: Surface | undefined
   /** How many colors the surface has. */
   private knownColors = 0
   /** Below the text, above it, and in the gutter. */
-  private readonly under: Boxes
-  private readonly over: Boxes
-  private readonly carets: Boxes
-  private readonly icons: Boxes
+  private under!: Boxes
+  private over!: Boxes
+  private carets!: Boxes
+  private icons!: Boxes
   /** Marks that are shown as boxes. */
   private readonly markSets: MarkSet[] = []
   private readonly markVersions = new Map<MarkSet, number>()
@@ -174,6 +173,7 @@ export class EditorView {
   /** The line whose gutter the pointer is in, or -1. */
   private hoveredLine = -1
   private areBracketsKnown = false
+  private isDisposed = false
 
   constructor(
     parent: HTMLElement,
@@ -187,11 +187,11 @@ export class EditorView {
     this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
     this.canvas = element('salp-code-canvas', this.dom)
-    const underLayer = this.createLayer()
+    this.underLayer = this.createLayer()
     this.gutter = element('salp-code-gutter', this.canvas)
     this.gutter.setAttribute('aria-hidden', 'true')
     this.content = element('salp-code-content', this.canvas)
-    const overLayer = this.createLayer()
+    this.overLayer = this.createLayer()
     this.caretLayer = this.createLayer()
     this.blockLayer = this.createLayer()
     this.blockLayer.className = 'salp-code-blocks'
@@ -199,27 +199,8 @@ export class EditorView {
       this.requestRender()
       if (isUrgent) this.flush()
     })
-    // Touch devices select text in the page, so it has to be there.
-    if (this.nativeSelection) options.surface?.dispose()
-    else this.surface = options.surface
-    if (this.surface) {
-      this.dom.classList.add('salp-code-drawn')
-      this.canvas.prepend(this.surface.element)
-      this.under = new BoxList()
-      this.over = new BoxList()
-      this.carets = new BoxList()
-      this.icons = new BoxList()
-      this.painter = new SurfacePainter()
-      const measure = () => this.measure()
-      this.colorScheme.addEventListener('change', measure)
-      this.cleanups.push(() => this.colorScheme.removeEventListener('change', measure))
-    } else {
-      this.under = new Shapes(underLayer)
-      this.over = new Shapes(overLayer)
-      this.carets = new Shapes(this.caretLayer)
-      this.icons = new Shapes(this.gutter)
-      this.painter = createPainter(options.paint)
-    }
+    this.createBoxes()
+    this.painter = createPainter(options.paint)
     this.rows = new Rows(this.content, this.painter, {
       language: () => model.language,
       tabSize: () => this.tabSize,
@@ -271,7 +252,59 @@ export class EditorView {
     this.content.focus({ preventScroll: true })
   }
 
+  /**
+   * Has a surface draw from now on, or without one the page. The view disposes of the surface.
+   * Touch devices do not use it, because their selection handles need the text in the page.
+   */
+  setSurface(surface?: Surface): void {
+    if (this.isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
+    if (!surface && !this.surface) return
+    if (this.input.composing) {
+      // The IME would lose the text that it edits.
+      const wait = () => this.setSurface(surface)
+      return this.content.addEventListener('compositionend', wait, { once: true })
+    }
+    this.surface?.dispose()
+    this.surface = surface
+    this.dom.classList.toggle('salp-code-drawn', !!surface)
+    if (surface) this.canvas.prepend(surface.element)
+    this.createBoxes()
+    const page = createPainter(this.options.paint)
+    this.painter = surface?.createPainter(page) ?? page
+    this.rows.setPainter(this.painter)
+    clearInterval(this.blinkTimer)
+    for (const row of this.rows.all) row.top = row.left = row.numberTop = NaN
+    // The selection of the page was in rows that are written again.
+    this.caretMoved = true
+    this.configureSurface()
+    // Waiting for the next frame would show an empty one, unless there was none yet.
+    if (this.rows.all.length) this.render()
+    else this.requestRender()
+  }
+
+  private configureSurface(): void {
+    this.knownColors = PALETTE.length
+    this.surface?.configure(this.dom, this)
+  }
+
+  private createBoxes(): void {
+    const create = (layer: HTMLElement) => {
+      layer.replaceChildren()
+      return this.surface?.createBoxes() ?? new Shapes(layer)
+    }
+    this.under = create(this.underLayer)
+    this.over = create(this.overLayer)
+    this.carets = create(this.caretLayer)
+    this.icons = create(this.gutter)
+  }
+
+  /** Calls a listener when the view is disposed of. */
+  onDispose(listener: () => void): void {
+    this.cleanups.push(listener)
+  }
+
   dispose(): void {
+    this.isDisposed = true
     cancelAnimationFrame(this.frame)
     clearTimeout(this.idle)
     clearInterval(this.blinkTimer)
@@ -284,7 +317,7 @@ export class EditorView {
     this.dom.remove()
   }
 
-  /** Changes how the editor looks and behaves. The renderer and the surface stay. */
+  /** Changes how the editor looks and behaves. The renderer stays. */
   setOptions(options: EditorViewOptions): void {
     this.options = { ...this.options, ...options }
     this.tabSize = this.options.tabSize ?? 4
@@ -393,8 +426,7 @@ export class EditorView {
     this.lineCount = 0
     for (const row of this.rows.all) row.top = row.left = row.numberTop = NaN
     if (!this.surface) return this.requestRender()
-    this.knownColors = PALETTE.length
-    this.surface.configure(this.dom, this)
+    this.configureSurface()
     // Resizing cleared the surface, so waiting for the next frame would flicker.
     this.render()
   }
@@ -1111,6 +1143,11 @@ export class EditorView {
         const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
         if (top !== row.top) row.element.style.top = `${(row.top = top)}px`
         if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
+        if (row.isPageDrawn) {
+          // It is above the surface, but must not cover the gutter there.
+          const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
+          row.element.style.clipPath = hidden ? `inset(0 0 0 ${hidden}px)` : ''
+        }
       }
       if (!this.surface && this.options.lineNumbers !== false && this.options.gutter !== false)
         this.placeNumber(row, isVisible && !row.segment ? top : -this.lineHeight, active)
@@ -1472,15 +1509,17 @@ export class EditorView {
     // Boxes are placed on the scrolled canvas.
     const top = vertical.base - vertical.offset
     const left = gutterWidth + horizontal.base - horizontal.offset
-    surface.begin(gutterWidth - horizontal.offset)
-    ;(this.under as BoxList).draw(surface, left, top)
+    surface.begin(gutterWidth - horizontal.offset, gutterWidth)
+    ;(this.under as DrawnBoxes).draw(surface, left, top)
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-      if (all[index]!.labels.length) this.drawSwatches(surface, all[index]!, left, top)
+      if (all[index]!.labels.length && !all[index]!.isPageDrawn)
+        this.drawSwatches(surface, all[index]!, left, top)
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-      surface.row(all[index]!, this.rowTop(all[index]!) - vertical.offset)
-    ;(this.over as BoxList).draw(surface, left, top)
-    ;(this.carets as BoxList).draw(surface, left, top, this.input.focused && this.isCaretShown)
-    surface.box(BACKGROUND, 0, 0, gutterWidth, this.height)
+      if (!all[index]!.isPageDrawn)
+        surface.row(all[index]!, this.rowTop(all[index]!) - vertical.offset)
+    ;(this.over as DrawnBoxes).draw(surface, left, top)
+    ;(this.carets as DrawnBoxes).draw(surface, left, top, this.input.focused && this.isCaretShown)
+    surface.gutter()
     if (this.options.lineNumbers !== false) {
       const active = this.model.text.lineAt(mainRange(this.model.selection).head)
       for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
@@ -1495,7 +1534,7 @@ export class EditorView {
         )
       }
     }
-    ;(this.icons as BoxList).draw(surface, 0, top)
+    ;(this.icons as DrawnBoxes).draw(surface, 0, top)
     surface.end()
   }
 
@@ -1525,7 +1564,7 @@ export class EditorView {
   private xOf(row: Row, offset: number, behind = false): number {
     offset = Math.max(0, Math.min(offset, row.text.length))
     const start = row.firstColumn * this.charWidth
-    if (!row.measurable && this.surface)
+    if (!row.measurable && this.surface && !row.isPageDrawn)
       return start + this.surface.xOf(row, offset) - this.horizontal.base
     if (!row.measurable && offset) {
       const range = document.createRange()
