@@ -1517,7 +1517,18 @@ impl DocumentSnapshot {
                         .map(AsRef::as_ref)
                         .map_or_else(|| self.source.to_string(), CommandDocument::formatted);
                 }
-                format_document_text(&self.source, self.json_tokens(), tab_size, insert_spaces)
+                let tokens = self.json_tokens();
+                if let (Some(tokens), Some(doc)) = (tokens, self.json_document_of(&self.source)) {
+                    if doc.is_tolerant() {
+                        return crate::formatting::format_json(
+                            doc,
+                            tokens.into(),
+                            tab_size,
+                            insert_spaces,
+                        );
+                    }
+                }
+                format_document_text(&self.source, tokens, tab_size, insert_spaces)
             })
             .clone()
     }

@@ -1,6 +1,9 @@
 {
 	"id": "animation",
 	"molangContext": "molang/contexts.json#/definitions/animation",
+	"numericKeyOrder": [
+		"/animations/*/timeline"
+	],
 	"detect": {
 		"packType": "behaviorPack",
 		"scope": "animations/",
