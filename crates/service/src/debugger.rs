@@ -362,7 +362,7 @@ pub(crate) async fn handle<H: crate::Host>(
             service.state.debugger.link.prefer(
                 modules
                     .iter()
-                    .map(|module| module.module_uuid.clone())
+                    .flat_map(|module| module.module_uuids.iter().cloned())
                     .collect(),
             );
             Ok(DebuggerResponse::Project { modules })

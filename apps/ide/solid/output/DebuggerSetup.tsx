@@ -14,6 +14,7 @@ import {
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
 import { DebuggerConnection } from './DebuggerConnection'
+import { moduleOf } from '../../app/workbench/debugger/scriptModules'
 
 export function DebuggerSetup() {
   const { state, current } = useOutput()
@@ -21,9 +22,8 @@ export function DebuggerSetup() {
   const busy = () => debug().status !== 'idle'
   const module = createMemo(
     () =>
-      debug().modules.find(
-        module => module.moduleUuid.toLowerCase() === debug().target.toLowerCase()
-      ) ?? (debug().modules.length === 1 ? debug().modules[0] : null)
+      moduleOf(debug().modules, debug().target) ??
+      (debug().modules.length === 1 ? debug().modules[0] : null)
   )
   /** The command last copied, so listening can say it is ready to paste. */
   const [copied, setCopied] = createSignal<string | null>(null)
@@ -38,7 +38,7 @@ export function DebuggerSetup() {
     const packs = debug().loadedPacks
     if (packs)
       return packs.length
-        ? `Minecraft has ${packs.join(', ')} loaded, but not this project’s script pack. Turn it on in your world.`
+        ? `Minecraft is connected and runs ${packs.join(', ')}, which Salp doesn’t recognize as this project. Turn on this project’s behavior pack in your world, or debug what’s loaded.`
         : 'Minecraft has no script packs loaded. Turn on this project’s behavior pack in your world.'
     if (debug().link === 'portInUse')
       return `Port ${MINECRAFT_LINK_PORT} is in use, maybe by another Salp window. Salp keeps trying.`
@@ -91,7 +91,12 @@ export function DebuggerSetup() {
                       ? 'A development build with source maps runs automatically.'
                       : 'Automatic builds are off. Build in debug mode yourself.'}
                 </SetupStep>
-                <SetupStep number={2} done={busy()} title="Enable the pack in a world">
+                <SetupStep
+                  number={2}
+                  done={busy() && !debug().loadedPacks}
+                  error={!!debug().loadedPacks}
+                  title="Enable the pack in a world"
+                >
                   <Show
                     when={module()}
                     fallback={
@@ -136,7 +141,9 @@ export function DebuggerSetup() {
                     ready()
                       ? 'Minecraft is connected'
                       : debug().status === 'listening'
-                        ? 'Waiting for Minecraft…'
+                        ? debug().loadedPacks
+                          ? 'Waiting for this project’s pack…'
+                          : 'Waiting for Minecraft…'
                         : debug().status === 'connecting'
                           ? 'Connecting…'
                           : 'Connect from Minecraft'
@@ -218,6 +225,17 @@ export function DebuggerSetup() {
                     </span>
                   )}
                 </Show>
+                <Show when={debug().status === 'listening' && debug().loadedPacks?.length}>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() =>
+                      current()?.debugger.debugLoadedPack(state().revision, debug().sessionId)
+                    }
+                  >
+                    Debug it anyway
+                  </Button>
+                </Show>
                 <Show
                   when={
                     !problem() &&
@@ -275,12 +293,7 @@ export function DebuggerSetup() {
                     <span class="min-w-0 flex-1 truncate font-mono text-2xs text-[var(--salp-text-dimmed)]">
                       {plugin.moduleUuid}
                     </span>
-                    <Show
-                      when={debug().modules.some(
-                        module =>
-                          module.moduleUuid.toLowerCase() === plugin.moduleUuid.toLowerCase()
-                      )}
-                    >
+                    <Show when={moduleOf(debug().modules, plugin.moduleUuid)}>
                       <Badge tone="primary" size="xs">
                         This project
                       </Badge>

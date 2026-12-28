@@ -91,6 +91,7 @@ export type DebuggerCommands = {
   stop(ticket: OutputTicket, session: string | null): void
   /** Let the world be joined again, so this pack can be debugged. */
   rejoinWorld(ticket: OutputTicket, session: string | null): void
+  debugLoadedPack(ticket: OutputTicket, session: string | null): void
   finishConfiguration(ticket: OutputTicket, session: string | null): void
   control(
     ticket: OutputTicket,

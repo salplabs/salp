@@ -13,7 +13,13 @@ import {
 afterEach(() => vi.useRealTimers())
 
 const MODULES = [
-  { name: 'Test', moduleUuid: 'script', packPath: 'BP', outputPath: 'target/dev/BP' }
+  {
+    name: 'Test',
+    moduleUuid: 'script',
+    moduleUuids: ['script'],
+    packPath: 'BP',
+    outputPath: 'target/dev/BP'
+  }
 ]
 const context = (overrides: Partial<SetupContext> = {}): SetupContext => ({
   project: () => ({ rootPath: '/project', mode: 'debug' }),
@@ -406,6 +412,53 @@ describe('the shared connection', () => {
     expect(mc.requests.some(r => r.type === 'join' && r.rejoin)).toBe(false)
     expect(debug.snapshot().needsRejoin).toBe(true)
     await debug.dispose()
+  })
+
+  it('debugs the project’s pack from an export, which has its own UUIDs', async () => {
+    vi.useFakeTimers()
+    const plugins = [
+      { name: 'Test [dev]', moduleUuid: 'EXPORTED' },
+      { name: 'Other', moduleUuid: 'other' }
+    ]
+    const mc = fakeMinecraft({
+      project: () => ({ modules: [{ ...MODULES[0]!, moduleUuids: ['script', 'exported'] }] }),
+      join: () => ({ ...attached, plugins, configured: false, targetModuleUuid: null })
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    expect(mc.requests[1]).toMatchObject({ targetModuleUuids: ['script', 'exported'] })
+    expect(mc.requests).toContainEqual(
+      expect.objectContaining({ type: 'configure', targetModuleUuid: 'EXPORTED' })
+    )
+    expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'EXPORTED' })
+    await debug.dispose()
+    expect(debug.snapshot().target).toBe('script')
+  })
+
+  it('debugs a pack it does not recognize only when asked to', async () => {
+    vi.useFakeTimers()
+    const plugins = [{ name: 'Elsewhere [dev]', moduleUuid: 'elsewhere' }]
+    const mc = fakeMinecraft({
+      join: request =>
+        request.type === 'join' && !request.targetModuleUuids.length
+          ? { ...attached, plugins, configured: false, targetModuleUuid: null }
+          : {
+              type: 'waiting',
+              sessionId: 'session',
+              link: 'connected',
+              loadedPacks: ['Elsewhere [dev]'],
+              needsRejoin: false
+            }
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(debug.snapshot().status).toBe('listening')
+    debug.debugLoadedPack()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(debug.snapshot()).toMatchObject({ status: 'running', target: 'elsewhere' })
+    await debug.dispose()
+    expect(debug.snapshot().target).toBe('script')
   })
 
   it('says why Minecraft is not attached while it waits', async () => {

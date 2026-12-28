@@ -33,6 +33,7 @@ import {
   writeStored,
   type PersistentStorage
 } from '~/utils/persistentStorage'
+import { moduleOf, sameUuid } from './scriptModules'
 
 /** Private session phase machine. Callers never import transition helpers — only host commands and projections. */
 
@@ -233,7 +234,6 @@ export function errorMessage(error: unknown): string {
     return error.message
   return String(error)
 }
-const sameUuid = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const isLoopback = (host: string) => ['localhost', '127.0.0.1', '::1'].includes(host.trim())
 
 type Project = { rootPath: string; mode: 'debug' | 'production'; profile?: string }
@@ -385,9 +385,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
 
   // Breakpoints and console
 
-  const targetModule = createMemo(
-    () => read().modules.find(module => sameUuid(module.moduleUuid, read().target)) ?? null
-  )
+  const targetModule = createMemo(() => moduleOf(read().modules, read().target) ?? null)
   const connected = createMemo(() => {
     const status = read().status
     return status === 'running' || status === 'paused'
@@ -807,6 +805,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     if (isCurrent(epoch) && currentSessionId()) timer = setTimeout(() => void poll(epoch), 0)
   }
 
+  /** The project's module to debug: the one chosen, or the only one. */
+  function ownTarget() {
+    const { modules, target } = draft
+    return (moduleOf(modules, target) ?? (modules.length === 1 ? modules[0] : null))?.moduleUuid ?? ''
+  }
   async function refreshProject() {
     const project = context.project()
     if (!project) return
@@ -822,10 +825,9 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     commit(state => {
       state.modules = response.modules
     })
-    if (!draft.modules.some(module => sameUuid(module.moduleUuid, draft.target)))
-      commit(state => {
-        state.target = draft.modules.length === 1 ? draft.modules[0]!.moduleUuid : ''
-      })
+    commit(state => {
+      state.target = ownTarget()
+    })
   }
   async function revealOutput(path: string) {
     try {
@@ -941,15 +943,19 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       // The connection already debugs this pack, and can't change it.
       if (response.targetModuleUuid) state.target = response.targetModuleUuid
     })
-    const matching = draft.plugins.filter(
-      plugin =>
-        !draft.modules.length ||
-        draft.modules.some(module => sameUuid(module.moduleUuid, plugin.moduleUuid))
+    let matching = draft.plugins.filter(
+      plugin => !draft.modules.length || moduleOf(draft.modules, plugin.moduleUuid)
     )
-    if (!matching.some(plugin => sameUuid(plugin.moduleUuid, draft.target)))
+    if (anyPack && !matching.length) matching = draft.plugins
+    if (!matching.some(plugin => sameUuid(plugin.moduleUuid, draft.target))) {
+      // The chosen module may be loaded under the UUID of an export.
+      const chosen = moduleOf(draft.modules, draft.target)
+      const loaded = matching.filter(plugin => chosen && moduleOf([chosen], plugin.moduleUuid))
+      const only = [loaded, matching].find(plugins => plugins.length === 1)?.[0]
       commit(state => {
-        state.target = matching.length === 1 ? matching[0]!.moduleUuid : ''
+        state.target = only?.moduleUuid ?? ''
       })
+    }
     if (draft.modules.length && !matching.length) {
       const loaded = draft.plugins.map(plugin => plugin.name).join(', ')
       commit(state => {
@@ -975,12 +981,17 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       return false
     }
   }
+  /** The UUIDs of the module to debug; none stand for any script pack. */
+  function targetUuids() {
+    const chosen = moduleOf(draft.modules, draft.target)
+    if (chosen) return chosen.moduleUuids
+    if (anyPack) return draft.target ? [draft.target] : []
+    return draft.modules.flatMap(module => module.moduleUuids)
+  }
   const joinRequest = (sessionId: string | null): DebuggerRequest => ({
     type: 'join',
     sessionId,
-    targetModuleUuids: draft.target
-      ? [draft.target]
-      : draft.modules.map(module => module.moduleUuid),
+    targetModuleUuids: targetUuids(),
     remote: draft.bindHost === '0.0.0.0',
     rejoin: false
   })
@@ -1000,6 +1011,15 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
     clearPausedState()
     void waitForMinecraft(epoch)
+  }
+  /** The user debugs what Minecraft has loaded, though Salp doesn't recognize it. */
+  let anyPack = false
+  function debugLoadedPack() {
+    if (!read().loadedPacks?.length) return
+    anyPack = true
+    commit(state => {
+      state.target = ''
+    })
   }
   /** The user lets the world be joined again, so its next connection debugs this pack. */
   let rejoin = false
@@ -1127,9 +1147,12 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     session = resetDebuggerSession(session)
     // Consent is for the session that asked, not the next one.
     rejoin = false
+    anyPack = false
     execution++
     clearTimeout(timer)
     commitSession(state => {
+      // Back from what Minecraft had loaded to the project's own module.
+      if (state.modules.length) state.target = ownTarget()
       state.peerAddress = ''
       state.peerTrusted = false
       state.link = null
@@ -1365,6 +1388,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     submitConsole,
     reloadScripts,
     rejoinWorld,
+    debugLoadedPack,
     runMinecraftCommand,
     onBuildSucceeded,
     openLocation,

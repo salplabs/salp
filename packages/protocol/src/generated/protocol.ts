@@ -423,7 +423,16 @@ export type ContentLogResponse = { "type": "snapshot", paths: Array<string>, pat
 
 export type DebuggerCommand = "setBreakpoints" | "stackTrace" | "scopes" | "variables" | "evaluate" | "continue" | "pause" | "next" | "stepIn" | "stepOut" | "resume";
 
-export type DebuggerModule = { name: string, moduleUuid: string, packPath: string, outputPath: string | null, };
+export type DebuggerModule = {
+/**
+ * The pack's name as Minecraft shows it.
+ */
+name: string, moduleUuid: string,
+/**
+ * Every UUID the module may have in Minecraft: exports and the Dedicated
+ * Server get their own. Starts with [`Self::module_uuid`].
+ */
+moduleUuids: Array<string>, packPath: string, outputPath: string | null, };
 
 export type DebuggerPlugin = { name: string, moduleUuid: string, };
 

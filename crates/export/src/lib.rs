@@ -15,12 +15,14 @@ mod zip;
 
 /// Zip entry options, so callers choose how an archive is written without depending on `zip`.
 pub use ::zip::write::SimpleFileOptions as ZipOptions;
-pub use brand::{brand_files, brand_world, is_lang, names_pack, LabeledNames, PackLabel};
-#[cfg(not(target_arch = "wasm32"))]
-pub use channel::still_latest;
+pub use brand::{
+    brand_files, brand_world, is_lang, names_pack, translated, LabeledNames, PackLabel,
+};
 pub use channel::{
     apply_identity, finalize_files, note_releases, Archive, Assigned, Channel, History,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use channel::{channels, still_latest};
 pub use export_allocation::{
     authored_version, prepare_world_copy, validate_label, world_export_pack_ids, ArchiveFiles,
     PackRelease, WorldReceipt, MAX_EXPORT_RECEIPT_BYTES,

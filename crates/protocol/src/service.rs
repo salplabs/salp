@@ -1197,8 +1197,12 @@ pub struct DebuggerPlugin {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DebuggerModule {
+    /// The pack's name as Minecraft shows it.
     pub name: String,
     pub module_uuid: String,
+    /// Every UUID the module may have in Minecraft: exports and the Dedicated
+    /// Server get their own. Starts with [`Self::module_uuid`].
+    pub module_uuids: Vec<String>,
     pub pack_path: String,
     pub output_path: Option<String>,
 }

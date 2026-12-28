@@ -127,6 +127,7 @@ export function useOutputDebugger(
       run(ticket, () => (debug.snapshot().status === 'idle' ? debug.start() : undefined)),
     stop: (ticket, id) => session(ticket, id, () => debug.dispose()),
     rejoinWorld: (ticket, id) => session(ticket, id, () => debug.rejoinWorld()),
+    debugLoadedPack: (ticket, id) => session(ticket, id, () => debug.debugLoadedPack()),
     finishConfiguration: (ticket, id) => session(ticket, id, () => debug.configure()),
     control: (ticket, id, action) => session(ticket, id, () => debug.control(action)),
     reload: (ticket, id) => session(ticket, id, () => debug.reloadScripts()),
