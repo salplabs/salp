@@ -503,9 +503,8 @@ export class EditorView {
   scrollToLine(line: number, offset = 0, left?: number): void {
     // The widest line may not be known yet, and the canvas has to be wide enough to scroll there.
     if (left !== undefined)
-      this.rows.widestColumn = Math.max(
-        this.rows.widestColumn,
-        Math.ceil((left + this.width) / this.charWidth)
+      this.rows.widen(
+        Math.ceil((left + this.width - this.gutterWidth) / this.charWidth) - COLUMN_MARGIN
       )
     this.resizeCanvas()
     this.updateColumns()
@@ -858,6 +857,11 @@ export class EditorView {
     if (top !== null) this.dom.scrollTop = top
   }
 
+  private scrollHorizontally(offset: number): void {
+    const left = this.horizontal.scrollTo(offset)
+    if (left !== null) this.dom.scrollLeft = left
+  }
+
   /** Where the last frame was, and whether the current one is at least a screen away from it. */
   private shownOffset = NaN
   private isFar = false
@@ -1034,7 +1038,11 @@ export class EditorView {
       rows.update(text, this.plan, this.textChanged)
     }
     this.textChanged = false
-    if (rows.widestColumn > widestColumn && !this.columns) this.resizeCanvas()
+    if (rows.widestColumn !== widestColumn && !this.columns) {
+      this.resizeCanvas()
+      // The browser only does this after the frame, which would be drawn for the old place.
+      this.scrollHorizontally(this.horizontal.offset)
+    }
     this.anchorLine = layout.lineAt(this.vertical.offset)
     this.anchorTop = layout.topOf(this.anchorLine)
     this.shownOffset = this.vertical.offset
@@ -1182,15 +1190,14 @@ export class EditorView {
     const visible = this.width - this.gutterWidth
     // The line may be longer than any line rendered so far.
     if (column > this.rows.widestColumn) {
-      this.rows.widestColumn = column
+      this.rows.widen(column, line)
       this.resizeCanvas()
     }
     const { offset: leftOffset } = this.horizontal
     let newLeft = leftOffset
     if (x < leftOffset + margin) newLeft = x <= visible - margin ? 0 : x - margin
     else if (x > leftOffset + visible - margin) newLeft = x - visible + margin
-    const scrollLeft = this.horizontal.scrollTo(newLeft)
-    if (scrollLeft !== null) this.dom.scrollLeft = scrollLeft
+    this.scrollHorizontally(newLeft)
   }
 
   /** A place on the canvas. Rows that are far away stay just outside of it. */

@@ -354,3 +354,38 @@ it('takes line numbers along while it scrolls', () => {
   scrollTo(97)
   scrollTo(400)
 })
+
+it('is as wide as the longest line again after that became shorter', () => {
+  const { view, model } = create(`{\n${'x'.repeat(500)}\n${'y'.repeat(80)}\n}`)
+  const canvas = view.content.parentElement!
+  const width = () => parseInt(canvas.style.width)
+  view.flush()
+  const wide = width()
+  const replace = (from: number, to: number, insert: string) => {
+    model.edit({ changes: [{ from, to, insert: model.text.create(insert) }] })
+    view.flush()
+  }
+  // The line moves along with those above it.
+  replace(0, 1, '{\n\n')
+  expect(width()).toBe(wide)
+  view.dom.scrollLeft = 3000
+  view.dom.dispatchEvent(new Event('scroll'))
+  replace(3, 503, Array(10).fill('x'.repeat(50)).join('\n'))
+  const narrow = width()
+  expect(narrow).toBeLessThan(wide / 3)
+  expect(view.scrollLeft).toBe(Math.max(0, narrow - view.dom.clientWidth))
+  expect(view.dom.scrollLeft).toBe(view.scrollLeft)
+  view.dispose()
+})
+
+it('makes no more room for a line with tabs than it takes up', () => {
+  const widthOf = (text: string) => {
+    const { view } = create(text)
+    view.flush()
+    const width = view.content.parentElement!.style.width
+    view.dispose()
+    return width
+  }
+  const line = '"event": "minecraft:remove_raid_trigger",'.repeat(2)
+  expect(widthOf(`\t\t\t${line}`)).toBe(widthOf(' '.repeat(12) + line))
+})

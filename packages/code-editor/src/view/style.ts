@@ -1,5 +1,13 @@
 import { TOKEN_CSS } from './painter'
 
+/**
+ * The size of a row does not depend on its text, so that writing it moves nothing else. As it is as
+ * wide as the page, a tap behind a short one still finds it.
+ *
+ * Touch devices (`native`) keep their own caret, selection handles and magnifier.
+ *
+ * A surface (`drawn`) shows everything, and the page only holds the text that the IME edits.
+ */
 const CSS_TEXT = `
 .salp-code,.salp-code-colors{
   --salp-code-property:light-dark(#0550ae,#93c5fd);
@@ -58,8 +66,6 @@ const CSS_TEXT = `
 .salp-code-content,.salp-code-layer{position:absolute;inset:0}
 .salp-code-content{outline:none;cursor:text;caret-color:transparent;-webkit-tap-highlight-color:transparent}
 .salp-code-layer{pointer-events:none}
-/* Its size does not depend on its text, so that writing it moves nothing else. As wide as the page, a
-   tap behind a short one still finds it. */
 .salp-code-row{position:absolute;width:100%;height:1lh;white-space:pre;contain:layout size style}
 .salp-code-content ::selection{background:transparent}
 .salp-code-box{position:absolute;text-align:left;white-space:pre;contain:layout style;color:var(--salp-code-paint)}
@@ -69,7 +75,6 @@ const CSS_TEXT = `
   background:var(--salp-code-paint);
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 3Q1.5 0 3 2T6 1' fill='none' stroke='%23000'/%3E%3C/svg%3E") repeat-x
 }
-/* Touch devices keep their own caret, selection handles and magnifier. */
 .salp-code-native .salp-code-content{caret-color:var(--salp-code-caret)}
 .salp-code-native .salp-code-content ::selection{background:var(--salp-code-selection)}
 .salp-code-native .salp-code-caret{display:none}
@@ -78,7 +83,6 @@ const CSS_TEXT = `
 }
 .salp-code-blocks{position:absolute;inset:0;z-index:1;pointer-events:none}
 .salp-code-block{position:absolute;pointer-events:auto;contain:layout style}
-/* A surface shows everything, and the page only holds the text that the IME edits. */
 .salp-code-surface{position:sticky;left:0;top:0;display:block;pointer-events:none}
 .salp-code-drawn .salp-code-gutter,.salp-code-drawn .salp-code-layer{display:none}
 .salp-code-drawn .salp-code-row:not(.salp-code-row-shown){color:transparent}

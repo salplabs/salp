@@ -54,6 +54,9 @@ export class Rows {
   private created = 0
   /** Columns of the longest line seen so far, for the width of the canvas. */
   widestColumn = 0
+  private widestLine = -1
+  /** Whether the longest line may have become shorter, so that the visible ones have to tell. */
+  private isWidestStale = false
   /** While an IME edits a row, its nodes must stay as they are. */
   composing = false
   /** Marks whose values are the roles of their text, instead of those that the lexer found. */
@@ -113,6 +116,20 @@ export class Rows {
     return node ? this.live.find(row => row.element === node) : undefined
   }
 
+  /** Makes room for a line, or without one for a scroll position. */
+  widen(columns: number, line = -1): void {
+    if (columns < this.widestColumn) return
+    this.widestColumn = columns
+    this.widestLine = line
+  }
+
+  private fit(row: Row): void {
+    const { length } = row.text
+    // Of a long line only a part is known. The rest counts as one column per character.
+    if (!row.isWrapped)
+      this.widen(row.length - length + row.columnOf(length, this.options.tabSize(), true), row.line)
+  }
+
   /** Moves rows along with their lines, so inserting a line does not rewrite those below it. */
   apply({ before, changes }: Update): void {
     for (let index = changes.length - 1; index >= 0; index--) {
@@ -120,6 +137,8 @@ export class Rows {
       const first = before.lineAt(from)
       const last = from === to ? first : before.lineAt(to)
       const added = insert.lines - 1 - (last - first)
+      if (this.widestLine > last) this.widestLine += added
+      else if (this.widestLine >= first || this.widestLine < 0) this.isWidestStale = true
       const { live } = this
       let kept = 0
       for (let at = 0; at < live.length; at++) {
@@ -191,6 +210,11 @@ export class Rows {
     this.live = live
     this.previous = old
     this.paintRows(text, plan, textChanged || this.isOutdated)
+    if (this.isWidestStale) {
+      this.isWidestStale = false
+      this.widestColumn = 0
+      for (let index = 0; index < live.length; index++) this.fit(live[index]!)
+    }
 
     // Rows that were not needed again leave the page, but keep their nodes for when they return.
     // Those from earlier frames already have.
@@ -315,8 +339,6 @@ export class Rows {
     const tabSize = this.options.tabSize()
     const indent = content.search(/[^ \t]/)
     row.indent = indent > 0 && row.hasTabs ? columnAt(content, indent, tabSize) : indent
-    if (plan.ends[index]! < 0)
-      this.widestColumn = Math.max(this.widestColumn, length * (row.hasTabs ? tabSize : 1))
     this.paint(row)
   }
 
@@ -363,6 +385,7 @@ export class Rows {
       swapRuns()
     }
     this.placeLabels(row, to)
+    this.fit(row)
     this.painter.paint(row, runs, this.composing)
     if (row.isPageDrawn && !row.element.parentNode) this.container.append(row.element)
   }
