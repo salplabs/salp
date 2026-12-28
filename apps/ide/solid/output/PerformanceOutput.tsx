@@ -1,19 +1,11 @@
 import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import type { PerformanceRequest } from './debuggerContracts'
-import {
-  Button,
-  Empty,
-  Icon,
-  MetricTable,
-  TabsRoot,
-  TabList,
-  TabTrigger,
-  TimeSeriesChart
-} from '@salpland/ui'
+import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart } from '@salpland/ui'
+import { OutputToolbarSlot } from './OutputToolbar'
 import { emptyData, isTable, tabs, update, type Data } from './performance'
 
-const tabIcons: Record<string, string> = {
+const categoryIcons: Record<string, string> = {
   World: 'globe',
   Timing: 'timer',
   Memory: 'memory-stick',
@@ -146,46 +138,49 @@ export function PerformanceOutput(props: { send: PerformanceRequest; sessionId: 
   })
   return (
     <div class="flex h-full flex-col bg-[var(--salp-surface-muted)] text-xs text-[var(--salp-text)]">
-      <div class="flex shrink-0 items-center gap-3 px-2 py-1.5">
-        <TabsRoot class="min-w-0 flex-1" value={selected()} onValueChange={choose}>
-          <TabList variant="panel" activeSurface="surface" size="sm" ariaLabel="Performance views">
-            <For each={[...groups().keys()]}>
-              {name => (
-                <TabTrigger value={name} controlsId="performance-content">
-                  <Icon
-                    name={Object.hasOwn(tabIcons, name) ? tabIcons[name]! : 'chart-line'}
-                    size={14}
-                  />
-                  {name}
-                </TabTrigger>
-              )}
-            </For>
-          </TabList>
-        </TabsRoot>
-        <Show when={connection()}>
-          <span class="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--salp-text-muted)]">
-            <span
-              class={[
-                'size-1.5 rounded-full',
-                paused() ? 'bg-[var(--salp-warning)]' : 'bg-[var(--salp-success)]'
-              ]}
-            />
-            {paused() ? 'Paused' : 'Live'}
-          </span>
-          <Button
+      <OutputToolbarSlot id="performance">
+        <div class="flex items-center gap-2 text-xs text-[var(--salp-text)]">
+          <Select
+            ariaLabel="Performance category"
             size="xs"
-            variant="outline"
-            icon={paused() ? 'play' : 'pause'}
-            onClick={() => pause(!paused())}
-          >
-            {paused() ? 'Resume' : 'Pause'}
-          </Button>
-        </Show>
-      </div>
-      <div
-        id="performance-content"
-        class="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-2 pb-2"
-      >
+            class="w-32"
+            value={selected()}
+            options={[...groups().keys()].map(name => ({
+              value: name,
+              label: name,
+              icon: (
+                <Icon
+                  name={Object.hasOwn(categoryIcons, name) ? categoryIcons[name]! : 'chart-line'}
+                  size={14}
+                />
+              )
+            }))}
+            onValueChange={name => {
+              if (name !== null) choose(name)
+            }}
+          />
+          <Show when={connection()}>
+            <span class="hidden shrink-0 items-center gap-1.5 @xl/output-header:flex text-[11px] text-[var(--salp-text-muted)]">
+              <span
+                class={[
+                  'size-1.5 rounded-full',
+                  paused() ? 'bg-[var(--salp-warning)]' : 'bg-[var(--salp-success)]'
+                ]}
+              />
+              {paused() ? 'Paused' : 'Live'}
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              icon={paused() ? 'play' : 'pause'}
+              onClick={() => pause(!paused())}
+            >
+              {paused() ? 'Resume' : 'Pause'}
+            </Button>
+          </Show>
+        </div>
+      </OutputToolbarSlot>
+      <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
         <Show when={error()}>
           <p role="alert" class="px-3 py-2 text-[var(--salp-danger)]">
             {error()}

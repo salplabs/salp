@@ -235,7 +235,10 @@ describe('native output presentation', () => {
         collectors: expect.objectContaining({ entities: true, chunks: true, commands: false })
       })
     )
-    fireEvent.click(view.getByText('Pause'))
+    expect(view.container.querySelector('[role=tablist]')).toBeNull()
+    const picker = screen.getByRole('combobox', { name: 'Performance category' })
+    expect(view.actions.contains(picker)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     flush()
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(
@@ -245,7 +248,9 @@ describe('native output presentation', () => {
       )
     )
     expect(view.getByText('42')).toBeTruthy()
-    fireEvent.click(view.getByText('Custom'))
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    flush()
+    fireEvent.click(await screen.findByRole('option', { name: 'Custom' }))
     flush()
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(
@@ -257,6 +262,8 @@ describe('native output presentation', () => {
     view.tab('compiler')
     flush()
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ collectors: null }))
+    expect(view.actions.contains(picker)).toBe(false)
+    view.actions.remove()
     view.unmount()
   })
   it('preserves Problems filters across tab switches and opens real one-based locations', () => {
