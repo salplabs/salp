@@ -3150,7 +3150,6 @@ fn recursive_schema_shape_shares_one_budget_across_properties_and_items() {
                 ir(&schema).get(),
                 "animation/main.json",
                 depth,
-                &mut HashSet::new(),
                 &mut budget,
             );
             let expected_nodes = initial_budget.min(available_nodes);

@@ -92,6 +92,21 @@ impl MeasuredProperty {
             bytes,
         })
     }
+    /// Without its list of values if that takes too much room. The property itself
+    /// matters more, and completion can list its values too.
+    fn fit(mut self, share: usize) -> Self {
+        if self.bytes >= share {
+            let property = &mut self.property;
+            property.values = Vec::new();
+            property.value_descriptions = Default::default();
+            property.value_options = Vec::new();
+            property.examples = Vec::new();
+            if let Ok(bytes) = encoded_bytes(property, self.bytes) {
+                self.bytes = bytes;
+            }
+        }
+        self
+    }
     fn materialize(self, budget: usize, truncated: &mut bool) -> (BedrockSchemaProperty, usize) {
         let Self {
             mut property,
@@ -104,6 +119,7 @@ impl MeasuredProperty {
         for child in children {
             let share = (budget - used) / remaining;
             remaining -= 1;
+            let child = child.fit(share);
             // Conservatively reserve a comma even for the first array member.
             if child.bytes >= share {
                 *truncated = true;

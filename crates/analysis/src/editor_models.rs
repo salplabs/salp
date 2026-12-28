@@ -210,6 +210,33 @@ mod tests {
         assert!(total_bytes <= MAX_MODEL_BYTES, "{total_bytes}");
     }
     #[test]
+    fn schemas_that_contain_themselves_do_not_hide_what_comes_after_them() {
+        let analysis = analysis();
+        let components = ["ageable", "angry", "damage_sensor", "interact", "timer"];
+        let pointers = components
+            .iter()
+            .map(|name| format!("/minecraft:entity/components/minecraft:{name}"))
+            .collect();
+        fn triggers(property: &salp_bedrock_catalog::BedrockSchemaProperty) -> bool {
+            property
+                .reference
+                .as_ref()
+                .is_some_and(|reference| reference.key == "event")
+                || property.properties.iter().any(triggers)
+                || property.items.as_deref().is_some_and(triggers)
+        }
+        let models = run(analysis
+            .prepare_json_editor_models(URI, pointers, true, true)
+            .unwrap())
+        .into_models();
+        for (name, model) in components.iter().zip(models) {
+            assert!(
+                model.unwrap().properties.iter().any(triggers),
+                "{name} triggers events next to its filters"
+            );
+        }
+    }
+    #[test]
     fn insufficient_batch_breadth_is_an_error_instead_of_a_partial_shallow_catalog() {
         let analysis = analysis();
         let mut job = analysis
