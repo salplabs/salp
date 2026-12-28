@@ -631,10 +631,10 @@ fn json_syntax_diagnostics_are_actionable_and_recoverable_states_warn() {
     let diagnostic = &opened[0]["params"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "std/json/syntax");
     assert_eq!(diagnostic["severity"], 1);
-    assert!(diagnostic["message"]
-        .as_str()
-        .unwrap()
-        .contains("Insert `:`"));
+    // Clients show the help below the message, so the message must not repeat it.
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(message.contains("`:`"), "{message}");
+    assert!(!message.contains("Insert"), "{message}");
     assert_eq!(diagnostic["data"]["code"], "salp.json.syntax.missing_colon");
     assert_eq!(
         diagnostic["data"]["help"],
