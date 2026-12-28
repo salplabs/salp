@@ -221,16 +221,16 @@ impl BedrockCatalog {
 
     /// Reuse the validating parse and the immutable bundled classification
     /// tables. Formatting also accepts trailing commas.
-    pub fn formatting_languages(
+    pub fn formatting_languages<'v>(
         path: &str,
-        doc: &salp_json::JsonDocument,
+        root: Option<impl salp_json::JsonRead<'v>>,
         definition: Option<&str>,
     ) -> Option<EmbeddedLanguages> {
         let catalog = Self::bundled_ref().ok()?;
         let id = definition.or_else(|| match catalog.classify_scoped_path(path) {
             FileClassification::Definition(id) => Some(id),
             FileClassification::JsonContent { pack_type, jsonc } => {
-                catalog.classify_content(pack_type, jsonc, doc.root()?)
+                catalog.classify_content(pack_type, jsonc, root?)
             }
             FileClassification::Unknown => None,
         })?;
@@ -400,11 +400,11 @@ impl BedrockCatalog {
         }
     }
 
-    fn classify_content(
+    fn classify_content<'v>(
         &self,
         pack_type: Option<&str>,
         jsonc: bool,
-        root: salp_json::JsonNode<'_>,
+        root: impl salp_json::JsonRead<'v>,
     ) -> Option<&str> {
         let extension = if jsonc { "jsonc" } else { "json" };
         // A miss in an arena object scans all its members. One pass over
@@ -810,22 +810,15 @@ fn key_bit(key: &str) -> u64 {
 }
 
 /// File-definition paths use `/` segments and `*` for any object key or array item.
-fn has_content_path(value: salp_json::JsonNode<'_>, pattern: &str) -> bool {
+fn has_content_path<'v, V: salp_json::JsonRead<'v>>(value: V, pattern: &str) -> bool {
     let (segment, remaining) = pattern
         .split_once('/')
         .map_or((pattern, None), |(segment, remaining)| {
             (segment, Some(remaining))
         });
-    let matches =
-        |child: salp_json::JsonNode<'_>| remaining.is_none_or(|path| has_content_path(child, path));
+    let matches = |child: V| remaining.is_none_or(|path| has_content_path(child, path));
     if segment == "*" {
-        if let Some(object) = value.as_object() {
-            object.values().any(matches)
-        } else if let Some(items) = value.as_array() {
-            items.iter().any(matches)
-        } else {
-            false
-        }
+        value.entries().any(|(_, v)| matches(v)) || value.elements().any(matches)
     } else {
         value.get(segment).is_some_and(matches)
     }

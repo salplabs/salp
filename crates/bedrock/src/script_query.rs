@@ -389,14 +389,7 @@ struct Query {
     select: Select,
 }
 
-#[derive(Debug, Clone)]
-enum Select {
-    Argument(u16),
-    /// A string property of an object literal argument:
-    /// `arguments.2.spawnEvent.value` reads `{ spawnEvent: '…' }`.
-    ArgumentProperty(u16, Box<str>),
-    Source,
-}
+use salp_language_analysis::ScriptSelect as Select;
 
 /// Low 22 bits: arena index (`0` is absent). Next 4 bits: [`NodeKind`].
 /// Top 6 bits: the constraints a match has to load before touching cold columns.
@@ -903,21 +896,9 @@ fn node_kind(pattern: &ScriptMatch) -> Result<NodeKind, String> {
 }
 
 fn compile_select(kind: NodeKind, select: &str) -> Result<Select, String> {
-    let mut parts = select.split('.');
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("arguments"), Some(index), Some("value"), None) => {
-            if !matches!(kind, NodeKind::Call | NodeKind::Any) {
-                return Err(format!(
-                    "script.query select arguments.N.value does not apply to {}",
-                    kind_name(kind)
-                ));
-            }
-            let index = index.parse::<u16>().map_err(|_| {
-                format!("script.query select argument index must be an integer, got {index}")
-            })?;
-            Ok(Select::Argument(index))
-        }
-        (Some("source"), Some("value"), None, None) => {
+    let selection = Select::parse(select)?;
+    let invalid = match selection {
+        Select::Source
             if !matches!(
                 kind,
                 NodeKind::Import
@@ -925,32 +906,25 @@ fn compile_select(kind: NodeKind, select: &str) -> Result<Select, String> {
                     | NodeKind::ExportAll
                     | NodeKind::ImportExpression
                     | NodeKind::Any
-            ) {
-                return Err(format!(
-                    "script.query select source.value does not apply to {}",
-                    kind_name(kind)
-                ));
-            }
-            Ok(Select::Source)
-        }
-        (Some("arguments"), Some(index), Some(property), Some("value"))
-            if parts.next().is_none() && !property.is_empty() =>
+            ) =>
         {
-            if !matches!(kind, NodeKind::Call | NodeKind::Any) {
-                return Err(format!(
-                    "script.query select arguments.N.<property>.value does not apply to {}",
-                    kind_name(kind)
-                ));
-            }
-            let index = index.parse::<u16>().map_err(|_| {
-                format!("script.query select argument index must be an integer, got {index}")
-            })?;
-            Ok(Select::ArgumentProperty(index, property.into()))
+            Some("source.value")
         }
-        _ => Err(format!(
-            "unsupported script.query select {select}; expected arguments.<index>.value, arguments.<index>.<property>.value or source.value"
-        )),
+        Select::Argument(_) if !matches!(kind, NodeKind::Call | NodeKind::Any) => {
+            Some("arguments.N.value")
+        }
+        Select::ArgumentProperty(..) if !matches!(kind, NodeKind::Call | NodeKind::Any) => {
+            Some("arguments.N.<property>.value")
+        }
+        _ => None,
+    };
+    if let Some(name) = invalid {
+        return Err(format!(
+            "script.query select {name} does not apply to {}",
+            kind_name(kind)
+        ));
     }
+    Ok(selection)
 }
 
 fn kind_name(kind: NodeKind) -> &'static str {

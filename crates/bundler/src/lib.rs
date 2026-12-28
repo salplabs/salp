@@ -6,6 +6,8 @@
 
 mod chunks;
 mod dynamic_pattern;
+mod embedded;
+pub use embedded::{LiteralLanguage, LiteralRule};
 mod exports;
 mod glob;
 mod graph;
@@ -37,8 +39,8 @@ use std::{
     sync::Arc,
 };
 pub use typescript::{
-    prepare_script_source, transpile_typescript, transpile_typescript_module, SourceMapMode,
-    TranspileResult, TypescriptError,
+    prepare_script_source, transpile_typescript, transpile_typescript_module,
+    transpile_with_literals, SourceMapMode, TranspileResult, TypescriptError,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -111,6 +113,7 @@ pub struct BundleOptions {
     /// Optional project-relative source allowlist for nonliteral import() discovery.
     pub dynamic_imports: Option<BTreeSet<Utf8PathBuf>>,
     pub minify: bool,
+    pub literals: &'static [LiteralRule],
     pub source_map: SourceMapMode,
     pub output_path: Option<Utf8PathBuf>,
 }
@@ -120,6 +123,7 @@ impl Default for BundleOptions {
             external: BTreeSet::new(),
             dynamic_imports: None,
             minify: false,
+            literals: &[],
             source_map: SourceMapMode::External,
             output_path: None,
         }
@@ -778,6 +782,7 @@ fn emit(
             SourceMapMode::External
         },
         compress,
+        options.literals,
     )?;
     let mut map = None;
     if let Some((final_map, source_map)) = result.map.zip(source_map) {

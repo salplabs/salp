@@ -243,6 +243,7 @@ pub(crate) async fn prepare(
             })
             .transpose()?,
         minify,
+        literals: crate::embedded::script_rules(ctx.mode, minify),
         source_map,
         output_path: Some(output.clone()),
     };

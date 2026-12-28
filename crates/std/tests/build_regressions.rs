@@ -879,3 +879,96 @@ async fn one_shot_and_session_builds_write_the_same_outputs() {
         assert_eq!(again.files_written, 0);
     }
 }
+
+#[tokio::test]
+async fn embedded_literals_only_compact_in_production() {
+    let json = r#"{"animations":{"animation.demo":{"timeline":{"0":["v.foo = 1 + 2;","/tag  @s   add demo","/say  hello  world","@s keep  me"]}}},"other":"v.x = 2;"}"#;
+    let script = r#"player.runCommand("tag  @s   add demo");
+        player.playAnimation("test", {stopExpression:"q.life_time > 0"});
+        player.runCommand("tag  " + target);
+        const logger = {runCommand(s) {console.log(s)}};
+        logger.runCommand("custom  spaces");
+        player.runCommand("kick  @s Server  maintenance");
+        player.other("keep  spaces");"#;
+    for (mode, bundle, minify) in [
+        (BuildMode::Debug, true, true),
+        (BuildMode::Production, true, true),
+        (BuildMode::Production, false, true),
+        (BuildMode::Production, false, false),
+    ] {
+        let config = serde_json::json!({
+            "name":"demo","packs":{"behaviorPack":"BP","resourcePack":"assets"},
+            "salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]},
+                {"name":"script","include":["**/*.ts"],"options":{"bundle":bundle,"minify":minify}}]}}
+        });
+        let source = Arc::new(MemFs::with_files([
+            (
+                "BP/manifest.json",
+                br#"{"modules":[{"type":"script","entry":"scripts/main.js"}]}"#.as_slice(),
+            ),
+            (
+                "assets/animations/a.json",
+                br#"{"animations":{"animation.a":{"blend_weight":"q.life_time > 0"}}}"#.as_slice(),
+            ),
+            ("BP/animations/demo.json", json.as_bytes()),
+            ("BP/scripts/main.ts", script.as_bytes()),
+        ]));
+        let output = Arc::new(MemFs::new());
+        build_project(
+            source,
+            output.clone(),
+            &config.to_string(),
+            BuildOptions { mode, ..options() },
+            &BuiltinPipeline::new(),
+        )
+        .await
+        .unwrap();
+        let animation = output
+            .read_to_string(Utf8Path::new("out/BP/animations/demo.json"))
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&animation).unwrap();
+        let mut expected: serde_json::Value = serde_json::from_str(json).unwrap();
+        if mode == BuildMode::Production {
+            expected["animations"]["animation.demo"]["timeline"]["0"] = serde_json::json!([
+                "v.foo=1+2;",
+                "/tag @s add demo",
+                "/say hello  world",
+                "@s keep  me"
+            ]);
+        }
+        assert_eq!(value, expected);
+        let js = output
+            .read_to_string(Utf8Path::new("out/BP/scripts/main.js"))
+            .await
+            .unwrap();
+        let client = output
+            .read_to_string(Utf8Path::new("out/assets/animations/a.json"))
+            .await
+            .unwrap();
+        assert!(
+            client.contains(if mode == BuildMode::Production {
+                "q.life_time>0"
+            } else {
+                "q.life_time > 0"
+            }),
+            "{client}"
+        );
+        assert!(
+            js.contains("custom  spaces") && js.contains("Server  maintenance"),
+            "{js}"
+        );
+        let compact = mode == BuildMode::Production && minify;
+        for text in if compact {
+            ["tag @s add demo", "q.life_time>0"]
+        } else {
+            ["tag  @s   add demo", "q.life_time > 0"]
+        } {
+            assert!(
+                js.contains(text),
+                "{mode:?} bundle={bundle} minify={minify} {js}"
+            );
+        }
+        assert!(js.contains("tag  ") && js.contains("keep  spaces"), "{js}");
+    }
+}

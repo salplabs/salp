@@ -24,7 +24,7 @@ pub use salp_syntax::decode_string_literal;
 mod view;
 mod write;
 
-pub use edited::{DocRef, EditSource, EditedValue, Member, Members, PatchedObject};
+pub use edited::{write_quoted, DocRef, EditSource, EditedValue, Member, Members, PatchedObject};
 pub use projection::{DocumentBuilder, ProjectionError};
 pub use reparse::{Reparsed, TextChange};
 
@@ -49,7 +49,7 @@ pub use view::{
     parse_exact_number, JsonArray, JsonElements, JsonEntries, JsonIndex, JsonKey, JsonMember,
     JsonMembers, JsonNode, JsonObject,
 };
-pub use write::JsonWriteOptions;
+pub use write::{JsonWriteOptions, StringWriter};
 
 salp_syntax::define_index! {
     /// Preorder index of a node in its [`JsonDocument`].

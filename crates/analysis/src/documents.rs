@@ -1528,7 +1528,7 @@ impl DocumentSnapshot {
                             tokens.into(),
                             salp_bedrock_catalog::BedrockCatalog::formatting_languages(
                                 "",
-                                doc,
+                                doc.root(),
                                 self.schema_context(),
                             ),
                             tab_size,

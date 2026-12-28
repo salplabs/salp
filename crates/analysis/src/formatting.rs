@@ -26,7 +26,11 @@ pub fn format_source(
             Some(format_json(
                 &document,
                 tokens.into(),
-                salp_bedrock_catalog::BedrockCatalog::formatting_languages(path, &document, None),
+                salp_bedrock_catalog::BedrockCatalog::formatting_languages(
+                    path,
+                    document.root(),
+                    None,
+                ),
                 tab_size,
                 insert_spaces,
             ))

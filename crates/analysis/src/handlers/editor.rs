@@ -143,7 +143,7 @@ impl Analysis {
                         .then(|| {
                             salp_bedrock_catalog::BedrockCatalog::formatting_languages(
                                 "",
-                                doc,
+                                doc.root(),
                                 snapshot.schema_context(),
                             )
                         })

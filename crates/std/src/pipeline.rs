@@ -112,6 +112,18 @@ impl BuiltinPipeline {
 }
 
 impl BuildPipeline for BuiltinPipeline {
+    fn encode_builtin(
+        &self,
+        packs: &std::collections::BTreeMap<String, String>,
+        path: &Utf8Path,
+        content: &salp_pipeline::ModuleContent,
+        mode: salp_project_config::BuildMode,
+    ) -> Arc<[u8]> {
+        crate::embedded::encode(packs, path.as_str(), content, mode)
+            .map(Arc::from)
+            .unwrap_or_else(|| salp_pipeline::encode_content_shared(content, mode))
+    }
+
     fn registry(&self) -> &salp_pipeline::PluginRegistry {
         self.plugins.pipeline()
     }

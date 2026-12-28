@@ -8,6 +8,7 @@ mod comments;
 pub mod features;
 pub mod lang;
 mod receivers;
+mod script_select;
 pub use receivers::LocalObjects;
 pub mod tokenize;
 pub use comments::{ignores, insert_ignore};
@@ -15,6 +16,7 @@ pub use features::*;
 pub use lang::{
     parse as parse_lang, LangDocument, LangEntry, LangIssue, LangIssueKind, LangIssueSeverity,
 };
+pub use script_select::ScriptSelect;
 
 /// The command `word` names: one slash may come before it. With another one it
 /// names no command, as in the game.

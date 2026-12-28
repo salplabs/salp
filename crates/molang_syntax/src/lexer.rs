@@ -145,7 +145,7 @@ fn postfix_pair(bytes: &[u8], start: usize) -> bool {
 /// Allocation-free internal tokens; text is borrowed from the original source.
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-pub(crate) struct SpannedToken {
+pub struct SpannedToken {
     pub kind: TokenKind,
     pub span: salp_syntax::Span,
 }
@@ -202,13 +202,13 @@ fn identifier_end(bytes: &[u8], start: usize) -> usize {
     end
 }
 
-pub(crate) fn member_end(source: &str, start: usize) -> Option<usize> {
+pub fn member_end(source: &str, start: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     (FIRST_BYTE[*bytes.get(start)? as usize] == TokenKind::Ident)
         .then(|| identifier_end(bytes, start))
 }
 
-pub(crate) fn path_pair(source: &str) -> Option<(usize, bool)> {
+pub fn path_pair(source: &str) -> Option<(usize, bool)> {
     const CLASS: [u8; 256] = {
         let mut table = [0; 256];
         let mut index = 0;
@@ -255,7 +255,7 @@ pub(crate) fn path_pair(source: &str) -> Option<(usize, bool)> {
 }
 
 /// A word that is no name, in any case.
-pub(crate) fn is_keyword(word: &str) -> bool {
+pub fn is_keyword(word: &str) -> bool {
     // Its length and first letter leave one keyword it could be.
     let Some(first) = word.as_bytes().first() else {
         return false;
@@ -275,7 +275,7 @@ pub(crate) fn is_keyword(word: &str) -> bool {
 }
 
 /// The long or short name of a scope, in any case.
-pub(crate) fn is_scope(word: &str) -> bool {
+pub fn is_scope(word: &str) -> bool {
     let Some(first) = word.as_bytes().first() else {
         return false;
     };
@@ -291,7 +291,7 @@ pub(crate) fn is_scope(word: &str) -> bool {
     word.eq_ignore_ascii_case(scope)
 }
 
-pub(crate) fn path_pair_tokens(dot: usize, end: usize) -> [SpannedToken; 4] {
+pub fn path_pair_tokens(dot: usize, end: usize) -> [SpannedToken; 4] {
     let token = |kind, start, end| SpannedToken {
         kind,
         span: salp_syntax::Span::from_usize(start, end),
@@ -304,14 +304,14 @@ pub(crate) fn path_pair_tokens(dot: usize, end: usize) -> [SpannedToken; 4] {
     ]
 }
 
-pub(crate) const PARSER_MODE: LexerMode = LexerMode {
+pub const PARSER_MODE: LexerMode = LexerMode {
     emit_whitespace: false,
     merge_compound_operators: true,
     emit_invalid_tokens: false,
 };
 
 #[inline]
-pub(crate) fn next_runtime(
+pub fn next_runtime(
     source: &str,
     mut offset: usize,
     diagnostics: &mut Vec<crate::ParseDiagnostic>,
@@ -407,7 +407,7 @@ fn lex_one(
             }
             if !closed {
                 diagnostics.push(salp_syntax::Issue::new(
-                    crate::parser::MolangIssueKind::UnterminatedString,
+                    crate::MolangIssueKind::UnterminatedString,
                     salp_syntax::Span::from_usize(start, i),
                 ));
             }
@@ -452,7 +452,7 @@ fn lex_one(
             let character = source[start..].chars().next().unwrap_or('\u{FFFD}');
             i += character.len_utf8();
             diagnostics.push(salp_syntax::Issue::new(
-                crate::parser::MolangIssueKind::InvalidCharacter,
+                crate::MolangIssueKind::InvalidCharacter,
                 salp_syntax::Span::from_usize(start, i),
             ));
             if mode.emit_invalid_tokens {
@@ -488,7 +488,7 @@ pub fn lex(source: &str, mode: LexerMode, diagnostics: &mut Vec<TokenDiagnostic>
     let mut issues = Vec::new();
     let tokens = lex_with(source, mode, &mut issues, |token| token.owned(source));
     diagnostics.extend(issues.iter().map(|issue| TokenDiagnostic {
-        message: crate::parser::diagnostic_message(source, issue),
+        message: crate::diagnostic_message(source, issue),
         start: issue.span.start as usize,
         end: issue.span.end as usize,
     }));
@@ -496,7 +496,7 @@ pub fn lex(source: &str, mode: LexerMode, diagnostics: &mut Vec<TokenDiagnostic>
 }
 
 #[inline]
-pub(crate) fn lex_spanned(
+pub fn lex_spanned(
     source: &str,
     mode: LexerMode,
     diagnostics: &mut Vec<crate::ParseDiagnostic>,
@@ -505,7 +505,7 @@ pub(crate) fn lex_spanned(
 }
 
 #[inline]
-pub(crate) fn lex_with<T>(
+pub fn lex_with<T>(
     source: &str,
     mode: LexerMode,
     diagnostics: &mut Vec<crate::ParseDiagnostic>,
@@ -518,7 +518,7 @@ pub(crate) fn lex_with<T>(
 
 /// Append tokens to caller-owned storage, including the final Eof.
 #[inline]
-pub(crate) fn lex_into<T>(
+pub fn lex_into<T>(
     source: &str,
     mode: LexerMode,
     diagnostics: &mut Vec<crate::ParseDiagnostic>,
@@ -580,7 +580,7 @@ impl Lexer {
         );
         self.diagnostics
             .extend(issues.iter().map(|issue| TokenDiagnostic {
-                message: crate::parser::diagnostic_message(&source, issue),
+                message: crate::diagnostic_message(&source, issue),
                 start: issue.span.start as usize,
                 end: issue.span.end as usize,
             }));
