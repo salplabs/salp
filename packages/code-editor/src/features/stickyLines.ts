@@ -166,7 +166,10 @@ export class StickyLines {
         opener = text.openerBefore(opener)
         if (opener >= 0) closer = text.closerAfter(closer + 1)
       }
-    } else blocks.line = -1
+    } else {
+      // Looks again with the next frame, which comes once all brackets were read.
+      blocks.line = this.top = -1
+    }
     // They were found from the inside out.
     headers.subarray(0, count).reverse()
     ends.subarray(0, count).reverse()

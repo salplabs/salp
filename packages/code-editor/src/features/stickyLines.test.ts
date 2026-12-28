@@ -75,3 +75,20 @@ it('goes to a line that is clicked', () => {
   expect(view.scrollTop).toBe(40)
   expect(rows()).toHaveLength(2)
 })
+
+it('appears without scrolling once the brackets of a large file were read', () => {
+  const { view, model } = createEditor(
+    `{\n  "a": {\n${lines(60_000, '    "x": { "y": 1 },')}  }\n}\n`
+  )
+  view.dom.scrollTop = 1000
+  view.dom.dispatchEvent(new Event('scroll'))
+  const sticky = new StickyLines(view)
+  const count = () => view.dom.querySelectorAll('.salp-code-sticky-row').length
+  expect(count()).toBe(0)
+  model.text.readBrackets(Infinity)
+  view.requestRender()
+  view.flush()
+  expect(count()).toBe(1)
+  sticky.dispose()
+  view.dispose()
+})
