@@ -72,7 +72,7 @@ async function open(
   const server = new TestServer(true, CAPABILITIES)
   await client.connect(server)
   const model = new EditorModel(new EditorDocument(text, languageId === 'json' ? json : plainText))
-  const view = new EditorView(document.body, model, { paint: 'spans' })
+  const view = new EditorView(document.body, model)
   model.select(singleSelection(caret))
   const features = client.attach(view, URI, languageId, {
     openLocations: vi.fn(),

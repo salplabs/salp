@@ -86,7 +86,7 @@ it('shows what a change replaced, and takes it back', () => {
 })
 
 function compare(old: string, next: string, onComment?: (line: number, text: string) => void) {
-  const diff = new DiffView(document.body, old, next, { language: json, paint: 'spans', onComment })
+  const diff = new DiffView(document.body, old, next, { language: json, onComment })
   diff.view.measure()
   diff.view.flush()
   const { view } = diff

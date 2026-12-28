@@ -29,7 +29,7 @@ import {
   paintOf,
   SELECTION
 } from './palette'
-import { createPainter, type Painter, type PaintMode } from './painter'
+import { SpanPainter, type Painter } from './painter'
 import { LONGEST_WHOLE_LINE, RowPlan, type Row } from './row'
 import { Rows } from './rows'
 import { ScrollAxis } from './scrollAxis'
@@ -82,8 +82,6 @@ export interface EditorViewOptions {
   readonly gutter?: boolean
   /** Makes the editor as high as its text, up to this many rows. */
   readonly mostRows?: number
-  /** For comparing renderers; by default the fastest one the browser supports. */
-  readonly paint?: PaintMode
   /** Called with the time spent rendering, in milliseconds. */
   onRender?(duration: number): void
 }
@@ -209,7 +207,7 @@ export class EditorView {
       if (isUrgent) this.flush()
     })
     this.createBoxes()
-    this.painter = createPainter(options.paint)
+    this.painter = new SpanPainter()
     this.rows = new Rows(this.content, this.painter, {
       language: () => model.language,
       tabSize: () => this.tabSize,
@@ -289,7 +287,7 @@ export class EditorView {
     this.dom.classList.toggle('salp-code-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.createBoxes()
-    const page = createPainter(this.options.paint)
+    const page = new SpanPainter()
     this.painter = surface?.createPainter(page) ?? page
     this.rows.setPainter(this.painter)
     clearInterval(this.blinkTimer)
@@ -1027,8 +1025,8 @@ export class EditorView {
       this.horizontal.offset - this.horizontal.base,
       this.width - this.gutterWidth
     )
+    if (this.caretMoved || !this.input.focused) this.blink()
     if (this.surface) {
-      if (this.caretMoved || !this.input.focused) this.blink()
       this.surface.draw(this)
       if (this.surface.incomplete) this.surface.draw(this)
     }
@@ -1244,8 +1242,6 @@ export class EditorView {
     over.finish()
     carets.finish()
     icons.finish()
-    // Restarts the blinking, so a moving caret stays visible.
-    if (this.caretMoved) this.caretLayer.classList.toggle('salp-code-blink')
   }
 
   private placeActiveLine(): void {
@@ -1560,19 +1556,26 @@ export class EditorView {
 
   /** @internal */
   get showsCaret(): boolean {
-    return this.input.focused && this.isCaretShown
+    return this.isCaretShown
   }
 
   /** Shows the caret and starts blinking anew, or stops without focus. */
   private blink(): void {
     clearInterval(this.blinkTimer)
-    this.isCaretShown = true
+    this.showCaret(this.input.focused)
     this.blinkTimer = this.input.focused
       ? window.setInterval(() => {
-          this.isCaretShown = !this.isCaretShown
-          this.requestRender()
+          this.showCaret(!this.isCaretShown)
+          if (this.surface) this.requestRender()
         }, CARET_BLINK_MS)
       : 0
+  }
+
+  /** An animation in CSS would keep the page busy with every frame. */
+  private showCaret(isShown: boolean): void {
+    if (isShown === this.isCaretShown) return
+    this.isCaretShown = isShown
+    this.caretLayer.style.visibility = isShown ? '' : 'hidden'
   }
 
   /** Horizontal place of an offset in a row, in front of labels there or `behind` them. */

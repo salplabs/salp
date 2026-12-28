@@ -173,7 +173,11 @@ export class Rows {
       row.breaks = plan.breaks[index]!
       const { element } = row
       if (this.painter.inPage || row.isPageDrawn || this.isPinned(row)) {
-        if (!isPlaced || !element.parentNode) {
+        // The page works out the styles of everything in an element that moves again.
+        if (
+          ((!isPlaced || !element.parentNode) && element.nextSibling !== below) ||
+          !element.parentNode
+        ) {
           this.container.insertBefore(element, below)
           row.stale = true
         }

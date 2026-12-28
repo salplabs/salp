@@ -24,7 +24,7 @@ const roleClass = (role: number) => `salp-code-${TOKEN_ROLES[role]!}`
 const ROLE_CLASSES = TOKEN_ROLES.map((_, role) => roleClass(role))
 
 export const TOKEN_CSS = ROLE_CLASSES.slice(1)
-  .map(name => `.${name}{color:var(--${name})}::highlight(${name}){color:var(--${name})}`)
+  .map(name => `.${name}{color:var(--${name})}`)
   .join('')
 
 /** Makes a row a single text node, without touching nodes that already show the text. */
@@ -45,78 +45,12 @@ export function writeText({ element, text }: Row, composing: boolean): globalThi
 }
 
 /**
- * Colors ranges of text without adding elements, so a row stays a single text node.
- * All editors of a page share one highlight per role.
+ * Wraps tokens in elements. Custom highlights would leave the row a single text node, but browsers
+ * go through all highlighted ranges of the page again whenever one of them changes. Most lines of
+ * a file have similar tokens, so it reuses the nodes and only writes the runs whose text or role
+ * differs, without reading anything back from the page.
  */
-class HighlightPainter implements Painter {
-  readonly keepsNodes = true
-  readonly inPage = true
-  private readonly spans = new SpanPainter()
-  /** By role. */
-  private readonly highlights = ROLE_CLASSES.map((name, role) => {
-    const highlight = new Highlight()
-    if (role !== PLAIN) CSS.highlights.set(name, highlight)
-    return highlight
-  })
-
-  paint(row: Row, runs: TokenRuns, composing: boolean): void {
-    // A label splits the text, which spans can do as well.
-    if (row.labels.length || row.hasPaintedLabels) {
-      if (composing) return
-      this.clear(row)
-      if (row.labels.length) return this.spans.paint(row, runs)
-      row.hasPaintedLabels = false
-    }
-    const node = writeText(row, composing)
-    const { ranges, painted } = row
-    const isSameNode = row.nodes[0] === node
-    row.nodes[0] = node
-    let from = 0
-    let oldFrom = 0
-    for (let index = 0; index < runs.length; index++) {
-      const run = runs.data[index]!
-      const old = index < painted.length ? painted.data[index]! : -1
-      if (run !== old || from !== oldFrom || !isSameNode) {
-        this.remove(ranges, index, old)
-        const role = runRole(run)
-        if (role !== PLAIN) {
-          const range = new StaticRange({
-            startContainer: node,
-            startOffset: from,
-            endContainer: node,
-            endOffset: runEnd(run)
-          })
-          this.highlights[role]!.add(range)
-          ranges[index] = range
-        }
-      }
-      from = runEnd(run)
-      oldFrom = runEnd(old)
-    }
-    for (let index = runs.length; index < painted.length; index++)
-      this.remove(ranges, index, painted.data[index]!)
-    painted.copy(runs)
-  }
-
-  clear({ ranges, painted, nodes }: Row): void {
-    for (let index = 0; index < painted.length; index++)
-      this.remove(ranges, index, painted.data[index]!)
-    painted.reset()
-    nodes.length = 0
-  }
-
-  private remove(ranges: (AbstractRange | null)[], index: number, run: number): void {
-    const range = ranges[index]
-    if (range) this.highlights[runRole(run)]!.delete(range)
-    ranges[index] = null
-  }
-}
-
-/**
- * Wraps tokens in elements. Most lines of a file have similar tokens, so it reuses the nodes and
- * only writes the runs whose text or role differs, without reading anything back from the page.
- */
-class SpanPainter implements Painter {
+export class SpanPainter implements Painter {
   readonly keepsNodes = false
   readonly inPage = true
 
@@ -203,27 +137,6 @@ function addLabels({ labels, labelOffsets }: Row, offset: number, span: HTMLElem
   if (swatch) span.style.setProperty('--salp-code-swatch', swatch)
 }
 
-export type PaintMode = 'highlights' | 'spans'
-
-let highlightPainter: HighlightPainter | undefined
-
-export const supportsHighlights = () => typeof CSS !== 'undefined' && 'highlights' in CSS
-
 /** @internal */
 export const isWebKit = (): boolean =>
   /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent)
-
-/**
- * Highlights take less script time and leave the row to the IME. But for every line it paints,
- * WebKit compares all highlighted ranges, which drops frames with a screen full of tokens. That is
- * fixed in WebKit 324157@main (https://bugs.webkit.org/show_bug.cgi?id=323171); use highlights
- * there too once the versions we ship on have it.
- */
-export function defaultPaintMode(): PaintMode {
-  return supportsHighlights() && !isWebKit() ? 'highlights' : 'spans'
-}
-
-export function createPainter(mode: PaintMode = defaultPaintMode()): Painter {
-  if (mode === 'spans' || !supportsHighlights()) return new SpanPainter()
-  return (highlightPainter ??= new HighlightPainter())
-}

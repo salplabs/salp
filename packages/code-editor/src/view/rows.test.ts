@@ -4,7 +4,7 @@ import { json, jsonStateAfter } from '../language/json'
 import { runEnd, runRole, TOKEN_ROLES, TokenRuns } from '../language/tokens'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
-import { createPainter } from './painter'
+import { SpanPainter } from './painter'
 import { RowPlan } from './row'
 import { Rows } from './rows'
 
@@ -38,7 +38,7 @@ it('shows the same as a new page through random edits, scrolling and selections'
   const pieces = ['x', '1', '"', '/*', '*/', '\n', '\n\n\n', '"key": true,\n', '// a\n', '']
   const model = new EditorModel(new EditorDocument('{ "a": [1, 2], "b": "c" },\n'.repeat(60), json))
   const container = document.createElement('div')
-  const rows = new Rows(container, createPainter('spans'), {
+  const rows = new Rows(container, new SpanPainter(), {
     language: () => json,
     tabSize: () => 4,
     colorsBrackets: () => false

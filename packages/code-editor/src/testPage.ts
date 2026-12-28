@@ -43,7 +43,7 @@ export function createEditor(
   language: Language = json
 ) {
   const model = new EditorModel(new EditorDocument(text, language))
-  const view = new EditorView(document.body, model, { paint: 'spans', ...options })
+  const view = new EditorView(document.body, model, options)
   view.measure()
   view.flush()
   const rows = () => [...view.content.children].map(row => row.textContent)

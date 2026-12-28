@@ -66,11 +66,6 @@ const CSS_TEXT = `
   background:var(--salp-code-paint);
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 3Q1.5 0 3 2T6 1' fill='none' stroke='%23000'/%3E%3C/svg%3E") repeat-x
 }
-.salp-code-caret{visibility:hidden}
-.salp-code-focused .salp-code-caret{visibility:visible;animation:salp-code-blink-a 1.1s steps(1) infinite}
-.salp-code-focused .salp-code-blink .salp-code-caret{animation-name:salp-code-blink-b}
-@keyframes salp-code-blink-a{50%{opacity:0}}
-@keyframes salp-code-blink-b{50%{opacity:0}}
 /* Touch devices keep their own caret, selection handles and magnifier. Rows are as wide as the page,
    so that a tap behind a short one still finds it. */
 .salp-code-native .salp-code-content{caret-color:var(--salp-code-caret)}

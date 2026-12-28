@@ -1,5 +1,4 @@
 import {
-  defaultPaintMode,
   defineColor,
   defineMark,
   EditorDocument,
@@ -12,11 +11,9 @@ import {
   paintOf,
   plainText,
   singleSelection,
-  supportsHighlights,
   toBlob,
   WAVE,
-  type LineEnding,
-  type PaintMode
+  type LineEnding
 } from '../src/index'
 import { connectGpu, drawWithGpu } from '../src/gpu'
 import { runBenchmark } from './benchmark'
@@ -33,11 +30,7 @@ const parameters = new URLSearchParams(location.search)
 
 for (const [value, { name }] of Object.entries(SAMPLES)) samplePicker.add(new Option(name, value))
 samplePicker.value = parameters.get('sample') ?? 'small'
-paintPicker.value = parameters.get('paint') ?? defaultPaintMode()
-if (!supportsHighlights()) {
-  paintPicker.options[0]!.disabled = true
-  if (paintPicker.value === 'highlights') paintPicker.value = 'spans'
-}
+paintPicker.value = parameters.get('paint') ?? 'page'
 
 let model = new EditorModel()
 let view: EditorView | undefined
@@ -99,7 +92,6 @@ async function show(next: EditorModel): Promise<void> {
   view?.dispose()
   view = new EditorView(get('editor'), model, {
     wraps: parameters.has('wrap'),
-    paint: paint === 'gpu' ? undefined : (paint as PaintMode),
     onRender: duration => {
       renderTimes.push(duration)
       if (renderTimes.length > 240) renderTimes.shift()

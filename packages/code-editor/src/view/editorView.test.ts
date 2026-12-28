@@ -35,7 +35,7 @@ it('goes back to a place near the end of wrapped lines, and stays there', () => 
   expect(view.scrollPosition).toEqual(place)
   // As a tab that opens again does, before anything was drawn.
   const { model } = view
-  const again = new EditorView(document.body, model, { wraps: true, paint: 'spans' })
+  const again = new EditorView(document.body, model, { wraps: true })
   again.scrollToLine(place.line, place.offset)
   again.flush()
   expect(again.scrollPosition).toEqual(place)

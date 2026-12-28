@@ -23,14 +23,14 @@ This opens a demo on port 5199, also for phones in the same network. It has samp
 | Marks       | `src/marks`              | Ranges that move with the text, millions if needed. An edit touches only those next to it                                                                 |
 | Line layout | `src/layout`             | Heights of wrapped, folded and separated lines. All other lines are arithmetic                                                                            |
 | Rows        | `src/view/rows.ts`       | Renders visible rows and reuses their elements. A wrapped line has several                                                                                |
-| Painter     | `src/view/painter.ts`    | Colors tokens with custom highlights, or with spans                                                                                                       |
+| Painter     | `src/view/painter.ts`    | Colors tokens with spans                                                                                                                                  |
 | Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                   |
 | Input       | `src/view/input.ts`      | Turns events into edits. Only an IME may edit a row by itself; the row is then read back                                                                  |
 | Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the page; `src/gpu` does this with WebGPU                                                                  |
 
 Good to know:
 
-- WebKit colors with spans, because its custom highlights drop frames until [bug 323171](https://bugs.webkit.org/show_bug.cgi?id=323171) is fixed in the versions we ship on. `defaultPaintMode` decides this.
+- Tokens are spans, not custom highlights. With those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.
 - Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
 - Code that runs per keystroke or frame avoids allocations: it reuses rows, buffers and the window object, and keeps numbers in typed arrays. Measure with Chromium's allocation profiler before and after you change it.
 - Touch devices keep the browser's own caret, selection handles and magnifier.
