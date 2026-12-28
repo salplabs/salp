@@ -94,14 +94,18 @@ export function createWorkbenchHost(): WorkbenchHostController {
   let activeSidebarServices: SidebarServices | null = null
   let activeServices: WorkbenchSessionServices = {}
   let uiExtensions: UiExtensionHost | null = null
-  const listeners = new Set<() => void>()
-  const notify = () => {
-    for (const listener of [...listeners]) listener()
+  const listeners = new Set<(changed?: Partial<WorkbenchShellSnapshot>) => void>()
+  const notify = (changed?: Partial<WorkbenchShellSnapshot>) => {
+    for (const listener of [...listeners]) listener(changed)
   }
   const publish = (next: WorkbenchShellSnapshot) => {
     if (snapshot === next) return
     snapshot = next
     notify()
+  }
+  const update = (changed: Partial<WorkbenchShellSnapshot>) => {
+    snapshot = { ...snapshot, ...changed }
+    notify(changed)
   }
   const call = <K extends keyof WorkbenchCommands>(
     key: K,
@@ -228,6 +232,7 @@ export function createWorkbenchHost(): WorkbenchHostController {
       windowControl: action => call('windowControl', action)
     },
     publish,
+    update,
     attach(commands, sidebarServices, services) {
       activeCommands = commands
       activeSidebarServices = sidebarServices ?? null

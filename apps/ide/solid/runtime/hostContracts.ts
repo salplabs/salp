@@ -221,7 +221,8 @@ export type WorkbenchOutlets = Record<
 
 export type WorkbenchHost = {
   getSnapshot(): WorkbenchShellSnapshot
-  subscribe(listener: () => void): () => void
+  /** Listeners get the parts that changed, or nothing if any of them may have. */
+  subscribe(listener: (changed?: Partial<WorkbenchShellSnapshot>) => void): () => void
   commands: WorkbenchCommands
   getSidebarServices?(): SidebarServices | null
   getPanelCommands?(): NativePanelsCommands | null
@@ -246,6 +247,8 @@ export type WorkbenchSessionServices = {
 export type WorkbenchHostController = WorkbenchHost & {
   configureUiExtensions?(runtime: UiExtensionHost): void
   publish(snapshot: WorkbenchShellSnapshot): void
+  /** Replaces some parts, so that what changes with every key does not touch the others. */
+  update(changed: Partial<WorkbenchShellSnapshot>): void
   attach(
     commands: WorkbenchCommands,
     sidebarServices?: SidebarServices,
