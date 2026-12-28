@@ -8,7 +8,11 @@ type TabStateDefinition<T> = {
   create: () => T
   serialize?: (value: T) => JsonValue
   restore?: (value: unknown, version: number) => T
+  /** What the tab shows. The next tab with the same starts where the text of this one was left. */
+  place?: string
 }
+/** Closed files whose place in the text is remembered. */
+const MOST_PLACES = 200
 export type SerializedTabState = { version: number; value: JsonValue }
 type Entry = {
   lifetime: Lifetime
@@ -25,6 +29,8 @@ export class TabStateStore {
   private readonly definitions = new Map<string, TabStateDefinition<unknown>>()
   private readonly pending = new Map<string, SerializedTabState>()
   private readonly editors = new Map<string, () => Record<string, unknown>>()
+  /** The oldest is first. */
+  private readonly places = new Map<string, Record<string, unknown>>()
   private version = 0
   private readonly versionState = this.lifetime.run(() => createSignal(0))
   readonly revision = this.versionState[0]
@@ -123,12 +129,27 @@ export class TabStateStore {
         ? definition.restore
           ? definition.restore(structuredClone(serialized.value), serialized.version)
           : structuredClone(serialized.value)
-        : definition.create()
+        : this.withPlace(definition.create(), definition.place)
     )
     this.entries.set(tabId, entry)
     this.definitions.set(tabId, definition as TabStateDefinition<unknown>)
     this.publish()
     return entry.read() as T
+  }
+
+  private withPlace(value: unknown, place = ''): unknown {
+    const left = this.places.get(place)
+    return left && value && typeof value === 'object' ? { ...value, ...left } : value
+  }
+
+  private rememberPlace(tabId: string): void {
+    const place = this.definitions.get(tabId)?.place
+    if (!place) return
+    const { textSelection, textScroll } = (this.snapshotOf(tabId) ?? {}) as Record<string, unknown>
+    if (!textScroll) return
+    this.places.delete(place)
+    this.places.set(place, { textSelection, textScroll })
+    if (this.places.size > MOST_PLACES) this.places.delete(this.places.keys().next().value!)
   }
 
   set<T>(tabId: string, value: T): void {
@@ -161,6 +182,7 @@ export class TabStateStore {
   }
 
   remove(tabId: string): void {
+    this.rememberPlace(tabId)
     const entry = this.entries.get(tabId)
     this.entries.delete(tabId)
     this.pending.delete(tabId)
@@ -170,6 +192,7 @@ export class TabStateStore {
     entry?.lifetime.dispose()
   }
   clear(): void {
+    this.places.clear()
     const entries = [...this.entries.values()]
     this.entries.clear()
     this.pending.clear()

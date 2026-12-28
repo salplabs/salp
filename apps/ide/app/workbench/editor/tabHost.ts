@@ -382,7 +382,10 @@ export class TabHost {
       existing?.dispose()
       viewState = this.state.getOrCreate.bind(this.state)(tab.id, {
         version: 1,
-        create: () => definition.createViewState(tab)
+        create: () => definition.createViewState(tab),
+        place: isSourceDocumentTab(tab)
+          ? `${tab.kind}:${normalizeDocumentPath(tab.path)}`
+          : undefined
       })
     } catch (error) {
       try {
