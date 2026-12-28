@@ -1,4 +1,3 @@
-import { columnAt, offsetAt } from '../text/columns'
 import type { Text } from '../text/text'
 import type { Change } from './changes'
 import type { EditorModel } from './editorModel'
@@ -14,8 +13,6 @@ import {
 
 /** How far around a position movement looks at a time. */
 const WINDOW = 256
-/** In longer lines, a character counts as one column, so that finding a column stays fast. */
-const LONGEST_MEASURED_LINE = 4096
 
 let segmenter: Intl.Segmenter | undefined
 const PLAIN = /^[\x20-\x7e]*$/
@@ -88,20 +85,6 @@ export function wordAt(text: Text, position: number): SelectionRange {
   return { anchor: skipKind(text, position, -1, kind), head: skipKind(text, position, 1, kind) }
 }
 
-function columnOf(text: Text, position: number, tabSize: number): number {
-  const { from, to } = text.line(text.lineAt(position))
-  return to - from > LONGEST_MEASURED_LINE
-    ? position - from
-    : columnAt(text.slice(from, position), position - from, tabSize)
-}
-
-function positionAt(text: Text, line: number, column: number, tabSize: number): number {
-  const { from, to } = text.line(line)
-  return to - from > LONGEST_MEASURED_LINE
-    ? Math.min(to, from + column)
-    : from + offsetAt(text.slice(from, to), column, tabSize)
-}
-
 type Move = (range: SelectionRange, index: number) => number
 
 /** Moves every caret, or the end of every selection. */
@@ -116,32 +99,6 @@ export function moveSelection(model: EditorModel, extend: boolean, move: Move): 
       main
     )
   )
-}
-
-/**
- * Moves by whole lines and returns the columns the carets aim for. Passing them to the next
- * vertical move keeps the column across shorter lines.
- */
-export function moveByLines(
-  model: EditorModel,
-  lines: number,
-  extend: boolean,
-  tabSize: number,
-  goals?: readonly number[]
-): readonly number[] {
-  const { text } = model
-  const { ranges } = model.selection
-  const aims =
-    goals?.length === ranges.length
-      ? goals
-      : ranges.map(range => columnOf(text, range.head, tabSize))
-  moveSelection(model, extend, (range, index) => {
-    const line = text.lineAt(range.head) + lines
-    if (line < 0) return 0
-    if (line >= text.lines) return text.length
-    return positionAt(text, line, aims[index]!, tabSize)
-  })
-  return model.selection.ranges.length === aims.length ? aims : []
 }
 
 /** The first character after the indentation, or the line start when already there. */

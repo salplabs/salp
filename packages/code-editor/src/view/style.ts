@@ -13,6 +13,20 @@ const CSS_TEXT = `
   --salp-code-caret:light-dark(#111,#fff);
   --salp-code-selection:light-dark(#bfdbfe,#2c4a73);
   --salp-code-active-line:light-dark(#0000000a,#ffffff0a);
+  --salp-code-name:light-dark(#2f2b29,#e8e5e4);
+  --salp-code-type:light-dark(#a16207,#fcd34d);
+  --salp-code-function:light-dark(#7c3aed,#c4b5fd);
+  --salp-code-keyword:light-dark(#be123c,#fda4af);
+  --salp-code-operator:light-dark(#5c5450,#dad5d3);
+  --salp-code-meta:light-dark(#7c3aed,#c4b5fd);
+  --salp-code-invalid:light-dark(#b91c1c,#f87171);
+  --salp-code-bracket-0:light-dark(#b45309,#fbbf24);
+  --salp-code-bracket-1:light-dark(#7c3aed,#c4b5fd);
+  --salp-code-bracket-2:light-dark(#0369a1,#7dd3fc);
+  --salp-code-bracket-unmatched:light-dark(#b91c1c,#f87171);
+  --salp-code-faded:light-dark(#a8a29e,#78716c);
+  --salp-code-guide:light-dark(#00000014,#ffffff14);
+  --salp-code-label:light-dark(#8f8783,#8f8783);
   position:relative;overflow:auto;contain:strict;height:100%;
   overscroll-behavior:contain;overflow-anchor:none;
   background:var(--salp-code-background);color:var(--salp-code-punctuation);
@@ -31,17 +45,27 @@ const CSS_TEXT = `
 .salp-code-layer{pointer-events:none}
 .salp-code-row{position:absolute;white-space:pre;contain:layout style;min-width:4px}
 .salp-code-content ::selection{background:transparent}
-.salp-code-selected{position:absolute;background:var(--salp-code-selection)}
-.salp-code-active-line{position:absolute;background:var(--salp-code-active-line)}
-.salp-code-caret{position:absolute;background:var(--salp-code-caret);display:none}
-.salp-code-focused .salp-code-caret{display:block;animation:salp-code-blink-a 1.1s steps(1) infinite}
+.salp-code-box{position:absolute;text-align:left;white-space:pre;contain:layout style;color:var(--salp-code-paint)}
+.salp-code-box:empty{background:var(--salp-code-paint)}
+.salp-code-box.salp-code-outline{background:none;box-shadow:inset 0 0 0 1px var(--salp-code-paint)}
+.salp-code-box.salp-code-wave{
+  background:var(--salp-code-paint);
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 3Q1.5 0 3 2T6 1' fill='none' stroke='%23000'/%3E%3C/svg%3E") repeat-x
+}
+.salp-code-caret{visibility:hidden}
+.salp-code-focused .salp-code-caret{visibility:visible;animation:salp-code-blink-a 1.1s steps(1) infinite}
 .salp-code-focused .salp-code-blink .salp-code-caret{animation-name:salp-code-blink-b}
 @keyframes salp-code-blink-a{50%{opacity:0}}
 @keyframes salp-code-blink-b{50%{opacity:0}}
 /* Touch devices keep their own caret, selection handles and magnifier. */
 .salp-code-native .salp-code-content{caret-color:var(--salp-code-caret)}
 .salp-code-native .salp-code-content ::selection{background:var(--salp-code-selection)}
-.salp-code-native .salp-code-selected,.salp-code-native .salp-code-caret{display:none!important}
+.salp-code-native .salp-code-caret{display:none}
+.salp-code-row [data-label]::before{
+  content:attr(data-label);color:var(--salp-code-label);background:var(--salp-code-swatch,none) content-box
+}
+.salp-code-blocks{position:absolute;inset:0;z-index:1;pointer-events:none}
+.salp-code-block{position:absolute;pointer-events:auto;overflow:auto;contain:layout style}
 /* A surface shows everything, and the page only holds the text that the IME edits. */
 .salp-code-surface{position:sticky;left:0;top:0;display:block;pointer-events:none}
 .salp-code-drawn .salp-code-gutter,.salp-code-drawn .salp-code-layer{display:none}

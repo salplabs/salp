@@ -1,5 +1,24 @@
 /** What a run of characters is. `plain` has the color of punctuation. */
-export const TOKEN_ROLES = ['plain', 'property', 'string', 'number', 'constant', 'comment'] as const
+export const TOKEN_ROLES = [
+  'plain',
+  'property',
+  'string',
+  'number',
+  'constant',
+  'comment',
+  'name',
+  'type',
+  'function',
+  'keyword',
+  'operator',
+  'meta',
+  'invalid',
+  'bracket-0',
+  'bracket-1',
+  'bracket-2',
+  'bracket-unmatched',
+  'faded'
+] as const
 export type TokenRole = (typeof TOKEN_ROLES)[number]
 
 export const PLAIN = 0
@@ -8,8 +27,22 @@ export const STRING = 2
 export const NUMBER = 3
 export const CONSTANT = 4
 export const COMMENT = 5
+export const NAME = 6
+export const TYPE = 7
+export const FUNCTION = 8
+export const KEYWORD = 9
+export const OPERATOR = 10
+export const META = 11
+export const INVALID = 12
+/** The first of the colors that brackets take turns with. */
+export const BRACKET = 13
+export const BRACKET_COLORS = 3
+export const BRACKET_UNMATCHED = 16
+export const FADED = 17
 
-const ROLE_BITS = 3
+const ROLE_BITS = 8
+/** Added to the role of a run that starts behind a label. */
+export const AFTER_LABEL = 128
 
 /**
  * The runs that a piece of text consists of, without gaps. Each is one integer: where the run
@@ -36,7 +69,7 @@ export class TokenRuns {
     if (length > this.end) this.push(length, PLAIN)
   }
 
-  private push(end: number, role: number): void {
+  push(end: number, role: number): void {
     if (this.length === this.data.length) {
       const larger = new Int32Array(this.length * 2)
       larger.set(this.data)
@@ -51,6 +84,33 @@ export class TokenRuns {
     if (this.data.length < length) this.data = new Int32Array(data.length)
     for (let index = 0; index < length; index++) this.data[index] = data[index]!
     this.length = length
+  }
+
+  /**
+   * Becomes other runs with some of their characters in new roles. Call it with sorted ranges, and
+   * then {@link endOverlay}.
+   */
+  overlay(under: TokenRuns, from: number, to: number, role: number): void {
+    from = Math.max(from, this.end)
+    if (to <= from) return
+    this.copyUntil(under, from)
+    this.push(to, role)
+  }
+
+  endOverlay(under: TokenRuns): void {
+    this.copyUntil(under, under.length ? runEnd(under.data[under.length - 1]!) : 0)
+    this.next = 0
+  }
+
+  private next = 0
+  private copyUntil({ data, length }: TokenRuns, position: number): void {
+    while (this.next < length && this.end < position) {
+      const run = data[this.next]!
+      const end = runEnd(run)
+      if (end > this.end) this.push(Math.min(end, position), runRole(run))
+      if (end > position) return
+      this.next++
+    }
   }
 }
 

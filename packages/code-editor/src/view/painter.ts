@@ -1,6 +1,12 @@
-import type { Language } from '../language/language'
-import { PLAIN, runEnd, runRole, TOKEN_ROLES, TokenRuns } from '../language/tokens'
-import type { Row } from './rows'
+import {
+  AFTER_LABEL,
+  PLAIN,
+  runEnd,
+  runRole,
+  TOKEN_ROLES,
+  type TokenRuns
+} from '../language/tokens'
+import type { Row } from './row'
 
 /** Writes the text of rows and colors its syntax. */
 export interface Painter {
@@ -9,18 +15,9 @@ export interface Painter {
   /** Whether the page shows the rows. Otherwise, only those that hold the selection are in it. */
   readonly inPage: boolean
   /** While `composing`, the browser's changes to the row's nodes are left as they are. */
-  paint(row: Row, language: Language, composing: boolean): void
+  paint(row: Row, runs: TokenRuns, composing: boolean): void
   /** Forgets what a row shows, so the next paint writes it again. */
   clear(row: Row): void
-}
-
-/** Filled anew for each painted row. */
-const runs = new TokenRuns()
-
-function tokenize(row: Row, language: Language): void {
-  runs.reset()
-  row.nextState = language.tokenize(row.text, row.state, runs)
-  runs.finish(row.text.length)
 }
 
 const roleClass = (role: number) => `salp-code-${TOKEN_ROLES[role]!}`
@@ -54,6 +51,7 @@ function writeText({ element, text }: Row, composing: boolean): globalThis.Text 
 class HighlightPainter implements Painter {
   readonly keepsNodes = true
   readonly inPage = true
+  private readonly spans = new SpanPainter()
   /** By role. */
   private readonly highlights = ROLE_CLASSES.map((name, role) => {
     const highlight = new Highlight()
@@ -61,9 +59,15 @@ class HighlightPainter implements Painter {
     return highlight
   })
 
-  paint(row: Row, language: Language, composing: boolean): void {
+  paint(row: Row, runs: TokenRuns, composing: boolean): void {
+    // A label splits the text, which spans can do as well.
+    if (row.labels.length || row.hasPaintedLabels) {
+      if (composing) return
+      this.clear(row)
+      if (row.labels.length) return this.spans.paint(row, runs)
+      row.hasPaintedLabels = false
+    }
     const node = writeText(row, composing)
-    tokenize(row, language)
     const { ranges, painted } = row
     const isSameNode = row.nodes[0] === node
     row.nodes[0] = node
@@ -116,10 +120,11 @@ class SpanPainter implements Painter {
   readonly keepsNodes = false
   readonly inPage = true
 
-  paint(row: Row, language: Language): void {
+  paint(row: Row, runs: TokenRuns): void {
+    if (row.labels.length || row.hasPaintedLabels) this.clear(row)
+    row.hasPaintedLabels = row.labels.length > 0
     const { element, nodes, painted, paintedText, text } = row
-    tokenize(row, language)
-    if (!text) {
+    if (!runs.length) {
       this.clear(row)
       element.append(document.createElement('br'))
       return
@@ -160,10 +165,10 @@ class SpanPainter implements Painter {
           }
         } else {
           const outer = oldRole === PLAIN ? node : node.parentElement!
-          outer.replaceWith(this.create(nodes, index, text.slice(from, to), role))
+          outer.replaceWith(create(row, index, from, to, role))
         }
         oldFrom = oldTo
-      } else element.append(this.create(nodes, index, text.slice(from, to), role))
+      } else element.append(create(row, index, from, to, role))
       from = to
     }
     for (let index = painted.length - 1; index >= runs.length; index--) element.lastChild!.remove()
@@ -178,15 +183,24 @@ class SpanPainter implements Painter {
     row.paintedText = ''
     row.element.textContent = ''
   }
+}
 
-  private create(nodes: globalThis.Text[], index: number, part: string, role: number): Node {
-    const node = (nodes[index] = document.createTextNode(part))
-    if (role === PLAIN) return node
-    const span = document.createElement('span')
-    span.className = ROLE_CLASSES[role]!
-    span.append(node)
-    return span
-  }
+function create(row: Row, index: number, from: number, to: number, role: number): Node {
+  const node = (row.nodes[index] = document.createTextNode(row.text.slice(from, to)))
+  if (role === PLAIN) return node
+  const span = document.createElement('span')
+  span.className = ROLE_CLASSES[role & ~AFTER_LABEL]!
+  span.append(node)
+  if (role & AFTER_LABEL) addLabels(row, from, span)
+  return span
+}
+
+/** Shows labels in front of a run, but keeps them out of the text that the page can select. */
+function addLabels({ labels, labelOffsets }: Row, offset: number, span: HTMLElement): void {
+  const here = labels.filter((_, index) => labelOffsets[index] === offset)
+  span.dataset.label = here.map(({ text }) => text).join('')
+  const swatch = here.find(label => label.swatch)?.swatch
+  if (swatch) span.style.setProperty('--salp-code-swatch', swatch)
 }
 
 /** Keeps the tokens for a surface that draws them. The page only gets the text, for the IME. */
@@ -194,9 +208,8 @@ export class SurfacePainter implements Painter {
   readonly keepsNodes = true
   readonly inPage = false
 
-  paint(row: Row, language: Language, composing: boolean): void {
+  paint(row: Row, runs: TokenRuns, composing: boolean): void {
     if (row.element.parentNode) row.nodes[0] = writeText(row, composing)
-    tokenize(row, language)
     row.painted.copy(runs)
     row.prepared = 0
   }

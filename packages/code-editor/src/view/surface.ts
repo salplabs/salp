@@ -1,28 +1,4 @@
-import type { Row } from './rows'
-
-/** Colors of a surface that are not token roles. They follow the roles in the palette. */
-export const BACKGROUND = 8
-export const GUTTER_TEXT = 9
-export const CARET = 10
-export const SELECTION = 11
-export const ACTIVE_LINE = 12
-
-/** CSS variables behind the palette. Token roles come first, in the order of `TOKEN_ROLES`. */
-export const PALETTE: readonly string[] = [
-  'punctuation',
-  'property',
-  'string',
-  'number',
-  'constant',
-  'comment',
-  '',
-  '',
-  'background',
-  'gutter',
-  'caret',
-  'selection',
-  'active-line'
-]
+import type { Row } from './row'
 
 export interface SurfaceMetrics {
   readonly width: number
@@ -47,11 +23,15 @@ export interface Surface {
    * the rows are below the text.
    */
   begin(left: number): void
-  box(color: number, left: number, top: number, width: number, height: number): void
+  box(paint: number, left: number, top: number, width: number, height: number): void
   /** Draws a row's text. Costs next to nothing if the row was not painted since the last frame. */
   row(row: Row, top: number): void
   /** Draws a number that ends at `right`. */
   number(value: number, right: number, top: number, color: number): void
+  /** Draws a few characters outside of the rows, such as an icon. */
+  text(text: string, left: number, top: number, color: number): void
+  /** The color of the palette for any CSS color. */
+  color(css: string): number
   end(): void
   /** Whether the last frame lacks characters and has to be drawn again. */
   readonly incomplete: boolean

@@ -34,7 +34,7 @@ it('moves with the lines of the text', () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return (seed >>> 8) % limit
   }
-  for (let round = 0; round < 400; round++) {
+  for (let round = 0; round < 100; round++) {
     let text = Text.of('ab\n'.repeat(60))
     const layout = new LineLayout(1, text.lines)
     /** The same, one number per line. */

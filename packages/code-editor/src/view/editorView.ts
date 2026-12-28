@@ -1,20 +1,40 @@
+import { FADED, PLAIN, runEnd } from '../language/tokens'
+import { LineLayout, type Block } from '../layout/lineLayout'
+import { wrapLine } from '../layout/wrap'
+import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import { characterAt } from '../model/commands'
 import type { Update } from '../model/document'
+import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
-import { PLAIN, runEnd } from '../language/tokens'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
-import { columnAt, offsetAt } from '../text/columns'
+import { BoxList, Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
+import type { Label, LabelSet } from './labels'
+import {
+  ACTIVE_LINE,
+  BACKGROUND,
+  BLINKING,
+  CARET,
+  GUIDE,
+  GUTTER_TEXT,
+  markStyle,
+  paintOf,
+  SELECTION
+} from './palette'
 import { createPainter, SurfacePainter, type Painter, type PaintMode } from './painter'
-import { LONGEST_WHOLE_LINE, Rows, type Row, type RowWindow } from './rows'
+import { LONGEST_WHOLE_LINE, RowPlan, type Row } from './row'
+import { Rows } from './rows'
 import { ScrollAxis } from './scrollAxis'
 import { installStyle } from './style'
-import { ACTIVE_LINE, BACKGROUND, CARET, GUTTER_TEXT, SELECTION, type Surface } from './surface'
+import type { Surface } from './surface'
 
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
 const ROWS_AHEAD = 24
 const ROWS_BEHIND = 6
-const GUTTER_PADDING = 32
+/** Room for icons in front of the line numbers, and for the fold buttons behind them. */
+const ICON_WIDTH = 16
+const FOLD_WIDTH = 16
+const STRIPE_WIDTH = 3
 /** The gutter has room for this many digits, so lines rarely shift. Phones have less to spare. */
 const DIGITS = 5
 const DIGITS_ON_TOUCH = 3
@@ -22,14 +42,29 @@ const DIGITS_ON_TOUCH = 3
 const COLUMN_MARGIN = 4
 /** The canvas grows in steps, so typing at the end of the longest line does not resize it. */
 const COLUMN_STEP = 32
+/** Lines wrap no narrower than this, however little space there is. */
+const FEWEST_COLUMNS = 20
 const CARET_WIDTH = 2
 const CARET_BLINK_MS = 550
+const UNDERLINE_HEIGHT = 1
+const WAVE_HEIGHT = 4
+/** Parts of the text whose brackets are read at a time, about half a millisecond of work. */
+const PIECES_PER_FRAME = 2
+const PIECES_WHEN_IDLE = 8
 
 export interface EditorViewOptions {
   readonly tabSize?: number
   /** What Tab inserts. */
   readonly indentUnit?: string
   readonly label?: string
+  readonly readOnly?: boolean
+  readonly wraps?: boolean
+  readonly lineNumbers?: boolean
+  readonly activeLine?: boolean
+  readonly bracketColors?: boolean
+  readonly indentGuides?: boolean
+  readonly folding?: boolean
+  readonly closeBrackets?: boolean
   /** For comparing renderers; by default the fastest one the browser supports. */
   readonly paint?: PaintMode
   /** Draws the editor instead of the page. The view disposes of it. Not used on touch devices. */
@@ -37,6 +72,17 @@ export interface EditorViewOptions {
   /** Called with the time spent rendering, in milliseconds. */
   onRender?(duration: number): void
 }
+
+/** An element between two lines. */
+export interface BlockHandle {
+  readonly element: HTMLElement
+  /** Changes when lines above it come and go. */
+  readonly line: number
+  remove(): void
+}
+
+/** What is at a point in the gutter. */
+export type GutterPart = 'icon' | 'number' | 'fold'
 
 const element = (className: string, parent: HTMLElement): HTMLElement => {
   const created = document.createElement('div')
@@ -50,104 +96,145 @@ export class EditorView {
   readonly dom = document.createElement('div')
   readonly canvas: HTMLElement
   readonly content: HTMLElement
-  readonly tabSize: number
-  readonly indentUnit: string
+  /** Holds what is between the lines, above the text. */
+  readonly blockLayer: HTMLElement
+  tabSize: number
+  indentUnit: string
   /** Touch devices select text and draw the caret themselves. */
   readonly nativeSelection = matchMedia('(pointer: coarse)').matches
+  readonly layout: LineLayout
 
   private readonly gutter: HTMLElement
-  private readonly selectionLayer: HTMLElement
   private readonly caretLayer: HTMLElement
+  private readonly layers: HTMLElement[] = []
   private readonly rows: Rows
   private readonly painter: Painter
   private readonly input: InputHandler
   private readonly vertical = new ScrollAxis()
   private readonly horizontal = new ScrollAxis()
-  /**
-   * Line numbers, each at the index `line % length`. While scrolling, a line that appears takes
-   * over the element of one that left, and all others stay as they are.
-   */
-  private numbers: HTMLElement[] = []
-  private numberLines = new Int32Array(0)
-  private numberTops = new Float64Array(0)
   private readonly resizeObserver = new ResizeObserver(() => this.measure())
-  private readonly unsubscribe: () => void
   private readonly colorScheme = matchMedia('(prefers-color-scheme: dark)')
-  private readonly schemeChanged = () => this.measure()
+  private readonly cleanups: (() => void)[] = []
+  private readonly scrollListeners = new Set<() => void>()
 
   charWidth = 8
   lineHeight = 20
   width = 0
   height = 0
-  private gutterWidth = 0
+  gutterWidth = 0
   private digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
   private scrollDirection: -1 | 1 = 1
-  private activeLine = -1
   private canvasWidth = 0
   private canvasHeight = 0
   private lineCount = 0
-  private readonly shapes: Boxes
-  private readonly carets: Boxes
   private readonly surface: Surface | undefined
+  /** Below the text, above it, and in the gutter. */
+  private readonly under: Boxes
+  private readonly over: Boxes
+  private readonly carets: Boxes
+  private readonly icons: Boxes
+  /** Marks that are shown as boxes. */
+  private readonly markSets: MarkSet[] = []
+  private readonly markVersions = new Map<MarkSet, number>()
+  private readonly marks = new MarkBuffer()
+  private blocks: MountedBlock[] = []
   private blinkTimer = 0
   private isCaretShown = true
-  private readonly window: RowWindow = {
-    firstLine: 0,
-    lastLine: 0,
-    firstPinned: -1,
-    lastPinned: -1,
-    firstColumn: 0,
-    lastColumn: 0
-  }
+  private readonly plan = new RowPlan()
+  /** Columns that lines wrap at, or 0. */
+  private columns = 0
+  /** The line that stays where it is when the height of those above it changes. */
+  private anchorLine = 0
+  private anchorTop = 0
   private frame = 0
+  private idle = 0
   private textChanged = true
   private revealCaret = false
   private caretMoved = true
+  private hoversGutter = false
+  private areBracketsKnown = false
 
   constructor(
     parent: HTMLElement,
     readonly model: EditorModel,
-    private readonly options: EditorViewOptions = {}
+    public options: EditorViewOptions = {}
   ) {
     this.tabSize = options.tabSize ?? 4
     this.indentUnit = options.indentUnit ?? '  '
+    this.layout = new LineLayout(this.lineHeight, model.text.lines)
     installStyle(document)
     this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
     this.canvas = element('salp-code-canvas', this.dom)
-    this.selectionLayer = element('salp-code-layer', this.canvas)
+    const underLayer = this.createLayer()
     this.gutter = element('salp-code-gutter', this.canvas)
     this.gutter.setAttribute('aria-hidden', 'true')
     this.content = element('salp-code-content', this.canvas)
-    this.caretLayer = element('salp-code-layer', this.canvas)
+    const overLayer = this.createLayer()
+    this.caretLayer = this.createLayer()
+    this.blockLayer = this.createLayer()
+    this.blockLayer.className = 'salp-code-blocks'
     // Touch devices select text in the page, so it has to be there.
     if (this.nativeSelection) options.surface?.dispose()
     else this.surface = options.surface
     if (this.surface) {
       this.dom.classList.add('salp-code-drawn')
       this.canvas.prepend(this.surface.element)
-      this.shapes = new BoxList()
+      this.under = new BoxList()
+      this.over = new BoxList()
       this.carets = new BoxList()
+      this.icons = new BoxList()
       this.painter = new SurfacePainter()
-      this.colorScheme.addEventListener('change', this.schemeChanged)
+      const measure = () => this.measure()
+      this.colorScheme.addEventListener('change', measure)
+      this.cleanups.push(() => this.colorScheme.removeEventListener('change', measure))
     } else {
-      this.shapes = new Shapes(this.selectionLayer)
+      this.under = new Shapes(underLayer)
+      this.over = new Shapes(overLayer)
       this.carets = new Shapes(this.caretLayer)
+      this.icons = new Shapes(this.gutter)
       this.painter = createPainter(options.paint)
     }
-    this.rows = new Rows(this.content, this.painter, model.language, this.tabSize)
+    this.rows = new Rows(this.content, this.painter, {
+      language: () => model.language,
+      tabSize: () => this.tabSize,
+      colorsBrackets: () => this.areBracketsKnown,
+      hiddenBelow: line => this.layout.hiddenBelow(line)
+    })
     parent.append(this.dom)
     this.content.setAttribute('aria-label', options.label ?? 'Code editor')
     this.input = attachInput(this)
-    this.unsubscribe = model.subscribe(update => this.updated(update))
+    this.cleanups.push(model.subscribe(update => this.updated(update)))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
+    if (options.folding !== false) {
+      const hover = (hovers: boolean) => () => {
+        this.hoversGutter = hovers
+        this.requestRender()
+      }
+      // A surface covers the gutter, so the canvas has to tell where the pointer is.
+      this.canvas.addEventListener('pointermove', event => {
+        const isInGutter = this.gutterPartAt(event.clientX) !== undefined
+        if (isInGutter !== this.hoversGutter) hover(isInGutter)()
+      })
+      this.canvas.addEventListener('pointerleave', () => this.hoversGutter && hover(false)())
+    }
     this.resizeObserver.observe(this.dom)
     this.measure()
+  }
+
+  private createLayer(): HTMLElement {
+    const layer = element('salp-code-layer', this.canvas)
+    this.layers.push(layer)
+    return layer
   }
 
   /** Lines that fit on the screen, less one that stays visible when paging. */
   get pageLines(): number {
     return Math.max(1, Math.floor(this.height / this.lineHeight) - 1)
+  }
+
+  get hasFocus(): boolean {
+    return this.input.focused
   }
 
   focus(): void {
@@ -156,14 +243,106 @@ export class EditorView {
 
   dispose(): void {
     cancelAnimationFrame(this.frame)
-    this.unsubscribe()
+    clearTimeout(this.idle)
+    clearInterval(this.blinkTimer)
+    for (const cleanup of this.cleanups) cleanup()
     this.resizeObserver.disconnect()
     this.input.dispose()
     this.rows.dispose()
-    clearInterval(this.blinkTimer)
-    this.colorScheme.removeEventListener('change', this.schemeChanged)
     this.surface?.dispose()
     this.dom.remove()
+  }
+
+  /** Changes how the editor looks and behaves. The renderer and the surface stay. */
+  setOptions(options: EditorViewOptions): void {
+    this.options = { ...this.options, ...options }
+    this.tabSize = this.options.tabSize ?? 4
+    this.indentUnit = this.options.indentUnit ?? '  '
+    this.dom.style.tabSize = String(this.tabSize)
+    this.input.setReadOnly(this.options.readOnly ?? false)
+    this.gutterWidth = this.columns = 0
+    this.areBracketsKnown = this.hadBrackets = false
+    if (this.options.folding === false) this.layout.unfoldAll()
+    this.layout.reset(this.lineHeight)
+    this.rows.widestColumn = 0
+    for (const row of this.rows.all) {
+      row.stale = true
+      row.number?.remove()
+      row.number = undefined
+      row.numberLine = -1
+    }
+    this.measure()
+  }
+
+  /** What happens before the editor handles a key. Returning true means that it is done. */
+  readonly keyHandlers: ((event: KeyboardEvent) => boolean)[] = []
+  /** Handles a click in the gutter. Returning true means that it is done. */
+  onGutterClick: ((line: number, part: GutterPart, event: MouseEvent) => boolean) | undefined
+
+  /** Shows marks as boxes and icons. Their values come from `markValue`. */
+  showMarks(marks: MarkSet): () => void {
+    return this.show(this.markSets, marks)
+  }
+
+  /** Gives marked text another color. The values of the marks are token roles. */
+  showColors(colors: MarkSet): () => void {
+    return this.show(this.rows.colors, colors)
+  }
+
+  /** Shows text between the characters. */
+  showLabels(labels: LabelSet): () => void {
+    return this.show(this.rows.labels, labels)
+  }
+
+  private show<T extends MarkSet>(list: T[], marks: T): () => void {
+    const untrack = this.model.document.track(marks)
+    list.push(marks)
+    this.rows.isOutdated = true
+    this.requestRender()
+    let isShown = true
+    const hide = () => {
+      if (!isShown) return
+      isShown = false
+      untrack()
+      list.splice(list.indexOf(marks), 1)
+      this.markVersions.delete(marks)
+      this.rows.isOutdated = true
+      this.requestRender()
+    }
+    this.cleanups.push(hide)
+    return hide
+  }
+
+  /** Puts an element between two lines. It is as wide as the editor, and can have any height. */
+  addBlock(line: number, isAbove: boolean, content: HTMLElement): BlockHandle {
+    const block = new MountedBlock(line, isAbove, content)
+    this.blockLayer.append(block.element)
+    const observer = new ResizeObserver(() => {
+      block.height = block.element.offsetHeight
+      this.placeBlocks()
+    })
+    observer.observe(block.element)
+    this.blocks.push(block)
+    this.placeBlocks()
+    block.remove = () => {
+      observer.disconnect()
+      block.element.remove()
+      this.blocks = this.blocks.filter(other => other !== block)
+      this.placeBlocks()
+    }
+    return block
+  }
+
+  private placeBlocks(): void {
+    this.blocks.sort((a, b) => a.line - b.line)
+    this.layout.setBlocks([...this.blocks])
+    this.requestRender()
+  }
+
+  /** Calls a listener after each frame in which something may have moved on the screen. */
+  onRendered(listener: () => void): () => void {
+    this.scrollListeners.add(listener)
+    return () => this.scrollListeners.delete(listener)
   }
 
   /** Reads the font and viewport size again, for example after the font or, with a surface, the colors changed. */
@@ -178,10 +357,14 @@ export class EditorView {
     if (lineHeight) this.lineHeight = lineHeight
     this.width = this.dom.clientWidth
     this.height = this.dom.clientHeight
+    if (this.lineHeight !== this.layout.lineHeight) {
+      const part = this.anchorTop / this.layout.lineHeight
+      this.layout.reset(this.lineHeight)
+      this.anchorTop = part * this.lineHeight
+    }
     // The gutter depends on the font as well.
     this.lineCount = 0
-    for (const row of this.rows.all) row.top = row.left = NaN
-    this.numberTops.fill(NaN)
+    for (const row of this.rows.all) row.top = row.left = row.numberTop = NaN
     if (!this.surface) return this.requestRender()
     this.surface.configure(this.dom, this)
     // Resizing cleared the surface, so waiting for the next frame would flicker.
@@ -203,27 +386,171 @@ export class EditorView {
     this.frame ||= requestAnimationFrame(this.render)
   }
 
+  /** The first visible line, and how many pixels of it are scrolled away. */
+  get scrollPosition(): { line: number; offset: number } {
+    const line = this.layout.lineAt(this.vertical.offset)
+    return { line, offset: this.vertical.offset - this.layout.topOf(line) }
+  }
+
+  scrollToLine(line: number, offset = 0): void {
+    this.resizeCanvas()
+    this.anchorLine = Math.min(line, this.layout.lineCount - 1)
+    this.anchorTop = this.layout.topOf(this.anchorLine)
+    this.scrollVertically(this.anchorTop + offset)
+    this.requestRender()
+  }
+
   /** The document position closest to a point on the screen. */
   positionAt(clientX: number, clientY: number): number {
     this.flush()
-    const box = this.dom.getBoundingClientRect()
     const { text } = this.model
-    const line = Math.floor((clientY - box.top + this.vertical.offset) / this.lineHeight)
-    if (line < 0) return 0
-    if (line >= text.lines) return text.length
-    const { from, to } = text.line(line)
+    const y = clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
+    if (y < 0) return 0
+    if (y >= this.layout.height) return text.length
+    const line = this.layout.lineAt(y)
+    const last = this.layout.rowsOf(line) - 1
+    const segment = Math.floor((y - this.layout.topOf(line)) / this.lineHeight)
+    const row = this.rows.get(line, Math.max(0, Math.min(segment, last)))
+    const column = this.columnAtX(clientX)
+    if (!row) return Math.min(text.lineEnd(line), text.lineStart(line) + Math.round(column))
+    const offset = row.measurable
+      ? row.offsetOf(column - row.firstColumn, this.tabSize)
+      : this.closestOffset(row, clientX)
+    // The end of a wrapped row is the start of the next one.
+    if (row.isWrapped && !row.endsLine && offset === row.text.length) return row.from + offset - 1
+    return row.from + offset
+  }
+
+  private columnAtX(clientX: number): number {
+    const left = this.dom.getBoundingClientRect().left + this.gutterWidth
+    return Math.max(0, (clientX - left + this.horizontal.offset) / this.charWidth)
+  }
+
+  /** The label at a point on the screen, and the position that it belongs to. */
+  labelAt(clientX: number, clientY: number): { label: Label; position: number } | undefined {
+    const row = this.rowAt(clientY)
+    if (!row?.labels.length) return undefined
+    const index = row.labelAt(this.columnAtX(clientX), this.tabSize)
+    if (index < 0) return undefined
+    return { label: row.labels[index]!, position: row.from + row.labelOffsets[index]! }
+  }
+
+  private rowAt(clientY: number): Row | undefined {
+    const y = clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
+    const line = this.layout.lineAt(y)
+    return this.rows.get(line, Math.floor((y - this.layout.topOf(line)) / this.lineHeight))
+  }
+
+  gutterPartAt(clientX: number): GutterPart | undefined {
+    const x = clientX - this.dom.getBoundingClientRect().left
+    if (x < 0 || x >= this.gutterWidth) return undefined
+    return x < ICON_WIDTH ? 'icon' : x < this.gutterWidth - FOLD_WIDTH ? 'number' : 'fold'
+  }
+
+  /**
+   * Where a position is on the screen, or null if it is not rendered. A popup next to it goes below
+   * `bottom` or above `top`.
+   */
+  boxOf(position: number): { left: number; top: number; bottom: number } | null {
+    this.flush()
+    const row = this.rowOf(position)
+    if (!row) return null
+    const box = this.dom.getBoundingClientRect()
+    const x = this.xOf(row, position - row.from) + this.horizontal.base - this.horizontal.offset
+    const top = box.top + this.rowTop(row) - this.vertical.offset
+    return { left: box.left + this.gutterWidth + x, top, bottom: top + this.lineHeight }
+  }
+
+  /** The visible part of the text. */
+  get visibleRange(): { from: number; to: number } {
+    const { plan } = this
+    const { all } = this.rows
+    const first = all[plan.firstVisible]
+    const last = all[plan.lastVisible]
+    return first && last
+      ? { from: first.from, to: last.from + last.text.length }
+      : { from: 0, to: 0 }
+  }
+
+  /** Where a line wraps, if it does. A very long one wraps at fixed columns instead. */
+  breaksOf(line: number): Int32Array | null {
+    const { text } = this.model
+    if (!this.columns) return null
+    if (line === this.brokenLine && text === this.brokenText) return this.breaks
+    this.brokenLine = line
+    this.brokenText = text
     const row = this.rows.get(line)
-    const x = clientX - box.left - this.gutterWidth + this.horizontal.offset
-    const column = Math.max(0, x / this.charWidth)
-    if (!row) return Math.min(to, from + Math.round(column))
-    if (row.measurable) {
-      const inRow = column - row.start
-      const offset = row.hasTabs
-        ? offsetAt(row.text, inRow, this.tabSize)
-        : Math.max(0, Math.min(row.text.length, Math.round(inRow)))
-      return from + row.start + offset
+    if (row && !row.stale) return (this.breaks = row.breaks)
+    const from = text.lineStart(line)
+    const to = text.lineEnd(line)
+    return (this.breaks =
+      to - from > LONGEST_WHOLE_LINE
+        ? null
+        : wrapLine(text.slice(from, to), this.columns, this.tabSize))
+  }
+
+  /** The last answer, because questions about a line come in a row. */
+  private brokenLine = -1
+  private brokenText: Text | undefined
+  private breaks: Int32Array | null = null
+
+  /** The columns that lines wrap at, or 0. */
+  get wrapColumns(): number {
+    return this.columns
+  }
+
+  /** Hides the lines that belong to a line, or shows them again. Returns whether it can. */
+  toggleFold(line: number): boolean {
+    const { layout } = this
+    if (layout.hiddenBelow(line)) layout.unfold(line)
+    else {
+      const hidden = this.foldableBelow(line)
+      if (!hidden) return false
+      layout.fold(line, hidden)
+      this.keepCaretsVisible(line, hidden)
     }
-    return from + row.start + this.closestOffset(row, clientX)
+    this.foldsChanged(line)
+    return true
+  }
+
+  /** Hides lines below another one, for example when restoring a view. */
+  fold(line: number, hidden: number): void {
+    this.layout.fold(line, hidden)
+    this.foldsChanged(line)
+  }
+
+  unfoldAll(): void {
+    this.layout.unfoldAll()
+    this.rows.isOutdated = true
+    this.requestRender()
+  }
+
+  private foldsChanged(line: number): void {
+    const row = this.rows.all.find(candidate => candidate.line === line && candidate.endsLine)
+    if (row) row.stale = true
+    this.requestRender()
+  }
+
+  /** How many lines below a line belong to it: up to the bracket that closes, or by indentation. */
+  foldableBelow(line: number): number {
+    const { text, language } = this.model
+    const find = language.findBrackets
+    if (find && text.readBrackets(find, PIECES_WHEN_IDLE)) {
+      const end = text.lineEnd(line)
+      if (text.openerBefore(end, find) < text.lineStart(line)) return 0
+      const closer = text.closerAfter(end, find)
+      return closer < 0 ? 0 : Math.max(0, text.lineAt(closer) - line - 1)
+    }
+    return find ? 0 : indentedBelow(this.model, line)
+  }
+
+  private keepCaretsVisible(line: number, hidden: number): void {
+    const { text, selection } = this.model
+    const { head } = mainRange(selection)
+    const headLine = text.lineAt(head)
+    if (headLine <= line || headLine > line + hidden) return
+    const end = text.lineEnd(line)
+    this.model.select({ ranges: [{ anchor: end, head: end }], main: 0 })
   }
 
   /**
@@ -231,16 +558,19 @@ export class EditorView {
    * in {@link domOffset}. In a line that is only partly rendered, this is the closest character.
    */
   domNode(position: number): Node | null {
-    const { text } = this.model
-    const line = text.lineAt(position)
-    const row = this.rows.get(line)
+    const row = this.rowOf(position)
     if (!row) return null
     this.domOffset = 0
     if (!row.text) return row.element
-    const offset = position - text.lineStart(line) - row.start
-    return this.nodeAt(row, Math.max(0, Math.min(offset, row.text.length)))
+    return this.nodeAt(row, Math.max(0, Math.min(position - row.from, row.text.length)))
   }
   domOffset = 0
+
+  private rowOf(position: number): Row | undefined {
+    const { text } = this.model
+    const line = text.lineAt(position)
+    return this.rows.containing(line, position - text.lineStart(line))
+  }
 
   private nodeAt({ nodes, painted }: Row, offset: number): Node | null {
     if (nodes.length === 1) {
@@ -260,27 +590,25 @@ export class EditorView {
   }
 
   positionFromDom(node: Node, offset: number): number | null {
-    const row = this.rows.containing(node)
+    const row = this.rows.holding(node)
     if (!row) return null
     const before = document.createRange()
     before.setStart(row.element, 0)
     before.setEnd(node, offset)
-    const inRow = Math.min(before.toString().length, row.text.length)
-    return this.model.text.lineStart(row.line) + row.start + inRow
+    return row.from + Math.min(before.toString().length, row.text.length)
   }
 
   /** The row that the browser is editing by itself, during composition. */
   rowContaining(node: Node | null): Row | undefined {
-    return this.rows.containing(node)
+    return this.rows.holding(node)
   }
 
   /** Whether a range covers every rendered row, as the browser's own Select All does. */
   coversRendered(from: number, to: number): boolean {
     if (!this.painter.inPage) return false
-    const first = this.rows.containing(this.content.firstElementChild)
-    const last = this.rows.containing(this.content.lastElementChild)
-    const { text } = this.model
-    return !!first && !!last && from <= text.lineStart(first.line) && to >= text.line(last.line).to
+    const first = this.rows.holding(this.content.firstElementChild)
+    const last = this.rows.holding(this.content.lastElementChild)
+    return !!first && !!last && from <= first.from && to >= last.from + last.text.length
   }
 
   /** Writes a row again after the browser may have changed it, or all rows if it is unknown. */
@@ -299,9 +627,22 @@ export class EditorView {
   }
 
   private updated(update: Update): void {
-    if (update.changes.length) {
+    const { before, after, changes } = update
+    if (changes.length) {
+      const [first] = changes
+      const isAbove = before.lineAt(first!.from) < this.anchorLine
+      this.layout.apply(update)
       this.rows.apply(update)
+      // Edits above the screen, for example from another editor, must not move what is on it.
+      if (isAbove)
+        this.anchorLine = Math.max(
+          0,
+          Math.min(this.anchorLine + after.lines - before.lines, after.lines - 1)
+        )
+    } else if (before !== after) this.rows.isOutdated = true
+    if (before !== after) {
       this.textChanged = true
+      this.areBracketsKnown = false
     }
     this.caretMoved = true
     this.requestRender()
@@ -321,26 +662,130 @@ export class EditorView {
     this.render()
   }
 
-  private updateWindow(): RowWindow {
-    const { window, model, scrollDirection } = this
+  private scrollVertically(offset: number): void {
+    const top = this.vertical.scrollTo(offset)
+    if (top !== null) this.dom.scrollTop = top
+  }
+
+  /** Decides which rows to show. Lines that were not on the screen before are measured. */
+  private planRows(): void {
+    const { plan, layout, model, lineHeight, scrollDirection } = this
     const { offset } = this.vertical
-    const lastLine = model.text.lines - 1
     // A surface only shows what is drawn for the current position, so rows ahead are no use.
     const before = this.surface ? 0 : scrollDirection < 0 ? ROWS_AHEAD : ROWS_BEHIND
     const after = this.surface ? 0 : scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND
-    const first = Math.floor(offset / this.lineHeight) - before
-    const last = Math.ceil((offset + this.height) / this.lineHeight) + after
-    window.firstLine = Math.max(0, Math.min(first, lastLine))
-    window.lastLine = Math.max(0, Math.min(last, lastLine))
-    window.firstColumn = Math.max(0, this.horizontal.offset / this.charWidth)
-    window.lastColumn = (this.horizontal.offset + this.width) / this.charWidth
-    window.firstPinned = window.lastPinned = -1
+    const from = Math.max(0, offset - before * lineHeight)
+    const to = offset + this.height + after * lineHeight
+    plan.clear()
+    plan.firstColumn = Math.max(0, this.horizontal.offset / this.charWidth)
+    plan.lastColumn = (this.horizontal.offset + this.width) / this.charWidth
+
+    const { pinned } = this.rows
+    pinned.first = pinned.last = -1
+    let line = layout.lineAt(from)
+    let top = layout.topOf(line)
+    if (this.columns) layout.setRows(line, this.rowCount(line))
+    const firstSegment = Math.max(
+      0,
+      Math.min(Math.floor((from - top) / lineHeight), layout.rowsOf(line) - 1)
+    )
+    let lastPin = -1
     if (this.input.focused) {
       const main = mainRange(model.selection)
-      window.firstPinned = model.text.lineAt(rangeFrom(main))
-      window.lastPinned = isCaret(main) ? window.firstPinned : model.text.lineAt(rangeTo(main))
+      const firstPin = rangeFrom(main)
+      lastPin = isCaret(main) ? -1 : rangeTo(main)
+      this.pin(firstPin, 'first')
+      if (lastPin >= 0) this.pin(lastPin, 'last')
+      else {
+        pinned.last = pinned.first
+        pinned.lastSegment = pinned.firstSegment
+      }
+      if (isPlacedBefore(pinned.first, pinned.firstSegment, line, firstSegment))
+        this.planRow(pinned.first, pinned.firstSegment)
+      if (
+        (pinned.last !== pinned.first || pinned.lastSegment !== pinned.firstSegment) &&
+        isPlacedBefore(pinned.last, pinned.lastSegment, line, firstSegment)
+      )
+        this.planRow(pinned.last, pinned.lastSegment)
     }
-    return window
+    plan.firstVisible = plan.length
+    let segment = firstSegment
+    while (line < layout.lineCount && top < to) {
+      if (this.columns && segment === 0) layout.setRows(line, this.rowCount(line))
+      const rows = layout.rowsOf(line)
+      for (; segment < rows && top + segment * lineHeight < to; segment++)
+        this.planRow(line, segment, rows)
+      segment = 0
+      line = layout.moveBy(line, 1)
+      top = layout.topOf(line)
+    }
+    plan.lastVisible = plan.length - 1
+    const lastLine = plan.lines[plan.lastVisible]!
+    const lastSegment = plan.segments[plan.lastVisible]!
+    if (isPlacedBefore(lastLine, lastSegment, pinned.first, pinned.firstSegment))
+      this.planRow(pinned.first, pinned.firstSegment)
+    if (
+      (pinned.last !== pinned.first || pinned.lastSegment !== pinned.firstSegment) &&
+      isPlacedBefore(lastLine, lastSegment, pinned.last, pinned.lastSegment)
+    )
+      this.planRow(pinned.last, pinned.lastSegment)
+  }
+
+  /** Keeps the row with one end of the selection in the page, unless it is folded away. */
+  private pin(position: number, end: 'first' | 'last'): void {
+    const { text } = this.model
+    const { pinned } = this.rows
+    const line = text.lineAt(position)
+    if (this.layout.isHidden(line)) return
+    pinned[end] = line
+    pinned[`${end}Segment`] = this.columns
+      ? this.segmentOf(line, position - text.lineStart(line))
+      : 0
+  }
+
+  /** Which row of its line shows an offset. */
+  segmentOf(line: number, offset: number): number {
+    if (!this.columns) return 0
+    const breaks = this.breaksOf(line)
+    if (!breaks) {
+      const { text } = this.model
+      const length = text.lineEnd(line) - text.lineStart(line)
+      return length > LONGEST_WHOLE_LINE
+        ? Math.min(Math.floor(offset / this.columns), this.rowCount(line) - 1)
+        : 0
+    }
+    let segment = 0
+    while (segment < breaks.length && breaks[segment]! <= offset) segment++
+    return segment
+  }
+
+  /** Where a row of a line starts. Behind the last one, this is the end of the line. */
+  segmentStart(line: number, segment: number): number {
+    if (!segment) return 0
+    const breaks = this.breaksOf(line)
+    const start = breaks ? breaks[segment - 1] : this.columns ? segment * this.columns : undefined
+    const length = this.model.text.lineEnd(line) - this.model.text.lineStart(line)
+    return Math.min(start ?? length, length)
+  }
+
+  private rowCount(line: number): number {
+    const breaks = this.breaksOf(line)
+    if (breaks) return breaks.length + 1
+    const { text } = this.model
+    const length = text.lineEnd(line) - text.lineStart(line)
+    return length > LONGEST_WHOLE_LINE ? Math.ceil(length / this.columns) : 1
+  }
+
+  private planRow(line: number, segment: number, rows = this.layout.rowsOf(line)): void {
+    if (rows === 1 && !segment) this.plan.add(line, 0, 0, -1, null)
+    else
+      this.plan.add(
+        line,
+        segment,
+        this.segmentStart(line, segment),
+        this.segmentStart(line, segment + 1),
+        this.breaksOf(line)
+      )
   }
 
   private readonly render = (): void => {
@@ -350,26 +795,92 @@ export class EditorView {
     if (!this.height) return
     if (this.surface && this.surface.scale !== devicePixelRatio) return this.measure()
     const { text } = this.model
+    const { rows, layout, options } = this
+    if (layout.isHidden(text.lineAt(mainRange(this.model.selection).head)) && this.revealCaret) {
+      layout.reveal(text.lineAt(mainRange(this.model.selection).head))
+      rows.isOutdated = true
+    }
+    this.readBrackets()
     this.resizeCanvas()
+    this.updateColumns()
     if (this.revealCaret) this.scrollToCaret()
-    const window = this.updateWindow()
-    const { widestColumn } = this.rows
+    this.checkMarks()
+    // Measuring lines above the anchor moves it, and the rows that are visible then may be new.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      this.planRows()
+      const moved = layout.topOf(this.anchorLine) - this.anchorTop
+      if (!moved) break
+      this.anchorTop += moved
+      this.resizeCanvas()
+      this.scrollVertically(this.vertical.offset + moved)
+    }
+    const { widestColumn } = rows
     // The browser owns the composed row until the composition ends.
-    this.rows.composing = this.input.composing
-    if (!this.input.composing || this.painter.keepsNodes)
-      this.rows.update(text, window, this.textChanged)
+    rows.composing = this.input.composing
+    if (!this.input.composing || this.painter.keepsNodes) {
+      rows.update(text, this.plan, this.textChanged)
+    }
     this.textChanged = false
-    for (const row of this.rows.all) this.placeRow(row)
-    if (this.rows.widestColumn > widestColumn) this.resizeCanvas()
-    this.renderSelection(window)
+    if (rows.widestColumn > widestColumn && !this.columns) this.resizeCanvas()
+    this.anchorLine = layout.lineAt(this.vertical.offset)
+    this.anchorTop = layout.topOf(this.anchorLine)
+    this.placeRows()
+    this.renderBoxes()
+    if (this.blocks.length) this.renderBlocks()
     if (this.surface) {
       if (this.caretMoved || !this.input.focused) this.blink()
-      this.draw(this.surface, window)
-      if (this.surface.incomplete) this.draw(this.surface, window)
-    } else this.renderNumbers(window)
+      this.draw(this.surface)
+      if (this.surface.incomplete) this.draw(this.surface)
+    }
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
-    this.options.onRender?.(performance.now() - start)
+    for (const listener of this.scrollListeners) listener()
+    options.onRender?.(performance.now() - start)
+  }
+
+  /** Reads the brackets of new text bit by bit. Until all are known, they have no colors. */
+  private readBrackets(): void {
+    const find = this.model.language.findBrackets
+    if (this.areBracketsKnown || !find || this.options.bracketColors === false) return
+    const { text } = this.model
+    if (text.readBrackets(find, PIECES_PER_FRAME)) {
+      this.areBracketsKnown = true
+      this.rows.isOutdated ||= !this.hadBrackets
+      this.hadBrackets = true
+      return
+    }
+    this.rows.isOutdated ||= this.hadBrackets
+    this.hadBrackets = false
+    const readMore = () => {
+      this.idle = 0
+      if (this.model.text.readBrackets(find, PIECES_WHEN_IDLE)) this.requestRender()
+      else this.idle = window.setTimeout(readMore)
+    }
+    this.idle ||= window.setTimeout(readMore)
+  }
+  private hadBrackets = false
+
+  private checkMarks(): void {
+    const { markVersions, rows } = this
+    for (const list of [rows.colors, rows.labels])
+      for (const marks of list)
+        if (markVersions.get(marks) !== marks.version) {
+          markVersions.set(marks, marks.version)
+          rows.isOutdated = true
+        }
+  }
+
+  private updateColumns(): void {
+    if (!this.options.wraps) return
+    const space = this.width - this.gutterWidth - this.charWidth
+    const columns = Math.max(FEWEST_COLUMNS, Math.floor(space / this.charWidth))
+    if (columns === this.columns) return
+    this.columns = columns
+    this.brokenLine = -1
+    // Every line is measured again once it is visible.
+    for (const row of this.rows.all) row.stale = true
+    this.layout.reset(this.lineHeight)
+    this.resizeCanvas()
   }
 
   private resizeCanvas(): void {
@@ -379,20 +890,19 @@ export class EditorView {
       const loaded = length ? Math.min(1, length / this.model.document.expectedLength) : 1
       // Never shrinks, because deleting and undoing would move the text back and forth.
       this.digits = Math.max(this.digits, Math.floor(Math.log10(lines / loaded)) + 1)
-      const gutterWidth = Math.ceil(this.digits * this.charWidth) + GUTTER_PADDING
+      const numberWidth = this.options.lineNumbers === false ? 0 : this.digits * this.charWidth
+      const gutterWidth = Math.ceil(numberWidth) + ICON_WIDTH + FOLD_WIDTH
       if (gutterWidth !== this.gutterWidth) {
         this.gutterWidth = gutterWidth
         const left = `${gutterWidth}px`
-        this.gutter.style.width = left
-        this.content.style.left = left
-        this.caretLayer.style.left = left
-        this.selectionLayer.style.left = left
+        this.gutter.style.width = this.content.style.left = left
+        for (const layer of this.layers) layer.style.left = left
       }
     }
     const columns = Math.ceil(this.rows.widestColumn / COLUMN_STEP) * COLUMN_STEP + COLUMN_MARGIN
-    const top = this.vertical.resize(lines * this.lineHeight, this.height)
+    const top = this.vertical.resize(this.layout.height, this.height)
     const left = this.horizontal.resize(
-      Math.ceil(columns * this.charWidth) + this.gutterWidth,
+      this.options.wraps ? 0 : Math.ceil(columns * this.charWidth) + this.gutterWidth,
       this.width
     )
     const height = this.vertical.elementSize
@@ -406,25 +916,38 @@ export class EditorView {
   private scrollToCaret(): void {
     this.revealCaret = false
     const { text, selection } = this.model
+    const { layout, lineHeight } = this
     const { head } = mainRange(selection)
     const line = text.lineAt(head)
-    const top = line * this.lineHeight
+    const from = text.lineStart(line)
+    if (this.columns) layout.setRows(line, this.rowCount(line))
+    const segment = this.segmentOf(line, head - from)
+    const lineTop = layout.topOf(line)
+    const top = lineTop + segment * lineHeight
     const { offset } = this.vertical
-    const space = this.height - this.lineHeight
+    const space = this.height - lineHeight
     const isFar = top < offset - this.height || top > offset + this.height * 2
     let newOffset = offset
     if (isFar) newOffset = top - space / 2
     else if (top < offset) newOffset = top
     else if (top > offset + space) newOffset = top - space
-    const scrollTop = this.vertical.scrollTo(newOffset)
-    if (scrollTop !== null) this.dom.scrollTop = scrollTop
+    if (newOffset !== offset) {
+      // Lines in between may turn out to be higher, but the caret has to be on the screen.
+      this.anchorLine = line
+      this.anchorTop = lineTop
+      this.resizeCanvas()
+      this.scrollVertically(newOffset)
+    }
+    if (this.columns) return
 
-    const from = text.lineStart(line)
-    const to = text.lineEnd(line)
+    const length = text.lineEnd(line) - from
+    const row = this.rows.get(line)
     const column =
-      to - from > LONGEST_WHOLE_LINE
+      length > LONGEST_WHOLE_LINE
         ? head - from
-        : columnAt(text.slice(from, head), head - from, this.tabSize)
+        : row && !row.stale
+          ? row.columnOf(head - from, this.tabSize)
+          : head - from
     const x = column * this.charWidth
     const margin = COLUMN_MARGIN * this.charWidth
     const visible = this.width - this.gutterWidth
@@ -441,79 +964,169 @@ export class EditorView {
     if (scrollLeft !== null) this.dom.scrollLeft = scrollLeft
   }
 
-  /** A line's place on the canvas. Lines that are far away stay just outside of it. */
-  private topOf(line: number): number {
-    const top = line * this.lineHeight - this.vertical.base
-    return Math.max(-this.lineHeight, Math.min(top, this.vertical.elementSize))
+  /** Where a row is in the document. */
+  private rowTop(row: Row): number {
+    return this.layout.topOf(row.line) + row.segment * this.lineHeight
   }
 
-  private placeRow(row: Row): void {
-    if (!row.element.parentNode) return
-    const top = this.topOf(row.line)
-    const left = Math.round((row.start * this.charWidth - this.horizontal.base) * 64) / 64
-    if (top !== row.top) row.element.style.top = `${(row.top = top)}px`
-    if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
+  /** A place on the canvas. Rows that are far away stay just outside of it. */
+  private onCanvas(top: number): number {
+    return Math.max(-this.lineHeight, Math.min(top - this.vertical.base, this.vertical.elementSize))
   }
 
-  private renderNumbers({ firstLine, lastLine }: RowWindow): void {
-    const count = lastLine - firstLine + 1
-    if (count > this.numbers.length) this.growNumbers(count)
-    const { numbers, numberLines, numberTops } = this
-    const capacity = numbers.length
-    const active = this.model.text.lineAt(mainRange(this.model.selection).head)
-    for (let slot = 0; slot < capacity; slot++) {
-      // The only line from the first visible one on that belongs to this slot.
-      const line = firstLine + ((slot - (firstLine % capacity) + capacity) % capacity)
-      const top = line <= lastLine ? this.topOf(line) : -this.lineHeight
-      if (line <= lastLine && line !== numberLines[slot]) {
-        numbers[slot]!.textContent = String(line + 1)
-        numbers[slot]!.className = numberClass(line === active)
-        numberLines[slot] = line
-      }
-      if (top !== numberTops[slot]) {
-        numbers[slot]!.style.top = `${top}px`
-        numberTops[slot] = top
-      }
-    }
-    if (active === this.activeLine) return
-    for (const line of [this.activeLine, active]) {
-      const slot = line % capacity
-      if (line >= 0 && numberLines[slot] === line)
-        numbers[slot]!.className = numberClass(line === active)
-    }
-    this.activeLine = active
-  }
-
-  private growNumbers(count: number): void {
-    // With room for the rows ahead that a change of the scroll direction adds.
-    const capacity = count + ROWS_AHEAD
-    this.numbers = Array.from(
-      { length: capacity },
-      (_, slot) => this.numbers[slot] ?? element('', this.gutter)
-    )
-    this.numberLines = new Int32Array(capacity).fill(-1)
-    this.numberTops = new Float64Array(capacity).fill(NaN)
-  }
-
-  private renderSelection({ firstLine, lastLine }: RowWindow): void {
-    const { shapes, carets, lineHeight } = this
+  private placeRows(): void {
+    const { all } = this.rows
+    const { firstVisible, lastVisible } = this.plan
     const { text, selection } = this.model
-    const { ranges } = selection
-    const visibleFrom = text.lineStart(firstLine)
-    const visibleTo = text.lineEnd(lastLine)
-    shapes.start()
-    carets.start()
-    if (ranges.length === 1 && isCaret(ranges[0]!)) {
-      const line = text.lineAt(ranges[0]!.head)
-      if (line >= firstLine && line <= lastLine)
-        shapes.place(
-          ACTIVE_LINE,
-          -this.gutterWidth,
-          this.topOf(line),
-          Math.max(this.canvasWidth, this.width),
-          lineHeight
-        )
+    const active = text.lineAt(mainRange(selection).head)
+    for (let index = 0; index < all.length; index++) {
+      const row = all[index]!
+      const isVisible = index >= firstVisible && index <= lastVisible
+      const top = this.onCanvas(this.rowTop(row))
+      if (row.element.parentNode) {
+        const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
+        if (top !== row.top) row.element.style.top = `${(row.top = top)}px`
+        if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
+      }
+      if (!this.surface && this.options.lineNumbers !== false)
+        this.placeNumber(row, isVisible && !row.segment ? top : -this.lineHeight, active)
     }
+  }
+
+  private placeNumber(row: Row, top: number, active: number): void {
+    const number = (row.number ??= element('salp-code-line-number', this.gutter))
+    if (!number.parentNode) this.gutter.append(number)
+    if (row.line !== row.numberLine) number.textContent = String((row.numberLine = row.line) + 1)
+    const isActive = row.line === active
+    if (isActive !== row.isNumberActive) {
+      row.isNumberActive = isActive
+      number.classList.toggle('salp-code-line-number-active', isActive)
+    }
+    if (top !== row.numberTop) number.style.top = `${(row.numberTop = top)}px`
+  }
+
+  /** Everything but the text: selections, marks, guides, icons and carets. */
+  private renderBoxes(): void {
+    const { under, over, carets, icons } = this
+    under.start()
+    over.start()
+    carets.start()
+    icons.start()
+    if (this.plan.lastVisible >= this.plan.firstVisible) {
+      this.placeActiveLine()
+      this.placeMarks()
+      if (this.options.indentGuides !== false) this.placeGuides()
+      this.placeSelection()
+      this.placeFolds()
+      const composed = this.input.composed
+      if (composed && this.surface)
+        this.placeRange(composed.from, composed.to, over, PLAIN, this.lineHeight - 3, 1, false)
+    }
+    under.finish()
+    over.finish()
+    carets.finish()
+    icons.finish()
+    // Restarts the blinking, so a moving caret stays visible.
+    if (this.caretMoved) this.caretLayer.classList.toggle('salp-code-blink')
+  }
+
+  private placeActiveLine(): void {
+    const { ranges } = this.model.selection
+    if (ranges.length > 1 || !isCaret(ranges[0]!) || this.options.activeLine === false) return
+    const row = this.rowOf(ranges[0]!.head)
+    if (row) this.placeLine(this.under, ACTIVE_LINE, row)
+  }
+
+  private placeLine(boxes: Boxes, paint: number, row: Row): void {
+    const width = Math.max(this.canvasWidth, this.width)
+    boxes.place(paint, -this.gutterWidth, this.onCanvas(this.rowTop(row)), width, this.lineHeight)
+  }
+
+  private placeMarks(): void {
+    const { marks, rows, plan, lineHeight, under, over, icons } = this
+    const { all } = rows
+    const visibleFrom = all[plan.firstVisible]!.from
+    const visibleTo = all[plan.lastVisible]!.from + all[plan.lastVisible]!.text.length
+    for (const set of this.markSets) {
+      if (!set.length) continue
+      marks.clear()
+      set.collect(visibleFrom, visibleTo, marks)
+      for (let index = 0; index < marks.length; index++) {
+        const { place, paint, icon } = markStyle(marks.value[index]!)
+        const from = marks.from[index]!
+        const to = marks.to[index]!
+        if (place === 'text') this.placeRange(from, to, under, paint, 0, lineHeight, false)
+        else if (place === 'under') {
+          const height = paint > 255 ? WAVE_HEIGHT : UNDERLINE_HEIGHT
+          this.placeRange(from, to, over, paint, lineHeight - height - 1, height, true)
+        } else if (place === 'through')
+          this.placeRange(from, to, over, paint, lineHeight / 2, UNDERLINE_HEIGHT, true)
+        else
+          for (let at = this.firstRowFrom(from); at <= plan.lastVisible; at++) {
+            const row = all[at]!
+            if (row.from > to) break
+            if (place === 'line') this.placeLine(under, paint, row)
+            else if (place === 'stripe')
+              icons.place(paint, 0, this.onCanvas(this.rowTop(row)), STRIPE_WIDTH, lineHeight)
+            else if (row.from <= from && !row.segment) {
+              const top = this.onCanvas(this.rowTop(row))
+              icons.place(paint, STRIPE_WIDTH + 1, top, ICON_WIDTH, lineHeight, icon ?? '●')
+              break
+            }
+          }
+      }
+    }
+  }
+
+  /** The first visible row that shows a position or something behind it. */
+  private firstRowFrom(position: number): number {
+    const { all } = this.rows
+    let low = this.plan.firstVisible
+    let high = this.plan.lastVisible
+    while (low < high) {
+      const middle = (low + high) >> 1
+      const row = all[middle]!
+      if (row.from + row.text.length < position) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+
+  /** Places a box for the part of a range in each row. */
+  private placeRange(
+    from: number,
+    to: number,
+    boxes: Boxes,
+    paint: number,
+    offset: number,
+    height: number,
+    showsEmpty: boolean,
+    showsBreaks = false
+  ): void {
+    const { all } = this.rows
+    for (let index = this.firstRowFrom(from); index <= this.plan.lastVisible; index++) {
+      const row = all[index]!
+      if (row.from > to) return
+      const rowTo = row.from + row.text.length
+      const start = Math.max(from, row.from)
+      const end = Math.min(to, rowTo)
+      if (end < start) continue
+      const x1 = this.xOf(row, start - row.from, true)
+      let x2 = end > start ? this.xOf(row, end - row.from) : x1
+      // Shows that the line break is selected too.
+      if (showsBreaks && to > rowTo && row.endsLine) x2 += this.charWidth / 2
+      // Problems at a single place still have to be visible, but not next to those in the text.
+      if (x2 <= x1 && showsEmpty && from === to) x2 = x1 + this.charWidth
+      if (x2 > x1) boxes.place(paint, x1, this.onCanvas(this.rowTop(row)) + offset, x2 - x1, height)
+    }
+  }
+
+  private placeSelection(): void {
+    const { rows, plan, carets, lineHeight } = this
+    const { ranges } = this.model.selection
+    const visibleFrom = rows.all[plan.firstVisible]!.from
+    const last = rows.all[plan.lastVisible]!
+    const visibleTo = last.from + last.text.length
     // Ranges are sorted, so the first visible one can be found without looking at all of them.
     let index = 0
     for (let high = ranges.length; index < high;) {
@@ -523,56 +1136,146 @@ export class EditorView {
     }
     for (; index < ranges.length; index++) {
       const range = ranges[index]!
-      const end = rangeTo(range)
-      const from = Math.max(rangeFrom(range), visibleFrom)
-      const to = Math.min(end, visibleTo)
-      if (rangeFrom(range) > visibleTo) break
-      if (from < to) {
-        const last = text.lineAt(to)
-        for (let line = text.lineAt(from); line <= last; line++) {
-          const lineFrom = text.lineStart(line)
-          const lineTo = text.lineEnd(line)
-          const x1 = this.xOf(line, Math.max(from, lineFrom) - lineFrom)
-          let x2 = this.xOf(line, Math.min(to, lineTo) - lineFrom)
-          // Shows that the line break is selected too.
-          if (end > lineTo) x2 += this.charWidth / 2
-          if (x2 > x1) shapes.place(SELECTION, x1, this.topOf(line), x2 - x1, lineHeight)
-        }
-      }
+      const from = rangeFrom(range)
+      if (from > visibleTo) break
+      if (!isCaret(range))
+        this.placeRange(from, rangeTo(range), this.under, SELECTION, 0, lineHeight, false, true)
       const { head } = range
-      if (head >= visibleFrom && head <= visibleTo) {
-        const line = text.lineAt(head)
-        const x = this.xOf(line, head - text.lineStart(line))
-        carets.place(CARET, x - 1, this.topOf(line), CARET_WIDTH, lineHeight)
-      }
+      if (head < visibleFrom || head > visibleTo) continue
+      const row = this.rowOf(head)
+      if (!row) continue
+      const x = this.xOf(row, head - row.from)
+      const top = this.onCanvas(this.rowTop(row))
+      carets.place(paintOf(CARET, BLINKING), Math.max(0, x - 1), top, CARET_WIDTH, lineHeight)
     }
-    shapes.finish()
-    carets.finish()
-    // Restarts the blinking, so a moving caret stays visible.
-    if (this.caretMoved) this.caretLayer.classList.toggle('salp-code-blink')
   }
 
-  private draw(surface: Surface, { firstLine, lastLine }: RowWindow): void {
-    const { gutterWidth, lineHeight, vertical, horizontal } = this
-    // Rows, selections and carets are placed on the scrolled canvas.
+  /** Vertical lines at each level of indentation. Lines next to each other share theirs. */
+  private placeGuides(): void {
+    const { plan, under, lineHeight, charWidth } = this
+    const { all } = this.rows
+    const step = this.indentUnit.startsWith('\t') ? this.tabSize : this.indentUnit.length
+    const { guideTops } = this
+    let open = 0
+    let bottom = 0
+    for (let index = plan.firstVisible; index <= plan.lastVisible + 1; index++) {
+      const row = index <= plan.lastVisible ? all[index]! : undefined
+      let depth = 0
+      if (row) {
+        // Empty lines continue the guides of the lines around them.
+        let next = index
+        while (next <= plan.lastVisible && all[next]!.indent < 0 && next < index + 8) next++
+        const { indent } = all[Math.min(next, plan.lastVisible)]!
+        depth = row.segment ? open : Math.max(0, Math.ceil(indent / step))
+      }
+      const top = row ? this.onCanvas(this.rowTop(row)) : bottom
+      // A block between two lines interrupts the guides.
+      const kept = top === bottom ? Math.min(depth, open) : 0
+      while (open > kept) {
+        open--
+        const x = Math.round(open * step * charWidth) - this.horizontal.base
+        under.place(GUIDE, x, guideTops[open]!, 1, bottom - guideTops[open]!)
+      }
+      while (open < depth) guideTops[open++] = top
+      bottom = top + lineHeight
+    }
+  }
+  private readonly guideTops: number[] = []
+
+  private placeFolds(): void {
+    if (this.options.folding === false) return
+    const { layout, plan, icons, lineHeight } = this
+    const { all } = this.rows
+    if (!this.hoversGutter && !layout.isFolded) return
+    const hasBrackets = this.areBracketsKnown
+    for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
+      const row = all[index]!
+      if (row.segment) continue
+      const isFolded = layout.hiddenBelow(row.line) > 0
+      if (!isFolded) {
+        if (!this.hoversGutter) continue
+        const below = all[index + 1]
+        const isOpening = hasBrackets
+          ? row.isOpening
+          : row.indent >= 0 && !!below && below.indent > row.indent
+        if (!isOpening) continue
+      }
+      icons.place(
+        isFolded ? PLAIN : FADED,
+        this.gutterWidth - FOLD_WIDTH + 3,
+        this.onCanvas(this.rowTop(row)),
+        FOLD_WIDTH,
+        lineHeight,
+        isFolded ? '›' : '⌄'
+      )
+    }
+  }
+
+  private renderBlocks(): void {
+    const { layout, lineHeight } = this
+    let line = -1
+    let above = 0
+    let below = 0
+    for (const block of this.blocks) {
+      if (block.line !== line) {
+        line = block.line
+        above = layout.outerTopOf(line)
+        below = layout.topOf(line) + layout.rowsOf(line) * lineHeight
+      }
+      const isHidden = layout.isHidden(line)
+      const top = block.isAbove ? above : below
+      if (block.isAbove) above += block.height
+      else below += block.height
+      block.place(
+        isHidden,
+        top - this.vertical.base,
+        this.horizontal.offset - this.horizontal.base,
+        this.width - this.gutterWidth
+      )
+    }
+  }
+
+  private draw(surface: Surface): void {
+    const { gutterWidth, vertical, horizontal, plan } = this
+    const { all } = this.rows
+    // Boxes are placed on the scrolled canvas.
     const top = vertical.base - vertical.offset
     const left = gutterWidth + horizontal.base - horizontal.offset
     surface.begin(gutterWidth - horizontal.offset)
-    ;(this.shapes as BoxList).draw(surface, left, top)
-    for (const row of this.rows.all)
-      if (row.line >= firstLine && row.line <= lastLine)
-        surface.row(row, row.line * lineHeight - vertical.offset)
-    if (this.input.focused && this.isCaretShown) (this.carets as BoxList).draw(surface, left, top)
+    ;(this.under as BoxList).draw(surface, left, top)
+    for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
+      if (all[index]!.labels.length) this.drawSwatches(surface, all[index]!, left, top)
+    for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
+      surface.row(all[index]!, this.rowTop(all[index]!) - vertical.offset)
+    ;(this.over as BoxList).draw(surface, left, top)
+    ;(this.carets as BoxList).draw(surface, left, top, this.input.focused && this.isCaretShown)
     surface.box(BACKGROUND, 0, 0, gutterWidth, this.height)
-    const active = this.model.text.lineAt(mainRange(this.model.selection).head)
-    for (let line = firstLine; line <= lastLine; line++)
-      surface.number(
-        line + 1,
-        gutterWidth - GUTTER_PADDING / 2,
-        line * lineHeight - vertical.offset,
-        line === active ? PLAIN : GUTTER_TEXT
-      )
+    if (this.options.lineNumbers !== false) {
+      const active = this.model.text.lineAt(mainRange(this.model.selection).head)
+      for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
+        const row = all[index]!
+        if (row.segment) continue
+        const isActive = row.line === active
+        surface.number(
+          row.line + 1,
+          gutterWidth - FOLD_WIDTH,
+          this.rowTop(row) - vertical.offset,
+          isActive ? PLAIN : GUTTER_TEXT
+        )
+      }
+    }
+    ;(this.icons as BoxList).draw(surface, 0, top)
     surface.end()
+  }
+
+  private drawSwatches(surface: Surface, row: Row, left: number, top: number): void {
+    row.labels.forEach(({ swatch }, index) => {
+      if (!swatch) return
+      const x = this.xOf(row, row.labelOffsets[index]!) + left
+      const size = Math.round(this.charWidth * 1.4)
+      const y = this.onCanvas(this.rowTop(row)) + top + Math.round((this.lineHeight - size) / 2)
+      surface.box(surface.color(swatch), x + 1, y, size, size)
+    })
   }
 
   /** Shows the caret and starts blinking anew, or stops without focus. */
@@ -587,23 +1290,23 @@ export class EditorView {
       : 0
   }
 
-  /** Horizontal place of an offset in a rendered line. */
-  private xOf(line: number, offset: number): number {
-    const row = this.rows.get(line)
-    const inRow = row ? Math.max(0, Math.min(offset - row.start, row.text.length)) : 0
-    if (row && !row.measurable && this.surface)
-      return row.start * this.charWidth + this.surface.xOf(row, inRow) - this.horizontal.base
-    if (row && !row.measurable && inRow) {
+  /** Horizontal place of an offset in a row, in front of labels there or `behind` them. */
+  private xOf(row: Row, offset: number, behind = false): number {
+    offset = Math.max(0, Math.min(offset, row.text.length))
+    const start = row.firstColumn * this.charWidth
+    if (!row.measurable && this.surface)
+      return start + this.surface.xOf(row, offset) - this.horizontal.base
+    if (!row.measurable && offset) {
       const range = document.createRange()
-      const node = this.nodeAt(row, inRow)
+      const node = this.nodeAt(row, offset)
       if (node) {
         range.setStart(row.element, 0)
         range.setEnd(node, this.domOffset)
         return row.left + range.getBoundingClientRect().width
       }
     }
-    const column = row?.hasTabs ? columnAt(row.text, inRow, this.tabSize) : inRow
-    return ((row?.start ?? 0) + column) * this.charWidth - this.horizontal.base
+    const column = row.columnOf(offset, this.tabSize, behind)
+    return start + column * this.charWidth - this.horizontal.base
   }
 
   /** Finds the offset in a row by measuring, for text whose characters differ in width. */
@@ -613,106 +1316,63 @@ export class EditorView {
     let high = row.text.length
     while (low < high) {
       const middle = (low + high + 1) >> 1
-      if (this.xOf(row.line, row.start + middle) <= x) low = middle
+      if (this.xOf(row, middle) <= x) low = middle
       else high = middle - 1
     }
     const [from, to] = characterAt(row.text, low)
-    const left = this.xOf(row.line, row.start + from)
-    return x - left < this.xOf(row.line, row.start + to) - x ? from : to
+    return x - this.xOf(row, from) < this.xOf(row, to) - x ? from : to
   }
 }
 
-const numberClass = (isActive: boolean) =>
-  `salp-code-line-number${isActive ? ' salp-code-line-number-active' : ''}`
+/** Whether the row of a pin comes before another row. A pin at line -1 comes nowhere. */
+const isPlacedBefore = (line: number, segment: number, other: number, otherSegment: number) =>
+  line >= 0 && other >= 0 && (line < other || (line === other && segment < otherSegment))
 
-interface Boxes {
-  start(): void
-  /** `kind` is a color of the surface palette. */
-  place(kind: number, left: number, top: number, width: number, height: number): void
-  finish(): void
-}
+class MountedBlock implements Block, BlockHandle {
+  height = 0
+  readonly element = document.createElement('div')
+  private top = NaN
+  private left = NaN
+  private width = NaN
 
-const BOX_CLASSES: Record<number, string> = {
-  [ACTIVE_LINE]: 'salp-code-active-line',
-  [SELECTION]: 'salp-code-selected',
-  [CARET]: 'salp-code-caret'
-}
-
-/** Collects boxes for a surface, five numbers each. */
-class BoxList implements Boxes {
-  private readonly values: number[] = []
-  private length = 0
-
-  start(): void {
-    this.length = 0
+  constructor(
+    public line: number,
+    readonly isAbove: boolean,
+    content: HTMLElement
+  ) {
+    this.element.className = 'salp-code-block'
+    this.element.append(content)
   }
 
-  place(kind: number, left: number, top: number, width: number, height: number): void {
-    const { values } = this
-    values[this.length++] = kind
-    values[this.length++] = left
-    values[this.length++] = top
-    values[this.length++] = width
-    values[this.length++] = height
-  }
+  remove(): void {}
 
-  finish(): void {}
-
-  draw(surface: Surface, left: number, top: number): void {
-    const { values, length } = this
-    for (let at = 0; at < length; at += 5)
-      surface.box(
-        values[at]!,
-        values[at + 1]! + left,
-        values[at + 2]! + top,
-        values[at + 3]!,
-        values[at + 4]!
-      )
+  place(isHidden: boolean, top: number, left: number, width: number): void {
+    const { style } = this.element
+    this.element.hidden = isHidden
+    if (top !== this.top) style.top = `${(this.top = top)}px`
+    if (left !== this.left) style.left = `${(this.left = left)}px`
+    if (width !== this.width) style.width = `${(this.width = width)}px`
   }
 }
 
-/** Numbers that describe where a shape is: left, top, width and height. */
-const BOX = 4
+/** Folding by indentation gives up behind this many lines. */
+const MOST_INDENTED_LINES = 10_000
 
-/**
- * The boxes of a layer. Elements are reused from one frame to the next, and their last boxes are
- * kept in one array, so a box that did not move costs four comparisons.
- */
-class Shapes implements Boxes {
-  private readonly elements: HTMLElement[] = []
-  private boxes = new Float64Array(64 * BOX).fill(NaN)
-  private count = 0
-
-  constructor(private readonly layer: HTMLElement) {}
-
-  start(): void {
-    this.count = 0
+/** The lines that a line has below it with more indentation, for languages without brackets. */
+function indentedBelow({ text }: EditorModel, line: number): number {
+  const indentOf = (number: number) => {
+    const from = text.lineStart(number)
+    return text.slice(from, Math.min(text.lineEnd(number), from + 256)).search(/\S/)
   }
-
-  place(kind: number, left: number, top: number, width: number, height: number): void {
-    const className = BOX_CLASSES[kind]!
-    const index = this.count++
-    const { elements } = this
-    const shape = (elements[index] ??= element(className, this.layer))
-    if (shape.className !== className) shape.className = className
-    if (elements.length * BOX > this.boxes.length) {
-      const larger = new Float64Array(this.boxes.length * 2).fill(NaN)
-      larger.set(this.boxes)
-      this.boxes = larger
-    }
-    const { boxes } = this
-    const at = index * BOX
-    if (boxes[at] !== left) shape.style.left = `${(boxes[at] = left)}px`
-    if (boxes[at + 1] !== top) shape.style.top = `${(boxes[at + 1] = top)}px`
-    if (boxes[at + 2] !== width) shape.style.width = `${(boxes[at + 2] = width)}px`
-    if (boxes[at + 3] !== height) shape.style.height = `${(boxes[at + 3] = height)}px`
+  const indent = indentOf(line)
+  if (indent < 0) return 0
+  let last = line
+  const end = Math.min(text.lines, line + MOST_INDENTED_LINES)
+  for (let next = line + 1; next < end; next++) {
+    const inner = indentOf(next)
+    if (inner < 0) continue
+    if (inner <= indent) break
+    last = next
   }
-
-  finish(): void {
-    const { elements, count } = this
-    if (elements.length === count) return
-    this.boxes.fill(NaN, count * BOX, elements.length * BOX)
-    for (let index = count; index < elements.length; index++) elements[index]!.remove()
-    elements.length = count
-  }
+  return last - line
 }

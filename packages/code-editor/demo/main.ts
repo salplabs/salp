@@ -1,14 +1,20 @@
 import {
   defaultPaintMode,
+  defineColor,
+  defineMark,
   EditorDocument,
   EditorModel,
   EditorView,
   json,
+  LabelSet,
   loadFile,
+  MarkSet,
+  paintOf,
   plainText,
   singleSelection,
   supportsHighlights,
   toBlob,
+  WAVE,
   type LineEnding,
   type PaintMode
 } from '../src/index'
@@ -41,6 +47,45 @@ let loading = new AbortController()
 let loadingNote = ''
 const renderTimes: number[] = []
 
+/** Everything at once, to see and measure what decorations cost. */
+const decorations = parameters.has('marks')
+const WAVE_MARK = defineMark({ paint: paintOf(defineColor('invalid'), WAVE), place: 'under' })
+const MATCH_MARK = defineMark({ paint: defineColor('selection'), place: 'text' })
+const CHANGE_MARK = defineMark({ paint: defineColor('string'), place: 'stripe' })
+const ICON_MARK = defineMark({ paint: defineColor('invalid'), place: 'icon' })
+
+function decorate(view: EditorView): void {
+  const { text } = view.model
+  const every = (step: number, length: number, value: number) => {
+    const from = Int32Array.from({ length: Math.floor(text.length / step) }, (_, at) => at * step)
+    const marks = new MarkSet()
+    marks.set(
+      from,
+      from.map(at => at + length),
+      from.map(() => value)
+    )
+    return marks
+  }
+  view.showMarks(every(400, 8, WAVE_MARK))
+  view.showMarks(every(150, 5, MATCH_MARK))
+  view.showMarks(every(2000, 300, CHANGE_MARK))
+  view.showMarks(every(1700, 1, ICON_MARK))
+  view.showColors(every(130, 9, 8))
+  const labels = new LabelSet()
+  const count = Math.floor(text.length / 900)
+  labels.setLabels(
+    Int32Array.from({ length: count }, (_, at) => at * 900 + 30),
+    Array.from({ length: count }, (_, at) =>
+      at % 2 ? { text: 'hint: ' } : { text: '  ', swatch: `hsl(${(at * 47) % 360} 80% 60%)` }
+    )
+  )
+  view.showLabels(labels)
+  const comment = document.createElement('div')
+  comment.textContent = 'A block between two lines'
+  comment.style.cssText = 'padding:12px;background:#8884;font-family:system-ui'
+  view.addBlock(5, false, comment)
+}
+
 let shown = 0
 async function show(next: EditorModel): Promise<void> {
   model = next
@@ -55,6 +100,7 @@ async function show(next: EditorModel): Promise<void> {
   }
   view?.dispose()
   view = new EditorView(get('editor'), model, {
+    wraps: parameters.has('wrap'),
     paint: paint === 'gpu' ? undefined : (paint as PaintMode),
     surface: surface ?? undefined,
     onRender: duration => {
@@ -70,6 +116,7 @@ async function open(load: (signal: AbortSignal) => Promise<LineEnding | void>, n
   await show(next)
   try {
     ending = (await load(signal)) ?? '\n'
+    if (decorations && view) decorate(view)
     loadingNote = ''
   } catch (error) {
     if (!signal.aborted) loadingNote = String(error)

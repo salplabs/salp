@@ -7,7 +7,6 @@ import {
   lineEndFrom,
   lineStartFrom,
   moveByCharacter,
-  moveByLines,
   moveByWord,
   moveSelection,
   replaceSelections,
@@ -26,7 +25,8 @@ import {
   type SelectionRange
 } from '../model/selection'
 import type { EditorView } from './editorView'
-import type { Row } from './rows'
+import { moveByRows } from './movement'
+import type { Row } from './row'
 
 /** Larger copies would not fit a string in every browser. */
 const LARGEST_COPY = 1 << 28
@@ -37,6 +37,9 @@ export interface InputHandler {
   readonly focused: boolean
   /** Whether an IME or keyboard suggestion is editing a row by itself. */
   readonly composing: boolean
+  /** The text that the IME is still changing, which has to be underlined. */
+  readonly composed: { readonly from: number; readonly to: number } | undefined
+  setReadOnly(readOnly: boolean): void
   /** Moves the browser's selection to the model's. */
   syncSelection(): void
   dispose(): void
@@ -51,6 +54,8 @@ export function attachInput(view: EditorView): InputHandler {
   const abort = new AbortController()
   let focused = false
   let composing = false
+  let composed: { from: number; to: number } | undefined
+  let readOnly = view.options.readOnly ?? false
   let goals: readonly number[] | undefined
   /** The browser selection that this handler set last, to recognize its own change events. */
   const written = {
@@ -84,7 +89,7 @@ export function attachInput(view: EditorView): InputHandler {
   }
 
   const vertically = (lines: number, extend: boolean) => {
-    const next = moveByLines(model, lines, extend, view.tabSize, goals)
+    const next = moveByRows(view, lines, extend, goals)
     run(() => {})
     goals = next
   }
@@ -93,6 +98,7 @@ export function attachInput(view: EditorView): InputHandler {
     const { key, shiftKey: extend, altKey, ctrlKey, metaKey } = event
     const { text } = model
     const command = isMac ? metaKey : ctrlKey
+    if (readOnly && /^(Backspace|Delete|Enter|Tab)$/.test(key)) return undefined
     const word = isMac ? altKey : ctrlKey
     const backwards = key === 'ArrowLeft' || key === 'Backspace'
     const direction = backwards ? -1 : 1
@@ -149,9 +155,9 @@ export function attachInput(view: EditorView): InputHandler {
       case 'a':
         return () => selectAll(model)
       case 'z':
-        return () => (extend ? model.redo() : model.undo())
+        return readOnly ? undefined : () => (extend ? model.redo() : model.undo())
       case 'y':
-        return isMac ? undefined : () => model.redo()
+        return isMac || readOnly ? undefined : () => model.redo()
     }
     return undefined
   }
@@ -159,12 +165,16 @@ export function attachInput(view: EditorView): InputHandler {
   on('keydown', event => {
     // 229 is a key that an IME or an on-screen keyboard handles.
     if (event.isComposing || event.keyCode === 229) return
+    for (let index = view.keyHandlers.length - 1; index >= 0; index--)
+      if (view.keyHandlers[index]!(event)) return event.preventDefault()
     const { key, shiftKey: extend } = event
     const wholeDocument = isMac && event.metaKey
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       if (event.altKey || (event.ctrlKey && !isMac)) return
       const sign = key === 'ArrowUp' ? -1 : 1
-      vertically(wholeDocument ? sign * model.text.lines : sign, extend)
+      if (wholeDocument)
+        run(() => moveSelection(model, extend, () => (sign < 0 ? 0 : model.text.length)))
+      else vertically(sign, extend)
     } else if (key === 'PageUp' || key === 'PageDown')
       vertically(key === 'PageUp' ? -view.pageLines : view.pageLines, extend)
     else if (key === 'Escape') {
@@ -198,6 +208,7 @@ export function attachInput(view: EditorView): InputHandler {
     )
       return
     event.preventDefault()
+    if (readOnly) return
     view.flush()
     const target = targetOf(event)
     const data = event.data ?? event.dataTransfer?.getData('text/plain')
@@ -258,6 +269,7 @@ export function attachInput(view: EditorView): InputHandler {
         group: 'type'
       })
     }
+    if (composed) composed = { from: composed.from, to: mainRange(model.selection).head }
     view.reveal()
     return row
   }
@@ -269,6 +281,8 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('compositionstart', () => {
     goals = undefined
+    const start = rangeFrom(mainRange(model.selection))
+    composed = { from: start, to: start }
     // Composition edits a single place in a single row.
     const main = mainRange(model.selection)
     if (model.selection.ranges.length > 1) model.select({ ranges: [main], main: 0 })
@@ -280,6 +294,7 @@ export function attachInput(view: EditorView): InputHandler {
   on('compositionend', () => {
     const row = readBack()
     composing = false
+    composed = undefined
     view.repairRows(row)
   })
 
@@ -295,6 +310,7 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('blur', () => {
     composing = false
+    composed = undefined
     setFocused(false)
   })
 
@@ -368,7 +384,7 @@ export function attachInput(view: EditorView): InputHandler {
         ''
       )
     )
-    if (!cut) return
+    if (!cut || readOnly) return
     let index = 0
     run(() =>
       replaceSelections(model, () => {
@@ -382,7 +398,7 @@ export function attachInput(view: EditorView): InputHandler {
   on('paste', event => {
     event.preventDefault()
     const pasted = event.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n')
-    if (pasted) run(() => insertText(model, pasted))
+    if (pasted && !readOnly) run(() => insertText(model, pasted))
   })
   on('dragstart', event => event.preventDefault())
 
@@ -395,9 +411,24 @@ export function attachInput(view: EditorView): InputHandler {
     get composing() {
       return composing
     },
+    get composed() {
+      return composed
+    },
+    setReadOnly(value) {
+      readOnly = value
+    },
     syncSelection,
     dispose: () => abort.abort()
   }
+}
+
+/** Folds lines, or leaves the click to the application. Returns false to select as usual. */
+function handleGutter(view: EditorView, event: MouseEvent): boolean {
+  const part = view.gutterPartAt(event.clientX)
+  if (!part || event.button !== 0) return false
+  const line = view.model.text.lineAt(view.positionAt(event.clientX, event.clientY))
+  if (view.onGutterClick?.(line, part, event)) return true
+  return part === 'fold' && view.toggleFold(line)
 }
 
 /** Selects with the mouse. Touches are left to the browser. */
@@ -417,9 +448,15 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
   canvas.addEventListener(
     'mousedown',
     event => {
-      if (pointerType === 'touch') return
+      if (pointerType === 'touch' || view.blockLayer.contains(event.target as Node)) return
+      if (handleGutter(view, event)) return event.preventDefault()
       const position = view.positionAt(event.clientX, event.clientY)
       const { ranges } = model.selection
+      const label = event.button === 0 && view.labelAt(event.clientX, event.clientY)
+      if (label && label.label.onClick) {
+        event.preventDefault()
+        return label.label.onClick(label.position)
+      }
       if (event.button !== 0) {
         const isSelected = ranges.some(r => rangeFrom(r) <= position && position <= rangeTo(r))
         if (event.button === 2 && !isSelected) model.select(singleSelection(position))

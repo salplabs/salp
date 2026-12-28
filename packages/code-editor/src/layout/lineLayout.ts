@@ -151,6 +151,10 @@ export class LineLayout {
     while (this.isHidden(line)) this.unfold(this.visibleLine(line))
   }
 
+  get isFolded(): boolean {
+    return this.folds.size > 0
+  }
+
   unfoldAll(): void {
     for (let index = 0; index < this.count; index++)
       if (this.get(index, HIDDEN)) this.unfold(this.get(index--, LINE))

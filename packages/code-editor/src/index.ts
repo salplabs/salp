@@ -14,7 +14,25 @@ export {
 export { EditorModel, type Edit } from './model/editorModel'
 export { singleSelection, type Selection, type SelectionRange } from './model/selection'
 export { insertText, typeText } from './model/commands'
-export { EditorView, type EditorViewOptions } from './view/editorView'
+export { MarkBuffer, MarkSet } from './marks/markSet'
+export {
+  EditorView,
+  type BlockHandle,
+  type EditorViewOptions,
+  type GutterPart
+} from './view/editorView'
+export { LabelSet, type Label } from './view/labels'
+export {
+  defineColor,
+  defineMark,
+  markData,
+  markValue,
+  OUTLINE,
+  paintOf,
+  SOLID,
+  WAVE,
+  type MarkStyle
+} from './view/palette'
 export type { Surface, SurfaceMetrics } from './view/surface'
 export { defaultPaintMode, supportsHighlights, type PaintMode } from './view/painter'
 export { appendText, loadFile, toBlob, type LineEnding } from './files/files'
