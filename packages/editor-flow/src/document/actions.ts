@@ -1,5 +1,6 @@
 import { FRAME, isRight, kindOf, leftPin, NONE, pinRow } from '@salpland/catena/graph'
-import type { Changes } from '@salpland/pegea/document'
+import { applyFormEditToSource, type FormEdit } from '@salpland/editor-json-form'
+import { changesTo, type Changes } from '@salpland/pegea/document'
 import { Edits } from './edits'
 import type { FlowDocument } from './flowDocument'
 import {
@@ -43,6 +44,25 @@ export interface Question {
 export interface ConnectOptions {
   /** Removes the group instead of adding it, where both are possible. */
   readonly removes?: boolean
+}
+
+/** What a row holds that can be typed in its place. */
+export interface RowValue {
+  readonly kind: 'name' | 'event' | 'weight' | 'text' | 'number' | 'boolean'
+  readonly value: string | number | boolean
+}
+
+/** Cards on the clipboard, in the same form as in an entity file. */
+export interface FlowClip {
+  components?: Record<string, unknown>
+  component_groups?: Record<string, unknown>
+  events?: Record<string, unknown>
+}
+
+const SECTIONS: Partial<Record<number, keyof FlowClip>> = {
+  [COMPONENT]: 'components',
+  [GROUP]: 'component_groups',
+  [EVENT]: 'events'
 }
 
 /** Everything a graph can do to its file. Each action returns the changes of a single undo step. */
@@ -168,6 +188,196 @@ export class FlowActions {
     edits.replace(tape.named(definition, 'event'), name)
     const target = tape.named(definition, 'target')
     if (target !== NONE && tape.string(target) !== 'self') edits.replace(target, 'self')
+  }
+
+  /** Has a wire remove a group instead of adding it, or the other way round. */
+  flip(wire: number): Changes | null {
+    const { flow } = this
+    const { graph } = flow
+    const style = graph.wireStyle(wire)
+    if ((style !== ADDS && style !== REMOVES) || flow.isBroken) return null
+    const name = this.tape.string(flow.entryOfWire(wire))!
+    const from = pinRow(graph.wireFrom(wire))
+    const response = flow.entryOfRow(from)
+    const block = this.tape.parent(response)
+    const other = this.tape.named(block, style === ADDS ? 'remove' : 'add')
+    const list = flow.groupList(response)
+    const isOnly = this.tape.kind(list) !== ARRAY || this.tape.childCount(list) === 1
+    const edits = new Edits(this.tape)
+    if (isOnly && other === NONE) {
+      edits.rename(response, style === ADDS ? 'remove' : 'add')
+      return edits.finish()
+    }
+    // Both happen in the same object, where a comma belongs to only one of them.
+    const removed = this.disconnect(wire)
+    if (!removed) return null
+    if (!isOnly || other < response) {
+      this.changeGroup(edits, block, name, style === ADDS)
+      return [...edits.finish(), ...removed].sort((a, b) => a.from - b.from)
+    }
+    this.addName(edits, other, name)
+    return [...edits.finish(), ...removed].sort((a, b) => a.from - b.from)
+  }
+
+  // Values that are edited on their card
+
+  /** What can be typed in the place of a row, or null if there is more to it than one value. */
+  valueOf(row: number): RowValue | null {
+    const { flow, tape } = this
+    const { graph } = flow
+    if (flow.isBroken) return null
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    const entry = flow.entryOfRow(row)
+    if (entry === NONE) return null
+    if (!graph.indexOfRow(row)) {
+      if (kind === EVENT || kind === GROUP) return { kind: 'name', value: tape.keyText(entry) }
+      return kind === COMPONENT ? scalarOf(tape, entry) : null
+    }
+    const type = graph.pinType(leftPin(row) + 1)
+    if (type === EVENT_LINK) {
+      const event = tape.kind(entry) === STRING ? entry : tape.named(entry, 'event')
+      return { kind: 'event', value: tape.string(event) ?? '' }
+    }
+    if (type === RESPOND) {
+      const weight = tape.named(entry, 'weight')
+      const isRandom = tape.keyText(tape.parent(entry)) === 'randomize'
+      if (weight === NONE) return isRandom ? { kind: 'weight', value: 1 } : null
+      return tape.kind(weight) <= ARRAY
+        ? null
+        : { kind: 'weight', value: Number(tape.value(weight)) }
+    }
+    return scalarOf(tape, entry)
+  }
+
+  setValue(row: number, value: string | number | boolean): Changes | null {
+    const { flow, tape } = this
+    const current = this.valueOf(row)
+    if (!current || current.value === value) return null
+    const entry = flow.entryOfRow(row)
+    if (current.kind === 'name') return this.rename(flow.graph.nodeOfRow(row), String(value).trim())
+    const edits = new Edits(tape)
+    if (current.kind === 'event') {
+      if (!String(value).trim()) return null
+      const event = tape.kind(entry) === STRING ? entry : tape.named(entry, 'event')
+      edits.replace(event, String(value).trim())
+    } else if (current.kind === 'weight') {
+      const weight = tape.named(entry, 'weight')
+      if (weight === NONE) edits.append(entry, 'weight', value)
+      else edits.replace(weight, value)
+    } else edits.replace(entry, value)
+    return edits.finish()
+  }
+
+  /** Applies what somebody did in a form for a part of the file. */
+  edit(edit: FormEdit): Changes | null {
+    const { flow, tape } = this
+    if (flow.isBroken) return null
+    const entry = tape.find(edit.pointer)
+    const edits = new Edits(tape)
+    if (edit.kind === 'set' || edit.kind === 'append') {
+      if (edit.kind === 'append' && entry !== NONE && tape.kind(entry) === ARRAY) {
+        edits.append(entry, null, edit.value)
+        return edits.finish()
+      }
+      const value = edit.kind === 'append' ? [edit.value] : edit.value
+      if (entry !== NONE) {
+        edits.replace(entry, value)
+        return edits.finish()
+      }
+      // Writes everything on the way there, up to what the file has already.
+      const path = edit.pointer.split('/').slice(1)
+      for (let length = path.length - 1; length >= 0; length--) {
+        const parent = tape.find(
+          path
+            .slice(0, length)
+            .map(part => `/${part}`)
+            .join('')
+        )
+        if (parent === NONE) continue
+        const names = path
+          .slice(length)
+          .map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'))
+        const isList = tape.kind(parent) === ARRAY
+        if (tape.kind(parent) > ARRAY) return null
+        const inner = names
+          .slice(1)
+          .reduceRight<unknown>(
+            (rest, name) => (/^\d+$/.test(name) ? [rest] : { [name]: rest }),
+            value
+          )
+        edits.append(parent, isList ? null : names[0]!, inner)
+        return edits.finish()
+      }
+      return null
+    }
+    if (entry === NONE || !entry) return null
+    if (edit.kind === 'remove') edits.remove(entry)
+    else if (edit.kind === 'rename') {
+      const key = edit.key.trim()
+      if (!key || tape.key(entry) < 0 || tape.named(tape.parent(entry), key) !== NONE) return null
+      edits.rename(entry, key)
+    } else {
+      // Changing the order moves comments and commas around, which the shared helper knows how to do.
+      const source = tape.text.toString()
+      const next = applyFormEditToSource(source, edit)
+      return next === null || next === source ? null : changesTo(tape.text, next)
+    }
+    return edits.finish()
+  }
+
+  // Copies
+
+  /** The cards as a part of a file, to be put on the clipboard. */
+  copy(nodes: readonly number[]): FlowClip | null {
+    const { flow, tape } = this
+    const clip: FlowClip = {}
+    const chosen = new Set(nodes)
+    for (const node of nodes) {
+      const section = SECTIONS[kindOf(flow.graph.look[node * 2]!)]
+      if (!section || flow.isBroken) continue
+      // A frame takes its components along.
+      if (section === 'components' && chosen.has(flow.graph.parent[node]!)) continue
+      const entry = flow.entryOf(node)
+      ;(clip[section] ??= {})[tape.keyText(entry)] = tape.value(entry)
+    }
+    return Object.keys(clip).length ? clip : null
+  }
+
+  /**
+   * Adds a copy. Events and groups whose names are taken get new ones, also where the copy mentions
+   * them. A component stays what it is, so a frame that has it already keeps its own.
+   */
+  paste(clip: FlowClip, frame: number): Changes | null {
+    const { flow, tape } = this
+    if (flow.isBroken || flow.entity === NONE) return null
+    const events = new Map<string, string>()
+    const groups = new Map<string, string>()
+    for (const [names, section] of [
+      [events, 'events'],
+      [groups, 'component_groups']
+    ] as const)
+      for (const name of Object.keys(clip[section] ?? {})) {
+        const next = this.freeName(section, name)
+        if (next !== name) names.set(name, next)
+      }
+    const edits = new Edits(tape)
+    const missing: [string, unknown][] = []
+    for (const section of ['components', 'component_groups', 'events'] as const) {
+      const isComponents = section === 'components'
+      const container = isComponents && frame !== NONE ? flow.entryOf(frame) : this.section(section)
+      const members: [string, unknown][] = []
+      for (const [name, value] of Object.entries(clip[section] ?? {})) {
+        if (isComponents && container !== NONE && tape.named(container, name) !== NONE) continue
+        const next = (section === 'events' ? events : groups).get(name)
+        members.push([isComponents ? name : (next ?? name), renamed(value, events, groups)])
+      }
+      if (!members.length) continue
+      if (container === NONE) missing.push([section, Object.fromEntries(members)])
+      else if (tape.kind(container) === OBJECT) edits.appendAll(container, members)
+    }
+    if (missing.length) edits.appendAll(flow.entity, missing)
+    return edits.isEmpty ? null : edits.finish()
   }
 
   /** Whether something in a slot would be replaced. */
@@ -523,4 +733,30 @@ function merged(starter: unknown, value: unknown): unknown {
   const result = { ...starter }
   for (const [key, part] of Object.entries(value)) result[key] = merged(result[key], part)
   return result
+}
+
+function scalarOf(tape: Tape, entry: number): RowValue | null {
+  if (tape.kind(entry) === STRING) return { kind: 'text', value: tape.string(entry)! }
+  if (tape.kind(entry) <= ARRAY) return null
+  const value = tape.value(entry)
+  if (typeof value === 'boolean') return { kind: 'boolean', value }
+  return typeof value === 'number' ? { kind: 'number', value } : null
+}
+
+/** A value that mentions events and groups by their new names. */
+function renamed(
+  value: unknown,
+  events: ReadonlyMap<string, string>,
+  groups: ReadonlyMap<string, string>,
+  key = ''
+): unknown {
+  const names =
+    key === 'event' || key === 'trigger' ? events : key === 'component_groups' ? groups : null
+  if (typeof value === 'string') return names?.get(value) ?? value
+  if (Array.isArray(value))
+    return value.map(item => renamed(item, events, groups, typeof item === 'string' ? key : ''))
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([name, item]) => [name, renamed(item, events, groups, name)])
+  )
 }

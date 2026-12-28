@@ -45,6 +45,10 @@ import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from './tape'
 
 export const CARD_WIDTH = 260
 export const FRAME_WIDTH = 300
+/** Rows of a component for its properties. Those that trigger events come on top of that. */
+const MOST_PROPERTIES = 8
+/** Frames get another column of components when they would be a lot higher than this. */
+const COLUMN_HEIGHT = 700
 const INSET = 20
 const STACK_GAP = 10
 const COLUMN_GAP = 120
@@ -283,34 +287,62 @@ export class FlowDocument {
     this.begin()
     this.row(
       tape.keyText(entry).replace(/^minecraft:/, ''),
-      this.summary(entry),
+      tape.kind(entry) === OBJECT ? '' : this.summary(entry),
       rowBits(0, FIRE),
       entry
     )
-    this.findTriggers(node, entry, entry)
+    this.projectProperties(node, entry)
     this.end(node)
     this.unstack(frame)
+  }
+
+  /** Simple values are shown as they are, and anything that triggers events with its pins. */
+  private projectProperties(node: number, component: number): void {
+    const { tape } = this
+    const isTrigger = this.link(node, component, component)
+    if (tape.kind(component) !== OBJECT) {
+      this.findTriggers(node, component, component)
+      return
+    }
+    let shown = 0
+    let hidden = 0
+    for (let at = component + 1; at < tape.after(component); at = tape.after(at)) {
+      if (isTrigger && isPartOfTrigger(tape.keyText(at))) continue
+      const before = this.rows
+      this.findTriggers(node, component, at)
+      if (this.rows > before) continue
+      if (shown === MOST_PROPERTIES) hidden++
+      else {
+        shown++
+        this.row(readableName(tape.keyText(at)), this.summary(at) || '…', 0, at)
+      }
+    }
+    if (hidden) this.row(`${hidden} more`, '…', 0, component)
   }
 
   /** Finds everything in a component that triggers an event: `{ "event": "name" }` at any depth. */
   private findTriggers(node: number, component: number, entry: number): void {
     const { tape } = this
-    const kind = tape.kind(entry)
-    if (kind > ARRAY) return
-    const event = kind === OBJECT ? tape.named(entry, 'event') : NONE
-    if (event !== NONE && tape.kind(event) === STRING) {
-      let owner = entry
-      while (owner !== component && tape.key(owner) < 0) owner = tape.parent(owner)
-      const label = owner === component ? 'Triggers' : readableName(tape.keyText(owner))
-      this.link(node, label, entry, event)
-    }
+    if (tape.kind(entry) > ARRAY) return
+    if (entry !== component) this.link(node, component, entry)
     const end = tape.after(entry)
-    for (let at = entry + 1; at < end; at = tape.after(at))
-      if (at !== event) this.findTriggers(node, component, at)
+    for (let at = entry + 1; at < end; at = tape.after(at)) this.findTriggers(node, component, at)
+  }
+
+  /** A row for something that triggers an event. Returns whether it does. */
+  private link(node: number, component: number, entry: number): boolean {
+    const { tape } = this
+    const event = tape.kind(entry) === OBJECT ? tape.named(entry, 'event') : NONE
+    if (event === NONE || tape.kind(event) !== STRING) return false
+    let owner = entry
+    while (owner !== component && tape.key(owner) < 0) owner = tape.parent(owner)
+    const label = owner === component ? 'Triggers' : readableName(tape.keyText(owner))
+    this.linkRow(node, label, entry, event)
+    return true
   }
 
   /** A row that is wired to an event. `definition` can say that another entity gets the event. */
-  private link(node: number, label: string, definition: number, event: number): void {
+  private linkRow(node: number, label: string, definition: number, event: number): void {
     const { tape, graph } = this
     const name = tape.string(event)!
     const target = tape.string(tape.named(definition, 'target'))
@@ -362,7 +394,7 @@ export class FlowDocument {
             this.mentionGroup(node, row, item, style)
       } else if (name === 'trigger') {
         const event = tape.kind(at) === STRING ? at : tape.named(at, 'event')
-        if (event !== NONE && tape.kind(event) === STRING) this.link(node, 'Trigger', at, event)
+        if (event !== NONE && tape.kind(event) === STRING) this.linkRow(node, 'Trigger', at, event)
         else this.row('Trigger', '', 0, at)
       } else if (name === 'filters') this.row('Only if', this.condition(at), 0, at)
       else if (this.isStepList(at)) {
@@ -796,19 +828,33 @@ export class FlowDocument {
     const isCollapsed = graph.hasFlag(frame, COLLAPSED)
     const left = box[frame * 4]!
     const top = box[frame * 4 + 1]!
-    let y = FRAME_HEADER + STACK_GAP
-    if (tape.kind(container) === OBJECT)
-      for (let at = container + 1; at < tape.after(container); at = tape.after(at)) {
-        const node = tape.node(at)
-        if (node === NONE) continue
-        graph.moveNode(node, left + INSET, top + y)
-        graph.setFlag(node, HIDDEN, isCollapsed)
-        y += box[node * 4 + 3]! + STACK_GAP
+    const start = FRAME_HEADER + STACK_GAP
+    const end = tape.kind(container) === OBJECT ? tape.after(container) : 0
+    let total = 0
+    for (let at = container + 1; at < end; at = tape.after(at))
+      if (tape.node(at) !== NONE) total += box[tape.node(at) * 4 + 3]! + STACK_GAP
+    // Higher than wide, because wires leave on the right and cross the columns there.
+    const columns = Math.max(1, Math.round(Math.sqrt(total / COLUMN_HEIGHT)))
+    let column = 0
+    let y = start
+    let bottom = start
+    for (let at = container + 1; at < end; at = tape.after(at)) {
+      const node = tape.node(at)
+      if (node === NONE) continue
+      const height = box[node * 4 + 3]! + STACK_GAP
+      if (column < columns - 1 && y > start && y - start + height / 2 > total / columns) {
+        column++
+        y = start
       }
+      graph.moveNode(node, left + INSET + column * (CARD_WIDTH + STACK_GAP), top + y)
+      graph.setFlag(node, HIDDEN, isCollapsed)
+      y += height
+      bottom = Math.max(bottom, y)
+    }
     graph.sizeNode(
       frame,
-      FRAME_WIDTH,
-      isCollapsed ? FRAME_HEADER : Math.max(y, FRAME_HEADER + ROW * 2)
+      isCollapsed ? FRAME_WIDTH : FRAME_WIDTH + column * (CARD_WIDTH + STACK_GAP),
+      isCollapsed ? FRAME_HEADER : Math.max(bottom + STACK_GAP, FRAME_HEADER + ROW * 2)
     )
   }
 
@@ -836,6 +882,10 @@ export class FlowDocument {
       graph.setFlag(node, COLLAPSED, positions.collapsed.has(pointer))
       this.stack(node)
     }
+    for (const node of this.mentioned) {
+      const place = positions.places.get(this.mentionKey(node))
+      if (place) graph.moveNode(node, place[0], place[1])
+    }
   }
 
   /** Where everything is, to be saved. */
@@ -848,7 +898,19 @@ export class FlowDocument {
       places.set(pointer, [Math.round(graph.box[node * 4]!), Math.round(graph.box[node * 4 + 1]!)])
       if (graph.hasFlag(node, COLLAPSED)) collapsed.add(pointer)
     }
+    for (const node of this.mentioned)
+      places.set(this.mentionKey(node), [
+        Math.round(graph.box[node * 4]!),
+        Math.round(graph.box[node * 4 + 1]!)
+      ])
     return { places, collapsed }
+  }
+
+  /** Names a card that stands for a name, because nothing in the file has a JSON pointer for it. */
+  private mentionKey(node: number): string {
+    const name = this.nameOf[node]!
+    const text = this.graph.strings.text(name >> 1).replace('\n', ' on ')
+    return `${(name & 1) === EVENTS ? 'event' : 'group'} ${text}`
   }
 
   /** The JSON pointer of what a card shows. A rename changes it. */
@@ -865,8 +927,7 @@ export class FlowDocument {
     const rest: number[] = []
     for (const node of unplaced) {
       if (!graph.isLive(node)) continue
-      const pointer = this.pointers.get(node)
-      const place = pointer === undefined ? undefined : this.remembered.get(pointer)
+      const place = this.remembered.get(this.pointers.get(node) ?? this.mentionKey(node))
       if (place) {
         graph.moveNode(node, place[0], place[1])
         if (graph.hasFlag(node, FRAME)) this.stack(node)
@@ -965,17 +1026,21 @@ export class FlowDocument {
     // Columns are as high as they need to be for a picture that is a bit wider than high.
     const area = (nodes: number[]) =>
       nodes.reduce((sum, node) => sum + box[node * 4 + 3]! + CARD_GAP, 0)
-    const total = area(frames) * FRAME_WIDTH + area(events) * CARD_WIDTH * 2
+    const total =
+      frames.reduce((sum, node) => sum + box[node * 4 + 2]! * box[node * 4 + 3]!, 0) +
+      area(events) * CARD_WIDTH * 2
     const limit = Math.max(900, Math.sqrt(total) * 1.1)
     let x = 0
     let y = 0
+    let edge = 0
     for (const frame of frames) {
       if (y && y + box[frame * 4 + 3]! > limit) {
-        x += FRAME_WIDTH + COLUMN_GAP / 2
+        x = edge + COLUMN_GAP / 2
         y = 0
       }
       graph.moveNode(frame, x, y)
       this.stack(frame)
+      edge = Math.max(edge, x + box[frame * 4 + 2]!)
       y += box[frame * 4 + 3]! + CARD_GAP
     }
     /** Puts a card with all its steps, and returns how much room they take. */
@@ -1005,7 +1070,7 @@ export class FlowDocument {
     }
     const sources = new Map(events.map(event => [event, sourceOf(event)]))
     events.sort((a, b) => sources.get(a)! - sources.get(b)! || graph.tag[a]! - graph.tag[b]!)
-    let left = x + FRAME_WIDTH + COLUMN_GAP * 1.5
+    let left = edge + COLUMN_GAP * 1.5
     let right = left
     y = 0
     for (const event of events) {
@@ -1026,6 +1091,38 @@ export class FlowDocument {
       }
   }
 
+  /** Moves cards down that cover others, for places from when cards were smaller. */
+  separate(): void {
+    const { graph } = this
+    const { box } = graph
+    const cards = Array.from(graph.order.subarray(0, graph.nodeCount)).filter(
+      node => graph.parent[node] === NONE
+    )
+    cards.sort((a, b) => box[a * 4 + 1]! - box[b * 4 + 1]! || box[a * 4]! - box[b * 4]!)
+    const placed: number[] = []
+    for (const node of cards) {
+      const x = box[node * 4]!
+      let y = box[node * 4 + 1]!
+      for (let isFree = false; !isFree;) {
+        isFree = true
+        for (const other of placed) {
+          const at = other * 4
+          const isApart =
+            x >= box[at]! + box[at + 2]! ||
+            x + box[node * 4 + 2]! <= box[at]! ||
+            y >= box[at + 1]! + box[at + 3]! ||
+            y + box[node * 4 + 3]! <= box[at + 1]!
+          if (isApart) continue
+          y = box[at + 1]! + box[at + 3]! + CARD_GAP
+          isFree = false
+        }
+      }
+      graph.moveNode(node, x, y)
+      if (graph.hasFlag(node, FRAME)) this.stack(node)
+      placed.push(node)
+    }
+  }
+
   /** The cards that are selected. */
   selected(): number[] {
     const { graph } = this
@@ -1035,6 +1132,9 @@ export class FlowDocument {
     return nodes
   }
 }
+
+/** What an event definition consists of, next to what it is for. */
+const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'
 
 function grown(
   column: Int32Array<ArrayBuffer>,

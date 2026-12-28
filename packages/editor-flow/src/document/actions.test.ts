@@ -274,3 +274,119 @@ it('never breaks a file or its undo with random actions', () => {
   }
   expect(done).toBeGreaterThan(400)
 })
+
+describe('editing on a card', () => {
+  const rowOf = (flow: FlowDocument, node: number, label: string) => {
+    const { graph } = flow
+    const first = graph.firstRow[node]!
+    for (let row = first; row < first + graph.rowCount[node]!; row++)
+      if (graph.strings.text(graph.label[row]!) === label) return row
+    throw new Error(`There is no ${label}`)
+  }
+
+  it('changes the value of a component where it is', () => {
+    const { actions, flow, nodeAt, apply } = open(ENTITY)
+    const timer = nodeAt('/minecraft:entity/components/minecraft:timer')
+    const row = rowOf(flow, timer, 'Time')
+    expect(actions.valueOf(row)).toEqual({ kind: 'number', value: 5 })
+    expect(actions.setValue(row, 5)).toBeNull()
+    expect(apply(actions.setValue(row, 8))).toContain('{ "time": 8 } // often')
+  })
+
+  it('renames an event, and lets a trigger name another one', () => {
+    const { actions, flow, pin, apply } = open(ENTITY)
+    const after = apply(actions.setValue(pin('a:one'), 'a:first'))
+    expect(after).toContain('"a:first": {}')
+    expect(after).toContain('"trigger": "a:first"')
+    const row = rowOf(flow, flow.cardOf('a:two', false), 'Trigger')
+    expect(actions.valueOf(row)).toEqual({ kind: 'event', value: 'a:first' })
+    expect(apply(actions.setValue(row, 'a:new'))).toContain('"trigger": "a:new"')
+  })
+
+  it('gives a step a weight only where steps have one', () => {
+    const { actions, nodeAt, pin, apply } = open(
+      ENTITY.replace('"a:one": {}', '"a:one": { "randomize": [{}] }')
+    )
+    const steps = nodeAt('/minecraft:entity/events/a:one/randomize')
+    expect(apply(actions.setValue(pin(steps, 1), 4))).toContain('"weight": 4')
+    const others = nodeAt('/minecraft:entity/events/a:three/sequence')
+    expect(actions.valueOf(pin(others, 1))).toBeNull()
+  })
+
+  it('has a wire remove what it added', () => {
+    const { actions, graph, pin, apply } = open(ENTITY)
+    const wire = graph.firstWire[leftPin(pin('a:x'))]!
+    const flipped = [wire, graph.nextWire[wire * 2 + 1]!].find(at => graph.wireStyle(at) === 1)!
+    expect(apply(actions.flip(flipped))).toContain('"a:two": { "remove": {')
+  })
+
+  it('moves a name between lists that are both there', () => {
+    const source = ENTITY.replace(
+      '"a:one": {}',
+      '"a:one": { "add": { "component_groups": ["a:x"] }, "remove": { "component_groups": ["a:y"] } }'
+    )
+    const { actions, graph, pin, apply, flow } = open(source)
+    const events = () => JSON.parse(JSON.stringify(flow.tape.value(flow.entity))).events
+    const wireFrom = (row: number) => graph.firstWire[rightPin(pin('a:one', row))]!
+    apply(actions.flip(wireFrom(1)))
+    expect(events()['a:one']).toEqual({ remove: { component_groups: ['a:y', 'a:x'] } })
+    apply(actions.flip(wireFrom(1)))
+    expect(Object.keys(events()['a:one']).sort()).toEqual(['add', 'remove'])
+  })
+})
+
+describe('forms', () => {
+  it('writes what a form changes, with everything on the way there', () => {
+    const { actions, apply } = open(ENTITY)
+    const timer = '/minecraft:entity/components/minecraft:timer'
+    expect(
+      apply(
+        actions.edit({ kind: 'set', pointer: `${timer}/time_down_event/event`, value: 'a:one' })
+      )
+    ).toContain('"time": 5, "time_down_event": {')
+    apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 1 }))
+    expect(apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 2 }))).toContain(
+      '"list": [1, 2]'
+    )
+    expect(
+      apply(actions.edit({ kind: 'rename', pointer: `${timer}/list`, key: 'other' }))
+    ).toContain('"other": [1, 2]')
+    expect(apply(actions.edit({ kind: 'move', pointer: `${timer}/other/1`, delta: -1 }))).toContain(
+      '[2, 1]'
+    )
+    expect(apply(actions.edit({ kind: 'remove', pointer: `${timer}/other` }))).not.toContain(
+      'other'
+    )
+  })
+})
+
+describe('copies', () => {
+  it('gives copies new names, also where they mention each other', () => {
+    const { actions, flow, apply } = open(ENTITY)
+    const clip = actions.copy([
+      flow.cardOf('a:one', false),
+      flow.cardOf('a:two', false),
+      flow.cardOf('a:x', true)
+    ])!
+    apply(actions.paste(clip, NONE))
+    const { events, component_groups: groups } = flow.tape.value(flow.entity) as never as Record<
+      string,
+      Record<string, unknown>
+    >
+    expect(groups!['a:x_2']).toEqual({ 'minecraft:is_baby': {} })
+    expect(events!['a:two_2']).toEqual({
+      add: { component_groups: ['a:x_2'] },
+      trigger: 'a:one_2'
+    })
+  })
+
+  it('adds components to the chosen frame unless it has them', () => {
+    const { actions, flow, nodeAt, apply } = open(ENTITY)
+    const clip = actions.copy([nodeAt('/minecraft:entity/components/minecraft:timer')])!
+    apply(actions.paste(clip, flow.cardOf('a:y', true)))
+    expect(flow.tape.value(flow.entryOf(flow.cardOf('a:y', true)))).toEqual({
+      'minecraft:timer': { time: 5 }
+    })
+    expect(actions.paste(clip, flow.cardOf('a:y', true))).toBeNull()
+  })
+})
