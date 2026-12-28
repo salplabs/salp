@@ -6,7 +6,7 @@ import type {
 } from '@salpland/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
-import type { EditorDocument } from '@salpland/code-editor/document'
+import type { EditorDocument } from '@salpland/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'

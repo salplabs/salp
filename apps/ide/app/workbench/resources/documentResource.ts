@@ -5,7 +5,7 @@ import {
   singleSelection,
   type Changes,
   type LineEnding
-} from '@salpland/code-editor/document'
+} from '@salpland/pegea/document'
 import { ResourceTransactions, type ResourceTransaction } from '@salpland/ide-core/workspace'
 import {
   createMemo,

@@ -1,6 +1,6 @@
 # Language client
 
-Connects `@salpland/code-editor` to a language server.
+Connects `@salpland/pegea` to a language server.
 
 ```ts
 const client = new LanguageClient({ rootUri }, host)

@@ -1,4 +1,4 @@
-import { EditorDocument, Text } from '@salpland/code-editor/document'
+import { EditorDocument, Text } from '@salpland/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { LspConnection, LspDocuments, type LspError } from '.'
 import { TestServer } from './testServer'

@@ -1,4 +1,4 @@
-import { changesTo, EditorDocument } from '@salpland/code-editor/document'
+import { changesTo, EditorDocument } from '@salpland/pegea/document'
 import type { IdeLanguageClient } from './ideLanguageClient'
 
 /** A text that the server knows although no text editor shows it. */

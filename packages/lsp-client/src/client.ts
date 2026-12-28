@@ -1,4 +1,4 @@
-import type { EditorDocument, EditorView } from '@salpland/code-editor'
+import type { EditorDocument, EditorView } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { Completion, type CompletionOptions } from './completion'
 import { LspConnection, type ConnectionOptions, type Transport } from './connection'

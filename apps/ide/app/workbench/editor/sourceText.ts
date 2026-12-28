@@ -1,4 +1,4 @@
-import { type Text, type LineEnding } from '@salpland/code-editor/document'
+import { type Text, type LineEnding } from '@salpland/pegea/document'
 
 /** Text inside of the editor only has `\n`, so files keep their line ending beside it. */
 export function readSource(source: string): { normalized: string; ending: LineEnding } {

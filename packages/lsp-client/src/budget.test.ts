@@ -21,7 +21,7 @@ it('downloads little', async () => {
         fileName: 'index'
       },
       minify: true,
-      rolldownOptions: { external: [/^@salpland\/code-editor/, 'marked'] }
+      rolldownOptions: { external: [/^@salpland\/pegea/, 'marked'] }
     }
   })
   const [{ output: chunks }] = output as unknown as [{ output: { code?: string }[] }]

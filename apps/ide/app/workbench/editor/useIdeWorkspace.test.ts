@@ -1,4 +1,4 @@
-import { Text } from '@salpland/code-editor/document'
+import { Text } from '@salpland/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo, createSignal } from '@solidjs/signals'

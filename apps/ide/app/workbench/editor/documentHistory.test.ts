@@ -1,5 +1,5 @@
 import { createEffect } from '@solidjs/signals'
-import { EditorModel, singleSelection } from '@salpland/code-editor'
+import { EditorModel, singleSelection } from '@salpland/pegea'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
 import { whenSettled } from '~/runtime/settled'

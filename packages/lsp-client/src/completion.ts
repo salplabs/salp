@@ -6,7 +6,7 @@ import {
   type Change,
   type EditorView,
   type Update
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { OpenDocument, Snapshot } from './documents'

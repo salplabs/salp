@@ -9,7 +9,7 @@ import {
   plainText,
   singleSelection,
   typeText
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import type {
   CompletionItem,
   CompletionList,

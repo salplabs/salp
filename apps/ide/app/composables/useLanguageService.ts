@@ -9,7 +9,7 @@ import {
 } from '@solidjs/signals'
 
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
-import type { EditorDocument } from '@salpland/code-editor/document'
+import type { EditorDocument } from '@salpland/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
 import {
   openLanguageServer,

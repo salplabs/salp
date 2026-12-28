@@ -1,4 +1,4 @@
-import { LabelSet, type EditorView, type Label } from '@salpland/code-editor'
+import { LabelSet, type EditorView, type Label } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'

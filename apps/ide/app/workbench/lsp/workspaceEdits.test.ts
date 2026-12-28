@@ -1,4 +1,4 @@
-import { EditorDocument, Text } from '@salpland/code-editor/document'
+import { EditorDocument, Text } from '@salpland/pegea/document'
 import { afterEach, describe, expect, it } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'

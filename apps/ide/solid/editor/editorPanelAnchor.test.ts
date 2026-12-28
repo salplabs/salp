@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { EditorView } from '@salpland/code-editor'
+import type { EditorView } from '@salpland/pegea'
 import { editorPanelAnchorBox } from './editorPanelAnchor'
 
 function host(rect: { left: number; top: number; width: number; height: number }) {

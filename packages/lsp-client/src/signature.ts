@@ -1,4 +1,4 @@
-import { mainRange, type EditorView, type Update } from '@salpland/code-editor'
+import { mainRange, type EditorView, type Update } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { OpenDocument } from './documents'

@@ -54,6 +54,6 @@ The server lists them in `capabilities.experimental.salpLanguages` when it start
 ```sh
 cargo test -p salp_lsp --lib --tests
 pnpm -C packages/lsp-client test
-pnpm -C packages/code-editor test
+pnpm -C packages/pegea test
 pnpm -C packages/ide-runtime test
 ```

@@ -1,4 +1,4 @@
-import { EditorDocument } from '@salpland/code-editor/document'
+import { EditorDocument } from '@salpland/pegea/document'
 import { afterEach, expect, it } from 'vitest'
 import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
 import { syncHeadlessLspDocument } from './headlessLspDocument'

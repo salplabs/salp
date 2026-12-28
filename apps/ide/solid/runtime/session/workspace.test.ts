@@ -4,7 +4,7 @@ import { createSignal } from '@solidjs/signals'
 import '../../../test/installIdeComposition'
 
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-import { singleSelection, Text } from '@salpland/code-editor'
+import { singleSelection, Text } from '@salpland/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'

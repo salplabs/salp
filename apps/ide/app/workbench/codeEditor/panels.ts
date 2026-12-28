@@ -8,8 +8,8 @@ import {
   type EditorView,
   type Text,
   type Update
-} from '@salpland/code-editor'
-import { escapeForSearch, Search, type SearchQuery } from '@salpland/code-editor/features'
+} from '@salpland/pegea'
+import { escapeForSearch, Search, type SearchQuery } from '@salpland/pegea/features'
 
 export type EditorPanelAction = {
   title: string

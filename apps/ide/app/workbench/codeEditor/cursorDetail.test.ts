@@ -1,4 +1,4 @@
-import { createSelection, singleSelection, Text } from '@salpland/code-editor'
+import { createSelection, singleSelection, Text } from '@salpland/pegea'
 import { expect, it } from 'vite-plus/test'
 import { cursorDetail } from './cursorDetail'
 

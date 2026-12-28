@@ -7,7 +7,7 @@ import {
   rangeTo,
   Text,
   type EditorDocument
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import { offsetOf, positionOf, type Rename } from '@salpland/lsp-client'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'

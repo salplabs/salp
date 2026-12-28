@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Text } from '@salpland/code-editor'
+import { Text } from '@salpland/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeEditors, openEditor } from '../../../test/codeEditor'
 import { lineTarget } from './panels'

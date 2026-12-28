@@ -1,4 +1,4 @@
-import type { Text } from '@salpland/code-editor/document'
+import type { Text } from '@salpland/pegea/document'
 import type { Position, Range } from 'vscode-languageserver-protocol'
 
 /** Both count UTF-16 units, so no text has to be read for this. */

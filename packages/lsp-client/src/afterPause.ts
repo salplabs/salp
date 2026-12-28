@@ -1,4 +1,4 @@
-import type { Update } from '@salpland/code-editor'
+import type { Update } from '@salpland/pegea'
 import type { Call } from './connection'
 import type { OpenDocument } from './documents'
 

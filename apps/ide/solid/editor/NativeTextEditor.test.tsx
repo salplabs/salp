@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { singleSelection, Text } from '@salpland/code-editor'
+import { singleSelection, Text } from '@salpland/pegea'
 import { describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '../../app/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost, CodeEditorOptions } from '../../app/workbench/codeEditor/types'

@@ -6,7 +6,7 @@ import {
   type MarkSet,
   type Text,
   type Update
-} from '@salpland/code-editor/document'
+} from '@salpland/pegea/document'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import { offsetOf, positionOf } from './positions'

@@ -1,4 +1,4 @@
-import type { Selection } from '@salpland/code-editor'
+import type { Selection } from '@salpland/pegea'
 import type { HoverSection } from '@salpland/lsp-client'
 import type { ActionKeybind } from '../../utils/actions'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'

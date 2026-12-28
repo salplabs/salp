@@ -7,7 +7,7 @@ import {
   type Text,
   type TokenRole,
   type Update
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import type { Call, LspConnection } from './connection'
 import type { OpenDocument } from './documents'
 

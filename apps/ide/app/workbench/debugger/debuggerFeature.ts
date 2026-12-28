@@ -8,7 +8,7 @@ import {
   MarkSet,
   markValue,
   paintOf
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import type { HoverSection } from '@salpland/lsp-client'
 import type { EditorFeature } from '../codeEditor/types'
 import type { ScriptDebugger } from './scriptDebugger'

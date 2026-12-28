@@ -1,4 +1,4 @@
-import { Text, type Changes, type EditorDocument } from '@salpland/code-editor/document'
+import { Text, type Changes, type EditorDocument } from '@salpland/pegea/document'
 import {
   changesFrom,
   offsetOf,

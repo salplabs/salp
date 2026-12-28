@@ -7,8 +7,8 @@ import {
   molang,
   plainText,
   type Language
-} from '@salpland/code-editor/languages'
-import { renderCode } from '@salpland/code-editor/features'
+} from '@salpland/pegea/languages'
+import { renderCode } from '@salpland/pegea/features'
 import { contributedLanguage, type ContributedLanguage } from '../../extensions/languages'
 import { languageFromPath } from './editorLanguage'
 

@@ -83,9 +83,6 @@ importers:
       '@salpland/asset-source':
         specifier: workspace:*
         version: link:../../packages/asset-source
-      '@salpland/code-editor':
-        specifier: workspace:*
-        version: link:../../packages/code-editor
       '@salpland/editor-flow':
         specifier: workspace:*
         version: link:../../packages/editor-flow
@@ -134,6 +131,9 @@ importers:
       '@salpland/particle-renderer':
         specifier: workspace:*
         version: link:../../packages/particle-renderer
+      '@salpland/pegea':
+        specifier: workspace:*
+        version: link:../../packages/pegea
       '@salpland/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -511,18 +511,6 @@ importers:
         specifier: catalog:vite-plus
         version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
 
-  packages/code-editor:
-    devDependencies:
-      '@typescript/native':
-        specifier: npm:typescript@7.1.2
-        version: typescript@7.1.2
-      jsdom:
-        specifier: 31.3.0
-        version: 31.3.0(@noble/hashes@2.5.1)
-      vite-plus:
-        specifier: catalog:vite-plus
-        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
-
   packages/editor-flow:
     dependencies:
       '@salpland/editor-json-form':
@@ -710,9 +698,9 @@ importers:
 
   packages/lsp-client:
     dependencies:
-      '@salpland/code-editor':
+      '@salpland/pegea':
         specifier: workspace:*
-        version: link:../code-editor
+        version: link:../pegea
       marked:
         specifier: 18.4.4
         version: 18.4.4
@@ -791,6 +779,18 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
+      vite-plus:
+        specifier: catalog:vite-plus
+        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
+
+  packages/pegea:
+    devDependencies:
+      '@typescript/native':
+        specifier: npm:typescript@7.1.2
+        version: typescript@7.1.2
+      jsdom:
+        specifier: 31.3.0
+        version: 31.3.0(@noble/hashes@2.5.1)
       vite-plus:
         specifier: catalog:vite-plus
         version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)

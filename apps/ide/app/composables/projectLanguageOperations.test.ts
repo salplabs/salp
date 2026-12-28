@@ -1,5 +1,5 @@
 import { configuredWorldDirectories } from '@salpland/ide-runtime/browser/shell'
-import { Text } from '@salpland/code-editor/document'
+import { Text } from '@salpland/pegea/document'
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 

@@ -1,10 +1,10 @@
-import { editorCommands, mainRange, runCommand, wordAt, isCaret } from '@salpland/code-editor'
+import { editorCommands, mainRange, runCommand, wordAt, isCaret } from '@salpland/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
   hasSelection,
   pasteFromClipboard
-} from '@salpland/code-editor/features'
+} from '@salpland/pegea/features'
 import type { CodeEditor } from './codeEditor'
 import type { EditorMenuGroup } from './types'
 

@@ -1,9 +1,9 @@
-# Code editor
+# Pegea
 
-Salp's own text editor. It has no dependencies. The IDE uses it for every text file, and puts its own panels, menus and preferences on top in `apps/ide/app/workbench/codeEditor`. `packages/lsp-client` connects it to a language server.
+Salp's own code editor. It has no dependencies. The IDE uses it for every text file, and puts its own panels, menus and preferences on top in `apps/ide/app/workbench/codeEditor`. `packages/lsp-client` connects it to a language server.
 
 ```sh
-pnpm -C packages/code-editor dev
+pnpm -C packages/pegea dev
 ```
 
 This opens a demo on port 5199, also for phones in the same network. It has samples of up to 1 GB and a benchmark. Add `?sample=1gb` or `?paint=gpu` to the URL to preselect one.
@@ -77,7 +77,7 @@ A computer that waits for keys runs up to 2.5 times slower than a busy one. So t
 ## WebGPU
 
 ```ts
-import { connectGpu, drawWithGpu } from '@salpland/code-editor/gpu'
+import { connectGpu, drawWithGpu } from '@salpland/pegea/gpu'
 
 void connectGpu() // While the application starts, so the first editor does not wait.
 const view = new EditorView(parent, model)

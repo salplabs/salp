@@ -9,7 +9,7 @@ import {
   type EditorViewOptions,
   type Selection,
   type Text
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
@@ -18,7 +18,7 @@ import {
   SelectionMatches,
   showDirectives,
   StickyLines
-} from '@salpland/code-editor/features'
+} from '@salpland/pegea/features'
 import {
   Hover,
   renderDocumentation,

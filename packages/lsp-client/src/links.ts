@@ -7,7 +7,7 @@ import {
   markValue,
   paintOf,
   type EditorView
-} from '@salpland/code-editor'
+} from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { AfterPause } from './afterPause'
 import type { LspConnection } from './connection'

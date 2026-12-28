@@ -1,4 +1,4 @@
-import { EditorDocument, singleSelection, Text } from '@salpland/code-editor'
+import { EditorDocument, singleSelection, Text } from '@salpland/pegea'
 import { TestServer } from '@salpland/lsp-client/testServer'
 import { vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
