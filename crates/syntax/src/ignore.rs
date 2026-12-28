@@ -217,9 +217,21 @@ pub struct UnusedIgnore {
     pub message: String,
 }
 
+/// What an ignore comment says at one position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnorePart<'a> {
+    /// A rule id or a group such as `std/molang/*`; `None` at the keyword.
+    pub rule: Option<&'a str>,
+    pub range: Range<usize>,
+    /// The line it covers; `None` for a `salp-ignore-file`.
+    pub line: Option<Range<usize>>,
+}
+
 /// The ignores of one file.
 #[derive(Debug, Default)]
 pub struct Ignores<'a> {
+    /// Each `salp-ignore` or `salp-ignore-file` and the line it covers.
+    keywords: Vec<(Range<usize>, Option<Range<usize>>)>,
     file: Vec<Ignore<'a>>,
     /// With the line each covers: findings starting in the range, its end
     /// included. Comments and so these ranges are in source order, and two of
@@ -258,25 +270,26 @@ impl<'a> Ignores<'a> {
                     continue;
                 };
                 let listed = line[directive.rules..].split(':').next().unwrap_or("");
+                let keyword = line_start + directive.keyword..line_start + directive.rules;
+                let covers = (!directive.whole_file).then(|| {
+                    covered
+                        .get_or_insert_with(|| covered_line(source, trivia, index, line_break))
+                        .clone()
+                });
+                ignores.keywords.push((keyword.clone(), covers.clone()));
                 let mut push = |rule, range| {
                     let ignore = Ignore {
                         rule,
                         range,
                         used: false,
                     };
-                    if directive.whole_file {
-                        ignores.file.push(ignore);
-                    } else {
-                        let line = covered
-                            .get_or_insert_with(|| covered_line(source, trivia, index, line_break));
-                        ignores.lines.push((line.clone(), ignore));
+                    match &covers {
+                        None => ignores.file.push(ignore),
+                        Some(line) => ignores.lines.push((line.clone(), ignore)),
                     }
                 };
                 if listed.split(',').all(|part| part.trim().is_empty()) {
-                    push(
-                        "",
-                        line_start + directive.keyword..line_start + directive.rules,
-                    );
+                    push("", keyword);
                     continue;
                 }
                 let mut at = line_start + directive.rules;
@@ -295,6 +308,23 @@ impl<'a> Ignores<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.file.is_empty() && self.lines.is_empty()
+    }
+
+    /// The keyword or rule of an ignore comment at `offset`.
+    pub fn part_at(&self, offset: usize) -> Option<IgnorePart<'a>> {
+        let keywords = self.keywords.iter();
+        let keywords = keywords.map(|(range, line)| (None, range, line.as_ref()));
+        let file = self.file.iter().map(|ignore| (ignore, None));
+        let lines = self.lines.iter().map(|(line, ignore)| (ignore, Some(line)));
+        let rules = file.chain(lines);
+        keywords
+            .chain(rules.map(|(ignore, line)| (Some(ignore.rule), &ignore.range, line)))
+            .find(|(_, range, _)| range.contains(&offset))
+            .map(|(rule, range, line)| IgnorePart {
+                rule,
+                range: range.clone(),
+                line: line.cloned(),
+            })
     }
 
     /// Whether a comment silences a finding of `rule` starting at `start`.
@@ -504,6 +534,27 @@ mod tests {
         assert!(ignores(source)
             .unused(IgnorePass::Language, None)
             .is_empty());
+    }
+
+    #[test]
+    fn the_part_at_a_position_is_its_keyword_or_rule() {
+        let source = "// salp-ignore a/b, a/*: why\nx\n// salp-ignore-file a/c";
+        let ignores = ignores(source);
+        let part = |text: &str| {
+            let part = ignores.part_at(at(source, text).unwrap())?;
+            Some((part.rule, &source[part.range], part.line))
+        };
+        let x = at(source, "x\n").unwrap();
+        assert_eq!(
+            part("salp-ignore a"),
+            Some((None, "salp-ignore", Some(x..x + 1)))
+        );
+        assert_eq!(part("a/b"), Some((Some("a/b"), "a/b", Some(x..x + 1))));
+        assert_eq!(part("a/*"), Some((Some("a/*"), "a/*", Some(x..x + 1))));
+        assert_eq!(part("a/c"), Some((Some("a/c"), "a/c", None)));
+        for nothing in ["// ", ", a", "why", "x\n"] {
+            assert_eq!(part(nothing), None, "{nothing}");
+        }
     }
 
     #[test]

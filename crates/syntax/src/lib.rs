@@ -21,7 +21,7 @@ pub use change::TextChange;
 pub use hash::{FastHasher, FastMap, FastSet};
 pub use ignore::{
     is_ecmascript_line_break, is_file_rule, is_ignore_line, is_syntax_rule, mentions_ignore,
-    IgnorePass, Ignores, UnusedIgnore, UNUSED_IGNORE_RULE,
+    IgnorePart, IgnorePass, Ignores, UnusedIgnore, UNUSED_IGNORE_RULE,
 };
 pub use index::{Idx, IndexVec};
 pub use issue::{Issue, IssueKind, Severity};

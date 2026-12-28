@@ -6,8 +6,10 @@
 //! `std/schema/deprecated` or `std/molang/unknown-query`). The linter reports the
 //! same ids, and `salp.check.rules` resolves severities through them.
 
+use std::borrow::Cow;
+
 use salp_project_config::{RuleSet, RuleSeverity};
-use salp_syntax::{IgnorePass, UNUSED_IGNORE_RULE};
+use salp_syntax::{is_syntax_rule, IgnorePass, UNUSED_IGNORE_RULE};
 
 /// A name nothing in the project defines, but a script, a player or another
 /// add-on may, wherever it is used.
@@ -93,6 +95,109 @@ fn schema_rule(subcode: &str) -> &'static str {
     }
 }
 
+/// What each of Salp's rules that a comment can name reports.
+const RULE_DESCRIPTIONS: &[(&str, &str)] = &[
+    ("std/asset/unreferenced", "A file nothing in the project is known to use."),
+    (UNUSED_IGNORE_RULE, "An ignore comment that hides nothing or doesn't name a rule."),
+    ("std/controller/array-name", "A render controller array whose name doesn't start with `Array.`."),
+    ("std/controller/shadowed-transition", "A transition after one that always fires, so it never runs."),
+    ("std/controller/undeclared-resource", "A texture, geometry or material name that a client entity or attachable using the render controller doesn't declare."),
+    ("std/controller/unknown-array", "An array the render controller doesn't declare."),
+    ("std/controller/unmatched-bone", "A bone pattern that matches no bone of the geometries it is used with."),
+    ("std/controller/unreachable-state", "An animation controller state no transition reaches from the initial state."),
+    ("std/controller/unused-array", "A render controller array nothing reads."),
+    ("std/controller/wrong-resource", "A render controller resource of the wrong kind, such as a texture picked as its geometry."),
+    ("std/entity/unknown-property", "A property filter on another entity whose property no project or vanilla entity declares."),
+    ("std/entity/unreferenced-component-group", "A component group no event of the entity adds or removes."),
+    ("std/entity/unreferenced-event", "An entity event nothing in the project is known to trigger."),
+    ("std/geometry/empty-face", "A face with a zero `uv_size`, which shows no texture."),
+    ("std/geometry/unknown-material-instance", "A material instance that no block drawing the geometry declares."),
+    ("std/geometry/uv-outside-texture", "A face or box UV that reads outside the texture."),
+    ("std/geometry/uv-rotation", "A `uv_rotation` that isn't a quarter turn, or that the file's format version doesn't read."),
+    ("std/json/syntax", "JSON that can't be parsed."),
+    ("std/lang/bom", "A byte order mark at the start of a `.lang` file."),
+    ("std/lang/duplicate-key", "A translation key defined twice. The last value wins."),
+    ("std/lang/empty-key", "A translation without a key."),
+    ("std/lang/key-whitespace", "A translation key that contains whitespace."),
+    ("std/lang/missing-catalog", "Translations without a `languages.json` that lists the supported languages."),
+    ("std/lang/missing-english", "A `languages.json` that doesn't list `en_US`, the fallback language."),
+    ("std/lang/missing-locale-file", "A language in `languages.json` that has no `.lang` file."),
+    ("std/lang/missing-separator", "A line without `=` between key and value."),
+    ("std/lang/placeholder-mismatch", "A translation whose placeholders differ from the ones in `en_US`."),
+    ("std/lang/unlisted-locale", "A `.lang` file whose language `languages.json` doesn't list."),
+    ("std/lang/unreferenced-key", "A translation key nothing in the project is known to use."),
+    ("std/material/inheritance-cycle", "A material that inherits from itself."),
+    ("std/material/overrides-vanilla", "A material named like one of vanilla's, which changes the vanilla one."),
+    ("std/material/unknown-parent", "A parent material neither vanilla nor the project defines."),
+    ("std/mcfunction/command", "A problem in a command, such as an unknown command or a wrong argument."),
+    ("std/mcfunction/embedded", "A problem in a command inside another file, such as an unknown command or a wrong argument."),
+    ("std/mcfunction/forbidden-slash", "A command that must not start with `/` here."),
+    ("std/mcfunction/missing-slash", "A command that must start with `/` here."),
+    ("std/mcfunction/syntax", "A command that can't be parsed."),
+    ("std/molang/argument-type", "A Molang argument of the wrong type."),
+    ("std/molang/constant-call", "Parentheses after a Molang name that is a value, not a function."),
+    ("std/molang/missing-argument", "A Molang function with too few arguments."),
+    ("std/molang/parse", "Molang that can't be parsed."),
+    ("std/molang/query-context", "A Molang query that isn't available in this place."),
+    ("std/molang/query-unavailable", "A Molang query that isn't available in the project's target version."),
+    ("std/molang/tokenize", "Molang that can't be parsed."),
+    ("std/molang/unexpected-argument", "A Molang function with too many arguments."),
+    ("std/molang/unknown-math", "A `math` function Molang doesn't have."),
+    ("std/molang/unknown-query", "A Molang query Salp doesn't know."),
+    ("std/plugin/error", "An extension rule that failed while checking the file."),
+    ("std/schema/deprecated", "Something Minecraft still accepts, but that shouldn't be used anymore."),
+    ("std/schema/incomplete", "A file Salp couldn't check, or only in part."),
+    ("std/schema/invalid-value", "A value with the wrong type, or one that isn't allowed here."),
+    ("std/schema/missing-property", "A required property that is missing."),
+    (UNDECLARED_RULE, "A name the project uses but never defines. Another add-on or a script may."),
+    ("std/schema/unknown-property", "A property or component Salp doesn't know."),
+    ("std/schema/unknown-reference", "A name neither the project nor vanilla defines."),
+    ("std/schema/unshared-name", "A name in a shared animation that some of the entities using it don't have."),
+    ("std/schema/version-mismatch", "Something Minecraft doesn't have in this format version, target version or set of experiments."),
+    ("std/transformer/invalid-option-value", "A transformer option with a value it doesn't accept."),
+    ("std/transformer/missing-argument", "A transformer without a required argument."),
+    ("std/transformer/missing-file", "A transformer input file that wasn't found."),
+    ("std/transformer/schema", "A transformer argument or option that doesn't fit its schema."),
+    ("std/transformer/syntax", "A transformer statement that can't be parsed."),
+    ("std/transformer/unexpected-argument", "A transformer with too many arguments."),
+    ("std/transformer/unknown", "A transformer that doesn't exist."),
+    ("std/transformer/unknown-option", "An option the transformer doesn't have."),
+    ("std/typescript/check", "A problem the JavaScript and TypeScript checker found."),
+];
+
+/// What `rule`, a rule id or a group such as `std/molang/*`, reports. `None`
+/// for an id that names no known rule; without the ids of the `installed`
+/// extensions, any extension may have it.
+pub(crate) fn rule_description(
+    rule: &str,
+    installed: Option<&[String]>,
+) -> Option<Cow<'static, str>> {
+    let (extension, name) = rule.split_once('/')?;
+    if name.is_empty() || rule.contains(char::is_whitespace) {
+        return None;
+    }
+    if extension != "std" {
+        let known = installed.is_none_or(|ids| ids.iter().any(|id| id == extension));
+        return known.then(|| match name {
+            "*" => format!("Every rule of the extension `{extension}`.").into(),
+            _ => format!("A rule of the extension `{extension}`.").into(),
+        });
+    }
+    if name == "*" {
+        return Some("Every rule of Salp.".into());
+    }
+    let Some(group) = rule.strip_suffix('*') else {
+        let (_, description) = RULE_DESCRIPTIONS.iter().find(|(id, _)| *id == rule)?;
+        return Some((*description).into());
+    };
+    let rules: Vec<_> = RULE_DESCRIPTIONS
+        .iter()
+        .filter(|(id, _)| group.ends_with('/') && id.starts_with(group) && !is_syntax_rule(id))
+        .map(|(id, _)| format!("- `{id}`"))
+        .collect();
+    (!rules.is_empty()).then(|| format!("Every rule of this group:\n\n{}", rules.join("\n")).into())
+}
+
 fn kebab(name: &str) -> String {
     name.replace(['_', '.', ':'], "-")
 }
@@ -164,7 +269,7 @@ pub(crate) fn finish_findings(
 /// parse, or its schema was not available or stopped early.
 fn hides_findings(finding: &crate::Finding) -> bool {
     let code = finding.code.as_deref().unwrap_or_default();
-    salp_syntax::is_syntax_rule(&finding.rule)
+    is_syntax_rule(&finding.rule)
         || finding.rule == "std/schema/incomplete"
         // TypeScript numbers its syntax errors from 1000 to 1999. Without a
         // number, the finding says that the checker itself failed.
@@ -218,6 +323,7 @@ mod tests {
         ];
         for (code, source, rule) in cases {
             assert_eq!(rule_id_for(code, None, source), rule, "{code} / {source}");
+            assert!(rule_description(rule, None).is_some(), "{rule}");
         }
     }
 
@@ -248,6 +354,7 @@ mod tests {
         for (subcode, rule) in SCHEMA_RULES {
             for code in ["salp.schema.entity", "salp.schema.embedded.json"] {
                 assert_eq!(rule_id_for(code, Some(subcode), "salp"), rule, "{subcode}");
+                assert!(rule_description(rule, None).is_some(), "{rule}");
             }
         }
     }
