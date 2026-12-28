@@ -20,7 +20,11 @@ const mocks = vi.hoisted(() => ({
     waitForDiagnostics: ReturnType<typeof vi.fn>
     onConnectionError?: (error: Error) => void
   }>,
-  clients: [] as Array<{ sync: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }>,
+  clients: [] as Array<{
+    disconnect: ReturnType<typeof vi.fn>
+    stored: ReturnType<typeof vi.fn>
+    follows: ReturnType<typeof vi.fn>
+  }>,
   clientOptions: [] as Array<Record<string, any>>,
   nextOpenGate: null as Promise<void> | null,
   nextSeed: null as Promise<void> | null,
@@ -53,18 +57,23 @@ vi.mock('@salpland/ide-runtime/browser', () => ({
   })
 }))
 
-vi.mock('~/workbench/lsp/ideLspWorkspace', () => ({
-  createIdeLspClient: vi.fn((options: Record<string, any>) => {
-    mocks.clientOptions.push(options)
-    const client = {
-      initializing: mocks.nextInitialization ?? Promise.resolve(null),
-      sync: vi.fn(),
-      disconnect: vi.fn()
+vi.mock('~/workbench/lsp/ideLanguageClient', () => ({
+  IdeLanguageClient: class {
+    readonly disconnect = vi.fn()
+    readonly stored = vi.fn()
+    readonly follows = vi.fn(() => false)
+    private readonly initialization = mocks.nextInitialization ?? Promise.resolve(null)
+
+    constructor(options: Record<string, any>) {
+      mocks.clientOptions.push(options)
+      mocks.nextInitialization = null
+      mocks.clients.push(this)
     }
-    mocks.nextInitialization = null
-    mocks.clients.push(client)
-    return { client, workspace: { updateDetachedFile: vi.fn(), dropRequestedFiles: vi.fn() } }
-  })
+
+    connect() {
+      return this.initialization
+    }
+  }
 }))
 
 afterEach(() => {
@@ -81,8 +90,9 @@ function nativeService(id: string) {
   return useLanguageService({
     project: createSignal({ id, origin: 'native', locationKey: `/tmp/${id}` })[0] as never,
     loadFile: vi.fn(async () => null),
-    displayFile: vi.fn(),
-    applyFileUpdate: vi.fn()
+    documentOf: () => undefined,
+    openDocument: vi.fn(async () => null),
+    openLocation: vi.fn()
   })
 }
 describe('useLanguageService connection phase', () => {
@@ -237,8 +247,9 @@ describe('useLanguageService recovery', () => {
     const service = useLanguageService({
       project: createSignal(project)[0] as never,
       loadFile: async () => null,
-      displayFile: vi.fn(),
-      applyFileUpdate: vi.fn()
+      documentOf: () => undefined,
+      openDocument: vi.fn(async () => null),
+      openLocation: vi.fn()
     })
     await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
     let finish!: () => void
@@ -261,8 +272,9 @@ describe('useLanguageService recovery', () => {
     const service = useLanguageService({
       project: createSignal(null)[0],
       loadFile: async () => null,
-      displayFile: vi.fn(),
-      applyFileUpdate: vi.fn()
+      documentOf: () => undefined,
+      openDocument: vi.fn(async () => null),
+      openLocation: vi.fn()
     })
     let finish!: () => void
     mocks.nextOpenGate = new Promise<void>(resolve => {
@@ -299,8 +311,9 @@ describe('useLanguageService recovery', () => {
       currentProject: project.currentProject as never,
       subscribeProjectChange: project.subscribeProjectChange as never,
       loadFile: vi.fn(async () => null),
-      displayFile: vi.fn(),
-      applyFileUpdate: vi.fn()
+      documentOf: () => undefined,
+      openDocument: vi.fn(async () => null),
+      openLocation: vi.fn()
     })
 
     await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
@@ -478,12 +491,11 @@ describe('useLanguageService problems and indexing', () => {
     range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
   })
 
-  it('asks for workspace diagnostics and collects them per project path', async () => {
+  it('collects diagnostics per project path', async () => {
     vi.useFakeTimers()
     const lsp = nativeService('problems')
     await vi.waitFor(() => expect(lsp.status[0]()).toBe('ready'))
     const options = mocks.clientOptions[0]!
-    expect(options.workspaceDiagnostics).toBe(true)
 
     options.onDiagnostics('file:///workspace/BP/a.json', [diagnostic(1), diagnostic(2)])
     options.onDiagnostics('file:///workspace/BP/b.json', [diagnostic(3)])
@@ -536,7 +548,7 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
     locationKey: '/tmp/same'
   })
   let finish!: (value: { path: string; content: string }) => void
-  const displayFile = vi.fn()
+  const openLocation = vi.fn()
   const service = useLanguageService({
     project: project.project as never,
     currentProject: project.currentProject as never,
@@ -545,8 +557,9 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
       new Promise(resolve => {
         finish = resolve
       }),
-    displayFile,
-    applyFileUpdate: vi.fn()
+    documentOf: () => undefined,
+    openDocument: vi.fn(async () => null),
+    openLocation
   })
   await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
   const old = mocks.clientOptions[0]!
@@ -554,8 +567,8 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
   project.select(() => ({ ...project.currentProject() }))
   finish({ path: 'a.json', content: '{}' })
   expect(await pending).toBeNull()
-  await old.displayFile('a.json', '{}')
-  expect(displayFile).not.toHaveBeenCalled()
+  await old.openLocation('a.json')
+  expect(openLocation).not.toHaveBeenCalled()
   await vi.waitFor(() => expect(mocks.connections).toHaveLength(2))
   await service.disconnect()
 })
@@ -568,7 +581,6 @@ it('captures notifications before IO and never redirects them to a reconnected l
   const current = service.connection[0]()!
   await notify('a.json', '{"old":true}', 17)
   expect(current.applyWorkspaceFileChange).not.toHaveBeenCalled()
-  expect(service.workspace[0]()!.updateDetachedFile).not.toHaveBeenCalled()
   await service.captureWorkspaceFileChanges()('a.json', '{"new":true}', 18)
   expect(current.applyWorkspaceFileChange).toHaveBeenCalledWith({
     path: 'a.json',
@@ -590,8 +602,9 @@ it('keeps notifications admitted during the same connection handshake', async ()
       locationKey: '/tmp/lease'
     })[0] as never,
     loadFile: async () => null,
-    displayFile: vi.fn(),
-    applyFileUpdate: vi.fn()
+    documentOf: () => undefined,
+    openDocument: vi.fn(async () => null),
+    openLocation: vi.fn()
   })
   const notify = service.captureWorkspaceFileChanges()
   await vi.waitFor(() => expect(mocks.clients).toHaveLength(1))
@@ -614,8 +627,9 @@ it('ignores a notification failure belonging to a retired connection generation'
       locationKey: '/tmp/lease'
     })[0] as never,
     loadFile: async () => null,
-    displayFile: vi.fn(),
-    applyFileUpdate: vi.fn()
+    documentOf: () => undefined,
+    openDocument: vi.fn(async () => null),
+    openLocation: vi.fn()
   })
   await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
   let fail!: (cause: Error) => void
@@ -650,5 +664,21 @@ it('batches notifications without redirecting them after a language-session repl
   await service.restart()
   await notify.batch(changes)
   expect(batch).toHaveBeenCalledTimes(3)
+  await service.disconnect()
+})
+
+it('leaves out the text of files whose edits the server gets anyway', async () => {
+  const service = nativeService('followed')
+  await vi.waitFor(() => expect(service.status[0]()).toBe('ready'))
+  const connection = service.connection[0]()!
+  const [client] = mocks.clients
+  client!.follows.mockReturnValue(true)
+  const notify = service.captureWorkspaceFileChanges()
+  await notify('BP/a.json', '{"typed":true}')
+  expect(connection.applyWorkspaceFileChange).not.toHaveBeenCalled()
+  // A build needs to know which text its revision is about.
+  await notify('BP/a.json', '{"saved":true}', 7)
+  expect(connection.applyWorkspaceFileChange).toHaveBeenCalledOnce()
+  expect(client!.stored).toHaveBeenCalledWith('file:///workspace/BP/a.json')
   await service.disconnect()
 })

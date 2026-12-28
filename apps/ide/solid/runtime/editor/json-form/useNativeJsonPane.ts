@@ -5,9 +5,8 @@ import { jsonRowCommandForKey } from './rowCommands'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import type { DocumentResource } from '../../../../app/workbench/resources/editorResources'
 import {
-  closeHeadlessLspDocument,
   syncHeadlessLspDocument,
-  type HeadlessLspDocumentState
+  type HeadlessLspDocument
 } from '../../../../app/workbench/lsp/headlessLspDocument'
 import type { NativePane } from '../../../editor/nativePane'
 import { createJsonVisualModel } from '../../../features/json-form/createJsonVisualModel'
@@ -34,9 +33,11 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
       const matchingProps = kind !== 'json-form' || props.documentKey === session?.tab.id
       const validated = !matchingProps
         ? false
-        : !document || document.revision > 0 || document.sourceError !== null
-          ? true
-          : (document.error ?? false)
+        : document?.loading && document.parsed === null
+          ? false
+          : !document || document.revision > 0 || document.sourceError !== null
+            ? true
+            : (document.error ?? false)
       return { key, session, kind, props, validated, ready: !!context }
     },
     {
@@ -90,11 +91,11 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
           (!resource && value === undefined ? 'The document is not valid JSON.' : null),
         readOnly: !!props.readonly || !resource,
         connection: props.lspConnection,
-        workspace: props.lspWorkspace,
+        client: props.lspClient,
         uri: props.lspUri as string | undefined
       } as JsonDocumentSnapshot
     }
-    let lspDocument: HeadlessLspDocumentState = { workspace: null, uri: null }
+    let lspDocument: HeadlessLspDocument | null = null
     const native = scope.run(() =>
       createJsonVisualModel({
         commandForKey: jsonRowCommandForKey,
@@ -119,8 +120,6 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
               lspClient: context?.lspClient,
               lspUri: context?.lspUri,
               filePath,
-              colorMode: context?.colorMode,
-              theme: context?.theme,
               fontSize: context?.fontSize,
               tabSize: context?.tabSize,
               indentSpaces: context?.indentSpaces
@@ -134,7 +133,7 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
         native.update(snapshot)
         lspDocument = syncHeadlessLspDocument(
           lspDocument,
-          snapshot.workspace,
+          snapshot.client,
           snapshot.uri,
           filePath,
           snapshot.source
@@ -154,7 +153,7 @@ export function useNativeJsonPane(input: NativePaneAdapterInput) {
       native.dispose()
       disposed = true
       scope.dispose()
-      lspDocument = closeHeadlessLspDocument(lspDocument)
+      lspDocument?.release()
       if (session.panels === native.layout) delete session.panels
     }
   })

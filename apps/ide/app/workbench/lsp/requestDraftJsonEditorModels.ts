@@ -1,6 +1,6 @@
 import { requestJsonEditorModels } from '@salpland/ide-runtime/browser'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
-import { lspLanguageIdFromPath } from '~/workbench/codemirror/editorLanguage'
+import { lspLanguageIdFromPath } from '~/workbench/codeEditor/editorLanguage'
 import { agentSchemaScratchPath } from './scratchDocuments'
 
 /** Query the catalog for unsaved JSON without publishing a file or diagnostics. */
@@ -26,7 +26,7 @@ export async function requestDraftJsonEditorModels(
   const scratch = agentSchemaScratchPath(path)
   const uri = connection.toFileUri(scratch)
   const notify = (method: string, params: unknown) =>
-    connection.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
+    connection.send(JSON.stringify({ jsonrpc: '2.0', method, params }), { method, uri })
   notify('textDocument/didOpen', {
     textDocument: { uri, languageId: lspLanguageIdFromPath(scratch), version: 1, text: source }
   })

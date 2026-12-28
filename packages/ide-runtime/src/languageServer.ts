@@ -21,7 +21,7 @@ export type LanguageServerConnection = LspRequestConnection &
     /** Drain queued edits, background analysis, and published diagnostic delivery. */
     waitForDiagnostics: () => Promise<void>
     applyWorkspaceFileChange: (change: WorkspaceFileChange) => Promise<void>
-    applyWorkspaceFileChanges?: (changes: readonly WorkspaceFileChange[]) => Promise<void>
+    applyWorkspaceFileChanges: (changes: readonly WorkspaceFileChange[]) => Promise<void>
     setWorkspaceSnapshot?: (snapshot: WorkspaceSnapshot) => Promise<void>
     /** Assemble a jigsaw preview from the session's index, after sent edits. */
     assembleJigsaw?: (input: JigsawPreviewInput) => Promise<JigsawPreviewResult>

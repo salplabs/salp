@@ -184,10 +184,10 @@ function Code(props: { token: Tokens.Code }) {
   const feedback = createCopyFeedback()
   const copy = () => void feedback.copy(untrack(() => props.token.text))
   const language = () => props.token.lang?.split(/\s/)[0] ?? ''
-  const spans = createMemo(async () => {
+  const colored = createMemo(async () => {
     const [code, name] = [props.token.text, language()]
-    const { highlightCode } = await import('../../app/workbench/codemirror/highlightCode')
-    return highlightCode(code, name)
+    const { coloredCode } = await import('../../app/workbench/codeEditor/languages')
+    return coloredCode(code, name)
   })
   return (
     <div class="my-3 overflow-hidden rounded-lg border border-[var(--salp-border)]">
@@ -215,13 +215,7 @@ function Code(props: { token: Tokens.Code }) {
         ]}
       >
         <code>
-          <Loading fallback={props.token.text}>
-            <For each={spans()}>
-              {span => (
-                <span style={span.color ? { color: span.color } : undefined}>{span.text}</span>
-              )}
-            </For>
-          </Loading>
+          <Loading fallback={props.token.text}>{colored()}</Loading>
         </code>
       </pre>
     </div>

@@ -1,7 +1,7 @@
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
 import type { Accessor, Signal } from '@solidjs/signals'
-import type { FileIconAppearance } from '@salpland/ide-runtime/protocol'
+import type { FileIconAppearance, ThemeDocument } from '@salpland/ide-runtime/protocol'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import type { CommandBarFile, CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
@@ -37,8 +37,9 @@ type EventHandler<K extends keyof SalpEditorWorkspaceEmits> = (
 
 export type AgentDependencies = { shell: { readonly agent: AgentController } }
 export type ApplicationDependencies = {
-  editor: Readonly<Pick<SalpEditorWorkspaceInput, 'colorMode' | 'theme'>> & {
+  editor: {
     readonly colorMode: 'light' | 'dark'
+    readonly theme: ThemeDocument | null
   }
 }
 export type UiExtensionDependencies = {
@@ -300,12 +301,7 @@ export type EditorWorkspaceDependencies = {
       ReturnType<typeof useIdePrefs>,
       'formatOnSaveJson' | 'formatOnSaveJsonc' | 'formatOnSaveMcfunction'
     >
-    readonly colorMode: SalpEditorWorkspaceInput['colorMode']
-    readonly theme: SalpEditorWorkspaceInput['theme']
-    readonly language: Pick<
-      ReturnType<typeof useLanguageService>,
-      'client' | 'connection' | 'workspace'
-    >
+    readonly language: Pick<ReturnType<typeof useLanguageService>, 'client' | 'connection'>
     readonly toFileUri: Exclude<SalpEditorWorkspaceInput['toFileUri'], undefined>
     readonly contexts: Exclude<SalpEditorWorkspaceInput['editorContexts'], undefined>
     readonly resourceServices: SalpEditorWorkspaceInput['projectResourceServices']

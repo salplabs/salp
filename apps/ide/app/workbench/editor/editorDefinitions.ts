@@ -6,7 +6,7 @@ import type { EditorResourceHandle, EditorResourceRegistry } from '../resources/
 import type { AnyEditorResource, ProjectResourceServices } from '../resources/editorResources'
 import type { EditorActionGroup } from './editorActions'
 import type { RuntimeLocalActionInput } from './localActionSources'
-import type { IdeLspWorkspace } from '../lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 
 export type EditorViewState = Record<string, unknown>
 
@@ -39,8 +39,8 @@ export type EditorSessionFactoryContext = {
 export type EditorServices = ProjectResourceServices & {
   /** Definition-owned project context lookup; panes never receive this through the workbench shell. */
   getContext?: (key: string) => unknown
-  /** Shared LSP document owner used by non-CodeMirror source editors. */
-  lspWorkspace?: IdeLspWorkspace | null
+  /** Answers the schema questions of visual editors. */
+  lspClient?: IdeLanguageClient | null
 }
 
 export type EditorSessionSetup = {

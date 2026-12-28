@@ -90,11 +90,11 @@ export function bindProjectEditorServices(
     get authoredProject() {
       return current()?.ports.authoredProject
     },
-    get lspWorkspace() {
-      return current()?.ports.lspWorkspace
+    get lspClient() {
+      return current()?.ports.lspClient
     },
-    set lspWorkspace(workspace) {
-      if (binding) binding.ports.lspWorkspace = workspace
+    set lspClient(client) {
+      if (binding) binding.ports.lspClient = client
     },
     getContext: key => current()?.ports.getContext?.(key) ?? null,
     readText: initialPorts.readText && call(ports => ports.readText),

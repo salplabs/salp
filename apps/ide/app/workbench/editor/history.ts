@@ -9,8 +9,7 @@ export interface HistoryController {
 }
 
 /**
- * Editor selections around a transition, opaque to history (for example
- * CodeMirror selection JSON). Undo restores `selectionBefore`, redo
+ * Editor selections around a transition, opaque to history. Undo restores `selectionBefore`, redo
  * `selectionAfter`, like an editor's cursor state.
  */
 export type HistorySelections = {
@@ -109,7 +108,7 @@ export class History<T>
   /**
    * Extend the most recent transition without changing its original state.
    * This is used by editors that expose a continuous input burst as several
-   * source updates (for example CodeMirror typing).
+   * source updates (for example typing).
    */
   mergeLast(transition: HistoryTransition<T>): boolean {
     const current = this.mergeableEntry()

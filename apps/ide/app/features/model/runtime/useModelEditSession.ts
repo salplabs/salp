@@ -727,7 +727,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         discoveredTexturePaths = [...entry.texturePaths]
         options.texturePaths[1](discoveredTexturePaths)
         options.texturePath[1](discoveredTexturePaths[0] ?? null)
-        // A geometry file may also be open in CodeMirror. Only use its resource
+        // A geometry file may also be open in the code editor. Only use its resource
         // when it belongs to the resolved geometry, never the client-entity or
         // block seed that opened this editor.
         geometryText = await canonicalModelSource(geometryFilePath)

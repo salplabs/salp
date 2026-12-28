@@ -1,6 +1,6 @@
 import { createEffect, untrack, type Accessor } from '@solidjs/signals'
 import type { GitFileStatus, GitStatus } from '@salpland/ide-runtime/protocol'
-import type { GitChangesSource, GitFileState } from '~/workbench/codemirror/gitChangesKey'
+import type { GitChangesSource, GitFileState } from '~/workbench/codeEditor/gitChangesKey'
 
 type ProjectWithGit =
   | {

@@ -2,6 +2,7 @@ import {
   changesTo,
   EditorDocument,
   plainText,
+  singleSelection,
   type Changes,
   type LineEnding
 } from '@salpland/code-editor/document'
@@ -29,8 +30,8 @@ import type {
 import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
 
-/** Parsing and publishing wait until typing pauses for this long. */
-const TYPING_PAUSE_MS = 50
+/** What reads the whole file waits until typing pauses, which is longer than between two keys. */
+const TYPING_PAUSE_MS = 200
 /** Everything around the editor learns about its edits after the frame that shows them. */
 const PUBLISH_DELAY_MS = 16
 
@@ -100,7 +101,7 @@ function createOwnedDocumentResource<T>(
       moveTransaction: direction => void move(direction).catch(() => undefined),
       write,
       moved: selection => {
-        historyRestore = { revision: draft.revision, selection }
+        historyRestore = { revision: draft.revision, selection, byEditor: true }
         noteEditorEdit()
       }
     },
@@ -253,7 +254,7 @@ function createOwnedDocumentResource<T>(
       .then(value => ({ request, value }))
   })
   /** Latest undo/redo result, so the active view can restore its selection. */
-  let historyRestore: { revision: number; selection?: unknown } | null = null
+  let historyRestore: { revision: number; selection?: unknown; byEditor?: boolean } | null = null
   let deferredParseTimer: ReturnType<typeof setTimeout> | null = null
   let isParseDue = false
   /** Editors changed the text since it was last published to the project. */
@@ -346,6 +347,40 @@ function createOwnedDocumentResource<T>(
     }
   }
 
+  /** Editors of the text alone have no use for the parsed value, so it is left out for them. */
+  let isParsedUsed = true
+  let isParsedOutdated = false
+
+  async function parseDraft(): Promise<void> {
+    const { revision, source } = draft
+    const result = await parseSource(source.toString())
+    if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
+      return
+    isParsedOutdated = false
+    if (result.ok) {
+      draft.parsed = result.value
+      draft.sourceError = null
+      if (!lifecycle.failed) draft.editError = null
+    } else {
+      draft.sourceError = result.error
+      draft.editError = result.error
+    }
+    draft.loading = false
+    publish()
+  }
+
+  function useParsed(isUsed: boolean): void {
+    if (isParsedUsed === isUsed) return
+    isParsedUsed = isUsed
+    if (!isUsed || !isParsedOutdated || lifecycle.isDisposed()) return
+    // Nobody may see the value of an older text, so this looks like a file that is being opened.
+    draft.parsed = null
+    draft.loading = true
+    publish()
+    scheduleDeferredParse()
+    void flushParse()
+  }
+
   function scheduleDeferredParse(): void {
     isParseDue = true
     if (!deferredParseTail) {
@@ -361,28 +396,13 @@ function createOwnedDocumentResource<T>(
       deferredParseActive++
       try {
         if (isDue && !lifecycle.isDisposed()) {
-          const { revision, source } = draft
           if (isOverlayOutdated) {
             isOverlayOutdated = false
             // A failure stays visible as the error of the resource, and the file stays unsaved.
-            await emitOverlay(source.toString(), snapshot().dirty).catch(() => undefined)
+            await emitOverlay(draft.source.toString(), snapshot().dirty).catch(() => undefined)
           }
-          const result = await parseSource(source.toString())
-          if (
-            !lifecycle.isDisposed() &&
-            draft.revision === revision &&
-            (result.ok || !result.aborted)
-          ) {
-            if (result.ok) {
-              draft.parsed = result.value
-              draft.sourceError = null
-              if (!lifecycle.failed) draft.editError = null
-            } else {
-              draft.sourceError = result.error
-              draft.editError = result.error
-            }
-            publish()
-          }
+          if (isParsedUsed) await parseDraft()
+          else isParsedOutdated = true
         }
       } finally {
         deferredParseActive--
@@ -430,7 +450,10 @@ function createOwnedDocumentResource<T>(
     if (deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
     const { revision } = draft
-    const result = await parseSource(sourceValue)
+    isParsedOutdated = !isParsedUsed
+    const result = isParsedUsed
+      ? await parseSource(sourceValue)
+      : { ok: true as const, value: null }
     // Someone who typed in the meantime must not lose it.
     if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
     if (!result.ok) {
@@ -533,7 +556,10 @@ function createOwnedDocumentResource<T>(
         })
     })
     if (!addHistory) history.close()
-    if (result.ok && !deferred) draft.parsed = result.value
+    if (result.ok && !deferred) {
+      draft.parsed = result.value
+      isParsedOutdated = false
+    }
     draft.sourceError = result.ok ? null : result.error
     draft.editError = result.ok ? null : result.error
     transactionOwner.changed()
@@ -637,7 +663,10 @@ function createOwnedDocumentResource<T>(
     reloadIntent++
     draft.sourceError = null
     draft.editError = null
-    historyRestore = { revision: draft.revision, selection: moved.selection }
+    historyRestore = {
+      revision: draft.revision,
+      selection: moved.selection ?? singleSelection(moved.landing)
+    }
     transactionOwner.changed()
     scheduleDeferredParse()
     publish()
@@ -770,6 +799,7 @@ function createOwnedDocumentResource<T>(
         // Text editors may defer parsing. A structured edit must see the value
         // belonging to its source, never the previous text editor projection.
         if (deferredParseTail) await flushParse()
+        if (isParsedOutdated) await parseDraft()
         if (lifecycle.isDisposed() || sourceIntent !== intent || options.isCurrent?.() === false)
           return false
         const before = draft.source.toString()
@@ -921,6 +951,7 @@ function createOwnedDocumentResource<T>(
     externalSourceText: port('externalSourceText'),
     flush: lifecycle.flush,
     flushEdits: lifecycle.flushEdits,
+    useParsed,
     hasPendingWork: lifecycle.hasPendingWork,
     hasPendingEdits: () => lifecycle.pendingEdits > 0,
     hasUnsavedChanges: () => lifecycle.pendingEdits > 0 || snapshot().dirty,
@@ -945,7 +976,7 @@ function createOwnedDocumentResource<T>(
     publishSource,
     historyRestore: () =>
       historyRestore?.revision === draft.revision
-        ? { selection: historyRestore.selection }
+        ? { selection: historyRestore.selection, byEditor: historyRestore.byEditor }
         : undefined,
     undo,
     redo,
@@ -1019,7 +1050,14 @@ function createOwnedDocumentResource<T>(
       const { text } = document
       history.add(text.create(''), [{ from: 0, to: 0, insert: text }], {})
     }
-    void load(initialSource, !startsDirty)
+    void enqueueSource(() =>
+      withLoading(async () => {
+        const { revision } = draft
+        // Whoever creates this resource first has to say whether the parsed value is needed.
+        await Promise.resolve()
+        return loadNow(initialSource, !startsDirty, () => draft.revision === revision)
+      })
+    )
   }
 
   return resource

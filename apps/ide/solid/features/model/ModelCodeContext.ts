@@ -1,7 +1,7 @@
 import { createContext } from 'solid-js'
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 
 export const ModelCodeContext = createContext<{
   filePath(): string
-  options(): Partial<CodeMirrorRuntimeInput>
+  options(): Partial<CodeEditorInput>
 }>()

@@ -1,59 +1,58 @@
-import type { Extension } from '@codemirror/state'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
-import {
-  createCodeMirrorDocumentPort,
-  createCodeMirrorViewStatePort
-} from '../../../app/workbench/codemirror/resourcePorts'
-import type { TexturePreviewResolver } from '../../../app/workbench/codemirror/texturePreviewKey'
+import type { CodeEditorInput, EditorFeature } from '../../../app/workbench/codeEditor/types'
+import { viewStateOf } from '../../../app/workbench/codeEditor/viewState'
+import { cursorDetail } from '../../../app/workbench/codeEditor/cursorDetail'
+import type { TexturePreviewResolver } from '../../../app/workbench/codeEditor/texturePreviewKey'
 import { documentResourceFor } from '../../../app/workbench/editor/editorBindings'
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
-import type { GitChangesSource } from '../../../app/workbench/codemirror/gitChangesKey'
+import type { GitChangesSource } from '../../../app/workbench/codeEditor/gitChangesKey'
 import { usePreferenceValues } from '../../../app/utils/idePreferences'
 import { menuSectionsFromActions } from '../../../app/utils/contextMenu'
 import type { NativePane } from '../../editor/nativePane'
-import { codeMirrorPaneHandle } from '../../editor/nativePane'
 import { createEditorChrome } from './chrome'
 import type { NativePaneAdapterInput } from './nativePaneInput'
 
-let debuggerExtensionFactory:
-  | typeof import('../../../app/workbench/debugger/debuggerExtension').debuggerExtension
-  | undefined
-let debuggerExtensionPromise: Promise<void> | null = null
 const scriptPath = /\.[cm]?[jt]s$/i
 
-type GitChangesModule = typeof import('../../../app/workbench/codemirror/gitChanges')
-let gitChangesModule: GitChangesModule | undefined
-let gitChangesPromise: Promise<void> | null = null
-
-/** Load the change gutter (and its diff engine) once; a failed import is retried on the next request. */
-function loadGitChanges() {
-  return (gitChangesPromise ??= import('../../../app/workbench/codemirror/gitChanges').then(
-    module => {
-      gitChangesModule = module
-    },
-    cause => {
-      gitChangesPromise = null
-      throw cause
+/** A module that is loaded once it is needed. A failed import is retried with the next request. */
+function lazyModule<Module>(load: () => Promise<Module>, failure: string) {
+  let loaded: Module | undefined
+  let pending: Promise<void> | null = null
+  /** The module as long as it is needed, and undefined until it is there. */
+  return (isNeeded: () => boolean): (() => Module | undefined) => {
+    const [arrival, setArrival] = createSignal(0, { ownedWrite: true })
+    createEffect(isNeeded, needed => {
+      if (!needed || loaded) return
+      pending ??= load().then(
+        value => {
+          loaded = value
+        },
+        cause => {
+          pending = null
+          throw cause
+        }
+      )
+      pending.then(
+        () => setArrival(count => count + 1),
+        cause => console.warn(failure, cause)
+      )
+    })
+    return () => {
+      arrival()
+      return isNeeded() ? loaded : undefined
     }
-  ))
+  }
 }
-
-/** Load the debugger extension once; a failed import is retried on the next request. */
-function loadDebuggerExtension() {
-  return (debuggerExtensionPromise ??=
-    import('../../../app/workbench/debugger/debuggerExtension').then(
-      module => {
-        debuggerExtensionFactory = module.debuggerExtension
-      },
-      cause => {
-        debuggerExtensionPromise = null
-        throw cause
-      }
-    ))
-}
+const useDebuggerFeature = lazyModule(
+  () => import('../../../app/workbench/debugger/debuggerFeature'),
+  'Could not load the script debugger'
+)
+const useGitChanges = lazyModule(
+  () => import('../../../app/workbench/codeEditor/gitChanges'),
+  'Could not load the git change gutter'
+)
 
 type NativeTextPaneServices = {
   texturePreview?: TexturePreviewResolver
@@ -67,9 +66,6 @@ export function useNativeTextPane(
   services: NativeTextPaneServices = {}
 ) {
   const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null, { ownedWrite: true })
-  const [debuggerReady, setDebuggerReady] = createSignal(!!debuggerExtensionFactory, {
-    ownedWrite: true
-  })
   const debugTarget = createMemo(
     () => {
       const tab = input.context()?.tab
@@ -80,30 +76,12 @@ export function useNativeTextPane(
     },
     { equals: (previous, next) => previous?.debug === next?.debug && previous?.path === next?.path }
   )
-  createEffect(
-    () => debugTarget() !== null,
-    needed => {
-      if (!needed) return
-      if (debuggerExtensionFactory) {
-        setDebuggerReady(true)
-        return
-      }
-      loadDebuggerExtension().then(
-        () => setDebuggerReady(true),
-        cause => console.warn('Could not load the script debugger', cause)
-      )
-    }
-  )
-  const debugExtensions = createMemo(() => {
+  const debuggerModule = useDebuggerFeature(() => debugTarget() !== null)
+  const debugFeature = createMemo(() => {
     const target = debugTarget()
-    return debuggerReady() && debuggerExtensionFactory && target
-      ? [debuggerExtensionFactory(target.debug, target.path)]
-      : []
+    return target && debuggerModule()?.debuggerFeature(target.debug, target.path)
   })
   const showGitChanges = usePreferenceValues().editorGitChanges
-  const [gitChangesReady, setGitChangesReady] = createSignal(!!gitChangesModule, {
-    ownedWrite: true
-  })
   // Keyed by file and resource so unrelated context updates never rebuild the gutter or refetch its base.
   const gitTarget = createMemo(
     () => {
@@ -120,41 +98,23 @@ export function useNativeTextPane(
         previous?.resource === next?.resource
     }
   )
-  createEffect(
-    () => gitTarget() !== null,
-    needed => {
-      if (!needed) return
-      if (gitChangesModule) {
-        setGitChangesReady(true)
-        return
-      }
-      loadGitChanges().then(
-        () => setGitChangesReady(true),
-        cause => console.warn('Could not load the git change gutter', cause)
-      )
-    }
-  )
-  const gitExtensions = createMemo(() => {
+  const gitModule = useGitChanges(() => gitTarget() !== null)
+  const gitFeature = createMemo(() => {
     const target = gitTarget()
-    if (!gitChangesReady() || !gitChangesModule || !target) return []
+    if (!target) return null
     const { source, path, resource } = target
-    return [
-      gitChangesModule.gitChangeGutter({
-        source,
-        path,
-        dirty: () => !!resource?.snapshot().dirty
-      })
-    ]
+    return gitModule()?.gitChanges({ source, path, dirty: () => !!resource?.snapshot().dirty })
   })
-  const extensions = createMemo<Extension[]>(previous => {
+  // The editor starts features again when the list has others.
+  const features = createMemo<EditorFeature[]>(previous => {
     const next = [
-      ...((input.props().extensions as Extension[] | undefined) ?? []),
-      ...debugExtensions(),
-      ...gitExtensions()
-    ]
+      ...((input.props().features as EditorFeature[] | undefined) ?? []),
+      debugFeature(),
+      gitFeature()
+    ].filter(feature => !!feature)
     return previous &&
       next.length === previous.length &&
-      next.every((extension, index) => extension === previous[index])
+      next.every((feature, index) => feature === previous[index])
       ? previous
       : next
   })
@@ -172,28 +132,25 @@ export function useNativeTextPane(
       return null
     }
     const resource = documentResourceFor(context)
-    // Subscribe to Solid's settled canonical publication. The imperative ports
-    // below separately read the command draft, including same-interaction edits.
+    // The editor follows the text by itself. Everything else about the file arrives here.
     resource?.read()
-    const resolved = { ...(input.props() as CodeMirrorRuntimeInput), extensions: extensions() }
-    const document = createCodeMirrorDocumentPort(resource)
-    const viewState = createCodeMirrorViewStatePort(session)
+    const resolved: CodeEditorInput = { ...input.props(), features: features() }
+    const viewState = viewStateOf(session)
     return {
       type: 'text',
       key,
       connectionId,
       options: {
         input: () => resolved,
-        document: () => document,
+        document: () => resource,
         viewState: () => viewState,
         texturePreview: services.texturePreview,
         onCursor: context.onCursor
       },
-      connect: runtime => {
+      connect: editor => {
         if (!untrack(() => input.isCurrent(session, key))) return () => {}
         disconnect()
-        const paneHandle = codeMirrorPaneHandle(runtime)
-        setHandle(paneHandle)
+        setHandle(editor.handle)
         const chrome = createEditorChrome(() => ({
           hasProject: true,
           dirtyCount: 0,
@@ -202,7 +159,7 @@ export function useNativeTextPane(
         const unregister = input.binding.registerCode(
           () =>
             chrome.menu(
-              menuSectionsFromActions(runtime.contextMenuActions(), {
+              menuSectionsFromActions(editor.contextMenuActions(), {
                 hasProject: true,
                 dirtyCount: resource?.snapshot().dirty ? 1 : 0,
                 editorFocused: true
@@ -211,10 +168,11 @@ export function useNativeTextPane(
             ),
           id => {
             void chrome.runMenu(id)
-          }
+          },
+          () => (editor.editor ? cursorDetail(editor.editor.model) : undefined)
         )
-        const publish = () => input.binding.publishCode(runtime.getSnapshot())
-        const unsubscribe = runtime.subscribe(publish)
+        const publish = () => input.binding.publishCode(editor.getSnapshot())
+        const unsubscribe = editor.subscribe(publish)
         publish()
         const owner = {
           key,

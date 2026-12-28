@@ -2,20 +2,19 @@ import { createEffect, createMemo, onCleanup, onSettled, untrack } from 'solid-j
 import { applyFormEditToValue, inferFormSchema, type FormEdit } from '@salpland/editor-json-form'
 import { pointerSegments } from '@salpland/json-source'
 import {
-  closeHeadlessLspDocument,
   syncHeadlessLspDocument,
-  type HeadlessLspDocumentState
+  type HeadlessLspDocument
 } from '../../../app/workbench/lsp/headlessLspDocument'
 import { agentSchemaScratchPath } from '../../../app/workbench/lsp/scratchDocuments'
 import { SolidJsonForm } from '../json-form/SolidJsonForm'
 import { useJsonSchemas } from '../json-form/useJsonSchemas'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
-import type { IdeLspWorkspace } from '../../../app/workbench/lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '../../../app/workbench/lsp/ideLanguageClient'
 import type { TextureMaterialSnapshot } from './contracts'
 
 export type TextureSetFieldCommands = {
   /** Project language service for catalog-backed fields, when connected. */
-  languageService(): { connection: LanguageServerConnection; workspace: IdeLspWorkspace } | null
+  languageService(): { connection: LanguageServerConnection; client: IdeLanguageClient } | null
   updateLayer(name: string, value: unknown): Promise<boolean>
 }
 
@@ -49,13 +48,13 @@ export function TextureSetFields(props: {
       : null
   })
   // The catalog resolves this scratch copy by its texture-set path, like the project file.
-  let document: HeadlessLspDocumentState = { workspace: null, uri: null }
+  let document: HeadlessLspDocument | null = null
   createEffect(
     () => ({ location: location(), source: props.material.documentSource }),
     next => {
       document = syncHeadlessLspDocument(
         document,
-        service?.workspace,
+        service?.client,
         next.location?.uri,
         next.location?.path ?? '',
         next.source
@@ -63,7 +62,7 @@ export function TextureSetFields(props: {
     }
   )
   onCleanup(() => {
-    document = closeHeadlessLspDocument(document)
+    document?.release()
   })
   const schemas = useJsonSchemas(() => ({
     connection: service?.connection,

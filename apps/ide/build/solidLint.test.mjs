@@ -200,14 +200,6 @@ test('feature models may import other feature models and libraries', async () =>
   assert.deepEqual(await lint(source, 'app/features/probe/model/index.ts'), [])
 })
 
-test('the vendored CodeMirror LSP facade cannot disable type checking', async () => {
-  const messages = await lint(
-    '// @ts-nocheck\nexport {}',
-    'packages/codemirror-lsp-client/src/client.ts'
-  )
-  assert.ok(messages.some(message => message.ruleId === 'typescript/ban-ts-comment'))
-})
-
 test('package correctness rules use the shared workspace config', async () => {
   const messages = await lint('debugger', 'packages/task-queue/src/lintProbe.ts')
   assert.ok(messages.some(message => message.ruleId === 'eslint/no-debugger'))

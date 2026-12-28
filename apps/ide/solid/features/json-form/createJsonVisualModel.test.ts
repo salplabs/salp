@@ -128,16 +128,18 @@ describe('Solid visual JSON async graph', () => {
     requests.transformers.mockReturnValue(new Promise(() => {}))
     const release = vi.fn(),
       callbacks: Array<(uri: string) => void> = []
-    const workspace = {
-      diagnosticsFor: () => [],
-      onDiagnosticsChange: (callback: (uri: string) => void) => {
-        callbacks.push(callback)
-        return release
+    const client = {
+      problemsOf: () => [],
+      diagnostics: {
+        subscribe: (callback: (uri: string) => void) => {
+          callbacks.push(callback)
+          return release
+        }
       }
     }
     const f = fixture({
       connection: { ready: Promise.resolve() } as never,
-      workspace: workspace as never,
+      client: client as never,
       uri: `file://${crypto.randomUUID()}.json`
     })
     const changed = vi.fn()

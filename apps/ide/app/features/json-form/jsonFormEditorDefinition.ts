@@ -58,7 +58,7 @@ export const jsonFormEditorDefinition: EditorPaneDefinition = {
       modelValue: documentResourceFor(context)?.source.value ?? '',
       readonly: context.readonly,
       lspConnection: context.lspConnection,
-      lspWorkspace: context.lspWorkspace,
+      lspClient: context.lspClient,
       lspUri: context.lspUri,
       filePath: tab?.path ?? '',
       onOpenSource: tab?.path

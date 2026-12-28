@@ -118,8 +118,9 @@ export class TabHost {
         !this.dormantResources(tab).includes(resource)
       )
         continue
-      tab.preview = false
+      // Before the flag changes, so that the layout notices.
       this.pinConfiguredTab?.(tab.id)
+      tab.preview = false
     }
   }
 
@@ -257,7 +258,7 @@ export class TabHost {
   ): T {
     const existing = this.documentResources.get(documentId)
     if (existing) return existing.resource as T
-    const handle = this.resources.acquire(identity, factory)
+    const handle = this.resources.acquire(identity, factory, true)
     this.documentResources.set(documentId, handle as EditorResourceHandle<AnyEditorResource>)
     const resource = handle.resource
     if (resource.kind === 'document') {

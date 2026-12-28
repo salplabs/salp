@@ -1,7 +1,7 @@
 import type { EditorPanelCachePort } from '~/workbench/panels/editorPanelLayoutCache'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import type { IdeLspWorkspace } from '~/workbench/lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import type { FlowQuickAddContext } from '../flowQuickAdd'
 import type { FlowPendingPort } from './connections'
 
@@ -17,7 +17,7 @@ export type FlowEditorWorkspaceProps = {
   filePath: string
   parseJsonc?: (source: string) => Promise<unknown> | unknown
   lspConnection?: LanguageServerConnection | null
-  lspWorkspace?: IdeLspWorkspace | null
+  lspClient?: IdeLanguageClient | null
   lspUri?: string | null
   onOpenSource?: () => void
   onStateChange?: (state: unknown) => void

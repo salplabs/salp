@@ -1,4 +1,4 @@
-import type { EditorView } from '@codemirror/view'
+import type { EditorView } from '@salpland/code-editor'
 import type { JSX } from '@solidjs/web'
 
 const GUTTER = 8
@@ -23,19 +23,13 @@ export function editorPanelAnchorBox(
   panelHeight = FALLBACK_HEIGHT,
   offset?: { dx: number; dy: number }
 ): EditorPanelAnchorBox | null {
-  let coords: { left: number; right: number; top: number; bottom: number } | null
-  try {
-    coords = view.coordsAtPos(Math.max(0, Math.min(anchor, view.state.doc.length)))
-  } catch {
-    // jsdom and detached editors cannot measure caret boxes.
-    return null
-  }
+  let coords = view.boxOf(Math.max(0, Math.min(anchor, view.model.text.length)))
   if (!coords) return null
   if (offset) {
     // Open at the pointer: a zero-height caret box at the pointer, shifted with the anchored position.
     const x = coords.left + offset.dx
     const y = coords.bottom + offset.dy
-    coords = { left: x, right: x, top: y, bottom: y }
+    coords = { left: x, top: y, bottom: y }
   }
   const box = host.getBoundingClientRect()
   if (box.width <= 0 || box.height <= 0) return null

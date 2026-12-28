@@ -1,5 +1,5 @@
 import { isProjectTypesPath } from '@salpland/ide-runtime/protocol'
-import { languageFromPath } from '~/workbench/codemirror/editorLanguage'
+import { languageFromPath } from '~/workbench/codeEditor/editorLanguage'
 import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
 import {
   createAudioSession,
@@ -8,7 +8,6 @@ import {
 } from '~/workbench/editor/editorSessionFactories'
 import { emptyActionAdapter } from '~/workbench/editor/editorActionAdapters'
 import type { EditorPaneDefinition } from '~/workbench/editor/editorRegistry'
-import { documentResourceFor } from '~/workbench/editor/editorBindings'
 import {
   agentEditorDefinition,
   agentReviewEditorDefinition
@@ -29,7 +28,7 @@ export const workbenchEditorDefinitions: EditorPaneDefinition[] = [
   extensionTabDefinition,
   {
     type: 'file',
-    createViewState: () => ({ cursor: { line: 1, column: 1 }, scrollTop: 0, scrollLeft: 0 }),
+    createViewState: () => ({ cursor: { line: 1, column: 1 } }),
     createSession: createFileSession,
     recovery: {
       restoreTab: (stored, context) => {
@@ -47,11 +46,8 @@ export const workbenchEditorDefinitions: EditorPaneDefinition[] = [
       const tab = context.tab.kind === 'file' ? context.tab : null
       return {
         documentKey: tab?.id ?? '',
-        modelValue: documentResourceFor(context)?.source.value ?? '',
         language: tab ? languageFromPath(tab.path) : 'plaintext',
         readonly: context.readonly || Boolean(tab && isProjectTypesPath(tab.path)),
-        colorMode: context.colorMode,
-        theme: context.theme,
         lspClient: context.lspClient,
         lspConnection: context.lspConnection,
         lspUri: context.lspUri,
@@ -98,7 +94,7 @@ export const workbenchEditorDefinitions: EditorPaneDefinition[] = [
   },
   {
     type: 'diff',
-    createViewState: () => ({ scrollTop: 0, scrollLeft: 0 }),
+    createViewState: () => ({}),
     createSession: createDiffSession,
     actionAdapter: emptyActionAdapter as EditorActionAdapter<unknown>,
     getProps: context => {

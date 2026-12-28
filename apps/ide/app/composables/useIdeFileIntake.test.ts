@@ -553,11 +553,11 @@ function dropEvent(types: string[] = ['Files']): DragEvent {
   return event as DragEvent
 }
 
-it('opens a file dropped onto CodeMirror before its input handler can insert the file text', async () => {
+it('opens a file dropped onto the code editor before its input handler can insert the file text', async () => {
   const f = setup(false)
   const input = file('dropped.json')
   vi.mocked(filesFromDrop).mockResolvedValue([input])
-  const surface = dropSurface('cm-editor')
+  const surface = dropSurface('salp-code')
   const insertFileText = vi.fn((event: Event) => event.preventDefault())
   surface.addEventListener('drop', insertFileText)
   const event = dropEvent()
@@ -587,7 +587,7 @@ it('keeps delayed drop handles tied to the project that received the drop', asyn
   const f = setup()
   const handles = Promise.withResolvers<OpenedFile[]>()
   vi.mocked(filesFromDrop).mockReturnValueOnce(handles.promise)
-  const surface = dropSurface('cm-editor')
+  const surface = dropSurface('salp-code')
   surface.dispatchEvent(dropEvent())
   const next = { ...f.opened, id: 'other' }
   f.workspace.select(() => next)
@@ -619,9 +619,9 @@ it('keeps Explorer drop handlers in control of their selected import directory',
   )
 })
 
-it('leaves internal text drags inside CodeMirror with its input handler', () => {
+it('leaves internal text drags inside the code editor with its input handler', () => {
   const f = setup(false)
-  const surface = dropSurface('cm-editor')
+  const surface = dropSurface('salp-code')
   const moveSelection = vi.fn((event: Event) => event.preventDefault())
   surface.addEventListener('drop', moveSelection)
   surface.dispatchEvent(dropEvent(['text/plain']))
@@ -632,7 +632,7 @@ it('leaves internal text drags inside CodeMirror with its input handler', () => 
 
 it('removes the editor drop interception when its intake component unmounts', () => {
   const f = setup(false)
-  const surface = dropSurface('cm-editor')
+  const surface = dropSurface('salp-code')
   const editorDrop = vi.fn()
   surface.addEventListener('drop', editorDrop)
   f.wrapper.unmount()
@@ -644,7 +644,7 @@ it('removes the editor drop interception when its intake component unmounts', ()
 
 it('leaves in-page drags that WebKit reports as Files with their own drop targets', async () => {
   setup(false)
-  const surface = dropSurface('cm-editor')
+  const surface = dropSurface('salp-code')
   surface.parentElement!.setAttribute('data-salp-editor-group', 'text')
   const dropTab = vi.fn((event: Event) => event.preventDefault())
   surface.addEventListener('drop', dropTab)
@@ -747,7 +747,7 @@ it('imports an archive dropped on a modal dialog that makes the library inert', 
 it('opens editor drops without asking whether to import them', async () => {
   const f = setup()
   vi.mocked(filesFromDrop).mockResolvedValue([file('loose.json')])
-  dropSurface('cm-editor').dispatchEvent(dropEvent())
+  dropSurface('salp-code').dispatchEvent(dropEvent())
   await vi.waitFor(() => expect(f.open).toHaveBeenCalled())
   expect(f.fs.writeBytes).not.toHaveBeenCalled()
 })
@@ -759,7 +759,7 @@ it('opens a dropped file where the split monitor last hovered, then tabs the res
   const monitor = dnd.installFileDropMonitor({})
   dnd.salpDropHover[1](() => ({ groupId: 'g1', mode: 'after' }))
   flush()
-  dropSurface('cm-editor').dispatchEvent(dropEvent())
+  dropSurface('salp-code').dispatchEvent(dropEvent())
   await vi.waitFor(() => expect(f.open).toHaveBeenCalledTimes(2))
   expect((f.open.mock.calls as unknown[][])[0]![1]).toEqual({ groupId: 'g1', mode: 'after' })
   expect((f.open.mock.calls as unknown[][])[1]![1]).toEqual({ groupId: 'g1', mode: 'open' })
@@ -770,7 +770,7 @@ it('opens a dropped file where the split monitor last hovered, then tabs the res
 
 it('leaves composer drops inside editor groups to the composer', async () => {
   const f = setup()
-  const surface = dropSurface('cm-editor')
+  const surface = dropSurface('salp-code')
   surface.parentElement!.setAttribute('data-salp-editor-group', 'agent')
   surface.setAttribute('data-salp-drop-zone', 'composer')
   const consume = vi.fn((event: Event) => {

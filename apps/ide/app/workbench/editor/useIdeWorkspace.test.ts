@@ -1,3 +1,4 @@
+import { Text } from '@salpland/code-editor/document'
 import { createResourceCollection } from '../resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo, createSignal } from '@solidjs/signals'
@@ -9,6 +10,7 @@ import {
 } from '../../composables/useDirtyWorkspaceGuard'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { createDocumentResource, createProjectDocumentResource } from '../resources/editorResources'
+import type { DocumentResource } from '../resources/editorResourceTypes'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { hasPendingResourceWork, trackResourceWork } from '../resources/resourcePendingWork'
@@ -553,17 +555,66 @@ describe('useIdeWorkspace', () => {
       { path: 'BP/demo.jsonc', content: '{ /* comment */ "value": 1 }' }
     ])
     const document = workspace.getByPath('BP/demo.jsonc')!
-
-    await workspace.getResource(document.path)!.flush()
-    expect(workspace.getResource(document.path)!.parsed.value).toBeNull()
+    const { resource, release } = workspace.resources.acquire(
+      workspace.getResource(document.path)!.identity,
+      (): DocumentResource<unknown> => {
+        throw new Error('The document has a resource already.')
+      }
+    )
+    expect(resource).toBe(workspace.getResource(document.path))
+    await resource.flush()
+    expect(resource.parsed.value).toBeNull()
 
     workspace.configureDocuments({
       parseJsonc: source => ({ value: source.includes('1') ? 1 : 0 })
     })
-    await workspace.getResource(document.path)!.flush()
+    await resource.flush()
 
-    expect(workspace.getResource(document.path)!.parsed.value).toEqual({ value: 1 })
-    expect(workspace.getResource(document.path)!.dirty.value).toBe(false)
+    expect(resource.parsed.value).toEqual({ value: 1 })
+    expect(resource.dirty.value).toBe(false)
+    release()
+  })
+
+  it('parses a document only while someone needs more than its text', async () => {
+    const workspace = useIdeWorkspace()
+    const parseJsonc = vi.fn((source: string) => JSON.parse(source))
+    workspace.configureDocuments({ parseJsonc })
+    workspace.openInBackground({ path: 'BP/demo.json', content: '{"value":1}' })
+    const resource = workspace.getResource('BP/demo.json')!
+    const type = (from: number, to: number, text: string) =>
+      resource.document.edit({ changes: [{ from, to, insert: Text.of(text) }] })
+    type(9, 10, '2')
+    await resource.flush()
+    expect(resource.source.value).toBe('{"value":2}')
+    expect(parseJsonc).not.toHaveBeenCalled()
+
+    // A structured edit still gets the value of the current text.
+    await resource.transform((_, parsed) => {
+      expect(parsed).toEqual({ value: 2 })
+      return null
+    })
+    type(9, 10, '3')
+    await resource.flush()
+
+    const { release } = workspace.resources.acquire(
+      resource.identity,
+      (): DocumentResource<unknown> => {
+        throw new Error('The document has a resource already.')
+      }
+    )
+    expect(resource.snapshot()).toMatchObject({ parsed: null, loading: true })
+    await resource.flush()
+    expect(resource.snapshot()).toMatchObject({ parsed: { value: 3 }, loading: false })
+    type(9, 11, '')
+    await resource.flush()
+    expect(resource.snapshot().sourceError).toBeTruthy()
+
+    release()
+    const { length } = parseJsonc.mock.calls
+    type(9, 9, '4}')
+    await resource.flush()
+    expect(parseJsonc).toHaveBeenCalledTimes(length)
+    expect(resource.snapshot().sourceError).toBeNull()
   })
 
   it('hydrates document metadata from a preview-created source resource', async () => {

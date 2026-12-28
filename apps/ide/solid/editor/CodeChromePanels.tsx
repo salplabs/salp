@@ -1,34 +1,30 @@
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
 import { Alert, Surface } from '@salpland/ui'
-import {
-  dismissEditorMessage,
-  setEditorPanelsInset
-} from '../../app/workbench/codemirror/editorPanels'
 import type { EditorCodeState } from './contracts'
 import { CodeSearch } from './CodeSearch'
 import { CodeDialogs } from './CodeDialogs'
-import '../../app/workbench/codemirror/editorOverlays.css'
 
 type EditorPanels = NonNullable<EditorCodeState['panels']>
 
-/** Lazy-loaded CodeMirror overlay chrome (search, dialogs, panel inset); off the cold shell graph. */
+/** Lazy-loaded overlays of the code editor (search, dialogs, panel inset); off the cold shell graph. */
 export function CodeChromePanels(props: {
   panels: () => EditorPanels | null
   host: () => HTMLDivElement | undefined
 }) {
   let overlay: HTMLDivElement | undefined
+  /** Stays the same while the editor does, although every change is a new snapshot. */
+  const controller = createMemo(() => props.panels()?.panels)
   createEffect(
-    () => ({ panels: props.panels(), node: overlay }),
+    () => ({ panels: controller(), node: overlay }),
     ({ panels, node }) => {
       if (!panels) return
-      const sync = () =>
-        setEditorPanelsInset(panels.view, node ? node.offsetTop + node.offsetHeight : 0)
+      const sync = () => panels.setInset(node ? node.offsetTop + node.offsetHeight : 0)
       const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync)
       if (node) observer?.observe(node)
       sync()
       return () => {
         observer?.disconnect()
-        setEditorPanelsInset(panels.view, 0)
+        panels.setInset(0)
       }
     }
   )
@@ -43,8 +39,8 @@ export function CodeChromePanels(props: {
         <Show when={props.panels()}>
           {panels => (
             <>
-              <Show when={panels().search && panels().view} keyed>
-                {view => {
+              <Show when={panels().search && panels().panels} keyed>
+                {controller => {
                   // Controlled inputs can read their final value while the panel closes.
                   const search = () => props.panels()?.search
                   const initial = untrack(search)!
@@ -53,7 +49,7 @@ export function CodeChromePanels(props: {
                   )
                   return (
                     <Surface variant="floating">
-                      <CodeSearch view={view} model={model()} />
+                      <CodeSearch panels={controller} model={model()} />
                     </Surface>
                   )
                 }}
@@ -72,7 +68,7 @@ export function CodeChromePanels(props: {
                     }
                     description={<span class="whitespace-pre-wrap">{message().message}</span>}
                     closeLabel="Dismiss message"
-                    onClose={() => dismissEditorMessage(panels().view, message().id)}
+                    onClose={() => panels().panels.dismissMessage(message().id)}
                   />
                 )}
               </For>

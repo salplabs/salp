@@ -36,7 +36,7 @@ export const textureEditorDefinitions: EditorPaneDefinition[] = [
           context.actions.emit({ type: 'open-path', path, preview: false }),
         footerHints: context.actions.footerHints,
         lspConnection: context.lspConnection,
-        lspWorkspace: context.lspWorkspace
+        lspClient: context.lspClient
       }
     }
   }

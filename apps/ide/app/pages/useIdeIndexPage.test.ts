@@ -47,10 +47,10 @@ it('runs app chords from the page but not from form fields, and leaves editor ch
   const page = scope.run(useIdeIndexPage)
   const input = document.createElement('input')
   const editor = document.createElement('div')
-  editor.className = 'cm-editor'
-  editor.innerHTML = '<div class="cm-content" tabindex="0"></div><input>'
+  editor.className = 'salp-code'
+  editor.innerHTML = '<div class="salp-code-content" tabindex="0"></div><input>'
   document.body.append(input, editor)
-  const content = editor.querySelector('.cm-content')!
+  const content = editor.querySelector('.salp-code-content')!
   const press = (target: Element, key: string, init: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
     target.dispatchEvent(event)

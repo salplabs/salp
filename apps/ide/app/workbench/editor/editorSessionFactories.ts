@@ -14,9 +14,11 @@ let previewResourceSequence = 0
 /** Shared helpers for feature-owned session factories registered at composition root. */
 export function createSessionTools(context: EditorSessionFactoryContext) {
   const { resources, services } = context
-  const acquire = <T extends AnyEditorResource>(key: string, factory: () => T) => {
-    return resources.acquire(key, factory)
-  }
+  const acquire = <T extends AnyEditorResource>(
+    key: string,
+    factory: () => T,
+    readsTextOnly?: boolean
+  ) => resources.acquire(key, factory, readsTextOnly)
 
   const readExternalText = async (path: string) =>
     services.readExternalText
@@ -35,33 +37,38 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
     load?: (path: string) => Promise<string | undefined>,
     revert?: (path: string) => Promise<string | undefined>,
     /** The file may not exist yet; saving it creates it. */
-    optional = false
+    optional = false,
+    readsTextOnly = false
   ) => {
     const identity = `document:${parser}:${normalizeDocumentPath(path)}`
-    const handle = acquire(identity, () => {
-      let currentPath = path
-      const resource = createProjectDocumentResource<unknown>({
-        identity,
-        path: () => currentPath,
-        parse: async source => await parse(source),
-        load: () => (load ?? readExternalText)(currentPath),
-        revert: () => (revert ?? readExternalText)(currentPath),
-        optional,
-        services: {
-          publishOverlay: (path, source, dirty) => services.publishOverlay?.(path, source, dirty),
-          saveText: (path, source) => {
-            if (!services.saveText) throw new Error('Text saving is not available.')
-            return services.saveText(path, source)
-          },
-          readExternalText
+    const handle = acquire(
+      identity,
+      () => {
+        let currentPath = path
+        const resource = createProjectDocumentResource<unknown>({
+          identity,
+          path: () => currentPath,
+          parse: async source => await parse(source),
+          load: () => (load ?? readExternalText)(currentPath),
+          revert: () => (revert ?? readExternalText)(currentPath),
+          optional,
+          services: {
+            publishOverlay: (path, source, dirty) => services.publishOverlay?.(path, source, dirty),
+            saveText: (path, source) => {
+              if (!services.saveText) throw new Error('Text saving is not available.')
+              return services.saveText(path, source)
+            },
+            readExternalText
+          }
+        })
+        resource.remapPath = (from, to) => {
+          const suffix = documentPathSuffix(currentPath, from)
+          if (suffix !== null) currentPath = `${to}${suffix}`
         }
-      })
-      resource.remapPath = (from, to) => {
-        const suffix = documentPathSuffix(currentPath, from)
-        if (suffix !== null) currentPath = `${to}${suffix}`
-      }
-      return resource
-    })
+        return resource
+      },
+      readsTextOnly
+    )
     return handle
   }
   const previewResource = (kind: string, path: string, variant = 'runtime') => {
@@ -115,7 +122,11 @@ export function createFileSession(context: EditorSessionFactoryContext): EditorS
   const handle = sourceResource(
     context.tab.path,
     parser,
-    parser === 'json' ? parseJson : source => source
+    parser === 'json' ? parseJson : source => source,
+    undefined,
+    undefined,
+    false,
+    true
   )
   return { resources: [handle] }
 }

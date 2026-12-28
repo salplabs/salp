@@ -3,10 +3,7 @@ import type { Accessor } from '@solidjs/signals'
 import type { FlowLocalState, FlowDraftNode, FlowLayout } from '@salpland/editor-flow'
 import { cloneFlowLayout } from '../flowLayoutReconcile'
 import { commitFlowLayout, revertFlowLayout } from '../flowLayoutPersistence'
-import {
-  closeHeadlessLspDocument,
-  type HeadlessLspDocumentState
-} from '~/workbench/lsp/headlessLspDocument'
+import type { HeadlessLspDocument } from '~/workbench/lsp/headlessLspDocument'
 import type { FlowEditingSession } from '../flowTransactions'
 import { flowError } from './errors'
 import type { FlowEditorWorkspaceProps } from './createFlowController'
@@ -42,8 +39,8 @@ export type Dependencies = {
   parseLayout: () => void
   parseSource: (source?: string) => Promise<void>
   cancelConnection: () => void
-  externalDocument: HeadlessLspDocumentState
-  scratchDocument: HeadlessLspDocumentState
+  externalDocument: HeadlessLspDocument | null
+  scratchDocument: HeadlessLspDocument | null
 }
 export function createFlowPersistence(deps: Dependencies) {
   async function persistTransientState(): Promise<boolean> {
@@ -134,8 +131,9 @@ export function createFlowPersistence(deps: Dependencies) {
   function beforeClose() {
     deps.closing = true
     deps.cancelConnection()
-    deps.externalDocument = closeHeadlessLspDocument(deps.externalDocument)
-    deps.scratchDocument = closeHeadlessLspDocument(deps.scratchDocument)
+    deps.externalDocument?.release()
+    deps.scratchDocument?.release()
+    deps.externalDocument = deps.scratchDocument = null
   }
   return { persistTransientState, flush, revert, beforeClose }
 }

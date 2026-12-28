@@ -1,10 +1,20 @@
 import { createEffect, createMemo, createSignal, Errored, Loading, untrack } from 'solid-js'
 import { Alert, LoadingState } from '@salpland/ui'
-import type { EditorView } from '@codemirror/view'
-import type { TextDiffInput } from '../../../app/workbench/editor/textDiffView'
+import type { DiffView } from '@salpland/code-editor/diff'
+
+export interface TextDiffProps {
+  readonly path: string
+  readonly original: string
+  readonly modified: string
+  /** Lets the user comment on lines of the modified text. Lines count from 1. */
+  onComment?(line: number, text: string): void
+}
+
+const loadDiff = () => import('../../../app/workbench/codeEditor/textDiff')
+const normalized = (text: string) => (text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text)
 
 /** Shared native readonly comparison used by Git and Agent change reviews. */
-export function TextDiff(props: TextDiffInput) {
+export function TextDiff(props: TextDiffProps) {
   return (
     <Errored
       fallback={reason => (
@@ -17,57 +27,44 @@ export function TextDiff(props: TextDiffInput) {
     </Errored>
   )
 }
-function Comparison(props: TextDiffInput) {
-  const renderer = createMemo(() => import('../../../app/workbench/editor/textDiffView'))
+
+function Comparison(props: TextDiffProps) {
+  const diff = createMemo(loadDiff)
+  const original = createMemo(() => normalized(props.original))
+  const modified = createMemo(() => normalized(props.modified))
   const [target, setTarget] = createSignal<HTMLDivElement | undefined>(undefined, {
     ownedWrite: true
   })
-  const [binding, setBinding] = createSignal<{
-    view: EditorView
-    update: typeof import('../../../app/workbench/editor/textDiffView').updateTextDiffView
-  } | null>(null)
+  let view: DiffView | undefined
   createEffect(
-    () => ({ target: target(), path: props.path, renderer: renderer() }),
-    input => {
-      if (!input.target) return
-      const current = {
-        view: input.renderer.createTextDiffView(
-          input.target,
-          untrack(() => ({
-            path: props.path,
-            original: props.original,
-            modified: props.modified,
-            // Read per comment, so a caller's new handler needs no new view.
-            ...(props.onComment
-              ? { onComment: (line: number, text: string) => props.onComment?.(line, text) }
-              : {})
-          }))
-        ),
-        update: input.renderer.updateTextDiffView
-      }
-      setBinding(current)
+    () => ({ target: target(), path: props.path, diff: diff() }),
+    ({ target, path, diff }) => {
+      if (!target) return
+      const created = (view = untrack(() =>
+        diff.createTextDiff(
+          target,
+          path,
+          original(),
+          modified(),
+          // Read per comment, so a new handler needs no new view.
+          props.onComment && ((line, text) => props.onComment?.(line, text))
+        )
+      ))
       return () => {
-        setBinding(null)
-        current.view.destroy()
+        if (view === created) view = undefined
+        created.dispose()
       }
     }
   )
   createEffect(
-    () => ({
-      current: binding(),
-      path: props.path,
-      original: props.original,
-      modified: props.modified
-    }),
-    ({ current, ...input }) => {
-      current?.update(current.view, input)
-    }
+    () => [original(), modified()] as const,
+    ([original, modified]) => view?.update(original, modified)
   )
   return (
     <div
       ref={setTarget}
       aria-label="Text comparison"
-      class="min-h-0 flex-1 overflow-auto outline-none [&_.cm-editor]:h-full [&_.cm-editor]:min-h-0 [&_.cm-scroller]:overflow-auto [&_.cm-scroller]:font-mono [&_.cm-scroller]:text-xs"
+      class="min-h-0 flex-1 overflow-hidden outline-none"
     />
   )
 }

@@ -63,7 +63,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
             readonly: incoming.readonly,
             parseJsonc: incoming.parseJsonc,
             lspConnection: incoming.lspConnection,
-            lspWorkspace: incoming.lspWorkspace,
+            lspClient: incoming.lspClient,
             lspUri: incoming.lspUri
           }
         },
@@ -86,11 +86,8 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
             return {
               modelValue: '',
               language,
-              boundToDocumentResource: false,
               documentKey: `${key}:field:${pointer}`,
               filePath: props.filePath,
-              colorMode: context?.colorMode,
-              theme: context?.theme,
               fontSize: context?.fontSize,
               tabSize: context?.tabSize,
               indentSpaces: context?.indentSpaces,

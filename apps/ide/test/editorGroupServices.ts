@@ -25,6 +25,7 @@ export function editorGroupServices(): EditorGroupServices {
     getCodeState: () => ({ panels: null, error: null }),
     subscribeCode: () => () => {},
     codeMenu: () => [],
-    runCodeMenu: vi.fn()
+    runCodeMenu: vi.fn(),
+    codeDetail: () => undefined
   }
 }

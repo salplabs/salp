@@ -105,7 +105,7 @@ export const flowEditorDefinition: EditorPaneDefinition = {
       readonly: context.readonly,
       filePath: tab?.path ?? '',
       lspConnection: context.lspConnection,
-      lspWorkspace: context.lspWorkspace,
+      lspClient: context.lspClient,
       lspUri: context.lspUri,
       parseJsonc: context.parseJsonc,
       onOpenSource: tab?.path

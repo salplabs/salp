@@ -1,4 +1,4 @@
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
 import type { EditorPanelCachePort } from '../../../app/workbench/panels/editorPanelLayoutCache'
@@ -16,7 +16,7 @@ export type CanonicalFeatureModel<P extends object> = NativeFeatureModel<
     panelCache?: EditorPanelCachePort
     emit(name: string, ...args: unknown[]): void
     setLocale(locale: string): void
-    codeOptions(): Partial<CodeMirrorRuntimeInput>
+    codeOptions(): Partial<CodeEditorInput>
     connect(handle: EditorPaneHandle, layout: EditorPanelLayoutModel | undefined): () => void
   }
 >

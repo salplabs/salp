@@ -31,7 +31,7 @@ test('permits Solid, neutral modules, and legacy names without a Vue dependency'
       '/repo/node_modules/.pnpm/solid-js@2.0.0-rc.16/node_modules/solid-js/dist/solid.js',
       '/repo/node_modules/@solidjs/web/dist/web.js',
       '/repo/apps/ide/solid/main.tsx',
-      '/repo/apps/ide/app/workbench/codemirror/vueRuntimePorts.ts',
+      '/repo/apps/ide/app/workbench/codeEditor/vueRuntimePorts.ts',
       '/repo/packages/ide-runtime/src/browser.ts'
     ]),
     []

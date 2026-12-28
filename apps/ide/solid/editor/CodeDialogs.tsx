@@ -13,17 +13,14 @@ import {
   Surface,
   ToolbarButton
 } from '@salpland/ui'
-import {
-  closeEditorDialog,
-  editorPanelIsAnchored,
-  runEditorListItem,
-  type EditorPanelsSnapshot,
-  type EditorPrompt,
-  type EditorList,
-  type EditorListItem,
-  type EditorActions
-} from '../../app/workbench/codemirror/editorPanels'
-import type { EditorView } from '@codemirror/view'
+import type {
+  EditorDialog,
+  EditorList,
+  EditorListItem,
+  EditorPanels,
+  EditorPanelsSnapshot,
+  EditorPrompt
+} from '../../app/workbench/codeEditor/panels'
 import { resolveFileIcon } from '../../app/utils/packAppearance'
 import { editorPanelAnchorBox, editorPanelAnchorStyle } from './editorPanelAnchor'
 import { CodeActionMenu } from './CodeActionMenu'
@@ -72,7 +69,7 @@ function Hints(props: { select: string; navigate?: boolean }) {
 }
 
 /** Inputs behave like VS Code's quick input: one field, live validation, Enter and Escape instead of buttons. */
-function Prompt(props: { prompt: EditorPrompt; view: EditorView }) {
+function Prompt(props: { prompt: EditorPrompt; panels: EditorPanels }) {
   // The dialog id owns the field. Remapping its anchor must not reset or select the draft.
   const field = untrack(() => props.prompt.field)
   const [value, setValue] = createSignal(field?.value ?? '')
@@ -100,7 +97,7 @@ function Prompt(props: { prompt: EditorPrompt; view: EditorView }) {
       class="flex flex-col gap-2 p-2 text-xs"
       onSubmit={event => {
         event.preventDefault()
-        if (!error() && (!field || value().trim())) closeEditorDialog(props.view, value().trim())
+        if (!error() && (!field || value().trim())) props.panels.closeDialog(value().trim())
       }}
     >
       <Show
@@ -115,7 +112,7 @@ function Prompt(props: { prompt: EditorPrompt; view: EditorView }) {
                   label="Close"
                   size="xs"
                   variant="ghost"
-                  onClick={() => closeEditorDialog(props.view)}
+                  onClick={() => props.panels.closeDialog()}
                 />
               }
             />
@@ -125,7 +122,7 @@ function Prompt(props: { prompt: EditorPrompt; view: EditorView }) {
                 label="Cancel"
                 variant="ghost"
                 size="sm"
-                onClick={() => closeEditorDialog(props.view)}
+                onClick={() => props.panels.closeDialog()}
               />
               <Button type="submit" label={props.prompt.submit} size="sm" />
             </div>
@@ -156,7 +153,7 @@ function Prompt(props: { prompt: EditorPrompt; view: EditorView }) {
   )
 }
 
-function ResultList(props: { list: EditorList; view: EditorView }) {
+function ResultList(props: { list: EditorList; panels: EditorPanels }) {
   const [query, setQuery] = createSignal('')
   const all = createMemo(() =>
     props.list.items.map((item, index) => ({
@@ -188,7 +185,7 @@ function ResultList(props: { list: EditorList; view: EditorView }) {
       closeOnSelect={false}
       onSelect={id => {
         const item = items().find(candidate => candidate.id === id)
-        if (item) runEditorListItem(props.view, item)
+        if (item) void props.panels.runItem(item)
       }}
       class="flex flex-col text-xs"
     >
@@ -200,7 +197,7 @@ function ResultList(props: { list: EditorList; view: EditorView }) {
             label="Close"
             size="xs"
             variant="ghost"
-            onClick={() => closeEditorDialog(props.view)}
+            onClick={() => props.panels.closeDialog()}
           />
         }
       />
@@ -260,10 +257,7 @@ function ResultList(props: { list: EditorList; view: EditorView }) {
   )
 }
 
-function DialogBody(props: {
-  dialog: EditorActions | EditorPrompt | EditorList
-  view: EditorView
-}) {
+function DialogBody(props: { dialog: EditorDialog; panels: EditorPanels }) {
   // Key each body on dialog id so a replacement prompt/list remounts instead of
   // keeping the previous field value or command-list highlight.
   return (
@@ -272,20 +266,16 @@ function DialogBody(props: {
       keyed
       fallback={
         <Show when={props.dialog.kind === 'list' ? props.dialog.id : false} keyed>
-          <ResultList list={props.dialog as EditorList} view={props.view} />
+          <ResultList list={props.dialog as EditorList} panels={props.panels} />
         </Show>
       }
     >
-      <Prompt prompt={props.dialog as EditorPrompt} view={props.view} />
+      <Prompt prompt={props.dialog as EditorPrompt} panels={props.panels} />
     </Show>
   )
 }
 
-function DialogSurface(props: {
-  dialog: EditorActions | EditorPrompt | EditorList
-  view: EditorView
-  class?: string
-}) {
+function DialogSurface(props: { dialog: EditorDialog; panels: EditorPanels; class?: string }) {
   return (
     <Surface
       variant="floating"
@@ -294,18 +284,18 @@ function DialogSurface(props: {
         if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
-          closeEditorDialog(props.view)
+          props.panels.closeDialog()
         }
       }}
     >
-      <DialogBody dialog={props.dialog} view={props.view} />
+      <DialogBody dialog={props.dialog} panels={props.panels} />
     </Surface>
   )
 }
 
 function AnchoredDialog(props: {
-  dialog: EditorActions | EditorPrompt | EditorList
-  view: EditorView
+  dialog: EditorDialog
+  panels: EditorPanels
   anchor: number
   host: HTMLElement | undefined
 }) {
@@ -314,8 +304,9 @@ function AnchoredDialog(props: {
   })
   let panel: HTMLDivElement | undefined
   createEffect(
-    () => ({ dialog: props.dialog, anchor: props.anchor, host: props.host, view: props.view }),
-    ({ dialog, anchor, host, view }) => {
+    () => ({ dialog: props.dialog, anchor: props.anchor, host: props.host, panels: props.panels }),
+    ({ dialog, anchor, host, panels }) => {
+      const { view } = panels
       if (!host) {
         setStyle(undefined)
         return
@@ -344,16 +335,16 @@ function AnchoredDialog(props: {
       // Like VS Code, a click anywhere else dismisses the popover without stealing focus from the click.
       const dismiss = (event: PointerEvent) => {
         if (event.target instanceof Node && !panel?.contains(event.target))
-          closeEditorDialog(view, null, undefined, false)
+          panels.closeDialog(null, { keepsFocus: true })
       }
       document.addEventListener('pointerdown', dismiss, true)
-      view.scrollDOM.addEventListener('scroll', sync, { passive: true })
+      view.dom.addEventListener('scroll', sync, { passive: true })
       const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync)
       observer?.observe(host)
       if (panel) observer?.observe(panel)
       return () => {
         document.removeEventListener('pointerdown', dismiss, true)
-        view.scrollDOM.removeEventListener('scroll', sync)
+        view.dom.removeEventListener('scroll', sync)
         observer?.disconnect()
       }
     }
@@ -368,7 +359,7 @@ function AnchoredDialog(props: {
     >
       <DialogSurface
         dialog={props.dialog}
-        view={props.view}
+        panels={props.panels}
         class="max-h-[inherit] overflow-y-auto"
       />
     </div>
@@ -390,7 +381,7 @@ export function CodeDialogs(props: {
   const dialog = createMemo(() => {
     const current = props.panels.dialog
     if (!current || current.kind === 'actions') return null
-    const anchored = editorPanelIsAnchored(current)
+    const anchored = current.anchor !== null
     if (props.mode === 'anchored') return anchored ? current : null
     if (props.mode === 'stack') return anchored ? null : current
     return current
@@ -398,18 +389,18 @@ export function CodeDialogs(props: {
   return (
     <>
       <Show when={actions()} keyed>
-        {current => <CodeActionMenu actions={current} view={props.panels.view} />}
+        {current => <CodeActionMenu actions={current} panels={props.panels.panels} />}
       </Show>
       <Show when={dialog()}>
         {current => (
           <Show
-            when={props.mode === 'anchored' && editorPanelIsAnchored(current()) ? current() : null}
-            fallback={<DialogSurface dialog={current()} view={props.panels.view} />}
+            when={props.mode === 'anchored' && current().anchor !== null ? current() : null}
+            fallback={<DialogSurface dialog={current()} panels={props.panels.panels} />}
           >
             {anchored => (
               <AnchoredDialog
                 dialog={anchored()}
-                view={props.panels.view}
+                panels={props.panels.panels}
                 anchor={anchored().anchor as number}
                 host={props.host}
               />

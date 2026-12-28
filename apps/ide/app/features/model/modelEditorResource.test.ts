@@ -474,7 +474,7 @@ describe('Model Studio resource', () => {
     handle.release()
   })
 
-  it('propagates CodeMirror document commits through reactive dependencies', async () => {
+  it('propagates code editor document commits through reactive dependencies', async () => {
     const store = new EditorResourceRegistry()
     const factory = documentFactory(store, { 'RP/models/cow.geo.json': 'geometry 1' })
     const document = factory('RP/models/cow.geo.json')

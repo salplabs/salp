@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatOnSaveEnabled, formatSnapshotIsCurrent, normalizeSaveSource } from './formatOnSave'
+import { formatOnSaveEnabled } from './formatOnSave'
 
 describe('format-on-save policy', () => {
   it('keeps supported document preferences independent', () => {
@@ -23,16 +23,5 @@ describe('format-on-save policy', () => {
       })
     ).toBe(false)
     expect(formatOnSaveEnabled('BP/scripts/main.ts', { json: true, jsonc: true })).toBe(false)
-  })
-
-  it('rejects a formatter result when either snapshot changed', () => {
-    expect(formatSnapshotIsCurrent('{}', '{}', '{}')).toBe(true)
-    expect(formatSnapshotIsCurrent('{}', '{\n}', '{}')).toBe(false)
-    expect(formatSnapshotIsCurrent('{}', '{}', '{\n}')).toBe(false)
-    expect(formatSnapshotIsCurrent('{}', undefined, '{}')).toBe(false)
-  })
-
-  it('normalizes line endings to match CodeMirror/LSP snapshots', () => {
-    expect(normalizeSaveSource('{\r\n  "a": 1\r}')).toBe('{\n  "a": 1\n}')
   })
 })

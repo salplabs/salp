@@ -1,12 +1,12 @@
 import { createMemo } from 'solid-js'
 import { AnchoredMenu, type MenuItem } from '@salpland/ui'
-import type { EditorView } from '@codemirror/view'
-import {
-  closeEditorDialog,
-  type EditorActions,
-  type EditorPanelAction
-} from '../../app/workbench/codemirror/editorPanels'
-import { cursorDetail } from './CodeContextMenu'
+import { mainRange } from '@salpland/code-editor/document'
+import type {
+  EditorActions,
+  EditorPanelAction,
+  EditorPanels
+} from '../../app/workbench/codeEditor/panels'
+import { cursorDetail } from '../../app/workbench/codeEditor/cursorDetail'
 
 // LSP kinds are dotted; the most specific prefix names the group, like VS Code's code action menu.
 const KINDS: readonly (readonly [prefix: string, label: string, icon: string])[] = [
@@ -57,12 +57,12 @@ export function codeActionGroups(actions: readonly EditorPanelAction[]): {
 }
 
 /** The code action menu at the caret: grouped by kind, preferred fix first and focused. */
-export function CodeActionMenu(props: { actions: EditorActions; view: EditorView }) {
+export function CodeActionMenu(props: { actions: EditorActions; panels: EditorPanels }) {
   const menu = createMemo(() => codeActionGroups(props.actions.actions))
   const at = createMemo(() => {
-    const { view, actions } = props
-    const pos = actions.anchor ?? view.state.selection.main.head
-    const coords = view.coordsAtPos(pos)
+    const { actions } = props
+    const { view } = props.panels
+    const coords = view.boxOf(actions.anchor ?? mainRange(view.model.selection).head)
     if (!coords) {
       const box = view.dom.getBoundingClientRect()
       return { x: box.left + 8, y: box.top + 8 }
@@ -78,14 +78,14 @@ export function CodeActionMenu(props: { actions: EditorActions; view: EditorView
       header={{
         icon: 'lightbulb',
         title: 'Code Actions',
-        detail: props.actions.detail ?? cursorDetail(props.view.state)
+        detail: props.actions.detail ?? cursorDetail(props.panels.view.model)
       }}
       groups={menu().groups}
       groupLabels={menu().labels}
       density="compact"
       at={at()}
-      returnFocus={() => props.view.contentDOM}
-      onClose={() => closeEditorDialog(props.view)}
+      returnFocus={() => props.panels.view.content}
+      onClose={() => props.panels.closeDialog()}
     />
   )
 }

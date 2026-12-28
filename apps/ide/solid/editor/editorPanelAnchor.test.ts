@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { EditorView } from '@codemirror/view'
+import type { EditorView } from '@salpland/code-editor'
 import { editorPanelAnchorBox } from './editorPanelAnchor'
 
 function host(rect: { left: number; top: number; width: number; height: number }) {
@@ -20,20 +20,17 @@ function host(rect: { left: number; top: number; width: number; height: number }
   } as HTMLElement
 }
 
-function view(
-  coords: { left: number; right: number; top: number; bottom: number } | null,
-  length = 100
-) {
+function view(coords: { left: number; top: number; bottom: number } | null, length = 100) {
   return {
-    state: { doc: { length } },
-    coordsAtPos: vi.fn(() => coords)
+    model: { text: { length } },
+    boxOf: vi.fn(() => coords)
   } as unknown as EditorView
 }
 
 describe('editorPanelAnchorBox', () => {
   it('places the panel below the caret when there is room', () => {
     const box = editorPanelAnchorBox(
-      view({ left: 120, right: 128, top: 80, bottom: 96 }),
+      view({ left: 120, top: 80, bottom: 96 }),
       12,
       host({ left: 40, top: 20, width: 640, height: 480 }),
       160
@@ -49,7 +46,7 @@ describe('editorPanelAnchorBox', () => {
 
   it('flips above the caret near the bottom of the host', () => {
     const box = editorPanelAnchorBox(
-      view({ left: 80, right: 88, top: 430, bottom: 446 }),
+      view({ left: 80, top: 430, bottom: 446 }),
       12,
       host({ left: 0, top: 0, width: 500, height: 480 }),
       200

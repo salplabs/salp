@@ -131,7 +131,11 @@ export type DocumentCommitOptions = {
 }
 
 /** The current source was restored by undo/redo, with the selection saved for it. */
-type DocumentHistoryRestore = { readonly selection?: unknown }
+type DocumentHistoryRestore = {
+  readonly selection?: unknown
+  /** The text editor that did it already restored its own selection. */
+  readonly byEditor?: boolean
+}
 
 export type DocumentTransformOptions = DocumentCommitOptions & {
   /** Preserve invalid source for editors whose source edits intentionally allow it. */
@@ -180,6 +184,8 @@ export type DocumentResource<T> = Omit<
     /** The whole file in one string. Reading it takes longer the larger the file is. */
     readonly source: ReadonlyPort<string>
     readonly parsed: ReadonlyPort<T | null>
+    /** Whether anyone needs `parsed` and `sourceError`. Otherwise the text is not parsed. */
+    useParsed?(isUsed: boolean): void
     readonly sourceError: ReadonlyPort<string | null>
     readonly editError: ReadonlyPort<string | null>
     readonly sourceConflict: ReadonlyPort<boolean>

@@ -50,8 +50,7 @@ export default defineConfig({
       '**/dist/**',
       '**/node_modules/**',
       'packages/salp-wasm/generated/**',
-      '**/generated/**',
-      '**/jsoncParser.ts'
+      '**/generated/**'
     ],
     rules: {
       // Solid assigns `let ref!: T` bindings through the `ref` prop, which this rule cannot see.
@@ -131,11 +130,6 @@ export default defineConfig({
         // Astro generates this reference; it has no import form.
         files: ['apps/site/src/env.d.ts'],
         rules: { 'typescript/triple-slash-reference': 'off' }
-      },
-      {
-        // The vendored CodeMirror LSP facade stays type-checked.
-        files: ['packages/codemirror-lsp-client/src/**/*.ts'],
-        rules: { 'typescript/ban-ts-comment': ['error', { 'ts-nocheck': true }] }
       },
       {
         files: ['apps/ide/app/**/*.{ts,tsx}', 'apps/ide/solid/**/*.{ts,tsx}'],

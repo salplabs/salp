@@ -2,7 +2,6 @@ import { useEditorServices } from './useEditorServices'
 import { createSignal, onSettled } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { ContextMenu, type MenuHeader, type MenuItem } from '@salpland/ui'
-import type { EditorState } from '@codemirror/state'
 import type { EditorGroupServices } from './contracts'
 import { editorMenuItems } from './menuItems'
 
@@ -14,20 +13,6 @@ function find(groups: readonly (readonly MenuItem[])[], id: string): MenuItem | 
     if (nested) return nested
   }
 }
-/** Where the cursor is, or how much is selected, so the header says what Cut and Copy take. */
-export function cursorDetail(state: EditorState): string {
-  const ranges = state.selection.ranges
-  if (ranges.length > 1) return `${ranges.length} selections`
-  const { from, to, head } = state.selection.main
-  if (from === to) {
-    const line = state.doc.lineAt(head)
-    // Worded like the status bar's cursor position.
-    return `Ln ${line.number}, Col ${head - line.from + 1}`
-  }
-  const lines = state.doc.lineAt(to).number - state.doc.lineAt(from).number + 1
-  return lines > 1 ? `${lines} lines selected` : `${to - from} characters selected`
-}
-
 /** Preparing the menu snapshots the current editor; commands follow focus release. */
 export function CodeContextMenu(props: {
   enabled: boolean

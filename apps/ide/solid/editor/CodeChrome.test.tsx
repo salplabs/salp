@@ -1,23 +1,11 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
-import { EditorState } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { EditorDocument, EditorModel, EditorView, Text } from '@salpland/code-editor'
 import { createSignal, flush, onSettled, Show } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CodeChrome, preloadCodeChromePanels } from './CodeChrome'
 import { CodeContextMenu } from './CodeContextMenu'
-import {
-  editorPanelsExtension,
-  observeEditorPanels,
-  openEditorGotoLine,
-  openEditorSearch,
-  requestEditorChoice,
-  requestEditorPrompt,
-  showEditorCodeActions,
-  showEditorList,
-  showEditorMessage,
-  type EditorPanelsSnapshot
-} from '../../app/workbench/codemirror/editorPanels'
+import { EditorPanels, type EditorPanelsSnapshot } from '../../app/workbench/codeEditor/panels'
 
 beforeAll(preloadCodeChromePanels)
 
@@ -26,29 +14,21 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
 })
 function setup() {
-  let panels: EditorPanelsSnapshot | null = null
+  let snapshot: EditorPanelsSnapshot | null = null
   const listeners = new Set<() => void>()
   const host = document.createElement('div')
   document.body.append(host)
-  const view = new EditorView({
-    parent: host,
-    state: EditorState.create({
-      doc: 'one two one',
-      extensions: [
-        editorPanelsExtension(),
-        observeEditorPanels(snapshot => {
-          panels = snapshot
-          for (const listener of listeners) listener()
-        })
-      ]
-    })
+  const view = new EditorView(host, new EditorModel(new EditorDocument('one two one')))
+  const panels = new EditorPanels(view, next => {
+    snapshot = next
+    for (const listener of listeners) listener()
   })
   const rendered = render(() => (
     <CodeChrome
       services={{
         getNativePane: () => null,
         subscribeNativePane: () => () => {},
-        getCodeState: () => ({ panels, error: null }),
+        getCodeState: () => ({ panels: snapshot, error: null }),
         subscribeCode: listener => {
           listeners.add(listener)
           return () => listeners.delete(listener)
@@ -57,13 +37,14 @@ function setup() {
     />
   ))
   cleanups.push(() => {
-    view.destroy()
+    panels.dispose()
+    view.dispose()
     host.remove()
   }, rendered.unmount)
   flush()
-  return { view, listeners }
+  return { view, panels, listeners }
 }
-describe('native CodeMirror panels', () => {
+describe('panels of the code editor', () => {
   it('prepares code actions from the keyboard and releases menu focus before opening the next editor input', async () => {
     const run = vi.fn()
     function PromptInput() {
@@ -131,9 +112,9 @@ describe('native CodeMirror panels', () => {
     rendered.unmount()
   })
 
-  it('renders find/replace against the existing CodeMirror state and restores editor focus on Escape', async () => {
-    const { view } = setup()
-    openEditorSearch(view, true)
+  it('renders find/replace against the text of the editor and restores editor focus on Escape', async () => {
+    const { view, panels } = setup()
+    panels.openSearch(true)
     flush()
     const find = screen.getByRole('textbox', { name: 'Find in file' })
     const replacement = screen.getByRole('textbox', { name: 'Replace with' })
@@ -143,16 +124,16 @@ describe('native CodeMirror panels', () => {
     fireEvent.input(replacement, { target: { value: 'three' } })
     flush()
     fireEvent.click(screen.getByRole('button', { name: 'Replace all' }))
-    expect(view.state.doc.toString()).toBe('three two three')
+    expect(view.model.text.toString()).toBe('three two three')
     fireEvent.keyDown(replacement, { key: 'Escape' })
     flush()
     expect(screen.queryByRole('textbox', { name: 'Find in file' })).toBeNull()
-    expect(document.activeElement).toBe(view.contentDOM)
+    expect(document.activeElement).toBe(view.content)
   })
 
   it('keeps the caret while typing in the find field instead of reselecting its text', async () => {
-    const { view } = setup()
-    openEditorSearch(view)
+    const { panels } = setup()
+    panels.openSearch()
     flush()
     const find = screen.getByRole('textbox', { name: 'Find in file' }) as HTMLInputElement
     await waitFor(() => expect(document.activeElement).toBe(find))
@@ -170,15 +151,14 @@ describe('native CodeMirror panels', () => {
   })
 
   it('opens code actions as a menu at the caret, grouped by kind with the preferred fix focused', async () => {
-    const { view } = setup()
-    showEditorCodeActions(
-      view,
+    const { panels } = setup()
+    panels.showActions(
       [
         { title: 'Remove trailing comma', kind: 'quickfix', preferred: true, run: () => {} },
         { title: 'Extract constant', kind: 'refactor.extract', run: () => {} },
         { title: 'Sort keys', kind: 'source.sortKeys', disabled: 'Already sorted', run: () => {} }
       ],
-      { detail: 'Trailing comma' }
+      'Trailing comma'
     )
     flush()
     const menu = await screen.findByRole('menu', { name: 'Code actions' })
@@ -195,8 +175,8 @@ describe('native CodeMirror panels', () => {
   })
 
   it('keeps an anchored rename prompt live across document edits', async () => {
-    const { view } = setup()
-    const result = requestEditorPrompt(view, {
+    const { view, panels } = setup()
+    const result = panels.prompt({
       title: 'Rename symbol',
       description: 'Choose a name.',
       submit: 'Rename',
@@ -207,7 +187,7 @@ describe('native CodeMirror panels', () => {
     const input = await screen.findByRole('textbox', { name: 'Rename symbol' })
     fireEvent.input(input, { target: { value: 'newName' } })
     flush()
-    view.dispatch({ changes: { from: 0, insert: 'before ' } })
+    view.model.edit({ changes: [{ from: 0, to: 0, insert: Text.of('before ') }] })
     flush()
     const mapped = screen.getByRole('textbox', { name: 'Rename symbol' })
     fireEvent.submit(mapped.closest('form')!)
@@ -216,8 +196,8 @@ describe('native CodeMirror panels', () => {
   })
 
   it('keeps an anchored definition picker live across document edits', async () => {
-    const { view } = setup()
-    const result = requestEditorChoice(view, {
+    const { view, panels } = setup()
+    const result = panels.choose({
       title: 'Go to definition',
       icon: 'file',
       emptyMessage: 'No definitions found.',
@@ -226,7 +206,7 @@ describe('native CodeMirror panels', () => {
     })
     flush()
     await screen.findByText('first.json')
-    view.dispatch({ changes: { from: 0, insert: 'before ' } })
+    view.model.edit({ changes: [{ from: 0, to: 0, insert: Text.of('before ') }] })
     flush()
     fireEvent.click(screen.getByText('second.json'))
     flush()
@@ -234,8 +214,8 @@ describe('native CodeMirror panels', () => {
   })
 
   it('resolves the editor-owned prompt and drops subscription callbacks when the native chrome unmounts', async () => {
-    const { view, listeners } = setup()
-    const result = requestEditorPrompt(view, {
+    const { view, panels, listeners } = setup()
+    const result = panels.prompt({
       title: 'Rename symbol',
       description: 'Choose a name.',
       submit: 'Rename',
@@ -249,8 +229,8 @@ describe('native CodeMirror panels', () => {
     fireEvent.submit(input.closest('form')!)
     flush()
     expect(await result).toBe('after')
-    expect(document.activeElement).toBe(view.contentDOM)
-    showEditorMessage(view, { severity: 'warning', message: 'Check the selected file.' })
+    expect(document.activeElement).toBe(view.content)
+    panels.showMessage('Check the selected file.', 'warning')
     flush()
     expect(screen.getByText('Check the selected file.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }))
@@ -261,8 +241,8 @@ describe('native CodeMirror panels', () => {
   })
 
   it('keeps the replace row collapsed until toggled or requested, like VS Code', async () => {
-    const { view } = setup()
-    openEditorSearch(view)
+    const { panels } = setup()
+    panels.openSearch()
     flush()
     expect(screen.queryByRole('textbox', { name: 'Replace with' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Show replace/ }))
@@ -274,8 +254,8 @@ describe('native CodeMirror panels', () => {
   })
 
   it('shows go to line as a button-less quick input with live validation and a scroll preview', async () => {
-    const { view } = setup()
-    openEditorGotoLine(view)
+    const { view, panels } = setup()
+    void panels.goToLine()
     flush()
     const input = screen.getByRole('textbox', { name: 'Go to line' })
     expect(screen.queryByRole('button', { name: 'Go' })).toBeNull()
@@ -287,54 +267,54 @@ describe('native CodeMirror panels', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.submit(input.closest('form')!)
     flush()
-    await waitFor(() => expect(view.state.selection.main.head).toBe(4))
+    await waitFor(() => expect(view.model.selection.ranges[0]!.head).toBe(4))
   })
 
   it('resets go to line when the prompt is replaced, instead of keeping the previous field value', async () => {
-    const { view } = setup()
-    openEditorGotoLine(view)
+    const { panels } = setup()
+    void panels.goToLine()
     flush()
     const first = screen.getByRole('textbox', { name: 'Go to line' }) as HTMLInputElement
     fireEvent.input(first, { target: { value: 'nope' } })
     flush()
     expect(first.value).toBe('nope')
-    openEditorGotoLine(view)
+    void panels.goToLine()
     flush()
     const second = screen.getByRole('textbox', { name: 'Go to line' }) as HTMLInputElement
     await waitFor(() => expect(second.value).toBe('1'))
   })
 
   it('ignores Enter in find when there are no matches, matching the disabled toolbar buttons', async () => {
-    const { view } = setup()
-    openEditorSearch(view)
+    const { view, panels } = setup()
+    panels.openSearch()
     flush()
     const find = screen.getByRole('textbox', { name: 'Find in file' }) as HTMLInputElement
     await waitFor(() => expect(document.activeElement).toBe(find))
     fireEvent.input(find, { target: { value: 'missing' } })
     flush()
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('No results'))
-    const before = view.state.selection.main.head
+    const before = view.model.selection.ranges[0]!.head
     fireEvent.keyDown(find, { key: 'Enter' })
     flush()
-    expect(view.state.selection.main.head).toBe(before)
+    expect(view.model.selection.ranges[0]!.head).toBe(before)
   })
 
   it('runs a chosen code action after the menu closes and hands focus back to the editor', async () => {
-    const { view } = setup()
+    const { view, panels } = setup()
     const run = vi.fn(() => document.activeElement)
-    showEditorCodeActions(view, [{ title: 'Extract constant', run }])
+    panels.showActions([{ title: 'Extract constant', run }])
     flush()
     const menu = await screen.findByRole('menu', { name: 'Code actions' })
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Extract constant' }))
     flush()
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-    expect(run.mock.results[0]?.value).toBe(view.contentDOM)
+    expect(run.mock.results[0]?.value).toBe(view.content)
     expect(screen.queryByRole('menu', { name: 'Code actions' })).toBeNull()
   })
 
   it('says when there is nothing to offer and closes on Escape', async () => {
-    const { view } = setup()
-    showEditorCodeActions(view, [])
+    const { panels } = setup()
+    panels.showActions([])
     flush()
     const menu = await screen.findByRole('menu', { name: 'Code actions' })
     expect(within(menu).getByRole('menuitem', { name: 'No code actions here' })).toBeTruthy()
@@ -344,8 +324,8 @@ describe('native CodeMirror panels', () => {
   })
 
   it('shows go-to-definition rows like Quick Open: file name, directory, location, and a file-type icon tile', async () => {
-    const { view } = setup()
-    showEditorList(view, {
+    const { panels } = setup()
+    panels.showList({
       title: 'Go to definition',
       icon: 'file',
       emptyMessage: 'No definitions found.',

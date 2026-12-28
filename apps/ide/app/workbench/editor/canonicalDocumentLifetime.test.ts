@@ -61,7 +61,7 @@ it('closes the old path on the language server when a file moves', async () => {
   const props = {
     documents,
     ...workspaceDefaults(),
-    lspWorkspace: { dropFile } as never,
+    lspClient: { dropFile } as never,
     toFileUri: (path: string) => `file:///${path}`,
     projectResourceServices: { readText: vi.fn(async () => '') }
   }

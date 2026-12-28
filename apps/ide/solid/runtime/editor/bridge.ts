@@ -20,7 +20,8 @@ export type WorkbenchEditorGroupBinding = {
   bindNativeRegistrations?(registrations: NativeEditorRegistrations): () => void
   registerCode(
     menu: () => import('../../editor/contracts').EditorMenuItem[][],
-    run: (id: string) => void
+    run: (id: string) => void,
+    detail?: () => string | undefined
   ): () => void
 }
 /** The controller retains canonical session ancestry;
@@ -67,6 +68,7 @@ export function useWorkbenchEditorWorkspace() {
       | 'subscribeCode'
       | 'codeMenu'
       | 'runCodeMenu'
+      | 'codeDetail'
       | 'getNativePane'
       | 'subscribeNativePane'
     >
@@ -87,6 +89,7 @@ export function useWorkbenchEditorWorkspace() {
     }
     let codeMenu = (): import('../../editor/contracts').EditorMenuItem[][] => []
     let runCodeMenu = (_id: string) => {}
+    let codeDetail = (): string | undefined => undefined
     const live = (): boolean => !disposed && groups.get(id) === entry
     const guarded = Object.fromEntries(
       Object.entries(commands).map(([key, operation]) => [
@@ -137,7 +140,8 @@ export function useWorkbenchEditorWorkspace() {
         codeMenu: () => (live() ? codeMenu() : []),
         runCodeMenu: (id: string) => {
           if (live()) runCodeMenu(id)
-        }
+        },
+        codeDetail: () => (live() ? codeDetail() : undefined)
       } as EditorGroupServices,
       snapshot: undefined as EditorGroupSnapshot | undefined
     }
@@ -192,14 +196,16 @@ export function useWorkbenchEditorWorkspace() {
         code[1](() => state)
         for (const listener of listeners) listener()
       },
-      registerCode: (menu, run) => {
+      registerCode: (menu, run, detail = () => undefined) => {
         if (!live()) return () => {}
         codeMenu = menu
         runCodeMenu = run
+        codeDetail = detail
         return () => {
           if (live() && codeMenu === menu) {
             codeMenu = () => []
             runCodeMenu = () => {}
+            codeDetail = () => undefined
             currentCodeState = { panels: null, error: null }
             code[1](() => currentCodeState)
             for (const listener of listeners) listener()

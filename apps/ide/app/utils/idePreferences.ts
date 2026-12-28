@@ -820,7 +820,7 @@ export function createPreferenceStore(storage = browserStorage(), parent: Owner 
       publish(current)
       for (const listener of [...listeners]) listener(current, id)
     }
-    /** Plain listeners let framework-independent views, such as CodeMirror, follow changes synchronously. */
+    /** Plain listeners let framework-independent views, such as the code editor, follow changes synchronously. */
     function subscribe(
       listener: (values: Readonly<PreferenceValues>, changed: PreferenceId) => void
     ) {

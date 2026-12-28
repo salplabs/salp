@@ -18,7 +18,6 @@ function groupDefaults() {
     readonly: false,
     lspClient: null,
     lspConnection: null,
-    lspWorkspace: null,
     toFileUri: null,
     isSaving: () => false,
     canSplit: false,

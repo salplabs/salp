@@ -2,8 +2,8 @@ import type { JSX } from '@solidjs/web'
 import type { FormEdit, FormIssue, FormRow, FormSchema } from '@salpland/editor-json-form'
 import type { JsonEditorCompletionPage } from '@salpland/ide-runtime/protocol'
 import type { JsonFormCommand } from '../../../app/features/json-form/jsonFormContracts'
-import type { CodeMirrorRuntimeInput } from '../../../app/workbench/codemirror/runtime/types'
-import type { EditorLanguage } from '../../../app/workbench/codemirror/editorLanguage'
+import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
+import type { EditorLanguage } from '../../../app/workbench/codeEditor/editorLanguage'
 
 export type JsonFormExpansion = {
   expanded: string[]
@@ -45,7 +45,7 @@ export type SolidJsonFormProps = {
   filePath?: string
   selectedPointer?: string | null
   class?: JSX.ClassValue
-  codeOptions?: (pointer: string, language: EditorLanguage) => CodeMirrorRuntimeInput
+  codeOptions?: (pointer: string, language: EditorLanguage) => CodeEditorInput
   onEdit?(edit: FormEdit): void
   onExpansionChange?(value: JsonFormExpansion): void
   onSelectedPointerChange?(pointer: string | null): void

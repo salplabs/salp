@@ -31,7 +31,7 @@ export type TreeOutlineProps = Omit<
 
 /** Controls inside a row keep their own keys and presses. */
 const INTERACTIVE =
-  'input,textarea,select,button,a[href],[contenteditable=""],[contenteditable="true"],.cm-editor,[role="combobox"],[role="slider"],[role="switch"],[role="listbox"],[role="menu"],[data-tree-action]'
+  'input,textarea,select,button,a[href],[contenteditable=""],[contenteditable="true"],.salp-code,[role="combobox"],[role="slider"],[role="switch"],[role="listbox"],[role="menu"],[data-tree-action]'
 const interactive = (target: EventTarget | null, row: Element) =>
   target instanceof Element && target !== row && !!target.closest(INTERACTIVE)
 

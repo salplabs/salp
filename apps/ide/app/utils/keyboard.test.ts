@@ -14,7 +14,7 @@ class FakeElement extends EventTarget {
   readonly type: string | null
   readonly role: string | null
   readonly isContentEditable: boolean
-  readonly isCodeMirror: boolean
+  readonly isCodeEditor: boolean
   parentElement: FakeElement | null
   selected = false
 
@@ -23,7 +23,7 @@ class FakeElement extends EventTarget {
     type?: string | null
     role?: string | null
     contentEditable?: boolean
-    codeMirror?: boolean
+    codeEditor?: boolean
     parent?: FakeElement | null
   }) {
     super()
@@ -31,7 +31,7 @@ class FakeElement extends EventTarget {
     this.type = options.type ?? null
     this.role = options.role ?? null
     this.isContentEditable = options.contentEditable ?? false
-    this.isCodeMirror = options.codeMirror ?? false
+    this.isCodeEditor = options.codeEditor ?? false
     this.parentElement = options.parent ?? null
   }
 
@@ -40,7 +40,7 @@ class FakeElement extends EventTarget {
   }
 
   closest(selector: string): FakeElement | null {
-    if (selector === '.cm-editor' && this.isCodeMirror) return this
+    if (selector === '.salp-code' && this.isCodeEditor) return this
     if (selector === 'input, textarea' && (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA'))
       return this
     return this.parentElement?.closest(selector) ?? null
@@ -71,7 +71,7 @@ describe('keyboard shortcut normalization', () => {
     expect(isContentEditableTarget(null)).toBe(false)
   })
 
-  it('classifies native, composite, CodeMirror, and contenteditable targets', () => {
+  it('classifies native, composite, code editor, and contenteditable targets', () => {
     vi.stubGlobal('Element', FakeElement)
     vi.stubGlobal('HTMLElement', FakeElement)
 
@@ -84,9 +84,9 @@ describe('keyboard shortcut normalization', () => {
       parent: new FakeElement({ tagName: 'button', role: 'combobox' })
     })
     const contenteditable = new FakeElement({ tagName: 'div', contentEditable: true })
-    const codeMirrorInput = new FakeElement({
+    const codeEditorInput = new FakeElement({
       tagName: 'textarea',
-      parent: new FakeElement({ tagName: 'div', codeMirror: true })
+      parent: new FakeElement({ tagName: 'div', codeEditor: true })
     })
 
     expect(isUiInputTarget(input)).toBe(true)
@@ -96,7 +96,7 @@ describe('keyboard shortcut normalization', () => {
     expect(isUiInputTarget(comboboxInput)).toBe(true)
     expect(isUiInputTarget(contenteditable)).toBe(false)
     expect(isContentEditableTarget(contenteditable)).toBe(true)
-    expect(isUiInputTarget(codeMirrorInput)).toBe(false)
+    expect(isUiInputTarget(codeEditorInput)).toBe(false)
   })
 
   it('selects editable text inside composites but consumes non-text controls', () => {

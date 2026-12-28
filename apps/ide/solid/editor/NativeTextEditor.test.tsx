@@ -1,13 +1,10 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { EditorView } from '@codemirror/view'
+import { singleSelection, Text } from '@salpland/code-editor'
 import { describe, expect, it, vi } from 'vitest'
-import type { CodeMirrorRuntime } from '../../app/workbench/codemirror/runtime/types'
-import { createCodeMirrorRuntime } from '../../app/workbench/codemirror/runtime/codeMirrorRuntime'
-import {
-  createCodeMirrorDocumentPort,
-  createCodeMirrorViewStatePort
-} from '../../app/workbench/codemirror/resourcePorts'
+import { createCodeEditor } from '../../app/workbench/codeEditor/codeEditor'
+import type { CodeEditorHost, CodeEditorOptions } from '../../app/workbench/codeEditor/types'
+import { viewStateOf } from '../../app/workbench/codeEditor/viewState'
 import { useIdeWorkspace } from '../../app/workbench/editor/useIdeWorkspace'
 import { createRetainedViewState } from '../../app/workbench/editor/retainedViewState'
 import { NativeTextEditor } from './NativeTextEditor'
@@ -35,7 +32,11 @@ function channel() {
     listeners
   }
 }
-const module = { createCodeMirrorRuntime }
+const module = { createCodeEditor }
+const replaceAll = ({ editor }: CodeEditorHost, text: string) =>
+  editor!.model.edit({
+    changes: [{ from: 0, to: editor!.model.text.length, insert: Text.of(text) }]
+  })
 
 describe('Solid text editor lifetime', () => {
   it('owns the view while preserving canonical edits, undo, selection and live settings without remounting', async () => {
@@ -50,7 +51,7 @@ describe('Solid text editor lifetime', () => {
     const bridge = channel()
     let readonly = false
     let connectionId = Symbol()
-    const connect = vi.fn((_runtime: CodeMirrorRuntime) => vi.fn())
+    const connect = vi.fn((_editor: CodeEditorHost) => vi.fn())
     const input = () => ({
       type: 'text' as const,
       key: tab.id,
@@ -58,13 +59,11 @@ describe('Solid text editor lifetime', () => {
       connect,
       options: {
         input: () => ({
-          modelValue: resource.source.value,
           documentKey: tab.id,
-          readonly,
-          colorMode: 'light' as const
+          readonly
         }),
-        document: () => createCodeMirrorDocumentPort(resource),
-        viewState: () => createCodeMirrorViewStatePort(session)
+        document: () => resource,
+        viewState: () => viewStateOf(session)
       }
     })
     const target = document.createElement('div')
@@ -74,38 +73,34 @@ describe('Solid text editor lifetime', () => {
     ))
     try {
       bridge.publish(input())
-      await vi.waitFor(() => expect(target.querySelector('.cm-editor')).toBeTruthy())
-      const editor = EditorView.findFromDOM(target.querySelector('.cm-editor') as HTMLElement)!
-      editor.dispatch({ changes: { from: 0, to: 6, insert: 'after' }, selection: { anchor: 3 } })
-      const runtime = connect.mock.calls[0]![0]
-      expect(runtime.handle.hasPendingEdits()).toBe(true)
-      runtime.handle.persistTransientState()
-      expect(runtime.handle.hasPendingEdits()).toBe(false)
-      await runtime.handle.flush()
+      await vi.waitFor(() => expect(target.querySelector('.salp-code')).toBeTruthy())
+      const host = connect.mock.calls[0]![0]
+      const editor = host.editor!
+      replaceAll(host, 'after')
+      editor.model.select(singleSelection(3))
+      await host.handle.flush()
       expect(resource.source.value).toBe('after')
       expect(resource.history.canUndo).toBe(true)
       readonly = true
       bridge.publish(input())
-      expect(EditorView.findFromDOM(target.querySelector('.cm-editor') as HTMLElement)).toBe(editor)
-      expect(editor.state.readOnly).toBe(true)
-      expect(editor.state.selection.main.head).toBe(3)
+      expect(host.editor).toBe(editor)
+      expect(editor.view.options.readOnly).toBe(true)
+      expect(editor.model.selection.ranges[0]!.head).toBe(3)
       await resource.undo()
       bridge.publish(input())
-      expect(editor.state.doc.toString()).toBe('before')
+      expect(editor.model.text.toString()).toBe('before')
       expect(connect).toHaveBeenCalledOnce()
       // HMR can replace a data adapter without changing the canonical tab key.
       connectionId = Symbol()
       bridge.publish(input())
       await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
-      expect(EditorView.findFromDOM(target.querySelector('.cm-editor') as HTMLElement)).not.toBe(
-        editor
-      )
+      expect(connect.mock.calls[1]![0].editor).not.toBe(editor)
       expect(connect.mock.results[0]!.value).toHaveBeenCalledOnce()
       view.unmount()
-      expect(target.querySelector('.cm-editor')).toBeNull()
+      expect(target.querySelector('.salp-code')).toBeNull()
       expect(bridge.listeners.size).toBe(0)
       expect(state).toHaveProperty('textSelection')
-      runtime.handle.undo()
+      host.handle.undo()
       expect(resource.source.value).toBe('before')
     } finally {
       view.unmount()
@@ -145,13 +140,13 @@ describe('Solid text editor lifetime', () => {
       })
       pending[0]!(module)
       await Promise.resolve()
-      expect(target.querySelector('.cm-editor')).toBeNull()
+      expect(target.querySelector('.salp-code')).toBeNull()
       pending[1]!(module)
       await vi.waitFor(() => expect(current).toHaveBeenCalledOnce())
       expect(stale).not.toHaveBeenCalled()
       setService(undefined)
       flush()
-      expect(target.querySelector('.cm-editor')).toBeNull()
+      expect(target.querySelector('.salp-code')).toBeNull()
       expect(bridge.listeners.size).toBe(0)
     } finally {
       view.unmount()
@@ -183,18 +178,18 @@ describe('Solid text editor lifetime', () => {
     }
     try {
       bridge.publish(binding)
-      await vi.waitFor(() => expect(first.querySelector('.cm-editor')).toBeTruthy())
+      await vi.waitFor(() => expect(first.querySelector('.salp-code')).toBeTruthy())
       setTarget(second)
       flush()
-      await vi.waitFor(() => expect(second.querySelector('.cm-editor')).toBeTruthy())
-      expect(first.querySelector('.cm-editor')).toBeNull()
+      await vi.waitFor(() => expect(second.querySelector('.salp-code')).toBeTruthy())
+      expect(first.querySelector('.salp-code')).toBeNull()
       expect(connect).toHaveBeenCalledTimes(2)
       reject = true
       bridge.publish({ ...binding, key: 'bad-file' })
       await vi.waitFor(() => expect(view.getByText('Failed renderer')).toBeTruthy())
       bridge.publish(null)
       expect(view.queryByText('Failed renderer')).toBeNull()
-      expect(second.querySelector('.cm-editor')).toBeNull()
+      expect(second.querySelector('.salp-code')).toBeNull()
     } finally {
       view.unmount()
     }
@@ -237,7 +232,7 @@ describe('Solid text editor lifetime', () => {
       resolve(module)
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
       expect(view.queryByText('Renderer offline')).toBeNull()
-      expect(target.querySelector('.cm-editor')?.textContent).toContain('retained source')
+      expect(target.querySelector('.salp-code')?.textContent).toContain('retained source')
     } finally {
       view.unmount()
     }
@@ -269,7 +264,7 @@ describe('Solid text editor lifetime', () => {
     resolve(module)
     await Promise.resolve()
     flush()
-    expect(target.querySelector('.cm-editor')).toBeNull()
+    expect(target.querySelector('.salp-code')).toBeNull()
     expect(connect).not.toHaveBeenCalled()
     expect(bridge.listeners.size).toBe(0)
   })
@@ -283,14 +278,18 @@ describe('Solid text editor lifetime', () => {
     const target = document.createElement('div'),
       bridge = channel()
     document.body.append(target)
+    const hosts: CodeEditorHost[] = []
     const binding = (key: string, resource: typeof a): NativePane => ({
       type: 'text',
       key,
       connectionId: Symbol(),
-      connect: () => () => {},
+      connect: host => {
+        hosts.push(host)
+        return () => {}
+      },
       options: {
-        input: () => ({ modelValue: resource.source.value, documentKey: key }),
-        document: () => createCodeMirrorDocumentPort(resource)
+        input: () => ({ documentKey: key }),
+        document: () => resource
       }
     })
     const view = render(() => (
@@ -298,13 +297,13 @@ describe('Solid text editor lifetime', () => {
     ))
     try {
       bridge.publish(binding(first.id, a))
-      await vi.waitFor(() => expect(target.querySelector('.cm-editor')).toBeTruthy())
-      const editor = EditorView.findFromDOM(target.querySelector('.cm-editor') as HTMLElement)!
-      editor.dispatch({ changes: { from: 0, to: 5, insert: 'pending first edit' } })
+      await vi.waitFor(() => expect(target.querySelector('.salp-code')).toBeTruthy())
+      replaceAll(hosts[0]!, 'pending first edit')
       bridge.publish(binding(second.id, b))
       await vi.waitFor(() =>
-        expect(target.querySelector('.cm-editor')?.textContent).toContain('second')
+        expect(target.querySelector('.salp-code')?.textContent).toContain('second')
       )
+      await a.flush()
       expect(a.source.value).toBe('pending first edit')
       expect(b.source.value).toBe('second')
       expect(a.history.canUndo).toBe(true)
@@ -324,8 +323,8 @@ describe('Solid text editor lifetime', () => {
       .mockImplementationOnce(() => {
         throw new Error('View initialization failed')
       })
-      .mockImplementation(createCodeMirrorRuntime)
-    const loaded = { createCodeMirrorRuntime: create }
+      .mockImplementation(createCodeEditor)
+    const loaded = { createCodeEditor: create }
     const load = vi.fn(async () => loaded),
       connect = vi.fn(() => () => {})
     const view = render(() => (
@@ -377,8 +376,8 @@ describe('Solid text editor lifetime', () => {
       expect(load).toHaveBeenCalledOnce()
       resolve(module)
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
-      expect(target.querySelector('.cm-editor')?.textContent).toContain('new options')
-      expect(target.querySelector('.cm-editor')?.textContent).not.toContain('old options')
+      expect(target.querySelector('.salp-code')?.textContent).toContain('new options')
+      expect(target.querySelector('.salp-code')?.textContent).not.toContain('old options')
     } finally {
       view.unmount()
     }
@@ -391,20 +390,15 @@ describe('Solid text editor lifetime', () => {
     const disposed = vi.fn(),
       connect = vi.fn(() => () => {})
     const loaded = {
-      createCodeMirrorRuntime: (options: Parameters<typeof createCodeMirrorRuntime>[0]) => {
-        const runtime = createCodeMirrorRuntime(options)
-        if (!first) return runtime
+      createCodeEditor: (options: CodeEditorOptions) => {
+        const host = createCodeEditor(options)
+        if (!first) return host
         first = false
-        return {
-          ...runtime,
-          mount: () => {
-            throw new Error('Mount failed')
-          },
-          dispose: () => {
-            disposed()
-            runtime.dispose()
-          }
-        }
+        vi.spyOn(host, 'mount').mockImplementation(() => {
+          throw new Error('Mount failed')
+        })
+        vi.spyOn(host, 'dispose').mockImplementation(disposed)
+        return host
       }
     }
     const view = render(() => (
@@ -423,17 +417,15 @@ describe('Solid text editor lifetime', () => {
       expect(connect).not.toHaveBeenCalled()
       fireEvent.click(view.getByRole('button', { name: 'Try again' }))
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
-      expect(target.querySelector('.cm-editor')?.textContent).toContain('unchanged')
+      expect(target.querySelector('.salp-code')?.textContent).toContain('unchanged')
     } finally {
       view.unmount()
     }
   })
 
-  it('restores selection and scroll after immediate teardown and remount without settling the graph', () => {
+  it('restores the selection after immediate teardown and remount without settling the graph', () => {
     const retained = createRetainedViewState<Record<string, unknown>>(() => ({}))
-    const targets = [document.createElement('div'), document.createElement('div')]
-    targets.forEach(target => document.body.append(target))
-    const port = createCodeMirrorViewStatePort({
+    const port = viewStateOf({
       viewState: retained.state,
       snapshotViewState: () => retained.snapshot(),
       connectViewState: read => () =>
@@ -441,34 +433,26 @@ describe('Solid text editor lifetime', () => {
           Object.assign(draft, read())
         })
     })
-    const runtimes: CodeMirrorRuntime[] = []
-    const mount = (index: number) => {
-      const runtime = createCodeMirrorRuntime({
+    const mount = () => {
+      const host = createCodeEditor({
         input: () => ({ modelValue: 'selection persists immediately' }),
         viewState: () => port
       })
-      runtimes.push(runtime)
-      runtime.mount(targets[index]!)
-      return EditorView.findFromDOM(targets[index]!.querySelector('.cm-editor') as HTMLElement)!
+      host.mount(document.createElement('div'))
+      return host
     }
+    const selection = { ranges: [{ anchor: 3, head: 8 }], main: 0 }
+    const first = mount()
+    first.editor!.model.select(selection)
+    first.dispose()
+    // Deliberately no await/flush between the commands and the new view.
+    const second = mount()
     try {
-      const first = mount(0)
-      first.dispatch({ selection: { anchor: 3, head: 8 } })
-      first.scrollDOM.scrollTop = 123
-      first.scrollDOM.scrollLeft = 17
-      first.scrollDOM.dispatchEvent(new Event('scroll'))
-      runtimes[0]!.dispose()
-      // Deliberately no await/flush between the commands and the new view.
-      const remounted = mount(1)
-      expect(remounted.state.selection.main.anchor).toBe(3)
-      expect(remounted.state.selection.main.head).toBe(8)
-      expect(remounted.scrollDOM.scrollTop).toBe(123)
-      expect(remounted.scrollDOM.scrollLeft).toBe(17)
-      expect(retained.snapshot()).toMatchObject({ textScroll: { top: 123, left: 17 } })
+      expect(second.editor!.model.selection).toEqual(selection)
+      expect(retained.snapshot()).toMatchObject({ textScroll: { line: 0, offset: 0, left: 0 } })
     } finally {
-      runtimes.forEach(runtime => runtime.dispose())
+      second.dispose()
       retained.dispose()
-      targets.forEach(target => target.remove())
     }
   })
 })

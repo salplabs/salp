@@ -1,5 +1,5 @@
 import { configuredWorldDirectories } from '@salpland/ide-runtime/browser/shell'
-import { IdeLspWorkspace } from '~/workbench/lsp/ideLspWorkspace'
+import { Text } from '@salpland/code-editor/document'
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
@@ -26,72 +26,50 @@ function harness() {
   } as unknown as OpenedProject
   const project = createSignal<OpenedProject | null>(first)
   const documents = createIdeDocuments()
-  const showEditor = vi.fn()
   const notify = vi.fn(async () => {})
   const callbacks = createProjectLanguageOperations({
     project: project[0],
     documents,
-    showEditor,
     captureFileChangeNotifications: () => notify,
     rename: vi.fn(async () => {})
   })
   const owner = { project: first, isCurrent: () => project[0]() === first }
-  return { first, project, documents, callbacks, owner, showEditor, notify }
+  return { first, project, documents, callbacks, owner, notify }
 }
 
-it('does not open a navigation result into a replacement project with the same id', async () => {
+/** Reads a file for an edit, which takes until the returned function is called. */
+function openSlowly(f: ReturnType<typeof harness>) {
+  const read = Promise.withResolvers<string>()
+  vi.mocked(f.first.fs.readText).mockReturnValue(read.promise)
+  const pending = f.callbacks.openDocument('BP/a.json', '{"old":true}', f.owner)
+  return { pending, finish: read.resolve }
+}
+
+it('does not open a file for an edit in a replacement project with the same id', async () => {
   const f = harness()
-  let finish!: (text: string) => void
-  vi.mocked(f.first.fs.readText).mockImplementation(
-    () =>
-      new Promise(resolve => {
-        finish = resolve
-      })
-  )
-  const pending = f.callbacks.displayFile('BP/a.json', undefined, f.owner)
-  await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+  const { pending, finish } = openSlowly(f)
   f.project[1](() => ({ ...f.first }))
   finish('{"old":true}')
-  await pending
+  expect(await pending).toBeNull()
   expect(f.documents.getByPath('BP/a.json')).toBeUndefined()
-  expect(f.showEditor).not.toHaveBeenCalled()
 })
 
-it('revokes pending navigation when only the document controller is replaced', async () => {
+it('does not open a file for an edit once the documents are gone', async () => {
   const f = harness()
-  let finish!: (text: string) => void
-  vi.mocked(f.first.fs.readText).mockImplementation(
-    () =>
-      new Promise(resolve => {
-        finish = resolve
-      })
-  )
-  const pending = f.callbacks.displayFile('BP/a.json', undefined, f.owner)
-  await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+  const { pending, finish } = openSlowly(f)
   await f.documents.dispose()
   finish('{}')
-  await pending
+  expect(await pending).toBeNull()
   expect(f.documents.getByPath('BP/a.json')).toBeUndefined()
-  expect(f.showEditor).not.toHaveBeenCalled()
 })
 
-it('prefers canonical edits arriving during navigation IO', async () => {
+it('hands an edit the document that was opened while the file was read', async () => {
   const f = harness()
-  let finish!: (text: string) => void
-  vi.mocked(f.first.fs.readText).mockImplementation(
-    () =>
-      new Promise(resolve => {
-        finish = resolve
-      })
-  )
-  const pending = f.callbacks.displayFile('BP/a.json', undefined, f.owner)
-  await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+  const { pending, finish } = openSlowly(f)
   f.documents.openInBackground({ path: 'BP/a.json', content: '{"live":true}', dirty: true })
   finish('{"old":true}')
-  await pending
-  expect(await f.documents.readResourceSource('BP/a.json')).toBe('{"live":true}')
+  expect((await pending)?.text.toString()).toBe('{"live":true}')
   expect(f.documents.getResource('BP/a.json')?.dirty.value).toBe(true)
-  expect(f.showEditor).toHaveBeenCalledOnce()
 })
 
 it('does not report a completed overwrite as failed when world settings are unreadable', async () => {
@@ -159,27 +137,12 @@ it.each([
 ])('opens a closed file on %s when a server edit changes it', async (_name, disk, conflict) => {
   const f = harness()
   vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
-  f.callbacks.applyFileUpdate('BP/a.json', 'two\n', 'one\n', f.owner)
-  await vi.waitFor(() =>
-    expect(f.documents.getResource('BP/a.json')?.snapshot().source).toBe('two\n')
-  )
+  const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
+  expect(document!.text.toString()).toBe('one\n')
+  document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
   const resource = f.documents.getResource('BP/a.json')!
-  expect(resource.dirty.value).toBe(true)
+  await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
   expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
   // Saving compares the file on disk with this baseline.
   expect(resource.diskBaseline() === disk).toBe(!conflict)
-})
-
-it('opens the actual contents after ignoring creation of an existing file', async () => {
-  const f = harness()
-  vi.mocked(f.first.fs.exists).mockResolvedValue(true)
-  const workspace = new IdeLspWorkspace({ didOpen: vi.fn() } as never, {
-    toFileUri: path => path,
-    toProjectPath: uri => uri,
-    createFile: (path, options) => f.callbacks.createFile!(path, options, f.owner),
-    loadFile: path => f.callbacks.loadFile!(path, f.owner)
-  })
-  expect(await workspace.createFile('BP/a.json', { ignoreIfExists: true })).toBe(true)
-  expect(f.first.fs.writeText).not.toHaveBeenCalled()
-  expect((await workspace.requestFile('BP/a.json'))?.doc.toString()).toBe('disk')
 })

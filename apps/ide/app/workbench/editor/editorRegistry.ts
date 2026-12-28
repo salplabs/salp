@@ -1,15 +1,12 @@
 import type { ContributedFileOpenOptions } from '@salpland/ide-core'
-import type { LSPClient } from '@salpland/codemirror-lsp'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
-import type { EditorColorMode, EditorTheme } from '../codemirror/editorTheme'
 import type { IdeTab } from './ideTabs'
 import type { EditorTabRecovery } from './editorTabRecovery'
 import type { EditorActionGroup } from './editorActions'
 import type { EditorPanelCommandTarget } from '../panels/editorPanels'
 import type { ControlGroup } from '../panels/controls'
 import type { FooterHintApi } from '../panels/footerHints'
-import type { FormatScope } from '../lsp/lspFormatting'
-import type { IdeLspWorkspace } from '../lsp/ideLspWorkspace'
+import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type {
   EditorActionAdapter,
   EditorSession,
@@ -24,7 +21,7 @@ export type EditorPaneHandle = {
   /** Called synchronously before the tab is removed, while its pane is mounted. */
   beforeClose?: () => void
   /** Format the active selection, or the whole document when it is empty. */
-  format?: (scope?: FormatScope) => Promise<boolean>
+  format?: (scope?: 'auto' | 'document') => Promise<boolean>
   canFormat?: () => boolean
   focusEditor?: () => void
   revealPosition?: (line?: number, column?: number, isCurrent?: () => boolean) => void
@@ -82,12 +79,9 @@ export type EditorPaneCapabilities = ContributedEditorCapabilities & {
  */
 export type EditorPaneServices = {
   readonly: boolean
-  colorMode?: EditorColorMode
-  theme?: EditorTheme | null
-  lspClient?: LSPClient | null
+  lspClient?: IdeLanguageClient | null
   /** Raw transport for Salp-only LSP requests used by visual editors. */
   lspConnection?: LanguageServerConnection | null
-  lspWorkspace?: IdeLspWorkspace | null
   lspUri?: string | null
   fontSize: number
   tabSize: number
