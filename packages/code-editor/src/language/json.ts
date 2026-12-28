@@ -107,6 +107,7 @@ function tokenize(text: string, state: number, runs: TokenRuns): number {
 /** JSON with comments, as Minecraft reads it. */
 export const json: Language = {
   ...lexer,
+  isBlockComment: state => state === BLOCK_COMMENT || state === STAR,
   name: 'JSON',
   lineComment: '//',
   blockComment: ['/*', '*/'],

@@ -1,11 +1,10 @@
-import { expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import {
   characterAt,
   deleteBackward,
   deleteTo,
   indentSelection,
-  insertNewline,
   moveByCharacter,
   moveByWord,
   typeText,
@@ -13,6 +12,18 @@ import {
 } from './commands'
 import { EditorDocument } from './document'
 import { EditorModel } from './editorModel'
+import {
+  bracketPair,
+  commentBlocks,
+  commentLines,
+  copyLines,
+  deleteLines,
+  moveLines,
+  selectLines,
+  splitLine,
+  transposeCharacters
+} from './lineCommands'
+import { insertNewline } from './newline'
 import { singleSelection } from './selection'
 
 /** Builds a model from text with `|` at each caret, and shows one in the same way. */
@@ -48,9 +59,96 @@ it('closes brackets, steps over closers and deletes empty pairs', () => {
   expect(after('"a|', model => typeText(model, '"'))).toBe('"a"|')
 })
 
-it('indents new lines', () => {
-  expect(after('  {|}', model => insertNewline(model, '  '))).toBe('  {\n    |\n  }')
-  expect(after('  1,|', model => insertNewline(model, '  '))).toBe('  1,\n  |')
+it('puts brackets around a selection and does not close them in front of words', () => {
+  const model = new EditorModel(new EditorDocument('ab cd', json))
+  model.select(singleSelection(0, 2))
+  typeText(model, '[')
+  expect(model.text.toString()).toBe('[ab] cd')
+  expect(model.selection.ranges).toEqual([{ anchor: 1, head: 3 }])
+  expect(after('|', model => typeText(model, '{', false))).toBe('{|')
+})
+
+describe('new lines', () => {
+  const enter = (marked: string, unit = '\t', isSmart = true) =>
+    after(marked, model => insertNewline(model, { unit, tabSize: 4 }, isSmart))
+
+  it.each([
+    ['  {|}', '  {\n    |\n  }', '  '],
+    ['  1,|', '  1,\n  |', '  '],
+    [
+      '{\n    "a": [\n        {|}\n    ]\n}',
+      '{\n    "a": [\n        {\n\t\t\t|\n\t\t}\n    ]\n}',
+      '\t'
+    ],
+    ['{\n\t"a": { "b": 1 |}', '{\n\t"a": { "b": 1 \n\t|}', '\t'],
+    ['\t{ "a": [|', '\t{ "a": [\n\t\t|', '\t'],
+    ['{\n  "a": 1,|', '{\n  "a": 1,\n  |', '\t'],
+    ['{\n\t"a": {\n\t\t"b": 1\n\t\t},|', '{\n\t"a": {\n\t\t"b": 1\n\t\t},\n\t\t|', '\t'],
+    ['{ "a": "[", |  "b": 1 }', '{ "a": "[", \n\t|"b": 1 }', '\t']
+  ])('indents after %j', (before, expected, unit) => {
+    expect(enter(before, unit)).toBe(expected)
+  })
+
+  it.each([
+    ['/**|', '/**\n * |\n */'],
+    ['{\n\t/**|\n}', '{\n\t/**\n\t * |\n\t */\n}'],
+    ['{ "value": /*| 1 }', '{ "value": /*\n * |1 }'],
+    ['/**| */', '/**\n * |\n */'],
+    ['/** text|   */', '/** text\n * |\n */'],
+    ['/**|\n */', '/**\n * |\n */'],
+    ['/**\n * first| second\n */', '/**\n * first\n * |second\n */'],
+    ['/*\n\t* text| */', '/*\n\t* text\n\t* |\n\t*/'],
+    ['/*\nplain text|\n*/', '/*\nplain text\n * |\n*/'],
+    ['/**\n * text|', '/**\n * text\n * |'],
+    ['"/**|"', '"/**\n|"'],
+    ['// /**|', '// /**\n|'],
+    ['/** text */|', '/** text */\n|']
+  ])('continues comments after %j', (before, expected) => {
+    expect(enter(before)).toBe(expected)
+  })
+})
+
+it('moves, copies and deletes lines', () => {
+  expect(after('a\nb|\nc', model => moveLines(model, -1))).toBe('b|\na\nc')
+  expect(after('a\nb|\nc', model => moveLines(model, 1))).toBe('a\nc\nb|')
+  expect(after('a|\nb|\nc', model => moveLines(model, 1))).toBe('c\na|\nb|')
+  expect(after('a|\nb', model => moveLines(model, -1))).toBe('a|\nb')
+  expect(after('a|\nb', model => copyLines(model, 1))).toBe('a\na|\nb')
+  expect(after('a|\nb|', model => copyLines(model, -1))).toBe('a|\nb|\na\nb')
+  expect(after('ab\nc|d\nef', deleteLines)).toBe('ab\ne|f')
+  expect(after('ab\nc|d', deleteLines)).toBe('a|b')
+  expect(after('a|b\nc\nd|e\nf', deleteLines)).toBe('c|\nf|')
+  expect(after('a|b', deleteLines)).toBe('|')
+  expect(
+    after('a|b\nc', model => {
+      selectLines(model)
+      typeText(model, 'x')
+    })
+  ).toBe('x|c')
+})
+
+it('comments lines and blocks, and takes it back', () => {
+  const toggle = (model: EditorModel) => commentLines(model, 'toggle')
+  expect(after('  a|b', toggle)).toBe('  // a|b')
+  expect(after('  // a|b', toggle)).toBe('  a|b')
+  expect(after('a|\n\n  b|', toggle)).toBe('// a|\n\n//   b|')
+  expect(after('|a', model => commentLines(model, 'remove'))).toBe('|a')
+  expect(after(' a|', commentBlocks)).toBe(' /* a| */')
+  expect(after(' /* a| */', commentBlocks)).toBe(' a|')
+})
+
+it('splits lines and swaps characters', () => {
+  expect(after('a|b', splitLine)).toBe('a|\nb')
+  expect(after('a|b', transposeCharacters)).toBe('ba|')
+  expect(after('ab|', transposeCharacters)).toBe('ba|')
+})
+
+it('finds the other bracket of a pair', () => {
+  const { text } = new EditorModel(new EditorDocument('{ "}": [1] }', json))
+  text.readBrackets(Infinity)
+  expect(bracketPair(text, 0)).toEqual({ from: 0, to: 11 })
+  expect(bracketPair(text, 10)).toEqual({ from: 9, to: 7 })
+  expect(bracketPair(text, 4)).toBeUndefined()
 })
 
 it('deletes adjacent carets once', () => {

@@ -8,6 +8,7 @@ import {
   rangeFrom,
   rangeTo,
   singleSelection,
+  type Replacement,
   type SelectionRange
 } from './selection'
 
@@ -61,7 +62,7 @@ function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKin
   }
 }
 
-const charBeside = (text: Text, position: number, direction: -1 | 1) =>
+export const charBeside = (text: Text, position: number, direction: -1 | 1) =>
   direction < 0
     ? text.slice(Math.max(0, position - 1), position)
     : text.slice(position, Math.min(text.length, position + 1))
@@ -114,14 +115,6 @@ export function selectAll(model: EditorModel): void {
   model.select(singleSelection(0, model.text.length))
 }
 
-/** The part a caret or selection is replaced with, and where the caret goes inside it. */
-interface Replacement {
-  readonly from?: number
-  readonly to?: number
-  readonly insert: string
-  readonly caret?: number
-}
-
 /** Replaces every selection at once and leaves a caret in each. */
 export function replaceSelections(
   model: EditorModel,
@@ -147,50 +140,63 @@ export function replaceSelections(
   if (changes.length) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
-const CLOSERS: Record<string, string> = { '{': '}', '[': ']', '"': '"' }
+/** What closes a character when it is typed, or an empty string. */
+const closerOf = ({ language }: EditorModel, char: string): string => {
+  const { pairs = '' } = language
+  for (let at = 0; at < pairs.length; at += 2) if (pairs[at] === char) return pairs[at + 1]!
+  return ''
+}
+const isCloser = ({ language }: EditorModel, char: string): boolean => {
+  const { pairs = '' } = language
+  for (let at = 1; at < pairs.length; at += 2) if (pairs[at] === char) return true
+  return false
+}
 
 export function insertText(model: EditorModel, insert: string): void {
   replaceSelections(model, () => ({ insert }), insert.length === 1 ? 'type' : undefined)
 }
 
 /** Inserts a typed character, closing brackets and quotes and stepping over closers. */
-export function typeText(model: EditorModel, typed: string): void {
+export function typeText(model: EditorModel, typed: string, closesPairs = true): void {
   const { text } = model
   const { ranges } = model.selection
-  if (typed.length !== 1 || !ranges.every(isCaret)) return insertText(model, typed)
+  if (typed.length !== 1 || !closesPairs) return insertText(model, typed)
   if (
-    '}]"'.includes(typed) &&
+    isCloser(model, typed) &&
     ranges.every(
-      ({ head }) => charBeside(text, head, 1) === typed && charBeside(text, head, -1) !== '\\'
+      range =>
+        isCaret(range) &&
+        charBeside(text, range.head, 1) === typed &&
+        charBeside(text, range.head, -1) !== '\\'
     )
   )
     return moveSelection(model, false, ({ head }) => head + 1)
-  const closer = CLOSERS[typed]
-  const closes =
-    closer &&
-    ranges.every(
-      ({ head }) =>
-        /^[\s,}\]:]?$/.test(charBeside(text, head, 1)) &&
-        (typed !== '"' || !/["\w\\]/.test(charBeside(text, head, -1)))
-    )
+  const closer = closerOf(model, typed)
+  if (!closer) return insertText(model, typed)
+  if (!ranges.some(isCaret)) return surround(model, typed, closer)
+  const closes = ranges.every(
+    ({ anchor, head }) =>
+      anchor === head &&
+      /^[\s,;:>)}\]]?$/.test(charBeside(text, head, 1)) &&
+      (typed !== closer || !/["'`\w\\]/.test(charBeside(text, head, -1)))
+  )
   if (!closes) return insertText(model, typed)
   replaceSelections(model, () => ({ insert: typed + closer, caret: 1 }), 'type')
 }
 
-/** Starts a line with the same indentation, one level deeper inside a bracket. */
-export function insertNewline(model: EditorModel, indentUnit: string): void {
+/** Puts something around every selection and keeps them. */
+function surround(model: EditorModel, open: string, close: string): void {
   const { text } = model
-  replaceSelections(model, range => {
-    const from = rangeFrom(range)
-    const { from: lineFrom } = text.line(text.lineAt(from))
-    const indent = /^[ \t]*/.exec(text.slice(lineFrom, Math.min(from, lineFrom + WINDOW)))![0]
-    const opener = charBeside(text, from, -1)
-    if (opener !== '{' && opener !== '[') return { insert: `\n${indent}` }
-    const inner = `\n${indent}${indentUnit}`
-    return charBeside(text, rangeTo(range), 1) === CLOSERS[opener]
-      ? { insert: `${inner}\n${indent}`, caret: inner.length }
-      : { insert: inner }
+  const { ranges, main } = model.selection
+  const changes: Change[] = []
+  const inside = ranges.map((range, index) => {
+    const [from, to] = [rangeFrom(range), rangeTo(range)]
+    changes.push({ from, to: from, insert: text.create(open) })
+    changes.push({ from: to, to, insert: text.create(close) })
+    const shift = index * (open.length + close.length) + open.length
+    return { anchor: range.anchor + shift, head: range.head + shift }
   })
+  model.edit({ changes, selection: createSelection(inside, main) })
 }
 
 /** Deletes selections, or from each caret to where `move` leads. */
@@ -210,22 +216,33 @@ export function deleteTo(model: EditorModel, move: (position: number) => number)
   )
 }
 
-export function deleteBackward(model: EditorModel): void {
+export function deleteBackward(model: EditorModel, inPairs = true): void {
   const { text } = model
-  const inPair = model.selection.ranges.every(range => {
-    const before = charBeside(text, range.head, -1)
-    return isCaret(range) && before && CLOSERS[before] === charBeside(text, range.head, 1)
-  })
+  const inPair =
+    inPairs &&
+    model.selection.ranges.every(range => {
+      const before = charBeside(text, range.head, -1)
+      const closer = isCaret(range) && before && closerOf(model, before)
+      return !!closer && closer === charBeside(text, range.head, 1)
+    })
   if (inPair)
     replaceSelections(model, ({ head }) => ({ from: head - 1, to: head + 1, insert: '' }), 'delete')
   else deleteTo(model, position => moveByCharacter(text, position, -1))
 }
 
-/** Indents or outdents the selected lines. With only carets, Tab inserts an indent. */
-export function indentSelection(model: EditorModel, unit: string, outdent: boolean): void {
+/**
+ * Indents or outdents the selected lines. With only carets, this inserts an indent, unless `always`
+ * asks for their lines.
+ */
+export function indentSelection(
+  model: EditorModel,
+  unit: string,
+  outdent: boolean,
+  always = false
+): void {
   const { text } = model
   const { ranges } = model.selection
-  if (!outdent && ranges.every(isCaret)) return insertText(model, unit)
+  if (!outdent && !always && ranges.every(isCaret)) return insertText(model, unit)
   const changes: Change[] = []
   let next = 0
   for (const range of ranges) {

@@ -1,20 +1,14 @@
 import {
   deleteBackward,
   deleteTo,
-  indentSelection,
-  insertNewline,
   insertText,
-  lineEndFrom,
-  lineStartFrom,
   moveByCharacter,
-  moveByWord,
-  moveSelection,
   replaceSelections,
   selectAll,
-  simplifySelection,
   typeText,
   wordAt
 } from '../model/commands'
+import { alignCloser, insertNewline } from '../model/newline'
 import {
   createSelection,
   isCaret,
@@ -22,16 +16,16 @@ import {
   rangeFrom,
   rangeTo,
   singleSelection,
+  type Selection,
   type SelectionRange
 } from '../model/selection'
 import type { EditorView } from './editorView'
-import { moveByRows } from './movement'
-import type { Row } from './row'
+import { runKey } from './keymap'
+import { LONGEST_WHOLE_LINE, type Row } from './row'
+import { offsetAt } from '../text/columns'
 
 /** Larger copies would not fit a string in every browser. */
 const LARGEST_COPY = 1 << 28
-
-const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 
 export interface InputHandler {
   readonly focused: boolean
@@ -56,7 +50,6 @@ export function attachInput(view: EditorView): InputHandler {
   let composing = false
   let composed: { from: number; to: number } | undefined
   let readOnly = view.options.readOnly ?? false
-  let goals: readonly number[] | undefined
   /** The browser selection that this handler set last, to recognize its own change events. */
   const written = {
     anchor: null as Node | null,
@@ -81,85 +74,11 @@ export function attachInput(view: EditorView): InputHandler {
     listener: (event: HTMLElementEventMap[K]) => void
   ) => content.addEventListener(type, listener as EventListener, { signal: abort.signal })
 
-  /** Runs a command and shows the caret afterwards. */
-  const run = (command: () => void) => {
-    goals = undefined
-    command()
+  /** Runs an edit and shows the caret afterwards. */
+  const run = (edit: () => void) => {
+    view.columnGoals = undefined
+    edit()
     view.reveal()
-  }
-
-  const vertically = (lines: number, extend: boolean) => {
-    const next = moveByRows(view, lines, extend, goals)
-    run(() => {})
-    goals = next
-  }
-
-  const keyCommand = (event: KeyboardEvent): (() => void) | undefined => {
-    const { key, shiftKey: extend, altKey, ctrlKey, metaKey } = event
-    const { text } = model
-    const command = isMac ? metaKey : ctrlKey
-    if (readOnly && /^(Backspace|Delete|Enter|Tab)$/.test(key)) return undefined
-    const word = isMac ? altKey : ctrlKey
-    const backwards = key === 'ArrowLeft' || key === 'Backspace'
-    const direction = backwards ? -1 : 1
-    switch (key) {
-      case 'ArrowLeft':
-      case 'ArrowRight':
-        if (isMac && metaKey)
-          return () =>
-            moveSelection(model, extend, ({ head }) =>
-              backwards ? lineStartFrom(text, head) : lineEndFrom(text, head)
-            )
-        if (word)
-          return () => moveSelection(model, extend, r => moveByWord(text, r.head, direction))
-        return () =>
-          moveSelection(model, extend, range =>
-            extend || isCaret(range)
-              ? moveByCharacter(text, range.head, direction)
-              : backwards
-                ? rangeFrom(range)
-                : rangeTo(range)
-          )
-      case 'Home':
-      case 'End':
-        return () =>
-          moveSelection(model, extend, ({ head }) =>
-            command
-              ? key === 'Home'
-                ? 0
-                : text.length
-              : key === 'Home'
-                ? lineStartFrom(text, head)
-                : lineEndFrom(text, head)
-          )
-      case 'Backspace':
-      case 'Delete':
-        if (isMac && metaKey)
-          return () =>
-            deleteTo(model, head =>
-              backwards ? text.lineStart(text.lineAt(head)) : lineEndFrom(text, head)
-            )
-        if (word) return () => deleteTo(model, head => moveByWord(text, head, direction))
-        return backwards
-          ? () => deleteBackward(model)
-          : () => deleteTo(model, head => moveByCharacter(text, head, 1))
-      case 'Enter':
-        return () => insertNewline(model, view.indentUnit)
-      case 'Tab':
-        return ctrlKey || altKey || metaKey
-          ? undefined
-          : () => indentSelection(model, view.indentUnit, extend)
-    }
-    if (!command || altKey) return undefined
-    switch (key.toLowerCase()) {
-      case 'a':
-        return () => selectAll(model)
-      case 'z':
-        return readOnly ? undefined : () => (extend ? model.redo() : model.undo())
-      case 'y':
-        return isMac || readOnly ? undefined : () => model.redo()
-    }
-    return undefined
   }
 
   on('keydown', event => {
@@ -167,24 +86,7 @@ export function attachInput(view: EditorView): InputHandler {
     if (event.isComposing || event.keyCode === 229) return
     for (let index = view.keyHandlers.length - 1; index >= 0; index--)
       if (view.keyHandlers[index]!(event)) return event.preventDefault()
-    const { key, shiftKey: extend } = event
-    const wholeDocument = isMac && event.metaKey
-    if (key === 'ArrowUp' || key === 'ArrowDown') {
-      if (event.altKey || (event.ctrlKey && !isMac)) return
-      const sign = key === 'ArrowUp' ? -1 : 1
-      if (wholeDocument)
-        run(() => moveSelection(model, extend, () => (sign < 0 ? 0 : model.text.length)))
-      else vertically(sign, extend)
-    } else if (key === 'PageUp' || key === 'PageDown')
-      vertically(key === 'PageUp' ? -view.pageLines : view.pageLines, extend)
-    else if (key === 'Escape') {
-      if (!simplifySelection(model)) return
-    } else {
-      const command = keyCommand(event)
-      if (!command) return
-      run(command)
-    }
-    event.preventDefault()
+    if (runKey(view, event)) event.preventDefault()
   })
 
   /** The text the browser wants to replace, when that is not the selection. */
@@ -213,7 +115,7 @@ export function attachInput(view: EditorView): InputHandler {
     const target = targetOf(event)
     const data = event.data ?? event.dataTransfer?.getData('text/plain')
     if (inputType === 'insertParagraph' || inputType === 'insertLineBreak')
-      run(() => insertNewline(model, view.indentUnit))
+      run(() => insertNewline(model, view.indentation))
     else if (inputType.startsWith('insert') && data) {
       const insert = data.replace(/\r\n?/g, '\n')
       run(() => {
@@ -221,7 +123,10 @@ export function attachInput(view: EditorView): InputHandler {
         if (target && !isCaret(target))
           replaceSelections(model, () => ({ from: rangeFrom(target), to: rangeTo(target), insert }))
         else if (inputType !== 'insertText') insertText(model, insert)
-        else if (!view.textHandlers.some(handle => handle(insert))) typeText(model, insert)
+        else if (!view.textHandlers.some(handle => handle(insert))) {
+          typeText(model, insert, view.options.closeBrackets !== false)
+          if ('}])'.includes(insert)) alignCloser(model, view.indentation)
+        }
       })
       if (inputType === 'insertText') view.onTyped?.(insert)
     } else if (inputType.startsWith('delete')) {
@@ -234,7 +139,7 @@ export function attachInput(view: EditorView): InputHandler {
             () => ({ from: rangeFrom(target), to: rangeTo(target), insert: '' }),
             'delete'
           )
-        else if (direction < 0) deleteBackward(model)
+        else if (direction < 0) deleteBackward(model, view.options.closeBrackets !== false)
         else deleteTo(model, head => moveByCharacter(model.text, head, 1))
       })
     } else if (inputType === 'historyUndo') run(() => model.undo())
@@ -278,12 +183,12 @@ export function attachInput(view: EditorView): InputHandler {
   }
 
   on('input', () => {
-    goals = undefined
+    view.columnGoals = undefined
     const row = readBack()
     if (!composing) view.repairRows(row)
   })
   on('compositionstart', () => {
-    goals = undefined
+    view.columnGoals = undefined
     const start = rangeFrom(mainRange(model.selection))
     composed = { from: start, to: start }
     // Composition edits a single place in a single row.
@@ -354,7 +259,7 @@ export function attachInput(view: EditorView): InputHandler {
         return
       const anchor = view.positionFromDom(selection.anchorNode, selection.anchorOffset)
       const head = view.positionFromDom(selection.focusNode, selection.focusOffset)
-      goals = undefined
+      view.columnGoals = undefined
       if (selection.containsNode(content) || selection.anchorNode === content) {
         if (!selection.isCollapsed) selectAll(model)
       } else if (anchor !== null && head !== null) {
@@ -405,7 +310,7 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('dragstart', event => event.preventDefault())
 
-  attachMouse(view, abort.signal, () => (goals = undefined))
+  attachMouse(view, abort.signal, () => (view.columnGoals = undefined))
 
   return {
     get focused() {
@@ -432,6 +337,34 @@ function handleGutter(view: EditorView, event: MouseEvent): boolean {
   const line = view.model.text.lineAt(view.positionAt(event.clientX, event.clientY))
   if (view.onGutterClick?.(line, part, event)) return true
   return part === 'fold' && view.toggleFold(line)
+}
+
+/** More carets than this are of no use, but would slow every key down. */
+const HIGHEST_RECTANGLE = 10_000
+
+interface Corner {
+  readonly line: number
+  readonly column: number
+}
+
+/** Selects the same columns in neighbouring lines. */
+function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): Selection {
+  const { text } = model
+  const ranges: SelectionRange[] = []
+  const step = start.line < end.line ? 1 : -1
+  const count = Math.min(Math.abs(end.line - start.line) + 1, HIGHEST_RECTANGLE)
+  for (let index = 0; index < count; index++) {
+    const { from, to } = text.line(start.line + index * step)
+    const line = text.slice(from, Math.min(to, from + LONGEST_WHOLE_LINE))
+    ranges.push({
+      anchor: from + offsetAt(line, start.column, tabSize),
+      head: from + offsetAt(line, end.column, tabSize)
+    })
+  }
+  // Lines that are too short for the columns only get a caret if all are.
+  const reached = ranges.filter(range => !isCaret(range))
+  const chosen = reached.length ? reached : ranges
+  return createSelection(chosen, chosen.length - 1)
 }
 
 /** Selects with the mouse. Touches are left to the browser. */
@@ -473,11 +406,18 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
         ? { anchor: mainRange(model.selection).anchor, head: mainRange(model.selection).anchor }
         : unitAt(position, clicks)
       const kept = event.altKey ? ranges : []
+      const corner = { line: model.text.lineAt(position), column: view.columnAtX(event.clientX) }
 
       let pointer = event
       let frame = 0
       const extend = () => {
-        const unit = unitAt(view.positionAt(pointer.clientX, pointer.clientY), clicks)
+        const at = view.positionAt(pointer.clientX, pointer.clientY)
+        const line = model.text.lineAt(at)
+        if (event.altKey && clicks === 1 && line !== corner.line) {
+          const column = view.columnAtX(pointer.clientX)
+          return model.select(rectangle(view, corner, { line, column }))
+        }
+        const unit = unitAt(at, clicks)
         const range =
           unit.anchor < start.anchor
             ? { anchor: start.head, head: unit.anchor }

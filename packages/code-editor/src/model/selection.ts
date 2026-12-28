@@ -70,3 +70,11 @@ export function clampSelection(selection: Selection, length: number): Selection 
     selection.main
   )
 }
+
+/** What a caret or selection is replaced with, and where the caret goes in the new text. */
+export interface Replacement {
+  readonly from?: number
+  readonly to?: number
+  readonly insert: string
+  readonly caret?: number
+}

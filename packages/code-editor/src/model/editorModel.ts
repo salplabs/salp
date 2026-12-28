@@ -15,11 +15,15 @@ export interface Edit extends DocumentEdit {
   readonly selection?: Selection
 }
 
+const MOST_EARLIER_SELECTIONS = 50
+
 /** A document along with the selection of one editor, without any view. */
 export class EditorModel {
   private currentSelection = singleSelection(0)
   /** What the selection becomes with the edit that is under way. */
   private nextSelection: Selection | undefined
+  /** Where the carets were since the last edit, to go back to. */
+  private earlier: Selection[] = []
   private readonly listeners = new Set<(update: Update) => void>()
   private readonly unsubscribe: () => void
 
@@ -66,7 +70,16 @@ export class EditorModel {
     if (sameSelection(selection, this.currentSelection)) return
     // Moving the caret ends the undo step that typing was extending.
     this.document.history.close()
+    if (this.earlier.length === MOST_EARLIER_SELECTIONS) this.earlier.shift()
+    this.earlier.push(this.currentSelection)
     this.setSelection(selection)
+  }
+
+  /** Goes back to where the carets were before they moved. */
+  undoSelection(): boolean {
+    const selection = this.earlier.pop()
+    if (selection) this.setSelection(selection)
+    return !!selection
   }
 
   undo(): boolean {
@@ -94,9 +107,11 @@ export class EditorModel {
   }
 
   private updated(update: Update): void {
-    if (update.changes.length)
+    if (update.changes.length) {
+      if (this.earlier.length) this.earlier = []
       this.currentSelection =
         this.nextSelection ?? mapSelection(this.currentSelection, update.changes)
+    }
     this.notify(update)
   }
 

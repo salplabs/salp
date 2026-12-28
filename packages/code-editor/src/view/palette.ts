@@ -25,6 +25,7 @@ export const SELECTION = defineColor('selection')
 export const ACTIVE_LINE = defineColor('active-line')
 export const GUIDE = defineColor('guide')
 export const LABEL = defineColor('label')
+export const BRACKET_PAIR = defineColor('bracket-pair')
 
 /** How a box is filled. */
 export const SOLID = 0

@@ -32,9 +32,8 @@ const TEMPLATE_ESCAPE = 12
 /** After a `$` that may start code in a template string. */
 const DOLLAR = 13
 const REGEX = 14
-const REGEX_ESCAPE = 15
+/** Between brackets in a regular expression. Both have a mode for escapes behind them, as well. */
 const REGEX_CLASS = 16
-const REGEX_CLASS_ESCAPE = 17
 const MODES = 18
 
 /**
@@ -338,6 +337,10 @@ function tokenize(text: string, state: number, runs: TokenRuns): number {
 
 export const javascript: Language = {
   ...lexer,
+  isBlockComment: state => {
+    const mode = state & MODE_MASK
+    return mode === BLOCK_COMMENT || mode === STAR
+  },
   name: 'JavaScript',
   lineComment: '//',
   blockComment: ['/*', '*/'],

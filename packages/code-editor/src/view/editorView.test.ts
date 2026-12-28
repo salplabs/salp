@@ -6,6 +6,7 @@ import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
 import { EditorView, type EditorViewOptions } from './editorView'
+import { editorCommands, runCommand } from './keymap'
 import { LabelSet } from './labels'
 import { moveByRows } from './movement'
 import { defineColor, defineMark, markValue } from './palette'
@@ -15,6 +16,12 @@ const HEIGHT = 200
 
 /** The page has no layout in tests, so the editor is 200 pixels high, with lines of 20. */
 beforeAll(() => {
+  vi.stubGlobal(
+    'DOMRect',
+    class {
+      width = 0
+    }
+  )
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -27,6 +34,7 @@ beforeAll(() => {
       disconnect() {}
     }
   )
+  Range.prototype.getBoundingClientRect = () => new DOMRect()
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => WIDTH })
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => HEIGHT })
 })
@@ -123,5 +131,48 @@ it('draws marks, colors and labels that move with the text', () => {
     ['ab', '{'],
     ['n: ', '12']
   ])
+  view.dispose()
+})
+
+it('runs commands for keys, but not in a read-only editor', () => {
+  const { model, view } = create('{\n  "a": 1,\n  "b": 2\n}')
+  const press = (key: string, modifiers: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, cancelable: true, ...modifiers })
+    view.content.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const ctrl = { ctrlKey: true }
+  model.select(singleSelection(4))
+  expect(press('ArrowDown', { shiftKey: true })).toBe(true)
+  expect(mainRange(model.selection)).toEqual({ anchor: 4, head: 14 })
+  expect(press('ArrowRight', ctrl)).toBe(true)
+  expect(mainRange(model.selection).head).toBe(15)
+  press('ArrowUp', { ...ctrl, altKey: true })
+  expect(model.selection.ranges.map(({ head }) => head)).toEqual([5, 15])
+  press('Escape')
+  expect(press('Escape')).toBe(false)
+
+  model.select(singleSelection(0))
+  press('|', { ...ctrl, shiftKey: true, code: 'Backslash' })
+  expect(mainRange(model.selection).head).toBe(model.text.length - 1)
+  press('u', ctrl)
+  expect(mainRange(model.selection).head).toBe(0)
+  // Not a command: AltGr on a German keyboard.
+  expect(press('{', { ...ctrl, altKey: true, code: 'Digit7' })).toBe(false)
+
+  const before = model.text.toString()
+  runCommand(view, editorCommands.toggleComment)
+  expect(model.text.toString()).toBe(`// ${before}`)
+  view.setOptions({ readOnly: true })
+  expect(runCommand(view, editorCommands.deleteLine)).toBe(false)
+  press('Enter')
+  press('Backspace')
+  expect(model.text.toString()).toBe(`// ${before}`)
+  view.dispose()
+})
+
+it('points out characters that cannot be seen', () => {
+  const { view } = create('{\u200b}')
+  expect(view.canvas.querySelectorAll('.salp-code-outline')).toHaveLength(1)
   view.dispose()
 })

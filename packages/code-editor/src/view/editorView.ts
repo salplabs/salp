@@ -1,9 +1,11 @@
-import { FADED, PLAIN, runEnd } from '../language/tokens'
+import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
 import { LineLayout, type Block } from '../layout/lineLayout'
 import { wrapLine } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import { characterAt } from '../model/commands'
+import { bracketPair } from '../model/lineCommands'
 import type { Update } from '../model/document'
+import type { Indentation } from '../model/newline'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
@@ -14,10 +16,12 @@ import {
   ACTIVE_LINE,
   BACKGROUND,
   BLINKING,
+  BRACKET_PAIR,
   CARET,
   GUIDE,
   GUTTER_TEXT,
   markStyle,
+  OUTLINE,
   paintOf,
   SELECTION
 } from './palette'
@@ -47,6 +51,7 @@ const FEWEST_COLUMNS = 20
 const CARET_WIDTH = 2
 const CARET_BLINK_MS = 550
 const UNDERLINE_HEIGHT = 1
+const UNUSUAL_PAINT = paintOf(INVALID, OUTLINE)
 const WAVE_HEIGHT = 4
 /** Parts of the text whose brackets are read at a time, about half a millisecond of work. */
 const PIECES_PER_FRAME = 2
@@ -100,6 +105,8 @@ export class EditorView {
   readonly blockLayer: HTMLElement
   tabSize: number
   indentUnit: string
+  /** The columns that carets aim for while they move up and down. */
+  columnGoals: readonly number[] | undefined
   /** Touch devices select text and draw the caret themselves. */
   readonly nativeSelection = matchMedia('(pointer: coarse)').matches
   readonly layout: LineLayout
@@ -198,7 +205,7 @@ export class EditorView {
     this.rows = new Rows(this.content, this.painter, {
       language: () => model.language,
       tabSize: () => this.tabSize,
-      colorsBrackets: () => this.areBracketsKnown,
+      colorsBrackets: () => this.areBracketsKnown && this.options.bracketColors !== false,
       hiddenBelow: line => this.layout.hiddenBelow(line)
     })
     parent.append(this.dom)
@@ -226,6 +233,10 @@ export class EditorView {
     const layer = element('salp-code-layer', this.canvas)
     this.layers.push(layer)
     return layer
+  }
+
+  get indentation(): Indentation {
+    return { unit: this.indentUnit, tabSize: this.tabSize }
   }
 
   /** Lines that fit on the screen, less one that stays visible when paging. */
@@ -425,7 +436,8 @@ export class EditorView {
     return row.from + offset
   }
 
-  private columnAtX(clientX: number): number {
+  /** The column at a point on the screen, which may be between two. */
+  columnAtX(clientX: number): number {
     const left = this.dom.getBoundingClientRect().left + this.gutterWidth
     return Math.max(0, (clientX - left + this.horizontal.offset) / this.charWidth)
   }
@@ -523,6 +535,37 @@ export class EditorView {
     this.foldsChanged(line)
   }
 
+  /** Folds everything that is not inside of something else. */
+  foldAll(): void {
+    const { text } = this.model
+    if (this.model.language.findBrackets) text.readBrackets(Infinity)
+    for (let line = 0; line < text.lines; line++) {
+      const hidden = this.layout.hiddenBelow(line) || this.foldableBelow(line)
+      if (!hidden) continue
+      this.layout.fold(line, hidden)
+      this.keepCaretsVisible(line, hidden)
+      line += hidden
+    }
+    this.rows.isOutdated = true
+    this.requestRender()
+  }
+
+  /** The closest line above that has another one inside of it, or -1. */
+  lineAround(line: number): number {
+    const { text, language } = this.model
+    if (language.findBrackets) {
+      if (!text.readBrackets(PIECES_WHEN_IDLE)) return -1
+      const opener = text.openerBefore(text.lineStart(line))
+      return opener < 0 ? -1 : text.lineAt(opener)
+    }
+    const indent = indentOf(text, line)
+    for (let above = line - 1; above >= Math.max(0, line - MOST_INDENTED_LINES); above--) {
+      const outer = indentOf(text, above)
+      if (outer >= 0 && outer < indent) return above
+    }
+    return -1
+  }
+
   unfoldAll(): void {
     this.layout.unfoldAll()
     this.rows.isOutdated = true
@@ -538,7 +581,11 @@ export class EditorView {
   /** How many lines below a line belong to it: up to the bracket that closes, or by indentation. */
   foldableBelow(line: number): number {
     const { text, language } = this.model
-    if (!language.findBrackets) return indentedBelow(this.model, line)
+    if (language.lineComment) {
+      const comments = commentsBelow(text, line, language.lineComment)
+      if (comments) return comments
+    }
+    if (!language.findBrackets) return indentedBelow(text, line)
     if (text.readBrackets(PIECES_WHEN_IDLE)) {
       const end = text.lineEnd(line)
       if (text.openerBefore(end) < text.lineStart(line)) return 0
@@ -844,12 +891,7 @@ export class EditorView {
 
   /** Reads the brackets of new text bit by bit. Until all are known, they have no colors. */
   private readBrackets(): void {
-    if (
-      this.areBracketsKnown ||
-      !this.model.language.findBrackets ||
-      this.options.bracketColors === false
-    )
-      return
+    if (this.areBracketsKnown || !this.model.language.findBrackets) return
     const { text } = this.model
     if (text.readBrackets(PIECES_PER_FRAME)) {
       this.areBracketsKnown = true
@@ -1025,6 +1067,8 @@ export class EditorView {
       this.placeMarks()
       if (this.options.indentGuides !== false) this.placeGuides()
       this.placeSelection()
+      this.placeBracketPair()
+      this.placeUnusual()
       this.placeFolds()
       const composed = this.input.composed
       if (composed && this.surface)
@@ -1155,6 +1199,46 @@ export class EditorView {
       const x = this.xOf(row, head - row.from)
       const top = this.onCanvas(this.rowTop(row))
       carets.place(paintOf(CARET, BLINKING), Math.max(0, x - 1), top, CARET_WIDTH, lineHeight)
+    }
+  }
+
+  /** Frames the bracket next to the caret and the one that it belongs to. */
+  private placeBracketPair(): void {
+    const { text, selection } = this.model
+    const range = mainRange(selection)
+    if (!this.areBracketsKnown || !isCaret(range) || !this.input.focused) return
+    if (range.head !== this.pairedAt || text !== this.pairedText) {
+      this.pairedAt = range.head
+      this.pairedText = text
+      this.pair = bracketPair(text, range.head)
+    }
+    if (!this.pair || this.pair.to < 0) return
+    this.placeFrame(this.pair.from)
+    this.placeFrame(this.pair.to)
+  }
+  private pairedAt = -1
+  private pairedText: Text | undefined
+  private pair: { readonly from: number; readonly to: number } | undefined
+
+  private placeFrame(position: number): void {
+    const { all } = this.rows
+    const { firstVisible, lastVisible } = this.plan
+    const last = all[lastVisible]!
+    if (position < all[firstVisible]!.from || position >= last.from + last.text.length) return
+    const paint = paintOf(BRACKET_PAIR, OUTLINE)
+    this.placeRange(position, position + 1, this.under, paint, 1, this.lineHeight - 2, false)
+  }
+
+  /** Points out characters that nobody could see otherwise. */
+  private placeUnusual(): void {
+    const { plan, over, lineHeight } = this
+    for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
+      const row = this.rows.all[index]!
+      for (const offset of row.unusual) {
+        const left = this.xOf(row, offset)
+        const width = Math.max(3, this.xOf(row, offset + 1) - left)
+        over.place(UNUSUAL_PAINT, left, this.onCanvas(this.rowTop(row)) + 2, width, lineHeight - 4)
+      }
     }
   }
 
@@ -1366,18 +1450,34 @@ class MountedBlock implements Block, BlockHandle {
 /** Folding by indentation gives up behind this many lines. */
 const MOST_INDENTED_LINES = 10_000
 
-/** The lines that a line has below it with more indentation, for languages without brackets. */
-function indentedBelow({ text }: EditorModel, line: number): number {
-  const indentOf = (number: number) => {
+/** Characters in front of the first one that is not a space, or -1 without any. */
+function indentOf(text: Text, line: number): number {
+  const from = text.lineStart(line)
+  return text.slice(from, Math.min(text.lineEnd(line), from + 256)).search(/\S/)
+}
+
+/** How many comments follow the one in a line, if that is the first of them. */
+function commentsBelow(text: Text, line: number, marker: string): number {
+  const isComment = (number: number) => {
+    if (number < 0 || number >= text.lines) return false
     const from = text.lineStart(number)
-    return text.slice(from, Math.min(text.lineEnd(number), from + 256)).search(/\S/)
+    const start = text.slice(from, Math.min(text.lineEnd(number), from + 256))
+    return start.trimStart().startsWith(marker)
   }
-  const indent = indentOf(line)
+  if (!isComment(line) || isComment(line - 1)) return 0
+  let last = line
+  while (isComment(last + 1) && last - line < MOST_INDENTED_LINES) last++
+  return last - line
+}
+
+/** The lines that a line has below it with more indentation, for languages without brackets. */
+function indentedBelow(text: Text, line: number): number {
+  const indent = indentOf(text, line)
   if (indent < 0) return 0
   let last = line
   const end = Math.min(text.lines, line + MOST_INDENTED_LINES)
   for (let next = line + 1; next < end; next++) {
-    const inner = indentOf(next)
+    const inner = indentOf(text, next)
     if (inner < 0) continue
     if (inner <= indent) break
     last = next

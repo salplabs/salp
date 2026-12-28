@@ -6,6 +6,11 @@ import { labelColumns, type Label } from './labels'
 export const LONGEST_WHOLE_LINE = 2000
 /** Every character is one or, for a tab, a known number of columns wide. */
 const MEASURABLE = /^[\t\x20-\x7e]*$/
+/** Characters that nobody can see, but that can break a file. */
+const UNUSUAL =
+  // oxlint-disable-next-line no-control-regex
+  /[\0-\x08\x0a-\x1f\x7f-\x9f\xad\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff\ufff9-\ufffc]/g
+const NO_OFFSETS: readonly number[] = []
 const NO_LABELS: readonly Label[] = []
 
 /**
@@ -40,6 +45,8 @@ export class Row {
   /** Whether positions can be computed without asking the browser. */
   measurable = true
   hasTabs = false
+  /** Offsets of the characters in it that cannot be seen. */
+  unusual: readonly number[] = NO_OFFSETS
   stale = true
   top = NaN
   left = NaN
@@ -84,6 +91,9 @@ export class Row {
     this.text = text
     this.measurable = MEASURABLE.test(text)
     this.hasTabs = text.includes('\t')
+    this.unusual = this.measurable
+      ? NO_OFFSETS
+      : Array.from(text.matchAll(UNUSUAL), found => found.index)
   }
 
   clearLabels(): void {

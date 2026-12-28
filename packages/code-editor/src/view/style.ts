@@ -27,6 +27,14 @@ const CSS_TEXT = `
   --salp-code-faded:light-dark(#a8a29e,#78716c);
   --salp-code-guide:light-dark(#00000014,#ffffff14);
   --salp-code-label:light-dark(#8f8783,#8f8783);
+  --salp-code-bracket-pair:light-dark(#0000004d,#ffffff66);
+  --salp-code-error:light-dark(#dc2626,#f87171);
+  --salp-code-warning:light-dark(#d97706,#fbbf24);
+  --salp-code-info:light-dark(#2563eb,#60a5fa);
+  --salp-code-hint:light-dark(#78716c,#a8a29e);
+  --salp-code-link:light-dark(#2563eb,#93c5fd);
+  --salp-code-field:light-dark(#0000000f,#ffffff14);
+  --salp-code-field-active:light-dark(#2563eb33,#60a5fa40);
   position:relative;overflow:auto;contain:strict;height:100%;
   overscroll-behavior:contain;overflow-anchor:none;
   background:var(--salp-code-background);color:var(--salp-code-punctuation);
