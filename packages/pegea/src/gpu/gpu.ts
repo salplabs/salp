@@ -15,16 +15,20 @@ export interface Gpu {
 }
 
 let shared: Promise<Gpu | null> | undefined
+/** What {@link connectGpu} returned, for whoever cannot wait. */
+export let connected: Gpu | null = null
 
 /**
  * Connects to the GPU, or returns the connection there is. Null without WebGPU. An application that
  * calls it while it starts has nothing left to wait for when the first editor opens.
  */
 export function connectGpu(): Promise<Gpu | null> {
-  return (shared ??= connect().catch(error => {
-    console.warn('The page draws the code editor, because the GPU did not start.', error)
-    return null
-  }))
+  return (shared ??= connect()
+    .catch(error => {
+      console.warn('The page draws the code editor, because the GPU did not start.', error)
+      return null
+    })
+    .then(gpu => (connected = gpu)))
 }
 
 async function connect(): Promise<Gpu | null> {
@@ -33,7 +37,10 @@ async function connect(): Promise<Gpu | null> {
   // Without a graphics card, the browser would compute every pixel in software.
   if (!adapter || adapter.info?.isFallbackAdapter) return null
   const device = await adapter.requestDevice()
-  void device.lost.then(() => (shared = undefined))
+  void device.lost.then(() => {
+    shared = undefined
+    connected = null
+  })
   const format = navigator.gpu.getPreferredCanvasFormat()
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const layout = device.createBindGroupLayout({

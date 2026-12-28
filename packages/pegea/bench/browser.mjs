@@ -145,6 +145,9 @@ async function measure({ send, evaluate, load, metric }) {
   }
   /** Opens the text and shows it. Time spent waiting for the screen does not count. */
   const openAgain = () => workOf(() => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame)`))
+  /** The same, with everything that the browser does until the text is on the screen. */
+  const openAndPaint = () =>
+    workOf(() => evaluate(`bench.open(${usesGpu}).then(bench.nextFrame).then(bench.nextFrame)`))
   /** Kilobytes that the page allocates per frame, whether they are still needed or not. */
   const perFrameGarbage = async action => {
     const frames = 200
@@ -179,6 +182,8 @@ async function measure({ send, evaluate, load, metric }) {
   results['garbage per scrolled line'] = await perFrameGarbage('scroll')
   await evaluate(`bench.close(), bench.generate(${MEGABYTE})`)
   results['open 1 MB, next time'] = await openAgain()
+  await evaluate('bench.close()')
+  results['open and paint 1 MB, next time'] = await openAndPaint()
   await evaluate(`bench.close(), bench.generate(${20 * MEGABYTE})`)
   results['open 20 MB, next time'] = await openAgain()
   await pause(1500)

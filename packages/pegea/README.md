@@ -26,6 +26,7 @@ This opens a demo on port 5199, also for phones in the same network. It has samp
 | Painter     | `src/view/painter.ts`    | Colors tokens with spans                                                                                                                                 |
 | Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                  |
 | Input       | `src/view/input.ts`      | Turns events into edits. Only an IME may edit a row by itself; the row is then read back                                                                 |
+| Input field | `src/view/inputField.ts` | Has the keyboard while a surface draws the rows, with the text around the caret for IMEs, screen readers and menus                                       |
 | Surface     | `src/view/surface.ts`    | Optional. Draws everything visible in place of the page; `src/gpu` does this with WebGPU                                                                 |
 
 Good to know:
@@ -65,15 +66,17 @@ Whole main thread, at full speed, on an M1:
 
 | Work                  | WebGPU | Page   |
 | --------------------- | ------ | ------ |
-| Open 1 MB, first time | 11 ms  | 11 ms  |
-| Open 1 MB, next time  | 2.5 ms | 1.8 ms |
-| Open 20 MB, next time | 4.6 ms | 6.3 ms |
-| Memory with 1 MB open | 1.6 MB | 1.5 MB |
-| Type                  | 0.9 ms | 1.2 ms |
-| Type in 20 MB         | 1.1 ms | 1.4 ms |
-| Scroll by a line      | 0.6 ms | 0.6 ms |
-| Jump 3 pages          | 0.8 ms | 2.2 ms |
-| Jump 3 pages in 20 MB | 0.8 ms | 2.2 ms |
+| Open 1 MB, first time | 10 ms  | 11 ms  |
+| Open 1 MB, next time  | 1.3 ms | 1.6 ms |
+| Open 20 MB, next time | 4.4 ms | 5.6 ms |
+| Memory with 1 MB open | 1.5 MB | 1.5 MB |
+| Type                  | 0.8 ms | 1.1 ms |
+| Type in 20 MB         | 0.9 ms | 1.4 ms |
+| Scroll by a line      | 0.6 ms | 0.5 ms |
+| Jump 3 pages          | 0.8 ms | 1.6 ms |
+| Jump 3 pages in 20 MB | 0.9 ms | 1.7 ms |
+
+Most of a scrolled frame is the browser showing it: an empty page with WebGPU takes more than half as long.
 
 Typing uses real keys, so the work of the browser counts, too.
 
@@ -91,7 +94,7 @@ const stop = drawWithGpu(view)
 
 The IDE draws all files and text comparisons this way, unless the user turns off **GPU rendering**. Expression fields stay with the page.
 
-Every row has a slot in a buffer on the GPU, with 8 bytes per character, where it stays until its text changes. So scrolling only sends where the rows are, and typing sends one row. Glyphs come from a texture that the browser's own text renderer fills. The page keeps only the rows that hold the selection, invisibly, so that keyboards and IMEs work as usual.
+Every row has a slot in a buffer on the GPU, with 8 bytes per character, where it stays until its text changes. So scrolling only sends where the rows are, and typing sends one row. Glyphs come from a texture that the browser's own text renderer fills. No row is in the page. An invisible field has the keyboard instead, because a browser styles, lays out and paints an editable row with every key. The editor handles keys by itself, so the field gets the text around the caret only after a pause of 50 ms, or as soon as an IME asks for it.
 
 The page renderer has to stay, because `drawWithGpu` leaves some work to it. `EditorView.setSurface` changes between both without losing anything:
 
@@ -99,11 +102,11 @@ The page renderer has to stay, because `drawWithGpu` leaves some work to it. `Ed
 - Without WebGPU: in WebKitGTK, so in our Linux app, without a graphics card, and on pages without HTTPS other than localhost.
 - On touch devices, because their selection handles need the text in the page.
 - Single rows with joined letters or text from the right, such as Arabic.
-- Screen readers only get the rows that hold the selection, so their users have to turn the GPU off. A page cannot find out about them.
+- Screen readers only get the line of the caret or the selection, so their users have to turn the GPU off. A page cannot find out about them.
 
 A surface reads fonts and colors when they change: with attributes of the root element, the color scheme, loaded fonts and the scale of the display. After any other change, call `measure()`.
 
 ## What is missing
 
 - Right-to-left text.
-- Nobody has checked 120 Hz displays, real phones in the IDE, Linux or screen readers yet.
+- Nobody has checked real phones in the IDE, Linux or screen readers yet.

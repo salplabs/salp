@@ -1,5 +1,5 @@
 import type { EditorView } from '../view/editorView'
-import { connectGpu, type Gpu } from './gpu'
+import { connected, connectGpu, type Gpu } from './gpu'
 import { GpuSurface } from './gpuSurface'
 
 /** A GPU that fails this soon is broken. One that was fine for longer, for example until the computer slept, is used again. */
@@ -18,6 +18,8 @@ export function drawWithGpu(view: EditorView): () => void {
   views.add(view)
   view.onDispose(() => views.delete(view))
   if (gpu) attach(view, gpu)
+  // Otherwise the page would draw the first editor before the GPU does.
+  else if (connected) start(connected)
   else void connectGpu().then(start)
   return () => {
     if (views.delete(view)) view.setSurface()

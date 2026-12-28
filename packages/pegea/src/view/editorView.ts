@@ -133,7 +133,11 @@ export class EditorView {
   readonly vertical = new ScrollAxis()
   /** @internal */
   readonly horizontal = new ScrollAxis()
-  private readonly resizeObserver = new ResizeObserver(() => this.measure())
+  private readonly resizeObserver = new ResizeObserver(() => {
+    const { dom } = this
+    // It also calls once at the start, when nothing has changed yet.
+    if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.measure()
+  })
   private readonly cleanups: (() => void)[] = []
   private readonly scrollListeners = new Set<() => void>()
 
@@ -1040,7 +1044,7 @@ export class EditorView {
 
   private readonly render = (): void => {
     const start = performance.now()
-    cancelAnimationFrame(this.frame)
+    if (this.frame) cancelAnimationFrame(this.frame)
     this.frame = 0
     if (!this.height) return
     // Features bring their own colors, and may load after the editor.
@@ -1082,9 +1086,10 @@ export class EditorView {
       this.scrollHorizontally(this.horizontal.offset)
     }
     this.keepPlace()
-    clearTimeout(this.ahead)
-    if (this.isFar && !this.surface)
-      this.ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
+    if (!this.surface) {
+      clearTimeout(this.ahead)
+      if (this.isFar) this.ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
+    }
     this.placeRows()
     this.renderBoxes()
     this.blocks.place(
