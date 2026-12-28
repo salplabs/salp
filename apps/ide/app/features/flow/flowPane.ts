@@ -115,7 +115,8 @@ export class FlowPane implements Host {
   readonly state: Cell<FlowEditorViewState>
   readonly isReadonly = new Cell(false)
   readonly isBroken = new Cell(false)
-  readonly isEmpty = new Cell(false)
+  /** Why there is nothing to see: the entity has nothing yet, or the file has no entity. */
+  readonly emptiness = new Cell<'entity' | 'file' | null>(null)
   readonly layoutError = new Cell<string | null>(null)
   readonly stats = new Cell('')
   readonly zoom = new Cell(100)
@@ -219,7 +220,9 @@ export class FlowPane implements Host {
     const { graph, isBroken } = flow
     this.isBroken.set(isBroken && !!flow.document.text.length)
     view.isReadonly = this.isReadonly.now || isBroken
-    this.isEmpty.set(!isBroken && !graph.nodeCount && flow.entity !== NONE)
+    this.emptiness.set(
+      graph.nodeCount ? null : isBroken || flow.entity === NONE ? 'file' : 'entity'
+    )
     this.stats.set(`${graph.nodeCount} cards · ${graph.wireCount} wires`)
     const overlay = this.overlay.now
     if (overlay && overlay.kind !== 'palette') {

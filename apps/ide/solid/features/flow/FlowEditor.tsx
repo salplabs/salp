@@ -55,7 +55,9 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
           role="status"
         >
           <span class="min-w-0 flex-1">
-            The file has a syntax error. The graph shows it as it was before.
+            {pane.emptiness.value
+              ? 'The file has a syntax error, so there is no graph to show.'
+              : 'The file has a syntax error. The graph shows it as it was before.'}
           </span>
           <Button size="xs" onClick={() => pane.openSource()}>
             Open text editor
@@ -80,10 +82,20 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
           <div
             ref={map}
             class="absolute right-2 bottom-8 z-20 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)]/88"
-            hidden={!pane.state.value.hasMinimap || pane.isEmpty.value}
+            hidden={!pane.state.value.hasMinimap || !!pane.emptiness.value}
           />
           <ViewportStatus selection={pane.selection.value.summary} stats={pane.stats.value} />
-          <Show when={pane.isEmpty.value && !pane.overlay.value}>
+          <Show when={pane.emptiness.value === 'file' && !pane.isBroken.value}>
+            <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center [&_button]:pointer-events-auto">
+              <Empty
+                icon="workflow"
+                title="No entity in this file"
+                description='The graph appears once the file has a "minecraft:entity".'
+                actions={<Button onClick={() => pane.openSource()}>Open text editor</Button>}
+              />
+            </div>
+          </Show>
+          <Show when={pane.emptiness.value === 'entity' && !pane.overlay.value}>
             <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center [&_button]:pointer-events-auto">
               <Empty
                 icon="workflow"
