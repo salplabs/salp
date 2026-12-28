@@ -764,6 +764,9 @@ impl WorkspaceDiagnosticScheduler {
         if let Some(worker) = &mut self.worker {
             worker.drop_waiting(DiagnosticJob::is_cancelled);
         }
+        // The queues are empty now, so nothing has to wait for a completion,
+        // which could come while typing still keeps closed files waiting.
+        self.saturated = false;
     }
 
     /// A project file's text changed on disk (or it was created or deleted).
@@ -1749,5 +1752,8 @@ mod wake_tests {
         assert_eq!(scheduler.next_due(resume), Some(resume));
         scheduler.saturated = true;
         assert_eq!(scheduler.next_due(resume), None);
+        // An edit takes the waiting jobs out, which leaves room for others.
+        scheduler.yield_to_edit();
+        assert_eq!(scheduler.next_due(resume), Some(resume));
     }
 }
