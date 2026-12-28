@@ -30,6 +30,7 @@ const CSS_TEXT = `
   --salp-code-label:light-dark(#8f8783,#8f8783);
   --salp-code-bracket-pair:light-dark(#0000004d,#ffffff66);
   --salp-code-match:light-dark(#fde68a,#6b5312);
+  --salp-code-match-selected:light-dark(#b45309,#fbbf24);
   --salp-code-same-text:light-dark(#0000001a,#ffffff21);
   --salp-code-error:light-dark(#dc2626,#f87171);
   --salp-code-warning:light-dark(#d97706,#fbbf24);
@@ -70,9 +71,11 @@ const CSS_TEXT = `
 .salp-code-focused .salp-code-blink .salp-code-caret{animation-name:salp-code-blink-b}
 @keyframes salp-code-blink-a{50%{opacity:0}}
 @keyframes salp-code-blink-b{50%{opacity:0}}
-/* Touch devices keep their own caret, selection handles and magnifier. */
+/* Touch devices keep their own caret, selection handles and magnifier. Rows are as wide as the page,
+   so that a tap behind a short one still finds it. */
 .salp-code-native .salp-code-content{caret-color:var(--salp-code-caret)}
 .salp-code-native .salp-code-content ::selection{background:var(--salp-code-selection)}
+.salp-code-native .salp-code-row{min-width:100%;min-height:1lh}
 .salp-code-native .salp-code-caret{display:none}
 .salp-code-row [data-label]::before{
   content:attr(data-label);color:var(--salp-code-label);background:var(--salp-code-swatch,none) content-box

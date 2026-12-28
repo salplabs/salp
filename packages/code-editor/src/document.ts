@@ -11,6 +11,14 @@ export {
   type Changes
 } from './model/changes'
 export { EditorDocument, type DocumentEdit, type History, type Update } from './model/document'
-export { singleSelection, type Selection, type SelectionRange } from './model/selection'
+export {
+  isCaret,
+  mainRange,
+  rangeFrom,
+  rangeTo,
+  singleSelection,
+  type Selection,
+  type SelectionRange
+} from './model/selection'
 export type { LineEnding } from './files/files'
 export { MarkBuffer, MarkSet } from './marks/markSet'

@@ -71,6 +71,8 @@ export class MarkSet {
   private readonly grows: boolean
   /** Changes when the marks were set, but not when they moved with the text. */
   version = 0
+  /** Called when the version changes. Editors that show the marks draw them again. */
+  readonly listeners: (() => void)[] = []
 
   constructor({ grows = false }: MarkOptions = {}) {
     this.grows = grows
@@ -78,6 +80,11 @@ export class MarkSet {
 
   get length(): number {
     return this.total
+  }
+
+  private changed(): void {
+    this.version++
+    for (const listener of this.listeners) listener()
   }
 
   /** Replaces all marks. They have to be sorted by their start. */
@@ -93,7 +100,7 @@ export class MarkSet {
     length: number,
     perChunk: number
   ): void {
-    this.version++
+    this.changed()
     this.total = length
     this.chunks = Math.ceil(length / perChunk)
     this.shiftedFrom = this.chunks
@@ -139,7 +146,7 @@ export class MarkSet {
 
   clear(): void {
     if (!this.total) return
-    this.version++
+    this.changed()
     this.total = this.chunks = 0
   }
 
@@ -158,7 +165,7 @@ export class MarkSet {
       this.merge(0, this.chunks, from, to, marks)
       return this.fill(merged.from, merged.to, merged.value, merged.length, ROOMY)
     }
-    this.version++
+    this.changed()
     this.moveShift(end)
     const size = this.chunks * CHUNK * FIELDS
     if (this.marks.length < size) {

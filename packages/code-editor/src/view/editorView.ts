@@ -300,8 +300,6 @@ export class EditorView {
     for (const row of this.rows.all) {
       row.stale = true
       row.number?.remove()
-      row.number = undefined
-      row.numberLine = -1
     }
     this.measure()
   }
@@ -335,6 +333,7 @@ export class EditorView {
   private show<T extends MarkSet>(list: T[], marks: T): () => void {
     const untrack = this.model.document.track(marks)
     list.push(marks)
+    marks.listeners.push(this.requestRender)
     this.rows.isOutdated = true
     this.requestRender()
     let isShown = true
@@ -343,6 +342,7 @@ export class EditorView {
       isShown = false
       untrack()
       list.splice(list.indexOf(marks), 1)
+      marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
       this.markVersions.delete(marks)
       this.rows.isOutdated = true
       this.requestRender()
@@ -427,7 +427,7 @@ export class EditorView {
     if (this.frame) this.render()
   }
 
-  requestRender(): void {
+  readonly requestRender = (): void => {
     this.frame ||= requestAnimationFrame(this.render)
   }
 
@@ -446,8 +446,17 @@ export class EditorView {
     return this.horizontal.offset
   }
 
-  scrollToLine(line: number, offset = 0): void {
+  /** Without `left`, the text stays where it is horizontally. */
+  scrollToLine(line: number, offset = 0, left?: number): void {
+    // The widest line may not be known yet, and the canvas has to be wide enough to scroll there.
+    if (left !== undefined)
+      this.rows.widestColumn = Math.max(
+        this.rows.widestColumn,
+        Math.ceil((left + this.width) / this.charWidth)
+      )
     this.resizeCanvas()
+    const scrollLeft = left === undefined ? null : this.horizontal.scrollTo(left)
+    if (scrollLeft !== null) this.dom.scrollLeft = scrollLeft
     this.anchorLine = Math.min(line, this.layout.lineCount - 1)
     this.anchorTop = this.layout.topOf(this.anchorLine)
     this.scrollVertically(this.anchorTop + offset)
@@ -909,10 +918,12 @@ export class EditorView {
     for (let attempt = 0; attempt < 4; attempt++) {
       this.planRows()
       const moved = layout.topOf(this.anchorLine) - this.anchorTop
-      if (!moved) break
-      this.anchorTop += moved
+      const { offset } = this.vertical
       this.resizeCanvas()
-      this.scrollVertically(this.vertical.offset + moved)
+      if (moved) {
+        this.anchorTop += moved
+        this.scrollVertically(offset + moved)
+      } else if (this.vertical.offset === offset) break
     }
     const { widestColumn } = rows
     // The browser owns the composed row until the composition ends.

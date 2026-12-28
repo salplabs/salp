@@ -31,7 +31,12 @@ function selectWords(model: EditorModel): boolean {
   if (!ranges.some(isCaret)) return false
   model.select(
     createSelection(
-      ranges.map(range => (isCaret(range) ? wordAt(model.text, range.head) : range)),
+      ranges.map(range => {
+        if (!isCaret(range)) return range
+        const word = wordAt(model.text, range.head)
+        // White space is no word.
+        return model.text.slice(word.anchor, word.anchor + 1).trim() ? word : range
+      }),
       main
     )
   )

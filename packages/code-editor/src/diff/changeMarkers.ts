@@ -145,7 +145,6 @@ export class ChangeMarkers {
       card.update(index, inserted)
     } else if (!insertedMarks.length) return
     insertedMarks.replace(0, Infinity, inserted)
-    this.view.requestRender()
   }
 
   private collect(from: number, to: number, found: MarkBuffer): void {

@@ -44,6 +44,5 @@ export class VisibleMarks {
     this.find(this.from, Math.min(this.to, text.length), found)
     if (!found.length && !this.marks.length) return
     this.marks.replace(0, Infinity, found)
-    this.view.requestRender()
   }
 }

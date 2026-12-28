@@ -134,6 +134,23 @@ it('shows visible matches before it has gone through a large text', async () => 
   vi.restoreAllMocks()
 })
 
+it('frames the selected match', () => {
+  const { model, view } = createEditor('ab ab\nab')
+  const search = new Search(view)
+  search.query = { text: 'ab' }
+  const frames = () => {
+    view.flush()
+    return view.dom.querySelectorAll('[style*="match-selected"]').length
+  }
+  model.select(singleSelection(1))
+  expect(frames()).toBe(0)
+  search.go(1)
+  expect(frames()).toBe(1)
+  model.select(singleSelection(1))
+  expect(frames()).toBe(0)
+  search.dispose()
+})
+
 it('highlights the other places of the selected text', () => {
   const { model, view } = createEditor('ab ab\nab')
   const matches = new SelectionMatches(view)

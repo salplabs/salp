@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { beforeAll, expect, it } from 'vite-plus/test'
 import { MarkSet } from '../marks/markSet'
+import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
 import { createEditor, stubPage } from '../testPage'
+import { EditorView } from './editorView'
 import { editorCommands, runCommand } from './keymap'
 import { LabelSet } from './labels'
 import { moveByRows } from './movement'
@@ -12,6 +14,27 @@ beforeAll(() => stubPage())
 const create = createEditor
 
 const LINE = 'one two three four five six seven eight nine ten eleven twelve'
+
+it('places every row right after the width changed', () => {
+  const { view } = create(`${LINE}\n${LINE}\nshort\nshort\nshort`, { wraps: true })
+  stubPage(200)
+  view.measure()
+  const tops = [...view.content.children].map(row => parseInt((row as HTMLElement).style.top))
+  expect(tops).toEqual(tops.map((_, index) => index * view.lineHeight))
+  stubPage()
+  view.dispose()
+})
+
+it('keeps the number of the active line apart when numbers come back', () => {
+  const { view } = create('a\nb')
+  view.setOptions({ lineNumbers: false })
+  expect(view.dom.querySelector('.salp-code-line-number')).toBeNull()
+  view.setOptions({ lineNumbers: true })
+  view.flush()
+  expect(view.dom.querySelectorAll('.salp-code-line-number').length).toBe(2)
+  expect(view.dom.querySelector('.salp-code-line-number-active')?.textContent).toBe('1')
+  view.dispose()
+})
 
 it('wraps lines and moves through their rows', () => {
   const { model, view, rows } = create(`${LINE}\nshort\n${LINE}`, { wraps: true })
@@ -95,6 +118,33 @@ it('draws marks, colors and labels that move with the text', () => {
     ['n: ', '12']
   ])
   view.dispose()
+})
+
+it('draws marks again after they changed, in every editor', () => {
+  const { model, view } = create('one two')
+  const other = new EditorView(document.body, new EditorModel(model.document))
+  const marks = new MarkSet()
+  const style = markValue(defineMark({ paint: defineColor('error'), place: 'text' }), 0)
+  const count = ({ canvas }: EditorView) =>
+    [...canvas.querySelectorAll<HTMLElement>('.salp-code-box')].filter(box =>
+      box.style.getPropertyValue('--salp-code-paint').includes('error')
+    ).length
+  const hide = view.showMarks(marks)
+  other.showMarks(marks)
+  view.flush()
+  other.flush()
+  marks.set([0], [3], [style])
+  view.flush()
+  other.flush()
+  expect([count(view), count(other)]).toEqual([1, 1])
+  hide()
+  marks.set([0, 4], [3, 7], [style, style])
+  view.flush()
+  other.flush()
+  expect([count(view), count(other)]).toEqual([0, 2])
+  view.dispose()
+  other.dispose()
+  expect(marks.listeners).toHaveLength(0)
 })
 
 it('runs commands for keys, but not in a read-only editor', () => {
@@ -202,4 +252,21 @@ it('only creates the blocks near the screen', () => {
   view.flush()
   expect(shown()).toEqual([])
   expect(view.layout.height).toBe(2002 * 20)
+})
+
+it('numbers the lines that come back after an undo', () => {
+  const { model, view } = create('a\nb\nc')
+  const numbers = () =>
+    [...view.canvas.querySelectorAll<HTMLElement>('.salp-code-line-number')]
+      .sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top))
+      .map(number => number.textContent)
+  for (let round = 0; round < 3; round++) {
+    model.edit({ changes: [{ from: 1, to: 3, insert: model.text.create('') }] })
+    view.flush()
+    expect(numbers()).toEqual(['1', '2'])
+    model.undo()
+    view.flush()
+    expect(numbers()).toEqual(['1', '2', '3'])
+  }
+  view.dispose()
 })

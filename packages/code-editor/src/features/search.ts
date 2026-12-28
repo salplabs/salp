@@ -3,11 +3,15 @@ import { mapPosition, type Change } from '../model/changes'
 import type { Update } from '../model/document'
 import { createSelection, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import type { EditorView } from '../view/editorView'
-import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
+import { defineColor, defineMark, markValue, OUTLINE, paintOf } from '../view/palette'
 import { LOOK_AHEAD, Matcher, WINDOW, type SearchQuery } from './matcher'
 import { VisibleMarks } from './visibleMarks'
 
 const MATCH = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('match')) }), 0)
+const SELECTED = markValue(
+  defineMark({ place: 'text', paint: paintOf(defineColor('match-selected'), OUTLINE) }),
+  0
+)
 
 /** How long a part of the search may take before the page gets its turn. */
 const SLICE_MS = 4
@@ -37,6 +41,7 @@ const found = new MarkBuffer()
 export class Search {
   private matcher = new Matcher({ text: '' })
   private readonly matches = new MarkSet()
+  private readonly selected = new MarkSet()
   /** Matches that are visible but not known to `matches` yet. */
   private readonly near: VisibleMarks
   /** Matches that start before this are known. Beyond the text, there are no others. */
@@ -51,6 +56,7 @@ export class Search {
   constructor(private readonly view: EditorView) {
     this.cleanups = [
       view.showMarks(this.matches),
+      view.showMarks(this.selected),
       view.model.subscribe(update => this.updated(update))
     ]
     this.near = new VisibleMarks(view, (from, to, marks) => {
@@ -76,12 +82,11 @@ export class Search {
       !old.matchesCase === !query.matchesCase &&
       !old.wholeWord === !query.wholeWord
     ) {
-      this.onChange?.()
+      this.changed()
       return
     }
     this.matches.clear()
     this.restart()
-    this.view.requestRender()
   }
 
   /** What is wrong with a regular expression. */
@@ -245,7 +250,7 @@ export class Search {
     if (this.matcher.isEmpty) this.knownTo = Infinity
     else this.scan()
     this.near.refresh()
-    this.onChange?.()
+    this.changed()
   }
   private scannedTo = 0
 
@@ -276,15 +281,26 @@ export class Search {
       // Many matches would otherwise stay in memory twice.
       this.pending = new MarkBuffer()
       this.near.refresh()
-      this.view.requestRender()
     }
-    if (!isFirst) this.onChange?.()
+    if (!isFirst) this.changed()
+  }
+
+  private changed(): void {
+    const { selected } = this
+    if (this.index) {
+      const range = mainRange(this.view.model.selection)
+      const from = rangeFrom(range)
+      const to = rangeTo(range)
+      const old = selected.nearest(0, 1)
+      if (old?.from !== from || old.to !== to) selected.set([from], [to], [SELECTED])
+    } else if (selected.length) selected.clear()
+    this.onChange?.()
   }
 
   private updated({ before, after, changes }: Update): void {
     if (this.matcher.isEmpty) return
     if (!changes.length) {
-      if (before === after) this.onChange?.()
+      if (before === after) this.changed()
       return
     }
     if (!this.knownTo) {
@@ -314,6 +330,6 @@ export class Search {
       this.matches.replace(first, searchedTo, found)
     }
     if (this.knownTo !== Infinity) this.near.refresh()
-    this.onChange?.()
+    this.changed()
   }
 }
