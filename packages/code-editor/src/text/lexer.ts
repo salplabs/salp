@@ -19,6 +19,11 @@ export interface Lexer {
    * and comments. `first` is where the text starts that a lexer may look back at.
    */
   readonly findBrackets?: BracketFinder
+  /**
+   * Does what `findBrackets` does for a block of text, but only calls `setSum`. Files are read with
+   * it in the background, so it should be fast.
+   */
+  readonly sumBrackets?: (block: string, state: number) => number
 }
 
 export type BracketFinder = (

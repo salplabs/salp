@@ -1,10 +1,14 @@
 import { packFlow, type Flow } from '../text/flow'
 import type { Lexer } from '../text/lexer'
-import type { BracketList } from '../text/reading'
+import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
 
 const STATES = 8
 /** Characters above this one all belong to class 0. */
 const KNOWN_CHARS = 128
+
+/** A block of text as UTF-8, whose bytes are much faster to read than the characters of a string. */
+const bytes = new Uint8Array(BLOCK_SIZE * 3)
+const encoder = new TextEncoder()
 
 export interface TableOptions {
   /** The characters of each class but the first, which has all other characters. */
@@ -134,5 +138,37 @@ export function createTableLexer({
     return state
   }
 
-  return { advance, scan, findBrackets: brackets && findBrackets }
+  /**
+   * The new state and the event of each byte in each state. Bytes of characters that take several are
+   * all of class 0, so they do the same as the character.
+   */
+  const byteStates = new Uint8Array(STATES * 256)
+  const byteEvents = new Uint8Array(STATES * 256)
+  if (brackets)
+    for (let state = 0; state < stateCount; state++)
+      for (let byte = 0; byte < 256; byte++) {
+        const isKnown = byte < KNOWN_CHARS
+        const at = state * 256 + byte
+        byteStates[at] = next[(isKnown ? classes[byte]! : 0) * STATES + state]!
+        byteEvents[at] = isKnown ? events[state * KNOWN_CHARS + byte]! : otherEvents[state]!
+      }
+
+  function sumBrackets(block: string, state: number): number {
+    const { written } = encoder.encodeInto(block, bytes)
+    let base = state * 256
+    let rise = 0
+    let lowest = 0
+    for (let at = 0; at < written; at++) {
+      const place = base + bytes[at]!
+      const event = byteEvents[place]!
+      if (event === 0) continue
+      base = byteStates[place]! * 256
+      if (event === 2) rise++
+      else if (event === 3 && --rise < lowest) lowest = rise
+    }
+    setSum(rise, lowest)
+    return base >> 8
+  }
+
+  return brackets ? { advance, scan, findBrackets, sumBrackets } : { advance, scan }
 }

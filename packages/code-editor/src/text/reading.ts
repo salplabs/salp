@@ -2,7 +2,7 @@ import type { Lexer } from './lexer'
 import type { Leaf } from './tree'
 
 /** Characters per block. A question about a leaf reads at most about two of them. */
-const BLOCK_SIZE = 512
+export const BLOCK_SIZE = 512
 /** Shorter chunks are read whole each time. */
 const SHORTEST_INDEXED = 1024
 /** Numbers per block: the state it was read in, the state behind it, and its rise and least depth. */
@@ -40,6 +40,11 @@ export const list = new BracketList()
 /** What the last piece adds up to. */
 export let rise = 0
 export let lowest = 0
+
+export function setSum(newRise: number, newLowest: number): void {
+  rise = newRise
+  lowest = newLowest
+}
 
 /** Where the piece ends that starts at `at`, both relative to the leaf. */
 export function endOfPiece(leaf: Leaf, at: number, end: number): number {
@@ -87,7 +92,9 @@ export function sumPiece(
   const { blocks } = index
   const at = ((leaf.from + from) / BLOCK_SIZE) * FIELDS
   if (blocks[at] !== state) {
-    blocks[at + 1] = readPiece(leaf, from, to, state, lexer)
+    blocks[at + 1] = lexer.sumBrackets
+      ? lexer.sumBrackets(chunk.text.slice(leaf.from + from, leaf.from + to), state)
+      : readPiece(leaf, from, to, state, lexer)
     blocks[at + 2] = rise * HALF - lowest
     blocks[at] = state
     return blocks[at + 1]!

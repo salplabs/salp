@@ -25,6 +25,7 @@ it.each([json, javascript])(
       '{"b": [1, 2]}',
       '// {\n',
       '`',
+      'é€😀',
       '${'
     ]
     let text = Text.of('', language)
