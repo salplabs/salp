@@ -771,6 +771,78 @@ describe('debugger races', () => {
     await debug.dispose()
   })
 
+  it('shows the pause it is in after a step is refused or its stack fails', async () => {
+    vi.useFakeTimers()
+    let line = 1
+    let answer: ((value: unknown) => void) | undefined
+    let slow = false
+    let rejects = false
+    let broken = false
+    const mc = fakeMinecraft(
+      {},
+      {
+        stackTrace: () => {
+          if (broken) throw new Error('no stack')
+          const stack = [
+            { id: line, name: 'tick', filename: 'BP/scripts/main.ts', line, column: 1 }
+          ]
+          return slow ? new Promise(resolve => (answer = () => resolve(stack))) : stack
+        },
+        scopes: () => [],
+        next: () => {
+          if (rejects) throw new Error('refused')
+        }
+      }
+    )
+    const send = async (request: DebuggerRequest) => {
+      const response = (await mc.send(request)) as { value?: unknown }
+      return response && 'value' in response ? { value: await response.value } : response
+    }
+    const open = vi.fn().mockResolvedValue('BP/scripts/main.ts')
+    const debug = createScriptDebugger(send, open, context())
+    await debug.start()
+    const stop = async () => {
+      mc.push({ type: 'StoppedEvent', reason: 'step', thread: 1 })
+      await vi.advanceTimersByTimeAsync(1600)
+    }
+    await stop()
+    expect(debug.snapshot().selectedFrame?.line).toBe(1)
+    await debug.control('next')
+    line = 2
+    slow = true
+    await stop()
+    expect(answer).toBeDefined()
+    // Refused before the stack of this pause is here.
+    slow = false
+    rejects = true
+    await debug.control('next')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(debug.snapshot()).toMatchObject({
+      status: 'paused',
+      error: 'refused',
+      selectedFrame: { line: 2 },
+      frames: [{ line: 2 }],
+      inspecting: false
+    })
+    // Refused later, it leaves the editor where it is.
+    open.mockClear()
+    await debug.control('next')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(open).not.toHaveBeenCalled()
+    answer!(null)
+    rejects = false
+    broken = true
+    await debug.control('next')
+    await stop()
+    expect(debug.snapshot()).toMatchObject({
+      status: 'paused',
+      error: 'no stack',
+      frames: [],
+      inspecting: false
+    })
+    await debug.dispose()
+  })
+
   it('says why children could not be read, until they are asked for again', async () => {
     vi.useFakeTimers()
     let failing = true

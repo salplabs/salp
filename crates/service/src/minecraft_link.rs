@@ -1313,7 +1313,8 @@ fn attach(
         })
         .collect();
     // Who asks for another device doesn't mean the game on this computer.
-    games.sort_by_key(|session| session.loopback);
+    // The Dedicated Server comes last, as it can't join its world again.
+    games.sort_by_key(|session| (session.loopback, session.is_server()));
     let Some(first) = games.first() else {
         return Err(Obstacle::default());
     };

@@ -684,7 +684,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
     void refreshWatches()
   }
-  async function selectFrame(frame: Frame) {
+  async function selectFrame(frame: Frame, open = true) {
     const epoch = generation()
     const run = execution
     const selection = ++inspection
@@ -703,11 +703,16 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     commit(state => {
       state.selectedFrame = frame
     })
-    commit(state => {
-      state.sourcePath = null
-    })
+    if (open)
+      commit(state => {
+        state.sourcePath = null
+      })
     try {
-      await inspect(frame, () => isCurrent(epoch) && run === execution && selection === inspection)
+      await inspect(
+        frame,
+        open,
+        () => isCurrent(epoch) && run === execution && selection === inspection
+      )
       // Someone may have changed the watches meanwhile.
       for (let seen; seen !== watched;) await (seen = watched)
     } finally {
@@ -718,15 +723,15 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         })
     }
   }
-  async function inspect(frame: Frame, current: () => boolean) {
+  async function inspect(frame: Frame, open: boolean, current: () => boolean) {
     const epoch = generation()
-    if (!frame.unmapped) {
+    if (open && !frame.unmapped) {
       let path: string | undefined
       try {
         path = await openFile(frame.filename, frame.line, frame.column || 1)
       } catch (cause) {
-        // Its variables can be read without the file.
-        fail(epoch, cause)
+        // Its variables can be read without the file. Why a step was refused matters more.
+        if (!draft.error) fail(epoch, cause)
       }
       if (!current()) return
       commit(state => {
@@ -745,16 +750,23 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const first = draft.scopes.find(scope => !scope.expensive)
     await Promise.all([first ? loadChildren(first.reference) : null, refreshWatches()])
   }
+  /** The call stack of this pause isn't here yet, so the frames are of the last one. */
+  let stackPending = false
   async function onStopped(event: Record<string, unknown>, epoch: number) {
     session = enterDebuggerPaused(session)
     commitSession(state => {
       state.thread = Number(event.thread)
       state.stopReason = String(event.reason ?? '')
     })
+    await readStack(epoch)
+  }
+  async function readStack(epoch: number) {
     const run = ++execution
+    stackPending = true
     try {
       const stack = (await command('stackTrace', { threadId: draft.thread })) as Frame[]
       if (!isCurrent(epoch) || run !== execution || currentStatus() !== 'paused') return
+      stackPending = false
       commit(state => {
         state.frames = stack ?? []
       })
@@ -763,6 +775,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       if (frame) await selectFrame(frame)
       else clearPausedState()
     } catch (e) {
+      if (isCurrent(epoch) && run === execution && stackPending) clearPausedState()
       fail(epoch, e)
     }
   }
@@ -1237,8 +1250,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         if (action !== 'pause') {
           session = enterDebuggerPaused(session)
           commitSession()
-          // What was still being read about it was dropped.
-          if (draft.selectedFrame) void selectFrame(draft.selectedFrame).catch(() => {})
+          // What was still being read about this pause was dropped.
+          if (stackPending) void readStack(epoch)
+          else if (draft.selectedFrame)
+            void selectFrame(draft.selectedFrame, draft.sourcePath === null).catch(() => {})
         }
         fail(epoch, e)
       }
