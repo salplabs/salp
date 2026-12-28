@@ -16,7 +16,7 @@ import type {
   ServerCapabilities
 } from 'vscode-languageserver-protocol'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite-plus/test'
-import { LanguageClient, type LanguageHost } from '.'
+import { LanguageClient, type AttachOptions, type LanguageHost } from '.'
 import { matchOffsets } from './matching'
 import { TestServer } from './testServer'
 
@@ -49,10 +49,19 @@ const CAPABILITIES: ServerCapabilities = {
     legend: { tokenTypes: ['keyword', 'odd'], tokenModifiers: [] },
     range: true
   },
-  signatureHelpProvider: { triggerCharacters: ['('] }
+  signatureHelpProvider: { triggerCharacters: ['('] },
+  hoverProvider: true
 }
 
-async function open(text: string, { languageId = 'json', caret = text.length } = {}) {
+interface OpenOptions extends Partial<AttachOptions> {
+  languageId?: string
+  caret?: number
+}
+
+async function open(
+  text: string,
+  { languageId = 'json', caret = text.length, ...options }: OpenOptions = {}
+) {
   const host: LanguageHost = {
     openFile: vi.fn(),
     openPage: vi.fn(),
@@ -64,7 +73,10 @@ async function open(text: string, { languageId = 'json', caret = text.length } =
   const model = new EditorModel(new EditorDocument(text, languageId === 'json' ? json : plainText))
   const view = new EditorView(document.body, model, { paint: 'spans' })
   model.select(singleSelection(caret))
-  const features = client.attach(view, URI, languageId, { openLocations: vi.fn() })
+  const features = client.attach(view, URI, languageId, {
+    openLocations: vi.fn(),
+    ...options
+  })
   const type = (typed: string) => {
     for (const character of typed) {
       if (!view.textHandlers.some(handle => handle(character))) typeText(model, character)
@@ -290,4 +302,45 @@ it('changes only the white space that a formatter changed', async () => {
   expect(mainRange(model.selection).head).toBe(model.text.toString().indexOf('b"'))
   model.undo()
   expect(model.text.toString()).toBe('{"a":1,"b":[2]}')
+})
+
+it.each(['.', '"', "'", '/', '@'])('opens suggestions behind %s in scripts', async character => {
+  const { type, requests } = await open('', { languageId: 'typescript' })
+  type(character)
+  expect(requests()).toBe(1)
+})
+
+it('puts what the application knows around what the server says', async () => {
+  const note = document.createElement('b')
+  note.textContent = 'Now: 3'
+  const media = document.createElement('img')
+  const { features, server } = await open('{ "a": 1 }', {
+    sections: () => [{ from: 2, to: 5, element: note, media, markdown: 'Not needed' }]
+  })
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  server.notify('textDocument/publishDiagnostics', {
+    uri: URI,
+    diagnostics: [{ range, message: 'Wrong' }]
+  })
+  const isShown = features.hover.showAt(3)
+  server.answer('textDocument/hover', { contents: '### Name\n\nWhat it is', range })
+  await isShown
+  const popup = document.querySelector('.salp-hover')!
+  expect([...popup.children].map(part => part.textContent!.trim())).toEqual([
+    'Now: 3',
+    expect.stringContaining('Wrong'),
+    expect.stringContaining('What it is')
+  ])
+  expect(popup.querySelector('h3')!.nextElementSibling).toBe(media)
+  expect(popup.textContent).not.toContain('Not needed')
+})
+
+it('explains with the text of the application if the server says nothing', async () => {
+  const { features, server } = await open('{ "a": 1 }', {
+    sections: () => [{ from: 2, to: 5, markdown: 'From the app' }]
+  })
+  const isShown = features.hover.showAt(3)
+  server.answer('textDocument/hover', null)
+  await isShown
+  expect(document.querySelector('.salp-hover')!.textContent).toContain('From the app')
 })
