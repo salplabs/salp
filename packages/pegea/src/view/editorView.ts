@@ -1651,7 +1651,8 @@ export class EditorView {
     if (rest <= 1) {
       this.caretShownAt = performance.now()
       this.showCaret(!this.isCaretShown)
-      if (this.surface) this.requestRender()
+      // Nothing else changed, unless a frame is on its way already.
+      if (!this.frame) this.surface?.draw(this)
     }
     this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }
