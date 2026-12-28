@@ -1,0 +1,258 @@
+import type * as lsp from 'vscode-languageserver-protocol'
+import {
+  CLIENT_CAPABILITIES,
+  type Method,
+  type Notifications,
+  type Params,
+  type Result
+} from './protocol'
+
+/** Says what a message is about, so nobody on its way has to parse it again. */
+export interface MessageInfo {
+  readonly method: string
+  /** The request that this message makes or cancels. */
+  readonly id?: number
+  /** The file it is about. */
+  readonly uri?: string
+}
+
+/** Carries messages to a language server and back, in order. */
+export interface Transport {
+  send(message: string, info: MessageInfo): void
+  /** Returns a function that ends the subscription. */
+  subscribe(handler: (message: string) => void): () => void
+}
+
+export type FailureReason = 'cancelled' | 'timeout' | 'closed' | 'server'
+
+export class LspError extends Error {
+  constructor(
+    readonly reason: FailureReason,
+    message: string,
+    readonly code = 0
+  ) {
+    super(message)
+  }
+
+  /** Whether the answer is just not needed or not possible any more, so there is no problem. */
+  get isTransient(): boolean {
+    return this.reason === 'cancelled' || this.reason === 'closed' || TRANSIENT.includes(this.code)
+  }
+}
+const METHOD_NOT_FOUND = -32601
+/** The server stopped working on the request, or the text changed meanwhile. */
+const TRANSIENT = [-32800, -32801, -32802]
+
+/** A request that has no answer yet. */
+export class Call<M extends Method = Method> {
+  declare readonly answer: Promise<Result<M>>
+  declare resolve: (result: Result<M>) => void
+  declare reject: (error: LspError) => void
+  /** When to give up, or 0 while the request waits for the server to start. */
+  deadline = 0
+
+  constructor(
+    private readonly connection: LspConnection,
+    readonly id: number,
+    readonly method: M,
+    readonly params: Params<M>
+  ) {
+    this.answer = new Promise((resolve, reject) => {
+      this.resolve = resolve
+      this.reject = reject
+    })
+  }
+
+  /** The answer, or null if there is none. Problems go to `onError`. */
+  async orNull(): Promise<Result<M> | null> {
+    try {
+      return await this.answer
+    } catch (error) {
+      if (!(error instanceof LspError)) throw error
+      if (!error.isTransient) this.connection.options.onError?.(error, this.method)
+      return null
+    }
+  }
+
+  cancel(): void {
+    this.connection.cancel(this)
+  }
+}
+
+export interface ConnectionOptions {
+  readonly rootUri: string | null
+  readonly name?: string
+  readonly initializationOptions?: unknown
+  /** Milliseconds that a request may take. */
+  readonly timeout?: number
+  onNotification?(method: string, params: unknown): void
+  /** Called when a request failed whose caller goes on without an answer. */
+  onError?(error: LspError, method: Method): void
+}
+
+const DEFAULT_TIMEOUT = 12_000
+
+/**
+ * Talks to a language server. Requests get a deadline of the same length, so the one that was
+ * sent first is due first, and a single timer is enough for all of them.
+ */
+export class LspConnection {
+  /** What the server can do, once it has started. */
+  capabilities: lsp.ServerCapabilities | null = null
+  /** Sends what the server has to know before it can answer. */
+  beforeRequest: () => void = () => {}
+  /** The server is ready and knows about no file yet. */
+  onReady: () => void = () => {}
+
+  private transport: Transport | null = null
+  private unsubscribe: () => void = () => {}
+  private readonly calls = new Map<number, Call<any>>()
+  private lastId = 0
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private readonly timeout: number
+
+  constructor(readonly options: ConnectionOptions) {
+    this.timeout = options.timeout ?? DEFAULT_TIMEOUT
+  }
+
+  get isReady(): boolean {
+    return this.capabilities !== null
+  }
+
+  /** Starts to talk to a server. Rejects if it does not start, or another one takes its place. */
+  async connect(transport: Transport): Promise<void> {
+    this.disconnect()
+    this.transport = transport
+    this.unsubscribe = transport.subscribe(message => this.receive(message))
+    const { rootUri, name = 'salp', initializationOptions } = this.options
+    const call = this.createCall('initialize', {
+      processId: null,
+      clientInfo: { name },
+      rootUri,
+      capabilities: CLIENT_CAPABILITIES,
+      initializationOptions
+    })
+    this.dispatch(call)
+    const { capabilities } = await call.answer
+    if (this.transport !== transport) throw closed()
+    this.capabilities = capabilities
+    this.notify('initialized', {})
+    this.onReady()
+    for (const waiting of [...this.calls.values()]) if (!waiting.deadline) this.dispatch(waiting)
+  }
+
+  disconnect(): void {
+    this.unsubscribe()
+    this.unsubscribe = () => {}
+    this.transport = this.capabilities = null
+    clearTimeout(this.timer)
+    this.timer = undefined
+    const calls = [...this.calls.values()]
+    this.calls.clear()
+    for (const call of calls) call.reject(closed())
+  }
+
+  /** Asks the server about the current text. Before it has started, the request waits. */
+  request<M extends Method>(method: M, params: Params<M>): Call<M> {
+    const call = this.createCall(method, params)
+    if (!this.transport) {
+      this.calls.delete(call.id)
+      call.reject(closed())
+    } else if (this.isReady) {
+      this.beforeRequest()
+      this.dispatch(call)
+    }
+    return call
+  }
+
+  /** Notifications before the server has started are dropped. */
+  notify<M extends keyof Notifications>(method: M, params: Notifications[M]): void {
+    if (!this.isReady) return
+    const id = method === '$/cancelRequest' ? (params as { id: number }).id : undefined
+    this.transport!.send(JSON.stringify({ jsonrpc: '2.0', method, params }), {
+      method,
+      id,
+      uri: uriOf(params)
+    })
+  }
+
+  cancel(call: Call<any>): void {
+    if (!this.calls.delete(call.id)) return
+    call.reject(new LspError('cancelled', `${call.method} was cancelled`))
+    if (call.deadline) this.notify('$/cancelRequest', { id: call.id })
+  }
+
+  private createCall<M extends Method>(method: M, params: Params<M>): Call<M> {
+    const call = new Call(this, ++this.lastId, method, params)
+    this.calls.set(call.id, call)
+    return call
+  }
+
+  private dispatch(call: Call<any>): void {
+    const { id, method, params } = call
+    call.deadline = performance.now() + this.timeout
+    this.timer ??= setTimeout(this.expire, this.timeout)
+    this.transport!.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
+      method,
+      id,
+      uri: uriOf(params)
+    })
+  }
+
+  private readonly expire = (): void => {
+    this.timer = undefined
+    const now = performance.now()
+    for (const call of this.calls.values()) {
+      if (!call.deadline) continue
+      if (call.deadline > now) {
+        this.timer = setTimeout(this.expire, call.deadline - now)
+        return
+      }
+      this.calls.delete(call.id)
+      call.reject(new LspError('timeout', `${call.method} took too long`))
+      this.notify('$/cancelRequest', { id: call.id })
+    }
+  }
+
+  private receive(text: string): void {
+    const message = parse(text)
+    if (!message) return
+    if (message.method === undefined) {
+      // The answer to a request that was cancelled or took too long is not needed.
+      const call = this.calls.get(message.id as number)
+      if (!call) return
+      this.calls.delete(call.id)
+      const { error } = message
+      if (error) call.reject(new LspError('server', error.message, error.code))
+      else call.resolve(message.result)
+    } else if (message.id === undefined) {
+      this.options.onNotification?.(message.method, message.params)
+    } else {
+      const { id, method } = message
+      const error = { code: METHOD_NOT_FOUND, message: `${method} is not supported` }
+      this.transport?.send(JSON.stringify({ jsonrpc: '2.0', id, error }), { method })
+    }
+  }
+}
+
+interface Message {
+  readonly id?: number | string
+  readonly method?: string
+  readonly params?: unknown
+  readonly result?: any
+  readonly error?: { readonly code: number; readonly message: string }
+}
+
+function parse(text: string): Message | null {
+  try {
+    return JSON.parse(text) as Message | null
+  } catch {
+    console.warn('[lsp] Received a message that is not JSON')
+    return null
+  }
+}
+
+const closed = () => new LspError('closed', 'The language server is not connected')
+
+const uriOf = (params: { textDocument?: { uri: string } } | object): string | undefined =>
+  'textDocument' in params ? params.textDocument?.uri : undefined
