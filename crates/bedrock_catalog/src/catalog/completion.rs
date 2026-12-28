@@ -308,7 +308,11 @@ impl BedrockCatalog {
                 })
             });
             for (display, value, description) in options.chain(members) {
-                let Some(score) = query.score(display) else {
+                // `seal` means `example:seal_wound` as well, already from its first letter on.
+                let suffix = display
+                    .rsplit_once(':')
+                    .and_then(|(_, suffix)| query.score(suffix));
+                let Some(score) = query.score(display).max(suffix) else {
                     continue;
                 };
                 match ranked.entry(RankKey::of(value)) {

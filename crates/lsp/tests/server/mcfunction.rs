@@ -206,9 +206,7 @@ fn mcfunction_completion_and_hover() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": MCFUNCTION_URI }, "position": { "line": 0, "character": 2 } }),
     ));
-    assert!(completion[0]["result"]
-        .as_array()
-        .unwrap()
+    assert!(completion_items(&completion[0])
         .iter()
         .any(|item| item["label"] == "say"));
 
@@ -347,7 +345,7 @@ fn standalone_tellraw_json_uses_schema_completion_and_ownership() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": uri }, "position": position_at(source, cursor) }),
     ));
-    let items = completion[0]["result"].as_array().unwrap();
+    let items = completion_items(&completion[0]);
     assert!(items.iter().any(|item| item["label"] == "text"));
     assert!(!items.iter().any(|item| item["label"] == "execute"));
 
@@ -443,7 +441,7 @@ fn embedded_tellraw_completion_works_inside_outer_json_strings() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": uri }, "position": position_at(source, key) }),
     ));
-    let items = completion[0]["result"].as_array().unwrap();
+    let items = completion_items(&completion[0]);
     assert!(
         items.iter().any(|item| item["label"] == "with"),
         "quoted embedded completion items: {items:?}"
@@ -466,9 +464,7 @@ fn tellraw_with_completion_prefers_object_and_array_items_stay_strings() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": uri }, "position": position_at(property_source, property_source.find("\"w\"").unwrap() + 2) }),
     ));
-    let with_item = property_completion[0]["result"]
-        .as_array()
-        .unwrap()
+    let with_item = completion_items(&property_completion[0])
         .iter()
         .find(|item| item["label"] == "with")
         .expect("with property completion");
@@ -542,7 +538,7 @@ fn entity_queue_command_tellraw_json_maps_scalar_and_array_embeddings() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": uri }, "position": position_at(&completion_source, cursor) }),
     ));
-    let items = completion[0]["result"].as_array().unwrap();
+    let items = completion_items(&completion[0]);
     assert!(
         items.iter().any(|item| item["label"] == "text"),
         "unexpected embedded completion items: {items:?}"
@@ -986,9 +982,7 @@ fn titleraw_json_completion_hover_and_diagnostics_use_the_raw_message_schema() {
     let result = server.handle(request(901, "textDocument/completion", json!({
         "textDocument":{"uri":MCFUNCTION_URI}, "position":position_at(source,source.find("\"t\"").unwrap()+2)
     })));
-    let item = result[0]["result"]
-        .as_array()
-        .unwrap()
+    let item = completion_items(&result[0])
         .iter()
         .find(|item| item["label"] == "text")
         .unwrap();
@@ -1060,9 +1054,7 @@ fn embedded_json_completion_edits_preserve_outer_json_encoding() {
         let result = server.handle(request(903,"textDocument/completion",json!({
             "textDocument":{"uri":uri},"position":position_at(&source,source.find("\\\"t\\\"").unwrap()+3)
         })));
-        let item = result[0]["result"]
-            .as_array()
-            .unwrap()
+        let item = completion_items(&result[0])
             .iter()
             .find(|item| item["label"] == "text")
             .unwrap();

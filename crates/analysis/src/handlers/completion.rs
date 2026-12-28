@@ -2,6 +2,7 @@
 
 use crate::analysis::Analysis;
 use crate::completion::CompletionOrigin;
+use crate::documents::Document;
 use crate::features::{features, CompletionRequest};
 use crate::Language;
 
@@ -9,6 +10,22 @@ use std::sync::Arc;
 
 use lsp_types::{CompletionContext, CompletionItem, MarkupContent, MarkupKind, Position};
 use salp_bedrock_catalog::BedrockCompletionTarget;
+
+/// Whether only one or two characters of a word are typed. Fuzzy matching is
+/// stricter for those than for longer words, so typing on can match names that
+/// this answer leaves out, and clients have to ask again.
+fn is_short_query(document: &Document, position: Position) -> bool {
+    let offset = document
+        .effective_snapshot()
+        .position_to_offset(&document.text, position);
+    let typed = document.text.as_bytes()[..offset]
+        .iter()
+        .rev()
+        .take(3)
+        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_' || !byte.is_ascii())
+        .count();
+    (1..=2).contains(&typed)
+}
 
 impl Analysis {
     /// Run the single completion-generation path used by both completion and
@@ -22,7 +39,7 @@ impl Analysis {
         include_documentation: bool,
     ) -> Option<(Vec<CompletionItem>, bool)> {
         let document = self.document(uri)?;
-        Some(features(document.language).completion(
+        let (items, is_incomplete) = features(document.language).completion(
             self,
             &CompletionRequest {
                 uri,
@@ -31,7 +48,10 @@ impl Analysis {
                 context,
                 include_documentation,
             },
-        ))
+        );
+        let is_incomplete =
+            is_incomplete || (!items.is_empty() && is_short_query(document, position));
+        Some((items, is_incomplete))
     }
 
     /// Like [`Self::completion_items_at`], but keeps cached JSON completion
@@ -53,9 +73,14 @@ impl Analysis {
             include_documentation,
         };
         if document.language == Language::Json {
-            return Some(crate::features::shared_json_completions(self, &request));
+            let (items, is_incomplete) = crate::features::shared_json_completions(self, &request);
+            let is_incomplete =
+                is_incomplete || (!items.is_empty() && is_short_query(document, position));
+            return Some((items, is_incomplete));
         }
         let (items, is_incomplete) = features(document.language).completion(self, &request);
+        let is_incomplete =
+            is_incomplete || (!items.is_empty() && is_short_query(document, position));
         Some((Arc::from(items), is_incomplete))
     }
 

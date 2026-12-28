@@ -8,9 +8,7 @@ fn open_yaml(server: &mut Dispatcher, uri: &str, source: &str) -> Value {
 }
 
 fn completion_by_label<'a>(items: &'a [Value], label: &str) -> &'a Value {
-    items[0]["result"]
-        .as_array()
-        .unwrap()
+    completion_items(&items[0])
         .iter()
         .find(|item| item["label"] == label)
         .unwrap_or_else(|| panic!("{items:?}"))
@@ -314,9 +312,7 @@ fn yaml_transformer_headers_offer_editor_features_at_the_authored_location() {
         }),
     ));
     assert!(
-        items[0]["result"]
-            .as_array()
-            .unwrap()
+        completion_items(&items[0])
             .iter()
             .any(|item| item["label"] == "@import"),
         "{items:?}"

@@ -168,6 +168,32 @@ fn a_model_shows_where_a_name_is_after_its_file_moved() {
     assert!(from.ends_with(moved), "{from}");
 }
 
+/// Typing on filters an answer, unless it says that it left something out.
+#[test]
+fn the_first_letters_of_a_name_find_it_behind_its_namespace() {
+    const ENTITY: &str = "BP/entities/e.json";
+    for (typed, is_incomplete) in [("", false), ("s", true), ("se", true), ("seal", false)] {
+        let source = format!(
+            r#"{{"format_version":"1.21.50","minecraft:entity":{{"description":{{"identifier":"demo:e"}},"components":{{"minecraft:on_death":{{"event":"{typed}"}}}},"events":{{"demo:seal_wound":{{}}}}}}}}"#
+        );
+        let analysis = open(&[(ENTITY, &source)]);
+        let at = source.find(r#""event":""#).unwrap() + r#""event":""#.len() + typed.len();
+        let (items, incomplete) = analysis
+            .shared_completion_items_at(
+                &join_workspace_uri(ROOT, ENTITY),
+                Position::new(0, at as u32),
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(
+            items.iter().any(|item| item.label == "demo:seal_wound"),
+            "{typed}"
+        );
+        assert_eq!(incomplete, is_incomplete, "{typed}");
+    }
+}
+
 /// `result_item` is bounded by format versions, and leads to a union of
 /// vanilla's items and the project's.
 #[test]

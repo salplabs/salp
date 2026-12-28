@@ -584,7 +584,7 @@ fn json_documents_publish_syntax_diagnostics_and_transformer_completions() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": JSON_URI }, "position": { "line": 1, "character": 6 } }),
     ));
-    let items = completion[0]["result"].as_array().unwrap();
+    let items = completion_items(&completion[0]);
     let import = items
         .iter()
         .find(|item| item["label"] == "@import")
@@ -1621,9 +1621,7 @@ fn generic_value_completion_supports_a_namespaced_unquoted_property() {
         "textDocument/completion",
         json!({ "textDocument": { "uri": uri }, "position": position_at(source, offset) }),
     ));
-    let item = completion[0]["result"]
-        .as_array()
-        .unwrap()
+    let item = completion_items(&completion[0])
         .iter()
         .find(|item| item["label"] == "true")
         .expect("true completion after a namespaced unquoted property");
@@ -3020,7 +3018,7 @@ fn transformer_schema_completes_and_validates_slots_in_the_leading_comment() {
                 "textDocument":{"uri":uri}, "position":position(offset)
             }),
         ));
-        let items = completion[0]["result"].as_array().unwrap();
+        let items = completion_items(&completion[0]);
         assert!(
             items
                 .iter()
