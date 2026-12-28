@@ -1,30 +1,36 @@
 {
   "gpu": {
-    "open 1 MB, first time: total": 13,
+    "open 1 MB, first time: total": 5,
     "open 1 MB, next time": 2.8,
     "open and paint 1 MB, next time": 2.2,
     "open 20 MB, next time": 6.5,
     "memory with 1 MB open": 2,
     "type": 1,
+    "type, 8 keys a second": 3.5,
     "scroll by a line": 0.8,
+    "scroll by a line, slowest frames": 0.8,
     "jump 3 pages": 1,
     "garbage per typed character": 6.5,
     "garbage per scrolled line": 0.8,
     "type in 20 MB": 1.2,
-    "jump 3 pages in 20 MB": 1.1
+    "jump 3 pages in 20 MB": 1.1,
+    "memory after closing 20 MB": 1.6
   },
   "dom": {
-    "open 1 MB, first time: total": 16,
+    "open 1 MB, first time: total": 12,
     "open 1 MB, next time": 2.8,
     "open and paint 1 MB, next time": 3,
     "open 20 MB, next time": 8,
     "memory with 1 MB open": 2,
     "type": 1.6,
+    "type, 8 keys a second": 4.5,
     "scroll by a line": 0.9,
+    "scroll by a line, slowest frames": 3.2,
     "jump 3 pages": 2.8,
     "garbage per typed character": 6.5,
     "garbage per scrolled line": 0.8,
     "type in 20 MB": 1.8,
-    "jump 3 pages in 20 MB": 2.8
+    "jump 3 pages in 20 MB": 2.8,
+    "memory after closing 20 MB": 1.6
   }
 }
