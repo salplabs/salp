@@ -526,12 +526,18 @@ importers:
 
   packages/editor-flow:
     dependencies:
+      '@salpland/catena':
+        specifier: workspace:*
+        version: link:../catena
       '@salpland/editor-json-form':
         specifier: workspace:*
         version: link:../editor-json-form
       '@salpland/json-source':
         specifier: workspace:*
         version: link:../json-source
+      '@salpland/pegea':
+        specifier: workspace:*
+        version: link:../pegea
       '@salpland/protocol':
         specifier: workspace:*
         version: link:../protocol

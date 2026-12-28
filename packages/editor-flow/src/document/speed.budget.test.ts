@@ -1,0 +1,94 @@
+import { EditorDocument } from '@salpland/pegea/document'
+import { expect, it } from 'vite-plus/test'
+import { FlowDocument } from './flowDocument'
+
+/** An entity as large as they get: about 700 KB, with hundreds of groups and events. */
+function largeEntity(count: number): string {
+  const names = Array.from({ length: count }, (_, index) => index)
+  const record = (entries: [string, unknown][]) => Object.fromEntries(entries)
+  const components = (index: number) => ({
+    'minecraft:health': { value: index, max: index },
+    'minecraft:timer': {
+      time: [1, 5],
+      looping: false,
+      time_down_event: { event: `demo:event_${index % count}`, target: 'self' }
+    },
+    'minecraft:behavior.random_stroll': { priority: 6, speed_multiplier: 0.8, interval: 120 }
+  })
+  const entity = {
+    format_version: '1.21.0',
+    'minecraft:entity': {
+      components: components(1),
+      component_groups: record(names.map(index => [`demo:group_${index}`, components(index)])),
+      events: record(
+        names.map(index => [
+          `demo:event_${index}`,
+          index % 3
+            ? {
+                add: { component_groups: [`demo:group_${index}`] },
+                remove: { component_groups: [`demo:group_${(index * 7) % count}`] }
+              }
+            : {
+                sequence: [
+                  {
+                    filters: { test: 'is_baby' },
+                    add: { component_groups: [`demo:group_${index}`] }
+                  },
+                  {
+                    randomize: [
+                      { weight: 1, trigger: `demo:event_${(index * 5) % count}` },
+                      { weight: 2, set_property: { 'demo:x': 1 } }
+                    ]
+                  }
+                ]
+              }
+        ])
+      )
+    }
+  }
+  return JSON.stringify(entity, null, 2)
+}
+
+const median = (values: number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!
+
+function typicalTime(runs: number, run: (index: number) => void): number {
+  const times: number[] = []
+  for (let index = 0; index < runs; index++) {
+    const start = performance.now()
+    run(index)
+    times.push(performance.now() - start)
+  }
+  return median(times)
+}
+
+// Generous, so that a busy computer does not fail them. Usual times are a fraction of these.
+it('follows typing in a very large entity within a millisecond', () => {
+  const source = largeEntity(900)
+  expect(source.length).toBeGreaterThan(600_000)
+  const document = new EditorDocument(source)
+  let flow = new FlowDocument(document)
+  const type = (search: string, insert: (index: number) => string) => {
+    const from = source.indexOf(search) + search.length
+    let length = 0
+    return typicalTime(200, index => {
+      const next = insert(index)
+      document.edit({ changes: [{ from, to: from + length, insert: document.text.create(next) }] })
+      length = next.length
+    })
+  }
+  const value = type(
+    '"demo:group_450": {\n        "minecraft:health": {\n          "value": ',
+    index => String(index % 10 || '')
+  )
+  const name = type('"demo:event_450', index => 'x'.repeat(index % 5))
+  const open = typicalTime(10, () => {
+    flow.dispose()
+    flow = new FlowDocument(document)
+  })
+  console.info(
+    `${source.length} characters, ${flow.graph.nodeCount} cards, ${flow.graph.wireCount} wires: value ${value.toFixed(3)} ms, name ${name.toFixed(3)} ms, open ${open.toFixed(1)} ms`
+  )
+  expect(value).toBeLessThan(1)
+  expect(name).toBeLessThan(1)
+  expect(open).toBeLessThan(80)
+})

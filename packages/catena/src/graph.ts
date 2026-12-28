@@ -1,6 +1,8 @@
 import { grown, Ranges, SlotSet } from './slots'
 import { Strings } from './strings'
 
+export { Strings }
+
 /**
  * A graph as flat arrays. A node, a row and a wire are numbers: the place of their data, which
  * stays the same for as long as they exist. The arrays have the layout the GPU reads, so an edit

@@ -1,0 +1,526 @@
+import { FRAME, isRight, kindOf, leftPin, NONE, pinRow } from '@salpland/catena/graph'
+import type { Changes } from '@salpland/pegea/document'
+import { Edits } from './edits'
+import type { FlowDocument } from './flowDocument'
+import {
+  ADD_LINK,
+  COMPONENT,
+  DEFAULTS,
+  EVENT,
+  EVENT_LINK,
+  FIRE,
+  GROUP,
+  GROUP_IN,
+  legalTypes,
+  MENTIONED,
+  REMOVE_LINK,
+  REMOVES,
+  ADDS,
+  RESPOND,
+  STEPS
+} from './kinds'
+import { ARRAY, OBJECT, STRING, type Tape } from './tape'
+
+/** A place in a component that can trigger an event, as its schema declares it. */
+export interface EventSlot {
+  /** Keys from the component down, with `*` for the items of a list. */
+  readonly path: readonly string[]
+  readonly title: string
+  /** Takes `{ "event": ... }`, not only the name. */
+  readonly isDefinition: boolean
+}
+
+/** What a new wire needs to know from the user first. */
+export interface Question {
+  /** Which slot of a component triggers the event, or which component of a frame does. */
+  readonly kind: 'slot' | 'component'
+  readonly node: number
+  readonly event: string
+  /** What the event does if it has to be added first. */
+  readonly creates?: object
+}
+
+export interface ConnectOptions {
+  /** Removes the group instead of adding it, where both are possible. */
+  readonly removes?: boolean
+}
+
+/** Everything a graph can do to its file. Each action returns the changes of a single undo step. */
+export class FlowActions {
+  constructor(readonly flow: FlowDocument) {}
+
+  private get tape(): Tape {
+    return this.flow.tape
+  }
+
+  legalTypes(pin: number): number {
+    return legalTypes(this.flow.graph.pinType(pin), isRight(pin))
+  }
+
+  /** Whether a wire of legal types makes sense: it is not there yet, and there is somebody to ask. */
+  canConnect(from: number, to: number): boolean {
+    const { flow } = this
+    const { graph } = flow
+    if (flow.isBroken) return false
+    const target = graph.nodeOfRow(pinRow(to))
+    // The event of another entity is not one that this file can trigger on itself.
+    if (
+      kindOf(graph.look[target * 2]!) === MENTIONED &&
+      graph.strings.text(graph.detail[graph.firstRow[target]!]!).startsWith('on ')
+    )
+      return false
+    if (graph.findWire(from, to) !== NONE) return false
+    return (
+      graph.pinType(from) !== FIRE ||
+      kindOf(graph.look[graph.nodeOfRow(pinRow(from)) * 2]!) !== DEFAULTS ||
+      this.tape.childCount(graph.tag[graph.nodeOfRow(pinRow(from))]!) > 0
+    )
+  }
+
+  /** The name of the event or the component group that a pin on the left belongs to. */
+  private nameOf(pin: number): string {
+    const { graph } = this.flow
+    const row = pinRow(pin)
+    return graph.strings.text(graph.label[row]!)
+  }
+
+  connect(from: number, to: number, options: ConnectOptions = {}): Changes | Question | null {
+    const { graph } = this.flow
+    const type = graph.pinType(from)
+    if (!((legalTypes(type, true) >> graph.pinType(to)) & 1) || !this.canConnect(from, to))
+      return null
+    const name = this.nameOf(to)
+    const isGroup = graph.pinType(to) === GROUP_IN
+    const entry = this.flow.entryOfRow(pinRow(from))
+    const edits = new Edits(this.tape)
+    if (type === RESPOND) {
+      if (isGroup) this.changeGroup(edits, entry, name, options.removes === true)
+      else this.trigger(edits, entry, name)
+    } else if (type === ADD_LINK || type === REMOVE_LINK) this.addName(edits, entry, name)
+    else if (type === EVENT_LINK) this.retarget(edits, entry, name)
+    else {
+      const node = graph.nodeOfRow(pinRow(from))
+      const kind = kindOf(graph.look[node * 2]!) === COMPONENT ? 'slot' : 'component'
+      if (!isGroup) return { kind, node, event: name }
+      // Only events can change groups, so there has to be one between the two.
+      const removes = options.removes === true
+      const [space, rest] = name.includes(':')
+        ? (name.split(':', 2) as [string, string])
+        : ['', name]
+      const event = this.freeName(
+        'events',
+        `${space && `${space}:`}${removes ? 'remove' : 'add'}_${rest}`
+      )
+      return {
+        kind,
+        node,
+        event,
+        creates: { [removes ? 'remove' : 'add']: { component_groups: [name] } }
+      }
+    }
+    return edits.isEmpty ? null : edits.finish()
+  }
+
+  /** Adds or removes a group in an event or a step. */
+  private changeGroup(edits: Edits, block: number, name: string, removes: boolean): void {
+    const existing = this.tape.named(block, removes ? 'remove' : 'add')
+    if (existing === NONE)
+      edits.append(block, removes ? 'remove' : 'add', { component_groups: [name] })
+    else this.addName(edits, existing, name)
+  }
+
+  /** Adds a name to `{ "component_groups": [...] }` or its short forms, unless it is there. */
+  private addName(edits: Edits, response: number, name: string): void {
+    const { tape, flow } = this
+    const list = flow.groupList(response)
+    const kind = tape.kind(list)
+    if (kind === ARRAY) {
+      for (let at = list + 1; at < tape.after(list); at = tape.after(at))
+        if (tape.string(at) === name) return
+      edits.append(list, null, name)
+    } else if (kind === STRING) {
+      const first = tape.string(list)!
+      if (first !== name) edits.replace(list, first ? [first, name] : [name])
+    } else if (kind === OBJECT) edits.append(list, 'component_groups', [name])
+    else edits.replace(list, [name])
+  }
+
+  /** Triggers an event. An event has room for one, and for as many as it likes in a sequence. */
+  private trigger(edits: Edits, block: number, name: string): void {
+    const { tape } = this
+    if (tape.named(block, 'trigger') === NONE) {
+      edits.append(block, 'trigger', name)
+      return
+    }
+    const sequence = tape.named(block, 'sequence')
+    if (sequence !== NONE && tape.kind(sequence) === ARRAY)
+      edits.append(sequence, null, { trigger: name })
+    else edits.append(block, 'sequence', [{ trigger: name }])
+  }
+
+  /** Has something that triggers an event trigger another one, on this entity. */
+  private retarget(edits: Edits, definition: number, name: string): void {
+    const { tape } = this
+    if (tape.kind(definition) === STRING) {
+      edits.replace(definition, name)
+      return
+    }
+    edits.replace(tape.named(definition, 'event'), name)
+    const target = tape.named(definition, 'target')
+    if (target !== NONE && tape.string(target) !== 'self') edits.replace(target, 'self')
+  }
+
+  /** Whether something in a slot would be replaced. */
+  isSlotUsed(component: number, slot: EventSlot): boolean {
+    let entry = this.flow.entryOf(component)
+    for (const key of slot.path) {
+      // A list always has room for another item.
+      if (key === '*') return false
+      entry = this.tape.named(entry, key)
+      if (entry === NONE) return false
+    }
+    return this.tape.kind(entry) !== OBJECT || this.tape.named(entry, 'event') !== NONE
+  }
+
+  /** Answers a question: a slot triggers the event, with everything on the way there. */
+  answer({ event, creates }: Question, component: number, slot: EventSlot): Changes | null {
+    if (this.flow.isBroken) return null
+    const edits = new Edits(this.tape)
+    this.fill(edits, this.flow.entryOf(component), slot, event)
+    if (creates) this.addTo(edits, 'events', event, creates)
+    return edits.finish()
+  }
+
+  /** Answers a question with a component that the group does not have yet. */
+  answerWithNew(
+    question: Question,
+    name: string,
+    slot: EventSlot,
+    starter: unknown
+  ): Changes | null {
+    const { flow, tape } = this
+    const container = flow.entryOf(question.node)
+    if (flow.isBroken || tape.kind(container) !== OBJECT || tape.named(container, name) !== NONE)
+      return null
+    const edits = new Edits(tape)
+    const definition = slot.isDefinition
+      ? { event: question.event, target: 'self' }
+      : question.event
+    edits.append(container, name, merged(starter, wrap(slot.path, definition)))
+    if (question.creates) this.addTo(edits, 'events', question.event, question.creates)
+    return edits.finish()
+  }
+
+  private fill(edits: Edits, component: number, slot: EventSlot, event: string): void {
+    const { tape } = this
+    let entry = component
+    let value: unknown = slot.isDefinition ? { event, target: 'self' } : event
+    for (let index = 0; index < slot.path.length; index++) {
+      const key = slot.path[index]!
+      const isList = key === '*'
+      const next = isList ? NONE : tape.named(entry, key)
+      const fits = isList ? tape.kind(entry) === ARRAY : tape.kind(entry) === OBJECT
+      if (next !== NONE && fits) {
+        entry = next
+        continue
+      }
+      value = wrap(slot.path.slice(index + 1), value)
+      if (fits) edits.append(entry, isList ? null : key, value)
+      else if (isList && tape.kind(entry) === OBJECT) {
+        // Many components take a single object in the place of a list with one.
+        const rest = slot.path.slice(index + 1)
+        this.fill(edits, entry, { ...slot, path: rest }, event)
+      } else edits.replace(entry, isList ? [value] : { [key]: value })
+      return
+    }
+    if (tape.kind(entry) === OBJECT && slot.isDefinition) {
+      const existing = tape.named(entry, 'event')
+      if (existing === NONE) {
+        edits.append(entry, 'event', event)
+      } else this.retarget(edits, entry, event)
+    } else edits.replace(entry, value)
+  }
+
+  /** Removes what a wire stands for, and what makes no sense without it. */
+  disconnect(wire: number): Changes | null {
+    const { flow, tape } = this
+    const { graph } = flow
+    const entry = flow.entryOfWire(wire)
+    if (entry === NONE || flow.isBroken) return null
+    const edits = new Edits(tape)
+    const response = flow.entryOfRow(pinRow(graph.wireFrom(wire)))
+    const style = graph.wireStyle(wire)
+    if (style === ADDS || style === REMOVES) {
+      const list = flow.groupList(response)
+      const isLast = tape.kind(list) !== ARRAY || tape.childCount(list) === 1
+      const isAll = list === response || tape.childCount(response) === 1
+      if (!isLast) edits.remove(entry)
+      else if (isAll) edits.remove(response)
+      else edits.remove(list)
+    } else this.removeTrigger(edits, response, entry)
+    return edits.finish()
+  }
+
+  /** An event definition goes as a whole, unless there is more in it. */
+  private removeTrigger(edits: Edits, definition: number, event: number): void {
+    const { tape } = this
+    edits.remove(
+      tape.kind(definition) === OBJECT && hasOther(tape, definition) ? event : definition
+    )
+  }
+
+  /** Has a wire end at another pin, and leaves everything around it as it is. */
+  redirect(wire: number, to: number): Changes | null {
+    const { flow } = this
+    const { graph } = flow
+    const from = graph.wireFrom(wire)
+    const isLegal = (legalTypes(graph.pinType(from), true) >> graph.pinType(to)) & 1
+    if (!isLegal || flow.entryOfWire(wire) === NONE || !this.canConnect(from, to)) return null
+    const edits = new Edits(this.tape)
+    const style = graph.wireStyle(wire)
+    if (style === ADDS || style === REMOVES) edits.replace(flow.entryOfWire(wire), this.nameOf(to))
+    else this.retarget(edits, flow.entryOfRow(pinRow(from)), this.nameOf(to))
+    return edits.finish()
+  }
+
+  // Cards
+
+  /** A name that nothing in the section has yet. */
+  freeName(section: 'events' | 'component_groups', base: string): string {
+    const container = this.section(section)
+    let name = base
+    for (let index = 2; container !== NONE && this.tape.named(container, name) !== NONE; index++)
+      name = `${base}_${index}`
+    return name
+  }
+
+  private section(name: string): number {
+    return this.tape.named(this.flow.entity, name)
+  }
+
+  /** Adds an event or a component group, or a component to the default ones. */
+  addMember(
+    section: 'events' | 'component_groups' | 'components',
+    name: string,
+    value: unknown
+  ): Changes | null {
+    const { flow, tape } = this
+    if (flow.isBroken || flow.entity === NONE) return null
+    const container = this.section(section)
+    if (
+      container !== NONE &&
+      (tape.kind(container) !== OBJECT || tape.named(container, name) !== NONE)
+    )
+      return null
+    const edits = new Edits(tape)
+    this.addTo(edits, section, name, value)
+    return edits.finish()
+  }
+
+  private addTo(edits: Edits, section: string, name: string, value: unknown): void {
+    const container = this.section(section)
+    if (container === NONE) edits.append(this.flow.entity, section, { [name]: value })
+    else edits.append(container, name, value)
+  }
+
+  /** Adds a component to a group, or to those that the entity always has. */
+  addComponent(frame: number, name: string, value: unknown): Changes | null {
+    const container = this.flow.entryOf(frame)
+    if (
+      this.flow.isBroken ||
+      this.tape.kind(container) !== OBJECT ||
+      this.tape.named(container, name) !== NONE
+    )
+      return null
+    const edits = new Edits(this.tape)
+    edits.append(container, name, value)
+    return edits.finish()
+  }
+
+  /** The event or step behind a row, for responses that are added to it. */
+  blockOf(row: number): number {
+    const { graph } = this.flow
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    if (kind === EVENT) return this.flow.entryOf(node)
+    if (kind !== STEPS) return NONE
+    for (let at = row; at >= graph.firstRow[node]!; at--)
+      if (graph.pinType(at * 2 + 1) === RESPOND) return this.flow.entryOfRow(at)
+    return NONE
+  }
+
+  /** Adds a response to an event or a step. */
+  addResponse(row: number, name: string, value: unknown): Changes | null {
+    const block = this.blockOf(row)
+    if (block === NONE || this.flow.isBroken || this.tape.named(block, name) !== NONE) return null
+    const edits = new Edits(this.tape)
+    edits.append(block, name, value)
+    return edits.finish()
+  }
+
+  /** Adds a step to a card of steps. */
+  addStep(node: number): Changes | null {
+    const list = this.flow.entryOf(node)
+    if (this.flow.isBroken || this.tape.kind(list) !== ARRAY) return null
+    const hasWeight =
+      this.tape.after(list) > list + 1 && this.tape.named(list + 1, 'weight') !== NONE
+    const edits = new Edits(this.tape)
+    edits.append(list, null, hasWeight ? { weight: 1 } : {})
+    return edits.finish()
+  }
+
+  /** Renames an event or a group with everything in the file that mentions it. */
+  rename(node: number, name: string): Changes | null {
+    const { flow, tape } = this
+    const { graph } = flow
+    const kind = kindOf(graph.look[node * 2]!)
+    const entry = flow.entryOf(node)
+    if (
+      flow.isBroken ||
+      !name ||
+      (kind !== EVENT && kind !== GROUP) ||
+      tape.keyText(entry) === name
+    )
+      return null
+    if (tape.named(tape.parent(entry), name) !== NONE) return null
+    const edits = new Edits(tape)
+    edits.rename(entry, name)
+    if (flow.cardOf(tape.keyText(entry), kind === GROUP) === node)
+      for (
+        let wire = graph.firstWire[leftPin(graph.firstRow[node]!)]!;
+        wire !== NONE;
+        wire = graph.nextWire[wire * 2 + 1]!
+      ) {
+        const mention = flow.entryOfWire(wire)
+        if (mention !== NONE) edits.replace(mention, name)
+      }
+    return edits.finish()
+  }
+
+  /**
+   * Deletes cards, and what mentions the events and groups among them, so that nothing in the file
+   * refers to something that is gone.
+   */
+  remove(nodes: readonly number[]): Changes | null {
+    const { flow, tape } = this
+    const { graph } = flow
+    if (flow.isBroken) return null
+    const removed: number[] = []
+    for (const node of nodes) {
+      const kind = kindOf(graph.look[node * 2]!)
+      if (kind !== DEFAULTS && kind !== MENTIONED) removed.push(flow.entryOf(node))
+    }
+    const mentions: { entry: number; response: number; style: number }[] = []
+    for (const node of nodes) {
+      const kind = kindOf(graph.look[node * 2]!)
+      if (
+        (kind !== EVENT && kind !== GROUP) ||
+        flow.cardOf(tape.keyText(flow.entryOf(node)), kind === GROUP) !== node
+      )
+        continue
+      for (
+        let wire = graph.firstWire[leftPin(graph.firstRow[node]!)]!;
+        wire !== NONE;
+        wire = graph.nextWire[wire * 2 + 1]!
+      )
+        mentions.push({
+          entry: flow.entryOfWire(wire),
+          response: flow.entryOfRow(pinRow(graph.wireFrom(wire))),
+          style: graph.wireStyle(wire)
+        })
+    }
+    // Lists that lose all of their names go as a whole.
+    const lists = new Map<number, number>()
+    for (const { response, style } of mentions)
+      if (style === ADDS || style === REMOVES) lists.set(response, (lists.get(response) ?? 0) + 1)
+    for (const { entry, response, style } of mentions) {
+      if (style === ADDS || style === REMOVES) {
+        const list = flow.groupList(response)
+        const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
+        if (lists.get(response)! < count) removed.push(entry)
+        else removed.push(list === response || tape.childCount(response) === 1 ? response : list)
+      } else {
+        const only = tape.kind(response) !== OBJECT || !hasOther(tape, response)
+        removed.push(only ? response : entry)
+      }
+    }
+    return this.removeEntries(removed)
+  }
+
+  /** Removes entries, leaving out those in others that are removed as well. */
+  removeEntries(entries: readonly number[]): Changes | null {
+    const { tape } = this
+    const sorted = [...new Set(entries)].sort((a, b) => a - b)
+    const kept: number[] = []
+    let end = 0
+    for (const entry of sorted) {
+      if (entry < end) continue
+      kept.push(entry)
+      end = tape.after(entry)
+    }
+    if (!kept.length) return null
+    const groups = new Map<number, number[]>()
+    for (const entry of kept) {
+      const parent = tape.parent(entry)
+      const siblings = groups.get(parent)
+      if (siblings) siblings.push(entry)
+      else groups.set(parent, [entry])
+    }
+    const edits = new Edits(tape)
+    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
+    return edits.finish()
+  }
+
+  /** Moves components to another group. Those that it has already stay where they are. */
+  moveComponents(nodes: readonly number[], frame: number): Changes | null {
+    const { flow, tape } = this
+    const container = flow.entryOf(frame)
+    if (flow.isBroken || !flow.graph.hasFlag(frame, FRAME) || tape.kind(container) !== OBJECT)
+      return null
+    const moved = nodes
+      .filter(
+        node =>
+          kindOf(flow.graph.look[node * 2]!) === COMPONENT && flow.graph.parent[node] !== frame
+      )
+      .map(node => flow.entryOf(node))
+      .filter(entry => tape.named(container, tape.keyText(entry)) === NONE)
+      .sort((a, b) => a - b)
+    if (!moved.length) return null
+    const edits = new Edits(tape)
+    edits.appendAll(
+      container,
+      moved.map(entry => [tape.keyText(entry), edits.copy(entry)] as const)
+    )
+    const groups = new Map<number, number[]>()
+    for (const entry of moved) {
+      const parent = tape.parent(entry)
+      groups.set(parent, [...(groups.get(parent) ?? []), entry])
+    }
+    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
+    return edits.finish()
+  }
+}
+
+function hasOther(tape: Tape, definition: number): boolean {
+  for (let at = definition + 1; at < tape.after(definition); at = tape.after(at))
+    if (!['event', 'target', 'filters'].includes(tape.keyText(at))) return true
+  return false
+}
+
+/** The value with everything around it that a path asks for. */
+function wrap(path: readonly string[], value: unknown): unknown {
+  return path.reduceRight<unknown>(
+    (inner, key) => (key === '*' ? [inner] : { [key]: inner }),
+    value
+  )
+}
+
+/** A starter value of a component with a slot put into it. */
+function merged(starter: unknown, value: unknown): unknown {
+  const isObject = (part: unknown): part is Record<string, unknown> =>
+    !!part && typeof part === 'object' && !Array.isArray(part)
+  if (!isObject(starter) || !isObject(value)) return value
+  const result = { ...starter }
+  for (const [key, part] of Object.entries(value)) result[key] = merged(result[key], part)
+  return result
+}

@@ -1,0 +1,1047 @@
+import {
+  COLLAPSED,
+  DIVIDED,
+  EXTERNAL,
+  FRAME,
+  FRAME_HEADER,
+  Graph,
+  heightOf,
+  HIDDEN,
+  kindOf,
+  leftPin,
+  rightPin,
+  ROW,
+  rowBits,
+  SELECTED,
+  Strings,
+  WARNING
+} from '@salpland/catena/graph'
+import type { EditorDocument, Update } from '@salpland/pegea/document'
+import { readableName } from '@salpland/json-source'
+import {
+  ADD_LINK,
+  ADDS,
+  COMPONENT,
+  CONTINUES,
+  DEFAULTS,
+  EVENT,
+  EVENT_HEADER,
+  EVENT_LINK,
+  FIRE,
+  GROUP,
+  GROUP_HEADER,
+  MENTIONED,
+  REMOVE_LINK,
+  REMOVES,
+  RESPOND,
+  STEPS,
+  STEPS_IN,
+  STEPS_LINK,
+  TRIGGERS,
+  EVENT_IN,
+  GROUP_IN
+} from './kinds'
+import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from './tape'
+
+export const CARD_WIDTH = 260
+export const FRAME_WIDTH = 300
+const INSET = 20
+const STACK_GAP = 10
+const COLUMN_GAP = 120
+const CARD_GAP = 40
+
+/** What a name refers to. Names are looked up by their number times two plus this. */
+const EVENTS = 0
+const GROUPS = 1
+
+/**
+ * Numbers per reference: its node and row, the name times two plus what it is, how it looks, the
+ * entry relative to that of the node, the wire, and the next ones of the same node and name.
+ */
+const REFERENCE = 8
+const NODE = 0
+const ROW_INDEX = 1
+const NAME = 2
+const STYLE = 3
+const ENTRY = 4
+const WIRE = 5
+const NEXT_OF_NODE = 6
+const NEXT_OF_NAME = 7
+/** In the place of the wire while the card with the row is being built. */
+const PENDING = -2
+
+export interface Point {
+  x: number
+  y: number
+}
+
+/** Where the cards are, by the JSON pointer of what they show. */
+export interface FlowPositions {
+  readonly places: ReadonlyMap<string, readonly [number, number]>
+  readonly collapsed: ReadonlySet<string>
+}
+
+/**
+ * The graph of an entity file, which follows every edit of its text, whoever made it. An edit reads
+ * and builds again only the component, group or event it is in, and every card stays the same one
+ * while its name or place in the file changes.
+ */
+export class FlowDocument {
+  readonly graph: Graph
+  readonly tape: Tape
+  /** The last edit after which every card was still right. */
+  private seen = new Int32Array(64)
+  private round = 1
+  /** Where the next new card goes, for example where a wire was dropped. */
+  nextPlace: Point | null = null
+  /** The entity in the file, or {@link NONE}. */
+  entity = NONE
+
+  private readonly stop: () => void
+  private readonly listeners = new Set<() => void>()
+
+  /** The card of a name, times two plus what it refers to. */
+  private target = new Int32Array(256).fill(NONE)
+  private firstMention = new Int32Array(256).fill(NONE)
+  private nameOf = new Int32Array(64).fill(NONE)
+  private firstReference = new Int32Array(64).fill(NONE)
+  private references = new Int32Array(REFERENCE * 128)
+  private referenceEnd = 0
+  private freeReferences: number[] = []
+  /** Cards for names that nothing in the file has. */
+  private mentioned: number[] = []
+
+  /** Frames whose components have to be stacked again, and cards that have no place yet. */
+  private unstacked: number[] = []
+  private unplaced: number[] = []
+  /** The places of cards that disappeared, in case they come back with an undo. */
+  private readonly remembered = new Map<string, readonly [number, number]>()
+  private readonly collapsed = new Set<string>()
+  private readonly pointers = new Map<number, string>()
+
+  // The rows of the card that is being built.
+  private rowLabels = new Int32Array(64)
+  private rowDetails = new Int32Array(64)
+  private rowKinds = new Int32Array(64)
+  private rowEntries = new Int32Array(64)
+  private rows = 0
+
+  constructor(
+    readonly document: EditorDocument,
+    positions?: FlowPositions
+  ) {
+    const strings = new Strings()
+    this.graph = new Graph(strings)
+    this.tape = new Tape(document.text, strings)
+    if (positions) this.remember(positions)
+    this.entity = this.findEntity()
+    this.projectAll()
+    this.finish()
+    this.stop = document.subscribe(update => this.follow(update))
+  }
+
+  /** Runs after the graph has followed an edit. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  dispose(): void {
+    this.stop()
+    this.listeners.clear()
+  }
+
+  /** Whether the text can be read. Until it can again, the graph shows what it was before. */
+  get isBroken(): boolean {
+    return this.tape.isBroken || !this.tape.count
+  }
+
+  private follow({ after, changes }: Update): void {
+    if (!changes.length) return
+    const { tape } = this
+    const { from } = changes[0]!
+    const { to } = changes[changes.length - 1]!
+    const added = after.length - tape.text.length + to - from
+    if (tape.update(after, from, to, added)) {
+      for (let at = 0; at < tape.lostCount; at++) this.remove(tape.lost[at]!)
+      const { container, first, end } = tape.damage
+      tape.retag(this.graph.tag, first)
+      this.round++
+      const before = this.entity
+      this.entity = this.findEntity()
+      const isOther =
+        (before === 0) !== (this.entity === 0) || (before === NONE) !== (this.entity === NONE)
+      if (container === NONE || isOther) this.projectAll()
+      else this.projectPart(container, first, end)
+      this.finish()
+    }
+    // Loops without an iterator, because this runs for every typed letter.
+    this.listeners.forEach(listener => listener())
+  }
+
+  // From the file to cards
+
+  /** The object with the components and events: usually `minecraft:entity`, or the whole file. */
+  private findEntity(): number {
+    const { tape } = this
+    if (!tape.count || tape.kind(0) !== OBJECT) return NONE
+    const inner = tape.named(0, 'minecraft:entity')
+    return inner === NONE ? 0 : inner
+  }
+
+  private projectAll(): void {
+    const { tape, entity } = this
+    if (entity !== NONE && tape.kind(entity) === OBJECT)
+      for (let at = entity + 1; at < tape.after(entity); at = tape.after(at))
+        this.projectSection(at)
+    this.sweep(0, tape.count)
+  }
+
+  /** Removes the cards of entries that no longer are what the card shows. */
+  private sweep(first: number, end: number): void {
+    const { tape, seen, round } = this
+    for (let at = first; at < end; at++) {
+      const node = tape.node(at)
+      if (node === NONE || seen[node] === round) continue
+      tape.setNode(at, NONE)
+      this.remove(node)
+    }
+  }
+
+  /** `first` to `end` are the new members of a container. */
+  private projectPart(container: number, first: number, end: number): void {
+    const { tape, entity } = this
+    // Outside of the entity, for example the version of the format.
+    if (entity !== NONE && (container < entity || container >= tape.after(entity))) {
+      if (container === 0) this.projectAll()
+      return
+    }
+    if (entity === NONE || container === entity) {
+      this.projectAll()
+      return
+    }
+    let section = entity + 1
+    while (tape.after(section) <= container) section = tape.after(section)
+    if (tape.kind(section) !== OBJECT) return
+    if (container === section) {
+      for (let at = first; at < end; at = tape.after(at)) this.projectItem(section, at)
+      this.sweep(first, end)
+      if (tape.keyText(section) === 'components') this.unstack(tape.node(section))
+      return
+    }
+    let item = section + 1
+    while (tape.after(item) <= container) item = tape.after(item)
+    this.projectItem(section, item)
+    this.sweep(item, tape.after(item))
+  }
+
+  private projectSection(section: number): void {
+    const { tape } = this
+    const name = tape.keyText(section)
+    if (tape.kind(section) !== OBJECT) return
+    if (name === 'components') {
+      const frame = this.card(section, DEFAULTS, FRAME)
+      this.begin()
+      this.row('Components', '', rowBits(0, FIRE), section)
+      this.end(frame)
+      this.projectComponents(frame, section)
+    } else if (name === 'component_groups' || name === 'events')
+      for (let at = section + 1; at < tape.after(section); at = tape.after(at))
+        this.projectItem(section, at)
+  }
+
+  private projectItem(section: number, item: number): void {
+    const { tape, graph } = this
+    const name = tape.keyText(section)
+    if (name === 'events') this.projectEvent(item)
+    else if (name === 'component_groups') {
+      const frame = this.card(item, GROUP, FRAME)
+      this.begin()
+      this.row(tape.keyText(item), '', GROUP_HEADER, item)
+      this.end(frame)
+      this.define(frame, tape.key(item) * 2 + GROUPS)
+      this.projectComponents(frame, item)
+    } else if (name === 'components') {
+      const frame = tape.node(section)
+      if (frame !== NONE && graph.isLive(frame)) this.projectComponent(frame, item)
+    }
+  }
+
+  private projectComponents(frame: number, container: number): void {
+    const { tape } = this
+    if (tape.kind(container) === OBJECT)
+      for (let at = container + 1; at < tape.after(container); at = tape.after(at))
+        this.projectComponent(frame, at)
+    this.unstack(frame)
+  }
+
+  private projectComponent(frame: number, entry: number): void {
+    const { tape, graph } = this
+    const node = this.card(entry, COMPONENT, 0, frame)
+    graph.setParent(node, frame)
+    this.release(node)
+    this.begin()
+    this.row(
+      tape.keyText(entry).replace(/^minecraft:/, ''),
+      this.summary(entry),
+      rowBits(0, FIRE),
+      entry
+    )
+    this.findTriggers(node, entry, entry)
+    this.end(node)
+    this.unstack(frame)
+  }
+
+  /** Finds everything in a component that triggers an event: `{ "event": "name" }` at any depth. */
+  private findTriggers(node: number, component: number, entry: number): void {
+    const { tape } = this
+    const kind = tape.kind(entry)
+    if (kind > ARRAY) return
+    const event = kind === OBJECT ? tape.named(entry, 'event') : NONE
+    if (event !== NONE && tape.kind(event) === STRING) {
+      let owner = entry
+      while (owner !== component && tape.key(owner) < 0) owner = tape.parent(owner)
+      const label = owner === component ? 'Triggers' : readableName(tape.keyText(owner))
+      this.link(node, label, entry, event)
+    }
+    const end = tape.after(entry)
+    for (let at = entry + 1; at < end; at = tape.after(at))
+      if (at !== event) this.findTriggers(node, component, at)
+  }
+
+  /** A row that is wired to an event. `definition` can say that another entity gets the event. */
+  private link(node: number, label: string, definition: number, event: number): void {
+    const { tape, graph } = this
+    const name = tape.string(event)!
+    const target = tape.string(tape.named(definition, 'target'))
+    const isElsewhere = target !== null && target !== 'self'
+    const condition = this.condition(tape.named(definition, 'filters'))
+    const row = this.row(
+      label,
+      isElsewhere ? `${name} · ${target}` : condition ? `if ${condition}` : name,
+      rowBits(0, EVENT_LINK),
+      definition
+    )
+    const id = graph.strings.id(isElsewhere ? `${name}\n${target}` : name)
+    this.mention(node, row, id * 2 + EVENTS, TRIGGERS, event)
+  }
+
+  private projectEvent(entry: number): void {
+    const { tape } = this
+    const node = this.card(entry, EVENT, 0)
+    this.release(node)
+    this.begin()
+    this.row(tape.keyText(entry), '', EVENT_HEADER, entry)
+    this.projectResponses(node, entry)
+    this.end(node)
+    this.define(node, tape.key(entry) * 2 + EVENTS)
+  }
+
+  /** The rows of an event or a step. Lists of steps get a card of their own. */
+  private projectResponses(node: number, block: number): void {
+    const { tape } = this
+    if (tape.kind(block) !== OBJECT) return
+    const end = tape.after(block)
+    for (let at = block + 1; at < end; at = tape.after(at)) {
+      const name = tape.keyText(at)
+      if (name === 'add' || name === 'remove') {
+        const isAdd = name === 'add'
+        const list = this.groupList(at)
+        const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
+        const first = tape.string(tape.kind(list) === ARRAY ? (count ? list + 1 : NONE) : list)
+        const row = this.row(
+          isAdd ? 'Add' : 'Remove',
+          count === 1 && first !== null ? first : `${count} groups`,
+          rowBits(0, isAdd ? ADD_LINK : REMOVE_LINK),
+          at
+        )
+        const style = isAdd ? ADDS : REMOVES
+        if (tape.kind(list) !== ARRAY) this.mentionGroup(node, row, list, style)
+        else
+          for (let item = list + 1; item < tape.after(list); item = tape.after(item))
+            this.mentionGroup(node, row, item, style)
+      } else if (name === 'trigger') {
+        const event = tape.kind(at) === STRING ? at : tape.named(at, 'event')
+        if (event !== NONE && tape.kind(event) === STRING) this.link(node, 'Trigger', at, event)
+        else this.row('Trigger', '', 0, at)
+      } else if (name === 'filters') this.row('Only if', this.condition(at), 0, at)
+      else if (this.isStepList(at)) {
+        const count = tape.childCount(at)
+        const row = this.row(
+          readableName(name),
+          `${count} ${count === 1 ? 'step' : 'steps'}`,
+          rowBits(0, STEPS_LINK),
+          at
+        )
+        // Builds another card, so what this one has so far is kept.
+        const steps = this.nested(() => this.projectSteps(at, node))
+        const reference = this.addReference(node, row, NONE, CONTINUES, at)
+        this.references[reference * REFERENCE + WIRE] = steps
+      } else if (name !== 'weight') this.row(readableName(name), this.summary(at), 0, at)
+    }
+  }
+
+  private projectSteps(list: number, owner: number): number {
+    const { tape, graph } = this
+    const node = this.card(list, STEPS, 0)
+    graph.parent[node] = NONE
+    this.owners.set(node, owner)
+    this.release(node)
+    this.begin()
+    this.row(readableName(tape.keyText(list)), '', rowBits(STEPS_IN, 0), list)
+    let index = 1
+    for (let at = list + 1; at < tape.after(list); at = tape.after(at)) {
+      const weight = tape.named(at, 'weight')
+      this.row(
+        `${index++}`,
+        weight === NONE ? '' : `weight ${tape.source(weight)}`,
+        rowBits(0, RESPOND, index > 2 ? DIVIDED : 0),
+        at
+      )
+      this.projectResponses(node, at)
+    }
+    this.end(node)
+    return node
+  }
+
+  /** The card that leads to a card of steps. */
+  private readonly owners = new Map<number, number>()
+
+  ownerOf(node: number): number {
+    return this.owners.get(node) ?? NONE
+  }
+
+  private nested(build: () => number): number {
+    const { rowLabels, rowDetails, rowKinds, rowEntries, rows } = this
+    this.rowLabels = new Int32Array(64)
+    this.rowDetails = new Int32Array(64)
+    this.rowKinds = new Int32Array(64)
+    this.rowEntries = new Int32Array(64)
+    const node = build()
+    Object.assign(this, { rowLabels, rowDetails, rowKinds, rowEntries, rows })
+    return node
+  }
+
+  /** `sequence`, `randomize`, `first_valid` and whatever else is a list of objects. */
+  private isStepList(entry: number): boolean {
+    const { tape } = this
+    return (
+      tape.kind(entry) === ARRAY && tape.after(entry) > entry + 1 && tape.kind(entry + 1) === OBJECT
+    )
+  }
+
+  /** The names in `{ "component_groups": [...] }`, or in the short form without the object. */
+  groupList(entry: number): number {
+    const list = this.tape.named(entry, 'component_groups')
+    return list === NONE ? entry : list
+  }
+
+  private mentionGroup(node: number, row: number, entry: number, style: number): void {
+    const name = this.tape.string(entry)
+    if (name !== null)
+      this.mention(node, row, this.graph.strings.id(name) * 2 + GROUPS, style, entry)
+  }
+
+  /** A few words about a value. */
+  private summary(entry: number): string {
+    const { tape } = this
+    const kind = tape.kind(entry)
+    if (kind === STRING) return tape.string(entry)!
+    if (kind === LITERAL) return tape.source(entry)
+    if (kind === ARRAY)
+      return tape.after(entry) === entry + 1 ? '' : `${tape.childCount(entry)} items`
+    const value = tape.named(entry, 'value')
+    if (value !== NONE && tape.kind(value) > ARRAY) return this.summary(value)
+    // The first simple member often says the most.
+    const first = entry + 1
+    if (first < tape.after(entry) && tape.kind(first) > ARRAY && tape.keyText(first) !== 'event')
+      return `${readableName(tape.keyText(first)).toLowerCase()} ${this.summary(first)}`
+    return ''
+  }
+
+  /** What a filter tests, for example `is_baby` or `any of 3`. */
+  private condition(entry: number): string {
+    const { tape } = this
+    if (entry === NONE) return ''
+    if (tape.kind(entry) === ARRAY) {
+      const count = tape.childCount(entry)
+      return count === 1 ? this.condition(entry + 1) : count ? `all of ${count}` : ''
+    }
+    const test = tape.string(tape.named(entry, 'test'))
+    if (test !== null) {
+      const value = tape.named(entry, 'value')
+      const operator = tape.string(tape.named(entry, 'operator')) ?? '='
+      return value === NONE || tape.kind(value) <= ARRAY
+        ? test
+        : `${test} ${operator === '==' || operator === 'equals' ? '=' : operator} ${this.summary(value)}`
+    }
+    const group = entry + 1
+    if (tape.kind(entry) !== OBJECT || group >= tape.after(entry)) return ''
+    const count = tape.kind(group) === ARRAY ? tape.childCount(group) : 1
+    if (count === 1 && tape.keyText(group) !== 'none_of')
+      return this.condition(tape.kind(group) === ARRAY ? group + 1 : group)
+    return `${tape.keyText(group).replaceAll('_', ' ')} ${count}`
+  }
+
+  // Cards
+
+  /** The card of an entry. It stays when the entry is renamed or moves. */
+  private card(entry: number, kind: number, flags: number, parent = NONE): number {
+    const { tape, graph } = this
+    let node = tape.node(entry)
+    if (node !== NONE && kindOf(graph.look[node * 2]!) === kind) {
+      this.seen[node] = this.round
+      return node
+    }
+    if (node !== NONE) this.remove(node)
+    node = graph.addNode(kind, flags, parent)
+    if (node >= this.seen.length) this.seen = grown(this.seen, node + 1, 0)
+    this.seen[node] = this.round
+    graph.tag[node] = entry
+    tape.setNode(entry, node)
+    if (kind !== COMPONENT) {
+      const pointer = tape.pointer(entry)
+      this.pointers.set(node, pointer)
+      if (this.collapsed.has(pointer)) graph.setFlag(node, COLLAPSED, true)
+      this.unplaced.push(node)
+    }
+    return node
+  }
+
+  private remove(node: number): void {
+    const { graph } = this
+    if (!graph.isLive(node)) return
+    const pointer = this.pointers.get(node)
+    if (pointer !== undefined) {
+      this.remembered.set(pointer, [graph.box[node * 4]!, graph.box[node * 4 + 1]!])
+      this.pointers.delete(node)
+    }
+    this.owners.delete(node)
+    this.release(node)
+    this.define(node, NONE)
+    if (graph.parent[node] !== NONE) this.unstack(graph.parent[node]!)
+    this.drop(node)
+  }
+
+  /** Removes a card for good. Another one can have its number right after. */
+  private drop(node: number): void {
+    for (const queue of [this.unstacked, this.unplaced]) {
+      const at = queue.indexOf(node)
+      if (at >= 0) queue.splice(at, 1)
+    }
+    this.graph.removeNode(node)
+  }
+
+  private begin(): void {
+    this.rows = 0
+  }
+
+  private row(label: string, detail: string, bits: number, entry: number): number {
+    const { strings } = this.graph
+    const at = this.rows++
+    if (at === this.rowLabels.length)
+      for (const name of ['rowLabels', 'rowDetails', 'rowKinds', 'rowEntries'] as const) {
+        const column = new Int32Array(at * 2)
+        column.set(this[name])
+        this[name] = column
+      }
+    this.rowLabels[at] = strings.id(label)
+    this.rowDetails[at] = strings.id(detail)
+    this.rowKinds[at] = bits
+    this.rowEntries[at] = entry
+    return at
+  }
+
+  /** Puts the rows on a card, and wires them. */
+  private end(node: number): void {
+    const { graph, rows } = this
+    graph.setRowCount(node, rows)
+    const first = graph.firstRow[node]!
+    const own = graph.tag[node]!
+    for (let at = 0; at < rows; at++) {
+      graph.setRow(first + at, this.rowLabels[at]!, this.rowDetails[at]!, this.rowKinds[at]!)
+      graph.rowTag[first + at] = this.rowEntries[at]! - own
+    }
+    if (!graph.hasFlag(node, FRAME)) graph.sizeNode(node, CARD_WIDTH, heightOf(rows))
+    const head = this.referenceOf(node)
+    for (let at = head; at !== NONE; at = this.references[at * REFERENCE + NEXT_OF_NODE]!)
+      if (this.references[at * REFERENCE + WIRE] === PENDING)
+        this.references[at * REFERENCE + WIRE] = NONE
+    for (let at = head; at !== NONE; at = this.references[at * REFERENCE + NEXT_OF_NODE]!) {
+      // The card of a missing name wires everything that mentions it at once.
+      const isWired = this.references[at * REFERENCE + WIRE] !== NONE
+      if (this.references[at * REFERENCE + NAME] === NONE || !isWired) this.wire(at)
+    }
+  }
+
+  /** The entry that a row shows. */
+  entryOfRow(row: number): number {
+    const { graph } = this
+    const node = graph.nodeOfRow(row)
+    return graph.tag[node] === NONE ? NONE : graph.tag[node]! + graph.rowTag[row]!
+  }
+
+  entryOf(node: number): number {
+    return this.graph.tag[node]!
+  }
+
+  // References by name
+
+  private define(node: number, name: number): void {
+    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1)
+    const before = this.nameOf[node]!
+    if (before === name && (name === NONE || this.target[name] === node)) return
+    this.nameOf[node] = name
+    if (before !== NONE && this.target[before] === node) {
+      this.target[before] = this.lastWith(before)
+      this.wireAll(before)
+    }
+    if (name === NONE) return
+    this.fitName(name)
+    const other = this.target[name]!
+    // The game uses the last one if a file has the same name twice.
+    if (other !== NONE && other !== node && this.graph.tag[other]! > this.graph.tag[node]!) return
+    this.target[name] = node
+    this.wireAll(name)
+  }
+
+  /** The last card in the file with a name, or {@link NONE}. Rare enough to look at all of them. */
+  private lastWith(name: number): number {
+    const { graph, nameOf } = this
+    let last = NONE
+    for (let node = 0; node < graph.nodeEnd; node++)
+      if (nameOf[node] === name && (last === NONE || graph.tag[node]! > graph.tag[last]!))
+        last = node
+    return last
+  }
+
+  private fitName(name: number): void {
+    if (name < this.target.length) return
+    this.target = grown(this.target, name + 1)
+    this.firstMention = grown(this.firstMention, name + 1)
+  }
+
+  private wireAll(name: number): void {
+    for (
+      let at = this.firstMention[name]!;
+      at !== NONE;
+      at = this.references[at * REFERENCE + NEXT_OF_NAME]!
+    ) {
+      if (this.references[at * REFERENCE + WIRE] === PENDING) continue
+      this.unwire(at)
+      this.wire(at)
+    }
+  }
+
+  private referenceOf(node: number): number {
+    if (node >= this.firstReference.length)
+      this.firstReference = grown(this.firstReference, node + 1)
+    return this.firstReference[node]!
+  }
+
+  private addReference(
+    node: number,
+    row: number,
+    name: number,
+    style: number,
+    entry: number
+  ): number {
+    const reference = this.freeReferences.pop() ?? this.referenceEnd++
+    const at = reference * REFERENCE
+    if (at + REFERENCE > this.references.length)
+      this.references = grown(this.references, at + REFERENCE, 0)
+    const { references } = this
+    references[at + NODE] = node
+    references[at + ROW_INDEX] = row
+    references[at + NAME] = name
+    references[at + STYLE] = style
+    references[at + ENTRY] = entry - this.graph.tag[node]!
+    references[at + WIRE] = PENDING
+    references[at + NEXT_OF_NODE] = this.referenceOf(node)
+    this.firstReference[node] = reference
+    return reference
+  }
+
+  private mention(node: number, row: number, name: number, style: number, entry: number): void {
+    const reference = this.addReference(node, row, name, style, entry)
+    this.fitName(name)
+    this.references[reference * REFERENCE + NEXT_OF_NAME] = this.firstMention[name]!
+    this.firstMention[name] = reference
+  }
+
+  /** Forgets all references of a node, and their wires. */
+  private release(node: number): void {
+    const { references } = this
+    for (let reference = this.referenceOf(node); reference !== NONE;) {
+      const at = reference * REFERENCE
+      this.unwire(reference)
+      const name = references[at + NAME]!
+      if (name !== NONE) {
+        if (this.firstMention[name] === reference)
+          this.firstMention[name] = references[at + NEXT_OF_NAME]!
+        else {
+          let other = this.firstMention[name]!
+          while (references[other * REFERENCE + NEXT_OF_NAME] !== reference)
+            other = references[other * REFERENCE + NEXT_OF_NAME]!
+          references[other * REFERENCE + NEXT_OF_NAME] = references[at + NEXT_OF_NAME]!
+        }
+      }
+      this.freeReferences.push(reference)
+      reference = references[at + NEXT_OF_NODE]!
+    }
+    this.firstReference[node] = NONE
+  }
+
+  private wire(reference: number): void {
+    const { references, graph } = this
+    const at = reference * REFERENCE
+    const from = rightPin(graph.firstRow[references[at + NODE]!]! + references[at + ROW_INDEX]!)
+    const name = references[at + NAME]!
+    let to: number
+    if (name === NONE) {
+      // Until it is wired, a reference to steps has their card in the place of the wire.
+      to = references[at + WIRE]!
+      if (references[at + STYLE] !== CONTINUES) return
+    } else {
+      to = this.target[name]!
+      if (to === NONE) {
+        this.mentionCard(name, references[at + NODE]!)
+        return
+      }
+    }
+    const wire = graph.connect(from, leftPin(graph.firstRow[to]!), references[at + STYLE]!)
+    graph.wireTag[wire] = reference
+    references[at + WIRE] = wire
+  }
+
+  private unwire(reference: number): void {
+    const { references, graph } = this
+    const wire = references[reference * REFERENCE + WIRE]!
+    if (wire !== NONE && graph.isWire(wire) && graph.wireTag[wire] === reference)
+      graph.disconnect(wire)
+    references[reference * REFERENCE + WIRE] = NONE
+  }
+
+  /** What a wire stands for: the entry with the name, or {@link NONE} for wires to steps. */
+  entryOfWire(wire: number): number {
+    const at = this.graph.wireTag[wire]! * REFERENCE
+    const { references } = this
+    return references[at + NAME] === NONE
+      ? NONE
+      : this.graph.tag[references[at + NODE]!]! + references[at + ENTRY]!
+  }
+
+  /** Shows a name that nothing in this file has, and wires all that mention it. */
+  private mentionCard(name: number, near: number): void {
+    const { graph } = this
+    const [text, target] = graph.strings.text(name >> 1).split('\n') as [string, string | undefined]
+    const node = graph.addNode(MENTIONED, target ? EXTERNAL : EXTERNAL | WARNING)
+    graph.setRowCount(node, 1)
+    const isEvent = (name & 1) === EVENTS
+    const detail = target ? `on ${target}` : text.startsWith('minecraft:') ? 'built in' : 'missing'
+    if (detail === 'built in') graph.setFlag(node, WARNING, false)
+    graph.setRow(
+      graph.firstRow[node]!,
+      graph.strings.id(text),
+      graph.strings.id(detail),
+      rowBits(isEvent ? EVENT_IN : GROUP_IN, 0)
+    )
+    graph.sizeNode(node, CARD_WIDTH, heightOf(1))
+    this.mentioned.push(node)
+    this.owners.set(node, near)
+    this.unplaced.push(node)
+    this.define(node, name)
+  }
+
+  /** The card of an event or a component group. */
+  cardOf(name: string, isGroup: boolean): number {
+    const id = this.graph.strings.find(name)
+    const at = id * 2 + (isGroup ? GROUPS : EVENTS)
+    return id < 0 || at >= this.target.length ? NONE : this.target[at]!
+  }
+
+  nameOfCard(node: number): string {
+    const name = this.nameOf[node] ?? NONE
+    return name === NONE ? '' : this.graph.strings.text(name >> 1)
+  }
+
+  // Places
+
+  private unstack(frame: number): void {
+    if (frame !== NONE && this.graph.hasFlag(frame, FRAME) && !this.unstacked.includes(frame))
+      this.unstacked.push(frame)
+  }
+
+  private finish(): void {
+    const { graph } = this
+    // A real card may have taken the place of a mention, or nothing mentions the name any more.
+    for (let at = this.mentioned.length - 1; at >= 0; at--) {
+      const node = this.mentioned[at]!
+      if (graph.firstWire[leftPin(graph.firstRow[node]!)] !== NONE) continue
+      this.mentioned.splice(at, 1)
+      this.define(node, NONE)
+      this.owners.delete(node)
+      this.drop(node)
+    }
+    for (const frame of this.unstacked) this.stack(frame)
+    this.unstacked.length = 0
+    if (this.unplaced.length) this.place()
+  }
+
+  /** Puts the components of a frame below each other, in the order of the file. */
+  stack(frame: number): void {
+    const { graph, tape } = this
+    const { box } = graph
+    const container = graph.tag[frame]!
+    const isCollapsed = graph.hasFlag(frame, COLLAPSED)
+    const left = box[frame * 4]!
+    const top = box[frame * 4 + 1]!
+    let y = FRAME_HEADER + STACK_GAP
+    if (tape.kind(container) === OBJECT)
+      for (let at = container + 1; at < tape.after(container); at = tape.after(at)) {
+        const node = tape.node(at)
+        if (node === NONE) continue
+        graph.moveNode(node, left + INSET, top + y)
+        graph.setFlag(node, HIDDEN, isCollapsed)
+        y += box[node * 4 + 3]! + STACK_GAP
+      }
+    graph.sizeNode(
+      frame,
+      FRAME_WIDTH,
+      isCollapsed ? FRAME_HEADER : Math.max(y, FRAME_HEADER + ROW * 2)
+    )
+  }
+
+  setCollapsed(node: number, isCollapsed: boolean): void {
+    this.graph.setFlag(node, COLLAPSED, isCollapsed)
+    this.stack(node)
+  }
+
+  /** Uses places that were saved, for the cards there are and those to come. */
+  remember({ places, collapsed }: FlowPositions): void {
+    for (const [pointer, place] of places) this.remembered.set(pointer, place)
+    this.collapsed.clear()
+    for (const pointer of collapsed) this.collapsed.add(pointer)
+  }
+
+  /** Moves the cards there are to places that were saved. */
+  restore(positions: FlowPositions): void {
+    this.remember(positions)
+    const { graph } = this
+    for (const node of this.pointers.keys()) {
+      const pointer = this.pointer(node)
+      const place = positions.places.get(pointer)
+      if (place) graph.moveNode(node, place[0], place[1])
+      if (!graph.hasFlag(node, FRAME)) continue
+      graph.setFlag(node, COLLAPSED, positions.collapsed.has(pointer))
+      this.stack(node)
+    }
+  }
+
+  /** Where everything is, to be saved. */
+  positions(): { places: Map<string, [number, number]>; collapsed: Set<string> } {
+    const { graph } = this
+    const places = new Map<string, [number, number]>()
+    const collapsed = new Set<string>()
+    for (const node of this.pointers.keys()) {
+      const pointer = this.pointer(node)
+      places.set(pointer, [Math.round(graph.box[node * 4]!), Math.round(graph.box[node * 4 + 1]!)])
+      if (graph.hasFlag(node, COLLAPSED)) collapsed.add(pointer)
+    }
+    return { places, collapsed }
+  }
+
+  /** The JSON pointer of what a card shows. A rename changes it. */
+  pointer(node: number): string {
+    const pointer = this.tape.pointer(this.graph.tag[node]!)
+    if (this.pointers.has(node)) this.pointers.set(node, pointer)
+    return pointer
+  }
+
+  /** Gives every new card a place: the one it had, the one that was asked for, or a free one. */
+  private place(): void {
+    const { graph, unplaced } = this
+    const isFirst = unplaced.length === graph.nodeCount - this.componentCount()
+    const rest: number[] = []
+    for (const node of unplaced) {
+      if (!graph.isLive(node)) continue
+      const pointer = this.pointers.get(node)
+      const place = pointer === undefined ? undefined : this.remembered.get(pointer)
+      if (place) {
+        graph.moveNode(node, place[0], place[1])
+        if (graph.hasFlag(node, FRAME)) this.stack(node)
+      } else rest.push(node)
+    }
+    unplaced.length = 0
+    if (isFirst && rest.length === this.pointers.size + this.mentioned.length) {
+      this.arrange()
+      return
+    }
+    for (const node of rest) {
+      const owner = this.ownerOf(node)
+      const { nextPlace } = this
+      if (owner !== NONE && graph.isLive(owner)) {
+        const at = owner * 4
+        this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
+      } else if (nextPlace) {
+        this.nextPlace = null
+        this.putNear(node, nextPlace.x, nextPlace.y)
+      } else this.putNear(node, ...this.startOf(node))
+    }
+  }
+
+  private componentCount(): number {
+    const { graph } = this
+    let count = 0
+    for (let at = 0; at < graph.nodeCount; at++)
+      if (kindOf(graph.look[graph.order[at]! * 2]!) === COMPONENT) count++
+    return count
+  }
+
+  /** The column where cards of a kind are. */
+  private startOf(node: number): [number, number] {
+    const { graph } = this
+    const kind = kindOf(graph.look[node * 2]!)
+    let x = kind === EVENT ? FRAME_WIDTH + COLUMN_GAP * 2 : 0
+    let y = 0
+    for (let at = 0; at < graph.nodeCount; at++) {
+      const other = graph.order[at]!
+      if (other === node || kindOf(graph.look[other * 2]!) !== kind || !this.pointers.has(other))
+        continue
+      const bottom = graph.box[other * 4 + 1]! + graph.box[other * 4 + 3]! + CARD_GAP
+      if (bottom <= y) continue
+      x = graph.box[other * 4]!
+      y = bottom
+    }
+    return [x, y]
+  }
+
+  /** Moves a card down until it covers nothing. */
+  private putNear(node: number, x: number, y: number): void {
+    const { graph } = this
+    const { box, order } = graph
+    const width = box[node * 4 + 2]!
+    const height = Math.max(box[node * 4 + 3]!, FRAME_HEADER)
+    x = Math.round(x / 20) * 20
+    for (let isFree = false; !isFree;) {
+      isFree = true
+      for (let at = 0; at < graph.nodeCount; at++) {
+        const other = order[at]! * 4
+        if (order[at] === node || graph.parent[order[at]!] !== NONE) continue
+        if (x >= box[other]! + box[other + 2]! + 20 || box[other]! >= x + width + 20) continue
+        if (y >= box[other + 1]! + box[other + 3]! + 20 || box[other + 1]! >= y + height + 20)
+          continue
+        y = box[other + 1]! + box[other + 3]! + CARD_GAP
+        isFree = false
+      }
+    }
+    graph.moveNode(node, x, Math.round(y / 20) * 20)
+    if (graph.hasFlag(node, FRAME)) this.stack(node)
+  }
+
+  /**
+   * Arranges all cards: components and groups on the left, events right of them with their steps,
+   * each about as high as what triggers it.
+   */
+  arrange(): void {
+    const { graph } = this
+    const { box, order } = graph
+    const frames: number[] = []
+    const events: number[] = []
+    const steps = new Map<number, number[]>()
+    for (let at = 0; at < graph.nodeCount; at++) {
+      const node = order[at]!
+      const kind = kindOf(graph.look[node * 2]!)
+      if (kind === DEFAULTS) frames.unshift(node)
+      else if (kind === GROUP) frames.push(node)
+      else if (kind === EVENT) events.push(node)
+      else if (kind !== COMPONENT) {
+        const owner = this.ownerOf(node)
+        const others = steps.get(owner)
+        if (others) others.push(node)
+        else steps.set(owner, [node])
+      }
+    }
+    // Columns are as high as they need to be for a picture that is a bit wider than high.
+    const area = (nodes: number[]) =>
+      nodes.reduce((sum, node) => sum + box[node * 4 + 3]! + CARD_GAP, 0)
+    const total = area(frames) * FRAME_WIDTH + area(events) * CARD_WIDTH * 2
+    const limit = Math.max(900, Math.sqrt(total) * 1.1)
+    let x = 0
+    let y = 0
+    for (const frame of frames) {
+      if (y && y + box[frame * 4 + 3]! > limit) {
+        x += FRAME_WIDTH + COLUMN_GAP / 2
+        y = 0
+      }
+      graph.moveNode(frame, x, y)
+      this.stack(frame)
+      y += box[frame * 4 + 3]! + CARD_GAP
+    }
+    /** Puts a card with all its steps, and returns how much room they take. */
+    const put = (node: number, left: number, top: number): [number, number] => {
+      graph.moveNode(node, left, top)
+      let right = left + box[node * 4 + 2]!
+      let bottom = top + box[node * 4 + 3]!
+      let next = top
+      for (const step of steps.get(node) ?? []) {
+        const [stepRight, stepBottom] = put(step, left + CARD_WIDTH + COLUMN_GAP, next)
+        next = stepBottom + CARD_GAP
+        right = Math.max(right, stepRight)
+        bottom = Math.max(bottom, stepBottom)
+      }
+      steps.delete(node)
+      return [right, bottom]
+    }
+    const sourceOf = (event: number): number => {
+      let highest = Infinity
+      let wire = graph.firstWire[leftPin(graph.firstRow[event]!)]!
+      for (; wire !== NONE; wire = graph.nextWire[wire * 2 + 1]!) {
+        const from = graph.nodeOfRow(graph.wireFrom(wire) >> 1)
+        if (graph.parent[from] !== NONE)
+          highest = Math.min(highest, box[from * 4]! * 1e6 + box[from * 4 + 1]!)
+      }
+      return highest
+    }
+    const sources = new Map(events.map(event => [event, sourceOf(event)]))
+    events.sort((a, b) => sources.get(a)! - sources.get(b)! || graph.tag[a]! - graph.tag[b]!)
+    let left = x + FRAME_WIDTH + COLUMN_GAP * 1.5
+    let right = left
+    y = 0
+    for (const event of events) {
+      if (y && y + box[event * 4 + 3]! > limit) {
+        left = right + COLUMN_GAP
+        y = 0
+      }
+      const [eventRight, bottom] = put(event, left, y)
+      right = Math.max(right, eventRight)
+      y = bottom + CARD_GAP
+    }
+    // What components mention.
+    y = 0
+    for (const nodes of steps.values())
+      for (const node of nodes) {
+        graph.moveNode(node, right + COLUMN_GAP, y)
+        y += box[node * 4 + 3]! + CARD_GAP
+      }
+  }
+
+  /** The cards that are selected. */
+  selected(): number[] {
+    const { graph } = this
+    const nodes: number[] = []
+    for (let at = 0; at < graph.nodeCount; at++)
+      if (graph.hasFlag(graph.order[at]!, SELECTED)) nodes.push(graph.order[at]!)
+    return nodes
+  }
+}
+
+function grown(
+  column: Int32Array<ArrayBuffer>,
+  size: number,
+  fill = NONE
+): Int32Array<ArrayBuffer> {
+  const next = new Int32Array(Math.max(size, column.length * 2)).fill(fill)
+  next.set(column)
+  return next
+}

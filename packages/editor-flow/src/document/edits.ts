@@ -1,0 +1,208 @@
+import type { Change, Changes } from '@salpland/pegea/document'
+import { ARRAY, NONE, OBJECT, type Tape } from './tape'
+
+/**
+ * Collects changes to a file that belong together. Every value has a known place in the text, so
+ * nothing else is read or written, and comments and formatting stay as they are.
+ */
+export class Edits {
+  private readonly changes: { from: number; to: number; insert: string }[] = []
+  private readonly unit: string
+
+  constructor(private readonly tape: Tape) {
+    this.unit = indentationOf(tape)
+  }
+
+  get isEmpty(): boolean {
+    return !this.changes.length
+  }
+
+  /** What an {@link EditorDocument} takes. */
+  finish(): Changes {
+    const { text } = this.tape
+    return this.changes
+      .toSorted((a, b) => a.from - b.from || a.to - b.to)
+      .map(({ from, to, insert }): Change => ({ from, to, insert: text.create(insert) }))
+  }
+
+  private write(from: number, to: number, insert: string): void {
+    this.changes.push({ from, to, insert })
+  }
+
+  replace(entry: number, value: unknown): void {
+    const { tape } = this
+    this.write(
+      tape.start(entry),
+      tape.end(entry),
+      this.print(value, this.indentAt(tape.memberStart(entry)))
+    )
+  }
+
+  rename(entry: number, key: string): void {
+    const { tape } = this
+    const start = tape.memberStart(entry)
+    this.write(start, start + keyLength(tape, entry), JSON.stringify(key))
+  }
+
+  /** A value of the file, to be written somewhere else with its comments. */
+  copy(entry: number): Copy {
+    const { tape } = this
+    return new Copy(tape.source(entry), this.indentAt(tape.memberStart(entry)))
+  }
+
+  /** Adds a member to an object, or an item to a list when `key` is null. */
+  append(container: number, key: string | null, value: unknown): void {
+    this.appendAll(container, [[key, value]])
+  }
+
+  appendAll(container: number, members: readonly (readonly [string | null, unknown])[]): void {
+    const { tape } = this
+    const { text } = tape
+    const open = tape.start(container)
+    const close = tape.end(container) - 1
+    const print = (indent: string, separator: string) =>
+      members
+        .map(
+          ([key, value]) =>
+            `${key === null ? '' : `${JSON.stringify(key)}: `}${this.print(value, indent)}`
+        )
+        .join(separator)
+    if (tape.after(container) === container + 1) {
+      const inner = text.slice(open + 1, close)
+      const indent = this.indentAt(open)
+      const lines = `\n${indent}${this.unit}`
+      const block = `${lines}${print(indent + this.unit, `,${lines}`)}\n${indent}`
+      // Behind comments, if there are any.
+      if (inner.trim()) this.write(open + 1 + inner.trimEnd().length, close, block)
+      else if (tape.kind(container) === ARRAY && members.every(([, value]) => isSimple(value)))
+        this.write(open + 1, close, print(indent, ', '))
+      else this.write(open + 1, close, block)
+      return
+    }
+    let last = container + 1
+    for (let at = last; at < tape.after(container); at = tape.after(at)) last = at
+    const end = tape.end(last)
+    const comma = commaAfter(tape, end)
+    const line = text.lineAt(open)
+    // As it is in the container so far: everything on one line, or each on its own.
+    const isOnOneLine =
+      text.lineAt(tape.memberStart(container + 1)) === line && text.lineAt(close) === line
+    const indent = this.indentAt(isOnOneLine ? open : tape.memberStart(last))
+    const separator = isOnOneLine ? ' ' : `\n${indent}`
+    const at = comma < 0 ? end : comma + 1
+    this.write(at, at, `${comma < 0 ? ',' : ''}${separator}${print(indent, `,${separator}`)}`)
+  }
+
+  remove(entry: number): void {
+    this.removeAll(this.tape.parent(entry), [entry])
+  }
+
+  /** Removes some of the members of a container, in the order of the file, with their commas and lines. */
+  removeAll(container: number, entries: readonly number[]): void {
+    const { tape } = this
+    const { text } = tape
+    const open = tape.start(container) + 1
+    const close = tape.end(container) - 1
+    // The last ones have to take the comma before them along.
+    let tail = entries.length
+    if (
+      tape.after(entries[tail - 1]!) === tape.after(container) &&
+      commaAfter(tape, tape.end(entries[tail - 1]!)) < 0
+    ) {
+      tail--
+      while (tail && tape.after(entries[tail - 1]!) === entries[tail]) tail--
+    }
+    for (let index = 0; index < tail; index++) {
+      let from = tape.memberStart(entries[index]!)
+      let to = commaAfter(tape, tape.end(entries[index]!)) + 1
+      const start = text.lineStart(text.lineAt(from))
+      const after = text.slice(to, text.lineEnd(text.lineAt(to)))
+      if (start > open && !text.slice(start, from).trim() && !after.trim()) {
+        from = start
+        to = Math.min(close, to + after.length + 1)
+      } else to += /^[ \t]*/.exec(after)![0].length
+      this.write(from, to, '')
+    }
+    if (tail === entries.length) return
+    const first = entries[tail]!
+    const from = tape.memberStart(first)
+    const to = tape.end(entries[entries.length - 1]!)
+    let previous = NONE
+    for (let at = container + 1; at < first; at = tape.after(at)) previous = at
+    if (previous === NONE) {
+      const isEmpty = !text.slice(open, from).trim() && !text.slice(to, close).trim()
+      this.write(isEmpty ? open : from, isEmpty ? close : to, '')
+      return
+    }
+    const comma = commaAfter(tape, tape.end(previous))
+    if (tail && entries[tail - 1] === previous) {
+      this.write(from, to, '')
+      return
+    }
+    if (!text.slice(comma + 1, from).trim()) this.write(comma, to, '')
+    else {
+      this.write(comma, comma + 1, '')
+      this.write(from, to, '')
+    }
+  }
+
+  private print(value: unknown, indent: string): string {
+    if (value instanceof Copy) return value.source.replaceAll(`\n${value.indent}`, `\n${indent}`)
+    // Short lists of names stay on one line.
+    if (Array.isArray(value) && value.every(isSimple))
+      return `[${value.map(item => JSON.stringify(item)).join(', ')}]`
+    if (Array.isArray(value)) {
+      const inner = indent + this.unit
+      return `[\n${value.map(item => inner + this.print(item, inner)).join(',\n')}\n${indent}]`
+    }
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value)
+      if (!entries.length) return '{}'
+      const inner = indent + this.unit
+      return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${this.print(item, inner)}`).join(',\n')}\n${indent}}`
+    }
+    return JSON.stringify(value) ?? 'null'
+  }
+
+  /** The white space that the line of a position starts with. */
+  private indentAt(position: number): string {
+    const { text } = this.tape
+    const { from } = text.line(text.lineAt(position))
+    return /^[ \t]*/.exec(text.slice(from, Math.max(from, position)))![0]
+  }
+}
+
+class Copy {
+  constructor(
+    readonly source: string,
+    readonly indent: string
+  ) {}
+}
+
+const isSimple = (value: unknown) => value === null || typeof value !== 'object'
+
+function keyLength(tape: Tape, entry: number): number {
+  const start = tape.memberStart(entry)
+  return /^"(?:[^"\\]|\\.)*"/.exec(tape.text.slice(start, tape.start(entry)))![0].length
+}
+
+/** Where the comma behind an entry is, or -1. */
+function commaAfter(tape: Tape, position: number): number {
+  const { text } = tape
+  const end = Math.min(text.length, position + 4096)
+  const source = text.slice(position, end)
+  const match = /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*,/.exec(source)
+  return match ? position + match[0].length - 1 : -1
+}
+
+/** How the file indents: as its first member that is on a line of its own. */
+function indentationOf(tape: Tape): string {
+  const { text } = tape
+  if (tape.count > 1 && tape.kind(0) <= OBJECT) {
+    const start = tape.memberStart(1)
+    const { from } = text.line(text.lineAt(start))
+    const before = text.slice(from, start)
+    if (from > tape.start(0) && before && !before.trim()) return before
+  }
+  return '  '
+}
