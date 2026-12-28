@@ -118,6 +118,21 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
 }
 
 describe('command bar session bridge', () => {
+  it('does not build the commands again while it is closed', async () => {
+    const test = await fixture({ open: false })
+    const title = vi.fn(() => 'Counted')
+    test.page.shell.ideActions.registry.register({ id: 'counted', title, run() {} })
+    test.featureReady[1](false)
+    test.color[1]('#ffffff')
+    await whenSettled()
+    test.bridge.snapshot()
+    expect(title).not.toHaveBeenCalled()
+    test.bridge.commands.setCommandOpen(true)
+    await whenSettled()
+    test.bridge.snapshot()
+    expect(title).toHaveBeenCalled()
+  })
+
   it('keeps the closed snapshot empty and classifies only requested visible files without replacing rows', async () => {
     const test = await fixture({ open: false, mode: 'quickOpen' })
     const closed = test.bridge.snapshot().items

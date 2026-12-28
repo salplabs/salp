@@ -3,7 +3,7 @@ import type { CodeMirrorHistoryAdapter } from '../codeMirrorHistoryAdapter'
 import type { CodeMirrorDocumentPort } from './types'
 import type { CodeMirrorContext } from './context'
 import { normalizeLineEndings } from './textChanges'
-import { recordFocus, recordSelection } from './viewState'
+import { recordFocus } from './viewState'
 
 /** Frame-batched text projection; canonical resource history remains the owner. */
 export function createTextProjection(
@@ -115,7 +115,6 @@ export function createTextProjection(
     onUpdate: (update: ViewUpdate) => {
       recordFocus(update)
       if (update.selectionSet || update.docChanged) {
-        recordSelection(context, update)
         const head = update.state.selection.main.head
         const line = update.state.doc.lineAt(head)
         context.options.onCursor?.({ line: line.number, column: head - line.from + 1 })

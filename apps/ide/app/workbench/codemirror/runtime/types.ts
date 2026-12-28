@@ -49,11 +49,16 @@ export interface CodeMirrorDocumentPort extends CodeMirrorHistoryResource {
   flush(): Promise<void>
 }
 
+export type CodeMirrorViewState = {
+  textSelection?: unknown
+  textScroll?: { top: number; left: number }
+}
+
 export type CodeMirrorViewStatePort = {
   selection(): unknown
   scroll(): { top?: number; left?: number } | undefined
-  setSelection(selection: unknown): void
-  setScroll(scroll: { top: number; left: number }): void
+  /** Hands over how to read the current state. The returned function has to run before the view goes. */
+  connect(read: () => CodeMirrorViewState): () => void
 }
 
 export type CodeMirrorRuntimeSnapshot = {

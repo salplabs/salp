@@ -177,11 +177,7 @@ export function useNativeTextPane(
     resource?.read()
     const resolved = { ...(input.props() as CodeMirrorRuntimeInput), extensions: extensions() }
     const document = createCodeMirrorDocumentPort(resource)
-    const viewState = createCodeMirrorViewStatePort(
-      session.viewState,
-      session.updateViewState ? edit => session.updateViewState!(edit) : undefined,
-      session.snapshotViewState ? () => session.snapshotViewState!() : undefined
-    )
+    const viewState = createCodeMirrorViewStatePort(session)
     return {
       type: 'text',
       key,

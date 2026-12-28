@@ -82,6 +82,8 @@ export function useWorkbenchCommandBar(
     selectedFeatureTypes[0]().filter(kind => featureTypes().some(type => type.kind === kind))
   )
   const groups = createMemo(() => {
+    // A closed palette must not follow the files, the caret or anything else.
+    if (!page.command.open) return []
     void page.command.revision
     if (scope() === 'files') {
       if (!page.shell.hasProject) return []

@@ -73,6 +73,7 @@ export class DocumentHistory
       limit?: number
       changed?(revision: number): void
       track?(): void
+      trackMoves?(): void
     } = {}
   ) {
     super(options)

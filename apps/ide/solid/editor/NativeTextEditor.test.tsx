@@ -43,6 +43,10 @@ describe('Solid text editor lifetime', () => {
     const tab = documents.open({ path: 'native.txt', content: 'before', preview: false }).tab
     const resource = documents.getResource(tab.path)!
     const state = {}
+    const session = {
+      viewState: state,
+      connectViewState: (read: () => object) => () => void Object.assign(state, read())
+    }
     const bridge = channel()
     let readonly = false
     let connectionId = Symbol()
@@ -60,7 +64,7 @@ describe('Solid text editor lifetime', () => {
           colorMode: 'light' as const
         }),
         document: () => createCodeMirrorDocumentPort(resource),
-        viewState: () => createCodeMirrorViewStatePort(state)
+        viewState: () => createCodeMirrorViewStatePort(session)
       }
     })
     const target = document.createElement('div')
@@ -429,11 +433,14 @@ describe('Solid text editor lifetime', () => {
     const retained = createRetainedViewState<Record<string, unknown>>(() => ({}))
     const targets = [document.createElement('div'), document.createElement('div')]
     targets.forEach(target => document.body.append(target))
-    const port = createCodeMirrorViewStatePort(
-      retained.state,
-      edit => retained.update(edit),
-      () => retained.snapshot()
-    )
+    const port = createCodeMirrorViewStatePort({
+      viewState: retained.state,
+      snapshotViewState: () => retained.snapshot(),
+      connectViewState: read => () =>
+        retained.update(draft => {
+          Object.assign(draft, read())
+        })
+    })
     const runtimes: CodeMirrorRuntime[] = []
     const mount = (index: number) => {
       const runtime = createCodeMirrorRuntime({

@@ -1,6 +1,6 @@
-import { createRoot, createStore } from '@solidjs/signals'
+import { flush, untrack } from '@solidjs/signals'
 import { describe, expect, it } from 'vitest'
-import { createRetainedViewState } from '../editor/retainedViewState'
+import { TabStateStore } from '../editor/tabState'
 import { createDocumentResource } from '../resources/editorResources'
 import { createCodeMirrorDocumentPort, createCodeMirrorViewStatePort } from './resourcePorts'
 
@@ -26,46 +26,36 @@ describe('CodeMirror canonical command ports', () => {
     }
   })
 
-  it('writes selection and scroll through retained commands and reads both before settlement', () => {
-    const retained = createRetainedViewState<Record<string, unknown>>(() => ({}))
-    try {
-      const port = createCodeMirrorViewStatePort(
-        retained.state,
-        edit => retained.update(edit),
-        () => retained.snapshot()
-      )
-      const selection = { ranges: [{ anchor: 2, head: 4 }], main: 0 }
-      port.setSelection(selection)
-      port.setScroll({ top: 123, left: 17 })
-      expect(port.selection()).toEqual(selection)
-      expect(port.scroll()).toEqual({ top: 123, left: 17 })
-      const remounted = createCodeMirrorViewStatePort(
-        retained.state,
-        edit => retained.update(edit),
-        () => retained.snapshot()
-      )
-      expect(remounted).toBe(port)
-      expect(remounted.selection()).toEqual(selection)
-      expect(remounted.scroll()).toEqual({ top: 123, left: 17 })
-    } finally {
-      retained.dispose()
-    }
-  })
-
-  it('requires a native store command while retaining plain record fixture support', () => {
-    createRoot(dispose => {
-      try {
-        const [state] = createStore({})
-        expect(() => createCodeMirrorViewStatePort(state).setScroll({ top: 1, left: 2 })).toThrow(
-          'requires an update command'
-        )
-        const plain = {},
-          port = createCodeMirrorViewStatePort(plain)
-        port.setSelection({ main: 0 })
-        expect(plain).toEqual({ textSelection: { main: 0 } })
-      } finally {
-        dispose()
-      }
+  it('reads selection and scroll from the open editor, and keeps them after it closed', () => {
+    const states = new TabStateStore()
+    const viewState = states.getOrCreate<Record<string, unknown>>('tab', {
+      version: 1,
+      create: () => ({ mode: 'text' })
     })
+    const session = {
+      viewState,
+      snapshotViewState: () => states.current<Record<string, unknown>>('tab')!,
+      connectViewState: (read: () => Record<string, unknown>) => states.connect('tab', read)
+    }
+    const port = createCodeMirrorViewStatePort(session)
+    expect(createCodeMirrorViewStatePort(session)).toBe(port)
+    const published = states.revision
+    flush()
+    const before = untrack(published)
+    let head = 4
+    const disconnect = port.connect(() => ({
+      textSelection: { ranges: [{ anchor: 2, head }], main: 0 },
+      textScroll: { top: 123, left: 17 }
+    }))
+    head = 5
+    expect(port.selection()).toEqual({ ranges: [{ anchor: 2, head: 5 }], main: 0 })
+    expect(states.serialize('tab')!.value).toMatchObject({ mode: 'text', textScroll: { top: 123 } })
+    disconnect()
+    head = 6
+    expect(port.selection()).toEqual({ ranges: [{ anchor: 2, head: 5 }], main: 0 })
+    expect(port.scroll()).toEqual({ top: 123, left: 17 })
+    flush()
+    expect(untrack(published)).toBe(before)
+    states.clear()
   })
 })

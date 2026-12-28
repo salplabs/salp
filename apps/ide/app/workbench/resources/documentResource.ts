@@ -108,6 +108,10 @@ function createOwnedDocumentResource<T>(
       limit: options.historyLimit ?? 100,
       track: () => {
         publication()
+      },
+      // Menus follow this, and must not be built again for every key.
+      trackMoves: () => {
+        moves()
       }
     }
   )
@@ -172,6 +176,10 @@ function createOwnedDocumentResource<T>(
     // A command publishes into the graph; it never flushes the graph to read its own writes.
     runWithOwner(null, () => setPublication(next))
   }
+  const moves = createMemo(() => {
+    publication()
+    return history.moves
+  })
   const dirtyRead = createMemo(() => publication().dirty)
   const errorRead = createMemo(() => publication().error)
   const versionRead = createMemo(() => publication().version)

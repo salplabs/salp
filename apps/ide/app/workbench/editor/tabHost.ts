@@ -422,6 +422,7 @@ export class TabHost {
       updateViewState: edit => {
         if (!disposed) this.state.mutate(tab.id, edit)
       },
+      connectViewState: read => (disposed ? () => {} : this.state.connect(tab.id, read)),
       snapshotViewState: () => snapshotViewState() ?? viewState,
       resources,
       context: setup.context,

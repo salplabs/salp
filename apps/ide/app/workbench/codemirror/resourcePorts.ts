@@ -1,17 +1,12 @@
-import { $PROXY } from '@solidjs/signals'
+import type { EditorSession } from '../editor/editorDefinitions'
 import type { DocumentResource } from '../resources/editorResources'
-import type { CodeMirrorDocumentPort, CodeMirrorViewStatePort } from './runtime/types'
+import type {
+  CodeMirrorDocumentPort,
+  CodeMirrorViewState,
+  CodeMirrorViewStatePort
+} from './runtime/types'
 
 const documents = new WeakMap<object, CodeMirrorDocumentPort>()
-type ViewState = Record<string, unknown>
-type CodeMirrorViewStateWriter = (edit: (draft: ViewState) => void) => void
-type CodeMirrorViewStateSnapshot = () => Readonly<ViewState>
-type ViewEntry = {
-  port: CodeMirrorViewStatePort
-  write?: CodeMirrorViewStateWriter
-  snapshot?: CodeMirrorViewStateSnapshot
-}
-const views = new WeakMap<object, ViewEntry>()
 
 export function createCodeMirrorDocumentPort(
   resource: DocumentResource<unknown>
@@ -55,52 +50,20 @@ export function createCodeMirrorDocumentPort(
   return port
 }
 
+const views = new WeakMap<object, CodeMirrorViewStatePort>()
+
+/** Where a text editor finds its selection and scroll position again. */
 export function createCodeMirrorViewStatePort(
-  state: ViewState,
-  write?: CodeMirrorViewStateWriter,
-  readSnapshot?: CodeMirrorViewStateSnapshot
-): CodeMirrorViewStatePort
-export function createCodeMirrorViewStatePort(
-  state: ViewState | null | undefined,
-  write?: CodeMirrorViewStateWriter,
-  readSnapshot?: CodeMirrorViewStateSnapshot
-): CodeMirrorViewStatePort | undefined
-export function createCodeMirrorViewStatePort(
-  state: ViewState | null | undefined,
-  write?: CodeMirrorViewStateWriter,
-  readSnapshot?: CodeMirrorViewStateSnapshot
-): CodeMirrorViewStatePort | undefined {
-  if (!state) return undefined
-  let entry = views.get(state)
-  if (!entry) {
-    const update = (edit: (draft: ViewState) => void) => {
-      if (entry!.write) entry!.write(edit)
-      else {
-        // Plain fixture/older editor records retain their structural port.
-        // A native store can only be changed through its owning session command.
-        if ((state as { [$PROXY]?: unknown })[$PROXY])
-          throw new Error('CodeMirror view state requires an update command.')
-        edit(state)
-      }
-    }
-    entry = {
-      port: {
-        selection: () => (entry!.snapshot?.() ?? state).textSelection,
-        scroll: () =>
-          (entry!.snapshot?.() ?? state).textScroll as { top?: number; left?: number } | undefined,
-        setSelection: selection =>
-          update(draft => {
-            draft.textSelection = selection
-          }),
-        setScroll: scroll =>
-          update(draft => {
-            draft.textScroll = scroll
-          })
-      }
-    }
-    views.set(state, entry)
+  session: Pick<EditorSession, 'viewState' | 'snapshotViewState' | 'connectViewState'>
+): CodeMirrorViewStatePort {
+  const known = views.get(session)
+  if (known) return known
+  const saved = () => (session.snapshotViewState?.() ?? session.viewState) as CodeMirrorViewState
+  const port: CodeMirrorViewStatePort = {
+    selection: () => saved().textSelection,
+    scroll: () => saved().textScroll,
+    connect: read => session.connectViewState?.(read) ?? (() => {})
   }
-  entry.write = write
-  entry.snapshot = readSnapshot
-  return entry.port
+  views.set(session, port)
+  return port
 }

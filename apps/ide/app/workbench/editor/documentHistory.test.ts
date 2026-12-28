@@ -1,6 +1,11 @@
+import { createEffect } from '@solidjs/signals'
 import { EditorModel, singleSelection } from '@salpland/code-editor'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
+import { whenSettled } from '~/runtime/settled'
+import { trackLifetimes } from '../../../test/lifetimes'
+
+const newLifetime = trackLifetimes()
 
 const parse = async (source: string) => JSON.parse(source) as unknown
 
@@ -149,6 +154,31 @@ describe('editing the text of a document directly', () => {
     type(4, '4')
     expect(resource.history.undoSize).toBe(3)
     vi.restoreAllMocks()
+    resource.dispose()
+  })
+
+  it('tells menus when undo becomes possible, not about every key', async () => {
+    const { resource, model, type } = await open('[1]')
+    const lifetime = newLifetime()
+    const seen: string[] = []
+    lifetime.run(() =>
+      createEffect(
+        () => `${resource.history.canUndo} ${resource.history.canRedo}`,
+        moves => void seen.push(moves)
+      )
+    )
+    await whenSettled()
+    for (const at of [2, 3, 4]) {
+      type(at, '1')
+      await resource.flushEdits()
+      await whenSettled()
+    }
+    expect(seen).toEqual(['false false', 'true false'])
+    model.undo()
+    await resource.flushEdits()
+    await whenSettled()
+    expect(seen).toEqual(['false false', 'true false', 'false true'])
+    lifetime.dispose()
     resource.dispose()
   })
 })

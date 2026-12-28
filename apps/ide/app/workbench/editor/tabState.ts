@@ -24,6 +24,7 @@ export class TabStateStore {
   private readonly entries = new Map<string, Entry>()
   private readonly definitions = new Map<string, TabStateDefinition<unknown>>()
   private readonly pending = new Map<string, SerializedTabState>()
+  private readonly editors = new Map<string, () => Record<string, unknown>>()
   private version = 0
   private readonly versionState = this.lifetime.run(() => createSignal(0))
   readonly revision = this.versionState[0]
@@ -75,17 +76,41 @@ export class TabStateStore {
     }
   }
 
+  /**
+   * Lets an open editor keep a part of the state, such as its selection, that is only read when
+   * someone needs it. So moving the caret or scrolling does no work here. The returned function
+   * saves that part and has to run while the editor can still tell it.
+   */
+  connect(tabId: string, read: () => Record<string, unknown>): () => void {
+    this.editors.set(tabId, read)
+    return () => {
+      if (this.editors.get(tabId) !== read) return
+      this.entries.get(tabId)?.replace(this.snapshotOf(tabId))
+      this.editors.delete(tabId)
+    }
+  }
+
+  private snapshotOf(tabId: string): unknown {
+    const value = this.entries.get(tabId)?.snapshot()
+    const read = this.editors.get(tabId)
+    return read && value && typeof value === 'object' ? { ...value, ...read() } : value
+  }
+
   /** Native query. Command code reads current() before the next graph settlement. */
   get<T>(tabId: string): T | undefined {
     return this.read().get(tabId)?.read() as T | undefined
   }
   current<T>(tabId: string): T | undefined {
-    return this.entries.get(tabId)?.snapshot() as T | undefined
+    return this.snapshotOf(tabId) as T | undefined
   }
 
   snapshotReader<T>(tabId: string): () => Readonly<T> | undefined {
     const entry = this.entries.get(tabId)
-    return () => entry?.snapshot() as Readonly<T> | undefined
+    // A session keeps reading its own entry, also after another one took its place.
+    return () =>
+      (this.entries.get(tabId) === entry ? this.snapshotOf(tabId) : entry?.snapshot()) as
+        | Readonly<T>
+        | undefined
   }
 
   getOrCreate<T>(tabId: string, definition: TabStateDefinition<T>): T {
@@ -140,6 +165,7 @@ export class TabStateStore {
     this.entries.delete(tabId)
     this.pending.delete(tabId)
     this.definitions.delete(tabId)
+    this.editors.delete(tabId)
     this.publish()
     entry?.lifetime.dispose()
   }
@@ -148,6 +174,7 @@ export class TabStateStore {
     this.entries.clear()
     this.pending.clear()
     this.definitions.clear()
+    this.editors.clear()
     this.publish()
     const errors: unknown[] = []
     for (const entry of entries) {
@@ -164,7 +191,7 @@ export class TabStateStore {
     const entry = this.entries.get(tabId),
       definition = this.definitions.get(tabId)
     if (!entry || !definition) return null
-    const value = entry.snapshot()
+    const value = this.snapshotOf(tabId)
     return {
       version: definition.version,
       value: definition.serialize ? definition.serialize(value) : (value as JsonValue)

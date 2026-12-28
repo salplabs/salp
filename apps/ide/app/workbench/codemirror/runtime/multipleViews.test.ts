@@ -14,6 +14,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+type SavedView = { textSelection: unknown }
+
 async function pair(client?: LSPClient) {
   const resource = createDocumentResource({
     identity: 'shared-resource',
@@ -23,8 +25,14 @@ async function pair(client?: LSPClient) {
   cleanups.push(() => resource.dispose())
   await resource.flush()
   const port = createCodeMirrorDocumentPort(resource)
-  const states = [{}, {}]
-  const views = states.map((state, index) => {
+  const sessions = [0, 1].map(() => {
+    const viewState = {}
+    return {
+      viewState,
+      connectViewState: (read: () => object) => () => void Object.assign(viewState, read())
+    }
+  })
+  const views = sessions.map((session, index) => {
     const root = document.createElement('div')
     document.body.append(root)
     const runtime = createCodeMirrorRuntime({
@@ -42,7 +50,7 @@ async function pair(client?: LSPClient) {
           : {})
       }),
       document: () => port,
-      viewState: () => createCodeMirrorViewStatePort(state)
+      viewState: () => createCodeMirrorViewStatePort(session)
     })
     cleanups.push(() => runtime.dispose())
     runtime.mount(root)
@@ -58,7 +66,7 @@ async function pair(client?: LSPClient) {
     await resource.flush()
     update()
   }
-  return { resource, port, states, first: views[0]!, second: views[1]!, update, flush }
+  return { resource, port, sessions, first: views[0]!, second: views[1]!, update, flush }
 }
 function type(runtime: { view: EditorView }, text: string, from = runtime.view.state.doc.length) {
   runtime.view.dispatch({
@@ -147,7 +155,6 @@ describe('CodeMirror runtimes sharing a canonical document', () => {
     const dispose = vi.spyOn(f.resource, 'dispose')
     f.first.view.dispatch({ selection: { anchor: 1 } })
     f.second.view.dispatch({ selection: { anchor: 3 } })
-    expect(f.states[0]).not.toEqual(f.states[1])
     type(f.first, '!')
     f.first.runtime.dispose()
     await f.resource.flush()
@@ -168,6 +175,10 @@ describe('CodeMirror runtimes sharing a canonical document', () => {
     await f.resource.flush()
     f.second.runtime.update()
     expect(f.resource.source.value).toBe('one!')
+    f.second.view.dispatch({ selection: { anchor: 1 } })
+    f.second.runtime.dispose()
+    const anchors = f.sessions.map(({ viewState }) => (viewState as SavedView).textSelection)
+    expect(anchors[0]).not.toEqual(anchors[1])
   })
 
   it('shares one raw LSP client/URI and lets the canonical owner close it after all views detach', async () => {

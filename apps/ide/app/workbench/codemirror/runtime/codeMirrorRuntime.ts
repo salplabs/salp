@@ -8,7 +8,7 @@ import { createEditorDocuments } from './documents'
 import { createEditorClipboard } from './clipboard'
 import { createEditorActions } from './actions'
 import { createEditorHandle } from './handle'
-import { bindScrollState, restoreSelection } from './viewState'
+import { bindViewState, restoreSelection } from './viewState'
 import { normalizeLineEndings } from './textChanges'
 import {
   normalizeRuntimeInput,
@@ -21,7 +21,7 @@ import {
 export function createCodeMirrorRuntime(options: CodeMirrorRuntimeOptions): CodeMirrorRuntime {
   let disposed = false
   let mounted = false
-  let unbindScroll = () => {}
+  let viewState: ReturnType<typeof bindViewState> | undefined
   let snapshot: CodeMirrorRuntimeSnapshot = { panels: null, error: null }
   const listeners = new Set<(snapshot: CodeMirrorRuntimeSnapshot) => void>()
   const context: CodeMirrorContext = {
@@ -78,6 +78,7 @@ export function createCodeMirrorRuntime(options: CodeMirrorRuntimeOptions): Code
     // its resource getter before the adapter's next notification.
     if (resource !== context.document || next.documentKey !== previous.documentKey)
       projection.flush()
+    viewState?.prepare(next)
     context.input = next
     context.document = resource
     const observed = observeResource()
@@ -98,6 +99,7 @@ export function createCodeMirrorRuntime(options: CodeMirrorRuntimeOptions): Code
       documents.synchronizeResource()
     if (next.modelValue !== previous.modelValue) documents.synchronizeModel()
     if (!switched) configuration.update(previous)
+    viewState?.follow()
     observedResource = observed
   }
   return {
@@ -135,7 +137,7 @@ export function createCodeMirrorRuntime(options: CodeMirrorRuntimeOptions): Code
           return
         }
         context.view = view
-        unbindScroll = bindScrollState(context)
+        viewState = bindViewState(context)
         configuration.attachLsp()
         configuration.observeColorMode()
         observedResource = observeResource()
@@ -150,7 +152,7 @@ export function createCodeMirrorRuntime(options: CodeMirrorRuntimeOptions): Code
       configuration.dispose()
       projection.flush()
       documents.cacheCurrent()
-      unbindScroll()
+      viewState?.dispose()
       context.view?.destroy()
       context.view = null
       context.document = undefined

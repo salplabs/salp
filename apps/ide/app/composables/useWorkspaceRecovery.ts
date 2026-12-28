@@ -302,6 +302,21 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   const stopChanges = createRoot(dispose => {
     let _nativeInitialized = false
+    let areResourcesKnown = false
+    // Every edit changes this one, so it must not walk the layout below.
+    createEffect(
+      () => {
+        for (const resource of options.documents.resources.read()) {
+          void resource.revision.value
+          void resource.dirty.value
+        }
+        return {}
+      },
+      () => {
+        if (areResourcesKnown) untrack(schedule)
+        areResourcesKnown = true
+      }
+    )
     createEffect(
       () =>
         deep(
@@ -315,11 +330,6 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
               states: [...documents.tabState.read()].map(([id, entry]) => ({
                 id,
                 value: entry.read()
-              })),
-              resources: documents.resources.read().map(resource => ({
-                identity: resource.identity,
-                revision: resource.revision.value,
-                dirty: resource.dirty.value
               }))
             }
           })()

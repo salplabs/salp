@@ -76,6 +76,11 @@ export type EditorSession = {
   /** Canonical commands retain state before native presentation publication. */
   updateViewState?(edit: (draft: EditorViewState) => void): void
   snapshotViewState?(): Readonly<EditorViewState>
+  /**
+   * Hands over how to read what only the open editor knows, like its selection. The returned
+   * function saves it and has to run before the editor goes.
+   */
+  connectViewState?(read: () => EditorViewState): () => void
   readonly resources: readonly AnyEditorResource[]
   readonly context?: unknown | (() => unknown)
   readonly history?: HistoryController
