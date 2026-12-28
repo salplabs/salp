@@ -74,15 +74,24 @@ export function useProjectDiagnostics(options: {
     for (const [path, diagnostics] of options.minecraft()) add(path, diagnostics)
     return result
   })
-  const counts = createMemo(() => {
-    const result = { errors: 0, warnings: 0, infos: 0 }
-    for (const diagnostics of problems().values()) {
-      const tally = tallyProblems(diagnostics)
-      result.errors += tally.errors
-      result.warnings += tally.warnings
-      result.infos += tally.infos
+  const counts = createMemo(
+    () => {
+      const result = { errors: 0, warnings: 0, infos: 0 }
+      for (const diagnostics of problems().values()) {
+        const tally = tallyProblems(diagnostics)
+        result.errors += tally.errors
+        result.warnings += tally.warnings
+        result.infos += tally.infos
+      }
+      return result
+    },
+    {
+      // Problems move with nearly every key, but their number stays.
+      equals: (previous, next) =>
+        previous.errors === next.errors &&
+        previous.warnings === next.warnings &&
+        previous.infos === next.infos
     }
-    return result
-  })
+  )
   return { problems, counts }
 }

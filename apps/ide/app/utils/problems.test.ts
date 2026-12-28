@@ -115,6 +115,18 @@ describe('summarizeProblemPaths', () => {
     expect(summary.get('BP/functions/main.mcfunction')).toBeUndefined()
     expect(summary.get('BP/functions')).toBeUndefined()
   })
+  it('tells whether any badge is different', () => {
+    const one = diagnostic(1, 0, 'a')
+    const of = (...files: [string, ReturnType<typeof diagnostic>[]][]) =>
+      summarizeProblemPaths(new Map(files))
+    const before = of(['a.json', [one]], ['b.json', []])
+    expect(before.equals(of(['a.json', [diagnostic(1, 7, 'moved')]]))).toBe(true)
+    expect(before.equals(of(['a.json', [diagnostic(2, 0, 'a')]]))).toBe(false)
+    expect(before.equals(of(['a.json', [one, one]]))).toBe(false)
+    expect(before.equals(of(['b.json', [one]]))).toBe(false)
+    expect(before.equals(of(['a.json', [one]], ['b.json', [one]]))).toBe(false)
+    expect(before.equals(of())).toBe(false)
+  })
 })
 
 describe('tallyProblems', () => {

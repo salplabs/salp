@@ -1,3 +1,4 @@
+import { shallowEqual } from '~/utils/shallowEqual'
 import {
   flowCanvasMoves,
   flowComponentFields,
@@ -399,21 +400,6 @@ export function buildFlowNodeViews(
     })
   }
   return { input, views: reuseFlowViews(previous?.views, views, sameNodeView) }
-}
-
-/** Equal own values, except those of `skip`, which the caller compares. */
-export function shallowEqual<View extends object>(
-  left: View,
-  right: View,
-  skip?: keyof View
-): boolean {
-  let keys = 0
-  for (const key in left) {
-    if (key !== skip && left[key] !== right[key]) return false
-    keys++
-  }
-  for (const _ in right) keys--
-  return keys === 0
 }
 
 function sameNodeView(left: FlowNodeView, right: FlowNodeView): boolean {

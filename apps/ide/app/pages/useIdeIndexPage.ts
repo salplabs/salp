@@ -1309,8 +1309,9 @@ export function useIdeIndexPage() {
     lint: projectLint.problems,
     projectRoot: createMemo(() => workspace.project()?.locationKey ?? '')
   })
-  const problemSummaryByPath = createMemo(() =>
-    summarizeProblemPaths(projectDiagnostics.problems())
+  const problemSummaryByPath = createMemo(
+    () => summarizeProblemPaths(projectDiagnostics.problems()),
+    { equals: (previous, next) => previous.equals(next) }
   )
   const webProjectRoot = (): Promise<FileSystemDirectoryHandle | null> => {
     const opened = workspace.project()

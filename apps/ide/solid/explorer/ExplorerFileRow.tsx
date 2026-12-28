@@ -1,4 +1,4 @@
-import { onSettled, Show } from 'solid-js'
+import { createMemo, onSettled, Show } from 'solid-js'
 import {
   Icon,
   TreeActionButton,
@@ -55,14 +55,28 @@ export function ExplorerFileRow(
       icon:
         props.row.kind === 'directory' ? (props.row.expanded ? 'folder-open' : 'folder') : 'file'
     }
-  const problem = () => props.state.decorations.problems.get(props.row.path)
-  const git = () => lookupGitDecoration(props.state.decorations.git, props.row.path, props.row.kind)
-  const agentChanged = () => props.state.decorations.agentChangedPaths.has(props.row.path)
-  const unused = () =>
+  // Decorations change for few rows at a time. As memos, the others end here instead of
+  // collecting and comparing all attributes of a row.
+  const problem = createMemo(() => props.state.decorations.problems.get(props.row.path), {
+    equals: (previous, next) =>
+      previous?.count === next?.count && previous?.severity === next?.severity
+  })
+  const git = createMemo(
+    () => lookupGitDecoration(props.state.decorations.git, props.row.path, props.row.kind),
+    {
+      equals: (previous, next) =>
+        previous?.tooltip === next?.tooltip && previous?.tone === next?.tone
+    }
+  )
+  const agentChanged = createMemo(() =>
+    props.state.decorations.agentChangedPaths.has(props.row.path)
+  )
+  const unused = createMemo(() =>
     props.row.kind === 'file' ? props.state.decorations.unusedFiles.get(props.row.path) : undefined
-  const active = () => props.state.decorations.activePath === props.row.path
-  const dirty = () => props.state.decorations.dirtyPaths.has(props.row.path)
-  const cut = () => props.state.decorations.cutPaths.has(props.row.path)
+  )
+  const active = createMemo(() => props.state.decorations.activePath === props.row.path)
+  const dirty = createMemo(() => props.state.decorations.dirtyPaths.has(props.row.path))
+  const cut = createMemo(() => props.state.decorations.cutPaths.has(props.row.path))
   const title = () => explorerRowTitle(props.row, problem(), git(), agentChanged(), unused())
   // Folders only carry the problem dot; tinting every ancestor name makes a
   // single bad file read as a broken project.

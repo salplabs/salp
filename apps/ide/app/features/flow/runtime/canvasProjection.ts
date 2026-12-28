@@ -21,6 +21,7 @@ import {
 } from '@salpland/editor-flow'
 import type { FlowPendingPort } from './connections'
 import { visibleFlowWorldRect } from '@salpland/editor-flow'
+import { shallowEqual } from '~/utils/shallowEqual'
 import type { FlowMinimapItem } from '../flowMinimap'
 import {
   buildFlowEdgeViews,
@@ -30,7 +31,6 @@ import {
   flowPinColor,
   flowSplitIdentifier,
   reuseFlowViews,
-  shallowEqual,
   stableFlowList,
   type FlowEdgeLayer,
   type FlowEdgeView,

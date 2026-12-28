@@ -181,7 +181,13 @@ export function tallyProblems(diagnostics: readonly ProblemDiagnostic[]): Proble
 }
 
 /** Explorer badge lookup: files read their cached tally on demand, folders sum their descendants. */
-export type ProblemPathSummary = { get(path: string): PathProblemSummary | undefined }
+export type ProblemPathSummary = {
+  get(path: string): PathProblemSummary | undefined
+  /** Whether all badges are the same, so that problems which only moved draw no rows again. */
+  equals(other: ProblemPathSummary): boolean
+  /** Files with a badge, folders left out. */
+  readonly files: number
+}
 
 function badge(errors: number, warnings: number): PathProblemSummary | undefined {
   return errors || warnings ? { severity: errors ? 1 : 2, count: errors + warnings } : undefined
@@ -192,12 +198,14 @@ export function summarizeProblemPaths(
 ): ProblemPathSummary {
   // Files vastly outnumber folders: bucket each file into its direct parent, then
   // fold the few parent totals into their ancestors. File badges are never materialized.
+  let files = 0
   const parents = new Map<string, { errors: number; warnings: number }>()
   for (const [path, diagnostics] of problems) {
     if (!path) continue
     // Only current errors and warnings decorate the explorer.
     const { errors, warnings } = tallyProblems(diagnostics)
     if (!errors && !warnings) continue
+    files++
     const slash = path.lastIndexOf('/')
     if (slash <= 0) continue
     const parent = path.slice(0, slash)
@@ -221,6 +229,19 @@ export function summarizeProblemPaths(
     }
   }
   return {
+    files,
+    equals(other) {
+      if (files !== other.files) return false
+      // As many files on both sides, so that none is missing here if all of these are there.
+      for (const [path, diagnostics] of problems) {
+        if (!path) continue
+        const { errors, warnings } = tallyProblems(diagnostics)
+        if (!errors && !warnings) continue
+        const badge = other.get(path)
+        if (badge?.count !== errors + warnings || badge.severity !== (errors ? 1 : 2)) return false
+      }
+      return true
+    },
     get(path) {
       if (!path) return undefined
       const diagnostics = problems.get(path)

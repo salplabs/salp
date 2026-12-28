@@ -160,7 +160,11 @@ it('initializes eager page projections after the canonical owners they read', ()
   expect(forwardReadsIn(contents)).toEqual([])
   // Negative control: this is the original production-only startup failure.
   const summary =
-    '  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.problems()))\n'
+    '  const problemSummaryByPath = createMemo(\n' +
+    '    () => summarizeProblemPaths(projectDiagnostics.problems()),\n' +
+    '    { equals: (previous, next) => previous.equals(next) }\n' +
+    '  )\n'
+  expect(contents).toContain(summary)
   const beforeOwner = contents
     .replace(summary, '')
     .replace('  function openGitDiff(', `${summary}  function openGitDiff(`)
