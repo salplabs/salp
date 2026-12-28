@@ -8,8 +8,10 @@ import { offsetOf, positionOf } from './positions'
 
 /** How long the pointer has to rest. */
 const REST = 300
-/** How long the pointer may be on its way back before the popup goes. */
+/** How long the pointer may stop on its way to the popup. Any other way closes it. */
 const GRACE = 300
+/** A hand is not steady, so a single move the other way does not count yet. */
+const JITTER = 80
 const SEVERITIES = ['error', 'warning', 'info', 'hint']
 /** A cross or an exclamation mark in a circle, a triangle, and a dot in a circle. */
 const CIRCLE = 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z'
@@ -63,6 +65,8 @@ export class Hover {
   private scrollTop = 0
   private scrollLeft = 0
   private pointer: PointerEvent | undefined
+  /** How far the pointer was from the popup. */
+  private distance = 0
   private movedAt = 0
   private from = 0
   private to = 0
@@ -115,11 +119,43 @@ export class Hover {
 
   private readonly moved = (event: PointerEvent): void => {
     if (event.pointerType === 'touch' || event.buttons) return
-    clearTimeout(this.leaving)
     this.pointer = event
     this.movedAt = event.timeStamp
+    if (this.popup.isShown) this.follow(event)
     // One timer for all moves. It checks how long ago the last one was.
     this.timer ??= setTimeout(this.rested, REST)
+  }
+
+  /** Closes the popup, unless the pointer is on what it explains or on its way to it. */
+  private follow(event: PointerEvent): void {
+    const { left, right, top, bottom } = this.popup.element.getBoundingClientRect()
+    const { clientX: x, clientY: y } = event
+    const distance = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom))
+    const isCloser = distance < this.distance
+    this.distance = distance
+    const position = this.textAt(event)
+    const isOver = position !== null && position >= this.from && position <= this.to
+    if (isOver || isCloser) {
+      clearTimeout(this.leaving)
+      this.leaving = undefined
+    }
+    if (!isOver) this.leaving ??= setTimeout(this.gone, isCloser ? GRACE : JITTER)
+  }
+
+  /** The pointer may rest on something else by now, which is explained next. */
+  private readonly gone = (): void => {
+    this.leaving = undefined
+    this.question++
+    this.popup.hide()
+  }
+
+  /** The position in the text at a point, or null where there is none. */
+  private textAt({ clientX, clientY }: PointerEvent): number | null {
+    const { view } = this
+    const position = view.positionAt(clientX, clientY)
+    const box = view.boxOf(position)
+    const isText = box && clientX <= box.left + view.charWidth && clientY <= box.bottom
+    return isText && !view.gutterPartAt(clientX) ? position : null
   }
 
   /** Whoever has reached the popup is done with the text that lies on the way to it. */
@@ -127,7 +163,8 @@ export class Hover {
     this.question++
     clearTimeout(this.timer)
     clearTimeout(this.leaving)
-    this.timer = this.pointer = undefined
+    this.timer = this.leaving = this.pointer = undefined
+    this.distance = 0
   }
 
   private readonly left = (event: PointerEvent): void => {
@@ -136,9 +173,8 @@ export class Hover {
     if (this.view.canvas.contains(to)) return
     if (!this.popup.isShown) return this.hide()
     clearTimeout(this.timer)
-    clearTimeout(this.leaving)
     this.timer = this.pointer = undefined
-    this.leaving = setTimeout(() => this.hide(), GRACE)
+    this.follow(event)
   }
 
   /** Other text is under the pointer now, although the pointer has not moved. */
@@ -157,22 +193,19 @@ export class Hover {
 
   private readonly rested = (): void => {
     this.timer = undefined
-    const { pointer, view } = this
+    const { pointer } = this
     if (!pointer) return
     const left = REST - (performance.now() - this.movedAt)
     if (left > 1) {
       this.timer = setTimeout(this.rested, left)
       return
     }
-    const position = view.positionAt(pointer.clientX, pointer.clientY)
-    if (this.popup.isShown && position >= this.from && position <= this.to) return
+    const position = this.textAt(pointer)
+    if (this.popup.isShown && position !== null && position >= this.from && position <= this.to)
+      return
     this.hide()
     this.pointer = pointer
-    const box = view.boxOf(position)
-    // Behind the end of a line there is nothing to explain.
-    if (!box || pointer.clientX > box.left + view.charWidth || pointer.clientY > box.bottom) return
-    if (view.gutterPartAt(pointer.clientX)) return
-    void this.ask(position)
+    if (position !== null) void this.ask(position)
   }
 
   private async ask(position: number): Promise<void> {
@@ -183,6 +216,7 @@ export class Hover {
     this.from = found.from
     this.to = found.to
     this.popup.element.replaceChildren(...found.parts)
+    this.distance = Infinity
     this.popup.show(this.from, true)
   }
 }
@@ -229,17 +263,17 @@ export class ServerHover implements HoverSource {
       ...(own.explanation ? [own.explanation] : [])
     ]
     const range = answer?.range
+    const from = range ? offsetOf(text, range.start) : Infinity
+    const to = range ? offsetOf(text, range.end) : 0
+    // A popup elsewhere would seem to explain something else.
+    if (from <= position && position <= to) return { from, to, parts }
     const word = wordAt(text, position)
     const place = problems[0] ??
       sections[0] ?? {
         from: Math.min(word.anchor, word.head),
         to: Math.max(word.anchor, word.head)
       }
-    return {
-      from: range ? offsetOf(text, range.start) : place.from,
-      to: range ? offsetOf(text, range.end) : place.to,
-      parts
-    }
+    return { from: place.from, to: place.to, parts }
   }
 
   private renderProblem({ from, to, diagnostic }: Problem): HTMLElement {

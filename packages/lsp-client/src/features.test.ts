@@ -15,9 +15,10 @@ import type {
   CompletionList,
   ServerCapabilities
 } from 'vscode-languageserver-protocol'
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite-plus/test'
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vite-plus/test'
 import { LanguageClient, type AttachOptions, type LanguageHost } from '.'
 import { matchOffsets } from './matching'
+import { Popup } from './popup'
 import { TestServer } from './testServer'
 
 beforeAll(() => {
@@ -335,6 +336,22 @@ it('puts what the application knows around what the server says', async () => {
   expect(popup.textContent).not.toContain('Not needed')
 })
 
+it('stays at the pointer if the server names another place', async () => {
+  const { features, server } = await open('{ "a": 1, "b": 2 }')
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  const show = vi.spyOn(Popup.prototype, 'show')
+  onTestFinished(() => show.mockRestore())
+  for (const [position, from] of [
+    [3, 2],
+    [11, 11]
+  ] as const) {
+    const isShown = features.hover.showAt(position)
+    server.answer('textDocument/hover', { contents: 'What it is', range })
+    await isShown
+    expect(show).toHaveBeenLastCalledWith(from, true)
+  }
+})
+
 it('explains with the text of the application if the server says nothing', async () => {
   const { features, server } = await open('{ "a": 1 }', {
     sections: () => [{ from: 2, to: 5, markdown: 'From the app' }]
@@ -386,7 +403,21 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
   expect([...popup.querySelectorAll('code')].map(code => code.textContent)).toEqual([',', ','])
   expect(popup.querySelector('.salp-popup-footer')!.textContent).toBe('Quick fixstd/json/syntax')
 
-  view.canvas.dispatchEvent(new MouseEvent('pointerleave'))
+  popup.getBoundingClientRect = () => new DOMRect(0, 100, 300, 80)
+  const move = (y: number, type = 'pointermove') =>
+    view.canvas.dispatchEvent(new MouseEvent(type, { clientX: 700, clientY: y }))
+  // A stop on the way there is fine, but the other way closes it soon.
+  move(60)
+  await vi.advanceTimersByTimeAsync(100)
+  move(70)
+  move(75, 'pointerleave')
+  await vi.advanceTimersByTimeAsync(200)
+  expect(popup.hidden).toBe(false)
+  move(60)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(popup.hidden).toBe(true)
+  await show()
+  move(75, 'pointerleave')
   await vi.advanceTimersByTimeAsync(200)
   popup.dispatchEvent(new MouseEvent('pointerenter'))
   await vi.advanceTimersByTimeAsync(1000)
