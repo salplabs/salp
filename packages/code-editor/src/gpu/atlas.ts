@@ -1,3 +1,4 @@
+import { isWebKit } from '../view/painter'
 import { MOST_LINES, OWN_COLOR, packGlyph, WIDEST_GLYPH } from './shader'
 
 const WIDTH = 2048
@@ -40,8 +41,11 @@ export class GlyphAtlas {
   /** Glyphs of the current line that start before this are in the texture already. */
   private sentLeft = 0
   private baseline = 0
-  /** The line of the texture that is being filled. */
-  private readonly context: CanvasRenderingContext2D
+  /**
+   * The line of the texture that is being filled. Chromium takes 50 ms to start the first canvas
+   * that could be in the page, and a tenth of that for any other one.
+   */
+  private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
   /** All sizes are in device pixels. */
   constructor(
@@ -49,26 +53,31 @@ export class GlyphAtlas {
     private readonly font: string,
     readonly height: number,
     private readonly scale: number,
-    smoothing: string
+    private readonly smoothing: string
   ) {
     this.texture = this.createTexture(HEIGHT)
-    const canvas = document.createElement('canvas')
-    canvas.width = WIDTH
-    canvas.height = height
-    canvas.style.position = 'absolute'
-    canvas.style.setProperty(FONT_SMOOTHING, smoothing)
-    this.context = canvas.getContext('2d', { willReadFrequently: true })!
+    const canvas = isWebKit()
+      ? Object.assign(document.createElement('canvas'), { width: WIDTH, height })
+      : new OffscreenCanvas(WIDTH, height)
+    this.context = canvas.getContext('2d', { willReadFrequently: true }) as typeof this.context
     this.readFont()
   }
 
   /** Has to be called again when the font has loaded, because until then another one stands in. */
   readFont(): void {
     const { context, height } = this
-    // Only a canvas in the page follows this style. Any other one draws letters on macOS that are a
-    // third bolder than those of the page.
-    document.body.append(context.canvas)
-    context.font = this.font
-    context.canvas.remove()
+    const { canvas } = context
+    // On macOS, letters in a canvas are a third bolder than those of the page, unless it is told
+    // otherwise: WebKit follows the style of a canvas in the page, Chromium this property.
+    if (canvas instanceof HTMLCanvasElement) {
+      canvas.style.cssText = `position:absolute;${FONT_SMOOTHING}:${this.smoothing}`
+      document.body.append(canvas)
+      context.font = this.font
+      canvas.remove()
+    } else {
+      context.font = this.font
+      if (this.smoothing === 'antialiased') context.textRendering = 'geometricPrecision'
+    }
     context.fontKerning = 'none'
     context.fillStyle = '#fff'
     this.advances.clear()
