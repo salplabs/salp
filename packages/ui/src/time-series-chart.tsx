@@ -146,7 +146,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
     const position = event && width() ? Math.min(1, Math.max(0, event.offsetX / width())) : null
     const current = plot()
     const tick =
-      position === null ? null : current.plot.tickAt(current.data, position, width(), bars())
+      position === null ? null : current.plot.tickAt(current.data, position, width(), variant())
     setPointer(event && tick !== null ? { x: event.clientX, y: event.clientY } : null)
     setOwn(tick)
     props.onCursorChange?.(tick)

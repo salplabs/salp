@@ -44,20 +44,26 @@ pub fn set_up_minecraft() -> Result<MinecraftSetup> {
     if setup_of(&files) == MinecraftSetup::Unknown {
         return Ok(MinecraftSetup::Unknown);
     }
-    let mut changes = Vec::new();
-    for file in &files {
-        if let Some(changed) = updated(&std::fs::read(file)?, &set_up()) {
-            changes.push((file, changed));
-        }
+    set_up_files(&files, minecraft_runs)
+}
+
+fn set_up_files(files: &[PathBuf], runs: impl FnOnce() -> Result<bool>) -> Result<MinecraftSetup> {
+    let settings = set_up();
+    let change = |file: &PathBuf| Ok::<_, Error>(updated(&std::fs::read(file)?, &settings));
+    let mut needed = false;
+    for file in files {
+        needed |= change(file)?.is_some();
     }
-    if changes.is_empty() {
-        return Ok(MinecraftSetup::Done);
-    }
-    if minecraft_runs()? {
+    if needed && runs()? {
         return Ok(MinecraftSetup::Running);
     }
-    for (file, changed) in changes {
-        replace(file, &changed)?;
+    if needed {
+        // Read again: Minecraft may have saved its settings and quit just now.
+        for file in files {
+            if let Some(changed) = change(file)? {
+                replace(file, &changed)?;
+            }
+        }
     }
     Ok(MinecraftSetup::Done)
 }
@@ -254,6 +260,27 @@ mod tests {
         );
         assert_eq!(connected(&connects), None);
         assert_eq!(updated(&all, &set_up()), None);
+    }
+
+    #[test]
+    fn keeps_what_minecraft_saves_as_it_quits() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("options.txt");
+        std::fs::write(&file, "volume:1\n").unwrap();
+        let files = [file.clone()];
+        assert_eq!(
+            set_up_files(&files, || Ok(true)).unwrap(),
+            MinecraftSetup::Running
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "volume:1\n");
+        let quits = || {
+            std::fs::write(&file, "volume:2\n")?;
+            Ok(false)
+        };
+        assert_eq!(set_up_files(&files, quits).unwrap(), MinecraftSetup::Done);
+        let saved = std::fs::read(&file).unwrap();
+        assert!(saved.starts_with(b"volume:2\n"));
+        assert_eq!(updated(&saved, &set_up()), None);
     }
 
     #[test]

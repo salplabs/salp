@@ -73,13 +73,11 @@ impl DebuggerSessions {
                 known_connection,
                 remote,
             } => {
-                // While someone watches, worlds can connect as for a debugger. One on
-                // this computer still can afterwards, so recording goes on after it
-                // reloads; the network can't.
+                // While someone watches, worlds can connect as for a debugger.
                 if collectors.is_some() {
                     self.link.watch(Some(remote));
-                } else if remote || self.link.watched_game(false).is_none() {
-                    self.link.watch(None);
+                } else {
+                    self.link.unwatch();
                 }
                 let game = session_id
                     .as_deref()
@@ -152,27 +150,28 @@ impl DebuggerSessions {
                         (id, None)
                     }
                 };
-                Ok(
-                    match self
-                        .link
-                        .join(&id, target_module_uuids, wait, rejoin)
-                        .await?
-                    {
-                        Join::Attached(session) => {
-                            attached(&session, id, self.link.needs_passcode(&session))
-                        }
-                        Join::Waiting {
-                            link,
-                            loaded_packs,
-                            needs_rejoin,
-                        } => DebuggerResponse::Waiting {
-                            session_id: id,
-                            link,
-                            loaded_packs,
-                            needs_rejoin,
-                        },
+                let joined = self.link.join(&id, target_module_uuids, wait, rejoin).await;
+                if joined.is_err() && !wait {
+                    // Whoever asked never learns its ID, so can't detach it.
+                    let session_id = id.clone();
+                    let detach = DebuggerRequest::Detach { session_id };
+                    let _ = Box::pin(self.handle_session(detach)).await;
+                }
+                Ok(match joined? {
+                    Join::Attached(session) => {
+                        attached(&session, id, self.link.needs_passcode(&session))
+                    }
+                    Join::Waiting {
+                        link,
+                        loaded_packs,
+                        needs_rejoin,
+                    } => DebuggerResponse::Waiting {
+                        session_id: id,
+                        link,
+                        loaded_packs,
+                        needs_rejoin,
                     },
-                )
+                })
             }
             DebuggerRequest::Configure {
                 session_id,

@@ -26,7 +26,8 @@ let needsReload: boolean
 let link: LiveReloadStatus['link']
 const toast = vi.fn()
 const debugging = createSignal(false)
-const debug = { connected: debugging[0], reloadWorld: vi.fn() }
+const local = createSignal(true)
+const debug = { connected: debugging[0], peerTrusted: local[0], reloadWorld: vi.fn() }
 let notify: () => void
 const owners: ReturnType<typeof createLifetime>[] = []
 
@@ -321,5 +322,13 @@ it('reloads a debugged game that builds don’t reach', async () => {
   native.reloadMinecraft.mockResolvedValueOnce({ reload: 'scripts', held: false })
   await live.reload()
   expect(native.reloadMinecraft).toHaveBeenCalledOnce()
+  // Unless another device is debugged beside it.
+  local[1](false)
+  await settle()
+  expect(live.attention()?.label).toBe('Reload World')
+  await live.reload()
+  expect(debug.reloadWorld).toHaveBeenCalledTimes(2)
+  expect(native.reloadMinecraft).toHaveBeenCalledOnce()
+  local[1](true)
   debugging[1](false)
 })

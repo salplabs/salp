@@ -315,7 +315,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     /** What Salp waits for while Minecraft isn't attached. */
     link: null as MinecraftLinkState | null,
     /** The script packs of a connected game that lacks this project's. */
-    loadedPacks: null as string[] | null,
+    loadedPacks: null as DebuggerPlugin[] | null,
     /** Debugging this pack takes joining the world again, which the user decides. */
     needsRejoin: false,
     mappingCount: 0,
@@ -326,6 +326,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     selectedFrame: null as Frame | null,
     sourcePath: null as string | null,
     scopes: [] as Scope[],
+    /** The scopes and watches of the selected frame are being read. */
+    inspecting: false,
     children: {} as Record<number, Variable[]>,
     /** Why the children of a reference couldn't be read, until they are asked for again. */
     childErrors: {} as Record<number, string>,
@@ -580,6 +582,9 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     inspection++
     watchRefresh++
     commit(state => {
+      state.inspecting = false
+    })
+    commit(state => {
       state.frames = []
     })
     commit(state => {
@@ -636,7 +641,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       reference: result?.variablesReference || undefined
     }
   }
-  async function refreshWatches() {
+  let watched: Promise<void> = Promise.resolve()
+  /** Resolves early when another refresh takes over, which is {@link watched} then. */
+  const refreshWatches = () => (watched = evaluateWatches())
+  async function evaluateWatches() {
     if (currentStatus() !== 'paused') return
     const run = execution
     const refresh = ++watchRefresh
@@ -676,12 +684,13 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
     void refreshWatches()
   }
-  async function selectFrame(frame: Frame) {
+  async function selectFrame(frame: Frame, open = true) {
     const epoch = generation()
     const run = execution
     const selection = ++inspection
     watchRefresh++
     commit(state => {
+      state.inspecting = true
       state.scopes = []
     })
     commit(state => {
@@ -694,18 +703,43 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     commit(state => {
       state.selectedFrame = frame
     })
-    commit(state => {
-      state.sourcePath = null
-    })
-    if (!frame.unmapped) {
-      const path = await openFile(frame.filename, frame.line, frame.column || 1)
-      if (!isCurrent(epoch) || run !== execution || selection !== inspection) return
+    if (open)
+      commit(state => {
+        state.sourcePath = null
+      })
+    try {
+      await inspect(
+        frame,
+        open,
+        () => isCurrent(epoch) && run === execution && selection === inspection
+      )
+      // Someone may have changed the watches meanwhile.
+      for (let seen; seen !== watched;) await (seen = watched)
+    } finally {
+      // After a rejected step, `control` inspects the frame again.
+      if (isCurrent(epoch) && run === execution && selection === inspection)
+        commit(state => {
+          state.inspecting = false
+        })
+    }
+  }
+  async function inspect(frame: Frame, open: boolean, current: () => boolean) {
+    const epoch = generation()
+    if (open && !frame.unmapped) {
+      let path: string | undefined
+      try {
+        path = await openFile(frame.filename, frame.line, frame.column || 1)
+      } catch (cause) {
+        // Its variables can be read without the file. Why a step was refused matters more.
+        if (!draft.error) fail(epoch, cause)
+      }
+      if (!current()) return
       commit(state => {
         state.sourcePath = path ?? null
       })
     }
     const result = (await command('scopes', { frameId: frame.id })) as Scope[]
-    if (!isCurrent(epoch) || run !== execution || selection !== inspection) return
+    if (!current()) return
     commit(state => {
       state.scopes = result ?? []
     })
@@ -716,27 +750,32 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const first = draft.scopes.find(scope => !scope.expensive)
     await Promise.all([first ? loadChildren(first.reference) : null, refreshWatches()])
   }
+  /** The call stack of this pause isn't here yet, so the frames are of the last one. */
+  let stackPending = false
   async function onStopped(event: Record<string, unknown>, epoch: number) {
     session = enterDebuggerPaused(session)
     commitSession(state => {
       state.thread = Number(event.thread)
       state.stopReason = String(event.reason ?? '')
     })
+    await readStack(epoch)
+  }
+  async function readStack(epoch: number) {
     const run = ++execution
+    stackPending = true
     try {
       const stack = (await command('stackTrace', { threadId: draft.thread })) as Frame[]
       if (!isCurrent(epoch) || run !== execution || currentStatus() !== 'paused') return
+      stackPending = false
       commit(state => {
         state.frames = stack ?? []
-      })
-      commit(state => {
-        state.children = {}
-        state.childErrors = {}
       })
       // Prefer the first frame with authored source so stepping through library code still lands somewhere useful.
       const frame = draft.frames.find(frame => !frame.unmapped) ?? draft.frames[0]
       if (frame) await selectFrame(frame)
+      else clearPausedState()
     } catch (e) {
+      if (isCurrent(epoch) && run === execution && stackPending) clearPausedState()
       fail(epoch, e)
     }
   }
@@ -990,7 +1029,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   function targetUuids() {
     const chosen = moduleOf(draft.modules, draft.target)
     if (chosen) return chosen.moduleUuids
-    if (anyPack) return draft.target ? [draft.target] : []
+    if (anyPack) return [draft.target]
     return draft.modules.flatMap(module => module.moduleUuids)
   }
   const joinRequest = (sessionId: string | null): DebuggerRequest => ({
@@ -1019,11 +1058,11 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
   /** The user debugs what Minecraft has loaded, though Salp doesn't recognize it. */
   let anyPack = false
-  function debugLoadedPack() {
-    if (!read().loadedPacks?.length) return
+  function debugLoadedPack(moduleUuid: string) {
+    if (!read().loadedPacks?.some(pack => pack.moduleUuid === moduleUuid)) return
     anyPack = true
     commit(state => {
-      state.target = ''
+      state.target = moduleUuid
     })
   }
   /** The user lets the world be joined again, so its next connection debugs this pack. */
@@ -1211,6 +1250,10 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         if (action !== 'pause') {
           session = enterDebuggerPaused(session)
           commitSession()
+          // What was still being read about this pause was dropped.
+          if (stackPending) void readStack(epoch)
+          else if (draft.selectedFrame)
+            void selectFrame(draft.selectedFrame, draft.sourcePath === null).catch(() => {})
         }
         fail(epoch, e)
       }
@@ -1362,6 +1405,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     selectedFrame: () => read().selectedFrame,
     sourcePath: () => read().sourcePath,
     scopes: () => read().scopes,
+    inspecting: () => read().inspecting,
     children: () => read().children,
     childErrors: () => read().childErrors,
     watches: () => read().watches,
@@ -1415,7 +1459,10 @@ export function useScriptDebugger(): ScriptDebugger | null {
 const SETTINGS_KEY = 'salp-script-debugger-connection'
 const breakpointsKey = (root: string) => `salp-script-debugger-breakpoints:${root}`
 
-/** Restores connection preferences and watches; passcodes are never stored. */
+/**
+ * Restores connection preferences and watches. Passcodes are never stored, nor that Minecraft runs
+ * on another device: opening Performance would let the network connect without anyone asking.
+ */
 export function persistDebuggerSettings(
   session: ScriptDebugger,
   storage: PersistentStorage | null = browserStorage()
@@ -1428,8 +1475,6 @@ export function persistDebuggerSettings(
       if (saved.mode === 'listen' || saved.mode === 'attach') patch.mode = saved.mode
       if (typeof saved.host === 'string') patch.host = saved.host
       if (typeof saved.connectHost === 'string') patch.connectHost = saved.connectHost
-      if (saved.bindHost === '127.0.0.1' || saved.bindHost === '0.0.0.0')
-        patch.bindHost = saved.bindHost
       if (Number.isInteger(saved.port) && saved.port > 0 && saved.port <= 65535)
         patch.port = saved.port
       for (const key of ['buildFirst', 'pauseOnExceptions'] as const) {
@@ -1452,7 +1497,6 @@ export function persistDebuggerSettings(
       port: Number(session.port()),
       buildFirst: session.buildFirst(),
       connectHost: session.connectHost(),
-      bindHost: session.bindHost(),
       pauseOnExceptions: session.pauseOnExceptions(),
       watches: session.watches()
     }),

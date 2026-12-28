@@ -777,9 +777,51 @@ async fn a_game_without_the_debuggers_pack_plays_on() {
     until(|| status(&link) == Some((MinecraftLinkState::Connected, 1))).await;
     let response = debug.join().await;
     assert!(
-        matches!(&response, DebuggerResponse::Waiting { loaded_packs: Some(packs), .. } if packs == &["other"]),
+        matches!(&response, DebuggerResponse::Waiting { loaded_packs: Some(packs), .. } if packs.len() == 1 && packs[0].module_uuid == "other"),
         "{response:?}"
     );
+}
+
+#[tokio::test]
+async fn the_dedicated_server_reloads_only_its_scripts() {
+    let link = MinecraftLink::new(0, None);
+    let (debug, _) = Debug::wait_for(&link, "one").await;
+    let (_, mut server) = tokio::join!(debug.joined(), Game::with_packs(&link, &["one"]));
+    debug.configure(None).await.unwrap();
+    assert_eq!(server.connects().await, "one");
+    let session = link.only_game().unwrap();
+    session.mark_server();
+    session.start().await.unwrap();
+    assert_eq!(server.next().await["type"], "resume");
+    session.run_command("/reload all").await.unwrap();
+    assert_eq!(server.command().await, "reload");
+    let events = debug.poll().await;
+    assert_eq!(events.0[0]["type"], "NotificationEvent");
+}
+
+#[tokio::test]
+async fn another_pack_of_the_dedicated_server_needs_a_restart() {
+    let link = MinecraftLink::new(0, None);
+    let mut server = Game::with_packs(&link, &["one", "two"]).await;
+    assert_eq!(server.starts().await, "one");
+    link.only_game().unwrap().mark_server();
+    let sessions = DebuggerSessions::new(link.clone());
+    let error = sessions
+        .handle_session(DebuggerRequest::Join {
+            session_id: None,
+            target_module_uuids: vec!["two".into()],
+            remote: false,
+            rejoin: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("Restart the server"), "{error:?}");
+    server.quiet().await;
+    drop(server);
+    // The restarted server starts with the pack that was asked for.
+    until(|| link.only_game().is_none()).await;
+    let mut server = Game::with_packs(&link, &["one", "two"]).await;
+    assert_eq!(server.starts().await, "two");
 }
 
 #[tokio::test]
@@ -1435,6 +1477,16 @@ async fn watching_performance_lets_worlds_connect_until_it_ends() {
     })
     .await
     .unwrap();
+    // A game that is connected may come back after a reload, until it quits.
+    watch(true).await;
+    let mut game = Game::with_packs(&link, &["one"]).await;
+    game.starts().await;
+    until(|| link.watched_game(false).is_some()).await;
+    link.stop();
+    watch(false).await;
+    assert!(link.needed());
+    drop(game);
+    until(|| !link.needed()).await;
     // A page that reloads can't say it stopped watching.
     watch(true).await;
     sessions.detach_all().await;

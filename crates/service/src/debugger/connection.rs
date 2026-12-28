@@ -314,6 +314,8 @@ pub(crate) struct Session {
     sequence: AtomicU32,
     reader: JoinHandle<()>,
     close_world: OnceLock<CloseWorld>,
+    /// The Dedicated Server this process runs; it ignores [`RELOAD_PACKS`].
+    server: AtomicBool,
     opened: Instant,
 }
 impl Drop for Session {
@@ -458,6 +460,7 @@ impl Session {
             sequence: AtomicU32::new(1),
             reader,
             close_world: OnceLock::new(),
+            server: AtomicBool::new(false),
             opened: Instant::now(),
         });
         tokio::spawn(supervise(
@@ -725,7 +728,14 @@ impl Session {
     }
     /// Reload as soon as scripts run, also where Minecraft was asked already
     /// and waits: the user may have missed that, or it got lost.
-    pub(crate) fn ask_reload(&self, reload: PackReload) {
+    pub(crate) fn ask_reload(&self, mut reload: PackReload) {
+        if reload == PackReload::Packs && self.is_server() {
+            reload = PackReload::Scripts;
+            self.inbox.tell(json!({"type":"event","event":{
+                "type":"NotificationEvent",
+                "message":"The Dedicated Server only reloads scripts and functions this way. Restart it to load everything.",
+            }}));
+        }
         if reload == PackReload::Packs {
             let mut asked = false;
             self.inbox.flow.send_modify(|flow| {
@@ -767,6 +777,12 @@ impl Session {
             .await?;
         self.tell_reload(reload, "sent");
         Ok(())
+    }
+    pub(crate) fn is_server(&self) -> bool {
+        self.server.load(Ordering::Acquire)
+    }
+    pub(crate) fn mark_server(&self) {
+        self.server.store(true, Ordering::Release);
     }
     /// Whether Minecraft can be asked to leave its world for good.
     pub(crate) fn can_leave(&self) -> bool {

@@ -1144,7 +1144,7 @@ pub enum DebuggerResponse {
         session_id: String,
         link: MinecraftLinkState,
         /// The script packs of a connected game that doesn't have the wanted ones.
-        loaded_packs: Option<Vec<String>>,
+        loaded_packs: Option<Vec<DebuggerPlugin>>,
         /// A game has them, but its connection debugs another pack or belongs
         /// to another Salp process: it must join its world again.
         needs_rejoin: bool,

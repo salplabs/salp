@@ -60,8 +60,27 @@ describe('time series', () => {
     expect(plot.barIndex(1)).toBe(plot.indices[15])
     // Pointing near a spike finds it, even where a pixel covers 30 ticks.
     plot.prepare(buffer.snapshot(), 'stacked-line', 80)
-    expect(plot.tickAt(buffer.snapshot(), 0.055, 80, false)).toBe(123)
+    expect(plot.tickAt(buffer.snapshot(), 0.055, 80, 'stacked-line')).toBe(123)
     expect(plot.positionOf(buffer.snapshot(), 123, false)).toBeCloseTo(123 / 2399)
+    // So does pointing near a drop, such as in the frame rate.
+    // The level may change later, and another line may run above it.
+    for (const [before, after, outlier] of [
+      [60, 60, 5],
+      [60, 20, 25],
+      [5, 40, 30],
+      [5, 40, 50]
+    ] as const) {
+      const rate = new TimeSeriesBuffer(2400)
+      const values: number[] = Array.from({ length: 2400 }, (_, tick) =>
+        tick < 600 ? before : after
+      )
+      values[123] = outlier
+      rate.write(2399, [
+        { label: 'Above', values: Array(2400).fill(100) },
+        { label: 'FPS', values }
+      ])
+      expect(new SeriesPlot(2400).tickAt(rate.snapshot(), 0.055, 80, 'line')).toBe(123)
+    }
     const view = render(() => (
       <TimeSeriesChart
         title="Duration"
