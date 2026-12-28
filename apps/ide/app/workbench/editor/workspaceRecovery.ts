@@ -3,7 +3,7 @@ import type { EditorGroup } from './ideGroups'
 import type { EditorRecoveryDraft, SerializedEditorTab } from './editorTabRecovery'
 import type { SerializedTabState } from './tabState'
 import type { SerializedTabGroup } from './tabGroups'
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { createIndexedRecoveryStorage, uniqueRevision } from './indexedRecoveryStorage'
 
 export type RecoveryDraft = EditorRecoveryDraft
 
@@ -48,8 +48,16 @@ type RecoveryRecord = {
 /** update must read, transform, and replace a record in one transaction. */
 export type WorkspaceRecoveryStorage = {
   read(projectKey: string): Promise<unknown>
-  /** An undefined result keeps the current record without writing. */
-  update(projectKey: string, change: (stored: unknown) => unknown): Promise<void>
+  /**
+   * An undefined result keeps the current record without writing. The drafts that
+   * `change` gets may lack their contents, which it can only move along, unless it
+   * asks for them.
+   */
+  update(
+    projectKey: string,
+    change: (stored: unknown) => unknown,
+    options?: { withContents: boolean }
+  ): Promise<void>
   retainWriter?(writerId: string): Promise<() => void | Promise<void>>
   /** Lock a sole inactive writer only if the journal still matches the last read. */
   adoptWriter?(projectKey: string, writerId: string): Promise<(() => Promise<void>) | null>
@@ -57,16 +65,7 @@ export type WorkspaceRecoveryStorage = {
   claimWriter?(writerId: string, claim: () => Promise<void>): Promise<boolean>
 }
 
-const DATABASE = STORAGE_AREAS.workspaceRecovery.path
-const STORE = 'workspaces'
 const LEGACY_WRITER = 'legacy-v1'
-
-function uniqueRevision(): string {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-  const bytes = new Uint8Array(16)
-  globalThis.crypto.getRandomValues(bytes)
-  return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
-}
 
 function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRecoverySnapshot {
   if (!value || typeof value !== 'object') return false
@@ -133,126 +132,6 @@ function mergeSnapshots(writers: RecoveryWriter[]): WorkspaceRecoverySnapshot | 
   )
   const latest = ordered[ordered.length - 1]!.snapshot
   return { ...latest, drafts: ordered.flatMap(writer => writer.snapshot.drafts) }
-}
-
-/** A separate database keeps draft upgrades independent of project catalogs. */
-function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
-  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
-  let cachedDb: Promise<IDBDatabase> | null = null
-  function open(): Promise<IDBDatabase> {
-    if (typeof indexedDB === 'undefined')
-      return Promise.reject(new Error('Draft recovery storage is unavailable.'))
-    if (cachedDb) return cachedDb
-    const pending = new Promise<IDBDatabase>((resolve, reject) => {
-      // Older clients use database version 1 and blind whole-workspace puts.
-      // Prevent those clients from erasing the writer records after upgrade.
-      const request = indexedDB.open(DATABASE, 2)
-      let abandoned = false
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains(STORE))
-          request.result.createObjectStore(STORE, { keyPath: 'projectKey' })
-      }
-      request.onerror = () =>
-        reject(request.error ?? new Error('Could not open draft recovery storage.'))
-      request.onblocked = () => {
-        abandoned = true
-        reject(new Error('Another Salp window is blocking draft recovery storage.'))
-      }
-      request.onsuccess = () => {
-        if (abandoned) {
-          request.result.close()
-          return
-        }
-        const db = request.result
-        const release = () => {
-          if (cachedDb === pending) cachedDb = null
-        }
-        db.onclose = release
-        db.onversionchange = () => {
-          release()
-          db.close()
-        }
-        resolve(db)
-      }
-    }).catch(error => {
-      if (cachedDb === pending) cachedDb = null
-      throw error
-    })
-    cachedDb = pending
-    return pending
-  }
-  return {
-    async read(projectKey) {
-      const database = await open()
-      return new Promise((resolve, reject) => {
-        const transaction = database.transaction(STORE, 'readonly')
-        const request = transaction.objectStore(STORE).get(projectKey)
-        transaction.oncomplete = () => resolve(request.result)
-        transaction.onerror = () =>
-          reject(transaction.error ?? new Error('Could not read workspace recovery.'))
-        transaction.onabort = () =>
-          reject(transaction.error ?? new Error('Workspace recovery read was aborted.'))
-      })
-    },
-    async update(projectKey, change) {
-      const database = await open()
-      await new Promise<void>((resolve, reject) => {
-        const transaction = database.transaction(STORE, 'readwrite')
-        let failure: unknown
-        const records = transaction.objectStore(STORE)
-        const request = records.get(projectKey)
-        request.onsuccess = () => {
-          try {
-            const next = change(request.result)
-            if (next !== undefined) records.put(next)
-          } catch (cause) {
-            failure = cause
-            transaction.abort()
-          }
-        }
-        transaction.oncomplete = () => resolve()
-        transaction.onerror = () =>
-          reject(failure ?? transaction.error ?? new Error('Could not save workspace recovery.'))
-        transaction.onabort = () =>
-          reject(failure ?? transaction.error ?? new Error('Workspace recovery write was aborted.'))
-      })
-    },
-    async retainWriter(writerId) {
-      if (!locks) return () => {}
-      return await new Promise<() => void | Promise<void>>((resolve, reject) => {
-        // The browser releases this lock when its window closes or crashes.
-        // A fresh store always gets a fresh UUID, including duplicated tabs.
-        void locks
-          .request(`salp-recovery-writer:${writerId}`, async () => {
-            await new Promise<void>(release => {
-              resolve(release)
-            })
-          })
-          .catch(reject)
-      })
-    },
-    async claimWriter(writerId, claim) {
-      // Without a liveness primitive, preserving an old copy is safer than
-      // claiming a journal that another window might still need.
-      if (!locks) return false
-      let acquired = false
-      try {
-        return await locks.request(
-          `salp-recovery-writer:${writerId}`,
-          { ifAvailable: true },
-          async lock => {
-            if (lock === null) return false
-            acquired = true
-            await claim()
-            return true
-          }
-        )
-      } catch (cause) {
-        if (acquired) throw cause
-        return false
-      }
-    }
-  }
 }
 
 /** Each window publishes its own copy and only claims inactive, unchanged copies it loaded. */
@@ -325,7 +204,7 @@ export function createWorkspaceRecoveryStore(
           return claim(ids.slice(1), acquired)
         }
         const revision = uniqueRevision()
-        await storage.update(projectKey, (stored): RecoveryRecord | undefined => {
+        const adopt = (stored: unknown): RecoveryRecord | undefined => {
           const current = readWriters(stored, projectKey)
           snapshot = mergeSnapshots(current)
           const moved = current.filter(
@@ -343,7 +222,8 @@ export function createWorkspaceRecoveryStore(
               { writerId, revision, snapshot: ownSnapshot }
             ]
           }
-        })
+        }
+        await storage.update(projectKey, adopt, { withContents: true })
       }
       await claim([...observed.keys()], new Set())
       return snapshot
@@ -397,10 +277,7 @@ export function createWorkspaceRecoveryStore(
 export { isRecoveryPath as validRecoveryPath } from './editorTabRecovery'
 
 export function sameRecoveryBytes(left: Uint8Array | null, right: Uint8Array | null): boolean {
-  return (
-    left !== null &&
-    right !== null &&
-    left.length === right.length &&
-    left.every((value, index) => value === right[index])
-  )
+  if (left === null || right === null || left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
+  return true
 }

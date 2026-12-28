@@ -104,24 +104,23 @@ export class TabHost {
     this.pinConfiguredTab = pin
   }
 
+  /** Runs for every edit, so it leaves at the flag that nearly all tabs have already lost. */
   private pinResourceViews(resource: AnyEditorResource): void {
-    const views = new Map(
-      [...this.tabs(), ...[...this.instances.values()].map(instance => instance.tab)].map(tab => [
-        tab.id,
-        tab
-      ])
+    for (const tab of this.tabs()) if (tab.preview) this.pinResourceView(tab, resource)
+    for (const { tab } of this.instances.values())
+      if (tab.preview) this.pinResourceView(tab, resource)
+  }
+
+  private pinResourceView(tab: IdeTab, resource: AnyEditorResource): void {
+    if (!isEditableTab(tab)) return
+    if (
+      !this.instances.get(tab.id)?.resources.includes(resource) &&
+      !this.dormantResources(tab).includes(resource)
     )
-    for (const tab of views.values()) {
-      if (!isEditableTab(tab)) continue
-      if (
-        !this.instances.get(tab.id)?.resources.includes(resource) &&
-        !this.dormantResources(tab).includes(resource)
-      )
-        continue
-      // Before the flag changes, so that the layout notices.
-      this.pinConfiguredTab?.(tab.id)
-      tab.preview = false
-    }
+      return
+    // Before the flag changes, so that the layout notices.
+    this.pinConfiguredTab?.(tab.id)
+    tab.preview = false
   }
 
   configureRegistry(registry: EditorDefinitionRegistry): void {

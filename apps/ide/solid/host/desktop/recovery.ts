@@ -51,9 +51,9 @@ export function recoveryStorage(
   // Reuse a load for the immediately following claim. The revision is checked
   // on disk even when the record came from launch prewarming.
   let loaded: { key: string; journal: Journal } | undefined
-  // Reuse the last immutable frame across checkpoints. A revision mismatch
-  // always falls through to a fresh read and merge.
-  let saved: { key: string; revision: string; frame: Uint8Array } | undefined
+  // Reuse the last record across checkpoints, which only move what others wrote in it.
+  // A revision mismatch always falls through to a fresh read and merge.
+  let saved: { key: string; journal: Journal } | undefined
   function decode(key: string, stored: { revision: string; frame: Uint8Array }): Journal {
     const decoded = decodeFrame<{ record: unknown }>(stored.frame)
     if (!Object.hasOwn(decoded, 'record')) throw new Error('Invalid recovery journal')
@@ -82,16 +82,19 @@ export function recoveryStorage(
     },
     async update(key, change) {
       let journal = loaded?.key === key ? loaded.journal : undefined
-      if (saved?.key === key) journal = decode(key, saved)
+      if (saved?.key === key) journal = saved.journal
       loaded = saved = undefined
       for (let attempt = 0; attempt < 8; attempt++) {
         journal ??= await read(key)
         const next = change(journal.record)
         if (next === undefined) return
-        const frame = encodeRecord(next)
-        const revision = await native.writeNativeWorkspaceRecovery(key, frame, journal.revision)
+        const revision = await native.writeNativeWorkspaceRecovery(
+          key,
+          encodeRecord(next),
+          journal.revision
+        )
         if (revision) {
-          saved = { key, revision, frame }
+          saved = { key, journal: { revision, record: next } }
           return
         }
         journal = undefined
