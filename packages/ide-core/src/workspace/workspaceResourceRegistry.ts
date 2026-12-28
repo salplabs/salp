@@ -222,8 +222,14 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     })
   }
 
+  /** Rarely so, and every edit asks. */
+  private hasUnreferenced(): boolean {
+    for (const entry of this.ownedEntries.keys()) if (entry.references <= 0) return true
+    return false
+  }
+
   private collectUnreferenced(): void {
-    if (this.collecting) return
+    if (this.collecting || !this.hasUnreferenced()) return
     this.collecting = true
     try {
       const byResource = new Map(

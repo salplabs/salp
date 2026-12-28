@@ -66,7 +66,7 @@ export class Row {
   readonly ranges: (AbstractRange | null)[] = []
   paintedText = ''
   hasPaintedLabels = false
-  /** Which preparation by the surface is current. Painting sets it to 0. */
+  /** Which preparation by the surface is current, or 0 since what it shows has changed. */
   prepared = 0
 
   /** Its line number, if the page shows it. */
@@ -95,6 +95,7 @@ export class Row {
 
   setText(text: string): void {
     this.text = text
+    this.prepared = 0
     this.measurable = MEASURABLE.test(text)
     this.hasTabs = text.includes('\t')
     this.isJoined = !this.measurable && JOINED.test(text)
@@ -104,7 +105,9 @@ export class Row {
   }
 
   clearLabels(): void {
+    if (this.labels === NO_LABELS) return
     this.labels = NO_LABELS
+    this.prepared = 0
   }
 
   /** The column of an offset in the text, in front of labels at that place or `behind` them. */

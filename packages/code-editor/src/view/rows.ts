@@ -299,6 +299,7 @@ export class Rows {
       return
     }
     const content = text.slice(row.from, lineStart + end)
+    if (start !== row.start) row.prepared = 0
     if (content !== row.text) row.setText(content)
     row.stale = false
     row.length = length
@@ -340,7 +341,8 @@ export class Rows {
       if (count) swapRuns()
     }
     const to = row.from + text.length
-    for (const colors of this.colors) {
+    for (let at = 0; at < this.colors.length; at++) {
+      const colors = this.colors[at]!
       marks.clear()
       colors.collect(row.from, to, marks)
       if (!marks.length) continue
@@ -363,22 +365,34 @@ export class Rows {
     row.clearLabels()
     const isFolded = row.endsLine && !!this.options.hiddenBelow?.(row.line)
     if (!this.labels.length && !isFolded) return
-    const found: { offset: number; label: Label }[] = []
-    for (const set of this.labels) {
+    const labels: Label[] = []
+    const offsets: number[] = []
+    for (let which = 0; which < this.labels.length; which++) {
+      const set = this.labels[which]!
       marks.clear()
       set.collect(row.from, to, marks)
       for (let index = 0; index < marks.length; index++) {
         const at = marks.from[index]!
         // At a wrap, the row below shows the label.
-        if (at >= row.from && (at < to || row.endsLine))
-          found.push({ offset: at - row.from, label: set.labels[marks.value[index]!]! })
+        if (at < row.from || (at >= to && !row.endsLine)) continue
+        // Those of one set are in order already.
+        let place = offsets.length
+        for (; place > 0 && offsets[place - 1]! > at - row.from; place--) {
+          offsets[place] = offsets[place - 1]!
+          labels[place] = labels[place - 1]!
+        }
+        offsets[place] = at - row.from
+        labels[place] = set.labels[marks.value[index]!]!
       }
     }
-    if (isFolded) found.push({ offset: row.text.length, label: FOLD_LABEL })
-    if (!found.length) return
-    found.sort((a, b) => a.offset - b.offset)
-    row.labels = found.map(({ label }) => label)
-    row.labelOffsets = found.map(({ offset }) => offset)
+    if (isFolded) {
+      offsets.push(row.text.length)
+      labels.push(FOLD_LABEL)
+    }
+    if (!labels.length) return
+    row.labels = labels
+    row.labelOffsets = offsets
+    row.prepared = 0
     // Runs are split at labels, so that the page can put them in between.
     spareRuns.reset()
     let label = 0
@@ -387,8 +401,8 @@ export class Rows {
     for (let index = 0; index < runs.length; index++) {
       const role = runRole(runs.data[index]!)
       const end = runEnd(runs.data[index]!)
-      for (; label < found.length && found[label]!.offset < end; label++) {
-        const { offset } = found[label]!
+      for (; label < offsets.length && offsets[label]! < end; label++) {
+        const offset = offsets[label]!
         if (offset > start) spareRuns.push((start = offset), role | flag)
         flag = AFTER_LABEL
       }
@@ -396,7 +410,7 @@ export class Rows {
       flag = 0
     }
     // A label at the very end has an empty run.
-    if (label < found.length) spareRuns.push(start, AFTER_LABEL)
+    if (label < offsets.length) spareRuns.push(start, AFTER_LABEL)
     const under = runs
     runs = spareRuns
     spareRuns = under

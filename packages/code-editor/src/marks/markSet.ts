@@ -344,6 +344,7 @@ export class MarkSet {
 
 /** Whether a position lies within deleted text. */
 function isDeleted(position: number, changes: Changes): boolean {
-  for (const { from, to } of changes) if (from < position && position < to) return true
+  for (let index = 0; index < changes.length; index++)
+    if (changes[index]!.from < position && position < changes[index]!.to) return true
   return false
 }

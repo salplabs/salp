@@ -86,6 +86,12 @@ export class TokenRuns {
     this.length = length
   }
 
+  equals({ data, length }: TokenRuns): boolean {
+    if (length !== this.length) return false
+    for (let index = 0; index < length; index++) if (this.data[index] !== data[index]) return false
+    return true
+  }
+
   /**
    * Becomes other runs with some of their characters in new roles. Call it with sorted ranges, and
    * then {@link endOverlay}.

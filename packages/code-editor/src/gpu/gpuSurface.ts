@@ -27,6 +27,8 @@ const HIDDEN = -32_768
 const TAB = 9
 const SPACE = 32
 const ZERO = 48
+/** In the largest line number. */
+const MOST_DIGITS = 10
 
 /** The clusters of a row whose characters differ in width. */
 interface RowLayout {
@@ -98,7 +100,12 @@ export class GpuSurface implements Surface {
     lineHeight: 20,
     tabSize: 4
   }
-  private layouts = new WeakMap<Row, RowLayout>()
+  /** By slot, for rows whose characters differ in width. */
+  private readonly layouts: (RowLayout | undefined)[] = []
+  /** Where the digits of line numbers go, from the last one, and the place in a pixel of each. */
+  private readonly digitLefts = new Int32Array(MOST_DIGITS)
+  private readonly digitPlaces = new Int32Array(MOST_DIGITS)
+  private digitsRight = NaN
   private host: HTMLElement | undefined
   /** Colors that are not in the palette, by their CSS. */
   private readonly colors = new Map<string, number>()
@@ -141,7 +148,8 @@ export class GpuSurface implements Surface {
     this.atlas = useAtlas(this.gpu, getComputedStyle(host), metrics.lineHeight, scale)
     if (old) releaseAtlas(this.gpu, old)
     // Widths and glyphs depend on the font.
-    this.layouts = new WeakMap()
+    this.layouts.length = 0
+    this.digitsRight = NaN
     this.generation++
     const settings = new Float32Array(SETTINGS_SIZE / 4)
     settings[0] = element.width
@@ -206,16 +214,25 @@ export class GpuSurface implements Surface {
   }
 
   number(value: number, right: number, top: number, color: number): void {
-    const { atlas } = this
-    const advance = this.metrics.charWidth * this.scale
+    if (right !== this.digitsRight) this.placeDigits(right)
+    const { atlas, digitLefts, digitPlaces } = this
     const y = Math.round(top * this.scale)
-    for (let x = right * this.scale - advance; value > 0; x -= advance) {
-      const place = Math.round(x * SUBPIXELS)
-      const digit = value % 10
-      const glyph = atlas.character(ZERO + digit, place % SUBPIXELS)
-      const left = Math.floor(place / SUBPIXELS) + GLYPH_OFFSET
-      if (glyph) this.addBox(left, y, glyphWidth(glyph), atlas.height, glyph, color)
-      value = (value - digit) / 10
+    for (let index = 0; value > 0; index++) {
+      const next = Math.floor(value / 10)
+      const glyph = atlas.character(ZERO + value - next * 10, digitPlaces[index]!)
+      if (glyph) this.addBox(digitLefts[index]!, y, glyphWidth(glyph), atlas.height, glyph, color)
+      value = next
+    }
+  }
+
+  /** The numbers of all lines end at the same place. */
+  private placeDigits(right: number): void {
+    this.digitsRight = right
+    const advance = this.metrics.charWidth * this.scale
+    for (let index = 0; index < MOST_DIGITS; index++) {
+      const place = Math.round((right * this.scale - advance * (index + 1)) * SUBPIXELS)
+      this.digitLefts[index] = Math.floor(place / SUBPIXELS) + GLYPH_OFFSET
+      this.digitPlaces[index] = place & (SUBPIXELS - 1)
     }
   }
 
@@ -295,12 +312,16 @@ export class GpuSurface implements Surface {
     const { offsets, lefts } = this.layoutOf(row)
     const { charWidth } = this.metrics
     let index = 0
-    while (index + 1 < offsets.length && offsets[index + 1]! <= offset) index++
+    for (let high = offsets.length - 1; index < high;) {
+      const middle = (index + high + 1) >> 1
+      if (offsets[middle]! <= offset) index = middle
+      else high = middle - 1
+    }
     let left = lefts[index]!
     // The caret goes in front of labels.
-    row.labels.forEach((label, at) => {
-      if (row.labelOffsets[at] === offsets[index]) left -= labelColumns(label) * charWidth
-    })
+    const { labels, labelOffsets } = row
+    for (let at = 0; at < labels.length; at++)
+      if (labelOffsets[at] === offsets[index]) left -= labelColumns(labels[at]!) * charWidth
     return left
   }
 
@@ -478,7 +499,7 @@ export class GpuSurface implements Surface {
   }
 
   private layoutOf(row: Row): RowLayout {
-    const known = this.layouts.get(row)
+    const known = this.layouts[row.slot]
     if (known?.text === row.text && known.labels === row.labels) return known
     const { charWidth, tabSize } = this.metrics
     const clusters: string[] = []
@@ -510,7 +531,7 @@ export class GpuSurface implements Surface {
       offsets: Int32Array.from(offsets),
       lefts: Float64Array.from(lefts)
     }
-    this.layouts.set(row, layout)
+    this.layouts[row.slot] = layout
     return layout
   }
 }

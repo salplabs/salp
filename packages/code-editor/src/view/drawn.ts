@@ -66,7 +66,6 @@ export class SurfacePainter implements Painter {
   constructor(private readonly page: Painter) {}
 
   paint(row: Row, runs: TokenRuns, composing: boolean): void {
-    row.prepared = 0
     // Another painter would replace the node that an IME edits.
     if (composing ? row.isPageDrawn : row.isJoined) {
       if (composing && !this.page.keepsNodes) return
@@ -76,7 +75,10 @@ export class SurfacePainter implements Painter {
     }
     if (row.isPageDrawn) this.setPageDrawn(row, false)
     if (row.element.parentNode) row.nodes[0] = writeText(row, composing)
+    // Marks are often set again as they were, which leaves the glyphs on the GPU as they are.
+    if (row.painted.equals(runs)) return
     row.painted.copy(runs)
+    row.prepared = 0
   }
 
   clear(row: Row): void {
@@ -93,8 +95,9 @@ export class SurfacePainter implements Painter {
   }
 }
 
-function empty({ painted, nodes, element }: Row): void {
-  painted.reset()
-  nodes.length = 0
-  element.textContent = ''
+function empty(row: Row): void {
+  row.painted.reset()
+  row.nodes.length = 0
+  row.element.textContent = ''
+  row.prepared = 0
 }

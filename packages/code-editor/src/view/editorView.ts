@@ -152,7 +152,8 @@ export class EditorView {
   private icons!: Boxes
   /** Marks that are shown as boxes. */
   private readonly markSets: MarkSet[] = []
-  private readonly markVersions = new Map<MarkSet, number>()
+  /** The versions of all marks in rows added up. They only ever grow. */
+  private markVersions = 0
   private readonly marks = new MarkBuffer()
   private readonly blocks: Blocks
   private blinkTimer = 0
@@ -376,7 +377,6 @@ export class EditorView {
       untrack()
       list.splice(list.indexOf(marks), 1)
       marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
-      this.markVersions.delete(marks)
       this.rows.isOutdated = true
       this.requestRender()
     }
@@ -1010,13 +1010,13 @@ export class EditorView {
   private hadBrackets = false
 
   private checkMarks(): void {
-    const { markVersions, rows } = this
-    for (const list of [rows.colors, rows.labels])
-      for (const marks of list)
-        if (markVersions.get(marks) !== marks.version) {
-          markVersions.set(marks, marks.version)
-          rows.isOutdated = true
-        }
+    const { colors, labels } = this.rows
+    let versions = 0
+    for (let index = 0; index < colors.length; index++) versions += colors[index]!.version
+    for (let index = 0; index < labels.length; index++) versions += labels[index]!.version
+    if (versions === this.markVersions) return
+    this.markVersions = versions
+    this.rows.isOutdated = true
   }
 
   private updateColumns(): void {
@@ -1213,7 +1213,8 @@ export class EditorView {
     const { all } = rows
     const visibleFrom = all[plan.firstVisible]!.from
     const visibleTo = all[plan.lastVisible]!.from + all[plan.lastVisible]!.text.length
-    for (const set of this.markSets) {
+    for (let at = 0; at < this.markSets.length; at++) {
+      const set = this.markSets[at]!
       if (!set.length) continue
       marks.clear()
       set.collect(visibleFrom, visibleTo, marks)
@@ -1357,7 +1358,9 @@ export class EditorView {
     const { plan, over, lineHeight } = this
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = this.rows.all[index]!
-      for (const offset of row.unusual) {
+      const { unusual } = row
+      for (let at = 0; at < unusual.length; at++) {
+        const offset = unusual[at]!
         const left = this.xOf(row, offset)
         const width = Math.max(3, this.xOf(row, offset + 1) - left)
         over.place(UNUSUAL_PAINT, left, this.onCanvas(this.rowTop(row)) + 2, width, lineHeight - 4)

@@ -44,7 +44,9 @@ export function invertChanges(before: Text, changes: Changes): Changes {
  */
 export function mapPosition(position: number, changes: Changes, side: -1 | 1): number {
   let shift = 0
-  for (const { from, to, insert } of changes) {
+  // Runs for every mark near an edit, too rarely for an iterator to be optimized away.
+  for (let index = 0; index < changes.length; index++) {
+    const { from, to, insert } = changes[index]!
     if (from > position || (from === position && to > from)) break
     if (to > position || (to === position && side < 0))
       return from + shift + (side > 0 ? insert.length : 0)

@@ -62,46 +62,60 @@ function endOfString(text: string, from: number): number {
   return text.length
 }
 
+/** Behind the comment whose content starts at `from`, or -1 if it goes on in the next line. */
+function endOfComment(text: string, from: number): number {
+  const end = text.indexOf('*/', from)
+  return end === -1 ? -1 : end + 2
+}
+
 function tokenize(text: string, state: number, runs: TokenRuns): number {
+  const { length } = text
   let at = 0
-  let nextLine = CODE
-  const finish = (to: number, role: number) => {
+  // What the text starts in the middle of.
+  if (state !== CODE) {
+    const first = text.charCodeAt(0)
+    if (state === IN_STRING || state === ESCAPE) {
+      at = endOfString(text, state === ESCAPE ? 1 : 0)
+      runs.add(0, at, isKey(text, at) ? PROPERTY : STRING)
+    } else if (state === LINE_COMMENT || (state === SLASH && first === SLASH_CHAR)) {
+      at = length
+      runs.add(0, at, COMMENT)
+    } else if (state !== SLASH || first === ASTERISK) {
+      const end = state === STAR && first === SLASH_CHAR ? 1 : endOfComment(text, 0)
+      at = end < 0 ? length : end
+      runs.add(0, at, COMMENT)
+      if (end < 0) return BLOCK_COMMENT
+    }
+  }
+  while (at < length) {
+    const char = text.charCodeAt(at)
+    let to: number
+    let role: number
+    if (char === QUOTE) {
+      to = endOfString(text, at + 1)
+      role = isKey(text, to) ? PROPERTY : STRING
+    } else if (isWord(char)) {
+      to = at + 1
+      while (to < length && isWord(text.charCodeAt(to))) to++
+      role = isDigit(char) || (char < 48 && isDigit(text.charCodeAt(at + 1))) ? NUMBER : KEYWORD
+    } else if (char === SLASH_CHAR && text.charCodeAt(at + 1) === SLASH_CHAR) {
+      to = length
+      role = COMMENT
+    } else if (char === SLASH_CHAR && text.charCodeAt(at + 1) === ASTERISK) {
+      to = endOfComment(text, at + 2)
+      role = COMMENT
+      if (to < 0) {
+        runs.add(at, length, COMMENT)
+        return BLOCK_COMMENT
+      }
+    } else {
+      at++
+      continue
+    }
     runs.add(at, to, role)
     at = to
   }
-  const finishString = (contentFrom: number) => {
-    const end = endOfString(text, contentFrom)
-    finish(end, isKey(text, end) ? PROPERTY : STRING)
-  }
-  const finishBlockComment = (contentFrom: number) => {
-    const end = text.indexOf('*/', contentFrom)
-    if (end === -1) nextLine = BLOCK_COMMENT
-    finish(end === -1 ? text.length : end + 2, COMMENT)
-  }
-
-  const first = text.charCodeAt(0)
-  if (state === IN_STRING) finishString(0)
-  else if (state === ESCAPE) finishString(1)
-  else if (state === LINE_COMMENT || (state === SLASH && first === SLASH_CHAR))
-    finish(text.length, COMMENT)
-  else if (state === STAR && first === SLASH_CHAR) finish(1, COMMENT)
-  else if (state === BLOCK_COMMENT || state === STAR || (state === SLASH && first === ASTERISK))
-    finishBlockComment(0)
-
-  while (at < text.length) {
-    const char = text.charCodeAt(at)
-    if (char === QUOTE) finishString(at + 1)
-    else if (char === SLASH_CHAR && text.charCodeAt(at + 1) === SLASH_CHAR)
-      finish(text.length, COMMENT)
-    else if (char === SLASH_CHAR && text.charCodeAt(at + 1) === ASTERISK) finishBlockComment(at + 2)
-    else if (isWord(char)) {
-      let end = at + 1
-      while (end < text.length && isWord(text.charCodeAt(end))) end++
-      const isNumber = isDigit(char) || (char < 48 && isDigit(text.charCodeAt(at + 1)))
-      finish(end, isNumber ? NUMBER : KEYWORD)
-    } else at++
-  }
-  return nextLine
+  return CODE
 }
 
 /** JSON with comments, as Minecraft reads it. */
