@@ -14,12 +14,20 @@ pub(crate) struct Strings {
 }
 
 impl Strings {
-    pub fn collect(doc: &JsonDocument, rules: &EmbeddedLanguages) -> Self {
+    pub fn collect(
+        doc: &JsonDocument,
+        rules: &EmbeddedLanguages,
+        selection: std::ops::Range<usize>,
+    ) -> Self {
         let mut strings = Self::default();
         let mut bytes = Vec::new();
         let mut scratch = String::new();
         let mut molang = salp_molang::parser::ExpressionFormatter::default();
         rules.walk(doc, |hit, rule| {
+            let span = hit.node.span();
+            if (span.start as usize) < selection.start || span.end as usize > selection.end {
+                return;
+            }
             let language = match rule {
                 EmbeddedRule::Molang { .. } => ScriptLanguage::Molang,
                 EmbeddedRule::Mcfunction { .. } => ScriptLanguage::Command,
@@ -191,6 +199,9 @@ mod tests {
     fn script_edits_only_static_arguments() {
         let source = r#"const untouched = 'say  hi';
 const logger = { runCommand(s) { console.log(s); } }; logger.runCommand("keep  spaces");
+class Logger { runCommand(s) { console.log(s); } }
+new Logger().runCommand("keep  spaces");
+function f() { const player = {}; }
 class Local { #runCommand(s) {} f() { this.#runCommand('tag  @s add demo'); } }
 player.runCommand('tag  @s   add  demo');
 player.runCommandAsync("say  \"hello  world\"  ");

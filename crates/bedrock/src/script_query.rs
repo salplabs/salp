@@ -1013,7 +1013,7 @@ fn compile_name(constraint: Option<&NameConstraint>) -> NameTest {
 
 struct QueryCollector<'a, F> {
     program: &'a CompiledScriptQueries,
-    objects: Option<salp_language_analysis::LocalObjects<'a>>,
+    objects: Option<salp_language_analysis::LocalObjects>,
     hit: F,
 }
 

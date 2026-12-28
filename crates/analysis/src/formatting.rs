@@ -47,7 +47,7 @@ pub(crate) fn format_json(
 ) -> String {
     let tokens = order::ordered(document, tokens);
     if let Some(rules) = rules {
-        let strings = embedded::Strings::collect(document, &rules);
+        let strings = embedded::Strings::collect(document, &rules, 0..usize::MAX);
         if !strings.is_empty() {
             return salp_json::format_jsonc_with_strings(
                 document,

@@ -220,3 +220,21 @@ fn embedded_formatting_reaches_scripts_and_selected_literals() {
         }
     }
 }
+
+#[test]
+fn embedded_range_keeps_adjacent_expressions_on_the_same_line() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/BP/animations/a.json";
+    let source = r#"{"animations":{"animation.a":{"timeline":{"0":["v.x=1;","v.y=2;"]}}}}"#;
+    server.handle(notification(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"json","version":1,"text":source}}),
+    ));
+    let start = source.find("\"v.x").unwrap();
+    let result=server.handle(request(2,"textDocument/rangeFormatting",json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true},"range":{"start":{"line":0,"character":start},"end":{"line":0,"character":start+8}}})));
+    let text = result[0]["result"][0]["newText"].as_str().unwrap();
+    assert!(
+        text.contains("v.x = 1;") && text.contains("v.y=2;"),
+        "{text}"
+    );
+}

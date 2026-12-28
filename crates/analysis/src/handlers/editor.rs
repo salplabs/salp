@@ -148,7 +148,14 @@ impl Analysis {
                             )
                         })
                         .flatten()
-                        .map(|rules| crate::formatting::embedded::Strings::collect(doc, &rules));
+                        .map(|rules| {
+                            crate::formatting::embedded::Strings::collect(
+                                doc,
+                                &rules,
+                                index.offset(d.text.len(), params.range.start)
+                                    ..index.offset(d.text.len(), params.range.end),
+                            )
+                        });
                     let replacement = |offset| strings.as_ref().and_then(|s| s.get(offset));
                     return range_format_edit_with_index(
                         &d.text,
