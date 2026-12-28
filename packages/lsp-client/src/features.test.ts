@@ -16,8 +16,9 @@ import type {
   ServerCapabilities
 } from 'vscode-languageserver-protocol'
 import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vite-plus/test'
+import cases from '../../../crates/json/src/fuzzy_cases.json'
 import { LanguageClient, type AttachOptions, type LanguageHost } from '.'
-import { matchOffsets } from './matching'
+import { matchOffsets, matchScore } from './matching'
 import { Popup } from './popup'
 import { TestServer } from './testServer'
 
@@ -319,6 +320,21 @@ it('marks the characters of a name that were typed', () => {
   expect(matchOffsets('minecraft:addrider', 'add')).toEqual([10, 11, 12])
   expect(matchOffsets('getBlockState', 'gbs')).toEqual([0, 3, 8])
   expect(matchOffsets('getBlockState', 'xyz')).toEqual([])
+  expect(matchOffsets('format_version', 'fvr')).toEqual([0, 7, 9])
+  expect(matchOffsets('on_interact', 'c')).toEqual([9])
+})
+
+it('finds and orders names like the server', () => {
+  const score = (name: string, typed: string) =>
+    matchScore(name, name.toLowerCase(), typed, typed.toLowerCase())
+  for (const { typed, found, missed } of cases) {
+    const scores = found.map(name => score(name, typed))
+    expect(Math.min(...scores), typed).toBeGreaterThanOrEqual(0)
+    expect(scores, typed).toEqual([...new Set(scores)].sort((a, b) => b - a))
+    for (const name of missed) expect(score(name, typed), `${typed} ${name}`).toBe(-1)
+    // Typing on only narrows a list.
+    for (const name of found) expect(score(name, typed.slice(0, -1))).toBeGreaterThanOrEqual(0)
+  }
 })
 
 it('changes only the white space that a formatter changed', async () => {

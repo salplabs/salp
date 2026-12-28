@@ -1,7 +1,7 @@
 //! Import argument completion is scoped to the executable header and uses the
 //! same paths as the project index; no filesystem reads are needed in WASM.
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, TextEdit};
-use salp_json::transformer::TransformerTokenKind;
+use salp_json::{transformer::TransformerTokenKind, FuzzyQuery};
 
 use crate::{analysis::Analysis, features::CompletionRequest};
 
@@ -97,15 +97,16 @@ pub(crate) fn completions(
     let current = analysis.relative_path(request.uri)?;
     let directory = super::locale_directory(&current);
     let index = analysis.project_index_handle(request.uri)?;
+    let query = FuzzyQuery::new(&prefix);
     let mut items = Vec::new();
     for path in index
         .paths()
         .filter(|path| path.ends_with(".lang") && *path != current)
     {
         let relative = relative_import(directory, path);
-        if !relative.starts_with(&prefix) {
+        let Some(score) = query.score(&relative) else {
             continue;
-        }
+        };
         let insert = match quote {
             Some(b'"') => {
                 let quoted = serde_json::to_string(&relative).ok()?;
@@ -123,7 +124,7 @@ pub(crate) fn completions(
             }
             None => relative.clone(),
         };
-        items.push(CompletionItem {
+        let item = CompletionItem {
             label: relative,
             kind: Some(CompletionItemKind::FILE),
             text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
@@ -135,10 +136,11 @@ pub(crate) fn completions(
                 insert,
             ))),
             ..Default::default()
-        });
+        };
+        items.push((score, item));
     }
-    items.sort_by(|a, b| a.label.cmp(&b.label));
-    Some(items)
+    items.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.label.cmp(&y.label)));
+    Some(items.into_iter().map(|(_, item)| item).collect())
 }
 
 fn relative_import(directory: &str, path: &str) -> String {

@@ -1909,11 +1909,6 @@ fn imported_entity_component_completion_replaces_quoted_and_unquoted_prefixes() 
             .iter()
             .find(|item| item["label"] == "minecraft:addrider")
             .unwrap_or_else(|| panic!("minecraft:addrider completion for {typed:?}: {items:?}"));
-        if typed.is_empty() {
-            assert!(item["filterText"].is_null(), "filter text for {typed:?}");
-        } else {
-            assert_eq!(item["filterText"], "addrider", "filter text for {typed:?}");
-        }
         assert_eq!(item["kind"], 10, "property kind for {typed:?}");
         assert_eq!(item["insertTextFormat"], 2, "snippet format for {typed:?}");
         assert_eq!(

@@ -122,7 +122,7 @@ fn controllers_offer_the_names_of_the_entities_that_run_them() {
         offered(
             &shared,
             CONTROLLER,
-            &controller(r#""animations":[{"sm|":"query.is_moving"}]"#)
+            &controller(r#""animations":[{"sma|":"query.is_moving"}]"#)
         ),
         [(
             "smash".to_owned(),

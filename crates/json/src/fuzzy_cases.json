@@ -1,0 +1,40 @@
+[
+  {
+    "typed": "c",
+    "found": [
+      "cooldown",
+      "minecraft:custom_hit_test",
+      "cooldown_after_being_attacked",
+      "add_color",
+      "interact_text",
+      "on_interact",
+      "particle_on_start"
+    ],
+    "missed": ["hurt_item", "spawn_items"]
+  },
+  {
+    "typed": "te",
+    "found": ["test", "minecraft:tempt", "interact_text", "hurt_item", "tame", "minecraft:tame"],
+    "missed": ["cooldown", "set", "add_tame"]
+  },
+  {
+    "typed": "sw",
+    "found": ["swim", "slowness_with", "demo:seal_wound", "answer", "slow"],
+    "missed": ["wounds", "is_slow"]
+  },
+  {
+    "typed": "for",
+    "found": ["format_version", "waitFor", "find_origin", "before", "favor"],
+    "missed": ["of_her", "fog"]
+  },
+  {
+    "typed": "fvr",
+    "found": ["f_v_r", "find_var_range", "format_version"],
+    "missed": ["version", "is_favor"]
+  },
+  { "typed": "tprt", "found": ["teleport"], "missed": ["tp"] },
+  { "typed": "gBS", "found": ["getBlockState", "garbage_slots"], "missed": ["get_state"] },
+  { "typed": "add", "found": ["Add", "minecraft:addrider", "ladder"], "missed": ["and"] },
+  { "typed": "demo:se", "found": ["demo:seal", "demo:a_seal"], "missed": ["other:seal"] },
+  { "typed": "é", "found": ["Éclair", "café"], "missed": ["eclair"] }
+]
