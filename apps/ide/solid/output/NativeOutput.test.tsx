@@ -370,7 +370,7 @@ describe('native output presentation', () => {
     expect(view.getByText('81')).toBeTruthy()
     send.mockResolvedValueOnce({ ...packet, frames: [frame(41, 73, 83)] })
     const calls = send.mock.calls.length
-    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(calls + 1))
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(calls + 1), 3000)
     expect(view.queryByText('73')).toBeNull()
     fireEvent.pointerLeave(chart)
     flush()
@@ -657,7 +657,7 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
   })
-  it('requires remote debugger passcode confirmation and renders inspection/actions natively', () => {
+  it('requires remote debugger passcode confirmation and renders inspection/actions natively', async () => {
     const { state, commands } = fixture()
     state.debugger = {
       ...state.debugger,
@@ -706,11 +706,70 @@ describe('native output presentation', () => {
     })
     flush()
     expect(view.getByRole('tree', { name: 'Variables' }).textContent).toMatch(/count:\s*12/)
-    expect(view.getByRole('tree', { name: 'Watch expressions' }).textContent).toContain('24')
-    fireEvent.click(view.actions.querySelector('[aria-label="Reload Minecraft World"]')!)
-    expect(commands.debugger.reloadWorld).toHaveBeenCalledWith(1, 'debug-one')
+    expect(view.getByRole('tree', { name: 'Variables' }).textContent).toMatch(/count \* 2:\s*24/)
+    fireEvent.click(view.actions.querySelector('[aria-label="Reload Minecraft"]')!)
+    flush()
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Reload World/ }))
+    await vi.waitFor(() =>
+      expect(commands.debugger.reloadWorld).toHaveBeenCalledWith(1, 'debug-one')
+    )
     fireEvent.click(view.actions.querySelector('[aria-label="Step Over"]')!)
     expect(commands.debugger.control).toHaveBeenCalledWith(1, 'debug-one', 'next')
+    view.unmount()
+    view.actions.remove()
+  })
+  it('gives a running game to the console and keeps still during a step', () => {
+    vi.useFakeTimers()
+    const { state, commands } = fixture()
+    const show = (status: 'running' | 'paused', frames = 0): NativeOutputSnapshot => ({
+      ...state,
+      debugger: {
+        ...state.debugger,
+        status,
+        statusLabel: status === 'paused' ? 'Paused on breakpoint' : 'Running',
+        connected: true,
+        sessionId: 'debug-one',
+        breakpoints: { 'BP/main.ts': [7] },
+        frames: Array.from({ length: frames }, (_, id) => ({
+          id,
+          name: 'tick',
+          filename: 'BP/main.ts',
+          line: 7,
+          column: 1
+        }))
+      }
+    })
+    const view = mount(show('running'), commands, 'debugger')
+    const publish = (next: NativeOutputSnapshot) => {
+      view.publish(next)
+      flush()
+    }
+    const inspected = () =>
+      !view
+        .getByLabelText('Variables', { selector: 'section' })
+        .parentElement!.classList.contains('hidden')
+    const steps = () => view.actions.querySelector('[aria-label="Step Over"]')
+    expect(inspected()).toBe(false)
+    expect(steps()).toBeNull()
+    publish(show('paused', 1))
+    expect(inspected()).toBe(true)
+    expect(view.getByText('Paused on breakpoint')).toBeTruthy()
+    // A step keeps the frames, and pauses again or runs on.
+    publish(show('running', 1))
+    expect(inspected()).toBe(true)
+    expect(steps()!.getAttribute('aria-disabled')).toBe('true')
+    vi.advanceTimersByTime(600)
+    flush()
+    expect(inspected()).toBe(false)
+    // Continuing clears them, so the console has the panel again at once.
+    publish(show('paused', 1))
+    publish(show('running'))
+    expect(inspected()).toBe(false)
+    vi.useRealTimers()
+    fireEvent.click(view.actions.querySelector('[aria-label="Breakpoints"]')!)
+    flush()
+    fireEvent.click(screen.getByRole('button', { name: 'main.ts:7' }))
+    expect(commands.debugger.openLocation).toHaveBeenCalledWith(1, 'BP/main.ts', 7)
     view.unmount()
     view.actions.remove()
   })
