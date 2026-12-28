@@ -62,8 +62,9 @@ export type DebuggerSnapshot = DebuggerSettings &
     configured: boolean
     mappingCount: number
     lastBuildFailed: boolean
-    commandToCopy: string
-    /** The same for another device, whatever is chosen. */
+    /** What Minecraft runs so that Salp can connect to it. */
+    listenCommand: string
+    /** What Minecraft on another device runs to connect to Salp. */
     remoteCommand: string
     frames: Frame[]
     selectedFrame: Frame | null

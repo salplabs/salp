@@ -25,7 +25,7 @@ function fixture() {
     ...debug.snapshot(),
     statusLabel: debug.statusLabel(),
     connected: debug.connected(),
-    commandToCopy: debug.commandToCopy(),
+    listenCommand: debug.listenCommand(),
     remoteCommand: debug.remoteCommand(),
     minecraft: {
       link: null,

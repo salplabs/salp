@@ -1403,9 +1403,6 @@ async fn performance_is_recorded_until_someone_looks() {
     assert_eq!(look(true, connection).await, (connection, 7));
 }
 
-// Entity samples from Mojang/minecraft-debugger test/diagnostics-replay-{compressed,
-// uncompressed}.mcstats (3c5dc77). The recordings have no version metadata.
-// Replay them across both wire handshakes, including a world with no scripts.
 #[tokio::test]
 async fn watching_performance_lets_worlds_connect_until_it_ends() {
     let link = MinecraftLink::new(0, None);
@@ -1444,6 +1441,9 @@ async fn watching_performance_lets_worlds_connect_until_it_ends() {
     assert!(!link.needed());
 }
 
+// Entity samples from Mojang/minecraft-debugger test/diagnostics-replay-{compressed,
+// uncompressed}.mcstats (3c5dc77). The recordings have no version metadata.
+// Replay them across both wire handshakes, including a world with no scripts.
 #[tokio::test]
 async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
     let link = MinecraftLink::new(0, None);

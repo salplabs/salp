@@ -72,8 +72,6 @@ export function DebuggerConnection() {
               placeholder="localhost"
             />
           </Field>
-        </Show>
-        <Show when={debug().mode === 'attach'}>
           <Field label="Port" size="sm">
             <NumberField
               size="sm"

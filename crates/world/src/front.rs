@@ -170,11 +170,10 @@ impl Window {
     }
 
     /// Bring this window back whenever Minecraft takes its place, or the one the
-    /// user went to since, and free the
-    /// mouse if the game catches it from behind.
+    /// user went to since, and free the mouse if the game catches it from behind.
     fn watch(self, link: u32) {
         let started = Instant::now();
-        // Forget the click or key that asked for the reload.
+        // Forget the click or key that asked to leave.
         switches_windows();
         let mut switched = None;
         let mut last = Some(self);

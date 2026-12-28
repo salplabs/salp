@@ -378,12 +378,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     () =>
       `/script debugger connect ${read().connectHost.trim() || read().lanAddress || '<this computer’s address>'} ${MINECRAFT_LINK_PORT}`
   )
-  const commandToCopy = createMemo(() => {
-    if (read().mode === 'attach') return `/script debugger listen ${read().port}`
-    return read().bindHost === '0.0.0.0'
-      ? remoteCommand()
-      : `/script debugger connect localhost ${MINECRAFT_LINK_PORT}`
-  })
+  /** What Minecraft runs so that Salp can connect to it. */
+  const listenCommand = createMemo(() => `/script debugger listen ${read().port}`)
 
   // Session
 
@@ -393,7 +389,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
 
   // Breakpoints and console
 
-  const targetModule = createMemo(() => moduleOf(read().modules, read().target) ?? null)
   const connected = createMemo(() => {
     const status = read().status
     return status === 'running' || status === 'paused'
@@ -1342,7 +1337,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     breakpointsActive: () => read().breakpointsActive,
     lanAddress: () => read().lanAddress,
     remoteCommand,
-    commandToCopy,
+    listenCommand,
     // session (projections from phase)
     available: () => read().available,
     status: () => read().status,
@@ -1354,7 +1349,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     modules: () => read().modules,
     plugins: () => read().plugins,
     target: () => read().target,
-    targetModule,
     passcode: () => read().passcode,
     requiresPasscode: () => read().requiresPasscode,
     peerAddress: () => read().peerAddress,

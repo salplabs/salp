@@ -11,7 +11,6 @@ type VariableRow = {
   reference?: number
   value?: string
   type?: string
-  scope?: boolean
   removable?: string
   error?: boolean
   expanded: boolean
@@ -93,7 +92,6 @@ export function DebuggerVariables() {
           key: `scope:${scope.name}`,
           name: scope.name,
           reference: scope.reference,
-          scope: true,
           depth: 0
         },
         index === 0

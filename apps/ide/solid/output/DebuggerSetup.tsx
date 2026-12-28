@@ -206,7 +206,7 @@ export function DebuggerSetup() {
                     </div>
                     <CommandRow
                       label="Run in chat before you start"
-                      command={debug().commandToCopy}
+                      command={debug().listenCommand}
                       onCopy={copyCommand}
                     />
                   </section>

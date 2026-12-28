@@ -60,7 +60,7 @@ export function useOutputDebugger(
       configured: debug.configured(),
       mappingCount: debug.mappingCount(),
       lastBuildFailed: debug.lastBuildFailed(),
-      commandToCopy: debug.commandToCopy(),
+      listenCommand: debug.listenCommand(),
       remoteCommand: debug.remoteCommand(),
       frames: debug.frames(),
       selectedFrame: debug.selectedFrame(),
