@@ -677,6 +677,10 @@ mod tests {
                 "kick  @s Server  maintenance",
                 "kick @s Server  maintenance",
             ),
+            (
+                "execute  as run run say hello  world",
+                "execute as run run say hello  world",
+            ),
             ("say   a  b", "say a  b"),
             ("execute  as @s run say  a  b", "execute as @s run say a  b"),
             (
