@@ -68,7 +68,7 @@ it('shows the same as a new page through random edits, scrolling and selections'
     for (const line of [firstPinned, lastPinned]) if (line >= 0) shown.add(line)
     const expected = [...shown].sort((a, b) => a - b)
     plan.clear()
-    for (const line of expected) plan.add(line, 0, 0, -1, null)
+    for (const line of expected) plan.add(line, 0, 0, -1, null, 0)
     rows.pinned.first = firstPinned
     rows.pinned.last = lastPinned
     rows.update(model.text, plan, changes > 0)

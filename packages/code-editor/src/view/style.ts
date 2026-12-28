@@ -52,12 +52,15 @@ const CSS_TEXT = `
   position:sticky;left:0;z-index:1;height:100%;contain:strict;user-select:none;-webkit-user-select:none;
   background:var(--salp-code-background);color:var(--salp-code-gutter);text-align:right
 }
-.salp-code-line-number{position:absolute;right:16px;contain:layout style}
+.salp-code-line-numbers{position:absolute;right:16px}
+.salp-code-line-numbers>*{height:1lh}
 .salp-code-line-number-active{color:var(--salp-code-punctuation)}
 .salp-code-content,.salp-code-layer{position:absolute;inset:0}
 .salp-code-content{outline:none;cursor:text;caret-color:transparent;-webkit-tap-highlight-color:transparent}
 .salp-code-layer{pointer-events:none}
-.salp-code-row{position:absolute;white-space:pre;contain:layout style;min-width:4px}
+/* Its size does not depend on its text, so that writing it moves nothing else. As wide as the page, a
+   tap behind a short one still finds it. */
+.salp-code-row{position:absolute;width:100%;height:1lh;white-space:pre;contain:layout size style}
 .salp-code-content ::selection{background:transparent}
 .salp-code-box{position:absolute;text-align:left;white-space:pre;contain:layout style;color:var(--salp-code-paint)}
 .salp-code-box:empty{background:var(--salp-code-paint)}
@@ -66,11 +69,9 @@ const CSS_TEXT = `
   background:var(--salp-code-paint);
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 3Q1.5 0 3 2T6 1' fill='none' stroke='%23000'/%3E%3C/svg%3E") repeat-x
 }
-/* Touch devices keep their own caret, selection handles and magnifier. Rows are as wide as the page,
-   so that a tap behind a short one still finds it. */
+/* Touch devices keep their own caret, selection handles and magnifier. */
 .salp-code-native .salp-code-content{caret-color:var(--salp-code-caret)}
 .salp-code-native .salp-code-content ::selection{background:var(--salp-code-selection)}
-.salp-code-native .salp-code-row{min-width:100%;min-height:1lh}
 .salp-code-native .salp-code-caret{display:none}
 .salp-code-row [data-label]::before{
   content:attr(data-label);color:var(--salp-code-label);background:var(--salp-code-swatch,none) content-box

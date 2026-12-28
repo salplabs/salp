@@ -54,7 +54,10 @@ export class Row {
   /** Offsets of the characters in it that cannot be seen. */
   unusual: readonly number[] = NO_OFFSETS
   stale = true
+  /** Where it is on the canvas. */
   top = NaN
+  /** Where the page has it. */
+  placedTop = NaN
   left = NaN
   /** Labels and their offsets in the text, in order. */
   labels: readonly Label[] = NO_LABELS
@@ -68,12 +71,6 @@ export class Row {
   hasPaintedLabels = false
   /** Which preparation by the surface is current, or 0 since what it shows has changed. */
   prepared = 0
-
-  /** Its line number, if the page shows it. */
-  number: HTMLElement | undefined
-  numberLine = -1
-  numberTop = NaN
-  isNumberActive = false
 
   /** `slot` is a small number that no other row of the editor has. */
   constructor(readonly slot: number) {
@@ -166,6 +163,8 @@ export class RowPlan {
   starts = new Int32Array(64)
   ends = new Int32Array(64)
   readonly breaks: (Int32Array | null)[] = []
+  /** Where the rows are in the document. */
+  tops = new Float64Array(64)
   length = 0
   /** Of the rows, those from here on up to `lastVisible` are not only there for the selection. */
   firstVisible = 0
@@ -177,18 +176,33 @@ export class RowPlan {
     this.length = 0
   }
 
-  add(line: number, segment: number, start: number, end: number, breaks: Int32Array | null): void {
+  add(
+    line: number,
+    segment: number,
+    start: number,
+    end: number,
+    breaks: Int32Array | null,
+    top: number
+  ): void {
     const at = this.length++
     this.breaks[at] = breaks
-    if (at === this.lines.length)
-      for (const name of ['lines', 'segments', 'starts', 'ends'] as const) {
-        const larger = new Int32Array(at * 2)
-        larger.set(this[name])
-        this[name] = larger
-      }
+    if (at === this.lines.length) this.enlarge()
     this.lines[at] = line
     this.segments[at] = segment
     this.starts[at] = start
     this.ends[at] = end
+    this.tops[at] = top
+  }
+
+  private enlarge(): void {
+    const size = this.length * 2
+    for (const name of ['lines', 'segments', 'starts', 'ends'] as const) {
+      const larger = new Int32Array(size)
+      larger.set(this[name])
+      this[name] = larger
+    }
+    const tops = new Float64Array(size)
+    tops.set(this.tops)
+    this.tops = tops
   }
 }

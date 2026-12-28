@@ -195,7 +195,6 @@ export class Rows {
       if (row.line < 0) break
       row.line = -1
       row.element.remove()
-      row.number?.remove()
       this.painter.clear(row)
     }
   }

@@ -87,10 +87,10 @@ it('wraps at the width of narrow fields, and keeps the rows while it is hidden',
 it('keeps the number of the active line apart when numbers come back', () => {
   const { view } = create('a\nb')
   view.setOptions({ lineNumbers: false })
-  expect(view.dom.querySelector('.salp-code-line-number')).toBeNull()
+  expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
   view.setOptions({ lineNumbers: true })
   view.flush()
-  expect(view.dom.querySelectorAll('.salp-code-line-number').length).toBe(2)
+  expect(view.dom.querySelectorAll('.salp-code-line-numbers > *').length).toBe(2)
   expect(view.dom.querySelector('.salp-code-line-number-active')?.textContent).toBe('1')
   view.dispose()
 })
@@ -316,9 +316,9 @@ it('only creates the blocks near the screen', () => {
 it('numbers the lines that come back after an undo', () => {
   const { model, view } = create('a\nb\nc')
   const numbers = () =>
-    [...view.canvas.querySelectorAll<HTMLElement>('.salp-code-line-number')]
-      .sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top))
-      .map(number => number.textContent)
+    [...view.canvas.querySelectorAll('.salp-code-line-numbers > *')].map(
+      number => number.textContent
+    )
   for (let round = 0; round < 3; round++) {
     model.edit({ changes: [{ from: 1, to: 3, insert: model.text.create('') }] })
     view.flush()
@@ -328,4 +328,29 @@ it('numbers the lines that come back after an undo', () => {
     expect(numbers()).toEqual(['1', '2', '3'])
   }
   view.dispose()
+})
+
+it('takes line numbers along while it scrolls', () => {
+  const { view } = create(Array.from({ length: 500 }, () => 'a').join('\n'))
+  const numbers = () => [...view.canvas.querySelectorAll('.salp-code-line-numbers > *')]
+  const checkAll = () => {
+    const shown = view.rows.all.map(row => String(row.line + 1))
+    expect(numbers().map(number => number.textContent)).toEqual(shown)
+  }
+  const scrollTo = (line: number) => {
+    view.scrollToLine(line)
+    view.flush()
+    checkAll()
+  }
+  scrollTo(100)
+  const kept = numbers().find(number => number.textContent === '105')!
+  scrollTo(103)
+  scrollTo(98)
+  expect(kept.textContent).toBe('105')
+  view.fold(99, 7)
+  view.flush()
+  checkAll()
+  scrollTo(120)
+  scrollTo(97)
+  scrollTo(400)
 })

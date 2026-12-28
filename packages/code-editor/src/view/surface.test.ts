@@ -46,13 +46,13 @@ it('takes over from the page and gives back, without losing the place', () => {
   expect(drawn).toEqual(['{', '  "a": 1', '}'])
   // Only the row with the caret is in the page, for the keyboard.
   expect(rows()).toEqual(['  "a": 1'])
-  expect(view.dom.querySelector('.salp-code-line-number')).toBeNull()
+  expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
   expect(getSelection()!.anchorNode!.textContent).toBe('  "a": 1')
 
   view.setSurface()
   expect(surface.dispose).toHaveBeenCalledOnce()
   expect(rows()).toEqual(['{', '  "a": 1', '}'])
-  expect(view.dom.querySelectorAll('.salp-code-line-number')).toHaveLength(3)
+  expect(view.dom.querySelectorAll('.salp-code-line-numbers > *')).toHaveLength(3)
   expect(getSelection()!.focusOffset).toBe(1)
   model.edit({ changes: [{ from: 0, to: 1, insert: model.text.create('[') }] })
   view.flush()

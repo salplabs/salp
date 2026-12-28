@@ -30,6 +30,7 @@ import {
   SELECTION
 } from './palette'
 import { SpanPainter, type Painter } from './painter'
+import { LineNumbers } from './lineNumbers'
 import { LONGEST_WHOLE_LINE, RowPlan, type Row } from './row'
 import { Rows } from './rows'
 import { ScrollAxis } from './scrollAxis'
@@ -112,6 +113,7 @@ export class EditorView {
   readonly layout: LineLayout
 
   private readonly gutter: HTMLElement
+  private readonly numbers: LineNumbers
   private readonly underLayer: HTMLElement
   private readonly overLayer: HTMLElement
   private readonly caretLayer: HTMLElement
@@ -197,6 +199,7 @@ export class EditorView {
     this.underLayer = this.createLayer()
     this.gutter = element('salp-code-gutter', this.canvas)
     this.gutter.setAttribute('aria-hidden', 'true')
+    this.numbers = new LineNumbers(this.gutter)
     this.content = element('salp-code-content', this.canvas)
     this.overLayer = this.createLayer()
     this.caretLayer = this.createLayer()
@@ -291,7 +294,7 @@ export class EditorView {
     this.painter = surface?.createPainter(page) ?? page
     this.rows.setPainter(this.painter)
     clearInterval(this.blinkTimer)
-    for (const row of this.rows.all) row.top = row.left = row.numberTop = NaN
+    for (const row of this.rows.all) row.placedTop = row.left = NaN
     // The selection of the page was in rows that are written again.
     this.caretMoved = true
     this.configureSurface()
@@ -348,10 +351,8 @@ export class EditorView {
     if (this.options.folding === false) this.layout.unfoldAll()
     this.layout.reset(this.lineHeight)
     this.rows.widestColumn = 0
-    for (const row of this.rows.all) {
-      row.stale = true
-      row.number?.remove()
-    }
+    for (const row of this.rows.all) row.stale = true
+    this.numbers.clear()
     this.measure()
   }
 
@@ -424,7 +425,7 @@ export class EditorView {
   /** Reads the font and viewport size again, for example after the font or, with a surface, the colors changed. */
   measure(): void {
     const probe = element('salp-code-row', this.content)
-    probe.style.visibility = 'hidden'
+    probe.style.cssText = 'visibility:hidden;width:auto;contain:none'
     probe.textContent = '0'.repeat(200)
     const charWidth = probe.getBoundingClientRect().width / 200
     const lineHeight = Math.round(parseFloat(getComputedStyle(this.dom).lineHeight))
@@ -441,7 +442,7 @@ export class EditorView {
     }
     // The gutter depends on the font as well.
     this.lineCount = 0
-    for (const row of this.rows.all) row.top = row.left = row.numberTop = NaN
+    for (const row of this.rows.all) row.placedTop = row.left = NaN
     if (!this.surface) return this.requestRender()
     this.configureSurface()
     // Resizing cleared the surface, so waiting for the next frame would flicker.
@@ -590,7 +591,7 @@ export class EditorView {
     if (!row) return null
     const box = this.dom.getBoundingClientRect()
     const x = this.xOf(row, position - row.from) + this.horizontal.base - this.horizontal.offset
-    const top = box.top + this.rowTop(row) - this.vertical.offset
+    const top = box.top + row.top + this.vertical.base - this.vertical.offset
     return { left: box.left + this.gutterWidth + x, top, bottom: top + this.lineHeight }
   }
 
@@ -898,7 +899,7 @@ export class EditorView {
       if (this.columns && segment === 0) layout.setRows(line, this.rowCount(line))
       const rows = layout.rowsOf(line)
       for (; segment < rows && top + segment * lineHeight < to; segment++)
-        this.planRow(line, segment, rows)
+        this.planRow(line, segment, top, rows)
       segment = 0
       line = layout.moveBy(line, 1)
       top = layout.topOf(line)
@@ -960,15 +961,21 @@ export class EditorView {
     return length > LONGEST_WHOLE_LINE ? Math.ceil(length / this.columns) : 1
   }
 
-  private planRow(line: number, segment: number, rows = this.layout.rowsOf(line)): void {
-    if (rows === 1 && !segment) this.plan.add(line, 0, 0, -1, null)
+  private planRow(
+    line: number,
+    segment: number,
+    lineTop = this.layout.topOf(line),
+    rows = this.layout.rowsOf(line)
+  ): void {
+    if (rows === 1 && !segment) this.plan.add(line, 0, 0, -1, null, lineTop)
     else
       this.plan.add(
         line,
         segment,
         this.segmentStart(line, segment),
         this.segmentStart(line, segment + 1),
-        this.breaksOf(line)
+        this.breaksOf(line),
+        lineTop + segment * this.lineHeight
       )
   }
 
@@ -1168,12 +1175,6 @@ export class EditorView {
     if (scrollLeft !== null) this.dom.scrollLeft = scrollLeft
   }
 
-  /** Where a row is in the document. */
-  /** @internal */
-  rowTop(row: Row): number {
-    return this.layout.topOf(row.line) + row.segment * this.lineHeight
-  }
-
   /** A place on the canvas. Rows that are far away stay just outside of it. */
   /** @internal */
   onCanvas(top: number): number {
@@ -1181,39 +1182,26 @@ export class EditorView {
   }
 
   private placeRows(): void {
-    const { all } = this.rows
-    const { firstVisible, lastVisible } = this.plan
-    const { text, selection } = this.model
-    const active = text.lineAt(mainRange(selection).head)
+    const { rows, plan, options } = this
+    const { all } = rows
     for (let index = 0; index < all.length; index++) {
       const row = all[index]!
-      const isVisible = index >= firstVisible && index <= lastVisible
-      const top = this.onCanvas(this.rowTop(row))
-      if (row.element.parentNode) {
-        const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
-        if (top !== row.top) row.element.style.top = `${(row.top = top)}px`
-        if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
-        if (row.isPageDrawn) {
-          // It is above the surface, but must not cover the gutter there.
-          const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
-          row.element.style.clipPath = hidden ? `inset(0 0 0 ${hidden}px)` : ''
-        }
+      const top = (row.top = this.onCanvas(plan.tops[index]!))
+      if (!row.element.parentNode) continue
+      const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
+      if (top !== row.placedTop) row.element.style.top = `${(row.placedTop = top)}px`
+      if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
+      if (row.isPageDrawn) {
+        // It is above the surface, but must not cover the gutter there.
+        const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
+        row.element.style.clipPath = hidden ? `inset(0 0 0 ${hidden}px)` : ''
       }
-      if (!this.surface && this.options.lineNumbers !== false && this.options.gutter !== false)
-        this.placeNumber(row, isVisible && !row.segment ? top : -this.lineHeight, active)
     }
-  }
-
-  private placeNumber(row: Row, top: number, active: number): void {
-    const number = (row.number ??= element('salp-code-line-number', this.gutter))
-    if (!number.parentNode) this.gutter.append(number)
-    if (row.line !== row.numberLine) number.textContent = String((row.numberLine = row.line) + 1)
-    const isActive = row.line === active
-    if (isActive !== row.isNumberActive) {
-      row.isNumberActive = isActive
-      number.classList.toggle('salp-code-line-number-active', isActive)
-    }
-    if (top !== row.numberTop) number.style.top = `${(row.numberTop = top)}px`
+    if (this.surface || options.lineNumbers === false || options.gutter === false) return
+    const { text, selection } = this.model
+    const active = text.lineAt(mainRange(selection).head)
+    const { firstVisible, lastVisible } = plan
+    this.numbers.update(all, firstVisible, lastVisible, this.lineHeight, active)
   }
 
   /** Everything but the text: selections, marks, guides, icons and carets. */
@@ -1253,7 +1241,7 @@ export class EditorView {
 
   private placeLine(boxes: Boxes, paint: number, row: Row): void {
     const width = Math.max(this.canvasWidth, this.width)
-    boxes.place(paint, -this.gutterWidth, this.onCanvas(this.rowTop(row)), width, this.lineHeight)
+    boxes.place(paint, -this.gutterWidth, row.top, width, this.lineHeight)
   }
 
   private placeMarks(): void {
@@ -1281,11 +1269,10 @@ export class EditorView {
             const row = all[at]!
             if (row.from > to) break
             if (place === 'line') this.placeLine(under, paint, row)
-            else if (place === 'stripe')
-              icons.place(paint, 0, this.onCanvas(this.rowTop(row)), STRIPE_WIDTH, lineHeight)
+            else if (place === 'stripe') icons.place(paint, 0, row.top, STRIPE_WIDTH, lineHeight)
             else if (place === 'seam') {
               const edge = row.from === from ? 0 : lineHeight
-              const top = this.onCanvas(this.rowTop(row)) + edge - STRIPE_WIDTH / 2
+              const top = row.top + edge - STRIPE_WIDTH / 2
               icons.place(paint, 0, top, STRIPE_WIDTH * 2, STRIPE_WIDTH)
               break
             } else if (row.from <= from && !row.segment) {
@@ -1298,7 +1285,7 @@ export class EditorView {
   }
 
   private placeIcon(paint: number, icon: string, row: Row): void {
-    const top = this.onCanvas(this.rowTop(row))
+    const top = row.top
     this.icons.place(paint, STRIPE_WIDTH + 1, top, ICON_WIDTH, this.lineHeight, icon)
   }
 
@@ -1341,7 +1328,7 @@ export class EditorView {
       if (showsBreaks && to > rowTo && row.endsLine) x2 += this.charWidth / 2
       // Problems at a single place still have to be visible, but not next to those in the text.
       if (x2 <= x1 && showsEmpty && from === to) x2 = x1 + this.charWidth
-      if (x2 > x1) boxes.place(paint, x1, this.onCanvas(this.rowTop(row)) + offset, x2 - x1, height)
+      if (x2 > x1) boxes.place(paint, x1, row.top + offset, x2 - x1, height)
     }
   }
 
@@ -1369,7 +1356,7 @@ export class EditorView {
       const row = this.rowOf(head)
       if (!row) continue
       const x = this.xOf(row, head - row.from)
-      const top = this.onCanvas(this.rowTop(row))
+      const top = row.top
       carets.place(paintOf(CARET, BLINKING), Math.max(0, x - 1), top, CARET_WIDTH, lineHeight)
     }
   }
@@ -1411,7 +1398,7 @@ export class EditorView {
         const offset = unusual[at]!
         const left = this.xOf(row, offset)
         const width = Math.max(3, this.xOf(row, offset + 1) - left)
-        over.place(UNUSUAL_PAINT, left, this.onCanvas(this.rowTop(row)) + 2, width, lineHeight - 4)
+        over.place(UNUSUAL_PAINT, left, row.top + 2, width, lineHeight - 4)
       }
     }
   }
@@ -1421,7 +1408,7 @@ export class EditorView {
     const { plan, over, lineHeight } = this
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = this.rows.all[index]!
-      const top = this.onCanvas(this.rowTop(row))
+      const top = row.top
       const { text } = row
       for (let at = 0; at < text.length; at++) {
         const code = text.charCodeAt(at)
@@ -1453,7 +1440,7 @@ export class EditorView {
         const { indent } = all[Math.min(next, plan.lastVisible)]!
         depth = row.segment ? open : Math.max(0, Math.ceil(indent / step))
       }
-      const top = row ? this.onCanvas(this.rowTop(row)) : bottom
+      const top = row ? row.top : bottom
       // A block between two lines interrupts the guides.
       const kept = top === bottom ? Math.min(depth, open) : 0
       while (open > kept) {
@@ -1546,7 +1533,7 @@ export class EditorView {
       icons.place(
         isFolded ? PLAIN : FADED,
         this.gutterWidth - FOLD_WIDTH + 3,
-        this.onCanvas(this.rowTop(row)),
+        row.top,
         FOLD_WIDTH,
         lineHeight,
         isFolded ? '›' : '⌄'

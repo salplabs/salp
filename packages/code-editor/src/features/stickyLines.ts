@@ -1,6 +1,6 @@
 import type { Text } from '../text/text'
 import { singleSelection } from '../model/selection'
-import type { EditorView } from '../view/editorView'
+import type { EditorView, EditorViewOptions } from '../view/editorView'
 import { installStyle } from '../view/style'
 import { renderLine } from './staticCode'
 
@@ -67,6 +67,7 @@ export class StickyLines {
   private structure = -1
   private top = -1
   private layoutVersion = -1
+  private options: EditorViewOptions | undefined
   private left = -1
   private width = -1
   private gutterWidth = -1
@@ -125,6 +126,13 @@ export class StickyLines {
       this.indentedEnds.clear()
       for (const blocks of this.known) blocks.line = -1
     }
+    const hasMoved =
+      left !== this.left ||
+      width !== this.width ||
+      gutterWidth !== this.gutterWidth ||
+      layout.version !== this.layoutVersion ||
+      view.options !== this.options
+    this.options = view.options
     this.text = text
     this.top = top
     this.left = left
@@ -149,7 +157,7 @@ export class StickyLines {
       this.write(count++, blocks.headers[count - 1]!, isSameText)
       push = Math.max(0, place + lineHeight - end)
     }
-    this.place(count, push)
+    this.place(count, push, hasMoved)
   }
 
   private blocksAt(line: number): Blocks {
@@ -250,26 +258,28 @@ export class StickyLines {
   }
 
   /** The last row is pushed up by the end of its block. */
-  private place(count: number, push: number): void {
+  private place(count: number, push: number, hasMoved: boolean): void {
     const { view, element } = this
     const { lineHeight } = view
     const height = count * lineHeight - push
     view.stickyHeight = height
-    if (!height && !this.shownHeight) return
+    // Scrolling mostly leaves everything where it is.
+    if (height === this.shownHeight && (!height || !hasMoved)) return
+    const { width, gutterWidth, scrollLeft: left } = view
+    const showsNumbers = view.options.lineNumbers !== false
     this.shownHeight = height
-    element.style.width = `${view.width}px`
+    element.style.width = `${width}px`
     element.style.height = `${height}px`
     element.style.marginBottom = `${-height}px`
     while (element.childElementCount > count) element.lastElementChild!.remove()
-    const showsNumbers = view.options.lineNumbers !== false
     for (let index = 0; index < count; index++) {
       const row = this.rows[index]!
       if (!row.element.parentNode) element.append(row.element)
       const top = index * lineHeight - (index === count - 1 ? push : 0)
       row.element.style.transform = `translateY(${top}px)`
       row.element.style.zIndex = String(count - index)
-      row.code.style.transform = `translateX(${view.gutterWidth - view.scrollLeft}px)`
-      row.number.style.width = `${view.gutterWidth}px`
+      row.code.style.transform = `translateX(${gutterWidth - left}px)`
+      row.number.style.width = `${gutterWidth}px`
       row.number.hidden = !showsNumbers
     }
   }

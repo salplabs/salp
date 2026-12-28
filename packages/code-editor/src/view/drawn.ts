@@ -68,10 +68,9 @@ export function drawFrame(canvas: Canvas, view: EditorView): void {
   ;(view.under as DrawnBoxes).draw(canvas, left, top)
   for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
     if (all[index]!.labels.length && !all[index]!.isPageDrawn)
-      drawSwatches(canvas, view, all[index]!, left, top)
+      drawSwatches(canvas, view, all[index]!, left, plan.tops[index]! - vertical.offset)
   for (let index = plan.firstVisible; index <= plan.lastVisible; index++)
-    if (!all[index]!.isPageDrawn)
-      canvas.row(all[index]!, view.rowTop(all[index]!) - vertical.offset)
+    if (!all[index]!.isPageDrawn) canvas.row(all[index]!, plan.tops[index]! - vertical.offset)
   ;(view.over as DrawnBoxes).draw(canvas, left, top)
   ;(view.carets as DrawnBoxes).draw(canvas, left, top, view.showsCaret)
   canvas.gutter()
@@ -81,7 +80,7 @@ export function drawFrame(canvas: Canvas, view: EditorView): void {
       const row = all[index]!
       if (row.segment) continue
       const color = row.line === active ? PLAIN : GUTTER_TEXT
-      const numberTop = view.rowTop(row) - vertical.offset
+      const numberTop = plan.tops[index]! - vertical.offset
       canvas.number(row.line + 1, gutterWidth - FOLD_WIDTH, numberTop, color)
     }
   }
@@ -91,7 +90,7 @@ export function drawFrame(canvas: Canvas, view: EditorView): void {
 
 function drawSwatches(canvas: Canvas, view: EditorView, row: Row, left: number, top: number): void {
   const size = Math.round(view.charWidth * 1.4)
-  const y = view.onCanvas(view.rowTop(row)) + top + Math.round((view.lineHeight - size) / 2)
+  const y = top + Math.round((view.lineHeight - size) / 2)
   for (let index = 0; index < row.labels.length; index++) {
     const { swatch } = row.labels[index]!
     if (!swatch) continue
