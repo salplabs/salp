@@ -2,7 +2,7 @@ import { PLAIN, type TokenRuns } from '../language/tokens'
 import { mainRange } from '../model/selection'
 import { BOX_FIELDS, FOLD_WIDTH } from './boxes'
 import type { EditorView } from './editorView'
-import { writeText, type Painter } from './painter'
+import type { Painter } from './painter'
 import { BLINKING, GUTTER_TEXT, paintColor, paintShape } from './palette'
 import type { Row } from './row'
 import type { Canvas, DrawnBoxes } from './surface'
@@ -99,26 +99,15 @@ function drawSwatches(canvas: Canvas, view: EditorView, row: Row, left: number, 
   }
 }
 
-/**
- * Keeps the tokens for a surface that draws them. The page only gets the text, for the IME. It
- * draws the few rows itself whose letters are joined.
- */
+/** Keeps the tokens for a surface that draws them. The page draws the few rows with joined letters. */
 export class SurfacePainter implements Painter {
-  readonly keepsNodes = true
   readonly inPage = false
 
   constructor(private readonly page: Painter) {}
 
-  paint(row: Row, runs: TokenRuns, composing: boolean): void {
-    // Another painter would replace the node that an IME edits.
-    if (composing ? row.isPageDrawn : row.isJoined) {
-      if (composing && !this.page.keepsNodes) return
-      if (!row.isPageDrawn) this.setPageDrawn(row, true)
-      this.page.paint(row, runs, composing)
-      return
-    }
-    if (row.isPageDrawn) this.setPageDrawn(row, false)
-    if (row.element.parentNode) row.nodes[0] = writeText(row, composing)
+  paint(row: Row, runs: TokenRuns): void {
+    if (row.isJoined !== row.isPageDrawn) this.setPageDrawn(row, row.isJoined)
+    if (row.isJoined) return this.page.paint(row, runs)
     // Marks are often set again as they were, which leaves the glyphs on the GPU as they are.
     if (row.painted.equals(runs)) return
     row.painted.copy(runs)
@@ -127,21 +116,15 @@ export class SurfacePainter implements Painter {
 
   clear(row: Row): void {
     if (row.isPageDrawn) this.setPageDrawn(row, false)
-    else empty(row)
+    row.painted.reset()
+    row.prepared = 0
   }
 
   private setPageDrawn(row: Row, isPageDrawn: boolean): void {
     if (row.isPageDrawn) this.page.clear(row)
-    empty(row)
+    row.painted.reset()
     row.isPageDrawn = isPageDrawn
-    row.element.classList.toggle('salp-code-row-shown', isPageDrawn)
     row.element.style.clipPath = ''
+    if (!isPageDrawn) row.leavePage()
   }
-}
-
-function empty(row: Row): void {
-  row.painted.reset()
-  row.nodes.length = 0
-  row.element.textContent = ''
-  row.prepared = 0
 }

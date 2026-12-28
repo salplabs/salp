@@ -159,7 +159,7 @@ export class CodeEditor {
       this.view.onRendered(this.rendered),
       options.viewState?.()?.connect(this.readState) ?? (() => {})
     )
-    this.view.content.addEventListener('focus', () => (lastFocused = new WeakRef(this)))
+    this.view.content.addEventListener('focusin', () => (lastFocused = new WeakRef(this)))
     const { fonts } = parent.ownerDocument
     fonts?.addEventListener('loadingdone', this.measure)
     this.cleanups.push(() => fonts?.removeEventListener('loadingdone', this.measure))

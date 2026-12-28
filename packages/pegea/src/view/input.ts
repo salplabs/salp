@@ -21,25 +21,41 @@ import {
   type SelectionRange
 } from '../model/selection'
 import type { EditorView } from './editorView'
-import { runKey } from './keymap'
+import { InputField } from './inputField'
+import { isMac, runKey } from './keymap'
 import { LONGEST_WHOLE_LINE, type Row } from './row'
 import { offsetAt } from '../text/columns'
 
 export interface InputHandler {
   readonly focused: boolean
+  /** What has the keyboard: the rows, or a small field while a surface draws them. */
+  readonly element: HTMLElement
   /** Whether an IME or keyboard suggestion is editing a row by itself. */
   readonly composing: boolean
   /** The text that the IME is still changing, which has to be underlined. */
   readonly composed: { readonly from: number; readonly to: number } | undefined
+  /** Tells whether a surface draws the rows from now on. */
+  setDrawn(isDrawn: boolean): void
   setReadOnly(readOnly: boolean): void
+  /** Has the menu that is about to open belong to the text. */
+  offerMenu(event: MouseEvent): void
   /** Moves the browser's selection to the model's. */
   syncSelection(): void
   dispose(): void
 }
 
+const TEXTBOX = {
+  autocapitalize: 'off',
+  autocorrect: 'off',
+  spellcheck: 'false',
+  translate: 'no',
+  'aria-multiline': 'true'
+}
+
 /**
  * Turns browser events into model edits. The browser never edits rows by itself, except while an
- * IME composes text; then the edited row is read back.
+ * IME composes text; then the edited row is read back. While a surface draws the rows, all of this
+ * happens in a field of its own.
  */
 export function attachInput(view: EditorView): InputHandler {
   const { model, content } = view
@@ -47,7 +63,9 @@ export function attachInput(view: EditorView): InputHandler {
   let focused = false
   let composing = false
   let composed: { from: number; to: number } | undefined
+  let composedLength = 0
   let readOnly = view.options.readOnly ?? false
+  let field: InputField | undefined
   /** The browser selection that this handler set last, to recognize its own change events. */
   const written = {
     anchor: null as Node | null,
@@ -56,16 +74,27 @@ export function attachInput(view: EditorView): InputHandler {
     headOffset: 0
   }
 
-  // Rejecting formatting is up to the browser where it can.
-  content.contentEditable = 'true'
-  content.setAttribute('contenteditable', 'plaintext-only')
-  if (!content.isContentEditable) content.contentEditable = 'true'
-  content.spellcheck = false
-  content.setAttribute('autocapitalize', 'off')
-  content.setAttribute('autocorrect', 'off')
-  content.setAttribute('translate', 'no')
-  content.setAttribute('role', 'textbox')
-  content.setAttribute('aria-multiline', 'true')
+  const describe = (element: HTMLElement) => {
+    for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
+    element.setAttribute('aria-label', view.options.label ?? 'Code editor')
+  }
+  const setEditable = (isEditable: boolean) => {
+    if (!isEditable) {
+      for (const name of [...Object.keys(TEXTBOX), 'aria-label', 'role', 'contenteditable'])
+        content.removeAttribute(name)
+      // What the browser would give the focus goes on to the field.
+      content.tabIndex = -1
+      return
+    }
+    describe(content)
+    content.setAttribute('role', 'textbox')
+    content.removeAttribute('tabindex')
+    // Rejecting formatting is up to the browser where it can.
+    content.contentEditable = 'true'
+    content.setAttribute('contenteditable', 'plaintext-only')
+    if (!content.isContentEditable) content.contentEditable = 'true'
+  }
+  setEditable(true)
 
   const on = <K extends keyof HTMLElementEventMap>(
     type: K,
@@ -81,14 +110,25 @@ export function attachInput(view: EditorView): InputHandler {
 
   on('keydown', event => {
     // 229 is a key that an IME or an on-screen keyboard handles.
-    if (event.isComposing || event.keyCode === 229) return
+    if (event.isComposing || event.keyCode === 229) return prepareField()
     for (let index = view.keyHandlers.length - 1; index >= 0; index--)
       if (view.keyHandlers[index]!(event)) return event.preventDefault()
     if (runKey(view, event)) event.preventDefault()
   })
 
+  /** The field has to be up to date for whoever else changes it. */
+  const prepareField = () => {
+    if (!field || composing) return
+    view.flush()
+    if (field.isStale) field.fill()
+  }
+
   /** The text the browser wants to replace, when that is not the selection. */
   const targetOf = (event: InputEvent): SelectionRange | undefined => {
+    if (field) {
+      const { selected } = field
+      return selected === 'all' || model.selection.ranges.length > 1 ? undefined : selected
+    }
     const [range] = event.getTargetRanges()
     if (!range || model.selection.ranges.length > 1) return undefined
     const anchor = view.positionFromDom(range.startContainer, range.startOffset)
@@ -107,6 +147,8 @@ export function attachInput(view: EditorView): InputHandler {
       !event.cancelable
     )
       return
+    // The browser knows best which words to delete, and has them all in the field.
+    if (field && !field.isStale && /^delete(?!Content|By)/.test(inputType)) return
     event.preventDefault()
     if (readOnly) return
     view.flush()
@@ -180,8 +222,30 @@ export function attachInput(view: EditorView): InputHandler {
     return row
   }
 
+  /** Takes over what the browser changed in the field. */
+  const readField = (from: InputField) => {
+    const { isStale } = from
+    const change = from.read()
+    if (!change) return
+    const { insert, caret } = change
+    // Out of date, the field only knows what is new.
+    if (isStale && !composing) insertText(model, insert)
+    else {
+      const changes = [{ from: change.from, to: change.to, insert: model.text.create(insert) }]
+      const selection = singleSelection(caret)
+      if (!model.edit({ changes, selection, group: 'type' })) from.invalidate()
+    }
+    if (composed) {
+      const start = Math.min(composed.from, change.from)
+      composed = { from: start, to: Math.min(start + composedLength, model.text.length) }
+    }
+    if (insert) view.onTyped?.(insert)
+    view.reveal()
+  }
+
   on('input', () => {
     view.columnGoals = undefined
+    if (field) return readField(field)
     const row = readBack()
     if (!composing) view.repairRows(row)
   })
@@ -192,16 +256,21 @@ export function attachInput(view: EditorView): InputHandler {
     // Composition edits a single place in a single row.
     const main = mainRange(model.selection)
     if (model.selection.ranges.length > 1) model.select({ ranges: [main], main: 0 })
-    if (model.text.lineAt(main.anchor) !== model.text.lineAt(main.head))
+    if (!field && model.text.lineAt(main.anchor) !== model.text.lineAt(main.head))
       replaceSelections(model, () => ({ insert: '' }))
+    prepareField()
     view.flush()
     composing = true
   })
+  on('compositionupdate', event => (composedLength = event.data.length))
   on('compositionend', () => {
-    const row = readBack()
+    if (field) readField(field)
+    const row = field ? undefined : readBack()
     composing = false
     composed = undefined
-    view.repairRows(row)
+    if (!field) return view.repairRows(row)
+    field.invalidate()
+    view.requestRender()
   })
 
   const setFocused = (value: boolean) => {
@@ -209,19 +278,22 @@ export function attachInput(view: EditorView): InputHandler {
     view.dom.classList.toggle('salp-code-focused', value)
     view.requestRender()
   }
-  on('focus', () => {
+  on('focusin', event => {
+    if (field && event.target === content) return field.element.focus({ preventScroll: true })
     setFocused(true)
     view.flush()
     if (!view.nativeSelection) syncSelection()
   })
-  on('blur', () => {
+  on('focusout', () => {
     composing = false
     composed = undefined
     setFocused(false)
   })
 
   const syncSelection = () => {
-    if (!focused || composing) return
+    if (!focused) return
+    if (field) return composing ? field.place() : field.invalidate()
+    if (composing) return
     const { anchor, head } = mainRange(model.selection)
     const headNode = view.domNode(head)
     const headOffset = view.domOffset
@@ -247,6 +319,12 @@ export function attachInput(view: EditorView): InputHandler {
     'selectionchange',
     () => {
       const selection = getSelection()
+      if (field && focused && !composing) {
+        const { selected } = field
+        if (selected === 'all') selectAll(model)
+        else if (selected) model.select(singleSelection(selected.anchor, selected.head))
+        return
+      }
       if (!focused || composing || !selection?.anchorNode || !selection.focusNode) return
       if (
         written.anchor === selection.anchorNode &&
@@ -293,17 +371,47 @@ export function attachInput(view: EditorView): InputHandler {
     get focused() {
       return focused
     },
+    get element() {
+      return field?.element ?? content
+    },
     get composing() {
       return composing
     },
     get composed() {
       return composed
     },
+    setDrawn(isDrawn) {
+      if (isDrawn === !!field) return
+      const old = field
+      const wasFocused = focused
+      field = undefined
+      if (isDrawn) {
+        field = new InputField(view)
+        field.element.readOnly = readOnly
+        describe(field.element)
+        content.prepend(field.element)
+      } else setEditable(true)
+      if (wasFocused) this.element.focus({ preventScroll: true })
+      if (isDrawn) setEditable(false)
+      old?.dispose()
+    },
     setReadOnly(value) {
       readOnly = value
+      if (field) field.element.readOnly = value
+    },
+    offerMenu(event) {
+      if (!field) return
+      // The page would take the focus away from the field.
+      event.preventDefault()
+      view.focus()
+      view.flush()
+      field.offerMenu(event)
     },
     syncSelection,
-    dispose: () => abort.abort()
+    dispose() {
+      abort.abort()
+      field?.dispose()
+    }
   }
 }
 
@@ -371,11 +479,13 @@ function attachMouse(view: EditorView, signal: AbortSignal, onSelect: () => void
         event.preventDefault()
         return label.label.onClick(label.position)
       }
-      if (event.button !== 0) {
+      const opensMenu = event.button === 2 || (isMac && event.ctrlKey)
+      if (opensMenu) {
         const isSelected = ranges.some(r => rangeFrom(r) <= position && position <= rangeTo(r))
-        if (event.button === 2 && !isSelected) model.select(singleSelection(position))
-        return
+        if (!isSelected) model.select(singleSelection(position))
+        return view.input.offerMenu(event)
       }
+      if (event.button !== 0) return
       event.preventDefault()
       onSelect()
       view.focus()

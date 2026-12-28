@@ -127,7 +127,8 @@ export class EditorView {
   /** @internal */
   readonly rows: Rows
   private painter: Painter
-  private readonly input: InputHandler
+  /** @internal */
+  readonly input: InputHandler
   /** @internal */
   readonly vertical = new ScrollAxis()
   /** @internal */
@@ -224,7 +225,6 @@ export class EditorView {
       hiddenBelow: line => (this.options.folding === false ? 0 : this.layout.hiddenBelow(line))
     })
     parent.append(this.dom)
-    this.content.setAttribute('aria-label', options.label ?? 'Code editor')
     this.input = attachInput(this)
     this.cleanups.push(model.subscribe(update => this.updated(update)))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
@@ -268,7 +268,7 @@ export class EditorView {
   focus(): void {
     // A scroll event that is still on its way must not get lost.
     if (this.dom.scrollTop !== this.vertical.position) this.scrolled()
-    this.content.focus({ preventScroll: true })
+    this.input.element.focus({ preventScroll: true })
     // WebKit scrolls to the caret all the same.
     this.restoreScroll()
   }
@@ -290,7 +290,7 @@ export class EditorView {
     if (this.input.composing) {
       // The IME would lose the text that it edits.
       const wait = () => this.setSurface(surface)
-      return this.content.addEventListener('compositionend', wait, { once: true })
+      return this.dom.addEventListener('compositionend', wait, { once: true })
     }
     this.surface?.dispose()
     this.surface = surface
@@ -305,6 +305,7 @@ export class EditorView {
     // The selection of the page was in rows that are written again.
     this.caretMoved = true
     this.configureSurface()
+    this.input.setDrawn(!!surface)
     // Waiting for the next frame would show an empty one, unless there was none yet.
     if (this.rows.all.length) this.render()
     else this.requestRender()
@@ -594,12 +595,23 @@ export class EditorView {
    */
   boxOf(position: number): { left: number; top: number; bottom: number } | null {
     this.flush()
-    const row = this.rowOf(position)
-    if (!row) return null
+    const place = this.placeOf(position)
+    if (!place) return null
     const box = this.dom.getBoundingClientRect()
-    const x = this.xOf(row, position - row.from) + this.horizontal.base - this.horizontal.offset
-    const top = box.top + row.top + this.vertical.base - this.vertical.offset
-    return { left: box.left + this.gutterWidth + x, top, bottom: top + this.lineHeight }
+    const left = place.left + this.horizontal.base - this.horizontal.offset
+    const top = box.top + place.top + this.vertical.base - this.vertical.offset
+    return { left: box.left + this.gutterWidth + left, top, bottom: top + this.lineHeight }
+  }
+
+  /** @internal Where a position is in {@link content}. */
+  placeOf(position: number): { left: number; top: number } | null {
+    const row = this.rowOf(position)
+    return row ? { left: this.xOf(row, position - row.from), top: row.top } : null
+  }
+
+  /** The element that has the keyboard, for what a screen reader has to know about it. */
+  get textbox(): HTMLElement {
+    return this.input.element
   }
 
   /** The visible part of the text. */
@@ -776,7 +788,6 @@ export class EditorView {
 
   /** Whether a range covers every rendered row, as the browser's own Select All does. */
   coversRendered(from: number, to: number): boolean {
-    if (!this.painter.inPage) return false
     const first = this.rows.holding(this.content.firstElementChild)
     const last = this.rows.holding(this.content.lastElementChild)
     return !!first && !!last && from <= first.from && to >= last.from + last.text.length
@@ -786,9 +797,7 @@ export class EditorView {
   repairRows(edited?: Row): void {
     const { all } = this.rows
     for (const row of edited ? [edited] : all) this.rows.repair(row)
-    if (!this.painter.inPage) {
-      if (!edited) this.content.replaceChildren()
-    } else if (this.content.childNodes.length !== all.length)
+    if (this.content.childNodes.length !== all.length)
       this.content.replaceChildren(...all.map(row => row.element))
     this.textChanged = true
     this.caretMoved = true
@@ -923,7 +932,8 @@ export class EditorView {
       Math.min(Math.floor((from - top) / lineHeight), layout.rowsOf(line) - 1)
     )
     let lastPin = -1
-    if (this.input.focused) {
+    // The page needs both ends of its own selection.
+    if (this.input.focused && !this.surface) {
       const main = mainRange(model.selection)
       const firstPin = rangeFrom(main)
       lastPin = isCaret(main) ? -1 : rangeTo(main)
@@ -1062,11 +1072,8 @@ export class EditorView {
     }
     this.readBrackets()
     const { widestColumn } = rows
-    // The browser owns the composed row until the composition ends.
-    rows.composing = this.input.composing
-    if (!this.input.composing || this.painter.keepsNodes) {
-      rows.update(text, this.plan, this.textChanged)
-    }
+    // The browser owns the composed row until the composition ends, if it is in the page.
+    if (!this.input.composing || this.surface) rows.update(text, this.plan, this.textChanged)
     this.textChanged = false
     if (rows.widestColumn !== widestColumn && !this.columns) {
       this.resizeCanvas()
@@ -1249,7 +1256,7 @@ export class EditorView {
     for (let index = 0; index < all.length; index++) {
       const row = all[index]!
       const top = (row.top = this.onCanvas(plan.tops[index]!))
-      if (!row.element.parentNode) continue
+      if (!row.isInPage) continue
       const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
       if (top !== row.placedTop) row.element.style.top = `${(row.placedTop = top)}px`
       if (left !== row.left) row.element.style.left = `${(row.left = left)}px`

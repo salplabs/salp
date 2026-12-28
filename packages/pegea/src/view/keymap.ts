@@ -56,7 +56,7 @@ export function runCommand(view: EditorView, command: Command, extend = false): 
   return true
 }
 
-const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
+export const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 
 const byCharacter =
   (direction: -1 | 1): Command =>

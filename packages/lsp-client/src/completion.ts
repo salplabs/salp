@@ -76,10 +76,10 @@ export class Completion {
     this.rows = new VirtualList(this.renderRow, this.selected, index => this.accept(index))
     this.popup.element.append(this.rows.element)
     const close = () => this.close()
-    view.content.addEventListener('blur', close)
+    view.content.addEventListener('focusout', close)
     this.cleanups = [
       view.model.subscribe(this.updated),
-      () => view.content.removeEventListener('blur', close)
+      () => view.content.removeEventListener('focusout', close)
     ]
   }
 
@@ -271,8 +271,7 @@ export class Completion {
     const isNew = !this.isShown
     this.rows.reset(matcher.count)
     this.popup.show(this.from, false)
-    const { content } = this.view
-    if (isNew) content.setAttribute('aria-controls', this.rows.element.id)
+    if (isNew) this.view.textbox.setAttribute('aria-controls', this.rows.element.id)
     this.selected()
   }
 
@@ -283,8 +282,8 @@ export class Completion {
     this.details.hide()
     if (!this.isShown) return
     this.popup.hide()
-    this.view.content.removeAttribute('aria-controls')
-    this.view.content.removeAttribute('aria-activedescendant')
+    this.view.textbox.removeAttribute('aria-controls')
+    this.view.textbox.removeAttribute('aria-activedescendant')
   }
 
   private itemAt(row: number): lsp.CompletionItem {
@@ -303,7 +302,7 @@ export class Completion {
   }
 
   private readonly selected = (): void => {
-    this.view.content.setAttribute('aria-activedescendant', this.rows.selectedId)
+    this.view.textbox.setAttribute('aria-activedescendant', this.rows.selectedId)
     clearTimeout(this.detailsTimer)
     this.detailsCall?.cancel()
     this.detailsCall = null

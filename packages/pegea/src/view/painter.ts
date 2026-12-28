@@ -10,12 +10,9 @@ import type { Row } from './row'
 
 /** Writes the text of rows and colors its syntax. */
 export interface Painter {
-  /** Whether a row stays one text node that an IME can edit while the row is painted. */
-  readonly keepsNodes: boolean
-  /** Whether the page shows the rows. Otherwise, only those that hold the selection are in it. */
+  /** Whether the page shows the rows. */
   readonly inPage: boolean
-  /** While `composing`, the browser's changes to the row's nodes are left as they are. */
-  paint(row: Row, runs: TokenRuns, composing: boolean): void
+  paint(row: Row, runs: TokenRuns): void
   /** Forgets what a row shows, so the next paint writes it again. */
   clear(row: Row): void
 }
@@ -27,23 +24,6 @@ export const TOKEN_CSS = ROLE_CLASSES.slice(1)
   .map(name => `.${name}{color:var(--${name})}`)
   .join('')
 
-/** Makes a row a single text node, without touching nodes that already show the text. */
-export function writeText({ element, text }: Row, composing: boolean): globalThis.Text {
-  const { firstChild, childNodes } = element
-  if (firstChild instanceof Text) {
-    // An empty row needs a line break to hold the caret.
-    const isIntact = childNodes.length === (text ? 1 : 2)
-    if (firstChild.data === text && (isIntact || composing)) return firstChild
-    if (isIntact) {
-      firstChild.data = text
-      return firstChild
-    }
-  }
-  const node = document.createTextNode(text)
-  element.replaceChildren(node, ...(text ? [] : [document.createElement('br')]))
-  return node
-}
-
 /**
  * Wraps tokens in elements. Custom highlights would leave the row a single text node, but browsers
  * go through all highlighted ranges of the page again whenever one of them changes. Most lines of
@@ -51,7 +31,6 @@ export function writeText({ element, text }: Row, composing: boolean): globalThi
  * differs, without reading anything back from the page.
  */
 export class SpanPainter implements Painter {
-  readonly keepsNodes = false
   readonly inPage = true
 
   paint(row: Row, runs: TokenRuns): void {

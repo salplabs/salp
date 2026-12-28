@@ -66,6 +66,10 @@ const CSS_TEXT = `
 .salp-code-content,.salp-code-layer{position:absolute;inset:0}
 .salp-code-content{outline:none;cursor:text;caret-color:transparent;-webkit-tap-highlight-color:transparent}
 .salp-code-layer{pointer-events:none}
+.salp-code-input{
+  position:absolute;left:0;top:0;width:4px;height:1lh;margin:0;padding:0;border:0;outline:0;opacity:0;
+  resize:none;overflow:hidden;white-space:pre;contain:strict;font:inherit;caret-color:transparent;pointer-events:none
+}
 .salp-code-row{position:absolute;width:100%;height:1lh;white-space:pre;contain:layout size style}
 .salp-code-content ::selection{background:transparent}
 .salp-code-box{position:absolute;text-align:left;white-space:pre;contain:layout style;color:var(--salp-code-paint)}
@@ -85,7 +89,6 @@ const CSS_TEXT = `
 .salp-code-block{position:absolute;pointer-events:auto;contain:layout style}
 .salp-code-surface{position:sticky;left:0;top:0;display:block;pointer-events:none}
 .salp-code-drawn .salp-code-gutter,.salp-code-drawn .salp-code-layer{display:none}
-.salp-code-drawn .salp-code-row:not(.salp-code-row-shown){color:transparent}
 ${TOKEN_CSS}`
 
 const installed = new Set<string>()

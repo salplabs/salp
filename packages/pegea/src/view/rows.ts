@@ -57,8 +57,6 @@ export class Rows {
   private widestLine = -1
   /** Whether the longest line may have become shorter, so that the visible ones have to tell. */
   private isWidestStale = false
-  /** While an IME edits a row, its nodes must stay as they are. */
-  composing = false
   /** Marks whose values are the roles of their text, instead of those that the lexer found. */
   readonly colors: MarkSet[] = []
   readonly labels: LabelSet[] = []
@@ -193,18 +191,16 @@ export class Rows {
       live[index] = row
       row.isWrapped = plan.ends[index]! >= 0
       row.breaks = plan.breaks[index]!
-      const { element } = row
-      if (this.painter.inPage || row.isPageDrawn || this.isPinned(row)) {
+      if (this.painter.inPage || row.isPageDrawn) {
+        const { element } = row
         // The page works out the styles of everything in an element that moves again.
-        if (
-          ((!isPlaced || !element.parentNode) && element.nextSibling !== below) ||
-          !element.parentNode
-        ) {
+        if (!row.isInPage || (!isPlaced && element.nextSibling !== below)) {
           this.container.insertBefore(element, below)
+          row.isInPage = true
           row.stale = true
         }
         below = element
-      } else if (element.parentNode) element.remove()
+      } else row.leavePage()
     }
     // It keeps its rows until the next frame, so that it need not grow again then.
     this.live = live
@@ -222,18 +218,12 @@ export class Rows {
       const row = spare[index]!
       if (row.line < 0) break
       row.line = -1
-      row.element.remove()
+      row.leavePage()
     }
   }
 
   /** Lines at both ends of the native selection, which have to be in the page. */
   readonly pinned = { first: -1, firstSegment: 0, last: -1, lastSegment: 0 }
-  private isPinned({ line, segment }: Row): boolean {
-    const { first, firstSegment, last, lastSegment } = this.pinned
-    return (
-      (line === first && segment === firstSegment) || (line === last && segment === lastSegment)
-    )
-  }
 
   private paintRows(text: DocumentText, plan: RowPlan, isChanged: boolean): void {
     const { live, isOutdated } = this
@@ -386,8 +376,11 @@ export class Rows {
     }
     this.placeLabels(row, to)
     this.fit(row)
-    this.painter.paint(row, runs, this.composing)
-    if (row.isPageDrawn && !row.element.parentNode) this.container.append(row.element)
+    this.painter.paint(row, runs)
+    if (row.isPageDrawn && !row.isInPage) {
+      this.container.append(row.element)
+      row.isInPage = true
+    }
   }
 
   private placeLabels(row: Row, to: number): void {

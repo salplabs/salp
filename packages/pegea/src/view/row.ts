@@ -20,7 +20,6 @@ const NO_LABELS: readonly Label[] = []
  * visible part of a very long line.
  */
 export class Row {
-  readonly element = document.createElement('div')
   line = -1
   /** Which row of a wrapped line this is. */
   segment = 0
@@ -72,8 +71,24 @@ export class Row {
   prepared = 0
 
   /** `slot` is a small number that no other row of the editor has. */
-  constructor(readonly slot: number) {
-    this.element.className = 'salp-code-row'
+  constructor(readonly slot: number) {}
+
+  private ownElement: HTMLElement | undefined
+  /** Whether the element is in the page. Asking the page takes longer. */
+  isInPage = false
+
+  /** What the page shows. Rows that a surface draws never need one. */
+  get element(): HTMLElement {
+    if (!this.ownElement) {
+      this.ownElement = document.createElement('div')
+      this.ownElement.className = 'salp-code-row'
+    }
+    return this.ownElement
+  }
+
+  leavePage(): void {
+    if (this.isInPage) this.ownElement!.remove()
+    this.isInPage = false
   }
 
   /** The column where a long line starts to be rendered. */

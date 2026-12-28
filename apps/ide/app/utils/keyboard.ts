@@ -51,9 +51,12 @@ export function isUiInputRole(role: string | null): boolean {
   return role === 'combobox' || role === 'spinbutton' || role === 'listbox'
 }
 
+/** Includes the code editor, which has a field of its own for the keyboard while the GPU draws it. */
 export function isContentEditableTarget(target: EventTarget | null): boolean {
   return (
-    typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && target.isContentEditable
+    typeof HTMLElement !== 'undefined' &&
+    target instanceof HTMLElement &&
+    (target.isContentEditable || !!target.closest('.salp-code-input'))
   )
 }
 
@@ -231,7 +234,7 @@ export function nativePasteTarget(): boolean {
   const input = nativeEditTarget()
   if (input) return input.canPaste
   const active = document.activeElement
-  return active instanceof HTMLElement && active.matches('.salp-code-content')
+  return active instanceof HTMLElement && !!active.closest('.salp-code-content')
 }
 
 /** Native-menu callbacks do not produce a DOM keydown; route their text action explicitly. */

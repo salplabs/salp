@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { beforeAll, beforeEach, expect, it, vi } from 'vite-plus/test'
-import { singleSelection } from '../model/selection'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import { mainRange, singleSelection, type Selection } from '../model/selection'
 import { createEditor, stubPage } from '../testPage'
 import { BoxList, drawFrame, SurfacePainter } from './drawn'
 import type { Canvas, Surface } from './surface'
@@ -44,12 +44,14 @@ it('takes over from the page and gives back, without losing the place', () => {
   const { surface, drawn } = createSurface()
   view.setSurface(surface)
   expect(drawn).toEqual(['{', '  "a": 1', '}'])
-  // Only the row with the caret is in the page, for the keyboard.
-  expect(rows()).toEqual(['  "a": 1'])
+  // Only the field with the keyboard is in the page.
+  expect(view.content.children).toHaveLength(1)
+  expect(document.activeElement).toBe(view.textbox)
+  expect(view.content.isContentEditable).toBeFalsy()
   expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
-  expect(getSelection()!.anchorNode!.textContent).toBe('  "a": 1')
 
   view.setSurface()
+  expect(document.activeElement).toBe(view.content)
   expect(surface.dispose).toHaveBeenCalledOnce()
   expect(rows()).toEqual(['{', '  "a": 1', '}'])
   expect(view.dom.querySelectorAll('.salp-code-line-numbers > *')).toHaveLength(3)
@@ -64,7 +66,8 @@ it('waits until an IME is done', () => {
   const { view } = createEditor(TEXT)
   view.focus()
   view.flush()
-  const send = (type: string) => view.content.dispatchEvent(new CompositionEvent(type))
+  const send = (type: string) =>
+    view.content.dispatchEvent(new CompositionEvent(type, { bubbles: true }))
   const { surface, drawn } = createSurface()
   send('compositionstart')
   view.setSurface(surface)
@@ -79,7 +82,7 @@ it('leaves lines with joined letters to the page', () => {
   const { surface, drawn } = createSurface()
   view.setSurface(surface)
   expect(drawn).toEqual(['{', '}'])
-  const shown = () => view.dom.querySelector('.salp-code-row-shown')?.textContent
+  const shown = () => view.dom.querySelector('.salp-code-row')?.textContent
   expect(shown()).toBe('  "a": "مرحبا"')
   model.edit({ changes: [{ from: 10, to: 15, insert: model.text.create('hi') }] })
   view.flush()
@@ -92,6 +95,158 @@ it('leaves lines with joined letters to the page', () => {
   view.flush()
   expect(rows().join('')).toBe('')
   view.dispose()
+})
+
+describe('the field that has the keyboard', () => {
+  const PAUSE = 60
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  /** An editor whose field has what is around the selection. */
+  function open(text: string, selection: Selection = singleSelection(0), options = {}) {
+    const editor = createEditor(text, options)
+    editor.view.setSurface(createSurface().surface)
+    editor.model.select(selection)
+    editor.view.focus()
+    editor.view.flush()
+    vi.advanceTimersByTime(PAUSE)
+    const field = editor.view.textbox as HTMLTextAreaElement
+    const send = (event: Event) => void field.dispatchEvent(event)
+    const type = (data: string, inputType = 'insertText') =>
+      send(new InputEvent('beforeinput', { data, inputType, bubbles: true, cancelable: true }))
+    /** Does what a browser does for an IME or an accent. */
+    const change = (from: number, to: number, data: string, inputType = 'insertText') => {
+      field.setRangeText(data, from, to, 'end')
+      send(new InputEvent('input', { data, inputType, bubbles: true }))
+    }
+    const compose = (type: string, data = '') =>
+      send(new CompositionEvent(type, { data, bubbles: true }))
+    return { ...editor, field, type, change, compose, text: () => editor.model.text.toString() }
+  }
+  const selected = ({ value, selectionStart, selectionEnd }: HTMLTextAreaElement) =>
+    value.slice(selectionStart, selectionEnd)
+
+  it('replaces all of a selection that is larger than the field', () => {
+    const large = `${'line of text\n'.repeat(1000)}end`
+    const all = singleSelection(0, large.length)
+    const typed = open(large, all)
+    expect(typed.field.value.length).toBeLessThan(2000)
+    expect(selected(typed.field)).toBe(typed.field.value)
+    typed.type('x')
+    expect(typed.text()).toBe('x')
+    typed.model.undo()
+    expect(typed.text()).toBe(large)
+    typed.view.dispose()
+
+    // An IME does the same without asking.
+    for (const data of ['か', 'l', 'd']) {
+      const composed = open(large, singleSelection(large.length, 0))
+      composed.compose('compositionstart')
+      composed.compose('compositionupdate', data)
+      composed.change(0, composed.field.value.length, data, 'insertCompositionText')
+      composed.compose('compositionend', data)
+      expect(composed.text()).toBe(data)
+      composed.model.undo()
+      expect(composed.text()).toBe(large)
+      composed.view.dispose()
+    }
+  })
+
+  it('types at all carets, and follows after a pause', () => {
+    const { view, model, field, type, text } = open('ab\nab', {
+      ranges: [
+        { anchor: 1, head: 1 },
+        { anchor: 4, head: 4 }
+      ],
+      main: 1
+    })
+    expect([field.value, field.selectionStart]).toEqual(['ab', 1])
+    type('x')
+    view.flush()
+    vi.advanceTimersByTime(20)
+    type('y')
+    view.flush()
+    expect(text()).toBe('axyb\naxyb')
+    vi.advanceTimersByTime(40)
+    expect(field.value).toBe('ab')
+    vi.advanceTimersByTime(40)
+    expect([field.value, field.selectionStart]).toEqual(['axyb', 3])
+    model.select(singleSelection(6, 0))
+    view.flush()
+    vi.advanceTimersByTime(PAUSE)
+    expect([selected(field), field.selectionDirection]).toEqual(['axyb\na', 'backward'])
+    view.dispose()
+  })
+
+  it('lets an IME change its text until it is done', () => {
+    const { view, field, change, compose, model, text } = open('"": 1', singleSelection(1))
+    let shown = { from: 0, to: 0 }
+    view.onRendered(() => (shown = { ...view.input.composed! }))
+    compose('compositionstart')
+    let length = 0
+    for (const data of ['k', 'か', 'かn', 'かん', '漢']) {
+      compose('compositionupdate', data)
+      change(1, 1 + length, data, 'insertCompositionText')
+      length = data.length
+      view.flush()
+      vi.advanceTimersByTime(PAUSE)
+      expect(text()).toBe(`"${data}": 1`)
+      expect(field.value).toBe(`"${data}": 1`)
+      expect(shown).toEqual({ from: 1, to: 1 + length })
+    }
+    compose('compositionend', '漢')
+    expect(view.input.composed).toBeUndefined()
+    expect(mainRange(model.selection).head).toBe(2)
+    model.undo()
+    expect(text()).toBe('"": 1')
+    view.dispose()
+  })
+
+  it('takes over what else the browser changes or selects', () => {
+    const { view, model, field, type, change, text } = open('one cafe two', singleSelection(8))
+    // Holding a key down selects its letter before the accent replaces it.
+    field.setSelectionRange(7, 8)
+    type('é')
+    expect(text()).toBe('one café two')
+    view.flush()
+    vi.advanceTimersByTime(PAUSE)
+    // Dictation and corrections do not ask first.
+    change(4, 8, 'tea')
+    expect(text()).toBe('one tea two')
+    expect(mainRange(model.selection).head).toBe(7)
+    view.flush()
+    vi.advanceTimersByTime(PAUSE)
+    // Deleting a word is up to the browser, which sees it in the field.
+    type('', 'deleteWordBackward')
+    expect(text()).toBe('one tea two')
+    change(4, 7, '', 'deleteWordBackward')
+    expect(text()).toBe('one  two')
+    view.flush()
+    vi.advanceTimersByTime(PAUSE)
+    field.setSelectionRange(0, 3)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(mainRange(model.selection)).toEqual({ anchor: 0, head: 3 })
+    field.select()
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(mainRange(model.selection)).toEqual({ anchor: 0, head: 8 })
+    view.dispose()
+  })
+
+  it('tells what it is, and cannot be changed in a read-only editor', () => {
+    const { view, field } = open('a', singleSelection(0), { label: 'Script', readOnly: true })
+    expect(field.readOnly).toBe(true)
+    expect(field.getAttribute('aria-label')).toBe('Script')
+    expect(view.content.getAttribute('role')).toBeNull()
+    view.setOptions({ readOnly: false })
+    expect(field.readOnly).toBe(false)
+    // What gives the focus to the text means the field.
+    field.blur()
+    expect(view.hasFocus).toBe(false)
+    view.content.focus()
+    expect(document.activeElement).toBe(field)
+    expect(view.hasFocus).toBe(true)
+    view.dispose()
+  })
 })
 
 it('does not keep a surface that comes too late', () => {
