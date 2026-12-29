@@ -33,8 +33,10 @@ async function run(page, url, compiled) {
   await work('cold', 1, open)
   await evaluate('bench.close()')
   await work('second', 1, open)
-  await evaluate('bench.forgetText();bench.goToMiddle()')
+  await evaluate('bench.forgetText()')
+  // The limit is that of `browser.mjs`, which also measures before anything scrolls.
   sample.heap = (await heap()) - before
+  await evaluate('bench.goToMiddle()')
   const type = async count => {
     const length = await evaluate('bench.length()')
     for (let i = 0; i < count; i++) {
