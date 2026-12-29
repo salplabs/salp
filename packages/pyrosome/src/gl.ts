@@ -166,3 +166,4 @@ export function createGlSurface(
     }
   }
 }
+export { linkProgram } from './program'
