@@ -9,6 +9,7 @@ export type EntityImage =
     }
 export interface EditStream {
   readonly version: number
+  readonly rangeBase?: number
   readonly updateRanges: readonly { start: number; count: number }[]
 }
 export interface EntityMesh {

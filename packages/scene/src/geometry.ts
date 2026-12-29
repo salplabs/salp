@@ -151,6 +151,9 @@ export class BufferAttribute {
   get version() {
     return this.revision
   }
+  // The range union is complete only back to the revision at which the
+  // first outstanding edit started. Other views may already be further behind.
+  rangeBase = 0
   readonly updateRanges: { start: number; count: number }[] = []
   constructor(
     public array: TypedArray,
@@ -180,6 +183,7 @@ export class BufferAttribute {
     if (v) this.revision++
   }
   addUpdateRange(start: number, count: number) {
+    if (!this.updateRanges.length) this.rangeBase = this.revision
     this.updateRanges.push({ start, count })
   }
   clearUpdateRanges() {

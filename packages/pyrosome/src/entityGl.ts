@@ -257,7 +257,11 @@ export function glEntity(
               const data = k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices
               const target = k === 3 ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER
               gl.bindBuffer(target, obj.buffers[k === 3 ? 4 : k]!)
-              if (!stream.updateRanges.length) gl.bufferSubData(target, 0, data)
+              if (
+                !stream.updateRanges.length ||
+                obj.versions[k]! < (stream.rangeBase ?? stream.version - 1)
+              )
+                gl.bufferSubData(target, 0, data)
               else
                 for (const { start, count } of stream.updateRanges)
                   gl.bufferSubData(target, start * 4, data, start, count)

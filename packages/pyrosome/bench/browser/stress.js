@@ -268,3 +268,109 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     material.dispose()
   }
 }
+
+// Two consumers follow the same model. The second skips a pose and a paint.
+// A newly opened third surface always performs a full upload.
+window.checkConsumers = async function (backend, aa) {
+  const fail = backend === 'fail'
+  let warnings = 0
+  const warn = console.warn
+  console.warn = (...args) => {
+    if (String(args[0]).includes('Pyrosome')) warnings++
+    else warn(...args)
+  }
+  if (fail)
+    GPUDevice.prototype.createRenderPipelineAsync = async () => {
+      throw Error('forced pipeline rejection')
+    }
+  if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
+  const scene = new Scene(),
+    camera = new PerspectiveCamera(55, 1, 0.1, 100)
+  camera.position.z = 6
+  const texture = { image: image(), version: 0 },
+    material = createEntityTextureMaterial(texture, 'cutout')
+  const data = texture.image.data
+  for (let i = 0; i < 256; i++) {
+    data[i * 4] = (i * 19) & 255
+    data[i * 4 + 1] = i
+    if (i % 11 === 0) data[i * 4 + 3] = 0
+  }
+  const cube = { origin: [-2, -2, -2], size: [4, 4, 4], uv: [0, 0] }
+  const source = {
+    description: { identifier: 'geometry.paint', texture_width: 16, texture_height: 16 },
+    bones: [
+      {
+        name: 'joint',
+        cubes: [
+          cube,
+          ...Array.from({ length: 31 }, (_, i) => ({ ...cube, origin: [100 + i * 5, 0, 0] }))
+        ]
+      }
+    ]
+  }
+  const rig = new BedrockModelInstance(source, () => ({ material, key: 'one' }))
+  scene.add(rig.root)
+  const views = [],
+    renderers = []
+  async function add() {
+    const c = canvas()
+    c.width = c.height = 128
+    views.push(c)
+    const renderer = new ViewportRenderer(c, { share: false, antialias: aa })
+    renderers.push(renderer)
+    await renderer.ready
+    if (!c.getContext(backend === 'gpu' ? 'webgpu' : 'webgl2')) throw Error('Wrong backend')
+  }
+  function draw(i) {
+    scene.updateMatrixWorld(true)
+    renderers[i].render(scene, camera)
+    return pixels(views[i])[0]
+  }
+  try {
+    await add()
+    await add()
+    const first = draw(0)
+    if (draw(1) !== first) throw Error('Initial views differ')
+    const original = data.slice()
+    const bone = rig.boneMap.get('joint')
+    bone.rotation.y = 0.35
+    for (const x of [0, 8]) {
+      for (let y = 0; y < 16; y++) for (let j = x; j < x + 8; j++) data[(16 * y + j) * 4] = 0
+      markPaint(texture, { left: x, top: 0, right: x + 8, bottom: 16 })
+    }
+    const painted = draw(0)
+    await add()
+    if (painted === first || draw(2) !== painted) throw Error('Coalesced paint differs')
+    bone.rotation.y = -0.3
+    rig.root.scale.x = -1
+    cube.origin[0] = -0.5
+    const changes = [{ kind: 'cube-geometry', bone: 'joint', cube: 0 }]
+    rig.updateGeometry(source, changes)
+    data[4] = 255
+    markPaint(texture, { left: 1, top: 0, right: 2, bottom: 1 })
+    const clipped = draw(0)
+    if (draw(1) !== clipped || draw(2) !== clipped) throw Error('Lagging consumer differs')
+    cube.origin[0] = -2
+    rig.updateGeometry(source, changes)
+    bone.rotation.y = 0
+    rig.root.scale.x = 1
+    data.set(original)
+    markPaint(texture)
+    if (draw(0) !== first || draw(1) !== first) throw Error('Undo differs')
+    // Skip the first cube change on view 1. Its next range only covers a
+    // different (offscreen) cube, so the stale view needs a full refresh.
+    cube.origin[0] = -1
+    rig.updateGeometry(source, changes)
+    draw(0)
+    source.bones[0].cubes[1].origin[0]++
+    rig.updateGeometry(source, [{ ...changes[0], cube: 1 }])
+    if (draw(1) !== draw(0)) throw Error('Stale geometry after skipped revision')
+    if (warnings !== +fail) throw Error('Unexpected fallback reports ' + warnings)
+    return [first, painted, clipped]
+  } finally {
+    console.warn = warn
+    for (const renderer of renderers) renderer.dispose()
+    rig.dispose()
+    material.dispose()
+  }
+}

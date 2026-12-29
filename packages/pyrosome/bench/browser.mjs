@@ -21,6 +21,20 @@ await servePage(root, async url => {
     const browser = await openBrowser({ scale: 1 })
     try {
       await browser.load(url, 'window.bench?.isReady && !!window.stress')
+      if (round === 0 && !stress) {
+        const references = []
+        for (const backend of ['gl', 'gpu', 'fail'])
+          for (const aa of [false, true]) {
+            await browser.load(url + '?check=' + backend + aa, '!!window.checkConsumers')
+            if (backend !== 'gl' && !(await browser.evaluate('!!navigator.gpu'))) continue
+            const result = await browser.evaluate('checkConsumers("' + backend + '",' + aa + ')')
+            if (backend === 'gl') references[+aa] = JSON.stringify(result)
+            else if ((!aa || backend === 'fail') && references[+aa] !== JSON.stringify(result))
+              throw Error('Different full frames for ' + backend)
+            console.log('consumers', backend, aa, result)
+          }
+        await browser.load(url, 'window.bench?.isReady && !!window.stress')
+      }
       if (stress) {
         const send = browser.send
         await send('Emulation.setCPUThrottlingRate', { rate })

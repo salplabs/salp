@@ -302,7 +302,11 @@ export async function gpuEntity(
             const data = (
               k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices
             ) as Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>
-            if (!stream.updateRanges.length) device.queue.writeBuffer(buffer, 0, data)
+            if (
+              !stream.updateRanges.length ||
+              b.versions[k]! < (stream.rangeBase ?? stream.version - 1)
+            )
+              device.queue.writeBuffer(buffer, 0, data)
             else
               for (const { start, count } of stream.updateRanges)
                 device.queue.writeBuffer(buffer, start * 4, data, start, count)
