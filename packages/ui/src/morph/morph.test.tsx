@@ -15,7 +15,7 @@ const { animate } = vi.hoisted(() => ({
     stop: vi.fn()
   }))
 }))
-vi.mock('motion/mini', () => ({ animate }))
+vi.mock('../animate', () => ({ animate }))
 const layout = mockMorphLayout(animate)
 
 it('opens the main bounds before the companion and folds the companion before releasing panel owners', async () => {

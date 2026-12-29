@@ -9,7 +9,7 @@ import { Button } from '../primitives'
 import { AgentPanel } from '../agent'
 
 const { animate } = vi.hoisted(() => ({ animate: vi.fn() }))
-vi.mock('motion/mini', () => ({ animate }))
+vi.mock('../animate', () => ({ animate }))
 let panelHeight = 180
 let resize: ResizeObserverCallback | undefined
 const active = new Set<() => void>()

@@ -78,7 +78,7 @@ export default function solidAstro(options = {}) {
               exclude: ['@salpland/ui', '@ui-sdk/solid', '@ui-sdk/core']
             },
             ssr: {
-              noExternal: ['@salpland/ui', '@ui-sdk/solid', '@ui-sdk/core', 'solid-js', '@solidjs/web', '@solidjs/signals', 'motion']
+              noExternal: ['@salpland/ui', '@ui-sdk/solid', '@ui-sdk/core', 'solid-js', '@solidjs/web', '@solidjs/signals']
             }
           }
         })
