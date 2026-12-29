@@ -118,7 +118,7 @@ export class Edits {
     for (let index = 0; index <= last && entry < tape.after(container); index++) {
       const start = tape.memberStart(entry)
       const comment = text.slice(gap, start).search(/\/[/*]/)
-      const comma = commaAfter(tape, tape.end(entry))
+      const comma = commaAfter(tape, container, entry)
       const hasComment = comma >= 0 && !!text.slice(tape.end(entry), comma).trim()
       const end = hasComment ? comma : tape.end(entry)
       const tail = comma >= 0 ? comma + 1 : end

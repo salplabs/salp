@@ -72,6 +72,19 @@ describe('edits by pointer', () => {
     expect(edit('{"a": 1, "b": 2}', { kind: 'remove', pointer: '/a' })).toBe('{"b": 2}')
   })
 
+  it('knows a comma from one in a comment', () => {
+    const source = '{\n  "a": 1 /* x, y */,\n  "b": 2 // one, two\n}'
+    expect(edit(source, { kind: 'set', pointer: '/c', value: 3 })).toBe(
+      '{\n  "a": 1 /* x, y */,\n  "b": 2,\n  "c": 3 // one, two\n}'
+    )
+    expect(edit(source, { kind: 'remove', pointer: '/a' })).toBe('{\n  "b": 2 // one, two\n}')
+    expect(edit(source, { kind: 'remove', pointer: '/b' })).toBe(
+      '{\n  "a": 1 /* x, y */ // one, two\n}'
+    )
+    const long = `[1 /* ${',*'.repeat(5000)} */, 2]`
+    expect(edit(long, { kind: 'remove', pointer: '/1' })).toBe(long.replace(', 2', ''))
+  })
+
   it('writes everything on the way to a new value', () => {
     expect(JSON.parse(edit('{}', { kind: 'set', pointer: '/a/b/0', value: 1 })!)).toEqual({
       a: { b: [1] }

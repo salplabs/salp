@@ -27,6 +27,10 @@ export const LITERAL = 4
 export const NONE = -1
 /** Deeper files are as broken as those with a missing bracket. */
 const MOST_LEVELS = 500
+/** Instead of the name of an old member that has a new one. */
+const ADOPTED = -2
+/** After so many members out of order, it is faster to know where all of them are. */
+const MOST_SEARCHES = 8
 
 const escaped = (name: string) =>
   /[~/]/.test(name) ? name.replaceAll('~', '~0').replaceAll('/', '~1') : name
@@ -111,7 +115,7 @@ class Reader {
   private piece = ''
   private base = 0
   private end = 0
-  private text!: Text
+  private text: Text | undefined
 
   open(text: Text, from: number): void {
     this.text = text
@@ -122,15 +126,23 @@ class Reader {
   /** The character at a position, or -1 behind the end. Never goes back before where it was opened. */
   at(position: number): number {
     if (position >= this.end) {
-      if (position >= this.text.length) return -1
+      const text = this.text!
+      if (position >= text.length) return -1
       const end = Math.min(
-        this.text.length,
+        text.length,
         Math.max(position + 1, this.end + Math.max(256, this.piece.length))
       )
-      this.piece += this.text.slice(this.end, end)
+      this.piece += text.slice(this.end, end)
       this.end = end
     }
     return this.piece.charCodeAt(position - this.base)
+  }
+
+  /** Lets go of the text, which can be a large one. */
+  close(): void {
+    this.piece = ''
+    this.end = 0
+    this.text = undefined
   }
 
   slice(from: number, to: number): string {
@@ -181,6 +193,7 @@ export class Tape {
     readonly strings: Names
   ) {
     this.readAll()
+    this.reader.close()
   }
 
   get isBroken(): boolean {
@@ -314,6 +327,25 @@ export class Tape {
     return pointer
   }
 
+  /** The JSON pointers of some entries in the order of the file, each found from the last one. */
+  pointers(entries: readonly number[]): string[] {
+    const found: string[] = []
+    const visit = (entry: number, pointer: string) => {
+      if (entries[found.length] === entry) found.push(pointer)
+      const end = this.after(entry)
+      const isList = this.kind(entry) === ARRAY
+      let index = 0
+      for (let at = entry + 1; at < end; at = this.after(at), index++) {
+        const next = entries[found.length]
+        if (next === undefined || next >= end) return
+        if (next < this.after(at))
+          visit(at, `${pointer}/${isList ? index : escaped(this.keyText(at))}`)
+      }
+    }
+    if (entries.length) visit(0, '')
+    return found
+  }
+
   /** The entry at a JSON pointer, or {@link NONE}. */
   find(pointer: string): number {
     if (!this.count) return NONE
@@ -335,10 +367,31 @@ export class Tape {
     return entry
   }
 
+  /** The innermost entry around a position, or {@link NONE}. */
+  entryAt(position: number): number {
+    let low = 0
+    let high = this.count
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (this.memberStart(middle) <= position) low = middle + 1
+      else high = middle
+    }
+    // The last one that starts before it, or something around that.
+    let entry = low - 1
+    while (entry !== NONE && this.end(entry) < position) entry = this.parent(entry)
+    return entry
+  }
+
   /**
    * Follows an edit. Returns false if the text is broken there. {@link damage} says what is new.
    */
   update(text: Text, changes: Changes): boolean {
+    const isRead = this.read(text, changes)
+    this.reader.close()
+    return isRead
+  }
+
+  private read(text: Text, changes: Changes): boolean {
     this.lostCount = 0
     const delta = text.length - this.text.length
     this.text = text
@@ -571,17 +624,25 @@ export class Tape {
     let orphans = 0
     // They are mostly in the same order, so each is right behind the last one.
     let hint = first
+    let searches = 0
+    let places: Map<number, number> | undefined
     for (let freshAt = freshFirst; freshAt < freshEnd; freshAt += fresh.size[freshAt]!) {
       const key = fresh.key[freshAt]!
       let at = hint
-      while (at < end && entries.key[at] !== key) at += entries.size[at]!
-      if (at >= end) {
-        at = first
-        while (at < hint && entries.key[at] !== key) at += entries.size[at]!
-        if (at >= hint) at = end
-      }
-      if (at < end) {
+      if (at >= end || entries.key[at] !== key)
+        if (++searches <= MOST_SEARCHES) {
+          at = first
+          while (at < end && entries.key[at] !== key) at += entries.size[at]!
+        } else {
+          if (!places) {
+            places = new Map()
+            for (let at = first; at < end; at += entries.size[at]!) places.set(entries.key[at]!, at)
+          }
+          at = places.get(key) ?? end
+        }
+      if (at < end && entries.key[at] === key) {
         this.adoptOne(at, freshAt)
+        entries.key[at] = ADOPTED
         hint = at + entries.size[at]!
       } else {
         orphan = freshAt
@@ -591,10 +652,7 @@ export class Tape {
     if (orphans !== 1) return
     let renamed = NONE
     for (let at = first; at < end; at += entries.size[at]!) {
-      let freshAt = freshFirst
-      while (freshAt < freshEnd && fresh.key[freshAt] !== entries.key[at])
-        freshAt += fresh.size[freshAt]!
-      if (freshAt < freshEnd) continue
+      if (entries.key[at] === ADOPTED) continue
       if (renamed !== NONE) return
       renamed = at
     }
@@ -727,7 +785,9 @@ export class Tape {
         position = this.readString(position)
         if (position < 0) return position
         const inner = reader.slice(start + 1, position - 1)
-        const key = this.strings.id(inner.includes('\\') ? unescapeString(inner) : inner)
+        let key = inner.includes('\\') ? NONE : this.strings.find(inner)
+        // A name of its own, because a part of the text would keep all of it.
+        if (key < 0) key = this.strings.id(unescapeString(inner))
         position = this.skip(position)
         if (position < 0) return position
         if (reader.at(position) !== 58) return ~position

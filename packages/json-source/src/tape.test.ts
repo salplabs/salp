@@ -232,3 +232,35 @@ it.each([
 ])('says where %j is wrong', (source, position) => {
   expect(open(source).tape.problem).toBe(position)
 })
+
+it('finds every value by its place and its pointer', () => {
+  const { tape, document } = open('{ "a/b": [1, [2, {}], "x"], /* c */ "c": { "d": [] }, "e": 5 }')
+  const entries = Array.from({ length: tape.count }, (_, entry) => entry)
+  expect(tape.pointers(entries)).toEqual(entries.map(entry => tape.pointer(entry)))
+  expect(tape.pointers([3, 9])).toEqual([tape.pointer(3), tape.pointer(9)])
+  for (let position = 0; position <= document.text.length; position++) {
+    const around = entries.filter(
+      entry => tape.memberStart(entry) <= position && tape.end(entry) >= position
+    )
+    expect(tape.entryAt(position)).toBe(around.at(-1) ?? NONE)
+  }
+})
+
+it('keeps the owners of many members in another order, and of the one with another name', () => {
+  const names = Array.from({ length: 20_000 }, (_, at) => `name_${at}`)
+  const write = (names: readonly string[]) =>
+    JSON.stringify(Object.fromEntries(names.map(name => [name, 1])))
+  const { tape, edit, document } = open(write(names))
+  for (let at = 0; at < tape.count; at++) tape.setNode(at, at)
+  const started = performance.now()
+  edit(
+    0,
+    document.text.length,
+    write([...names.toReversed(), 'other']).replace('"name_7"', '"new"')
+  )
+  expect(performance.now() - started).toBeLessThan(150)
+  expect(tape.node(tape.find('/name_9'))).toBe(10)
+  expect(tape.node(tape.find('/new'))).toBe(NONE)
+  edit(0, document.text.length, document.text.toString().replace('"name_9"', '"renamed"'))
+  expect(tape.node(tape.find('/renamed'))).toBe(10)
+})
