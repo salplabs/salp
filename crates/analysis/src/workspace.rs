@@ -35,7 +35,10 @@ pub fn accepts_workspace_change(path: &str, known: impl FnOnce() -> bool) -> boo
     if relative.iter().any(|name| name == "node_modules") {
         return known();
     }
-    extension && (salp_typescript::affects_input_selection(path) || known())
+    extension
+        && (salp_typescript::affects_input_selection(path)
+            || matches!(relative.extension(), Some("json" | "jsonc"))
+            || known())
 }
 
 /// How many pack files to read concurrently while building a snapshot.

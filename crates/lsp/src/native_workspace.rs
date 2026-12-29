@@ -878,11 +878,19 @@ mod tests {
             .analysis()
             .contains_project_file(&fixture.uri("salp/.local/state.json")));
         let script = "salp/extensions/custom/transform.ts";
-        fixture.write(script, "export const y = 1;");
+        let transform = "import data from './data.json'; export const y = data.y;";
+        fixture.write(script, transform);
         handle(&mut host, &mut server, created(script)).await;
         assert_eq!(
             server.analysis().saved_project_source(script).as_deref(),
-            Some("export const y = 1;")
+            Some(transform)
+        );
+        let data = "salp/extensions/custom/data.json";
+        fixture.write(data, r#"{"y":1}"#);
+        handle(&mut host, &mut server, created(data)).await;
+        assert_eq!(
+            server.analysis().saved_project_source(data).as_deref(),
+            Some(r#"{"y":1}"#)
         );
         fixture.write(declaration, "export const x: number;");
         handle(&mut host, &mut server, created("node_modules/local.lib")).await;

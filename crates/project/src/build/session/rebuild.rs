@@ -35,7 +35,8 @@ impl BuildHost {
                 .capture
                 .any_source_below(&salp_fs::canonical_path_str(path.as_str()));
             let in_pack = self.is_pack_path(path);
-            let pack_scope = in_pack || self.ignore.pack_sources().has_root_under(path);
+            let pack_scope =
+                in_pack || self.exclusions.ignore().pack_sources().has_root_under(path);
             if pack_scope && (is_directory || had_children) {
                 let dir_changes = self.directory_changes(path).await?;
                 script_changed.extend(dir_changes.iter().cloned());
@@ -70,6 +71,34 @@ impl BuildHost {
                 source_dirty.insert(key.clone());
                 expanded.insert(key);
             }
+        }
+        // A direct notification bypasses the walker. A link can also have
+        // switched from a source to output since the previous inventory.
+        let aliases: BTreeSet<_> =
+            stream::iter(source_dirty.iter().filter(|path| self.is_pack_path(path)))
+                .map(|path| async {
+                    self.exclusions
+                        .contains_overlay(self.source_fs.as_ref(), path)
+                        .await
+                        .then(|| path.clone())
+                })
+                .buffer_unordered(SCAN_CONCURRENCY)
+                .filter_map(std::future::ready)
+                .collect()
+                .await;
+        if !aliases.is_empty() {
+            if aliases.iter().any(|path| self.graph.get(path).is_some()) {
+                let stats = self.full_rebuild(pipeline, publication, None).await?;
+                return Ok(RebuildResult {
+                    stats,
+                    delta: RebuildGraphDelta::default(),
+                });
+            }
+            for path in &aliases {
+                expanded.remove(path);
+                source_dirty.remove(path);
+            }
+            script_changed.retain(|path| !aliases.contains_path(path));
         }
         // Positive imports include script sources, npm metadata and manifests.
         // Reload script and generator owners rather than merely marking their old loaded payload dirty.
