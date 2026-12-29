@@ -14,20 +14,14 @@ import { Glyphs } from '../text'
 import { Atlas } from './atlas'
 import { Letters } from './letters'
 import {
-  ACCENT,
-  ALARM,
-  BORDER,
   CARD,
+  COLORS,
   GLYPH,
-  GRID,
-  HEAD,
   KINDS,
-  MUTED,
   PINS,
   SCENE_SIZE,
   SETTINGS,
   SHADER,
-  TEXT,
   WIRE_STEPS,
   WIRES
 } from './shader'
@@ -302,20 +296,16 @@ export class GpuSurface implements Surface {
   }
 
   setTheme(theme: Theme): void {
-    const put = (index: number, color: string | undefined) => {
-      if (color) this.floats.set(readColor(color), SETTINGS + index * 4)
-    }
-    put(CARD, theme.card)
-    put(HEAD, theme.header)
-    put(BORDER, theme.border)
-    put(TEXT, theme.text)
-    put(MUTED, theme.muted)
-    put(ACCENT, theme.accent)
-    put(ALARM, theme.warning)
-    put(GRID, theme.grid)
-    theme.kinds.forEach((color, kind) => put(KINDS + kind, color))
-    theme.pins.forEach((color, type) => put(PINS + type, color))
-    theme.wires.forEach((color, style) => put(WIRES + style, color))
+    const { card, header, border, text, muted, accent, warning, grid } = theme
+    const colors = new Array<string>(COLORS).fill('#0000')
+    const put = (first: number, some: readonly string[]) =>
+      some.forEach((color, index) => (colors[first + index] = color))
+    // In the order of the shader, from CARD to GRID.
+    put(CARD, [card, header, border, text, muted, accent, warning, grid])
+    put(KINDS, theme.kinds)
+    put(PINS, theme.pins)
+    put(WIRES, theme.wires)
+    this.floats.set(readColors(colors), SETTINGS)
     this.ints[7] = theme.dashed.reduce(
       (bits, isDashed, style) => bits | (Number(isDashed) << style),
       0
@@ -602,23 +592,19 @@ export class GpuSurface implements Surface {
   }
 }
 
-let colorContext: CanvasRenderingContext2D | null = null
-
-/** Any CSS color, multiplied with its opacity as the GPU blends it. */
-function readColor(color: string): [number, number, number, number] {
-  colorContext ??= Object.assign(document.createElement('canvas'), {
-    width: 1,
-    height: 1
-  }).getContext('2d', { willReadFrequently: true })!
-  colorContext.clearRect(0, 0, 1, 1)
-  colorContext.fillStyle = color
-  colorContext.fillRect(0, 0, 1, 1)
-  const [red, green, blue, alpha] = colorContext.getImageData(0, 0, 1, 1).data as unknown as [
-    number,
-    number,
-    number,
-    number
-  ]
-  const opacity = alpha / 255
-  return [(red / 255) * opacity, (green / 255) * opacity, (blue / 255) * opacity, opacity]
+/** Any CSS colors, multiplied with their opacity as the GPU blends them. */
+function readColors(colors: readonly string[]): Float32Array {
+  // One pixel each, because reading them back takes longer than drawing them.
+  const canvas = document.createElement('canvas')
+  canvas.width = colors.length
+  canvas.height = 1
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  colors.forEach((color, index) => {
+    context.fillStyle = color
+    context.fillRect(index, 0, 1, 1)
+  })
+  const { data } = context.getImageData(0, 0, colors.length, 1)
+  return Float32Array.from(data, (value, at) =>
+    at % 4 === 3 ? value / 255 : (value * data[at | 3]!) / 65025
+  )
 }
