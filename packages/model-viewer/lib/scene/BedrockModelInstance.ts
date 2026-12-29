@@ -84,6 +84,13 @@ function isCompiledGeometry(
   )
 }
 
+// On the first drag these columns can already span millions of lanes.
+// TypedArray.every crosses into a callback and boxes every coordinate.
+function finiteColumn(data: Float32Array) {
+  for (let i = 0; i < data.length; i++) if (!Number.isFinite(data[i])) return false
+  return true
+}
+
 function normalizedUvs(
   compiled: CompiledBedrockGeometry,
   result = new Float32Array(compiled.uvs.length)
@@ -481,8 +488,7 @@ export class BedrockModelInstance {
     if (!result) return null
     if (this.localGeometryEligible === undefined) {
       this.localGeometryEligible =
-        this.compiled.positions.every(Number.isFinite) &&
-        this.compiled.normals.every(Number.isFinite)
+        finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals)
     }
     if (!this.localGeometryEligible) return null
     this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements, this.compiled.faces)

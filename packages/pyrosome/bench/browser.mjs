@@ -85,8 +85,25 @@ await servePage(root, async url => {
               const values = result.rows.map(row => row[name]).sort((a, b) => a - b)
               stats[name] = [0.5, 0.95, 1].map(q => +values[Math.ceil(frames * q) - 1].toFixed(3))
             }
+            const sites = new Map()
+            function visit(node) {
+              const { url, functionName, lineNumber } = node.callFrame
+              const site =
+                (url.split('/').pop()?.split('?')[0] || 'browser') +
+                ':' +
+                (lineNumber + 1) +
+                ' ' +
+                functionName
+              if (node.selfSize) sites.set(site, (sites.get(site) ?? 0) + node.selfSize)
+              for (const child of node.children) visit(child)
+            }
+            visit(profile.head)
             const report = {
               backend,
+              allocationSites: [...sites]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 8)
+                .map(([name, size]) => [name, Math.round(size / frames)]),
               rate,
               spec,
               open: result.open,
