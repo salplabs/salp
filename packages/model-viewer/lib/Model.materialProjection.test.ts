@@ -444,6 +444,10 @@ describe('preview material dirty projections', () => {
       ])
     model.setTextureImage(image)
     const refresh = vi.spyOn(runtime, 'refreshMaterials')
+    // Replacing a cutout image with another cannot change any alpha bucket.
+    model.setTextureImage({ ...image, data: image.data.slice() } as ImageData)
+    model.setTextureImage(image)
+    expect(refresh).not.toHaveBeenCalled()
     const dab = (x: number, y: number, channel: number, value: number) => {
       image.data[(y * 8 + x) * 4 + channel] = value
       model.setTextureImage(image)

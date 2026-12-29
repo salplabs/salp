@@ -539,8 +539,6 @@ export class Model {
     this.paintedImage = null
     const previous = this.texture
     this.texture = texture
-    this.texturePixels = undefined
-    this.translucencyGeometry = undefined
     for (const material of [this.material, this.blendMaterial]) {
       if (!material) continue
       setEntityTextureMap(material, texture)
@@ -564,7 +562,14 @@ export class Model {
       (this.runtime.data.textureSize[0] !== size[0] || this.runtime.data.textureSize[1] !== size[1])
     )
       this.runtime.updateGeometry(this.drawnGeometry(), [{ kind: 'topology' }])
-    this.runtime?.refreshMaterials()
+    // Switching from a decoded skin to its paint buffer usually leaves all
+    // faces cut out. A pixel scan suffices when UVs and bindings are intact.
+    const cutout = this.texturePixels === null && this.translucencyGeometry === this.runtime?.data
+    this.texturePixels = cutout ? readTexturePixels(texture) : undefined
+    if (this.texturePixels !== null) {
+      this.translucencyGeometry = undefined
+      this.runtime?.refreshMaterials()
+    }
     if (!retained) previous?.dispose?.()
   }
 
