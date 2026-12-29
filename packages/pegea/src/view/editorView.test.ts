@@ -695,3 +695,38 @@ it('detaches an extension once on removal, document switch or disposal', () => {
   expect(() => view.use(install)).toThrow(/disposed/)
   next.dispose()
 })
+
+it('uses word parts in both directions and extends a rectangle by keyboard', () => {
+  const { model, view } = create('myHTTPServer_2\n12345678901234')
+  for (const head of [2, 6, 12, 13, 14]) {
+    runCommand(view, editorCommands.wordPartRight)
+    expect(mainRange(model.selection).head).toBe(head)
+  }
+  runCommand(view, editorCommands.selectPartLeft)
+  expect(mainRange(model.selection)).toEqual({ anchor: 14, head: 13 })
+  runCommand(view, editorCommands.deletePartLeft)
+  expect(model.text.toString().startsWith('myHTTPServer_\n')).toBe(true)
+  model.undo()
+  model.select(singleSelection(2))
+  runCommand(view, editorCommands.boxDown)
+  runCommand(view, editorCommands.boxRight)
+  expect(model.selection.ranges).toEqual([
+    { anchor: 2, head: 3 },
+    { anchor: 17, head: 18 }
+  ])
+  view.dispose()
+})
+it('sorts a selected block, changes case and joins as document edits', () => {
+  const { model, view } = create('z\na\nout')
+  model.select(singleSelection(0, 4))
+  runCommand(view, editorCommands.sortLines)
+  expect(model.text.toString()).toBe('a\nz\nout')
+  model.select(singleSelection(0, 1))
+  runCommand(view, editorCommands.uppercase)
+  model.select(singleSelection(0))
+  runCommand(view, editorCommands.joinLines)
+  expect(model.text.toString()).toBe('A z\nout')
+  model.undo()
+  expect(model.text.toString()).toBe('A\nz\nout')
+  view.dispose()
+})

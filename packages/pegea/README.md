@@ -169,3 +169,16 @@ the slider. Both follow folds, wrapping and block heights. Use a dedicated paren
 for the view. In the IDE, enable Minimap in Editor settings on a wide desktop.
 Narrow panes, touch and screen reader mode keep the space for code. Use Find,
 Go to Problem and Previous/Next Change without the map.
+
+### Editing commands
+
+On desktop use Mod+Alt+Left/Right to move by a part of an identifier, adding
+Shift to select. Mod+Alt+Backspace/Delete removes one part. Mod is Command on
+Mac and Control elsewhere. For a rectangle, press Mod+K then Shift and an arrow.
+Mod+K followed by J joins lines, A/R sorts ascending/descending, T trims trailing
+spaces and tabs, and U/L changes case. The IDE also offers these transformations
+in the editor menu. Rebind shortcuts in Settings.
+
+Paste at an indented blank prefix to rebase a multiline fragment. Whole lines
+copied without a selection still paste above the caret. In Replace, Preserve case
+adapts the replacement to upper, lower or initial capitals after expanding groups.

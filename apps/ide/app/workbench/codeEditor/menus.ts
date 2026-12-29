@@ -124,6 +124,48 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           icon: 'i-lucide-align-left',
           disabled: !commands.canFormat,
           run: () => void editor.format()
+        },
+        {
+          id: 'editor.joinLines',
+          icon: 'i-lucide-wrap-text',
+          title: 'Join Lines',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.joinLines))
+        },
+        {
+          id: 'editor.sortLines',
+          icon: 'i-lucide-arrow-down-a-z',
+          title: 'Sort Lines Ascending',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.sortLines))
+        },
+        {
+          id: 'editor.reverseSort',
+          icon: 'i-lucide-arrow-up-a-z',
+          title: 'Sort Lines Descending',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.reverseSort))
+        },
+        {
+          id: 'editor.trimTrailing',
+          icon: 'i-lucide-remove-formatting',
+          title: 'Trim Trailing Whitespace',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.trimTrailing))
+        },
+        {
+          id: 'editor.uppercase',
+          icon: 'i-lucide-case-upper',
+          title: 'Convert to Uppercase',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.uppercase))
+        },
+        {
+          id: 'editor.lowercase',
+          icon: 'i-lucide-case-lower',
+          title: 'Convert to Lowercase',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.lowercase))
         }
       ]
     },

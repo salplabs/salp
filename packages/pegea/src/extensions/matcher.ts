@@ -12,6 +12,7 @@ const LONGEST_REST = 1 << 16
 export interface SearchQuery {
   readonly text: string
   readonly replacement?: string
+  readonly preserveCase?: boolean
   readonly matchesCase?: boolean
   readonly wholeWord?: boolean
   /** Keep matches inside the selections captured when search opened. */
@@ -39,6 +40,7 @@ export class Matcher {
   private readonly pattern: RegExp | undefined
   /** Length of every match, or -1 if they differ. */
   private readonly length: number = -1
+  private readonly preserve: boolean
   private readonly replacement: string
   private readonly wholeWord: boolean
   private readonly isRegex: boolean
@@ -48,6 +50,7 @@ export class Matcher {
     private readonly scopes?: readonly { from: number; to: number }[]
   ) {
     const { text, replacement = '', matchesCase, wholeWord = false, isRegex = false } = query
+    this.preserve = !!query.preserveCase
     this.wholeWord = wholeWord
     this.isRegex = isRegex
     this.replacement = unescape(replacement)
@@ -148,7 +151,12 @@ export class Matcher {
           continue
         if (start + matchTo > limit) continue
         found.push(start + matchFrom, start + matchTo, 0)
-        inserts?.push(match && this.isRegex ? this.expand(match) : this.replacement)
+        if (inserts) {
+          const replacement = match && this.isRegex ? this.expand(match) : this.replacement
+          inserts.push(
+            this.preserve ? preserve(part.slice(matchFrom, matchTo), replacement) : replacement
+          )
+        }
         if (start + matchTo > at) at = start + matchTo
         if (matchFrom >= part.length) break
       }
@@ -167,4 +175,14 @@ export class Matcher {
       }
     )
   }
+}
+
+function preserve(source: string, value: string) {
+  const lower = source.toLowerCase(),
+    upper = source.toUpperCase()
+  if (lower === upper) return value
+  if (source === upper) return value.toUpperCase()
+  if (source === lower) return value.toLowerCase()
+  if (/^\p{Lu}[^\p{Lu}]*$/u.test(source)) return value.replace(/^./u, c => c.toUpperCase())
+  return value
 }

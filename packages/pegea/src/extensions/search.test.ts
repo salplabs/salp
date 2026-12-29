@@ -279,3 +279,13 @@ it('keeps what replaces the text in front of a scope out of it', () => {
   search.dispose()
   view.dispose()
 })
+
+it('preserves the case of each source after expanding captures', () => {
+  const { view, model } = createEditor('FOO Foo foo fOo')
+  const search = new Search(view)
+  search.query = { text: '(foo)', replacement: 'bar', preserveCase: true, isRegex: true }
+  expect(search.replaceAll()).toBe(4)
+  expect(model.text.toString()).toBe('BAR Bar bar bar')
+  search.dispose()
+  view.dispose()
+})
