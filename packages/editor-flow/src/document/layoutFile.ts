@@ -54,7 +54,11 @@ export class FlowLayoutFile {
   }
 
   private get isEmpty(): boolean {
-    return !this.document.text.length || !this.document.text.toString().trim()
+    const { text } = this.document
+    const { tape } = this
+    // A broken tape keeps entries from the last successful parse.
+    if (tape.text === text && !tape.isBroken && tape.count) return false
+    return !text.length || !text.toString().trim()
   }
 
   private get version(): number {
