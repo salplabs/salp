@@ -89,6 +89,25 @@ export default defineConfig(({ mode, command }) => ({
     }),
     tailwindcss(),
     vueFreeIdeGraph(),
+    {
+      name: 'salp-exclude-legacy-renderer',
+      apply: 'build',
+      generateBundle(_, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== 'chunk') continue
+          for (const id of chunk.moduleIds) {
+            if (!id.endsWith('/three/build/three.module.js')) continue
+            if (
+              chunk.modules[id]?.renderedExports.includes('WebGLRenderer') ||
+              chunk.code.includes('WebGLRenderer:')
+            )
+              this.error(
+                'The legacy WebGL renderer entered the IDE bundle. Use named imports or scenePrimitives.'
+              )
+          }
+        }
+      }
+    },
     agentServer(),
     inlineStartupScripts({ root }),
     !desktopBuild && bootChunkPreloads(),

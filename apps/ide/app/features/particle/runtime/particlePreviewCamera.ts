@@ -32,7 +32,7 @@ type Context = {
   renderer: ParticleViewport | null
   canvasSize: () => { width: number; height: number }
   projection: StudioCell<'perspective' | 'orthographic'>
-  threeModule: typeof import('three') | null
+  threeModule: typeof import('~/shared/preview/scenePrimitives') | null
   runtime: Accessor<ParticleRuntime | null>
   setLocalSettings: StoreSetter<ParticlePreviewSettings>
   emitterGizmo: Group<Object3DEventMap> | null

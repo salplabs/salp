@@ -28,7 +28,10 @@ export type VoxelAtlas = ReturnType<typeof createVoxelAtlas>
  * maps that id to an atlas layer and a tint, so textures that finish loading
  * later update every region without touching vertex buffers.
  */
-export function createVoxelAtlas(three: typeof import('three'), supportedLayers = DEFAULT_LAYERS) {
+export function createVoxelAtlas(
+  three: typeof import('~/shared/preview/scenePrimitives'),
+  supportedLayers = DEFAULT_LAYERS
+) {
   const layers = Math.max(
     1,
     Math.min(

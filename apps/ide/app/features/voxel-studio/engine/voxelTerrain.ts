@@ -70,7 +70,7 @@ const ORIGIN_ROW = 256
 /** Slots fit the 16 spare bits of a quad record's last word. */
 const MAX_SECTIONS = 1 << 16
 export function createVoxelTerrain(
-  three: typeof import('three'),
+  three: typeof import('~/shared/preview/scenePrimitives'),
   pass: WorldPass,
   atlas: VoxelAtlas
 ) {

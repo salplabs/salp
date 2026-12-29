@@ -178,20 +178,55 @@ export class ViewportRenderer {
   readonly ready: Promise<void>
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly options: { antialias: boolean; share: boolean; lost?: () => void }
+    private readonly options: {
+      antialias: boolean
+      share: boolean
+      lost?: () => void
+      restored?: () => void
+    }
   ) {
     this.ready = this.open()
+  }
+  private restoring?: HTMLCanvasElement
+  private readonly restore = () => {
+    this.restoring = undefined
+    if (this.disposed) return
+    void this.open().then(
+      () => {
+        if (!this.disposed) this.options.restored?.()
+      },
+      error => console.error('Could not restore the model viewport', error)
+    )
+  }
+  private readonly lost = (event?: Event) => {
+    if (this.disposed || !this.pass) return
+    if (this.options.lost) {
+      this.options.lost()
+      return
+    }
+    // A WebGL canvas keeps its context type for its lifetime. Rebuild only
+    // after the browser has restored it. WebGPU can acquire a new device now.
+    event?.preventDefault()
+    const pass = this.pass
+    this.pass = undefined
+    this.sprites.dispose()
+    this.secondary.dispose()
+    this.guides.dispose()
+    pass.dispose()
+    if (event) {
+      this.restoring = this.source ?? this.canvas
+      this.restoring.addEventListener('webglcontextrestored', this.restore, { once: true })
+    } else this.restore()
   }
   private async open() {
     const pass = await openEntity(
       this.canvas,
       true,
-      () => {
-        if (!this.disposed) this.options.lost?.()
-      },
+      this.lost,
       this.options.antialias,
       true,
       () => {
+        if (this.source) return this.source
         if (this.disposed || !this.options.share) return this.canvas
         const copy = this.canvas.getContext('2d')
         if (!copy) return this.canvas
@@ -282,6 +317,7 @@ export class ViewportRenderer {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.restoring?.removeEventListener('webglcontextrestored', this.restore)
     this.sprites.dispose()
     this.secondary.dispose()
     this.guides.dispose()

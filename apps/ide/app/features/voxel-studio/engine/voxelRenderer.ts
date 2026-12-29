@@ -101,7 +101,10 @@ export async function createVoxelRenderer(options: {
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
 }) {
-  const [three, pass] = await Promise.all([import('three'), openWorld(options.canvas)])
+  const [three, pass] = await Promise.all([
+    import('~/shared/preview/scenePrimitives'),
+    openWorld(options.canvas)
+  ])
   const guides = new GuideList()
   const atlas: VoxelAtlas = createVoxelAtlas(three, pass.maxLayers)
   const voxelTerrain = createVoxelTerrain(three, pass, atlas)

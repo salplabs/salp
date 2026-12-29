@@ -469,7 +469,7 @@ export class ModelEditorViewport {
     this.ownsWindowSize = options.width == null || options.height == null
     this.renderer = new ViewportRenderer(canvasElement, {
       antialias: options.antialias ?? false,
-
+      restored: () => this.requestRendering(),
       share: options.shareRenderer ?? true
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2))

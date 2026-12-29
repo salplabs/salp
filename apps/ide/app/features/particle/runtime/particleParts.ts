@@ -138,7 +138,7 @@ export function createParticleParts(options: {
     current: () => boolean
   ) {
     const [{ Group }, { traceParticleEffect }] = await Promise.all([
-      import('three'),
+      import('~/shared/preview/scenePrimitives'),
       import('@salpland/particle-renderer/three')
     ])
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))

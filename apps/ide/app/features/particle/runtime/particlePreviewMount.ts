@@ -48,7 +48,7 @@ type Context = {
   canvasRef: StudioCell<HTMLCanvasElement | null>
   replaceCanvas: () => HTMLCanvasElement | null
   bindTexturePath: (path: string | null) => void
-  threeModule: typeof import('three') | null
+  threeModule: typeof import('~/shared/preview/scenePrimitives') | null
   canvasSize: () => { width: number; height: number }
   gridHelper: GridHelper | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
@@ -138,7 +138,7 @@ export function createParticlePreviewMount(bindings: Context) {
       const sourceRevision = context.revision?.()
       const [assets, three, controlsModule, document] = await Promise.all([
         resolveParticleAssets(context, bindings.props.path),
-        import('three'),
+        import('~/shared/preview/scenePrimitives'),
         import('three/examples/jsm/controls/OrbitControls.js'),
         bindings.readParticleDocument(context)
       ])
@@ -163,7 +163,6 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.renderer = viewport
         viewport.setSize(width, height)
         bindings.scene = new three.Scene()
-        bindings.scene.add(new three.AmbientLight(0xffffff))
         bindings.gridHelper = new three.GridHelper(
           10 * BEDROCK_MODEL_UNITS_PER_BLOCK,
           20,

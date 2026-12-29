@@ -9,7 +9,7 @@ import type { PreviewResource } from '~/workbench/resources/editorResources'
 import type { ParticlePreviewSettings } from '../types'
 import type { ParticleStageEntity } from './particleStageEntity'
 
-export type ThreeModule = typeof import('three')
+export type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
 export type OrbitControlsModule = typeof import('three/examples/jsm/controls/OrbitControls.js')
 export type CameraSnapshot = {
   path: string
