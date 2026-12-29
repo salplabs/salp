@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createEffect, createMemo, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { assertPhase, createGenerationGate, type GenerationGate } from '@salpland/task-queue'
 
@@ -592,55 +593,23 @@ export function useWorldsPanel(options: PanelDependencies & { active?: () => boo
         }
       : null
   })
-  const state: WorldsPanelSnapshot = {
-    get revision() {
-      return owner.revision[0]()
-    },
-    get loading() {
-      return read().loading
-    },
-    get error() {
-      return read().error
-    },
-    get available() {
-      return available()
-    },
-    get desktop() {
-      return host.runtimeKind === 'tauri'
-    },
-    get listed() {
-      return read().listing !== null
-    },
-    get total() {
-      return total()
-    },
-    get projectRoot() {
-      return host.worldRoots[0] ?? null
-    },
-    get minecraftRoots() {
-      return read().listing?.minecraftRoots ?? NO_ROOTS
-    },
-    get filter() {
-      return read().filter
-    },
-    get rows() {
-      return rows()
-    },
-    get canCreate() {
-      return available() && !!host.worldRoots[0]
-    },
-    get canSync() {
-      return canSync()
-    },
-    get busy() {
-      return !!read().busy
-    },
-    get serverAvailable() {
-      return serverAvailable()
-    },
-    get confirmation() {
-      return confirmation()
-    }
-  }
+  const state: WorldsPanelSnapshot = live({
+    revision: () => owner.revision[0](),
+    loading: () => read().loading,
+    error: () => read().error,
+    available,
+    desktop: () => host.runtimeKind === 'tauri',
+    listed: () => read().listing !== null,
+    total,
+    projectRoot: () => host.worldRoots[0] ?? null,
+    minecraftRoots: () => read().listing?.minecraftRoots ?? NO_ROOTS,
+    filter: () => read().filter,
+    rows,
+    canCreate: () => available() && !!host.worldRoots[0],
+    canSync,
+    busy: () => !!read().busy,
+    serverAvailable,
+    confirmation
+  })
   return { state, commands }
 }

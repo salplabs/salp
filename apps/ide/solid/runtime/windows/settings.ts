@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createMemo, createEffect, createSignal } from '@solidjs/signals'
 import { setJsoncPath } from '@salpland/json-source'
 import { CHORD_SEPARATOR } from '@salpland/ui'
@@ -118,7 +119,7 @@ export function useNativeSettings(
       ])
   )
   // Only while the settings show them: every change of a tab would sort all commands again.
-  const live = createMemo(
+  const registered = createMemo(
     () => {
       trackKeybinds()
       void editor.documents.tabState.revision()
@@ -127,7 +128,7 @@ export function useNativeSettings(
     { lazy: true }
   )
   const all = createMemo(
-    () => new Map([...definitions(), ...live()].map(action => [action.id, action])),
+    () => new Map([...definitions(), ...registered()].map(action => [action.id, action])),
     { lazy: true }
   )
   const label = (entry: IdeAction) => String(resolveActionValue(entry.title, entry.id))
@@ -180,51 +181,30 @@ export function useNativeSettings(
     if (server.available) result = insertAfter(result, 'worlds', SERVER_SECTION)
     return result
   }
-  const serverState: ServerOutputSnapshot = {
+  const serverState: ServerOutputSnapshot = live({
     available: true,
-    get status() {
-      return server.status
-    },
-    get settings() {
-      return server.settings
-    },
-    get versions() {
-      return server.versions
-    },
+    status: () => server.status,
+    settings: () => server.settings,
+    versions: () => server.versions,
     log: [],
-    get pending() {
-      return server.pending
-    },
-    get error() {
-      return server.error
-    },
-    get pin() {
+    pending: () => server.pending,
+    error: () => server.error,
+    pin: () => {
       const profile = library.workspace.buildProfile()
       const pin = serverPin(findProfile(shell.buildProfiles(), profile))
       return pin ? { profile, ...pin } : null
     }
-  }
-  const updatesOf = (updater: NonNullable<ReturnType<typeof nativeUpdater>>) => ({
-    currentVersion: WEB_APP_VERSION,
-    get channel() {
-      return preferences.updateChannel()
-    },
-    get phase() {
-      return updater.state().phase
-    },
-    get checking() {
-      return updater.state().checking
-    },
-    get update() {
-      return updater.state().update
-    },
-    get progress() {
-      return updater.state().progress
-    },
-    get error() {
-      return updater.state().error
-    }
   })
+  const updatesOf = (updater: NonNullable<ReturnType<typeof nativeUpdater>>) =>
+    live({
+      currentVersion: WEB_APP_VERSION,
+      channel: () => preferences.updateChannel(),
+      phase: () => updater.state().phase,
+      checking: () => updater.state().checking,
+      update: () => updater.state().update,
+      progress: () => updater.state().progress,
+      error: () => updater.state().error
+    })
   const updates = createMemo(() => {
     const updater = nativeUpdater()
     return desktop() && updater ? updatesOf(updater) : undefined
@@ -246,15 +226,16 @@ export function useNativeSettings(
   // The rows of a list stay the same objects, so a change never takes the focus from a control.
   const editorRows = createMemo(() => {
     const openers = contributions.listFileOpeners()
-    return EDITOR_FILE_CATEGORIES.map(entry => ({
-      id: entry.id,
-      label: entry.label,
-      icon: entry.icon,
-      get value() {
-        return selectedEditor(entry, preferences.editorWorkflow(), editorDefaults.overrides())
-      },
-      options: editorChoices(entry, openers)
-    })).filter(row => row.options.length > 1)
+    return EDITOR_FILE_CATEGORIES.map(entry =>
+      live({
+        id: entry.id,
+        label: entry.label,
+        icon: entry.icon,
+        value: () =>
+          selectedEditor(entry, preferences.editorWorkflow(), editorDefaults.overrides()),
+        options: editorChoices(entry, openers)
+      })
+    ).filter(row => row.options.length > 1)
   })
   const minecraft = shell.minecraftSync
   /** This computer's Minecraft and Preview rows, kept in `machine_v1.json` rather than preferences. */
@@ -265,23 +246,20 @@ export function useNativeSettings(
       const install = found()
       return install?.launcher === 'environment' ? install.comMojang : null
     }
-    return {
+    return live({
       id,
       section: 'worlds',
       group: 'minecraft',
       kind: 'select' as const,
       label,
-      get description() {
-        return override()
+      description: () =>
+        override()
           ? `SALP_COM_MOJANG_PATH sends builds to ${override()}. Your selection applies when the variable is unset.`
-          : `Where this computer puts development builds for ${label}. Automatic uses the install Salp finds; Off builds into the project’s target/packs folder.`
-      },
+          : `Where this computer puts development builds for ${label}. Automatic uses the install Salp finds; Off builds into the project’s target/packs folder.`,
       keywords: 'com.mojang development_behavior_packs target folder build into machine',
-      get value() {
-        return current().kind
-      },
+      value: () => current().kind,
       default: 'auto',
-      get options() {
+      options: () => {
         const chosen = current()
         return [
           {
@@ -306,11 +284,11 @@ export function useNativeSettings(
           }
         ]
       }
-    }
+    })
   }
   const machineFields = MACHINE_ROWS.map(machineField)
   const indentError = createSignal<string | null>(null)
-  const indentField = {
+  const indentField = live({
     id: PROJECT_INDENT,
     section: 'editor',
     group: 'formatting',
@@ -319,14 +297,12 @@ export function useNativeSettings(
     description:
       'For this project, in the editor and salp fmt. Saved as salp.format.indent in config.json. With tabs, everyone can choose how wide they look.',
     keywords: 'tabs spaces indentation tab size accessibility format fmt',
-    get value() {
+    value: () => {
       const spaces = shell.indentSpaces()
       return spaces === null ? 'tab' : String(spaces)
     },
-    get error() {
-      return indentError[0]() ?? undefined
-    },
-    get options() {
+    error: () => indentError[0]() ?? undefined,
+    options: () => {
       const spaces = shell.indentSpaces()
       const widths = [...new Set([2, 4, ...(spaces === null ? [] : [spaces])])].sort(
         (a, b) => a - b
@@ -339,7 +315,7 @@ export function useNativeSettings(
         }))
       ]
     }
-  }
+  })
   /** The profiles to pick from here: a browser's Build downloads what they export. */
   const profileChoices = (profiles: readonly ProfileSummary[], current: string) =>
     offeredProfiles(profiles, !desktop(), current).map(profile => ({
@@ -400,73 +376,31 @@ export function useNativeSettings(
     { id: EDITOR_KEYBINDS, label: 'Text Editor' },
     ...features.map(feature => ({ id: `${feature.id}-keybinds`, label: feature.label }))
   ]
-  const state: SettingsSnapshot = {
-    get open() {
-      return shell.settingsOpen
-    },
-    get hasProject() {
-      return shell.hasProject
-    },
-    get colorMode() {
-      return colorMode.preference
-    },
-    get buildProfile() {
-      return library.workspace.buildProfile()
-    },
-    get buildProfiles() {
-      return buildProfiles()
-    },
-    get profiles() {
-      return shell.buildProfiles()
-    },
-    get buildDownloads() {
-      return !desktop()
-    },
-    get packs() {
-      return shell.packIds()
-    },
-    get sections() {
-      return sectionList()
-    },
+  const state: SettingsSnapshot = live({
+    open: () => shell.settingsOpen,
+    hasProject: () => shell.hasProject,
+    colorMode: () => colorMode.preference,
+    buildProfile: () => library.workspace.buildProfile(),
+    buildProfiles,
+    profiles: () => shell.buildProfiles(),
+    buildDownloads: () => !desktop(),
+    packs: () => shell.packIds(),
+    sections: sectionList,
     categories: IDE_SETTINGS_CATEGORIES,
     featureKeybinds,
-    get initialSection() {
-      return shell.settingsSection
-    },
-    get reloadPolicy() {
-      return page.liveReload.status()?.policy ?? null
-    },
-    get reloadError() {
-      return page.liveReload.error()
-    },
-    get server() {
-      return server.available ? serverState : null
-    },
-    get vanilla() {
-      return vanilla.snapshot()
-    },
-    get updates() {
-      return updates()
-    },
-    get editorDefaults() {
-      return editorRows()
-    },
-    get workflowPending() {
-      return !editorDefaults.onboarded()
-    },
-    get fields() {
-      return fields()
-    },
-    get themes() {
-      return shell.extensions.themeOptions()
-    },
-    get globalThemes() {
-      return shell.extensions.globalThemes[0]()
-    },
-    get workspaceThemes() {
-      return shell.extensions.workspaceThemes[0]()
-    }
-  }
+    initialSection: () => shell.settingsSection,
+    reloadPolicy: () => page.liveReload.status()?.policy ?? null,
+    reloadError: () => page.liveReload.error(),
+    server: () => (server.available ? serverState : null),
+    vanilla: () => vanilla.snapshot(),
+    updates,
+    editorDefaults: editorRows,
+    workflowPending: () => !editorDefaults.onboarded(),
+    fields,
+    themes: () => shell.extensions.themeOptions(),
+    globalThemes: () => shell.extensions.globalThemes[0](),
+    workspaceThemes: () => shell.extensions.workspaceThemes[0]()
+  })
   const serverCommands: SettingsCommands['server'] = {
     updateSettings: settings => {
       if (server.available) server.updateSettings(settings)
@@ -611,7 +545,7 @@ export function useNativeSettings(
         ? definitions()
             .filter(entry => entry.category === feature.category)
             .map(entry => all().get(entry.id) ?? entry)
-        : live().filter(entry => !localCategories().has(entry.category ?? ''))
+        : registered().filter(entry => !localCategories().has(entry.category ?? ''))
       return {
         title: feature ? `${feature.label} keybindings` : 'Keybindings',
         actions: actions.map(entry => action(entry, mac))

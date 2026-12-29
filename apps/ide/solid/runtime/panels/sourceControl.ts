@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createEffect, createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 
 import { resolveDirectoryIcon } from '~/utils/packAppearance'
@@ -480,67 +481,27 @@ export function useSourceControlPanel(options: PanelDependencies) {
         }
       : null
   })
-  const state: SourceControlPanelSnapshot = {
-    get revision() {
-      return owner.revision[0]()
-    },
-    get loading() {
-      return scm.refreshing[0]()
-    },
-    get error() {
-      return scm.error[0]()
-    },
-    get hasGit() {
-      return !!host.git
-    },
-    get icons() {
-      return icons()
-    },
-    get supported() {
-      return scm.supported()
-    },
-    get busy() {
-      return scm.busy[0]()
-    },
-    get status() {
-      return scm.status()
-    },
-    get rows() {
-      return rows()
-    },
-    get history() {
-      return scm.history[0]()
-    },
-    get branches() {
-      return scm.branches[0]()
-    },
-    get historyLoading() {
-      return scm.historyLoading[0]()
-    },
-    get historyError() {
-      return scm.historyError[0]()
-    },
-    get historyHasMore() {
-      return scm.historyHasMore[0]()
-    },
-    get message() {
-      return scm.message[0]()
-    },
-    get canCommit() {
-      return scm.canCommit()
-    },
-    get viewMode() {
-      return read().viewMode
-    },
-    get discard() {
-      return discard()
-    },
-    get abortToken() {
-      return read().abort?.token ?? null
-    },
-    get publish() {
-      return read().publish
-    }
-  }
+  const state: SourceControlPanelSnapshot = live({
+    revision: () => owner.revision[0](),
+    loading: () => scm.refreshing[0](),
+    error: () => scm.error[0](),
+    hasGit: () => !!host.git,
+    icons,
+    supported: () => scm.supported(),
+    busy: () => scm.busy[0](),
+    status: () => scm.status(),
+    rows,
+    history: () => scm.history[0](),
+    branches: () => scm.branches[0](),
+    historyLoading: () => scm.historyLoading[0](),
+    historyError: () => scm.historyError[0](),
+    historyHasMore: () => scm.historyHasMore[0](),
+    message: () => scm.message[0](),
+    canCommit: () => scm.canCommit(),
+    viewMode: () => read().viewMode,
+    discard,
+    abortToken: () => read().abort?.token ?? null,
+    publish: () => read().publish
+  })
   return { state, commands }
 }

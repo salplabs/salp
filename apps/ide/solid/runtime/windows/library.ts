@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { onCleanup } from '@solidjs/signals'
 import type { LibraryDependencies } from '../serviceContracts'
 import type { LibraryCommands, LibrarySnapshot } from '../../library/contracts'
@@ -10,44 +11,20 @@ export function useNativeLibrary(page: LibraryDependencies) {
   onCleanup(() => {
     active = false
   })
-  const state: LibrarySnapshot = {
-    get visible() {
-      return library.visible
-    },
-    get hub() {
-      return workspace.hub()
-    },
-    get projects() {
-      return workspace.catalogProjects()
-    },
-    get libraries() {
-      return workspace.libraries()
-    },
-    get currentId() {
-      return workspace.project()?.id ?? null
-    },
-    get icons() {
-      return library.icons
-    },
-    get catalog() {
-      return workspace.scaffoldCatalog()
-    },
-    get createRequest() {
-      return library.createRequest
-    },
-    get catalogBusy() {
-      return workspace.catalogBusy()
-    },
-    get catalogLabel() {
-      return workspace.catalogLabel()
-    },
-    get loading() {
-      return workspace.loading()
-    },
-    get error() {
-      return workspace.error()
-    }
-  }
+  const state: LibrarySnapshot = live({
+    visible: () => library.visible,
+    hub: () => workspace.hub(),
+    projects: () => workspace.catalogProjects(),
+    libraries: () => workspace.libraries(),
+    currentId: () => workspace.project()?.id ?? null,
+    icons: () => library.icons,
+    catalog: () => workspace.scaffoldCatalog(),
+    createRequest: () => library.createRequest,
+    catalogBusy: () => workspace.catalogBusy(),
+    catalogLabel: () => workspace.catalogLabel(),
+    loading: () => workspace.loading(),
+    error: () => workspace.error()
+  })
   const exists = (id: string) =>
     active && workspace.catalogProjects().some(project => project.id === id)
   const commands: LibraryCommands = {

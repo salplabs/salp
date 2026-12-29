@@ -47,7 +47,61 @@ const noClassList = defineRule({
   }
 })
 
+const isState = node =>
+  node?.type === 'MemberExpression' && !node.computed && node.property.name === 'state'
+const functionAround = node => {
+  while (node && !/Function/.test(node.type)) node = node.parent
+  return node
+}
+
+// The setup of a component or hook runs once, so a copy of `state` made there never updates.
+const noStateCopy = defineRule({
+  meta: {
+    messages: { copy: 'Read the fields of `state` where they are used. A copy does not update.' }
+  },
+  create(context) {
+    const check = (node, source) => {
+      if (isState(source) && /^(use|create)?[A-Z]/.test(functionAround(node)?.id?.name))
+        context.report({ node, messageId: 'copy' })
+    }
+    return {
+      SpreadElement(node) {
+        if (node.parent.type === 'ObjectExpression') check(node, node.argument)
+      },
+      VariableDeclarator(node) {
+        if (node.id.type === 'ObjectPattern') check(node, node.init)
+      }
+    }
+  }
+})
+
+// A spread puts all attributes of an element in one effect, which is too much for each row of a list.
+const noRowSpread = defineRule({
+  meta: {
+    messages: {
+      spread: 'Write the attributes of a row by name and pass the rest with `applyRest`.'
+    }
+  },
+  create(context) {
+    return {
+      JSXSpreadAttribute(node) {
+        if (
+          node.argument.name === 'rest' &&
+          /^[a-z]/.test(node.parent.name.name) &&
+          /(Row|Option|Cell)$/.test(functionAround(node)?.id?.name)
+        )
+          context.report({ node, messageId: 'spread' })
+      }
+    }
+  }
+})
+
 export default definePlugin({
   meta: { name: 'salp' },
-  rules: { 'no-class-list': noClassList, 'no-eager-desktop-import': noEagerDesktopImport }
+  rules: {
+    'no-class-list': noClassList,
+    'no-eager-desktop-import': noEagerDesktopImport,
+    'no-row-spread': noRowSpread,
+    'no-state-copy': noStateCopy
+  }
 })

@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createMemo } from '@solidjs/signals'
 
 import type { PanelHost } from '../../../app/components/panel/panelHost'
@@ -40,37 +41,19 @@ export function useOutputProblems(host: PanelHost, scope: OutputScope) {
   const entries = createMemo<ProblemsSnapshot['entries']>(() => [...host.diagnostics.problems], {
     lazy: true
   })
-  const state: ProblemsSnapshot = {
-    get entries() {
-      return entries()
-    },
-    contentLog: {
-      get rawText() {
-        return log().rawText
-      },
-      get paths() {
-        return log().paths
-      },
-      get path() {
-        return log().path
-      },
-      get selectedPath() {
-        return log().selectedPath
-      },
-      get error() {
-        return log().error
-      },
-      get truncated() {
-        return log().truncated
-      },
-      get following() {
-        return log().following
-      },
-      get native() {
-        return log().native
-      }
-    }
-  }
+  const state: ProblemsSnapshot = live({
+    entries,
+    contentLog: live({
+      rawText: () => log().rawText,
+      paths: () => log().paths,
+      path: () => log().path,
+      selectedPath: () => log().selectedPath,
+      error: () => log().error,
+      truncated: () => log().truncated,
+      following: () => log().following,
+      native: () => log().native
+    })
+  })
   const currentItem = (path: string, item: ProblemItem) => {
     const diagnostics = host.diagnostics.problems.get(path)
     if (!diagnostics) return undefined

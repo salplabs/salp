@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createEffect, createMemo, type Accessor } from '@solidjs/signals'
 import { untrack } from 'solid-js'
 import {
@@ -109,14 +110,10 @@ export function useGuidedTours(options: GuidedToursOptions): GuidedToursModel {
     },
     { equals: (before, next) => before?.id === next?.id && before?.step === next?.step }
   )
-  const state = {
-    get tour() {
-      return tour()
-    },
-    get environment() {
-      return options.environment()
-    }
-  }
+  const state = live({
+    tour,
+    environment: () => options.environment()
+  })
   return windowModel(state, {
     setStep(step: number) {
       const active = untrack(options.active)

@@ -2,7 +2,7 @@ import type { IdeTab } from '../../../app/workbench/editor/ideTabs'
 import type { IdeMenuSections } from '../../../app/utils/contextMenu'
 import { featureMenuActionSignature } from '../../editor/featureMenuModel'
 import type { EditorMenuItem } from '../../editor/contracts'
-import type { createEditorChrome } from './chrome'
+import type { createEditorMenus } from './chrome'
 
 type Admission = {
   tabId: string
@@ -14,7 +14,7 @@ type Admission = {
   actions: EditorMenuItem[][]
 }
 type Options = {
-  chrome: ReturnType<typeof createEditorChrome>
+  menus: ReturnType<typeof createEditorMenus>
   tab: (id: string) => IdeTab | undefined
   editorGroup: () => { id: string; tabIds: string[] }
   tabGroup: (tab: IdeTab) => string | null
@@ -29,7 +29,7 @@ export function createTabMenuAdmission(options: Options) {
   const capture = (target: IdeTab, header: boolean) => {
     const tabGroup = options.tabGroup(target)
     const prefix = `tab:${target.id}:${header ? (tabGroup ?? 'group') : 'tab'}`
-    const actions = options.chrome.menu(options.items(target, header), prefix)
+    const actions = options.menus.items(options.items(target, header), prefix)
     admission = {
       tabId: target.id,
       view: options.identity(target),
@@ -42,7 +42,7 @@ export function createTabMenuAdmission(options: Options) {
     return actions
   }
   const dispatch = (id: string) => {
-    if (!id.startsWith('tab:')) return options.chrome.runMenu(id)
+    if (!id.startsWith('tab:')) return options.menus.run(id)
     const captured = admission
     if (!captured || !id.startsWith(`${captured.prefix}:`)) return
     admission = null
@@ -60,10 +60,10 @@ export function createTabMenuAdmission(options: Options) {
     const signature = featureMenuActionSignature(captured.actions, id)
     if (!signature) return
     const sections = options.items(target, captured.header)
-    const current = options.chrome.menu(sections, captured.prefix, false)
+    const current = options.menus.items(sections, captured.prefix, false)
     if (featureMenuActionSignature(current, id) !== signature) return
-    options.chrome.menu(sections, captured.prefix)
-    return options.chrome.runMenu(id)
+    options.menus.items(sections, captured.prefix)
+    return options.menus.run(id)
   }
   return { capture, dispatch }
 }

@@ -1,3 +1,4 @@
+import { live } from './live'
 import {
   vanillaResourcePath,
   parseVanillaResourcePath
@@ -285,40 +286,18 @@ export function useWorkbenchCommandBar(
       ? featureTypes().map(type => ({ ...type, selected: selectedTypes().includes(type.kind) }))
       : []
   )
-  const state: WorkbenchCommandBarSnapshot = {
-    get open() {
-      return page.command.open
-    },
-    get fileSource() {
-      return fileSource()
-    },
-    get mode() {
-      return page.command.mode
-    },
-    get query() {
-      return query[0]()
-    },
-    get scope() {
-      return scope()
-    },
-    get featureTypes() {
-      return featureFilters()
-    },
-    get loading() {
-      return loading()
-    },
-    get error() {
-      return scope() === 'features' ? page.command.featureGroupsError : null
-    },
-    get hasProject() {
-      return page.shell.hasProject
-    },
-    get items() {
-      return results()
-    },
-    get fileIcon() {
-      return page.command.resolveProjectFileIcon
-    }
-  }
+  const state: WorkbenchCommandBarSnapshot = live({
+    open: () => page.command.open,
+    fileSource,
+    mode: () => page.command.mode,
+    query: () => query[0](),
+    scope,
+    featureTypes: featureFilters,
+    loading,
+    error: () => (scope() === 'features' ? page.command.featureGroupsError : null),
+    hasProject: () => page.shell.hasProject,
+    items: results,
+    fileIcon: () => page.command.resolveProjectFileIcon
+  })
   return { state, commands }
 }

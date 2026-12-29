@@ -3,17 +3,18 @@ import type { JSX } from '@solidjs/web'
 import { Icon } from './primitives'
 import * as layoutStyles from './layout.styles'
 import { classes } from './classes'
+import { applyRest, ownProps } from './rest'
 
 export interface ToolbarRowProps extends JSX.HTMLAttributes<HTMLDivElement> {
   orientation?: 'horizontal' | 'vertical'
 }
 
+const TOOLBAR_ROW_PROPS = ownProps('orientation', 'class', 'children', 'role')
+
 /** A visual row of controls in their regular tab order; use `Toolbar` for one tab stop with arrow keys. */
 export function ToolbarRow(props: ToolbarRowProps) {
-  const rest = omit(props, 'orientation', 'class', 'children', 'role')
-  return (
+  const element = (
     <div
-      {...rest}
       role={props.role ?? 'group'}
       data-slot="root"
       class={classes(layoutStyles.TOOLBAR, props.class)}
@@ -22,6 +23,8 @@ export function ToolbarRow(props: ToolbarRowProps) {
       {props.children}
     </div>
   )
+  applyRest(element as HTMLDivElement, props, TOOLBAR_ROW_PROPS)
+  return element
 }
 
 export function Sidebar(props: JSX.HTMLAttributes<HTMLElement>) {

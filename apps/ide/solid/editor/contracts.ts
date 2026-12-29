@@ -68,7 +68,8 @@ export type EditorToolbarEntry = {
   expanded?: boolean
   value?: string
   placeholder?: string
-  menu?: EditorMenuItem[][]
+  /** Only an action with a submenu has it. It makes the items, so call it when the menu opens. */
+  menu?: () => EditorMenuItem[][]
 }
 export type EditorToolbarGroup = {
   id: string

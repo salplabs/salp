@@ -1,3 +1,4 @@
+import { live } from '../live'
 import {
   createContext,
   createEffect,
@@ -93,24 +94,16 @@ export function useNativeAgent(
     const running = createMemo(() => !!run())
     const question = () => run()?.question ?? null
     // Read only while the thread runs.
-    const liveRun: AgentRun = {
-      get startedAt() {
-        return run()?.startedAt ?? 0
-      },
-      get approval() {
-        return run()?.approval ?? null
-      },
-      get approvals() {
-        return run()?.approvals ?? 0
-      },
-      get question() {
-        return question()
-      },
-      get questionAnswers() {
+    const liveRun: AgentRun = live({
+      startedAt: () => run()?.startedAt ?? 0,
+      approval: () => run()?.approval ?? null,
+      approvals: () => run()?.approvals ?? 0,
+      question,
+      questionAnswers: () => {
         const asked = question()
         return (asked && session.questionDrafts[asked.requestId]) || NO_ANSWERS
       }
-    }
+    })
     const settings = settingsOf(thread)
     const parent = named(() => thread().parentId)
     const over = named(() => thread().draftOver)
@@ -141,97 +134,41 @@ export function useNativeAgent(
       const change = reviews().get(id)
       return change ? projectReview(change) : null
     })
-    return {
+    return live({
       id,
-      get title() {
-        return thread().title
-      },
-      get status() {
-        return session.statuses[id] ?? null
-      },
-      get run() {
-        return running() ? liveRun : null
-      },
-      get mode() {
+      title: () => thread().title,
+      status: () => session.statuses[id] ?? null,
+      run: () => (running() ? liveRun : null),
+      mode: () => {
         const { side, desk, mode } = thread()
         return side || desk ? 'ask' : (mode ?? session.defaultMode)
       },
-      get parent() {
-        return parent()
-      },
-      get side() {
-        return !!thread().side
-      },
-      get desk() {
-        return !!thread().desk
-      },
-      get job() {
-        return !!thread().job
-      },
-      get over() {
-        return over()
-      },
-      get take() {
-        return take()
-      },
-      get archived() {
-        return !!thread().archivedAt
-      },
-      get updatedAt() {
-        return thread().updatedAt
-      },
-      get rest() {
-        return rest()
-      },
-      get waiting() {
-        return !!thread().waits
-      },
-      get context() {
-        return thread().context ?? null
-      },
-      get resumeAt() {
-        return thread().resumeAt ?? null
-      },
-      get suggestion() {
-        return preferences.agentSuggestions() ? (session.suggestions[id] ?? null) : null
-      },
-      get reviewing() {
-        return session.reviewing.includes(id)
-      },
-      get kept() {
-        return session.kept.includes(id)
-      },
-      get canSteer() {
-        return run()?.canSteer ?? false
-      },
-      get steering() {
-        return !!run()?.steeringId
-      },
-      get settings() {
-        return settings()
-      },
-      get started() {
-        return thread().messages.length > 0
-      },
-      get messages() {
-        return messages()
-      },
-      get draft() {
-        return session.drafts[id] ?? ''
-      },
-      get mentions() {
-        return session.mentionMap[id] ?? NO_PATHS
-      },
-      get queue() {
-        return session.queued[id] ?? NO_QUEUE
-      },
-      get review() {
-        return review()
-      },
-      get visible() {
-        return (session.visiblePanes[id] ?? 0) > 0
-      }
-    }
+      parent,
+      side: () => !!thread().side,
+      desk: () => !!thread().desk,
+      job: () => !!thread().job,
+      over,
+      take,
+      archived: () => !!thread().archivedAt,
+      updatedAt: () => thread().updatedAt,
+      rest,
+      waiting: () => !!thread().waits,
+      context: () => thread().context ?? null,
+      resumeAt: () => thread().resumeAt ?? null,
+      suggestion: () => (preferences.agentSuggestions() ? (session.suggestions[id] ?? null) : null),
+      reviewing: () => session.reviewing.includes(id),
+      kept: () => session.kept.includes(id),
+      canSteer: () => run()?.canSteer ?? false,
+      steering: () => !!run()?.steeringId,
+      settings,
+      started: () => thread().messages.length > 0,
+      messages,
+      draft: () => session.drafts[id] ?? '',
+      mentions: () => session.mentionMap[id] ?? NO_PATHS,
+      queue: () => session.queued[id] ?? NO_QUEUE,
+      review,
+      visible: () => (session.visiblePanes[id] ?? 0) > 0
+    })
   }
   const threads = mapArray(() => session.threads, liveThread, { keyed: thread => thread.id })
   const defaults = settingsOf(() => session)
@@ -240,87 +177,35 @@ export function useNativeAgent(
       requestedIcons[0]().map(path => [path, agent.fileIcon(path) ?? { icon: 'file' }])
     )
   )
-  const state: AgentSnapshot = {
+  const state: AgentSnapshot = live({
     native: agent.nativeAgent,
-    get owner() {
-      return session.projectGeneration
-    },
-    get canEdit() {
-      return session.canEdit
-    },
-    get testing() {
-      return agent.testing()
-    },
-    get activeId() {
-      return session.activeId
-    },
-    get deskId() {
-      return session.deskId
-    },
-    get panelId() {
-      return session.panelId
-    },
-    get summon() {
-      return session.summonSignal
-    },
-    get defaults() {
-      return defaults()
-    },
-    get newDraft() {
-      return session.drafts[NEW_THREAD_KEY] ?? ''
-    },
-    get newMentions() {
-      return session.mentionMap[NEW_THREAD_KEY] ?? NO_PATHS
-    },
-    get threads() {
-      return threads()
-    },
-    get providers() {
-      return session.hostStatus?.providers ?? NO_PROVIDERS
-    },
-    get hostError() {
-      return session.hostError
-    },
-    get signingIn() {
-      return session.signingIn
-    },
-    get signInError() {
-      return session.signInError
-    },
-    get signInUrl() {
-      return session.signInUrl
-    },
-    get signInAcceptsCode() {
-      return session.signInAcceptsCode
-    },
-    get includeActiveFile() {
-      return session.includeActiveFile
-    },
-    get activeFileName() {
-      return session.activeFileName
-    },
-    get selection() {
-      return session.selection
-    },
-    get webSearch() {
-      return session.webSearch
-    },
-    get activity() {
-      return preferences.agentToolActivity()
-    },
-    get limits() {
-      return session.limits
-    },
-    get reviewLoading() {
-      return session.reviewLoading
-    },
-    get reviewError() {
-      return session.reviewStorageError
-    },
-    get icons() {
-      return icons()
-    }
-  }
+    owner: () => session.projectGeneration,
+    canEdit: () => session.canEdit,
+    testing: () => agent.testing(),
+    activeId: () => session.activeId,
+    deskId: () => session.deskId,
+    panelId: () => session.panelId,
+    summon: () => session.summonSignal,
+    defaults,
+    newDraft: () => session.drafts[NEW_THREAD_KEY] ?? '',
+    newMentions: () => session.mentionMap[NEW_THREAD_KEY] ?? NO_PATHS,
+    threads,
+    providers: () => session.hostStatus?.providers ?? NO_PROVIDERS,
+    hostError: () => session.hostError,
+    signingIn: () => session.signingIn,
+    signInError: () => session.signInError,
+    signInUrl: () => session.signInUrl,
+    signInAcceptsCode: () => session.signInAcceptsCode,
+    includeActiveFile: () => session.includeActiveFile,
+    activeFileName: () => session.activeFileName,
+    selection: () => session.selection,
+    webSearch: () => session.webSearch,
+    activity: () => preferences.agentToolActivity(),
+    limits: () => session.limits,
+    reviewLoading: () => session.reviewLoading,
+    reviewError: () => session.reviewStorageError,
+    icons
+  })
   const model = windowModel(state, {
     async dispatch(id, action) {
       if (!current(id)) return

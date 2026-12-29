@@ -505,11 +505,16 @@ describe('createActionRegistry', () => {
 })
 
 describe('keybinds', () => {
-  function stubKeybindStorage(initial: Record<string, string>) {
-    const storage = memoryStorage(initial)
+  function stubKeybindStorage() {
+    const storage = memoryStorage()
     vi.stubGlobal('localStorage', storage)
     vi.stubGlobal('window', { dispatchEvent: () => true })
-    return storage.values
+    /** Puts text in storage that this version would not write itself. */
+    const store = (id: string, value: unknown) => {
+      setKeybindOverride(id, null)
+      storage.setItem(`salp-ide-keybind:${id}`, JSON.stringify(value))
+    }
+    return { storage, store }
   }
   afterEach(() => vi.unstubAllGlobals())
   it('previews only the held modifiers while waiting for a key', () => {
@@ -680,16 +685,12 @@ describe('keybinds', () => {
   )
 
   it('migrates legacy meta keybind overrides and writes primary overrides', () => {
-    const values = stubKeybindStorage({
-      'salp-ide-keybind:work.save': JSON.stringify({ key: 's', meta: true, shift: true })
-    })
+    const { storage, store } = stubKeybindStorage()
+    store('work.save', { key: 's', meta: true, shift: true })
     const action = { id: 'work.save', defaultKeybind: { key: 'x' } }
     expect(resolveKeybind(action)).toEqual({ key: 's', primary: true, shift: true })
 
-    values.set(
-      'salp-ide-keybind:work.build',
-      JSON.stringify({ key: 'b', meta: false, primary: true })
-    )
+    store('work.build', { key: 'b', meta: false, primary: true })
     expect(resolveKeybind({ id: 'work.build' })).toEqual({ key: 'b', primary: true })
 
     setKeybindOverride('work.save', [
@@ -697,7 +698,7 @@ describe('keybinds', () => {
       { key: 'D', primary: true, alt: true },
       { key: 'F2' }
     ])
-    expect(values.get('salp-ide-keybind:work.save')).toBe(
+    expect(storage.getItem('salp-ide-keybind:work.save')).toBe(
       JSON.stringify([{ key: 'd', primary: true, alt: true }, { key: 'F2' }])
     )
     expect(resolveKeybinds(action)).toEqual([{ key: 'd', primary: true, alt: true }, { key: 'F2' }])
@@ -711,14 +712,13 @@ describe('keybinds', () => {
     expect(resolveKeybinds(action)).toEqual([{ key: 'x' }])
     expect(hasKeybindOverride('work.save')).toBe(false)
 
-    values.set('salp-ide-keybind:work.save', '[{"key":1}]')
+    store('work.save', [{ key: 1 }])
     expect(resolveKeybinds(action)).toEqual([{ key: 'x' }])
   })
 
   it('dispatches an action from any of its shortcuts and none once unbound', async () => {
-    stubKeybindStorage({
-      'salp-ide-keybind:work.build': JSON.stringify([{ key: 'b', primary: true }, { key: 'F7' }])
-    })
+    const { storage, store } = stubKeybindStorage()
+    store('work.build', [{ key: 'b', primary: true }, { key: 'F7' }])
     const registry = createTestActionRegistry()
     let runs = 0
     registry.register({
@@ -743,6 +743,9 @@ describe('keybinds', () => {
       )
     expect(await press('F7')).toBe(true)
     expect(runs).toBe(1)
+    const read = vi.spyOn(storage, 'getItem')
+    await press('x')
+    expect(read).not.toHaveBeenCalled()
     setKeybindOverride('work.build', [])
     expect(await press('F7')).toBe(false)
     expect(runs).toBe(1)

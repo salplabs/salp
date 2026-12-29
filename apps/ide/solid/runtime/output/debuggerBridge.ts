@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createMemo } from '@solidjs/signals'
 
 import { trackKeybinds } from '../../../app/utils/actions'
@@ -23,155 +24,57 @@ export function useOutputDebugger(
     trackKeybinds()
     return debuggerShortcuts()
   })
-  const state: DebuggerSnapshot = {
-    get mode() {
-      return debug.mode()
-    },
-    get host() {
-      return debug.host()
-    },
-    get port() {
-      return debug.port()
-    },
-    get buildFirst() {
-      return debug.buildFirst()
-    },
-    get connectHost() {
-      return debug.connectHost()
-    },
-    get bindHost() {
-      return debug.bindHost()
-    },
-    get pauseOnExceptions() {
-      return debug.pauseOnExceptions()
-    },
-    get breakpointsActive() {
-      return debug.breakpointsActive()
-    },
-    get target() {
-      return debug.target()
-    },
-    get passcode() {
-      return debug.passcode()
-    },
-    get peerConfirmed() {
-      return debug.peerConfirmed()
-    },
-    get available() {
-      return debug.available()
-    },
-    get status() {
-      return debug.status()
-    },
-    get statusLabel() {
-      return debug.statusLabel()
-    },
-    get connected() {
-      return debug.connected()
-    },
-    get sessionId() {
-      return debug.sessionId()
-    },
-    get inspection() {
-      return inspection()
-    },
-    get error() {
-      return debug.error()
-    },
-    get warnings() {
-      return debug.warnings()
-    },
-    get modules() {
-      return debug.modules()
-    },
-    get plugins() {
-      return debug.plugins()
-    },
-    get requiresPasscode() {
-      return debug.requiresPasscode()
-    },
-    get peerAddress() {
-      return debug.peerAddress()
-    },
-    get peerTrusted() {
-      return debug.peerTrusted()
-    },
-    get link() {
-      return debug.link()
-    },
-    get loadedPacks() {
-      return debug.loadedPacks()
-    },
-    get needsRejoin() {
-      return debug.needsRejoin()
-    },
-    get minecraft() {
-      return minecraft.state()
-    },
-    get lanAddress() {
-      return debug.lanAddress()
-    },
-    get configurationBusy() {
-      return debug.configurationBusy()
-    },
-    get configured() {
-      return debug.configured()
-    },
-    get mappingCount() {
-      return debug.mappingCount()
-    },
-    get lastBuildFailed() {
-      return debug.lastBuildFailed()
-    },
-    get listenCommand() {
-      return debug.listenCommand()
-    },
-    get remoteCommand() {
-      return debug.remoteCommand()
-    },
-    get frames() {
-      return debug.frames()
-    },
-    get selectedFrame() {
-      return debug.selectedFrame()
-    },
-    get scopes() {
-      return debug.scopes()
-    },
-    get inspecting() {
-      return debug.inspecting()
-    },
-    get children() {
-      return debug.children()
-    },
-    get childErrors() {
-      return debug.childErrors()
-    },
-    get shortcuts() {
-      return shortcuts()
-    },
-    get watches() {
-      return debug.watches()
-    },
-    get watchResults() {
-      return debug.watchResults()
-    },
-    get breakpoints() {
-      return debug.breakpoints()
-    },
-    get verified() {
-      return debug.verified()
-    },
-    get breakpointMessages() {
-      return debug.breakpointMessages()
-    },
-    get output() {
-      return debug.output()
-    },
-    get history() {
-      return debug.history()
-    }
-  }
+  const state: DebuggerSnapshot = live({
+    mode: () => debug.mode(),
+    host: () => debug.host(),
+    port: () => debug.port(),
+    buildFirst: () => debug.buildFirst(),
+    connectHost: () => debug.connectHost(),
+    bindHost: () => debug.bindHost(),
+    pauseOnExceptions: () => debug.pauseOnExceptions(),
+    breakpointsActive: () => debug.breakpointsActive(),
+    target: () => debug.target(),
+    passcode: () => debug.passcode(),
+    peerConfirmed: () => debug.peerConfirmed(),
+    available: () => debug.available(),
+    status: () => debug.status(),
+    statusLabel: () => debug.statusLabel(),
+    connected: () => debug.connected(),
+    sessionId: () => debug.sessionId(),
+    inspection,
+    error: () => debug.error(),
+    warnings: () => debug.warnings(),
+    modules: () => debug.modules(),
+    plugins: () => debug.plugins(),
+    requiresPasscode: () => debug.requiresPasscode(),
+    peerAddress: () => debug.peerAddress(),
+    peerTrusted: () => debug.peerTrusted(),
+    link: () => debug.link(),
+    loadedPacks: () => debug.loadedPacks(),
+    needsRejoin: () => debug.needsRejoin(),
+    minecraft: () => minecraft.state(),
+    lanAddress: () => debug.lanAddress(),
+    configurationBusy: () => debug.configurationBusy(),
+    configured: () => debug.configured(),
+    mappingCount: () => debug.mappingCount(),
+    lastBuildFailed: () => debug.lastBuildFailed(),
+    listenCommand: () => debug.listenCommand(),
+    remoteCommand: () => debug.remoteCommand(),
+    frames: () => debug.frames(),
+    selectedFrame: () => debug.selectedFrame(),
+    scopes: () => debug.scopes(),
+    inspecting: () => debug.inspecting(),
+    children: () => debug.children(),
+    childErrors: () => debug.childErrors(),
+    shortcuts,
+    watches: () => debug.watches(),
+    watchResults: () => debug.watchResults(),
+    breakpoints: () => debug.breakpoints(),
+    verified: () => debug.verified(),
+    breakpointMessages: () => debug.breakpointMessages(),
+    output: () => debug.output(),
+    history: () => debug.history()
+  })
   const run = (ticket: number, operation: () => unknown) =>
     scope.run(ticket, () => (debug.available() ? operation() : undefined))
   const session = (ticket: number, id: string | null, operation: () => unknown) =>

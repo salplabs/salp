@@ -1,3 +1,4 @@
+import { live } from '../live'
 import {
   BUILT_IN_PROFILES,
   DEFAULT_PROFILE,
@@ -61,93 +62,43 @@ export function useWorkbenchOutput(options: {
     const { startedAt, finishedAt } = host.build.state
     return startedAt ? Math.max(0, (finishedAt ?? options.tick()) - startedAt) : 0
   }
-  const state: NativeOutputSnapshot = {
-    get revision() {
-      return scope.revision[0]()
-    },
-    build: {
-      get state() {
-        return host.build.state
-      },
-      get elapsedMs() {
-        return elapsedMs()
-      },
-      get busy() {
-        return host.build.isBuilding
-      },
-      get dirtyCount() {
-        return host.build.dirtyCount
-      },
-      get available() {
-        return host.projectOpen
-      },
-      get profile() {
-        return host.build.profile ?? DEFAULT_PROFILE
-      },
-      get profiles() {
-        return profiles()
-      }
-    },
+  const state: NativeOutputSnapshot = live({
+    revision: () => scope.revision[0](),
+    build: live({
+      state: () => host.build.state,
+      elapsedMs,
+      busy: () => host.build.isBuilding,
+      dirtyCount: () => host.build.dirtyCount,
+      available: () => host.projectOpen,
+      profile: () => host.build.profile ?? DEFAULT_PROFILE,
+      profiles
+    }),
     problems: problems.state,
-    language: {
-      get status() {
-        return host.language.status
-      },
-      get error() {
-        return host.language.error
-      },
-      get log() {
-        return host.language.log
-      },
-      get indexing() {
-        return host.language.indexing
-      }
-    },
-    terminal: {
-      get available() {
-        return host.terminal.available
-      },
-      get sessions() {
-        return host.terminal.sessions
-      },
-      get activeSessionId() {
-        return host.terminal.activeSessionId
-      },
-      get creating() {
-        return host.terminal.creating
-      },
-      get error() {
-        return host.terminal.error
-      }
-    },
+    language: live({
+      status: () => host.language.status,
+      error: () => host.language.error,
+      log: () => host.language.log,
+      indexing: () => host.language.indexing
+    }),
+    terminal: live({
+      available: () => host.terminal.available,
+      sessions: () => host.terminal.sessions,
+      activeSessionId: () => host.terminal.activeSessionId,
+      creating: () => host.terminal.creating,
+      error: () => host.terminal.error
+    }),
     debugger: debuggerBridge.state,
-    server: {
-      get available() {
-        return host.server.available
-      },
-      get status() {
-        return host.server.status
-      },
-      get settings() {
-        return host.server.settings
-      },
-      get versions() {
-        return host.server.versions
-      },
-      get log() {
-        return host.server.log
-      },
-      get pending() {
-        return host.server.pending
-      },
-      get error() {
-        return host.server.error
-      }
-    },
-    get fileIcons() {
-      return fileIcons.icons()
-    }
-  }
+    server: live({
+      available: () => host.server.available,
+      status: () => host.server.status,
+      settings: () => host.server.settings,
+      versions: () => host.server.versions,
+      log: () => host.server.log,
+      pending: () => host.server.pending,
+      error: () => host.server.error
+    }),
+    fileIcons: () => fileIcons.icons()
+  })
   const currentBuild = () =>
     host.build.snapshot?.() ?? { state: host.build.state, isBuilding: host.build.isBuilding }
   const terminalOperation = (ticket: number, id: string, operation: () => unknown) =>

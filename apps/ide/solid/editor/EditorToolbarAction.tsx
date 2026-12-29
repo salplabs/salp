@@ -57,7 +57,7 @@ export function EditorToolbarAction(props: {
   }
   return (
     <Show
-      when={props.entry.menu?.length}
+      when={props.entry.menu}
       fallback={
         <Tooltip
           content={props.entry.title}
@@ -86,7 +86,7 @@ export function EditorToolbarAction(props: {
       }
     >
       <Menu
-        groups={editorMenuItems(props.entry.menu ?? [])}
+        groups={editorMenuItems(props.entry.menu?.() ?? [])}
         onSelect={id => commands()?.runMenu(id)}
         ariaLabel={props.entry.title}
         renderTrigger={attributes => (

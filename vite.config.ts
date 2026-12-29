@@ -58,6 +58,7 @@ export default defineConfig({
       // Every match strips or rejects control characters on purpose (terminals, paths, storage keys).
       'no-control-regex': 'off',
       'salp/no-class-list': 'error',
+      'salp/no-row-spread': 'error',
       'no-unused-vars': [
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }
@@ -93,13 +94,14 @@ export default defineConfig({
         files: ['apps/ide/app/**/*.{ts,tsx}', 'apps/ide/solid/**/*.{ts,tsx}'],
         rules: {
           'no-restricted-imports': restrictedImports([vueFree], [runtimeBarrel]),
-          'salp/no-eager-desktop-import': 'error'
+          'salp/no-eager-desktop-import': 'error',
+          'salp/no-state-copy': 'error'
         }
       },
       {
-        // Tests inspect mocked desktop spies outside the production browser graph.
+        // Tests inspect mocked desktop spies outside the production browser graph and copy state on purpose.
         files: ['apps/ide/app/**/*.test.{ts,tsx}', 'apps/ide/solid/**/*.test.{ts,tsx}'],
-        rules: { 'salp/no-eager-desktop-import': 'off' }
+        rules: { 'salp/no-eager-desktop-import': 'off', 'salp/no-state-copy': 'off' }
       },
       {
         // Feature models may reach other feature models and libraries, never the application.
