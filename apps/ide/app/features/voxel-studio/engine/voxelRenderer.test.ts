@@ -177,9 +177,8 @@ describe('voxel renderer model batching', () => {
     render.removeRegion('removed')
     render.setRegion(upload('changed', 17))
     expect(shape).toHaveBeenCalledOnce()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(shape).toHaveBeenCalledTimes(2))
     expect(releasePass).toHaveBeenCalledOnce()
-    expect(shape).toHaveBeenCalledTimes(2)
     expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledOnce()
     expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledWith(32, 64, -16, 17)
     expect(render.regionKeys()).toEqual(['changed'])
@@ -189,9 +188,8 @@ describe('voxel renderer model batching', () => {
     render.setRegion(upload('closing'))
     loseDevice()
     render.dispose()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(releasePass).toHaveBeenCalledTimes(2))
     expect(shape).toHaveBeenCalledOnce()
-    expect(releasePass).toHaveBeenCalledTimes(2)
   })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {

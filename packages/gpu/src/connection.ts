@@ -9,6 +9,7 @@ export interface Gpu {
 }
 
 let shared: Promise<Gpu | null> | undefined
+let wasLost = false
 /** What {@link connectGpu} returned, for whoever cannot wait. */
 export let connected: Gpu | null = null
 
@@ -19,7 +20,11 @@ export function connectGpu(): Promise<Gpu | null> {
       console.warn('The DOM draws instead, because the GPU did not start.', error)
       return null
     })
-    .then(gpu => (connected = gpu)))
+    .then(gpu => {
+      // A graphics driver that restarts can take a while, so whoever asks next tries again.
+      if (!gpu && wasLost) shared = undefined
+      return (connected = gpu)
+    }))
 }
 
 async function connect(): Promise<Gpu | null> {
@@ -27,8 +32,13 @@ async function connect(): Promise<Gpu | null> {
   const adapter = await navigator.gpu.requestAdapter()
   // Without a graphics card, the browser would compute every pixel in software.
   if (!adapter || adapter.info?.isFallbackAdapter) return null
-  const device = await adapter.requestDevice()
+  // Without asking for more, WebGPU allows less than WebGL2 does on the same graphics card.
+  const { maxTextureArrayLayers, maxTextureDimension2D } = adapter.limits
+  const device = await adapter.requestDevice({
+    requiredLimits: { maxTextureArrayLayers, maxTextureDimension2D }
+  })
   void device.lost.then(() => {
+    wasLost = true
     shared = undefined
     connected = null
   })

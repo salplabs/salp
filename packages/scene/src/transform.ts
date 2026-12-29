@@ -363,13 +363,6 @@ export class Matrix4 extends Affine {
   premultiply(m: Transform) {
     return this.multiplyMatrices(m, this)
   }
-  setPosition(x: number | Point3, y?: number, z?: number) {
-    const a = this.elements
-    a[12] = typeof x === 'number' ? x : x.x
-    a[13] = typeof x === 'number' ? y! : x.y
-    a[14] = typeof x === 'number' ? z! : x.z
-    return this
-  }
   scale(v: Point3) {
     const a = this.elements
     for (let i = 0; i < 4; i++) {

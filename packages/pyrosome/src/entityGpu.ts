@@ -3,7 +3,7 @@ import { entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
-import { acquireDevice, paintTexture, spriteTexture } from './device'
+import { perDevice, paintTexture, spriteTexture } from './device'
 import { createTarget } from './target'
 // Source-over layers can only increase alpha. Prove coverage from the
 // uploaded base pixels, and invalidate that proof before the next draw.
@@ -100,8 +100,7 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
   )
   return { pipelines, layout, sampler: device.createSampler() }
 }
-const plain = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
-const multisampled = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
+const open = perDevice(compile)
 export async function gpuEntity(
   canvas: HTMLCanvasElement,
   transparent: boolean,
@@ -109,16 +108,10 @@ export async function gpuEntity(
   antialias = false,
   withSprites = false
 ): Promise<EntityPass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format, listeners } = connection
-  const programs = antialias ? multisampled : plain
   const samples = antialias ? 4 : 1
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = compile(device, format, samples)))
   let active: GPURenderPassEncoder
-  const [{ pipelines, layout, sampler }, sprites] = await Promise.all([
-    pending,
+  const [gpu, sprites] = await Promise.all([
+    open(samples),
     withSprites
       ? createBillboardSurface(
           canvas.width,
@@ -131,11 +124,14 @@ export async function gpuEntity(
         )
       : null
   ])
-  if (withSprites && !sprites) return null
+  if (!gpu || (withSprites && !sprites)) return null
+  const { device, format } = gpu
+  const { pipelines, layout, sampler } = gpu.programs
   const target = createTarget(
     canvas,
     device,
     format,
+    lost,
     transparent ? undefined : [37 / 255, 42 / 255, 51 / 255, 1],
     samples
   )
@@ -216,7 +212,6 @@ export async function gpuEntity(
     params = undefined
     uniforms.clear()
   }
-  listeners.add(lost)
   return {
     draw(list, ground, matrix, after) {
       frame++
@@ -357,7 +352,6 @@ export async function gpuEntity(
     dispose() {
       sprites?.dispose()
       grid?.dispose()
-      listeners.delete(lost)
       releaseModels()
       target.dispose()
     }

@@ -1,3 +1,4 @@
+import { reopen } from './reopen'
 import { paintRegion } from './imageCache'
 import {
   Color,
@@ -205,6 +206,8 @@ export class ViewportRenderer {
       share: boolean
       lost?: () => void
       restored?: () => void
+      /** The view could not come back after its GPU went away. */
+      failed?: () => void
     }
   ) {
     this.ready = this.open()
@@ -213,11 +216,17 @@ export class ViewportRenderer {
   private readonly restore = () => {
     this.restoring = undefined
     if (this.disposed) return
-    void this.open().then(
+    void reopen(
+      () => this.open(),
+      () => this.disposed
+    ).then(
       () => {
         if (!this.disposed) this.options.restored?.()
       },
-      error => console.error('Could not restore the model viewport', error)
+      error => {
+        console.error('Could not restore the model viewport', error)
+        this.options.failed?.()
+      }
     )
   }
   private readonly lost = (event?: Event) => {

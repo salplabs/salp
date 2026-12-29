@@ -1,6 +1,5 @@
 import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
-import { FrameLoop } from '@salpland/pyrosome/frames'
-import { orbit } from '@salpland/pyrosome/orbit'
+import { frameLoop, orbit } from '@salpland/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
 export type TextureUniform =
   | number
@@ -133,7 +132,7 @@ export function createTextureSetRenderer(
     uploadedSlot = -1
   let cssWidth = canvas.width,
     cssHeight = canvas.height
-  const frames = new FrameLoop(draw)
+  const frames = frameLoop(draw)
   const controls = orbit(canvas, invalidate)
   function invalidate() {
     if (pass && fitted) frames.request()

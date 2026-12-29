@@ -1,4 +1,4 @@
-import type { FrameLoop } from '@salpland/pyrosome/frames'
+import type { FrameLoop } from '@salpland/pyrosome/orbit'
 import type { ParticleViewport } from './particleViewport'
 import { parsePreviewChange } from '~/shared/preview/documentFrames'
 import { untrack } from '@solidjs/signals'

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
-import { FrameLoop } from './frames'
+import { type FrameLoop, frameLoop } from './orbit'
 
 let pending = new Map<number, FrameRequestCallback>()
 let nextId = 1
@@ -21,7 +21,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('draws once per request, however often it is asked, and rests', () => {
   const draw = vi.fn(() => false)
-  const loop = new FrameLoop(draw)
+  const loop = frameLoop(draw)
   expect(pending.size).toBe(0)
   loop.request()
   loop.request()
@@ -33,7 +33,7 @@ it('draws once per request, however often it is asked, and rests', () => {
 it('goes on while something moves and does not count a rest as time', () => {
   const moving = [true, true, false, false]
   const seconds: number[] = []
-  const loop = new FrameLoop(delta => {
+  const loop = frameLoop(delta => {
     seconds.push(delta)
     return moving.shift()!
   })
@@ -46,7 +46,7 @@ it('goes on while something moves and does not count a rest as time', () => {
 })
 it('keeps a change made while drawing', () => {
   let again = true
-  const loop: FrameLoop = new FrameLoop(() => {
+  const loop: FrameLoop = frameLoop(() => {
     if (again) loop.request()
     again = false
     return false
@@ -59,7 +59,7 @@ it('keeps a change made while drawing', () => {
 })
 it('draws at once in place of the frame that was pending', () => {
   const draw = vi.fn(() => false)
-  const loop = new FrameLoop(draw)
+  const loop = frameLoop(draw)
   loop.request()
   loop.now()
   show(1000)
@@ -70,7 +70,7 @@ it('never draws again once disposed, not even from within a frame', () => {
     loop.dispose()
     return true
   })
-  const loop = new FrameLoop(draw)
+  const loop = frameLoop(draw)
   loop.request()
   show(1000)
   loop.request()

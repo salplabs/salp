@@ -1,6 +1,6 @@
 import { openWorld, type BlockShape, type BlockBatch } from '@salpland/pyrosome/world'
-import { FrameLoop } from '@salpland/pyrosome/frames'
-import { GuideList } from '@salpland/model-viewer/scene'
+import { frameLoop } from '@salpland/pyrosome/orbit'
+import { GuideList, reopen } from '@salpland/model-viewer/scene'
 import type * as Three from '@salpland/scene'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
@@ -101,6 +101,8 @@ export async function createVoxelRenderer(options: {
   library?: () => WorldBlockLibrary | null
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
+  /** The view stays empty, because its GPU went away and did not come back. */
+  onLost?: () => void
 }) {
   const [three, initial] = await Promise.all([
     import('~/shared/preview/scenePrimitives'),
@@ -140,7 +142,7 @@ export async function createVoxelRenderer(options: {
    */
   const faceMaterials = new Map<string, Int32Array>()
   let materialGeneration = 0
-  const frames = new FrameLoop(renderFrame)
+  const frames = frameLoop(renderFrame)
   let atlasFlushTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
   let width = 1
@@ -468,8 +470,12 @@ export async function createVoxelRenderer(options: {
     else restore()
   }
   function restore() {
-    void openWorld(options.canvas, lost)
+    void reopen(
+      () => openWorld(options.canvas, lost),
+      () => disposed
+    )
       .then(next => {
+        if (!next) return
         if (disposed) {
           next.dispose()
           return
@@ -480,7 +486,10 @@ export async function createVoxelRenderer(options: {
         for (const entry of regions.values()) buildRegion(entry.upload, entry)
         requestRender()
       })
-      .catch(error => console.error('Could not restore the world viewport', error))
+      .catch(error => {
+        console.error('Could not restore the world viewport', error)
+        options.onLost?.()
+      })
   }
 
   function clearModelCache() {

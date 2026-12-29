@@ -1,6 +1,6 @@
 import { surfacePipeline, tileLayout } from './pipeline'
-import { reportFallback } from './fallback'
-import { acquireDevice } from './device'
+import { tryGpu } from './fallback'
+import { perDevice } from './device'
 import { createTarget } from './target'
 import { glSurface, tileAttributes, linkProgram } from './program'
 
@@ -151,24 +151,21 @@ async function compile(device: GPUDevice, format: GPUTextureFormat) {
   const [opaque, alpha] = await Promise.all([pipeline(false), pipeline(true)])
   return { layout, opaque, alpha, sampler: device.createSampler() }
 }
-const programs = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
+const open = perDevice(compile)
 export async function gpuTiles(
   canvas: HTMLCanvasElement,
   lost: () => void
 ): Promise<TilePass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format, listeners } = connection
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = compile(device, format)))
-  const { layout, opaque, alpha, sampler } = await pending
-  const target = createTarget(canvas, device, format)
+  const gpu = await open(0)
+  if (!gpu) return null
+  const { device, format } = gpu
+  const { layout, opaque, alpha, sampler } = gpu.programs
+  const target = createTarget(canvas, device, format, lost)
   if (!target) return null
   let vb: GPUBuffer | undefined,
     ib: GPUBuffer | undefined,
     atlas: GPUTexture | undefined,
     bindings: GPUBindGroup
-  listeners.add(lost)
   return {
     draw({ vertices, count, indices, solid, pixels, layers, size }) {
       if (!atlas || atlas.width !== size || atlas.depthOrArrayLayers < layers) {
@@ -223,7 +220,6 @@ export async function gpuTiles(
       target.end(pass)
     },
     dispose() {
-      listeners.delete(lost)
       vb?.destroy()
       ib?.destroy()
       atlas?.destroy()
@@ -232,5 +228,5 @@ export async function gpuTiles(
   }
 }
 export async function openTiles(canvas: HTMLCanvasElement, lost: () => void, glOnly = false) {
-  return (!glOnly && (await gpuTiles(canvas, lost).catch(reportFallback))) || glTiles(canvas, lost)
+  return (!glOnly && (await tryGpu(() => gpuTiles(canvas, lost)))) || glTiles(canvas, lost)
 }

@@ -1,8 +1,7 @@
 import { Box3, Vector3 } from '@salpland/scene'
 import { openEntity, type EntityPass } from '@salpland/pyrosome/entity'
 import { Quaternion } from '@salpland/pyrosome/spatial'
-import { FrameLoop } from '@salpland/pyrosome/frames'
-import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
+import { frameLoop, orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
 import type { ModelViewerCameraState, ModelViewerCameraView, ModelViewerProjection } from '../main'
 import type { Model } from '../Model'
 import { CAMERA_VIEW_DIRECTIONS } from './directions'
@@ -16,7 +15,6 @@ export class ModelSurface {
   private readonly rotation = new Quaternion()
   private aspect = 1
   private readonly list = new EntityDrawList()
-  private readonly state = new Float64Array(6)
   private readonly center = new Vector3()
   private readonly target = new Vector3()
   private readonly controls: ReturnType<typeof orbit>
@@ -32,7 +30,7 @@ export class ModelSurface {
   private pass?: EntityPass
   private projection: ModelViewerProjection = 'perspective'
   private radius = 1
-  private readonly frames = new FrameLoop(seconds => this.draw(seconds))
+  private readonly frames = frameLoop(seconds => this.draw(seconds))
   private disposed = false
   private dirty = true
   private movement = false
@@ -89,12 +87,11 @@ export class ModelSurface {
     if (this.pass) this.frames.now()
   }
   get reach() {
-    return this.controls.distance
+    return this.controls.state.radius
   }
   follow(other: ModelSurface) {
     this.projection = other.projection
-    other.controls.snapshot(this.state)
-    this.controls.restore(this.state)
+    this.controls.follow(other.controls)
     this.notify = false
   }
   addCameraListener(listener: (state: ModelViewerCameraState) => void) {

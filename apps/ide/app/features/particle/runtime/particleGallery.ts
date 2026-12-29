@@ -9,7 +9,7 @@ import {
 } from '@salpland/particle-renderer/core'
 import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
-import { FrameLoop } from '@salpland/pyrosome/frames'
+import { frameLoop } from '@salpland/pyrosome/orbit'
 import { openBillboardSurface } from '@salpland/pyrosome/billboards'
 import { ParticleDrawList } from '@salpland/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
@@ -74,7 +74,7 @@ export function createParticleGallery(options: { still: boolean }) {
   let starting = false
   let failures = 0
   let disposed = false
-  const frames = new FrameLoop((_seconds, now) => frame(now))
+  const frames = frameLoop((_seconds, now) => frame(now))
   let last = 0
 
   const observer =

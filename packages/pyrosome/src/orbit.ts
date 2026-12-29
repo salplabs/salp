@@ -1,3 +1,57 @@
+/**
+ * Draws a view only when asked, and goes on by itself as long as `draw` says
+ * that something still moves. A view at rest has no frame pending.
+ *
+ * `seconds` is the time since the frame before, 0 after a rest: nothing moved
+ * meanwhile. A frame drawn by `now` instead of the display is `immediate`.
+ */
+export function frameLoop(
+  draw: (seconds: number, now: number, immediate: boolean) => boolean,
+  /** The longest step in seconds, however long a frame was held up. */
+  longest = 0.1
+) {
+  let id = 0,
+    last = 0,
+    disposed = false
+  function request() {
+    if (!id && !disposed) id = requestAnimationFrame(frame)
+  }
+  function frame(now: number) {
+    id = 0
+    run(now)
+  }
+  function run(now: number, immediate = false) {
+    if (disposed) return
+    const seconds = last && Math.min(longest, Math.max(0, (now - last) / 1000))
+    const moving = draw(seconds, now, immediate)
+    last = moving ? now : 0
+    if (moving) request()
+  }
+  function cancel() {
+    cancelAnimationFrame(id)
+    id = 0
+  }
+  /** Drops the pending frame, and with it the time since the last one. */
+  function rest() {
+    cancel()
+    last = 0
+  }
+  return {
+    request,
+    rest,
+    /** Draws at once, as after resizing a canvas, which clears it. */
+    now() {
+      cancel()
+      run(performance.now(), true)
+    },
+    dispose() {
+      rest()
+      disposed = true
+    }
+  }
+}
+export type FrameLoop = ReturnType<typeof frameLoop>
+
 /** What is left of a rotation. It runs out over time, equally fast on every screen. */
 export class Glide {
   yaw = 0
@@ -11,43 +65,39 @@ export class Glide {
   }
   /** The part of it to turn in this frame. The first after a rest counts as one at 60 Hz. */
   share(seconds: number) {
-    return 1 - Math.pow(0.72, (seconds || 1 / 60) * 60)
+    return 1 - Math.pow(0.72, seconds * 60 || 1)
   }
   /** Takes that part away and says whether some is left for the next frame. */
   spend(share: number) {
     this.yaw *= 1 - share
     this.pitch *= 1 - share
-    if (Math.abs(this.yaw) + Math.abs(this.pitch) > 1e-5) return true
-    this.stop()
-    return false
+    return Math.abs(this.yaw) + Math.abs(this.pitch) > 1e-5
   }
 }
 
 /** Camera axes and perspective projection parameters occupy four vec4 rows.
  * Pointer movement updates scalar goals. Only the next rendered frame integrates them. */
 export function orbit(canvas: HTMLCanvasElement, request: () => void, fov = 32) {
-  let yaw = 0,
-    pitch = 0,
-    radius = 2.8,
-    x = 0,
-    y = 0,
-    z = 0
+  const at = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, radius: 2.8 }
   const glide = new Glide()
   let minimum = 0.06,
     maximum = 90
   const focal = 1 / Math.tan((fov * Math.PI) / 360)
   function zoom(factor: number) {
-    radius = Math.max(minimum, Math.min(maximum, radius * factor))
+    at.radius = Math.max(minimum, Math.min(maximum, at.radius * factor))
     request()
   }
   const input = bindOrbit(canvas, {
     enabled: true,
     zoom,
     pan(dx, dy) {
-      const k = (2 * radius) / focal
-      x -= k * (dx * Math.cos(yaw) + dy * Math.sin(yaw) * Math.sin(pitch))
-      y += k * dy * Math.cos(pitch)
-      z += k * (dx * Math.sin(yaw) - dy * Math.cos(yaw) * Math.sin(pitch))
+      const k = (2 * at.radius) / focal
+      const sin = Math.sin(at.yaw),
+        cos = Math.cos(at.yaw),
+        depth = dy * Math.sin(at.pitch)
+      at.x -= k * (dx * cos + depth * sin)
+      at.y += k * dy * Math.cos(at.pitch)
+      at.z += k * (dx * sin - depth * cos)
       request()
     },
     rotate(dx, dy) {
@@ -56,24 +106,10 @@ export function orbit(canvas: HTMLCanvasElement, request: () => void, fov = 32) 
     }
   })
   return {
-    get distance() {
-      return radius
-    },
-    snapshot(out: Float64Array) {
-      out[0] = x
-      out[1] = y
-      out[2] = z
-      out[3] = yaw
-      out[4] = pitch
-      out[5] = radius
-    },
-    restore(input: Float64Array) {
-      x = input[0]!
-      y = input[1]!
-      z = input[2]!
-      yaw = input[3]!
-      pitch = input[4]!
-      radius = input[5]!
+    state: at as Readonly<typeof at>,
+    /** Looks from where `other` looks, without its glide. */
+    follow(other: { state: Readonly<typeof at> }) {
+      Object.assign(at, other.state)
       glide.stop()
       request()
     },
@@ -84,28 +120,28 @@ export function orbit(canvas: HTMLCanvasElement, request: () => void, fov = 32) 
       distance: number,
       direction: readonly [number, number, number]
     ) {
-      x = cx
-      y = cy
-      z = cz
+      at.x = cx
+      at.y = cy
+      at.z = cz
       glide.stop()
-      radius = distance
+      at.radius = distance
       minimum = distance * 0.01
       maximum = distance * 32
-      yaw = Math.atan2(direction[0], direction[2])
-      pitch = Math.atan2(direction[1], Math.hypot(direction[0], direction[2]))
+      at.yaw = Math.atan2(direction[0], direction[2])
+      at.pitch = Math.atan2(direction[1], Math.hypot(direction[0], direction[2]))
     },
     fit(aspect: number) {
-      radius = Math.max(2.8, aspect * 0.85 + 1.6)
+      at.radius = Math.max(2.8, aspect * 0.85 + 1.6)
     },
     /** Says whether the camera still moves in the next frame. */
     write(out: Float32Array, seconds: number) {
       const share = glide.share(seconds)
-      yaw += glide.yaw * share
-      pitch = Math.max(-1.57, Math.min(1.57, pitch + glide.pitch * share))
-      const a = Math.sin(yaw),
-        b = Math.cos(yaw),
-        c = Math.sin(pitch),
-        d = Math.cos(pitch)
+      at.yaw += glide.yaw * share
+      at.pitch = Math.max(-1.57, Math.min(1.57, at.pitch + glide.pitch * share))
+      const a = Math.sin(at.yaw),
+        b = Math.cos(at.yaw),
+        c = Math.sin(at.pitch),
+        d = Math.cos(at.pitch)
       out[0] = b
       out[1] = 0
       out[2] = -a
@@ -117,9 +153,9 @@ export function orbit(canvas: HTMLCanvasElement, request: () => void, fov = 32) 
       out[8] = a * d
       out[9] = c
       out[10] = b * d
-      out[12] = x + radius * a * d
-      out[13] = y + radius * c
-      out[14] = z + radius * b * d
+      out[12] = at.x + at.radius * a * d
+      out[13] = at.y + at.radius * c
+      out[14] = at.z + at.radius * b * d
       return glide.spend(share)
     },
     dispose: input.dispose
@@ -208,26 +244,22 @@ export function bindOrbit(
   function context(e: Event) {
     e.preventDefault()
   }
-  canvas.addEventListener('contextmenu', context)
-  canvas.addEventListener('pointerdown', down)
-  canvas.addEventListener('pointermove', move)
-  canvas.addEventListener('lostpointercapture', up)
-  canvas.addEventListener('pointerup', up)
-  canvas.addEventListener('pointercancel', up)
-  canvas.addEventListener('wheel', wheel, { passive: false })
+  const listening = new AbortController()
+  const options = { signal: listening.signal, passive: false }
+  canvas.addEventListener('contextmenu', context, options)
+  canvas.addEventListener('pointerdown', down, options)
+  canvas.addEventListener('pointermove', move, options)
+  canvas.addEventListener('lostpointercapture', up, options)
+  canvas.addEventListener('pointerup', up, options)
+  canvas.addEventListener('pointercancel', up, options)
+  canvas.addEventListener('wheel', wheel, options)
   return {
     cancel() {
       primary = secondary = -1
     },
     dispose() {
       canvas.style.touchAction = touch
-      canvas.removeEventListener('contextmenu', context)
-      canvas.removeEventListener('pointerdown', down)
-      canvas.removeEventListener('pointermove', move)
-      canvas.removeEventListener('lostpointercapture', up)
-      canvas.removeEventListener('pointerup', up)
-      canvas.removeEventListener('pointercancel', up)
-      canvas.removeEventListener('wheel', wheel)
+      listening.abort()
     }
   }
 }
@@ -243,7 +275,7 @@ export class OrbitCamera {
   update(controls: ReturnType<typeof orbit>, far: number, seconds: number, orthographic = false) {
     const m = this.matrixWorld.elements
     const moving = controls.write(m, seconds)
-    const scale = orthographic ? 1 / controls.distance : 1
+    const scale = orthographic ? 1 / controls.state.radius : 1
     const x = m[3]! * scale,
       y = m[7]! * scale
     m[3] = m[7] = 0

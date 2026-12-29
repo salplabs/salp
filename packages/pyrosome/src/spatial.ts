@@ -164,9 +164,6 @@ export class Vector4 {
   dot(q: Rotation) {
     return this.x * q.x + this.y * q.y + this.z * q.z + this.w * q.w
   }
-  equals(q: Rotation) {
-    return this.x === q.x && this.y === q.y && this.z === q.z && this.w === q.w
-  }
   toArray(): [number, number, number, number]
   toArray<T extends Output>(a: T, i?: number): T
   toArray(a: Output = [], i = 0) {

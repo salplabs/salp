@@ -1,4 +1,4 @@
-import { FrameLoop } from '@salpland/pyrosome/frames'
+import { type FrameLoop, frameLoop } from '@salpland/pyrosome/orbit'
 import { rgba } from './fixtures/rgba'
 import { EntityDrawList } from './scene/entityDrawList'
 import * as captureApi from './scene/entityCapture'
@@ -65,7 +65,7 @@ describe('ModelEditorViewport scheduling', () => {
       updatePivotMarker: vi.fn(),
       stepCameraTween: vi.fn(),
       cameraTween: null,
-      frames: new FrameLoop(seconds => viewport.render(seconds), Infinity)
+      frames: frameLoop(seconds => viewport.render(seconds), Infinity)
     })
     const pending: FrameRequestCallback[] = []
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => pending.push(frame))
@@ -430,7 +430,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     setHoverHit: () => undefined,
     requestRendering: () => undefined
   })
-  const moved = new Group().matrix.setPosition(1, 2, 3).toArray() as unknown as Mat4
+  const moved = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1] as unknown as Mat4
   viewport.setItemDisplay({ key: 'gui', matrix: moved, view: 'back' })
   expect(viewport.modelStage.matrix.toArray()).toEqual(moved)
   expect(viewport.groundGrid.visible).toBe(false)

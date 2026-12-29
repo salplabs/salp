@@ -3,8 +3,9 @@ import { connectGpu } from '@salpland/gpu'
 
 // Catena, Pegea and Pyrosome share the adapter and device. Fan out loss once
 // per device so disposed previews don't stay attached to its pending promise.
+// A lost device has no entry.
 const subscribers = new WeakMap<GPUDevice, Set<() => void>>()
-export async function acquireDevice() {
+async function acquireDevice() {
   const connection = await connectGpu()
   if (!connection) return null
   const { device, format } = connection
@@ -13,11 +14,38 @@ export async function acquireDevice() {
     const active = new Set<() => void>()
     subscribers.set(device, (listeners = active))
     void device.lost.then(() => {
+      subscribers.delete(device)
       for (const listener of active) listener()
       active.clear()
     })
   }
-  return { device, format, listeners }
+  return { device, format }
+}
+
+/** Compiles what all canvases on one device share once, for every variant they ask for. */
+export function perDevice<T, V>(
+  compile: (device: GPUDevice, format: GPUTextureFormat, variant: V) => Promise<T>
+) {
+  const devices = new WeakMap<GPUDevice, Map<V, Promise<T>>>()
+  return async (variant: V) => {
+    const connection = await acquireDevice()
+    if (!connection) return null
+    const { device, format } = connection
+    let programs = devices.get(device)
+    if (!programs) devices.set(device, (programs = new Map()))
+    let pending = programs.get(variant)
+    if (!pending) programs.set(variant, (pending = compile(device, format, variant)))
+    return { ...connection, programs: await pending }
+  }
+}
+
+/** Calls `lost` when the device goes away, until the returned function is called. Fails if it
+ * already did, so that nothing opens on a device whose loss was announced before. */
+export function onLoss(device: GPUDevice, lost: () => void) {
+  const listeners = subscribers.get(device)
+  if (!listeners) throw new Error('The GPU was lost.')
+  listeners.add(lost)
+  return () => listeners.delete(lost)
 }
 export function paintTexture(device: GPUDevice, img: EntityImage, t: GPUTexture, rect?: PixelRect) {
   if (!('data' in img)) {

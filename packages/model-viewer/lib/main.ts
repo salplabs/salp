@@ -28,7 +28,7 @@ import {
   Vector2,
   Vector3
 } from '@salpland/scene'
-import { FrameLoop } from '@salpland/pyrosome/frames'
+import { frameLoop } from '@salpland/pyrosome/orbit'
 import { ViewportOrbit } from './viewportOrbit'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {
@@ -102,6 +102,8 @@ export interface IOptions {
   materialContext?: ModelMaterialContext
   /** Runs after each frame. What the entity runtime holds only changes along with one. */
   onRender?: () => void
+  /** The view stays empty, because its GPU went away and did not come back. */
+  onLost?: () => void
 }
 
 /** Blockbench-like preview chrome. */
@@ -350,7 +352,7 @@ export class ModelEditorViewport {
   protected hoverFrame: number | null = null
   protected onHover?: (hit: ModelViewerHit | null) => void
   /** Uncapped: a clip keeps time with its sounds however long a frame was held up. */
-  protected readonly frames = new FrameLoop(
+  protected readonly frames = frameLoop(
     (seconds, _now, immediate) => this.render(seconds, !immediate),
     Infinity
   )
@@ -444,6 +446,7 @@ export class ModelEditorViewport {
     this.renderer = new ViewportRenderer(canvasElement, {
       antialias: options.antialias ?? false,
       restored: () => this.requestRendering(),
+      failed: () => options.onLost?.(),
       share: options.shareRenderer ?? true
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2))

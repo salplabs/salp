@@ -3,7 +3,7 @@ import { spriteTextures } from './spriteTextures'
 import { gpuPrimitive } from './primitive'
 import { gpuGround } from './ground'
 import { createTarget } from './target'
-import { acquireDevice, spriteTexture } from './device'
+import { perDevice, spriteTexture } from './device'
 import type { BillboardSurface } from './billboards'
 import {
   SpriteStream,
@@ -37,11 +37,7 @@ override mode:u32;
   ${body.fragment}
 }`
 
-type Connection = NonNullable<Awaited<ReturnType<typeof acquireDevice>>>
-const plain = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
-const multisampled = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
-async function compile(connection: Connection, samples: number) {
-  const { device, format } = connection
+async function compile(device: GPUDevice, format: GPUTextureFormat, samples: number) {
   const module = device.createShaderModule({ code: shader })
   const layout = device.createBindGroupLayout({
     entries: [
@@ -99,15 +95,13 @@ async function compile(connection: Connection, samples: number) {
     )
   )
   return {
-    listeners: connection.listeners,
-    device,
-    format,
     layout,
     pipelines: Object.fromEntries(pipelines),
     sampler: device.createSampler()
   }
 }
 
+const open = perDevice(compile)
 /** One fixed-size multisampled target reused by all particle gallery cards. */
 export async function createBillboardSurface(
   width: number,
@@ -118,21 +112,17 @@ export async function createBillboardSurface(
   shared?: () => GPURenderPassEncoder,
   samples = 4
 ): Promise<BillboardSurface | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const programs = samples === 4 ? multisampled : plain
-  let pending = programs.get(connection.device)
-  if (!pending) programs.set(connection.device, (pending = compile(connection, samples)))
-  const gpu = await pending
-  const { device, format, layout, pipelines, sampler } = gpu
+  const gpu = await open(samples)
+  if (!gpu) return null
+  const { device, format } = gpu
+  const { layout, pipelines, sampler } = gpu.programs
   let grid: ReturnType<typeof gpuGround> | undefined
   if (!shared) {
     canvas.width = width
     canvas.height = height
   }
-  const target = shared ? null : createTarget(canvas, device, format, background, samples)
+  const target = shared ? null : createTarget(canvas, device, format, onLost, background, samples)
   if (!target && !shared) return null
-  if (!shared) gpu.listeners.add(onLost)
   let pass: GPURenderPassEncoder
   const sprites = spriteTextures(
     image => spriteTexture(device, image),
@@ -208,7 +198,6 @@ export async function createBillboardSurface(
     dispose() {
       sprites.dispose()
       grid?.dispose()
-      if (!shared) gpu.listeners.delete(onLost)
       target?.dispose()
     }
   }

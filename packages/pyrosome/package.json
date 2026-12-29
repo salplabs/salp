@@ -8,7 +8,6 @@
   "exports": {
     "./billboards": "./src/billboards.ts",
     "./entity": "./src/entity.ts",
-    "./frames": "./src/frames.ts",
     "./image": "./src/image.ts",
     "./gl": "./src/gl.ts",
     "./material": "./src/material.ts",

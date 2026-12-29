@@ -1,4 +1,4 @@
-import { reportFallback } from './fallback'
+import { tryGpu } from './fallback'
 import type { BillboardSurface } from './billboards'
 export type EntityImage =
   | HTMLImageElement
@@ -63,15 +63,10 @@ export async function openEntity(
   withSprites = false,
   fallback?: () => HTMLCanvasElement
 ) {
-  if (navigator.gpu) {
-    try {
-      const { gpuEntity } = await import('./entityGpu')
-      const pass = await gpuEntity(canvas, transparent, lost, antialias, withSprites)
-      if (pass) return pass
-    } catch (error) {
-      reportFallback(error)
-    }
-  }
+  const pass = await tryGpu(async () =>
+    (await import('./entityGpu')).gpuEntity(canvas, transparent, lost, antialias, withSprites)
+  )
+  if (pass) return pass
   const { glEntity } = await import('./entityGl')
   return glEntity(fallback?.() ?? canvas, transparent, lost, antialias, withSprites, !!fallback)
 }

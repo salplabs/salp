@@ -1,8 +1,8 @@
 import { surfacePipeline } from './pipeline'
-import { reportFallback } from './fallback'
+import { tryGpu } from './fallback'
 import { glSurface, linkProgram, glTexture } from './program'
 import { createTarget } from './target'
-import { acquireDevice } from './device'
+import { perDevice } from './device'
 import { glMaterialShader, gpuMaterialShader } from './materialShader'
 
 export interface Pixels {
@@ -91,7 +91,6 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
   }
 }
 
-const programs = new WeakMap<GPUDevice, Promise<GPURenderPipeline>>()
 async function pipeline(device: GPUDevice, format: GPUTextureFormat) {
   const module = device.createShaderModule({ code: gpuMaterialShader() })
   return device.createRenderPipelineAsync(
@@ -99,17 +98,15 @@ async function pipeline(device: GPUDevice, format: GPUTextureFormat) {
   )
 }
 
+const open = perDevice(pipeline)
 export async function gpuMaterial(
   canvas: HTMLCanvasElement,
   lost: () => void
 ): Promise<MaterialPass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format, listeners } = connection
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = pipeline(device, format)))
-  const program = await pending
-  const target = createTarget(canvas, device, format)
+  const gpu = await open(0)
+  if (!gpu) return null
+  const { device, format, programs: program } = gpu
+  const target = createTarget(canvas, device, format, lost)
   if (!target) return null
   const buffer = device.createBuffer({
     size: bytes,
@@ -130,7 +127,6 @@ export async function gpuMaterial(
   for (let i = 0; i < 7; i++) entries.push({ binding: i + 2, resource: empty })
   const layout = program.getBindGroupLayout(0)
   let bindings: GPUBindGroup | undefined
-  listeners.add(lost)
   return {
     upload(slot, image, frame = -1) {
       let texture = textures[slot]
@@ -171,7 +167,6 @@ export async function gpuMaterial(
       target.end(pass)
     },
     dispose() {
-      listeners.delete(lost)
       for (const texture of textures) texture?.destroy()
       blank.destroy()
       buffer.destroy()
@@ -180,5 +175,5 @@ export async function gpuMaterial(
   }
 }
 export async function openMaterial(canvas: HTMLCanvasElement, lost: () => void) {
-  return (await gpuMaterial(canvas, lost).catch(reportFallback)) ?? glMaterial(canvas, lost)
+  return (await tryGpu(() => gpuMaterial(canvas, lost))) ?? glMaterial(canvas, lost)
 }

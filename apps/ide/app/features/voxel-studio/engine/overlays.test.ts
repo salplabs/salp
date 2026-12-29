@@ -97,7 +97,9 @@ describe('ghost preview', () => {
     expect(ghost!.count).toBe(2)
     const matrix = new three.Matrix4()
     matrix.fromArray(ghost!.instanceMatrix.array, 16)
-    expect(matrix).toEqual(new three.Matrix4().setPosition(-3.5, 0.5, 0.5))
+    expect(matrix).toEqual(
+      new three.Matrix4().fromArray([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -3.5, 0.5, 0.5, 1])
+    )
     const color = ghost!.geometry.getAttribute('color')
     expect([...color.array.slice(0, 6)]).toEqual([1, 0, 0, 0, 0, 1])
     overlays.setGhost(cells, 0x00ff00)

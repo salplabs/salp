@@ -1,4 +1,4 @@
-import { reportFallback } from './fallback'
+import { tryGpu } from './fallback'
 import { glslFaceUv } from './blockUv'
 import type { Primitive, PrimitiveDraw } from './primitive'
 export const PAGE_WIDTH = 2048
@@ -50,15 +50,10 @@ export async function openWorld(
   canvas: HTMLCanvasElement,
   lost?: (event?: Event) => void
 ): Promise<WorldPass> {
-  if (navigator.gpu) {
-    try {
-      const { gpuWorld } = await import('./worldGpu')
-      const pass = await gpuWorld(canvas, glslFaceUv(true), lost)
-      if (pass) return pass
-    } catch (error) {
-      reportFallback(error)
-    }
-  }
+  const pass = await tryGpu(async () =>
+    (await import('./worldGpu')).gpuWorld(canvas, glslFaceUv(true), lost)
+  )
+  if (pass) return pass
   const { glWorld } = await import('./worldGl')
   return glWorld(canvas, glslFaceUv(false), lost)
 }

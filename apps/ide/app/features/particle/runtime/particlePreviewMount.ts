@@ -1,4 +1,4 @@
-import { FrameLoop } from '@salpland/pyrosome/frames'
+import { type FrameLoop, frameLoop } from '@salpland/pyrosome/orbit'
 import { openParticleViewport, type ParticleViewport } from './particleViewport'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
@@ -278,7 +278,7 @@ export function createParticlePreviewMount(bindings: Context) {
 
       let disposed = false
       let published = -Infinity
-      bindings.frames = new FrameLoop((seconds, now) => {
+      bindings.frames = frameLoop((seconds, now) => {
         if (
           disposed ||
           !bindings.runtimeSession.isCurrent(generation) ||

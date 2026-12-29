@@ -5,8 +5,7 @@ import {
 } from '@salpland/particle-renderer'
 import type { CiParticleLook } from '@salpland/protocol'
 import { Vector3 } from '@salpland/pyrosome/spatial'
-import { FrameLoop } from '@salpland/pyrosome/frames'
-import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
+import { frameLoop, orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
 import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
 import type { Files } from './files'
 
@@ -22,7 +21,6 @@ export class ParticleView implements View {
   private surface: BillboardSurface | null = null
   private readonly list = new ParticleDrawList()
   private aspect = 1
-  private readonly snapshot = new Float64Array(6)
   private readonly grid = new Float32Array([1, 4, 0, 0])
   private dirty = true
   private moved = false
@@ -59,7 +57,7 @@ export class ParticleView implements View {
   }
 
   get reach() {
-    return this.controls.distance
+    return this.controls.state.radius
   }
 
   resize({ width, height }: Size) {
@@ -77,8 +75,7 @@ export class ParticleView implements View {
   }
 
   follow(other: this) {
-    other.controls.snapshot(this.snapshot)
-    this.controls.restore(this.snapshot)
+    this.controls.follow(other.controls)
     this.moved = false
   }
 
@@ -219,7 +216,7 @@ export async function frameParticles(views: readonly ParticleView[]) {
 /** Plays the views together, over and over. */
 export class ParticleClock {
   private running = true
-  private readonly frames = new FrameLoop(seconds => this.draw(seconds))
+  private readonly frames = frameLoop(seconds => this.draw(seconds))
   private elapsed = 0
   private restarting: Promise<unknown> | undefined
 

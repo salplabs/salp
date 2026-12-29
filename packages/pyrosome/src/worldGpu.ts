@@ -1,5 +1,5 @@
 import { surfacePipeline, tileLayout } from './pipeline'
-import { acquireDevice } from './device'
+import { perDevice } from './device'
 import { gpuPrimitive } from './primitive'
 import { createTarget } from './target'
 import {
@@ -159,19 +159,17 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
     })
   }
 }
-const programs = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
+const open = perDevice(compile)
 export async function gpuWorld(
   canvas: HTMLCanvasElement,
   uv: string,
-  lost?: () => void
+  lost: () => void = () => {}
 ): Promise<WorldPass | null> {
-  const connection = await acquireDevice()
-  if (!connection) return null
-  const { device, format } = connection
-  let pending = programs.get(device)
-  if (!pending) programs.set(device, (pending = compile(device, format, uv)))
-  const { mipper, pipelines, local, global, sampler } = await pending
-  const target = createTarget(canvas, device, format)
+  const gpu = await open(uv)
+  if (!gpu) return null
+  const { device, format } = gpu
+  const { mipper, pipelines, local, global, sampler } = gpu.programs
+  const target = createTarget(canvas, device, format, lost)
   if (!target) return null
   const queue = device.queue
   const allocate = (size: number, usage: number = GPUBufferUsage.STORAGE) =>
@@ -277,7 +275,6 @@ export async function gpuWorld(
   function use(mode: number) {
     if (current !== mode) pass.setPipeline(pipelines[(current = mode)]!)
   }
-  if (lost) connection.listeners.add(lost)
   return {
     maxLayers: device.limits.maxTextureArrayLayers,
     primitive: input => gpuPrimitive(device, format, () => pass, input),
@@ -367,7 +364,6 @@ export async function gpuWorld(
       target.end(pass)
     },
     dispose() {
-      if (lost) connection.listeners.delete(lost)
       target.dispose()
       for (const page of pages) page?.buffer.destroy()
       for (const b of [uniform, origins, colors, table]) b.destroy()
