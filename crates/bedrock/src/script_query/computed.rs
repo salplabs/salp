@@ -8,9 +8,9 @@ use oxc::{
     ast::ast::{
         BinaryOperator, BindingIdentifier, BindingPattern, CallExpression, ChainElement,
         Declaration, ExportDeclaration, Expression, IdentifierReference, MemberExpression,
-        ObjectPropertyKind, SimpleAssignmentTarget, StaticMemberExpression, TSTypeQuery,
-        TaggedTemplateExpression, TemplateLiteral, UnaryExpression, VariableDeclaration,
-        VariableDeclarationKind,
+        NewExpression, ObjectPropertyKind, Program, SimpleAssignmentTarget, StaticMemberExpression,
+        TSTypeQuery, TaggedTemplateExpression, TemplateLiteral, UnaryExpression,
+        VariableDeclaration, VariableDeclarationKind,
     },
     ast_visit::{walk, Visit},
     parser::Parser,
@@ -366,6 +366,209 @@ impl<'a> Visit<'a> for Names<'a> {
             self.constants.insert(name.name.to_string(), constant);
         }
         walk::walk_variable_declaration(self, node);
+    }
+}
+
+/// A script argument naming a definition. These spans are for navigation
+/// only: a computed expression is not a literal that rename can replace.
+pub(crate) struct IdentifierUse {
+    pub kind: &'static str,
+    pub value: String,
+    pub range: Range<usize>,
+}
+
+pub(super) fn identifier_uses(program: &Program<'_>, uses: &mut Vec<IdentifierUse>) {
+    // Avoid collecting bindings and receiver information for scripts that
+    // cannot contain an identifier call.
+    if !program.source_text.contains("\\u")
+        && ![
+            "spawnEntity",
+            "getEntities",
+            "EntityTypes",
+            "ItemTypes",
+            "BlockTypes",
+            "BlockPermutation",
+            "ItemStack",
+            "spawnParticle",
+            "playSound",
+            "playAnimation",
+            "runCommand",
+        ]
+        .iter()
+        .any(|name| program.source_text.contains(name))
+    {
+        return;
+    }
+    let mut names = Names::default();
+    names.visit_program(program);
+    IdentifierCollector {
+        names,
+        objects: salp_language_analysis::LocalObjects::collect(program),
+        uses,
+    }
+    .visit_program(program);
+}
+
+struct IdentifierCollector<'a, 's> {
+    names: Names<'s>,
+    objects: salp_language_analysis::LocalObjects,
+    uses: &'a mut Vec<IdentifierUse>,
+}
+
+impl IdentifierCollector<'_, '_> {
+    fn known_text(&self, expression: &Expression<'_>) -> Option<ScriptText> {
+        let mut text = ScriptText {
+            used_as: ScriptTextUse::Command,
+            value: String::new(),
+            unknown: Vec::new(),
+            member_limit: None,
+            parts: Vec::new(),
+        };
+        self.names.append(expression, None, &mut text);
+        (text.unknown.is_empty() && text.member_limit.is_none() && !text.value.is_empty())
+            .then_some(text)
+    }
+
+    fn argument(&mut self, kind: &'static str, expression: &Expression<'_>) {
+        let expression = expression.get_inner_expression();
+        let Some(text) = self.known_text(expression) else {
+            return;
+        };
+        let span = expression.span();
+        let range =
+            literal(expression).map_or(span.start as usize..span.end as usize, |v| v.source);
+        if kind == "command" {
+            let (command, offset, _) = salp_language_analysis::embedded_command_source(&text.value);
+            let doc = salp_language_analysis::CommandDocument::new(command);
+            doc.visit_identifiers(|kind, value, bytes| {
+                let bytes = bytes.start + offset..bytes.end + offset;
+                let site = text
+                    .parts
+                    .iter()
+                    .find(|p| {
+                        p.constant.is_none()
+                            && p.at.start <= bytes.start
+                            && p.at.end >= bytes.end
+                            && p.source.len() == p.at.len()
+                    })
+                    .map(|p| {
+                        p.source.start + (bytes.start - p.at.start)
+                            ..p.source.start + (bytes.end - p.at.start)
+                    })
+                    .unwrap_or_else(|| range.clone());
+                self.uses.push(IdentifierUse {
+                    kind,
+                    value: value.into(),
+                    range: site,
+                });
+            });
+        } else {
+            self.uses.push(IdentifierUse {
+                kind,
+                value: text.value,
+                range,
+            });
+        }
+    }
+}
+
+impl<'a> Visit<'a> for IdentifierCollector<'_, '_> {
+    fn visit_variable_declaration(&mut self, node: &VariableDeclaration<'a>) {
+        // The binding pass already knows all simple literals and rejects
+        // shadowed names. Fold subsequent immutable string expressions in
+        // source order, bounding expansion through repeated concatenations.
+        if node.kind == VariableDeclarationKind::Const {
+            for declaration in &node.declarations {
+                let (BindingPattern::BindingIdentifier(name), Some(init)) =
+                    (&declaration.id, &declaration.init)
+                else {
+                    continue;
+                };
+                if self.names.declared.get(name.name.as_str()) != Some(&1)
+                    || self.names.constants.contains_key(name.name.as_str())
+                    || !matches!(
+                        init.get_inner_expression(),
+                        Expression::TemplateLiteral(_)
+                            | Expression::BinaryExpression(_)
+                            | Expression::Identifier(_)
+                            | Expression::StaticMemberExpression(_)
+                    )
+                {
+                    continue;
+                }
+                if let Some(text) = self
+                    .known_text(init)
+                    .filter(|text| text.value.len() <= 4096)
+                {
+                    let span = init.span();
+                    self.names.constants.insert(
+                        name.name.to_string(),
+                        Constant::Text(Literal {
+                            value: text.value,
+                            source: span.start as usize..span.end as usize,
+                            quote: 0,
+                        }),
+                    );
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, node);
+    }
+
+    fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
+        if let Expression::StaticMemberExpression(member) = node.callee.get_inner_expression() {
+            let receiver = member.object.get_inner_expression();
+            let object = match receiver {
+                Expression::Identifier(id) => id.name.as_str(),
+                _ => "",
+            };
+            let kind = match (object, member.property.name.as_str()) {
+                (_, "spawnEntity") | ("EntityTypes", "get") => Some("entity"),
+                (_, "getEntities") => Some("filter"),
+                ("ItemTypes", "get") => Some("item"),
+                ("BlockTypes", "get") | ("BlockPermutation", "resolve") => Some("block"),
+                (_, "spawnParticle") => Some("particle"),
+                (_, "playSound") => Some("soundDefinition"),
+                (_, "playAnimation") => Some("clientAnimation"),
+                (_, "runCommand" | "runCommandAsync") => Some("command"),
+                _ => None,
+            };
+            if let (Some(kind), Some(arg)) =
+                (kind, node.arguments.first().and_then(|a| a.as_expression()))
+            {
+                if !self.objects.contains(receiver) {
+                    if kind == "filter" {
+                        if let Expression::ObjectExpression(options) = arg.get_inner_expression() {
+                            for property in &options.properties {
+                                let ObjectPropertyKind::ObjectProperty(field) = property else {
+                                    continue;
+                                };
+                                if field
+                                    .key
+                                    .static_name()
+                                    .is_some_and(|key| key.as_str() == Some("type"))
+                                {
+                                    self.argument("entity", &field.value);
+                                }
+                            }
+                        }
+                    } else {
+                        self.argument(kind, arg);
+                    }
+                }
+            }
+        }
+        walk::walk_call_expression(self, node);
+    }
+
+    fn visit_new_expression(&mut self, node: &NewExpression<'a>) {
+        if matches!(node.callee.get_inner_expression(), Expression::Identifier(id) if id.name == "ItemStack")
+        {
+            if let Some(arg) = node.arguments.first().and_then(|a| a.as_expression()) {
+                self.argument("item", arg);
+            }
+        }
+        walk::walk_new_expression(self, node);
     }
 }
 

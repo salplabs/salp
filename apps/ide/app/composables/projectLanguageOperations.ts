@@ -11,7 +11,13 @@ import type { LanguageOperationOwner, UseLanguageServiceOptions } from './useLan
 
 type LanguageCallbacks = Pick<
   UseLanguageServiceOptions,
-  'loadFile' | 'documentOf' | 'openDocument' | 'renameFile' | 'createFile' | 'deleteFile'
+  | 'loadFile'
+  | 'acquirePeek'
+  | 'documentOf'
+  | 'openDocument'
+  | 'renameFile'
+  | 'createFile'
+  | 'deleteFile'
 >
 
 /** Storage and canonical document callbacks belong to the requesting LSP owner. */
@@ -37,6 +43,51 @@ export function createProjectLanguageOperations(options: {
       }
     },
     documentOf: path => documents.getResource(path)?.document,
+    acquirePeek(path, content, owner) {
+      if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
+      const existing = documents.getByPath(path)
+      // An open target already has its text and undo history. Never recreate
+      // it if it closed between showing the preview and acquiring this lease.
+      const source =
+        existing ??
+        (content !== undefined && documents.openInBackground({ path, content, activate: false }))
+      if (!source) return null
+      const resource = documents.getResource(path)!
+      // A tab may close while its preview still has focus.
+      const handle = documents.resources.acquire(resource.identity, () => resource, true)
+      const retainUnsaved = () => {
+        if (
+          !owner.isCurrent() ||
+          !resource.snapshot().dirty ||
+          documents.getResource(source.path) !== resource
+        )
+          return
+        const opened = documents.getByPath(source.path)
+        if (opened && documents.groupStore.referencesDocument(opened.id)) documents.pin(opened.id)
+        else
+          documents.open({
+            path: source.path,
+            content: resource.snapshot().source,
+            activate: false,
+            preview: false
+          })
+      }
+      return {
+        document: resource.document,
+        retainUnsaved,
+        release() {
+          if (
+            !existing &&
+            owner.isCurrent() &&
+            documents.getByPath(source.path) === source &&
+            !documents.groupStore.referencesPath(source.path) &&
+            !documents.hasDirtyResource(source.path)
+          )
+            documents.close(source.id)
+          handle.release()
+        }
+      }
+    },
     async openDocument(path, text, owner) {
       if (isReadonlyResourcePath(path)) return null
       const operation = capture(owner)

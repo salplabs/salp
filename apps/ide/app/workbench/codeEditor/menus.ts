@@ -13,6 +13,10 @@ import type { EditorMenuGroup } from './types'
 export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
   const { view, model, commands, isReadOnly } = editor
   const canCopy = hasSelection(view)
+  const head = mainRange(model.selection).head
+  const line = model.text.lineAt(head)
+  const folded = view.layout.hiddenBelow(line)
+  const lens = editor.lens?.title
   /** Most commands continue in the text, or in a dialog that returns to it. */
   const focused = (run: () => unknown) => () => {
     view.focus()
@@ -71,6 +75,44 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           icon: 'i-lucide-clipboard-paste',
           disabled: isReadOnly,
           run: () => void pasteFromClipboard(view)
+        }
+      ]
+    },
+    {
+      id: 'editor-search',
+      actions: [
+        {
+          id: 'editor.find',
+          title: 'Find and replace',
+          icon: 'i-lucide-search',
+          run: () => editor.panels.openSearch()
+        },
+        {
+          id: 'editor.format',
+          title: 'Format',
+          icon: 'i-lucide-align-left',
+          disabled: !commands.canFormat,
+          run: () => void editor.format()
+        },
+        {
+          id: 'editor.toggleFold',
+          title: folded ? 'Unfold' : 'Fold',
+          icon: 'i-lucide-fold-vertical',
+          disabled: view.options.folding === false || (!folded && !view.foldableBelow(line)),
+          run: focused(() => view.toggleFold(line))
+        }
+      ]
+    },
+    {
+      id: 'editor-selection',
+      submenu: { title: 'Selection', icon: 'i-lucide-text-select' },
+      actions: [
+        {
+          id: 'editor.selectAll',
+          defaultKeybind: { key: 'a', primary: true },
+          title: 'Select All',
+          icon: 'i-lucide-maximize-2',
+          run: focused(() => runCommand(view, editorCommands.selectAll))
         },
         {
           id: 'editor.expandSelection',
@@ -89,12 +131,23 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           run: focused(() => void editor.features?.local?.select(false))
         },
         {
-          id: 'editor.selectAll',
-          defaultKeybind: { key: 'a', primary: true },
-          title: 'Select All',
-          icon: 'i-lucide-maximize-2',
-          run: focused(() => runCommand(view, editorCommands.selectAll))
+          id: 'editor.selectNextOccurrence',
+          title: 'Select next occurrence',
+          icon: 'i-lucide-text-select',
+          run: focused(() => runCommand(view, editorCommands.selectNextOccurrence))
         },
+        {
+          id: 'editor.skipOccurrence',
+          title: 'Skip occurrence',
+          icon: 'i-lucide-skip-forward',
+          run: focused(() => runCommand(view, editorCommands.skipOccurrence))
+        }
+      ]
+    },
+    {
+      id: 'editor-lines',
+      submenu: { title: 'Edit text', icon: 'i-lucide-text-cursor-input' },
+      actions: [
         {
           id: 'editor.insertLineAbove',
           title: 'Insert line above',
@@ -108,38 +161,6 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           icon: 'i-lucide-arrow-down-to-line',
           disabled: isReadOnly,
           run: focused(() => runCommand(view, editorCommands.insertLineBelow))
-        },
-        {
-          id: 'editor.selectNextOccurrence',
-          title: 'Select next occurrence',
-          icon: 'i-lucide-text-select',
-          run: focused(() => runCommand(view, editorCommands.selectNextOccurrence))
-        },
-        {
-          id: 'editor.skipOccurrence',
-          title: 'Skip occurrence',
-          icon: 'i-lucide-skip-forward',
-          run: focused(() => runCommand(view, editorCommands.skipOccurrence))
-        },
-        {
-          id: 'editor.toggleFold',
-          title: 'Toggle fold',
-          icon: 'i-lucide-fold-vertical',
-          disabled: view.options.folding === false,
-          run: focused(() => view.toggleFold(model.text.lineAt(mainRange(model.selection).head)))
-        },
-        {
-          id: 'editor.find',
-          title: 'Find and replace',
-          icon: 'i-lucide-search',
-          run: () => editor.panels.openSearch()
-        },
-        {
-          id: 'editor.format',
-          title: 'Format',
-          icon: 'i-lucide-align-left',
-          disabled: !commands.canFormat,
-          run: () => void editor.format()
         },
         {
           id: 'editor.joinLines',
@@ -190,16 +211,16 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
       actions: [
         {
           id: 'editor.goToDefinition',
-          title: 'Go to Definition',
+          title: 'Peek Definition',
           icon: 'i-lucide-corner-down-right',
           disabled: !commands.canFindDefinition,
           run: focused(() => commands.goToDefinition())
         },
-        ...(editor.lens
+        ...(lens
           ? [
               {
                 id: 'editor.showCodeLens',
-                title: 'Show CodeLens for This Line',
+                title: lens,
                 icon: 'i-lucide-scan',
                 run: focused(() => editor.lens?.show())
               }
@@ -216,8 +237,7 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           id: 'editor.renameSymbol',
           title: 'Rename Symbol',
           icon: 'i-lucide-pen-line',
-          disabled:
-            !commands.canRename || isCaret(wordAt(model.text, mainRange(model.selection).head)),
+          disabled: !commands.canRename || isCaret(wordAt(model.text, head)),
           run: focused(() => commands.rename())
         },
         {

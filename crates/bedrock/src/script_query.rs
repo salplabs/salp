@@ -318,7 +318,7 @@ pub fn script_format_literals(
     }) { return; }
     let allocator = Allocator::default();
     let mut literals = Vec::new();
-    queries.visit(&allocator, path, source, true, |index, hit| {
+    queries.visit(&allocator, path, source, true, None, |index, hit| {
         let language = if queries.instruction_index(index) == COMMAND_QUERY as usize {
             ScriptLanguage::Command
         } else {
@@ -567,9 +567,18 @@ impl CompiledScriptQueries {
 
     /// Parse `source` once and run every query against that AST.
     pub(crate) fn execute(&self, file_path: &str, source: &str) -> Vec<Vec<ScriptQueryHit>> {
+        self.execute_indexed(file_path, source, None)
+    }
+
+    pub(crate) fn execute_indexed(
+        &self,
+        file_path: &str,
+        source: &str,
+        uses: Option<&mut Vec<computed::IdentifierUse>>,
+    ) -> Vec<Vec<ScriptQueryHit>> {
         let mut hits = vec![Vec::new(); self.queries.len()];
         let allocator = Allocator::default();
-        self.visit(&allocator, file_path, source, false, |index, hit| {
+        self.visit(&allocator, file_path, source, false, uses, |index, hit| {
             hits[index].push(ScriptQueryHit {
                 value: hit.value.to_owned(),
                 range: hit.range,
@@ -584,12 +593,16 @@ impl CompiledScriptQueries {
         file_path: &str,
         source: &'a str,
         formatting: bool,
+        uses: Option<&mut Vec<computed::IdentifierUse>>,
         hit: impl FnMut(usize, ScriptQueryHit<&'a str>),
     ) {
         if self.queries.is_empty() || source.is_empty() {
             return;
         }
         let parsed = Parser::new(allocator, source, source_type(file_path)).parse();
+        if let Some(uses) = uses {
+            computed::identifier_uses(&parsed.program, uses);
+        }
         let objects =
             formatting.then(|| salp_language_analysis::LocalObjects::collect(&parsed.program));
         QueryCollector {
