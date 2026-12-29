@@ -219,7 +219,7 @@ export class LspConnection {
     transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
       method,
       id: method === '$/cancelRequest' ? params.id : id,
-      uri: uriOf(params)
+      uri: params.textDocument?.uri
     })
   }
 
@@ -264,6 +264,3 @@ export class LspConnection {
 }
 
 const closed = () => new LspError('closed', 'The language server is not connected')
-
-const uriOf = (params: { textDocument?: { uri: string } } | object): string | undefined =>
-  'textDocument' in params ? params.textDocument?.uri : undefined
