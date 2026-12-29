@@ -15,10 +15,11 @@ type Draw = EntityDraw & {
   order: number
   depth: number
 }
+// Array.sort boxes noninteger comparator results on V8. Preserve stable ties.
 const compare = (a: Draw, b: Draw) =>
   Number(a.blend) - Number(b.blend) ||
   a.order - b.order ||
-  (a.blend ? b.depth - a.depth : a.depth - b.depth)
+  (a.depth < b.depth ? (a.blend ? 1 : -1) : a.depth > b.depth ? (a.blend ? -1 : 1) : 0)
 
 /** Bounded lifetime of one capture request. Geometry and decoded pixels
  * are borrowed. Poses, visibility and material uniforms can change per view. */
