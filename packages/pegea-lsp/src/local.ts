@@ -41,6 +41,7 @@ export class Local {
     const { connection, diagnostics } = client
     const caps = connection.capabilities!
     const textDocument = { uri: file.uri }
+    if (options.onStarted) this.cleanups.push(options.onStarted())
     const labels = new ServerLabels(view, file, connection)
     this.cleanups.push(() => labels.dispose())
     let folds: Map<number, number> | undefined

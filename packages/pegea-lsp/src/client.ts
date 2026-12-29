@@ -26,6 +26,7 @@ export interface AttachOptions
     Pick<CompletionOptions, 'extra'>,
     Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {
   linkedEditing?: boolean
+  onStarted?: () => () => void
 }
 
 /** A language server, the files it knows, and the editors that show them. */

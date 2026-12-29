@@ -257,6 +257,10 @@ export function useIdeIndexPage() {
   ) => Promise<unknown> = async () => undefined
   const languageService = useLanguageService({
     project: workspace.project,
+    flowFor: path =>
+      fileOpeners.fileEditorChoices(path).some(choice => choice.id === 'flow')
+        ? () => void fileOpeners.openWith('flow', path)
+        : undefined,
     openLocation: (path, position) => openDocumentationLocation(path, position),
     currentProject: workspace.currentProject,
     subscribeProjectChange: workspace.subscribeProjectChange,

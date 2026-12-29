@@ -1,3 +1,6 @@
+import { codeLens } from '../../src/extensions/codeLens'
+import { drag } from '../../src/extensions/drag'
+import { selectionMatches } from '../../src/extensions/selectionMatches'
 import { reserveOverview } from '../../src/features/afterPaint'
 import * as map from '../../src/extensions/minimap'
 import { overview } from '../../src/extensions/overview'
@@ -108,9 +111,37 @@ const bench = {
     if (usesGpu && !(await connectGpu())) throw new Error('This browser has no WebGPU')
     const connected = performance.now()
     const host = document.getElementById('editor')!
+    const lenses = mode === 'many' || mode === 'lens' || mode === 'all'
+    if (mode === 'all') mode = 'map'
+    reserveOverview(host, '')
     if (mode === 'map' || mode === 'marks') reserveOverview(host, mode)
     view = new EditorView(host, model)
     view.use(guides)
+    if (lenses) {
+      view.use(drag)
+      view.use(selectionMatches)
+      view.use(v => {
+        const count = mode === 'many' ? 10000 : 80
+        const l = codeLens(v, {
+          async places() {
+            const lines = Int32Array.from({ length: count }, (_, i) =>
+              Math.floor((i * v.model.text.lines) / count)
+            )
+            return {
+              lines,
+              positions: Int32Array.from(lines, n => v.model.text.lineStart(n)),
+              ids: lines
+            }
+          },
+          async counts(ids) {
+            return ids.map(() => 3)
+          },
+          label: n => n + ' usages',
+          open() {}
+        })
+        return l.dispose
+      })
+    }
     if (mode === 'map' || mode === 'marks') view.use(overview(mode === 'map' ? map : undefined))
     if (usesGpu) drawWithGpu(view)
     view.flush()

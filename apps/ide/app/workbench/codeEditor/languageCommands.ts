@@ -139,7 +139,7 @@ export class LanguageCommands {
     })
   }
 
-  private async showReferences(locations: readonly lsp.Location[]): Promise<void> {
+  async showReferences(locations: readonly lsp.Location[]): Promise<void> {
     const { client, root } = this
     const { features, panels } = this.editor
     if (!client) return

@@ -8,7 +8,7 @@ export interface Block {
 }
 
 /** Numbers per entry: its line, where the line starts, and what makes it different. */
-const FIELDS = 7
+const FIELDS = 8
 const LINE = 0
 const TOP = 1
 /** Rows that the line wraps to. */
@@ -19,6 +19,7 @@ const FOLD = 4
 /** Height of the blocks above and below it. */
 const ABOVE = 5
 const BELOW = 6
+const FIXED = 7
 
 /** What a folded line hides: entries that are relative to it, and their height. */
 interface Hidden {
@@ -101,6 +102,7 @@ export class LineLayout {
     this.lineHeight = lineHeight
     this.open(this.lineCount)
     this.setBlocks(blocks)
+    this.refreshFixed?.(0, this.lineCount)
     this.restoreFolds(folded)
   }
 
@@ -110,6 +112,43 @@ export class LineLayout {
 
   rowsOf(line: number): number {
     return this.valueOf(line, ROWS)
+  }
+
+  /** Fixed-height blocks share the gap buffer with wraps and folds. Only a
+   * changed height moves the gap. A reset or unfold asks for just that range. */
+  refreshFixed?: (from: number, to: number) => void
+  fixedBlocks(from: number, to: number, lines: Int32Array, height: number) {
+    if (!this.count && lines.length) {
+      // Initial placement in one pass, no binary searches or interim gap moves.
+      if (this.data.length < lines.length * FIELDS)
+        this.data = new Int32Array((lines.length + 16) * FIELDS)
+      for (let k = 0; k < lines.length; k++) {
+        const at = k * FIELDS
+        this.data.fill(0, at, at + FIELDS)
+        this.data[at] = lines[k]!
+        this.data[at + TOP] = lines[k]! * this.lineHeight + k * height
+        this.data[at + ROWS] = 1
+        this.data[at + FIXED] = height
+      }
+      this.count = this.gap = lines.length
+      this.height += height * lines.length
+      this.version++
+      return
+    }
+    let i = this.indexOf(from),
+      j = 0
+    while (i < this.count || j < lines.length) {
+      const old = i < this.count ? this.get(i, LINE) : to
+      const next = lines[j] ?? to
+      const line = Math.min(old, next)
+      if (line >= to) break
+      const amount = next === line ? height : 0
+      if (next === line) j++
+      if (old !== line || this.get(i, FIXED) !== amount) {
+        this.set(line, FIXED, amount)
+        i = this.indexOf(line + 1)
+      } else i++
+    }
   }
 
   /** Replaces all blocks. They have to be sorted by line. */
@@ -197,6 +236,7 @@ export class LineLayout {
     this.count += added
     this.height += height
     this.version++
+    this.refreshFixed?.(line + 1, next)
     const { blocks } = this
     for (let at = this.blockFrom(line + 1); at < blocks.length && blocks[at]!.line < next; at++)
       this.place(blocks[at]!)
@@ -259,13 +299,13 @@ export class LineLayout {
     if (index < 0) return line * this.lineHeight
     const next = this.lineBelow(index)
     return line < next
-      ? this.get(index, TOP) + this.get(index, ABOVE)
+      ? this.get(index, TOP) + this.get(index, ABOVE) + this.get(index, FIXED)
       : this.bottomOf(index) + (line - next) * this.lineHeight
   }
 
   /** Where the space of a line starts, which includes the blocks above it. */
   outerTopOf(line: number): number {
-    return this.topOf(line) - this.valueOf(line, ABOVE)
+    return this.topOf(line) - this.valueOf(line, ABOVE) - this.valueOf(line, FIXED)
   }
 
   /** The visible line at a vertical position. */
@@ -356,12 +396,18 @@ export class LineLayout {
     const at = index * FIELDS
     this.data[at + field] = value
     if (field === ROWS) this.height += (value - old) * this.lineHeight
-    else if (field === ABOVE || field === BELOW) this.height += value - old
+    else if (field >= ABOVE) this.height += value - old
     this.version++
     const isDefault =
       data === this.data &&
       data[at + ROWS] === 1 &&
-      !(data[at + HIDDEN]! | data[at + FOLD]! | data[at + ABOVE]! | data[at + BELOW]!)
+      !(
+        data[at + HIDDEN]! |
+        data[at + FOLD]! |
+        data[at + ABOVE]! |
+        data[at + BELOW]! |
+        data[at + FIXED]!
+      )
     if (isDefault) {
       this.gap--
       this.count--
@@ -387,6 +433,7 @@ export class LineLayout {
     return (
       this.get(index, TOP) +
       this.get(index, ABOVE) +
+      this.get(index, FIXED) +
       this.get(index, ROWS) * this.lineHeight +
       this.get(index, BELOW)
     )

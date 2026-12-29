@@ -35,6 +35,7 @@ export type PreferenceValues = {
   editorCloseBrackets: boolean
   editorIndentGuides: boolean
   editorBracketPairColors: boolean
+  editorCodeLens: boolean
   editorLinkedEditing: boolean
   editorMinimap: boolean
   editorScrollbarMarks: boolean
@@ -217,6 +218,16 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     keywords: 'bracket pair colorization rainbow braces parentheses nesting',
     kind: 'boolean',
     default: true
+  },
+  editorCodeLens: {
+    key: 'salp-ide-editor-code-lens',
+    section: 'editor',
+    group: 'display',
+    label: 'CodeLens',
+    description: 'Show known usages above definitions and open behavior entities in Flow Studio.',
+    keywords: 'references usage count calls',
+    kind: 'boolean',
+    default: false
   },
   editorLinkedEditing: {
     key: 'salp-ide-editor-linked-editing',

@@ -404,7 +404,21 @@ export class CodeEditor {
       }
     })
   }
+  lens?: { show(): void; dispose(): void }
+  private lensVersion = 0
+  private updateLens(enabled: boolean) {
+    const version = ++this.lensVersion
+    this.lens?.dispose()
+    this.lens = undefined
+    if (enabled && this.client?.connection.capabilities?.codeLensProvider && !this.input.isField) {
+      void import('./codeLens').then(({ attachLens }) => {
+        if (version === this.lensVersion && this.features && !this.isDisposed)
+          this.lens = attachLens(this)
+      })
+    }
+  }
   private preferenceChanged(changed: PreferenceId): void {
+    if (changed === 'editorCodeLens') this.updateLens(preferenceSnapshot().editorCodeLens)
     if (changed === 'editorLinkedEditing' && this.features) {
       const enabled = preferenceSnapshot().editorLinkedEditing
       this.features.options.linkedEditing = enabled
@@ -511,6 +525,10 @@ export class CodeEditor {
           extra: this.complete,
           sections: this.explain,
           quickFix: this.commands.quickFix,
+          onStarted: () => {
+            this.updateLens(preferenceSnapshot().editorCodeLens)
+            return () => this.updateLens(false)
+          },
           linkedEditing: preferenceSnapshot().editorLinkedEditing,
           openLocations: this.commands.openLocations
         })

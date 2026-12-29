@@ -195,6 +195,16 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           disabled: !commands.canFindDefinition,
           run: focused(() => commands.goToDefinition())
         },
+        ...(editor.lens
+          ? [
+              {
+                id: 'editor.showCodeLens',
+                title: 'Show CodeLens for This Line',
+                icon: 'i-lucide-scan',
+                run: focused(() => editor.lens?.show())
+              }
+            ]
+          : []),
         {
           id: 'editor.findReferences',
           title: 'Find References',

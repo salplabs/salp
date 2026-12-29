@@ -35,6 +35,7 @@ it('downloads little', async () => {
 
 /** Marginal cost. The host already imports the model, view and shared feature helpers. */
 const limits = {
+  codeLens: 2200,
   linkedEditing: 1200,
   minimap: 1300,
   overview: 2700,
@@ -112,6 +113,7 @@ it('fits the desktop editor and all extension entry points into their combined b
     ...[
       'drag',
       'linkedEditing',
+      'codeLens',
       'guides',
       'stickyLines',
       'selectionMatches',

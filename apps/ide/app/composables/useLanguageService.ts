@@ -124,6 +124,7 @@ export type UseLanguageServiceOptions = {
     owner: LanguageOperationOwner
   ) => Promise<EditorDocument | null>
   /** Shows a file through the shell's file openers. */
+  flowFor?: (path: string) => (() => void) | undefined
   openLocation: (
     path: string,
     position: { line: number; character: number } | undefined,
@@ -534,6 +535,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           const document = owner.isCurrent() ? await options.openDocument(path, text, owner) : null
           return owner.isCurrent() ? document : null
         },
+        flowFor: path => (owner.isCurrent() ? options.flowFor?.(path) : undefined),
         openLocation: (path, position) => {
           if (owner.isCurrent()) return options.openLocation(path, position, owner)
         },
