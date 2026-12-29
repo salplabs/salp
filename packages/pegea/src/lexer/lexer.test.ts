@@ -145,3 +145,12 @@ it('uses the tree after a distant edit, and smart Enter undoes in one step', () 
   expect(model.text.toString()).toBe('{}')
   model.dispose()
 })
+it('checks noninitial paint states and missing bracket support independently', () => {
+  const example = { source: '()', tokens: [], brackets: '()' }
+  expect(() => verifyLanguage({ ...script, tokenize: () => 0 }, [example], 0)).toThrow(
+    /newline state/
+  )
+  expect(() => verifyLanguage(defineLanguage({ name: 'empty' }), [example], 0)).toThrow(
+    /bracket finder/
+  )
+})
