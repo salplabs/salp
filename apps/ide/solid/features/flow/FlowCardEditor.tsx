@@ -31,14 +31,21 @@ export function FlowCardEditor(props: {
   })
   const { form, view } = json
   const heading = new Cell(title)
+  const name = () => {
+    if (!form.isWide) heading.set(pane.describePart(overlay.node, overlay.index))
+    else if (form.root !== NONE) {
+      const isKey = view.showsKeys && form.tape.key(form.root) >= 0
+      heading.set(isKey ? form.tape.keyText(form.root) : form.labelAt(form.root))
+    }
+  }
   const canWiden = new Cell(form.canWiden)
   json.onMoved = () => {
     // Somebody has removed everything that it shows.
     if (form.root === NONE && !form.isBroken) return void pane.close()
     canWiden.set(form.canWiden)
-    if (!form.isWide || form.root === NONE) return
+    if (!form.isWide) return
     overlay.isWide = true
-    heading.set(form.labelAt(form.root))
+    name()
   }
   /** Goes to the group around what the form shows, for those who don't use the arrow keys. */
   const widen = () => {
@@ -50,6 +57,13 @@ export function FlowCardEditor(props: {
   createEffect(
     () => pane.isReadonly.value,
     isReadonly => json.setReadonly(isReadonly)
+  )
+  createEffect(
+    () => pane.state.value.showsKeys,
+    showsKeys => {
+      view.setShowsKeys(showsKeys)
+      name()
+    }
   )
   onSettled(() => {
     view.go(0)

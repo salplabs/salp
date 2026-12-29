@@ -134,6 +134,16 @@ describe('a form next to its card', () => {
     expect(button.ariaDisabled).toBe('true')
   })
 
+  it('is called the same as its card, also by the key', async () => {
+    const { pane, heading, tree } = await open()
+    expect(heading()).toBe('Health')
+    pane.toggleKeys()
+    flush()
+    expect(heading()).toBe('health')
+    press(tree, 'ArrowLeft')
+    expect(heading()).toBe('components')
+  })
+
   it('closes with its component as long as it shows nothing else', async () => {
     const { pane, entity, queryByRole } = await open()
     const form = entity.document.text.toString()

@@ -88,6 +88,17 @@ export interface FlowPositions {
   readonly collapsed: ReadonlySet<string>
 }
 
+/** What cards call components and their properties, by their keys in the file. */
+export interface FlowNames {
+  component(key: string): string
+  property(key: string): string
+}
+
+const NAMES: FlowNames = {
+  component: key => key.replace(/^minecraft:/, ''),
+  property: readableName
+}
+
 /**
  * The graph of an entity file, which follows every edit of its text, whoever made it. An edit reads
  * and builds again only the component, group or event it is in, and every card stays the same one
@@ -133,6 +144,9 @@ export class FlowDocument {
 
   /** The readable names of keys by their number, or 0 for those that did not come up yet. */
   private labels = new Int32Array(256)
+  /** The same for what components and their properties are called. */
+  private componentLabels = new Int32Array(256)
+  private propertyLabels = new Int32Array(256)
 
   // The rows of the card that is being built.
   private rowLabels = new Int32Array(64)
@@ -143,7 +157,8 @@ export class FlowDocument {
 
   constructor(
     readonly document: EditorDocument,
-    positions?: FlowPositions
+    positions?: FlowPositions,
+    private names: FlowNames = NAMES
   ) {
     const strings = new Strings()
     const graph = (this.graph = new Graph(strings))
@@ -301,7 +316,7 @@ export class FlowDocument {
     this.begin()
     const name = tape.keyText(entry)
     this.row(
-      name.replace(/^minecraft:/, ''),
+      this.componentLabel(entry),
       tape.kind(entry) === OBJECT ? '' : this.summary(entry),
       rowBits(0, !this.triggers || this.triggers.has(name) ? FIRE : 0),
       entry
@@ -324,6 +339,39 @@ export class FlowDocument {
     }
   }
 
+  /** Calls components and their properties something else. Every row and wire stays where it is. */
+  setNames(names: FlowNames): void {
+    const { graph } = this
+    this.names = names
+    this.componentLabels.fill(0)
+    this.propertyLabels.fill(0)
+    for (let at = 0; at < graph.nodeCount; at++) {
+      const node = graph.order[at]!
+      if (kindOf(graph.look[node * 2]!) !== COMPONENT) continue
+      const component = graph.tag[node]!
+      const first = graph.firstRow[node]!
+      this.relabel(first, this.componentLabel(component))
+      for (let row = first + 1; row < first + graph.rowCount[node]!; row++) {
+        const owner = this.propertyOf(component, component + graph.rowTag[row]!)
+        // What is about the component as a whole has a name of its own.
+        if (owner !== component) this.relabel(row, this.propertyLabel(owner))
+      }
+    }
+  }
+
+  private relabel(row: number, label: number): void {
+    const { graph } = this
+    graph.setRow(row, label, graph.detail[row]!, graph.row[row * 2 + 1]!)
+  }
+
+  /** The property that an entry is, or that has it in a list, or else the component itself. */
+  private propertyOf(component: number, entry: number): number {
+    const { tape } = this
+    let owner = entry
+    while (owner !== component && tape.key(owner) < 0) owner = tape.parent(owner)
+    return owner
+  }
+
   /** Simple values are shown as they are, and anything that triggers events with its pins. */
   private projectProperties(node: number, component: number): void {
     const { tape } = this
@@ -342,7 +390,7 @@ export class FlowDocument {
       if (shown === MOST_PROPERTIES) hidden++
       else {
         shown++
-        this.row(this.labelOf(at), this.summary(at) || '…', 0, at)
+        this.row(this.propertyLabel(at), this.summary(at) || '…', 0, at)
       }
     }
     if (hidden) this.row(`${hidden} more`, '…', 0, component)
@@ -362,9 +410,8 @@ export class FlowDocument {
     const { tape } = this
     const event = tape.kind(entry) === OBJECT ? tape.named(entry, 'event') : NONE
     if (event === NONE || tape.kind(event) !== STRING) return false
-    let owner = entry
-    while (owner !== component && tape.key(owner) < 0) owner = tape.parent(owner)
-    const label = owner === component ? 'Triggers' : this.labelOf(owner)
+    const owner = this.propertyOf(component, entry)
+    const label = owner === component ? 'Triggers' : this.propertyLabel(owner)
     this.linkRow(node, label, entry, event)
     return true
   }
@@ -601,6 +648,22 @@ export class FlowDocument {
     if (key >= this.labels.length) this.labels = grown(this.labels, key + 1, 0)
     const { strings } = this.graph
     return (this.labels[key] ||= strings.id(readableName(strings.text(key))))
+  }
+
+  private componentLabel(entry: number): number {
+    const key = this.tape.key(entry)
+    if (key >= this.componentLabels.length)
+      this.componentLabels = grown(this.componentLabels, key + 1, 0)
+    const { strings } = this.graph
+    return (this.componentLabels[key] ||= strings.id(this.names.component(strings.text(key))))
+  }
+
+  private propertyLabel(entry: number): number {
+    const key = this.tape.key(entry)
+    if (key >= this.propertyLabels.length)
+      this.propertyLabels = grown(this.propertyLabels, key + 1, 0)
+    const { strings } = this.graph
+    return (this.propertyLabels[key] ||= strings.id(this.names.property(strings.text(key))))
   }
 
   private row(label: string | number, detail: string, bits: number, entry: number): number {

@@ -13,6 +13,7 @@ import {
   type Point,
   type Question
 } from '@salpland/editor-flow'
+import { shortKey } from './flowNames'
 import type { FlowPane } from './flowPane'
 import {
   componentSections,
@@ -114,8 +115,8 @@ function components(pane: FlowPane, frame: number, place: Point): PaletteSection
     if (container !== NONE && flow.tape.named(container, name) !== NONE) continue
     items.push({
       id: `component ${name}`,
-      label: shortName(name),
-      detail: slots?.has(name) ? 'Can trigger events' : undefined,
+      label: pane.naming.component(name),
+      detail: detailOf(pane, name, slots?.has(name) ? 'Can trigger events' : ''),
       words,
       icon: COMPONENT_ICON,
       component: name,
@@ -127,7 +128,10 @@ function components(pane: FlowPane, frame: number, place: Point): PaletteSection
   return componentSections(items, favorites, recent, isGroup ? ` in ${pane.title(frame)}` : '')
 }
 
-const shortName = (component: string) => component.replace(/^minecraft:/, '')
+/** The key of a component, unless it is called that already, and more about it. */
+const detailOf = (pane: FlowPane, component: string, more = ''): string | undefined =>
+  [pane.state.value.showsKeys ? '' : shortKey(component), more].filter(Boolean).join(' · ') ||
+  undefined
 
 /** The components that are not there yet and could trigger an event, once for each way to do so. */
 function newTriggers(pane: FlowPane, question: Question, label: string): PaletteSection {
@@ -141,7 +145,8 @@ function newTriggers(pane: FlowPane, question: Question, label: string): Palette
     for (const slot of slots)
       items.push({
         id: `${name} ${slot.path.join('/')}`,
-        label: slotName(shortName(name), slot, slots.length === 1),
+        label: slotName(pane.naming.component(name), slot, slots.length === 1),
+        detail: detailOf(pane, name),
         // All of them trigger events, which hardly any name says.
         words: `event ${words ?? ''}`,
         icon: 'plus',
@@ -179,6 +184,7 @@ function targets(pane: FlowPane, pin: number): PaletteSection[] {
         id: `${other}${removes ? ' removes' : ''}`,
         label,
         detail: [owner === NONE ? '' : pane.title(owner), part].filter(Boolean).join(' › '),
+        words: pane.wordsOf(node),
         icon: CARD_ICONS[kindOf(graph.look[node * 2]!)]!,
         run: () =>
           isOut ? pane.connectPins(pin, other, removes) : pane.connectPins(other, pin, removes)
@@ -264,6 +270,7 @@ export function findPalette(
       node,
       label: strings.text(graph.label[first]!),
       detail: parent === NONE ? strings.text(graph.detail[first]!) : pane.title(parent),
+      words: pane.wordsOf(node),
       icon: CARD_ICONS[kind]!,
       run: () => pane.show(node)
     })

@@ -44,8 +44,10 @@ export interface FlowEditorCapabilities {
   resetZoom(): void
   hasMinimap(): boolean
   isSnapping(): boolean
+  showsKeys(): boolean
   toggleMinimap(): void
   toggleSnapping(): void
+  toggleKeys(): void
   add(): void
   addEvent(): void
   addGroup(): void
