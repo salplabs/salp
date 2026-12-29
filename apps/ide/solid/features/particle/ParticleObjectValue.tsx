@@ -1,9 +1,8 @@
 import { Alert } from '@salpland/ui'
-import { Show, createMemo, createSignal } from 'solid-js'
-import { applyFormEditToValue, inferFormSchema } from '@salpland/editor-json-form'
+import { Show, createSignal } from 'solid-js'
 import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
 import { EmbeddedCodeField } from '../../editor/EmbeddedCodeField'
-import { SolidJsonForm } from '../json-form/SolidJsonForm'
+import { JsonValueForm } from '../json-form/JsonValueForm'
 
 export const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -27,30 +26,18 @@ export type ValueProps = {
  */
 export function ParticleObjectValue(props: ValueProps) {
   const [error, setError] = createSignal<string | null>(null)
-  const schema = createMemo(() => inferFormSchema(props.value))
-  const scalar = () => props.value === null || typeof props.value !== 'object'
   return (
     <div class="space-y-1.5">
-      <SolidJsonForm
-        class="-mx-2"
-        schema={schema()}
+      <JsonValueForm
         value={props.value}
-        rootLabel={scalar() ? props.label : undefined}
+        label={props.label}
+        identity={props.identity}
         readOnly={props.readOnly}
-        documentKey={props.identity}
         filePath={props.filePath}
-        defaultExpandDepth={3}
-        codeOptions={(_pointer, language) => ({
-          ...props.codeOptions?.(),
-          modelValue: '',
-          language
-        })}
-        onGesture={phase => (phase === 'start' ? props.onGestureStart?.() : props.onGestureEnd?.())}
-        onEdit={edit => {
-          if (props.readOnly) return
-          const next = applyFormEditToValue(props.value, edit)
-          if (next !== null) props.onChange(next)
-        }}
+        codeOptions={props.codeOptions}
+        onChange={value => props.onChange(value)}
+        onGestureStart={() => props.onGestureStart?.()}
+        onGestureEnd={() => props.onGestureEnd?.()}
       />
       <details class="text-xs">
         <summary class="cursor-pointer text-[var(--salp-text-muted)]">Structured JSON</summary>

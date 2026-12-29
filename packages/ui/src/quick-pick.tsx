@@ -80,7 +80,7 @@ export function QuickPick<TItem extends QuickPickItem>(props: QuickPickProps<TIt
         </div>
         {props.trailing}
       </div>
-      <CommandEmpty class="p-3 text-xs text-[var(--salp-text-muted)]">
+      <CommandEmpty class="p-3 text-xs empty:p-0 text-[var(--salp-text-muted)]">
         {props.emptyText ?? 'No results'}
       </CommandEmpty>
       <CommandList

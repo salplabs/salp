@@ -32,7 +32,7 @@ type Entry = HistorySelections & {
 
 export interface RecordOptions extends HistorySelections {
   /** Edits of the same group extend the last entry. */
-  readonly group?: string
+  readonly group?: DocumentEdit['group']
   readonly transaction?: ResourceTransaction
 }
 
@@ -64,7 +64,7 @@ export class DocumentHistory
   extends HistoryEntries<Entry>
   implements Omit<ReversibleHistory<string>, 'push' | 'mergeLast' | 'undo' | 'redo'>, History
 {
-  private group: string | undefined
+  private group: DocumentEdit['group']
   private groupTime = 0
 
   constructor(
@@ -86,7 +86,8 @@ export class DocumentHistory
   /** Records what an editor is about to do. */
   record(document: EditorDocument, { changes, selection, group }: DocumentEdit): void {
     const now = performance.now()
-    if (now - this.groupTime > GROUP_MS) this.close()
+    // A symbol stands for one gesture, which can take longer.
+    if (typeof group !== 'symbol' && now - this.groupTime > GROUP_MS) this.close()
     this.add(document.text, changes, { group, selectionBefore: selection })
     this.groupTime = now
   }

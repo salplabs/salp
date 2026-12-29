@@ -1,0 +1,1390 @@
+import { watchGpuPreference } from '~/utils/idePreferences'
+import {
+  kindOf,
+  leftPin,
+  NONE,
+  rightPin,
+  ROW,
+  FRAME,
+  COLLAPSED,
+  SELECTED
+} from '@salpland/catena/graph'
+import { GraphView, Minimap, neighbour, type Host } from '@salpland/catena'
+import {
+  align,
+  DEFAULTS,
+  EVENT,
+  EVENT_IN,
+  FlowActions,
+  FlowDocument,
+  FlowLayoutFile,
+  GROUP,
+  MENTIONED,
+  movable,
+  move,
+  PIN_NAMES,
+  RESPOND,
+  type EventSlot,
+  type FlowAlignment,
+  type FlowClip,
+  type FlowDraft,
+  type Point,
+  type Question,
+  type RowValue
+} from '@salpland/editor-flow'
+import { EditorDocument, type Changes } from '@salpland/pegea/document'
+import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import { writeClipboardText } from '@salpland/ui'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { controlsDialog } from '~/workbench/panels/controlsDialog'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { Cell } from '~/utils/cell'
+import { FlowCatalogs, type FlowCatalog } from './flowCatalogs'
+import type { FlowEditorCapabilities } from './flowContracts'
+import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flowEditorState'
+import { flowMenu, type FlowMenuItem } from './flowMenu'
+import type { PaletteSection } from './flowPalette'
+import { addPalette, findPalette, questionPalette } from './flowPalettes'
+import { flowTheme } from './flowTheme'
+import { watchGraphTheme } from '@salpland/ui/graph-theme'
+
+export interface FlowPaneOptions {
+  readonly filePath: string
+  readonly source: DocumentResource<unknown>
+  readonly layout: DocumentResource<unknown>
+  readonly viewState?: Record<string, unknown>
+  openSource?(): void
+  saveState?(state: FlowEditorViewState): void
+}
+
+/** Which wire it is, whatever number it has. */
+interface WireMark {
+  readonly node: number
+  /** The number of the name that it leads to. */
+  readonly target: number
+  readonly style: number
+  /** Its place among those that look the same. */
+  readonly index: number
+}
+
+/** Which row it is, wherever an edit moves it. */
+interface RowMark {
+  readonly node: number
+  readonly index: number
+  readonly label: number
+  /** How many rows its card had. */
+  readonly count: number
+}
+
+/** What floats over the canvas. There is never more than one, and it moves along with its card. */
+export type FlowOverlay =
+  | {
+      readonly kind: 'palette'
+      readonly title: string
+      readonly x: number
+      readonly y: number
+      sections(query: string): PaletteSection[]
+    }
+  | {
+      readonly kind: 'value'
+      readonly node: number
+      index: number
+      readonly value: RowValue
+    }
+  | {
+      readonly kind: 'form'
+      readonly node: number
+      index: number
+      readonly pointer: string
+    }
+
+export interface FlowSelection {
+  readonly count: number
+  /** The only card that is selected. */
+  readonly node: number
+  readonly row: number
+  readonly wire: number
+  readonly summary: string
+}
+
+const NOTHING: FlowSelection = { count: 0, node: NONE, row: NONE, wire: NONE, summary: '' }
+const NOTICE_MS = 5000
+
+/** Undo must not take back what was moved in another file, whose cards share the layout file. */
+const layoutOwners = new WeakMap<ResourceTransaction, string>()
+/** Copies between files. The clipboard of the system has the same as text. */
+let clipboard: FlowClip | null = null
+let actionCount = 0
+
+/** One open flow editor: what the canvas and its overlays can do to an entity and its layout. */
+export class FlowPane implements Host {
+  readonly flow: FlowDocument
+  readonly actions: FlowActions
+  readonly view: GraphView
+  readonly catalogs: FlowCatalogs
+  readonly minimap: Minimap
+
+  readonly overlay = new Cell<FlowOverlay | null>(null)
+  readonly selection = new Cell<FlowSelection>(NOTHING)
+  readonly menuItems = new Cell<readonly (readonly FlowMenuItem[])[]>([])
+  readonly notice = new Cell<string | null>(null)
+  readonly state: Cell<FlowEditorViewState>
+  readonly isReadonly = new Cell(false)
+  readonly isBroken = new Cell(false)
+  /** Why there is nothing to see: the entity has nothing yet, or the file has no entity. */
+  readonly emptiness = new Cell<'entity' | 'file' | null>(null)
+  readonly layoutError = new Cell<string | null>(null)
+  readonly stats = new Cell('')
+  readonly zoom = new Cell(100)
+
+  private readonly layoutFile: FlowLayoutFile
+  private readonly key: string
+  private drafts: readonly FlowDraft[] = []
+  /** The user has put something somewhere, so the places are worth a file. */
+  private hasPlaces = false
+  /** What the layout file said about this entity the last time. */
+  private layoutSource = ''
+  /** Wires get other numbers when their card is read again, so this says which one is selected. */
+  private wireMark: WireMark | null = null
+  private rowMark: RowMark | null = null
+  private overlayMark: RowMark | null = null
+  /** Steps with the arrow keys are one step for undo, until something else happens. */
+  private nudged = ''
+  private nudgeGroup = ''
+  private isSavingLayout = false
+  private isClosing = false
+  private isDisposed = false
+  private readonly stops: (() => void)[] = []
+  private noticeTimer: ReturnType<typeof setTimeout> | undefined
+  private slots: FlowCatalog['slots'] = null
+  private overlayElement: HTMLElement | null = null
+  private overlayWidth = 0
+  private overlayHeight = 0
+  private readonly overlaySize: ResizeObserver | undefined
+  private matches: readonly number[] = []
+  private match = -1
+
+  constructor(private readonly options: FlowPaneOptions) {
+    const { source, layout, filePath, viewState } = options
+    this.key = normalizeDocumentPath(filePath).toLowerCase()
+    this.state = new Cell(flowEditorViewState(viewState))
+    this.layoutFile = new FlowLayoutFile(layout.document)
+    const saved = this.layoutFile.read(this.key)
+    this.flow = new FlowDocument(source.document, saved ?? undefined)
+    this.actions = new FlowActions(this.flow)
+    this.view = new GraphView(this.flow.graph, this)
+    this.catalogs = new FlowCatalogs(filePath, source.document, () => {
+      const { tape } = this.flow
+      const version = tape.count ? tape.named(0, 'format_version') : NONE
+      return version === NONE ? undefined : tape.value(version)
+    })
+    const { element } = this.view
+    element.setAttribute('role', 'application')
+    element.setAttribute('aria-label', 'Flow graph')
+    element.addEventListener('keydown', this.onKey)
+    element.addEventListener(
+      'pointerdown',
+      () => {
+        // What has been typed counts, as with every other way out.
+        if (this.overlay.now?.kind === 'value') element.focus({ preventScroll: true })
+        this.close(false)
+        if (this.notice.now) this.tell(null)
+      },
+      { capture: true }
+    )
+    const theme = flowTheme(document.body)
+    this.view.setTheme(theme)
+    this.minimap = new Minimap(this.view, theme)
+    this.view.isSnapping = this.state.now.isSnapping
+    this.clearCorner()
+    const { viewport } = this.state.now
+    if (viewport) this.view.lookAt(viewport.x, viewport.y, viewport.scale)
+    else this.view.shouldFit = true
+    if (typeof ResizeObserver !== 'undefined')
+      this.overlaySize = new ResizeObserver(([entry]) => {
+        const { offsetWidth, offsetHeight } = entry!.target as HTMLElement
+        this.overlayWidth = offsetWidth
+        this.overlayHeight = offsetHeight
+        this.placeOverlay()
+      })
+    this.stops.push(
+      watchGraphTheme(() => {
+        const next = flowTheme(document.body)
+        this.view.setTheme(next)
+        this.minimap.setTheme(next)
+      }),
+      this.flow.subscribe(this.onSource),
+      this.layoutFile.subscribe(this.onLayout)
+    )
+    this.catalogs.catalog.onChange = ({ slots }) => {
+      if (!slots || slots === this.slots) return
+      this.slots = slots
+      this.flow.setTriggers(slots)
+      this.view.invalidate()
+    }
+    this.readLayout()
+    this.onSource()
+    this.stops.push(watchGpuPreference(isWanted => void this.view.useGpu(isWanted)))
+  }
+
+  setReadonly(isReadonly: boolean): void {
+    this.isReadonly.set(isReadonly)
+    this.view.isReadonly = isReadonly || this.flow.isBroken
+  }
+
+  get canEdit(): boolean {
+    return !this.isReadonly.now && !this.flow.isBroken && !this.isClosing
+  }
+
+  // Following the two files
+
+  private readonly onSource = (): void => {
+    const { flow, view } = this
+    const { graph, isBroken } = flow
+    this.isBroken.set(isBroken && !!flow.document.text.length)
+    view.isReadonly = this.isReadonly.now || isBroken
+    this.emptiness.set(
+      graph.nodeCount ? null : isBroken || flow.entity === NONE ? 'file' : 'entity'
+    )
+    this.stats.set(`${graph.nodeCount} cards · ${graph.wireCount} wires`)
+    // Pins, rows and wires can be others now.
+    if (view.scene.wirePin !== NONE) view.cancel()
+    view.scene.selectedWire = this.markedWire()
+    view.scene.selectedRow = this.rowOf(this.rowMark)
+    const overlay = this.overlay.now
+    if (overlay?.kind === 'palette') this.close()
+    else if (overlay && !isBroken) {
+      const row = this.rowOf(this.overlayMark)
+      const entry = row === NONE ? NONE : flow.entryOfRow(row)
+      const isThere =
+        entry !== NONE && (overlay.kind === 'value' || flow.tape.pointer(entry) === overlay.pointer)
+      if (!isThere) this.close()
+      else {
+        overlay.index = graph.indexOfRow(row)
+        this.overlayMark = this.markRow(row)
+      }
+    }
+    const { count, wire } = this.selection.now
+    if (count || wire !== NONE) this.selected()
+    view.invalidate()
+  }
+
+  private readonly onLayout = (): void => {
+    if (this.isSavingLayout) return
+    // All entities share the file, and one that is broken for now says nothing about any of them.
+    const { error } = this.layoutFile
+    this.layoutError.set(error)
+    if (error || this.layoutFile.sourceOf(this.key) === this.layoutSource) return
+    this.readLayout()
+    this.view.invalidate()
+  }
+
+  private readLayout(): void {
+    const { flow, layoutFile, key } = this
+    this.layoutError.set(layoutFile.error)
+    const saved = layoutFile.read(key)
+    if (saved) {
+      this.drafts = saved.drafts
+      flow.restore(saved)
+      if (saved.isOld) flow.separate()
+      // The file can arrive after the entity, when everything was arranged already.
+      if (!this.hasPlaces && !this.state.now.viewport) this.view.shouldFit = true
+    } else if (this.hasPlaces) flow.arrange()
+    this.hasPlaces = !!saved
+    this.layoutSource = layoutFile.sourceOf(key)
+  }
+
+  /** Writes where the cards are. Without a step for undo, it only follows other edits. */
+  private saveLayout(moved?: readonly number[], group = `flow-layout-${++actionCount}`): void {
+    const { flow, layoutFile, key, options } = this
+    const { layout } = options
+    if (this.isReadonly.now || this.isClosing || layoutFile.error) return
+    this.hasPlaces = true
+    this.nudged = ''
+    const changes =
+      (moved && layoutFile.move(key, flow.placesOf(moved))) ??
+      layoutFile.write(key, { ...flow.positions(), drafts: this.drafts })
+    if (!changes.length) return
+    this.isSavingLayout = true
+    try {
+      layout.document.edit({ changes, group })
+    } finally {
+      this.isSavingLayout = false
+      this.layoutSource = layoutFile.sourceOf(key)
+    }
+    const transaction = layout.transactionEntries('undo').at(-1)
+    if (transaction) layoutOwners.set(transaction, key)
+  }
+
+  /** Brings the layout file up to date with cards that were added, renamed or removed. */
+  async flush(): Promise<void> {
+    const { flow, layoutFile, key, options } = this
+    const { layout } = options
+    if (this.isReadonly.now || this.isClosing || !this.hasPlaces || flow.isBroken) return
+    const read = () => ({ ...flow.positions(), drafts: this.drafts })
+    let places = read()
+    let error: string | null = null
+    // Other panes write their entries too, so this one looks at the file when it is its turn.
+    const write = (before: string): string => {
+      if (!this.isDisposed) places = read()
+      const { text } = layout.document
+      const file = new FlowLayoutFile(new EditorDocument(text))
+      ;({ error } = file)
+      const changes = file.write(key, places)
+      if (!changes.length) return before
+      file.document.apply(changes)
+      this.layoutSource = file.sourceOf(key)
+      return file.document.text.toString()
+    }
+    await layout.flushEdits()
+    try {
+      // Somebody who moves a card at this moment writes all places too, and goes first.
+      for (let attempt = 0; attempt < 3; attempt++)
+        // Undo goes back to what somebody did, and nobody did this.
+        if (await layout.transform(write, { addHistory: false })) {
+          if (error) throw new Error(error)
+          return
+        }
+      throw new Error(layout.snapshot().editError ?? 'Could not save the places of the cards.')
+    } finally {
+      if (!this.isDisposed) this.layoutSource = layoutFile.sourceOf(key)
+    }
+  }
+
+  repairLayout(): void {
+    if (this.isReadonly.now) return
+    const { document } = this.options.layout
+    document.edit({
+      changes: [{ from: 0, to: document.text.length, insert: document.text.create('') }]
+    })
+    this.saveLayout()
+    this.layoutError.set(this.layoutFile.error)
+  }
+
+  // Edits
+
+  /** Edits with the same group are one step for undo. */
+  apply(changes: Changes | null, group?: string): boolean {
+    if (!changes?.length || !this.canEdit) return false
+    this.nudged = ''
+    return this.options.source.document.edit({ changes, group })
+  }
+
+  nextGroup(): string {
+    return `flow-${++actionCount}`
+  }
+
+  private latest(direction: 'undo' | 'redo'): DocumentResource<unknown> | null {
+    const { source, layout } = this.options
+    const at = direction === 'undo' ? -1 : 0
+    const mine = source.transactionEntries(direction).at(at)
+    const other = layout.transactionEntries(direction).at(at)
+    if (!other || layoutOwners.get(other) !== this.key) return mine ? source : null
+    if (!mine) return layout
+    const isLayout = direction === 'undo' ? other.order > mine.order : other.order < mine.order
+    return isLayout ? layout : source
+  }
+
+  private canMoveHistory(direction: 'undo' | 'redo'): boolean {
+    return !this.isReadonly.now && !!this.latest(direction)
+  }
+
+  private async moveHistory(direction: 'undo' | 'redo'): Promise<boolean> {
+    const resource = this.latest(direction)
+    if (!resource || this.isReadonly.now || this.isClosing) return false
+    this.close()
+    return resource[direction]()
+  }
+
+  connectPins(from: number, to: number, removes = false, group?: string): void {
+    this.settle(this.actions.connect(from, to, { removes }), group)
+  }
+
+  /** Applies an edit, or asks what it still needs to know. */
+  private settle(result: Changes | Question | null, group?: string): void {
+    if (!result) return
+    if ('kind' in result) this.ask(result)
+    else this.apply(result, group)
+  }
+
+  private ask(question: Question): void {
+    const { flow, catalogs } = this
+    const { graph, tape } = flow
+    const { node } = question
+    const place = {
+      x: graph.box[node * 4]! + graph.box[node * 4 + 2]! + 12,
+      y: graph.box[node * 4 + 1]!
+    }
+    const components =
+      question.kind === 'slot'
+        ? [node]
+        : Array.from(graph.order.subarray(0, graph.nodeCount)).filter(
+            other => graph.parent[other] === node
+          )
+    const { slots } = catalogs.catalog.now
+    if (!slots) {
+      this.tell('The language server is still starting. Try again in a moment.')
+      return
+    }
+    const answers = components.flatMap(component =>
+      (slots.get(tape.keyText(graph.tag[component]!)) ?? []).map(slot => ({ component, slot }))
+    )
+    if (question.kind === 'slot') {
+      if (!answers.length) {
+        this.tell('This component cannot trigger events.')
+        return
+      }
+      const [first] = answers
+      if (answers.length === 1 && !this.actions.isSlotUsed(first!.component, first!.slot)) {
+        this.answer(question, first!.component, first!.slot)
+        return
+      }
+    }
+    this.openOverlay({
+      kind: 'palette',
+      title: `What triggers ${question.event}?`,
+      ...place,
+      sections: query => questionPalette(this, question, answers, query)
+    })
+  }
+
+  answer(question: Question, component: number, slot: EventSlot): void {
+    const { actions, flow } = this
+    const { graph, tape } = flow
+    const answer = () =>
+      graph.isLive(component) ? actions.answer(question, component, slot) : null
+    const { replaces } = question
+    const isSame =
+      replaces !== undefined && graph.nodeOfRow(graph.wireFrom(replaces) >> 1) === component
+    if (!isSame) {
+      this.settleQuestion(question, answer)
+      return
+    }
+    if (actions.isInSlot(replaces, component, slot)) return
+    // The component could go away with its only wire, so the new one comes first.
+    const pointer = tape.pointer(flow.entryOfWire(replaces))
+    const group = this.nextGroup()
+    if (!this.apply(answer(), group)) return
+    const old = tape.find(pointer)
+    for (let wire = 0; old !== NONE && wire < graph.wireEnd; wire++)
+      if (graph.isWire(wire) && flow.entryOfWire(wire) === old) {
+        this.apply(actions.disconnect(wire), group)
+        return
+      }
+  }
+
+  /** The wire that gets another start goes first, and both are one step for undo. */
+  settleQuestion({ replaces }: Question, answer: () => Changes | null): void {
+    const group = this.nextGroup()
+    if (replaces !== undefined && !this.apply(this.actions.disconnect(replaces), group)) return
+    this.apply(answer(), group)
+  }
+
+  /** The wires that look the same from both of their ends, in the order of the file. */
+  private wiresLike({ node, target, style }: Omit<WireMark, 'index'>): number[] {
+    const { flow } = this
+    const { graph } = flow
+    const wires: number[] = []
+    for (let wire = 0; wire < graph.wireEnd; wire++) {
+      if (!graph.isWire(wire) || graph.wireStyle(wire) !== style) continue
+      const isFrom = graph.nodeOfRow(graph.wireFrom(wire) >> 1) === node
+      if (isFrom && graph.label[graph.wireTo(wire) >> 1] === target) wires.push(wire)
+    }
+    return wires.sort((a, b) => flow.entryOfWire(a) - flow.entryOfWire(b))
+  }
+
+  private markWire(wire: number): void {
+    const { graph } = this.flow
+    if (wire === NONE || !graph.isWire(wire)) {
+      this.wireMark = null
+      return
+    }
+    const mark = {
+      node: graph.nodeOfRow(graph.wireFrom(wire) >> 1),
+      target: graph.label[graph.wireTo(wire) >> 1]!,
+      style: graph.wireStyle(wire)
+    }
+    this.wireMark = { ...mark, index: this.wiresLike(mark).indexOf(wire) }
+  }
+
+  private markedWire(): number {
+    const { wireMark } = this
+    return wireMark ? (this.wiresLike(wireMark)[wireMark.index] ?? NONE) : NONE
+  }
+
+  private markRow(row: number): RowMark | null {
+    const { graph } = this.flow
+    if (row === NONE) return null
+    const node = graph.nodeOfRow(row)
+    const { [row]: label } = graph.label
+    return { node, index: graph.indexOfRow(row), label: label!, count: graph.rowCount[node]! }
+  }
+
+  /** The row that a mark stands for now, or {@link NONE} if nobody can tell. */
+  private rowOf(mark: RowMark | null): number {
+    const { graph } = this.flow
+    if (!mark || !graph.isLive(mark.node)) return NONE
+    const { node, index, label } = mark
+    const first = graph.firstRow[node]!
+    const isSameCount = graph.rowCount[node] === mark.count
+    if (!index || (isSameCount && graph.label[first + index] === label)) return first + index
+    // Steps have nothing but their number for a name.
+    if (!/^\d+$/.test(graph.strings.text(label)))
+      for (let row = first + 1; row < first + graph.rowCount[node]!; row++)
+        if (graph.label[row] === label) return row
+    return isSameCount ? first + index : NONE
+  }
+
+  // What the view reports
+
+  legalTypes(pin: number): number {
+    return this.actions.legalTypes(pin)
+  }
+
+  canConnect(from: number, to: number): boolean {
+    return this.actions.canConnect(from, to)
+  }
+
+  connect(from: number, to: number, event: PointerEvent): void {
+    this.connectPins(from, to, event.altKey)
+  }
+
+  disconnect(wire: number): void {
+    this.apply(this.actions.disconnect(wire))
+  }
+
+  disconnectPin(pin: number): void {
+    this.apply(this.actions.disconnectAll(pin))
+  }
+
+  moveWire(wire: number, from: number, to: number): void {
+    const { actions, flow } = this
+    const { graph } = flow
+    const changes = actions.rewire(wire, from, to)
+    if (changes) {
+      this.settle(changes)
+      return
+    }
+    // Both ends are in the same place of the file, so one edit follows the other as a single step.
+    const node = graph.nodeOfRow(from >> 1)
+    const type = graph.pinType(from)
+    const label = graph.label[from >> 1]
+    const group = this.nextGroup()
+    if (!this.apply(actions.disconnect(wire), group) || !graph.isLive(node)) return
+    const first = graph.firstRow[node]!
+    for (let row = first; row < first + graph.rowCount[node]!; row++)
+      if (graph.pinType(rightPin(row)) === type && graph.label[row] === label) {
+        this.connectPins(rightPin(row), to, false, group)
+        return
+      }
+  }
+
+  dropWire(pin: number, x: number, y: number): void {
+    this.add(pin, x, y)
+  }
+
+  moved(nodes: Int32Array, count: number, x: number, y: number): void {
+    const { flow, view } = this
+    const { graph } = flow
+    const components: number[] = []
+    const cards: number[] = []
+    const frames = new Set<number>()
+    for (let at = 0; at < count; at++) {
+      const node = nodes[at]!
+      const parent = graph.parent[node]!
+      if (parent === NONE) cards.push(node)
+      if (parent === NONE || graph.hasFlag(parent, SELECTED)) continue
+      components.push(node)
+      frames.add(parent)
+    }
+    if (components.length) {
+      const frame = view.frameAt(x, y)
+      if (frame !== NONE && !(frames.size === 1 && frames.has(frame))) {
+        const changes = this.actions.moveComponents(components, frame)
+        if (!changes) this.tell('This group already has that component.')
+        this.apply(changes)
+      }
+      for (const parent of frames) if (graph.isLive(parent)) flow.stack(parent)
+      view.invalidate()
+    }
+    if (cards.length) this.saveLayout(cards)
+  }
+
+  selected(): void {
+    const { flow, view } = this
+    const { selectedWire: wire, selectedRow: row } = view.scene
+    const nodes = flow.selected()
+    const node = nodes.length === 1 ? nodes[0]! : NONE
+    this.markWire(wire)
+    this.rowMark = this.markRow(row)
+    this.selection.set({
+      count: nodes.length,
+      node,
+      row,
+      wire,
+      summary:
+        nodes.length > 1
+          ? `${nodes.length} cards`
+          : node !== NONE
+            ? this.describe(node, row)
+            : wire !== NONE
+              ? this.describeWire(wire)
+              : ''
+    })
+  }
+
+  /** A double click. */
+  open(node: number, row: number, x: number, y: number): void {
+    if (node === NONE) this.add(NONE, x, y)
+    else if (row !== NONE) this.edit(row)
+  }
+
+  menu(_event: MouseEvent, node: number, pin: number, wire: number, x: number, y: number): void {
+    const { graph } = this.flow
+    if (node !== NONE && !graph.hasFlag(node, SELECTED)) this.select([node])
+    else if (node === NONE && wire !== NONE) {
+      this.select([])
+      this.view.scene.selectedWire = wire
+      this.selected()
+    }
+    this.close(false)
+    this.menuItems.set(flowMenu(this, { node, pin, wire, x, y }))
+  }
+
+  rested(): void {
+    const { x, y, scale } = this.view.scene
+    this.zoom.set(Math.round(scale * 100))
+    this.remember({ viewport: { x, y, scale } })
+  }
+
+  drawn(): void {
+    // The first frame comes before the constructor has made it.
+    this.minimap?.update()
+    this.placeOverlay()
+  }
+
+  // What is selected
+
+  select(nodes: readonly number[], row = NONE): void {
+    const { view, flow } = this
+    view.selectNone()
+    view.scene.selectedWire = NONE
+    for (const node of nodes) flow.graph.setFlag(node, SELECTED, true)
+    view.scene.selectedRow = row
+    this.selected()
+    view.invalidate()
+  }
+
+  private kindName(node: number): string {
+    const kind = kindOf(this.flow.graph.look[node * 2]!)
+    return ['Components', 'Component', 'Component group', 'Event', 'Steps', 'Mentioned'][kind]!
+  }
+
+  title(node: number): string {
+    const { graph } = this.flow
+    return graph.strings.text(graph.label[graph.firstRow[node]!]!)
+  }
+
+  /** A card, and one of its rows if it is not the first one. */
+  describePart(node: number, index: number): string {
+    const { graph } = this.flow
+    const { strings } = graph
+    const title = this.title(node)
+    return index ? `${title} · ${strings.text(graph.label[graph.firstRow[node]! + index]!)}` : title
+  }
+
+  private describe(node: number, row: number): string {
+    const { graph } = this.flow
+    const name = `${this.kindName(node)} ${this.title(node)}`
+    if (row === NONE || !graph.indexOfRow(row)) return name
+    const { strings } = graph
+    return `${name}: ${strings.text(graph.label[row]!)} ${strings.text(graph.detail[row]!)}`
+  }
+
+  private describeWire(wire: number): string {
+    const { graph } = this.flow
+    const from = graph.nodeOfRow(graph.wireFrom(wire) >> 1)
+    const to = graph.nodeOfRow(graph.wireTo(wire) >> 1)
+    const verb = ['triggers', 'adds', 'removes', 'continues with'][graph.wireStyle(wire)]!
+    return `${this.title(from)} ${verb} ${this.title(to)}`
+  }
+
+  /** Moves the selection: along the rows of a card once one of them is selected, else to a card. */
+  navigate(direction: 'left' | 'right' | 'up' | 'down'): void {
+    const { flow, view } = this
+    const { graph } = flow
+    const { selectedRow: row } = view.scene
+    if (row !== NONE && (direction === 'up' || direction === 'down')) {
+      const node = graph.nodeOfRow(row)
+      const next = graph.indexOfRow(row) + (direction === 'up' ? -1 : 1)
+      if (next < graph.rowCount[node]!)
+        this.select([node], next > 0 ? graph.firstRow[node]! + next : NONE)
+      return
+    }
+    const [from] = flow.selected()
+    const first = graph.nodeCount ? graph.order[0]! : NONE
+    const next = from === undefined ? first : neighbour(graph, from, direction)
+    if (next !== NONE) this.show(next, false)
+  }
+
+  /** Selects a card and moves the camera if it is not in view. */
+  show(node: number, isCentered = true): void {
+    const { view, flow } = this
+    const { box } = flow.graph
+    const { scene } = view
+    this.select([node])
+    const [left, top, width, height] = box.subarray(node * 4, node * 4 + 4) as unknown as number[]
+    const shown = { width: scene.width / scene.scale, height: scene.height / scene.scale }
+    const isInView =
+      left! >= scene.x &&
+      top! >= scene.y &&
+      left! + width! <= scene.x + shown.width &&
+      top! + Math.min(height!, shown.height) <= scene.y + shown.height
+    if (isInView && !isCentered) return
+    const scale = Math.max(scene.scale, 0.7)
+    view.glideTo(
+      left! + width! / 2 - scene.width / scale / 2,
+      top! + Math.min(height!, scene.height / scale) / 2 - scene.height / scale / 2,
+      scale
+    )
+  }
+
+  selectAll(): void {
+    const { graph } = this.flow
+    this.select(Array.from(graph.order.subarray(0, graph.nodeCount)))
+  }
+
+  // Adding
+
+  /** Opens the list of everything that fits at a pin, or on the canvas. */
+  add(pin = NONE, x?: number, y?: number): void {
+    if (!this.canEdit) return
+    const place = x === undefined ? this.view.pointerPlace : { x, y: y! }
+    const { graph } = this.flow
+    this.openOverlay({
+      kind: 'palette',
+      title: pin === NONE ? 'Add' : PIN_NAMES[graph.pinType(pin)]!,
+      ...place,
+      sections: query => addPalette(this, pin, place, query)
+    })
+  }
+
+  find(): void {
+    const { scene } = this.view
+    this.openOverlay({
+      kind: 'palette',
+      title: 'Find a card',
+      x: scene.x + (scene.width / 2 - 170) / scene.scale,
+      y: scene.y + 48 / scene.scale,
+      sections: query => {
+        const { sections, nodes } = findPalette(this, query)
+        this.matches = nodes
+        this.match = -1
+        return sections
+      }
+    })
+  }
+
+  findNext(): void {
+    const nodes = this.matches.filter(node => this.flow.graph.isLive(node))
+    if (!nodes.length) {
+      this.find()
+      return
+    }
+    this.match = (this.match + 1) % nodes.length
+    this.show(nodes[this.match]!)
+  }
+
+  /** Adds an event or a group and has its name typed, unless it has one already. */
+  addNamed(
+    section: 'events' | 'component_groups',
+    name: string | null,
+    place: Point,
+    pin = NONE,
+    removes = false
+  ): void {
+    const { flow, actions } = this
+    const { graph, tape } = flow
+    const isGroup = section === 'component_groups'
+    const identifier = tape.find('/minecraft:entity/description/identifier')
+    const space = (identifier === NONE ? null : tape.string(identifier))?.split(':')[0] || 'demo'
+    const free = name ?? actions.freeName(section, `${space}:${isGroup ? 'group' : 'event'}`)
+    const group = this.nextGroup()
+    flow.nextPlace = place
+    const isAdded = this.apply(actions.addMember(section, free, {}), group)
+    flow.nextPlace = null
+    const node = flow.cardOf(free, isGroup)
+    if (!isAdded || node === NONE) {
+      this.tell(`There is a ${isGroup ? 'group' : 'event'} with this name already.`)
+      return
+    }
+    this.hasPlaces = true
+    if (pin !== NONE) {
+      const header = graph.firstRow[node]!
+      if (pin & 1) this.connectPins(pin, leftPin(header), removes, group)
+      else this.connectPins(rightPin(header), pin, removes, group)
+    }
+    this.select([node])
+    if (!name) this.edit(graph.firstRow[node]!)
+  }
+
+  /** Adds a component to the selected group, or to the components that the entity always has. */
+  addComponent(name: string, value: unknown, place: Point): void {
+    const { flow, actions } = this
+    const { graph } = flow
+    let frame = this.view.frameAt(place.x, place.y)
+    if (frame === NONE) {
+      const [node] = flow.selected()
+      const owner =
+        node === undefined ? NONE : graph.parent[node] === NONE ? node : graph.parent[node]!
+      if (owner !== NONE && graph.hasFlag(owner, FRAME)) frame = owner
+    }
+    flow.nextPlace = place
+    const changes =
+      frame === NONE
+        ? actions.addMember('components', name, value)
+        : actions.addComponent(frame, name, value)
+    const isAdded = this.apply(changes)
+    flow.nextPlace = null
+    this.remember({ recent: withRecent(this.state.now.recent, name) })
+    if (frame === NONE) frame = this.defaultFrame()
+    const short = name.replace(/^minecraft:/, '')
+    for (let at = 0; at < graph.nodeCount; at++) {
+      const node = graph.order[at]!
+      if (graph.parent[node] === frame && this.title(node) === short) this.show(node, false)
+    }
+    if (!isAdded) this.tell('This component is there already.')
+  }
+
+  private defaultFrame(): number {
+    const { graph } = this.flow
+    for (let at = 0; at < graph.nodeCount; at++)
+      if (kindOf(graph.look[graph.order[at]! * 2]!) === DEFAULTS) return graph.order[at]!
+    return NONE
+  }
+
+  /** The step or event that a response would be added to: at the pin, or what is selected. */
+  blockRow(pin = NONE): number {
+    const { flow, actions } = this
+    const { graph } = flow
+    if (pin !== NONE) return graph.pinType(pin) === RESPOND ? pin >> 1 : NONE
+    const [node] = flow.selected()
+    if (node === undefined) return NONE
+    const { selectedRow } = this.view.scene
+    const row = selectedRow === NONE ? graph.firstRow[node]! : selectedRow
+    return actions.blockOf(row) === NONE ? NONE : row
+  }
+
+  addResponse(row: number, name: string, value: unknown): void {
+    const { flow, actions } = this
+    const { graph } = flow
+    const node = graph.nodeOfRow(row)
+    if (!this.apply(actions.addResponse(row, name, value))) {
+      this.tell('This event does that already. Double-click the row to change it.')
+      return
+    }
+    // The new row is the last one of the event or of the step.
+    const { tape } = flow
+    const block = actions.blockOf(row)
+    const entry = tape.named(block, name)
+    const first = graph.firstRow[node]!
+    for (let at = first; at < first + graph.rowCount[node]!; at++)
+      if (flow.entryOfRow(at) === entry) {
+        this.select([node], at)
+        if (name !== 'sequence' && name !== 'randomize') this.edit(at)
+        return
+      }
+  }
+
+  get unplaced(): readonly FlowDraft[] {
+    return this.drafts
+  }
+
+  placeDraft(row: number, draft: FlowDraft): void {
+    if (!this.apply(this.actions.addResponse(row, draft.name, draft.value))) {
+      this.tell('This event does that already.')
+      return
+    }
+    this.drafts = this.drafts.filter(({ id }) => id !== draft.id)
+    this.saveLayout()
+  }
+
+  addStep(node: number): void {
+    this.apply(this.actions.addStep(node))
+  }
+
+  toggleFavorite(name: string): void {
+    const { favorites } = this.state.now
+    this.remember({
+      favorites: favorites.includes(name)
+        ? favorites.filter(other => other !== name)
+        : [...favorites, name]
+    })
+  }
+
+  // Editing on a card
+
+  /** Edits a row where it is: its value if it is a simple one, or else everything below it. */
+  edit(row: number, isForm = false): void {
+    const { flow, actions } = this
+    const { graph, tape } = flow
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    const index = graph.indexOfRow(row)
+    if (flow.isBroken) return
+    if (kind === MENTIONED) {
+      this.define(node)
+      return
+    }
+    const value = isForm ? null : actions.valueOf(row)
+    if (value && this.canEdit) {
+      if (value.kind === 'boolean') this.apply(actions.setValue(row, !value.value))
+      else this.openOverlay({ kind: 'value', node, index, value })
+      return
+    }
+    const entry = flow.entryOfRow(row)
+    if (entry === NONE || (kind === DEFAULTS && !index)) return
+    const pointer = tape.pointer(entry)
+    this.openOverlay({ kind: 'form', node, index, pointer })
+  }
+
+  /** Adds an event or a group that so far is only mentioned. */
+  private define(node: number): void {
+    const { graph } = this.flow
+    const isEvent = graph.pinType(leftPin(graph.firstRow[node]!)) === EVENT_IN
+    if (graph.strings.text(graph.detail[graph.firstRow[node]!]!).startsWith('on ')) {
+      this.tell('This event belongs to another entity.')
+      return
+    }
+    const [x, y] = graph.box.subarray(node * 4, node * 4 + 2) as unknown as [number, number]
+    this.addNamed(isEvent ? 'events' : 'component_groups', this.title(node), { x, y })
+  }
+
+  /** Edits what is selected, and with Enter first goes into the card. */
+  editSelection(isEntering: boolean): void {
+    const { flow, view } = this
+    const { graph } = flow
+    const nodes = flow.selected()
+    if (nodes.length !== 1) return
+    const [node] = nodes as [number]
+    const { selectedRow } = view.scene
+    const first = graph.firstRow[node]!
+    if (selectedRow !== NONE) this.edit(selectedRow)
+    else if (isEntering && graph.rowCount[node]! > 1) this.select(nodes, first + 1)
+    else this.edit(first)
+  }
+
+  /** Returns false if the value cannot be used, so that it stays open. */
+  commitValue(value: string | number | boolean): boolean {
+    const overlay = this.overlay.now
+    if (overlay?.kind !== 'value') return true
+    const { graph } = this.flow
+    const row = graph.firstRow[overlay.node]! + overlay.index
+    if (value === overlay.value.value) return true
+    const isDone = this.apply(this.actions.setValue(row, value))
+    if (!isDone)
+      this.tell(overlay.value.kind === 'name' ? 'This name is taken.' : 'This needs a value.')
+    return isDone
+  }
+
+  /** Goes on to the next value of the card, like in a table. */
+  editNext(step: 1 | -1): void {
+    const overlay = this.overlay.now
+    if (overlay?.kind !== 'value') return
+    const { flow, actions } = this
+    const { graph } = flow
+    for (
+      let index = overlay.index + step;
+      index >= 0 && index < graph.rowCount[overlay.node]!;
+      index += step
+    ) {
+      const row = graph.firstRow[overlay.node]! + index
+      const value = actions.valueOf(row)
+      if (!value || value.kind === 'boolean') continue
+      this.select([overlay.node], index ? row : NONE)
+      this.openOverlay({ kind: 'value', node: overlay.node, index, value })
+      return
+    }
+    this.close()
+  }
+
+  /** What can be typed in a row: names of this file, or what the language server knows. */
+  async suggestions(overlay: FlowOverlay): Promise<string[]> {
+    if (overlay.kind !== 'value') return []
+    const { flow, catalogs } = this
+    const { graph, tape } = flow
+    const { kind } = overlay.value
+    if (kind === 'event')
+      return [...new Set([...this.names(EVENT), ...catalogs.catalog.now.events])]
+    if (kind !== 'text') return []
+    const entry = flow.entryOfRow(graph.firstRow[overlay.node]! + overlay.index)
+    const { items } = await catalogs.options(tape.start(entry) + 1)
+    return items.flatMap(({ value }) => (typeof value === 'string' ? [value] : []))
+  }
+
+  /** The names of all events or groups that this file defines. */
+  names(kind: typeof EVENT | typeof GROUP): string[] {
+    const { graph } = this.flow
+    const names: string[] = []
+    for (let at = 0; at < graph.nodeCount; at++) {
+      const node = graph.order[at]!
+      if (kindOf(graph.look[node * 2]!) === kind) names.push(this.title(node))
+    }
+    return names.sort()
+  }
+
+  // Overlays
+
+  openOverlay(overlay: FlowOverlay): void {
+    const { firstRow } = this.flow.graph
+    this.overlayMark =
+      overlay.kind === 'palette' ? null : this.markRow(firstRow[overlay.node]! + overlay.index)
+    this.overlay.set(overlay)
+    this.view.invalidate()
+  }
+
+  /** Closes what floats over the canvas, and gives the keyboard back to it. */
+  close(hasFocus = true): boolean {
+    if (!this.overlay.now) return false
+    this.overlay.set(null)
+    if (hasFocus) this.view.element.focus({ preventScroll: true })
+    return true
+  }
+
+  /** Closes a value, unless something else has been opened already. */
+  closeValue(overlay: FlowOverlay): void {
+    if (this.overlay.now === overlay) this.close(false)
+  }
+
+  bindOverlay(element: HTMLElement): void {
+    if (this.overlayElement) this.releaseOverlay(this.overlayElement)
+    this.overlayElement = element
+    this.overlaySize?.observe(element)
+    this.placeOverlay()
+  }
+
+  /** The next overlay can be there before the last one is gone. */
+  releaseOverlay(element: HTMLElement): void {
+    this.overlaySize?.unobserve(element)
+    if (this.overlayElement === element) this.overlayElement = null
+  }
+
+  /** Runs in every frame, so that overlays stay at their cards while the camera moves. */
+  private placeOverlay(): void {
+    const { overlayElement: element, view, flow } = this
+    const overlay = this.overlay.now
+    if (!element || !overlay) return
+    const { scene } = view
+    const { graph } = flow
+    if (overlay.kind === 'palette') {
+      this.putOverlay((overlay.x - scene.x) * scene.scale, (overlay.y - scene.y) * scene.scale)
+      return
+    }
+    const node = graph.visibleNode(overlay.node) * 4
+    const pin = leftPin(graph.firstRow[overlay.node]! + overlay.index)
+    const left = (graph.box[node]! - scene.x) * scene.scale
+    const middle = (graph.pinY(pin) - scene.y) * scene.scale
+    const width = graph.box[node + 2]! * scene.scale
+    if (overlay.kind === 'value') {
+      // Typing has to be readable, however far away the card is.
+      const scale = Math.max(scene.scale, 0.8)
+      element.style.width = `${graph.box[node + 2]! - 16}px`
+      element.style.transform = `translate(${left + 8 * scene.scale}px, ${middle - (ROW / 2) * scale}px) scale(${scale})`
+      return
+    }
+    const right = left + width + 12
+    const isLeft = right + this.overlayWidth > scene.width - 8 && left - 12 > this.overlayWidth
+    this.putOverlay(isLeft ? left - 12 - this.overlayWidth : right, middle - 20)
+  }
+
+  private putOverlay(x: number, y: number): void {
+    const { scene } = this.view
+    const left = Math.max(8, Math.min(x, scene.width - this.overlayWidth - 8))
+    const top = Math.max(8, Math.min(y, scene.height - this.overlayHeight - 8))
+    this.overlayElement!.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
+  }
+
+  tell(notice: string | null): void {
+    clearTimeout(this.noticeTimer)
+    this.notice.set(notice)
+    if (notice) this.noticeTimer = setTimeout(() => this.notice.set(null), NOTICE_MS)
+  }
+
+  private remember(part: Partial<FlowEditorViewState>): void {
+    if (this.isClosing) return
+    this.state.set({ ...this.state.now, ...part })
+    this.options.saveState?.(this.state.now)
+  }
+
+  // Commands
+
+  private readonly onKey = (event: KeyboardEvent): void => {
+    if (event.target !== this.view.element || event.defaultPrevented) return
+    const { view } = this
+    const hasModifier = event.ctrlKey || event.metaKey || event.altKey
+    if (event.key === 'Escape') {
+      if (view.cancel() || this.close()) return
+      const { scene } = view
+      const nodes = this.flow.selected()
+      // Leaves the row first, and then the card.
+      this.select(scene.selectedRow === NONE ? [] : nodes)
+    } else if (event.key === ' ' && !hasModifier) this.add()
+    else if (event.key === 'Enter' && !hasModifier) this.editSelection(true)
+    else if (event.key === 'F2') this.editSelection(false)
+    else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) this.openMenu()
+    else return
+    event.preventDefault()
+  }
+
+  /** Opens the menu of what is selected with the keyboard. */
+  private openMenu(): void {
+    const { view, flow } = this
+    const { scene, element } = view
+    const [node] = flow.selected()
+    const rect = element.getBoundingClientRect()
+    const box = node === undefined ? null : flow.graph.box.subarray(node * 4, node * 4 + 2)
+    element.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + (box ? (box[0]! + 20 - scene.x) * scene.scale : rect.width / 2),
+        clientY: rect.top + (box ? (box[1]! + 10 - scene.y) * scene.scale : rect.height / 2)
+      })
+    )
+  }
+
+  get canDelete(): boolean {
+    const { count, wire } = this.selection.value
+    return !this.isReadonly.value && (count > 0 || wire !== NONE)
+  }
+
+  deleteSelection(): void {
+    const { flow, view, actions } = this
+    const { selectedWire, selectedRow } = view.scene
+    if (selectedWire !== NONE) {
+      const changes = actions.disconnect(selectedWire)
+      if (!changes || !this.canEdit) return
+      // Its number belongs to another one as soon as it is gone.
+      view.scene.selectedWire = NONE
+      this.wireMark = null
+      this.apply(changes)
+    } else if (selectedRow !== NONE) {
+      const entry = flow.entryOfRow(selectedRow)
+      const node = flow.graph.nodeOfRow(selectedRow)
+      // The last row of a long component stands for all that has no row.
+      if (entry === flow.entryOf(node)) return
+      const index = flow.graph.indexOfRow(selectedRow)
+      if (this.apply(actions.removeEntries([entry])) && flow.graph.isLive(node)) {
+        // The next Delete is for the next row, and never for the whole card.
+        const at = Math.min(index, flow.graph.rowCount[node]! - 1)
+        this.select(at > 0 ? [node] : [], at > 0 ? flow.graph.firstRow[node]! + at : NONE)
+      }
+    } else this.apply(actions.remove(flow.selected()))
+    this.selected()
+  }
+
+  copy(): boolean {
+    const clip = this.actions.copy(this.flow.selected())
+    if (!clip) return false
+    clipboard = clip
+    void writeClipboardText(JSON.stringify(clip, null, 2)).catch(() => undefined)
+    return true
+  }
+
+  paste(clip = clipboard, place = this.view.pointerPlace): boolean {
+    if (!clip) return false
+    const { flow, actions, view } = this
+    const { graph } = flow
+    const [node] = flow.selected()
+    const parent = node === undefined ? NONE : graph.parent[node]!
+    const owner = parent === NONE ? (node ?? NONE) : parent
+    const under = view.frameAt(place.x, place.y)
+    const frame =
+      under !== NONE ? under : owner !== NONE && graph.hasFlag(owner, FRAME) ? owner : NONE
+    const before = new Set(graph.order.subarray(0, graph.nodeCount))
+    flow.nextPlace = place
+    const isPasted = this.apply(actions.paste(clip, frame))
+    flow.nextPlace = null
+    if (!isPasted) {
+      if (this.canEdit) this.tell('This group already has these components.')
+      return false
+    }
+    this.hasPlaces = true
+    this.select(
+      Array.from(graph.order.subarray(0, graph.nodeCount)).filter(
+        other => !before.has(other) && kindOf(graph.look[other * 2]!) !== MENTIONED
+      )
+    )
+    return true
+  }
+
+  duplicate(): void {
+    const { flow, actions } = this
+    const nodes = flow.selected()
+    const clip = actions.copy(nodes)
+    if (!clip) return
+    const { box } = flow.graph
+    const [node] = nodes as [number]
+    this.paste(clip, { x: box[node * 4]! + 40, y: box[node * 4 + 1]! + box[node * 4 + 3]! + 20 })
+  }
+
+  arrange(): void {
+    if (!this.canEdit) return
+    this.flow.arrange()
+    this.saveLayout()
+    this.view.fit()
+  }
+
+  align(alignment: FlowAlignment): void {
+    if (!this.canEdit || !align(this.flow, alignment)) return
+    this.saveLayout()
+    this.view.invalidate()
+  }
+
+  nudge(dx: number, dy: number): void {
+    const { flow, view } = this
+    const nodes = movable(flow)
+    if (!this.canEdit || !nodes.length) return
+    const { box } = flow.graph
+    for (const node of nodes) move(flow, node, box[node * 4]! + dx, box[node * 4 + 1]! + dy)
+    const key = nodes.join()
+    if (key !== this.nudged) this.nudgeGroup = this.nextGroup()
+    this.saveLayout(nodes, this.nudgeGroup)
+    this.nudged = key
+    view.invalidate()
+  }
+
+  private selectedFrames(): number[] {
+    const { flow } = this
+    const { graph } = flow
+    const frames = flow
+      .selected()
+      .map(node => (graph.parent[node] === NONE ? node : graph.parent[node]!))
+      .filter(node => graph.hasFlag(node, FRAME))
+    return [...new Set(frames)]
+  }
+
+  /** Collapses the groups around what is selected, or expands them if all are collapsed. */
+  toggleCollapsed(frames = this.selectedFrames()): void {
+    const { flow, view } = this
+    if (!this.canEdit || !frames.length) return
+    const isCollapsed = !frames.every(frame => flow.graph.hasFlag(frame, COLLAPSED))
+    for (const frame of frames) flow.setCollapsed(frame, isCollapsed)
+    this.saveLayout()
+    view.invalidate()
+  }
+
+  expandAll(): void {
+    const { graph } = this.flow
+    const frames = Array.from(graph.order.subarray(0, graph.nodeCount)).filter(node =>
+      graph.hasFlag(node, COLLAPSED)
+    )
+    this.toggleCollapsed(frames)
+  }
+
+  toggleMinimap(): void {
+    this.remember({ hasMinimap: !this.state.now.hasMinimap })
+    this.clearCorner()
+  }
+
+  /** Keeps cards from under the minimap when all of them are shown. */
+  private clearCorner(): void {
+    const { hasMinimap } = this.state.now
+    this.view.corner = hasMinimap ? { width: 200, height: 160 } : { width: 0, height: 0 }
+  }
+
+  toggleSnapping(): void {
+    this.view.isSnapping = !this.view.isSnapping
+    this.remember({ isSnapping: this.view.isSnapping })
+  }
+
+  zoomBy(factor: number): void {
+    const { view } = this
+    view.zoom(factor, view.scene.width / 2, view.scene.height / 2)
+  }
+
+  openSource(): void {
+    this.options.openSource?.()
+  }
+
+  async revert(): Promise<boolean> {
+    const { source, layout } = this.options
+    if (this.isReadonly.now || !(await source.revert())) return false
+    // Other files keep the places that nobody has saved yet.
+    const disk = layout.observedDisk() ?? ''
+    const saved = new FlowLayoutFile(new EditorDocument(disk.replace(/\r\n?/g, '\n')))
+    const { document } = layout
+    if (!saved.error && !this.layoutFile.error)
+      document.edit({ changes: this.layoutFile.write(this.key, saved.read(this.key)) })
+    saved.dispose()
+    if (layout.snapshot().source === disk) layout.markClean(disk)
+    return true
+  }
+
+  private readonly capabilities: FlowEditorCapabilities = {
+    openSource: () => this.openSource(),
+    find: () => this.find(),
+    findNext: () => this.findNext(),
+    showShortcuts: () => controlsDialog.set(true),
+    selectAll: () => this.selectAll(),
+    fitView: () => this.view.fit(),
+    focusSelection: () => this.view.fit(true),
+    arrange: () => this.arrange(),
+    expandAll: () => this.expandAll(),
+    toggleCollapsed: () => this.toggleCollapsed(),
+    zoomIn: () => this.zoomBy(1.25),
+    zoomOut: () => this.zoomBy(0.8),
+    resetZoom: () => this.zoomBy(1 / this.view.scene.scale),
+    hasMinimap: () => this.state.value.hasMinimap,
+    isSnapping: () => this.state.value.isSnapping,
+    toggleMinimap: () => this.toggleMinimap(),
+    toggleSnapping: () => this.toggleSnapping(),
+    add: () => this.add(),
+    addEvent: () => this.addNamed('events', null, this.view.pointerPlace),
+    addGroup: () => this.addNamed('component_groups', null, this.view.pointerPlace),
+    align: alignment => this.align(alignment),
+    nudge: (x, y) => this.nudge(x, y),
+    navigate: direction => this.navigate(direction),
+    deleteSelection: () => this.deleteSelection(),
+    duplicate: () => this.duplicate(),
+    copy: () => void this.copy(),
+    paste: () => void this.paste(),
+    canEdit: () => !this.isReadonly.value,
+    canAlign: () => !this.isReadonly.value && this.selection.value.count > 1,
+    canDelete: () => this.canDelete,
+    hasSelection: () => this.selection.value.count > 0
+  }
+
+  readonly handle: EditorPaneHandle = {
+    capabilities: { flow: this.capabilities },
+    beforeClose: () => {
+      this.isClosing = true
+      this.catalogs.dispose()
+    },
+    flush: () => this.flush(),
+    persistTransientState: () => this.flush(),
+    undo: () => this.moveHistory('undo'),
+    redo: () => this.moveHistory('redo'),
+    canUndo: () => this.canMoveHistory('undo'),
+    canRedo: () => this.canMoveHistory('redo'),
+    copySelection: async () => this.copy(),
+    pasteClipboard: async () => this.paste(),
+    canCopySelection: () => this.selection.value.count > 0,
+    canPasteClipboard: () => !this.isReadonly.value,
+    revert: () => this.revert(),
+    focusEditor: () => this.view.element.focus({ preventScroll: true })
+  }
+
+  dispose(): void {
+    this.isClosing = this.isDisposed = true
+    for (const stop of this.stops) stop()
+    clearTimeout(this.noticeTimer)
+    this.overlaySize?.disconnect()
+    this.catalogs.dispose()
+    this.minimap.dispose()
+    this.view.dispose()
+    this.layoutFile.dispose()
+    this.flow.dispose()
+  }
+}

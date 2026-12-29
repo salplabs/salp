@@ -6,7 +6,6 @@ import { MorphToolbarExample } from './workbench/MorphToolbarExample'
 import { ImageComparisonExample } from './workbench/ImageComparisonExample'
 import { ToastExample } from './workbench/ToastExample'
 import { StudioExample } from './workbench/StudioExample'
-import { GraphExample } from './workbench/GraphExample'
 import { ColorExample } from './workbench/ColorExample'
 import { LoadingExample } from './workbench/LoadingExample'
 import { EditorPanelExample } from './workbench/EditorPanelExample'
@@ -99,7 +98,6 @@ export function ComponentWorkbench() {
               <GallerySection id="studio">
                 <StudioExample />
                 <StudioToolsExample />
-                <GraphExample />
               </GallerySection>
               <GallerySection id="agent">
                 <AgentExample />

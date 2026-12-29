@@ -1,53 +1,25 @@
+import type { FlowAlignment } from '@salpland/editor-flow'
 import type { FlowEditorCapabilities } from './flowContracts'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
-import {
-  createEditorPanelActionGroup,
-  type EditorPanelActionState,
-  type EditorPanelCommandTarget
-} from '~/workbench/panels/editorPanels'
-import { FLOW_PANEL_DESCRIPTORS } from './flowPanels'
 import { FLOW_KEYBINDS } from './flowCommandCatalog'
 
-export function createFlowActionGroups(
-  target: FlowEditorCapabilities,
-  panelState?: EditorPanelActionState | null,
-  controller?: EditorPanelCommandTarget | (() => EditorPanelCommandTarget | undefined)
-): EditorActionGroup[] {
-  type NoArgumentAction =
-    | 'openSource'
-    | 'focusSearch'
-    | 'showShortcuts'
-    | 'selectAll'
-    | 'addGroup'
-    | 'addEvent'
-    | 'quickAdd'
-    | 'deleteSelection'
-    | 'duplicateSelection'
-    | 'copySelection'
-    | 'pasteClipboard'
-    | 'fitView'
-    | 'focusSelection'
-    | 'reLayout'
-    | 'expandAll'
-    | 'toggleSelectionCollapsed'
-    | 'nextSearchMatch'
-    | 'zoomIn'
-    | 'zoomOut'
-    | 'resetZoom'
-    | 'toggleMinimap'
-    | 'toggleSnapToGrid'
-  const run = (action: NoArgumentAction) => () => {
-    const handler = target[action]
-    if (typeof handler === 'function') void handler()
-  }
-  const nudge = (x: number, y: number) => () => target.nudgeSelection?.(x, y)
+type Command = {
+  [K in keyof FlowEditorCapabilities]: FlowEditorCapabilities[K] extends () => void ? K : never
+}[keyof FlowEditorCapabilities]
+
+/** The commands of the flow editor. Without one that is open, they only fill the settings. */
+export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorActionGroup[] {
+  const run = (command: Command) => () => void target?.[command]()
+  const nudge = (x: number, y: number) => () => target?.nudge(x, y)
   const navigate = (direction: 'left' | 'right' | 'up' | 'down') => () =>
-    target.navigateSelection?.(direction)
-  type AlignMode = Parameters<NonNullable<FlowEditorCapabilities['alignSelection']>>[0]
-  const align = (mode: AlignMode) => () => target.alignSelection?.(mode)
-  const cannotAlign = () => target.canAlignSelection?.() === false
+    target?.navigate(direction)
+  const align = (alignment: FlowAlignment) => () => target?.align(alignment)
+  const cannotEdit = () => target?.canEdit() === false
+  const cannotAlign = () => target?.canAlign() === false
+  const cannotDelete = () => target?.canDelete() === false
+  const hasNothing = () => target?.hasSelection() === false
   const editorOnly = { requiresEditorFocus: true, surfaces: { tabBar: false } as const }
-  // The canvas bar and selection overlay already show these; keep them as commands and shortcuts only.
+  // The canvas bar and the context menu show these already.
   const canvasOwned = { surfaces: { tabBar: false } as const }
   const editing: EditorActionGroup = {
     id: 'flow-edit',
@@ -61,68 +33,71 @@ export function createFlowActionGroups(
       },
       {
         id: 'flow.quickAdd',
-        title: 'Add node…',
+        title: 'Add…',
         icon: 'i-lucide-plus',
-        run: run('quickAdd'),
+        run: run('add'),
         defaultKeybind: FLOW_KEYBINDS.quickAdd,
         requiresEditorFocus: true,
-        disabled: () => target.canEdit?.() === false
+        disabled: cannotEdit,
+        ...canvasOwned
       },
       {
         id: 'flow.addEvent',
         title: 'Add event',
         icon: 'i-lucide-zap',
         run: run('addEvent'),
-        disabled: () => target.canEdit?.() === false
+        disabled: cannotEdit
       },
       {
         id: 'flow.addGroup',
         title: 'Add component group',
         icon: 'i-lucide-folder-plus',
         run: run('addGroup'),
-        disabled: () => target.canEdit?.() === false
+        disabled: cannotEdit
       },
       {
         id: 'flow.duplicate',
-        title: 'Duplicate selected node',
+        title: 'Duplicate selection',
         icon: 'i-lucide-copy',
-        run: run('duplicateSelection'),
+        run: run('duplicate'),
         defaultKeybind: FLOW_KEYBINDS.duplicate,
         requiresEditorFocus: true,
-        disabled: () => target.canDuplicateSelection?.() === false,
+        disabled: hasNothing,
         ...canvasOwned
       },
       {
         id: 'flow.copy',
-        title: 'Copy selected node',
+        title: 'Copy selection',
         icon: 'i-lucide-copy-plus',
-        run: run('copySelection'),
+        run: run('copy'),
         defaultKeybind: FLOW_KEYBINDS.copy,
         requiresEditorFocus: true,
-        disabled: () => target.canCopySelection?.() === false
+        disabled: hasNothing,
+        ...canvasOwned
       },
       {
         id: 'flow.paste',
         title: 'Paste into Flow',
         icon: 'i-lucide-clipboard-paste',
-        run: run('pasteClipboard'),
+        run: run('paste'),
         defaultKeybind: FLOW_KEYBINDS.paste,
         requiresEditorFocus: true,
-        disabled: () => target.canPasteClipboard?.() === false
+        disabled: cannotEdit,
+        ...canvasOwned
       },
       {
         id: 'flow.collapse',
-        title: 'Collapse/expand selection',
+        title: 'Collapse or expand groups',
         icon: 'i-lucide-panel-top',
-        run: run('toggleSelectionCollapsed'),
-        disabled: () => target.canToggleSelectionCollapsed?.() === false,
+        run: run('toggleCollapsed'),
+        disabled: hasNothing,
         ...canvasOwned
       },
       {
         id: 'flow.relayout',
-        title: 'Re-layout graph',
+        title: 'Arrange all cards',
         icon: 'i-lucide-layout-dashboard',
-        run: run('reLayout'),
+        run: run('arrange'),
         defaultKeybind: FLOW_KEYBINDS.relayout,
         requiresEditorFocus: true,
         ...canvasOwned
@@ -135,7 +110,7 @@ export function createFlowActionGroups(
         run: run('deleteSelection'),
         defaultKeybind: FLOW_KEYBINDS.delete,
         requiresEditorFocus: true,
-        disabled: () => target.canDeleteSelection?.() === false,
+        disabled: cannotDelete,
         ...canvasOwned
       }
     ]
@@ -183,26 +158,28 @@ export function createFlowActionGroups(
       },
       {
         id: 'flow.expandAll',
-        title: 'Expand all clusters',
+        title: 'Expand all groups',
         icon: 'i-lucide-expand',
-        run: run('expandAll')
+        run: run('expandAll'),
+        ...canvasOwned
       },
       {
         id: 'flow.snap',
         control: 'toggle',
-        pressed: () => target.snapToGrid?.() ?? true,
+        pressed: () => target?.isSnapping() ?? true,
         title: 'Toggle snap to grid',
         icon: 'i-lucide-magnet',
-        run: run('toggleSnapToGrid'),
+        run: run('toggleSnapping'),
         ...canvasOwned
       },
       {
         id: 'flow.nextSearch',
-        title: 'Next search match',
+        title: 'Next card found',
         icon: 'i-lucide-arrow-down',
-        run: run('nextSearchMatch'),
+        run: run('findNext'),
         defaultKeybind: FLOW_KEYBINDS.nextSearch,
-        requiresEditorFocus: true
+        requiresEditorFocus: true,
+        ...canvasOwned
       }
     ]
   }
@@ -212,15 +189,15 @@ export function createFlowActionGroups(
     actions: [
       {
         id: 'flow.search',
-        title: 'Search Flow library',
+        title: 'Find a card',
         icon: 'i-lucide-search',
-        run: run('focusSearch'),
+        run: run('find'),
         defaultKeybind: FLOW_KEYBINDS.search,
         ...editorOnly
       },
       {
         id: 'flow.selectAll',
-        title: 'Select all Flow nodes',
+        title: 'Select all cards',
         icon: 'i-lucide-box-select',
         run: run('selectAll'),
         defaultKeybind: FLOW_KEYBINDS.selectAll,
@@ -237,7 +214,7 @@ export function createFlowActionGroups(
       {
         id: 'flow.minimap',
         control: 'toggle',
-        pressed: () => target.minimapVisible?.() ?? true,
+        pressed: () => target?.hasMinimap() ?? true,
         title: 'Toggle Flow minimap',
         icon: 'i-lucide-map',
         run: run('toggleMinimap'),
@@ -290,32 +267,32 @@ export function createFlowActionGroups(
         run: run('deleteSelection'),
         defaultKeybind: FLOW_KEYBINDS.deleteBackward,
         ...editorOnly,
-        disabled: () => target.canDeleteSelection?.() === false
+        disabled: cannotDelete
       },
       {
         id: 'flow.navigateLeft',
-        title: 'Select the Flow node to the left',
+        title: 'Select the card to the left',
         run: navigate('left'),
         defaultKeybind: FLOW_KEYBINDS.navigateLeft,
         ...editorOnly
       },
       {
         id: 'flow.navigateRight',
-        title: 'Select the Flow node to the right',
+        title: 'Select the card to the right',
         run: navigate('right'),
         defaultKeybind: FLOW_KEYBINDS.navigateRight,
         ...editorOnly
       },
       {
         id: 'flow.navigateUp',
-        title: 'Select the Flow node above',
+        title: 'Select the card above',
         run: navigate('up'),
         defaultKeybind: FLOW_KEYBINDS.navigateUp,
         ...editorOnly
       },
       {
         id: 'flow.navigateDown',
-        title: 'Select the Flow node below',
+        title: 'Select the card below',
         run: navigate('down'),
         defaultKeybind: FLOW_KEYBINDS.navigateDown,
         ...editorOnly
@@ -378,12 +355,7 @@ export function createFlowActionGroups(
       }
     ]
   }
-  const panels = createEditorPanelActionGroup(FLOW_PANEL_DESCRIPTORS, panelState ?? null, {
-    namespace: 'flow',
-    category: 'Flow',
-    controller
-  })
-  return [editing, viewport, commands, panels].map(group => ({
+  return [editing, viewport, commands].map(group => ({
     ...group,
     actions: group.actions.map(action => ({ category: 'Flow', ...action }))
   }))

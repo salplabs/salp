@@ -1,12 +1,12 @@
 import type { EditorView } from '../view/editorView'
-import { connected, connectGpu, type Gpu } from './gpu'
+import { connected, connectGpu, type TextGpu } from './gpu'
 import { GpuSurface } from './gpuSurface'
 
 /** A GPU that fails this soon is broken. One that was fine for longer, for example until the computer slept, is used again. */
 const SHORTEST_LIFE_MS = 10_000
 
 const views = new Set<EditorView>()
-let gpu: Gpu | null = null
+let gpu: TextGpu | null = null
 let isWatching = false
 
 /**
@@ -26,12 +26,12 @@ export function drawWithGpu(view: EditorView): () => void {
   }
 }
 
-function start(next: Gpu | null): void {
+function start(next: TextGpu | null): void {
   // Every view that waited gets here, but the first one starts them all.
   if (!next || next === gpu) return
   gpu = next
   const startedAt = performance.now()
-  void next.device.lost.then(() => {
+  void next.gpu.device.lost.then(() => {
     gpu = null
     for (const view of views) view.setSurface()
     if (performance.now() - startedAt > SHORTEST_LIFE_MS) void connectGpu().then(start)
@@ -40,7 +40,7 @@ function start(next: Gpu | null): void {
   for (const view of views) attach(view, next)
 }
 
-function attach(view: EditorView, to: Gpu): void {
+function attach(view: EditorView, to: TextGpu): void {
   try {
     view.setSurface(new GpuSurface(to))
   } catch (error) {

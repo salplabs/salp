@@ -35,7 +35,7 @@ export function acquireFlowResource(
     const source = acquireDocument(normalizedSource)
     const layout = acquireDocument(FLOW_LAYOUT_FILE, {
       load: readOptionalLayout,
-      revert: async () => (await readOptionalLayout()) ?? '{"version":1,"layouts":{}}\n'
+      revert: async () => (await readOptionalLayout()) ?? ''
     })
     const sourceDocuments = { value: { source: source.resource, layout: layout.resource } }
     const resource = createResourceCollection<FlowResourceState>(

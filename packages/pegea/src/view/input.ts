@@ -192,7 +192,7 @@ export function attachInput(view: EditorView): InputHandler {
   /** Takes over what the browser changed in the row that holds its caret. */
   const readBack = (): Row | undefined => {
     const selection = getSelection()
-    const row = view.rowContaining(selection?.focusNode ?? null)
+    const row = view.rows.holding(selection?.focusNode ?? null)
     if (!selection?.focusNode || !row) return undefined
     const edited = row.element.textContent
     const { text: old } = row

@@ -2,7 +2,7 @@ import { runLanguageQuery, type LanguageQueryConnection } from './languageQuerie
 import { oneShotRequest, type LspRequestConnection } from './lspRequests'
 import type { TransformerComment, TransformerDescriptor } from '@salpland/protocol'
 
-import type { JsonEditorModel, JsonEditorValue } from '@salpland/protocol'
+import type { JsonEditorModel, JsonEditorValue, SchemaReferencePlace } from '@salpland/protocol'
 export type {
   JsonEditorProperty,
   JsonEditorConstraints,
@@ -45,20 +45,55 @@ export async function requestJsonEditorModels(
   options?: { recursive?: boolean; skipValidation?: boolean; beforeIndexed?: boolean }
 ): Promise<Array<JsonEditorModel | null>> {
   if (!pointers.length) return []
-  const result = await runLanguageQuery(
+  let shapes = shapesOf.get(connection)
+  if (!shapes) shapesOf.set(connection, (shapes = new Map()))
+  const kept = new Map(shapes)
+  const answer = await runLanguageQuery(
     connection,
     {
       type: 'jsonEditorModels',
       uri,
       pointers: [...pointers],
       recursive: options?.recursive ?? false,
+      known: [...kept.keys()],
       ...(options?.skipValidation ? { skipValidation: true } : {})
     },
     'jsonEditorModels',
     signal,
     { beforeIndexed: options?.beforeIndexed }
   )
-  return result.models
+  return answer.models.map((model, index) => {
+    const shape = answer.shapes?.[index]
+    if (!shape) return model
+    const known = kept.get(shape) ?? model
+    if (!known) return null
+    kept.set(shape, known)
+    // Those that were used last go last, and the first ones are forgotten.
+    shapes.delete(shape)
+    shapes.set(shape, known)
+    if (shapes.size > MOST_SHAPES) shapes.delete(shapes.keys().next().value!)
+    const pointer = pointers[index]!
+    return known.pointer === pointer ? known : { ...known, pointer }
+  })
+}
+
+/**
+ * What models looked like, by the name that the server gave it. Hundreds of groups in a file have
+ * the same one, which takes 200 KB to describe, so it is only sent once. Whoever derives something
+ * from `properties` can keep it by that list, because all of them share it.
+ */
+const shapesOf = new WeakMap<LanguageQueryConnection, Map<string, JsonEditorModel>>()
+const MOST_SHAPES = 128
+
+/** Every place below a pointer whose schema refers to a kind of name, for example `entity` `event`. */
+export async function requestSchemaReferencePlaces(
+  connection: LanguageQueryConnection,
+  query: { uri: string; pointer: string; kind: string; key: string },
+  signal?: AbortSignal
+): Promise<SchemaReferencePlace[]> {
+  const type = 'schemaReferencePlaces'
+  const result = await runLanguageQuery(connection, { type, ...query }, type, signal)
+  return result.places
 }
 
 /**

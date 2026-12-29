@@ -11,8 +11,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@salpland/catena": "workspace:*",
     "@salpland/editor-json-form": "workspace:*",
     "@salpland/json-source": "workspace:*",
+    "@salpland/pegea": "workspace:*",
     "@salpland/protocol": "workspace:*"
   },
   "devDependencies": {

@@ -1,45 +1,33 @@
-import type { EditorPanelLayoutState } from '~/workbench/panels/editorPanels'
-
-/** What the Visual Editor restores when its tab is reopened or switched back to. */
-export type JsonFormViewState = {
-  expanded: string[]
-  collapsed: string[]
-  selectedPointer: string | null
-  query: string
-  showAllOptional: boolean
-  showKeys: boolean
-  /** The group shown in the main pane. */
-  focus: string
-  /** Outline and settings panel layout. */
-  panels: Partial<EditorPanelLayoutState> | null
+/** What the Visual Editor finds again when its tab is opened the next time. */
+export interface JsonFormViewState {
+  /** The groups that are open, or null for a file that nobody has looked at yet. */
+  readonly open: readonly string[] | null
+  /** The group that a phone shows. */
+  readonly page: string
+  readonly active: string | null
+  readonly scroll: number
+  readonly query: string
+  readonly showAllOptional: boolean
+  readonly showKeys: boolean
 }
 
 const KEY = 'jsonForm'
 
-function strings(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === 'string')
-    : []
-}
+const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 export function jsonFormViewState(
   viewState: Record<string, unknown> | null | undefined
 ): JsonFormViewState {
-  const raw = viewState?.[KEY]
-  const stored =
-    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const { open, page, active, scroll, query, showAllOptional, showKeys } = (viewState?.[KEY] ??
+    {}) as Record<string, unknown>
   return {
-    expanded: strings(stored.expanded),
-    collapsed: strings(stored.collapsed),
-    selectedPointer: typeof stored.selectedPointer === 'string' ? stored.selectedPointer : null,
-    query: typeof stored.query === 'string' ? stored.query : '',
-    showAllOptional: stored.showAllOptional === true,
-    showKeys: stored.showKeys === true,
-    focus: typeof stored.focus === 'string' ? stored.focus : '',
-    panels:
-      stored.panels && typeof stored.panels === 'object' && !Array.isArray(stored.panels)
-        ? (stored.panels as Partial<EditorPanelLayoutState>)
-        : null
+    open: Array.isArray(open) ? open.filter(entry => typeof entry === 'string') : null,
+    page: text(page),
+    active: typeof active === 'string' ? active : null,
+    scroll: Number.isFinite(scroll) ? (scroll as number) : 0,
+    query: text(query),
+    showAllOptional: showAllOptional === true,
+    showKeys: showKeys === true
   }
 }
 

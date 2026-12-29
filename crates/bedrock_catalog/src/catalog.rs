@@ -59,7 +59,7 @@ use thiserror::Error;
 pub use salp_editor_types::{
     BedrockDynamicProperty, BedrockEmbeddedLanguage, BedrockPropertyNamePattern,
     BedrockSchemaConstraints, BedrockSchemaProperty, BedrockSchemaReference, BedrockSchemaValue,
-    EmbeddedMcfunctionLeadingSlash,
+    EmbeddedMcfunctionLeadingSlash, SchemaReferencePlace,
 };
 
 use salp_json::JsonPathSegment;
@@ -1174,6 +1174,8 @@ use metadata_values::{
     ValueIndex,
 };
 mod model_projection;
+mod reference_places;
+mod schema_shape;
 pub use model_projection::BedrockPropertyProjection;
 
 trait RootPropertySink<'s> {
@@ -2736,7 +2738,6 @@ impl BedrockCatalog {
             schema,
             schema_path,
             0,
-            &mut HashSet::new(),
             &mut shape_budget,
             None,
             full,
@@ -2756,7 +2757,6 @@ impl BedrockCatalog {
                 live,
                 schema_path,
                 0,
-                &mut HashSet::new(),
                 &mut 0,
                 None,
                 full,
@@ -2766,15 +2766,9 @@ impl BedrockCatalog {
                 property.do_not_suggest = true;
                 Arc::new(property)
             }
-            None if full => Arc::new(self.schema_property_uncached(
-                name,
-                schema,
-                schema_path,
-                0,
-                &mut HashSet::new(),
-                &mut 0,
-                None,
-            )),
+            None if full => {
+                Arc::new(self.schema_property_uncached(name, schema, schema_path, 0, &mut 0, None))
+            }
             None => Arc::new(self.schema_completion_property_uncached(name, schema, schema_path)),
         }
     }
@@ -2786,7 +2780,6 @@ impl BedrockCatalog {
         schema: Schema<'_>,
         schema_path: &str,
         depth: usize,
-        visited: &mut Visited,
         shape_budget: &mut usize,
     ) -> BedrockSchemaProperty {
         Arc::unwrap_or_clone(self.schema_property_arc_depth_checked(
@@ -2794,7 +2787,6 @@ impl BedrockCatalog {
             schema,
             schema_path,
             depth,
-            visited,
             shape_budget,
             None,
         ))
@@ -2807,7 +2799,6 @@ impl BedrockCatalog {
         schema: Schema<'_>,
         schema_path: &str,
         depth: usize,
-        visited: &mut Visited,
         shape_budget: &mut usize,
         checkpoint: Option<&dyn Fn()>,
     ) -> BedrockSchemaProperty {
@@ -2816,7 +2807,6 @@ impl BedrockCatalog {
             schema,
             schema_path,
             depth,
-            visited,
             shape_budget,
             checkpoint,
         ))
@@ -2829,7 +2819,6 @@ impl BedrockCatalog {
         schema: Schema<'_>,
         schema_path: &str,
         depth: usize,
-        visited: &mut Visited,
         shape_budget: &mut usize,
         checkpoint: Option<&dyn Fn()>,
     ) -> Arc<BedrockSchemaProperty> {
@@ -2838,7 +2827,6 @@ impl BedrockCatalog {
             schema,
             schema_path,
             depth,
-            visited,
             shape_budget,
             checkpoint,
             true,
@@ -2852,7 +2840,6 @@ impl BedrockCatalog {
         schema: Schema<'_>,
         schema_path: &str,
         depth: usize,
-        visited: &mut Visited,
         shape_budget: &mut usize,
         checkpoint: Option<&dyn Fn()>,
         full: bool,
@@ -2898,7 +2885,6 @@ impl BedrockCatalog {
                 live,
                 schema_path,
                 depth,
-                visited,
                 shape_budget,
                 checkpoint,
                 full,
@@ -2914,7 +2900,6 @@ impl BedrockCatalog {
                 schema,
                 schema_path,
                 depth,
-                visited,
                 shape_budget,
                 checkpoint,
             )),
@@ -2983,7 +2968,6 @@ impl BedrockCatalog {
         schema: Schema<'_>,
         schema_path: &str,
         depth: usize,
-        visited: &mut Visited,
         shape_budget: &mut usize,
         checkpoint: Option<&dyn Fn()>,
     ) -> BedrockSchemaProperty {
@@ -3020,7 +3004,6 @@ impl BedrockCatalog {
                     item,
                     &item_path,
                     depth + 1,
-                    &mut HashSet::new(),
                     &mut 0,
                     checkpoint,
                 );
@@ -3033,16 +3016,18 @@ impl BedrockCatalog {
         // Entity component schemas contain large, mutually-referenced
         // unions. Keep recursive editor metadata bounded so requesting
         // the complete component catalog remains interactive.
-        self.collect_recursive_schema_shape(
+        if *shape_budget == 0 {
+            return property;
+        }
+        schema_shape::grow(
+            self,
+            property,
             schema,
             schema_path,
             depth,
-            visited,
-            &mut property,
             shape_budget,
             checkpoint,
-        );
-        property
+        )
     }
 
     /// Item schemas of an array-valued schema: direct `items` (or the first
@@ -3181,122 +3166,6 @@ impl BedrockCatalog {
             {
                 self.collect_embedded_language_rules(branch, schema_path, visited, rules);
             }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn collect_recursive_schema_shape(
-        &self,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        visited: &mut Visited,
-        property: &mut BedrockSchemaProperty,
-        budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
-    ) {
-        if let Some(checkpoint) = checkpoint {
-            checkpoint();
-        }
-        if *budget == 0 || !self.admits_format(schema) {
-            return;
-        }
-        // Count depth-limited leaves too; every descendant shares this budget.
-        *budget -= 1;
-        if depth >= MAX_RECURSIVE_SCHEMA_SHAPE_DEPTH {
-            return;
-        }
-        let required = schema
-            .get("required")
-            .and_then(Schema::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Schema::as_str)
-            .collect::<HashSet<_>>();
-        if let Some(children) = schema.get("properties").and_then(Schema::as_object) {
-            for (name, child_schema) in children {
-                if *budget == 0 {
-                    break;
-                }
-                let mut child_visited = HashSet::new();
-                let mut child = self.schema_property_depth_checked(
-                    name,
-                    child_schema,
-                    schema_path,
-                    depth + 1,
-                    &mut child_visited,
-                    budget,
-                    checkpoint,
-                );
-                child.required = required.contains(name);
-                merge_schema_property(&mut property.properties, child);
-            }
-        }
-        if let Some(items) = schema.get("items").filter(|_| *budget > 0) {
-            let item = match items.as_array() {
-                Some(tuple) => tuple.first(),
-                None => Some(items),
-            };
-            if let Some(item) = item {
-                let mut item_visited = HashSet::new();
-                let child = self.schema_property_depth_checked(
-                    "[]",
-                    item,
-                    schema_path,
-                    depth + 1,
-                    &mut item_visited,
-                    budget,
-                    checkpoint,
-                );
-                property.items = Some(Box::new(child));
-            }
-        }
-        if let Some(reference) = schema.get("$ref").and_then(Schema::as_str) {
-            if let Some((reference_path, reference_id, referenced)) =
-                self.resolve_schema_ref(schema_path, reference)
-            {
-                if visited.insert((reference_id, WHOLE)) {
-                    self.collect_recursive_schema_shape(
-                        referenced,
-                        reference_path,
-                        depth + 1,
-                        visited,
-                        property,
-                        budget,
-                        checkpoint,
-                    );
-                }
-            }
-        }
-        for keyword in ["allOf", "anyOf", "oneOf"] {
-            for branch in schema
-                .get(keyword)
-                .and_then(Schema::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let mut branch_visited = HashSet::new();
-                self.collect_recursive_schema_shape(
-                    branch,
-                    schema_path,
-                    depth + 1,
-                    &mut branch_visited,
-                    property,
-                    budget,
-                    checkpoint,
-                );
-            }
-        }
-        if let Some(Some(branch)) = self.format_branch(schema) {
-            self.collect_recursive_schema_shape(
-                branch,
-                schema_path,
-                depth + 1,
-                &mut HashSet::new(),
-                property,
-                budget,
-                checkpoint,
-            );
         }
     }
 
@@ -4328,7 +4197,7 @@ fn missing_required_root_diagnostics(
             severity: salp_syntax::Severity::Error,
             code: "required".into(),
             instance_path: String::new(),
-            message: format!("missing required property `{name}`."),
+            message: format!("Missing required property `{name}`."),
             help: "Add the required property to this object.".into(),
             fixes: vec![BedrockSchemaFix {
                 title: format!("Add `{name}`"),

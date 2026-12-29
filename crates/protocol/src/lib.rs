@@ -101,7 +101,8 @@ mod world_requests;
 pub use world_requests::*;
 mod world;
 pub use salp_editor_types::{
-    is_image_extension, JsonEditorDiagnostic, JsonEditorModel, IMAGE_EXTENSIONS,
+    is_image_extension, JsonEditorDiagnostic, JsonEditorModel, SchemaReferencePlace,
+    IMAGE_EXTENSIONS,
 };
 pub use world::*;
 
@@ -2019,13 +2020,15 @@ mod editor_model_transport_tests {
         };
         let result = LanguageQueryResult::JsonEditorModels {
             models: vec![Some(std::sync::Arc::new(model.clone())), None],
+            shapes: vec![],
         };
         let wire = serde_json::to_value(result).unwrap();
+        assert!(wire.get("shapes").is_none());
         assert!(wire["models"][0].get("truncated").is_none());
         assert!(wire["models"][0]["properties"][0]
             .get("constraints")
             .is_none());
-        let LanguageQueryResult::JsonEditorModels { models } =
+        let LanguageQueryResult::JsonEditorModels { models, .. } =
             serde_json::from_value(wire).unwrap()
         else {
             panic!("expected editor models");
