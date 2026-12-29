@@ -6,6 +6,7 @@ import type { EditorPanels, EditorSearchModel } from '../../app/workbench/codeEd
 const options = [
   { key: 'matchesCase', label: 'Match case', icon: 'case-sensitive' },
   { key: 'wholeWord', label: 'Match whole word', icon: 'whole-word' },
+  { key: 'inSelection', label: 'Find in selection', icon: 'square-dashed' },
   { key: 'isRegex', label: 'Use regex', icon: 'regex' }
 ] as const
 
@@ -80,6 +81,7 @@ export function CodeSearch(props: { panels: EditorPanels; model: EditorSearchMod
                       icon={option().icon}
                       label={option().label}
                       size="2xs"
+                      disabled={option().key === 'inSelection' && !props.model.hasSelection}
                       pressed={!!props.model.query[option().key]}
                       onPressedChange={pressed =>
                         props.panels.setQuery({ [option().key]: pressed })
@@ -144,6 +146,13 @@ export function CodeSearch(props: { panels: EditorPanels; model: EditorSearchMod
               size="sm"
               class="min-w-0 flex-1"
               inputProps={{ spellcheck: false }}
+            />
+            <ToolbarToggleButton
+              icon="case-sensitive"
+              label="Preserve case"
+              size="2xs"
+              pressed={!!props.model.query.preserveCase}
+              onPressedChange={preserveCase => props.panels.setQuery({ preserveCase })}
             />
             <ToolbarButton
               icon="replace"

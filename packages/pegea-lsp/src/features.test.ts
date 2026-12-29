@@ -5,6 +5,7 @@ import {
   EditorView,
   mainRange,
   MarkBuffer,
+  type MarkSet,
   plainText,
   singleSelection,
   typeText
@@ -546,7 +547,11 @@ it('keeps its rows while the browser scrolls beyond the ends', async () => {
 
 it('says a problem and its help once, and stays while the pointer comes to it', async () => {
   const quickFix = vi.fn()
-  const { features, server, view } = await open(`{ "a": 1 }${'\n'.repeat(99)}`, { quickFix })
+  const { features, server, view } = await open(`{ "a": 1 }${'\n'.repeat(99)}`, {
+    quickFix,
+    caret: 3,
+    capabilities: { codeActionProvider: true }
+  })
   const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
   server.notify('textDocument/publishDiagnostics', {
     uri: URI,
@@ -554,6 +559,11 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
       { range, message: 'Expected `,` here.', code: 'std/json/syntax', data: { help: 'Add `,`.' } }
     ]
   })
+  await vi.advanceTimersByTimeAsync(200)
+  server.answer('textDocument/codeAction', [
+    { title: 'Fix', kind: 'quickfix', command: { title: 'Fix', command: 'fix' } }
+  ])
+  await vi.advanceTimersByTimeAsync(1)
   const show = async () => {
     const isShown = features.hover.showAt(3)
     server.answer('textDocument/hover', null)
@@ -596,4 +606,285 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
   view.scrollToLine(50)
   view.flush()
   expect(popup.isConnected && !popup.hidden).toBe(false)
+})
+
+it('bounds translation windows, cancels obsolete scrolls and leaves swatches alone', async () => {
+  const { server, view } = await open('entry\n'.repeat(5000), {
+    caret: 0,
+    capabilities: { colorProvider: true }
+  })
+  const method = 'textDocument/inlayHint'
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.line).toBeLessThan(170)
+  view.scrollToLine(1200)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  const range = server.last(method).range
+  expect(range.start.line).toBeGreaterThan(1100)
+  expect(range.end.line - range.start.line).toBeLessThan(170)
+  expect(server.methods().filter(m => m === 'textDocument/documentColor')).toHaveLength(1)
+  expect(server.methods()).toContain('$/cancelRequest')
+  server.answer(
+    method,
+    Array.from({ length: 1000 }, (_, i) => ({
+      position: { line: 1200, character: i % 4 },
+      label: 'hello'
+    }))
+  )
+  await vi.advanceTimersByTimeAsync(20)
+  expect(view.rows.labels[0]!.length).toBe(512)
+})
+
+it('keeps huge folded gaps and clipped tails out of translation requests', async () => {
+  const { server, view } = await open('a\n'.repeat(5000) + 'x'.repeat(100000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  view.fold(0, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.line).toBe(0)
+  server.answer(method, [{ position: { line: 0, character: 0 }, label: 'first' }])
+  await vi.advanceTimersByTimeAsync(5)
+  expect(server.last(method).range.start.line).toBe(4901)
+  server.answer(method, [{ position: { line: 4901, character: 0 }, label: 'last' }])
+  await vi.advanceTimersByTimeAsync(5)
+  expect(view.rows.labels[0]!.labels.map(l => l.text)).toEqual([' first', ' last'])
+  view.scrollToLine(5000)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.character).toBeLessThanOrEqual(65536)
+})
+
+it('bounds retained translation text across labels and tooltips', async () => {
+  const { server, view } = await open('entry')
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer('textDocument/inlayHint', [
+    { position: { line: 0, character: 2 }, label: 'a'.repeat(50000), tooltip: 'b'.repeat(50000) }
+  ])
+  await vi.advanceTimersByTimeAsync(30)
+  const label = view.rows.labels[0]!.labels[0]!
+  expect(label.text.length + label.title!.length).toBe(65536)
+})
+
+it('drops mapped labels once a file grows past the server limit', async () => {
+  const { model, server, view, features } = await open('entry', { caret: 0 })
+  await vi.advanceTimersByTimeAsync(60)
+  const method = 'textDocument/inlayHint'
+  server.answer(method, [{ position: { line: 0, character: 2 }, label: 'hi' }])
+  await vi.advanceTimersByTimeAsync(20)
+  expect(view.rows.labels[0]!.length).toBe(1)
+  model.edit({ changes: [{ from: 5, to: 5, insert: model.text.create('x'.repeat(4_000_000)) }] })
+  await vi.advanceTimersByTimeAsync(450)
+  expect(view.rows.labels[0]!.length).toBe(0)
+  features.dispose()
+  view.dispose()
+  model.dispose()
+})
+
+it('does not ask again for lines that only wrap while they scroll into view', async () => {
+  const { server, view } = await open('word '.repeat(60).concat('\n').repeat(400), { caret: 0 })
+  view.setOptions({ wraps: true })
+  view.flush()
+  const asked = () => server.methods().filter(m => m === 'textDocument/inlayHint').length
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer('textDocument/inlayHint', [])
+  await vi.advanceTimersByTimeAsync(20)
+  const before = asked()
+  for (let line = 5; line <= 30; line += 5) {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(60)
+  }
+  expect(asked()).toBe(before)
+})
+
+it('asks for lines that come back when they are unfolded', async () => {
+  const { server, view } = await open('a\n'.repeat(5000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  view.fold(0, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer(method, [])
+  await vi.advanceTimersByTimeAsync(5)
+  server.answer(method, [])
+  await vi.advanceTimersByTimeAsync(20)
+  view.unfoldAll()
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.start.line).toBe(0)
+  expect(server.last(method).range.end.line).toBeGreaterThan(20)
+})
+
+it('keeps the colors on both sides of a fold when there are too many', async () => {
+  const { server, view, features } = await open('a\n'.repeat(5000), {
+    languageId: 'javascript',
+    caret: 0
+  })
+  const method = 'textDocument/semanticTokens/range'
+  const { colors } = (features as unknown as { colors: { colors: MarkSet } }).colors
+  // Colors of lines that were visible before.
+  const old = Array.from({ length: 4000 }, (_, index) => 2 * (index + 500))
+  const starts = Int32Array.from([...old, ...old, ...old].toSorted((a, b) => a - b)).subarray(
+    0,
+    9960
+  )
+  colors.set(
+    starts,
+    starts.map(from => from + 1),
+    starts.map(() => 1)
+  )
+  view.fold(1, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  const { line } = server.last(method).range.end
+  expect(line).toBe(1)
+  server.answer(method, { data: [0, 0, 1, 0, 0] })
+  await vi.advanceTimersByTimeAsync(5)
+  const many = Array.from({ length: 60 }, (_, index) => [index ? 1 : 4902, 0, 1, 0, 0]).flat()
+  server.answer(method, { data: many })
+  await vi.advanceTimersByTimeAsync(20)
+  const found = new MarkBuffer()
+  colors.collect(0, 2, found)
+  expect(found.length).toBe(1)
+})
+
+it('asks again for hints that there was no room for', async () => {
+  const { server, view } = await open('entry\n'.repeat(5000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  const asked = () => server.methods().filter(name => name === method).length
+  await vi.advanceTimersByTimeAsync(60)
+  const answer = async (perLine: number) => {
+    const { start, end } = server.last(method).range
+    const hints = Array.from({ length: (end.line - start.line) * perLine }, (_, index) => ({
+      position: { line: start.line + Math.floor(index / perLine), character: index % perLine },
+      label: 'hi'
+    }))
+    server.answer(method, hints)
+    await vi.advanceTimersByTimeAsync(60)
+  }
+  const scrollTo = async (line: number) => {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  await answer(1)
+  let before = asked()
+  await scrollTo(20)
+  expect(asked()).toBe(before)
+  await scrollTo(1000)
+  await answer(5)
+  before = asked()
+  // Without scrolling, there is nothing more to ask for.
+  view.flush()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(asked()).toBe(before)
+  await scrollTo(1030)
+  expect(asked()).toBe(before + 1)
+})
+
+it('cycles mirrored snippet choices and resolves only local filename variables', async () => {
+  const { model, features, press } = await open('')
+  features.snippets.insert(
+    [{ from: 0, to: 0 }],
+    '${1|foo,bar|} $1 $TM_FILENAME ${TM_FILENAME_BASE} $CLIPBOARD'
+  )
+  expect(model.text.toString()).toBe('foo foo a.json a ')
+  expect(press('ArrowDown', { altKey: true })).toBe(true)
+  expect(model.text.toString()).toBe('bar bar a.json a ')
+  expect(press('Tab')).toBe(true)
+  features.dispose()
+})
+
+it('mirrors a temporary name in a single notification, tracks the second caret and undoes both', async () => {
+  const { model, server, press } = await open('t.foo=1;return t.foo;', {
+    caret: 20,
+    linkedEditing: true,
+    capabilities: { linkedEditingRangeProvider: true }
+  })
+  const link = async () => {
+    await vi.advanceTimersByTimeAsync(200)
+    server.answer('textDocument/linkedEditingRange', {
+      ranges: [2, 17].map(character => ({
+        start: { line: 0, character },
+        end: { line: 0, character: character + 3 }
+      }))
+    })
+    await vi.advanceTimersByTimeAsync(1)
+  }
+  await link()
+  typeText(model, 'x')
+  expect(model.text.toString()).toBe('t.foox=1;return t.foox;')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(mainRange(model.selection).head).toBe(22)
+  expect(server.texts.get(URI)).toBe(model.text.toString())
+  expect(server.methods().filter(m => m === 'textDocument/didChange')).toHaveLength(1)
+  model.undo()
+  expect(model.text.toString()).toBe('t.foo=1;return t.foo;')
+  await link()
+  expect(press('Escape')).toBe(true)
+  typeText(model, 'y')
+  expect(model.text.toString()).toBe('t.foo=1;return t.fooy;')
+})
+
+it('keeps collapsed ranges when refreshing and cancels a stale highlight', async () => {
+  const { model, view, server } = await open('foo\na\nb\nc', {
+    caret: 1,
+    capabilities: { foldingRangeProvider: true, documentHighlightProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(190)
+  server.answer('textDocument/foldingRange', [{ startLine: 0, endLine: 2 }])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(view.foldableBelow(0)).toBe(2)
+  view.toggleFold(0)
+  const id = server.sent.find(m => m.method === 'textDocument/documentHighlight')!.id
+  model.select(singleSelection(2))
+  expect(server.last('$/cancelRequest')).toEqual({ id })
+  typeText(model, 'z')
+  await vi.advanceTimersByTimeAsync(460)
+  server.answer('textDocument/foldingRange', [])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(view.layout.hiddenBelow(0)).toBe(2)
+})
+
+it('offers no fix when a server returns disabled actions, refactors or empty edits', async () => {
+  const { features, server } = await open('a', {
+    caret: 0,
+    quickFix: vi.fn(),
+    capabilities: { codeActionProvider: true }
+  })
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+  server.notify('textDocument/publishDiagnostics', {
+    uri: URI,
+    diagnostics: [{ range, message: 'Oops' }]
+  })
+  await vi.advanceTimersByTimeAsync(200)
+  server.answer('textDocument/codeAction', [
+    {
+      title: 'Fix',
+      disabled: { reason: 'unavailable' },
+      command: { title: 'Fix', command: 'fix' }
+    },
+    { title: 'Refactor', kind: 'refactor', command: { title: 'Extract', command: 'extract' } },
+    { title: 'Empty', kind: 'quickfix', edit: { changes: { [URI]: [] } } }
+  ])
+  const shown = features.hover.showAt(0)
+  server.answer('textDocument/hover', null)
+  await shown
+  expect(document.querySelector('.salp-hover')!.textContent).not.toContain('Quick fix')
+})
+
+it('expands a selection then restores its direction and exact range', async () => {
+  const { features, model, server } = await open('abc d', {
+    capabilities: { selectionRangeProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(1)
+  model.select(singleSelection(2, 1))
+  const selected = features.local!.select(true)
+  server.answer('textDocument/selectionRange', [
+    { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } }
+  ])
+  await selected
+  expect(model.selection).toEqual(singleSelection(0, 3))
+  await features.local!.select(false)
+  expect(model.selection).toEqual(singleSelection(2, 1))
 })

@@ -668,6 +668,62 @@ impl BedrockProjectIndex {
             })
     }
 
+    /// Only rows in this file. The row number is valid until the file changes.
+    pub fn lens_places(&self, path: &str, mut visit: impl FnMut(u32, &str, &str)) {
+        let Some(entry) = self.lightning.get(path) else {
+            return;
+        };
+        let tables = group_tables();
+        for (i, row) in entry.rows().enumerate() {
+            if row.cache_key == "identifier"
+                && tables
+                    .lookup(&entry.file_type, row.cache_key)
+                    .is_some_and(|n| tables.declarations[n])
+            {
+                visit(i as u32, row.path, row.value);
+            }
+        }
+    }
+
+    pub fn lens_symbol(&self, path: &str, at: u32) -> Option<TypedSymbol> {
+        let entry = self.lightning.get(path)?;
+        let row = entry.row(at as usize)?;
+        let tables = group_tables();
+        let node = tables.lookup(&entry.file_type, row.cache_key)?;
+        tables.declarations[node].then(|| TypedSymbol {
+            group: tables.group[node],
+            value: row.value.to_string(),
+        })
+    }
+
+    /// The inverted index already stores each matching row number. Counting
+    /// does not load the referencing files or build a list of locations.
+    pub fn lens_count(&self, path: &str, at: u32) -> Option<u32> {
+        let entry = self.lightning.get(path)?;
+        let row = entry.row(at as usize)?;
+        let tables = group_tables();
+        let node = tables.lookup(&entry.file_type, row.cache_key)?;
+        if !tables.declarations[node] || self.may_change_file(path) {
+            return None;
+        }
+        let mut count = 0;
+        for &n in tables.nodes_in_group(tables.group[node]) {
+            let i = n as usize;
+            if tables.declarations[i] {
+                continue;
+            }
+            let kind = &tables.file_types[i];
+            if self.may_change(kind) {
+                return None;
+            }
+            let key = &tables.cache_keys[i];
+            for (_, source) in self.lightning.entries_with_value(kind, key, row.value) {
+                count += source.rows_with_value(key, row.value).len() as u32;
+            }
+        }
+        Some(count)
+    }
+
     /// The file type the index classified `path` as.
     pub fn file_type(&self, path: &str) -> Option<&str> {
         self.lightning

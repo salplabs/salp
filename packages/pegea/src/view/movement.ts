@@ -1,4 +1,4 @@
-import { moveSelection } from '../model/commands'
+import { moveSelection, characterAt } from '../model/commands'
 import type { SelectionRange } from '../model/selection'
 import { columnAt, offsetAt } from '../text/columns'
 import type { EditorView } from './editorView'
@@ -28,13 +28,14 @@ export function moveByRows(
   const { model, layout, tabSize } = view
   const { text } = model
   const { ranges } = model.selection
+  const indent = (line: number, segment: number) => (segment && view.breaksOf(line)?.indent) || 0
   const columnOf = ({ head }: SelectionRange) => {
     const line = text.lineAt(head)
     const segment = view.segmentOf(line, head - text.lineStart(line))
     const row = rowText(view, line, segment)
     return head - row.from > row.text.length
       ? head - row.from
-      : columnAt(row.text, head - row.from, tabSize)
+      : indent(line, segment) + columnAt(row.text, head - row.from, tabSize)
   }
   const aims = goals?.length === ranges.length ? goals : ranges.map(columnOf)
   const lastSegment = (line: number) =>
@@ -64,14 +65,14 @@ export function moveByRows(
       if (line >= text.lines) return text.length
     }
     const row = rowText(view, line, segment)
-    const aim = aims[index]!
+    const aim = Math.max(0, aims[index]! - indent(line, segment))
     const offset =
       aim > row.text.length * tabSize && row.text.length > LONGEST_WHOLE_LINE
         ? Math.min(aim, text.lineEnd(line) - row.from)
         : offsetAt(row.text, aim, tabSize)
     // The end of a wrapped row is the start of the next one.
     const isWrapEnd = offset === row.text.length && offset > 0 && segment < lastSegment(line)
-    return row.from + offset - Number(isWrapEnd)
+    return row.from + (isWrapEnd ? characterAt(row.text, offset - 1)[0] : offset)
   })
   return model.selection.ranges.length === aims.length ? aims : []
 }

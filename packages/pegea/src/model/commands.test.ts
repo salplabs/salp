@@ -200,3 +200,10 @@ it('finds the whole character at an offset', () => {
     [line.length, line.length]
   ])
 })
+
+it('rebases multiline paste at indentation without changing inline paste', () => {
+  expect(after('  |', model => pasteText(model, '    first\n      next\n    last'))).toBe(
+    '  first\n    next\n  last|'
+  )
+  expect(after('x|', model => pasteText(model, 'a\nb'))).toBe('xa\nb|')
+})

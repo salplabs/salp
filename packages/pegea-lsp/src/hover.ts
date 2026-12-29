@@ -1,7 +1,7 @@
 import { wordAt, type EditorView, type Update } from '@salpland/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
-import type { FileDiagnostics, Problem } from './diagnostics'
+import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument } from './documents'
 import { Popup } from './popup'
 import { offsetOf, positionOf } from './positions'
@@ -12,16 +12,6 @@ const REST = 300
 const GRACE = 300
 /** A hand is not steady, so a single move the other way does not count yet. */
 const JITTER = 80
-const SEVERITIES = ['error', 'warning', 'info', 'hint']
-/** A cross or an exclamation mark in a circle, a triangle, and a dot in a circle. */
-const CIRCLE = 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z'
-const ICONS = [
-  `${CIRCLE}M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4`,
-  'M8 2 1.6 13.5h12.8ZM8 6.5v3.2M8 11.6v.1',
-  `${CIRCLE}M8 7.4v3.8M8 4.8v.1`,
-  `${CIRCLE}M8 7.4v3.8M8 4.8v.1`
-]
-
 /** Something that the application adds to what the server says. */
 export interface HoverSection {
   readonly from: number
@@ -38,6 +28,7 @@ export interface HoverHost {
   renderMarkup(content: lsp.Hover['contents']): Promise<HTMLElement>
   sections?(position: number): Promise<readonly HoverSection[]> | readonly HoverSection[]
   /** Offers to fix a problem. */
+  confirmed?(from: number, to: number): boolean
   quickFix?(from: number, to: number): void
   openPage(url: string): void
   openLocations(locations: readonly lsp.Location[]): void
@@ -257,11 +248,12 @@ export class ServerHover implements HoverSource {
       this.host.renderMarkup(content)
     )
     // What the application adds on top is about this moment. Problems come before the rest.
-    const parts = [
-      ...own.elements,
-      ...problems.map(problem => this.renderProblem(problem)),
-      ...(own.explanation ? [own.explanation] : [])
-    ]
+    const parts = own.elements
+    if (problems.length) {
+      const { renderProblem } = await import('./details')
+      for (const problem of problems) parts.push(renderProblem(this.host, this.hide, problem))
+    }
+    if (own.explanation) parts.push(own.explanation)
     const range = answer?.range
     const from = range ? offsetOf(text, range.start) : Infinity
     const to = range ? offsetOf(text, range.end) : 0
@@ -275,80 +267,6 @@ export class ServerHover implements HoverSource {
       }
     return { from: place.from, to: place.to, parts }
   }
-
-  private renderProblem({ from, to, diagnostic }: Problem): HTMLElement {
-    const { host } = this
-    const { message, severity = 1, source, code, codeDescription, relatedInformation } = diagnostic
-    const element = document.createElement('div')
-    element.className = 'salp-popup-problem'
-    const add = (tag: string, text: string, className = '') => {
-      const part = document.createElement(tag)
-      part.textContent = text
-      part.className = className
-      element.append(part)
-      return part
-    }
-    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    icon.setAttribute('viewBox', '0 0 16 16')
-    icon.setAttribute('aria-label', SEVERITIES[severity - 1]!)
-    icon.innerHTML = `<path d="${ICONS[severity - 1]!}"/>`
-    icon.style.color = `var(--salp-code-${SEVERITIES[severity - 1]!})`
-    element.append(icon)
-    addWithCode(
-      add('p', ''),
-      typeof message === 'string' ? message : (message as { value: string }).value
-    )
-    const { help } = (diagnostic.data ?? {}) as { help?: unknown }
-    if (typeof help === 'string' && help.trim()) addWithCode(add('p', '', 'salp-popup-help'), help)
-    for (const { location, message: text } of relatedInformation ?? []) {
-      const { uri, range } = location
-      const name = decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1))
-      const line = add('p', '')
-      const button = document.createElement('button')
-      button.textContent = `${name}:${range.start.line + 1}:${range.start.character + 1}`
-      button.onclick = () => host.openLocations([location])
-      line.append(button, ` ${text}`)
-    }
-    const footer = add('div', '', 'salp-popup-footer')
-    if (host.quickFix) {
-      const button = document.createElement('button')
-      button.textContent = 'Quick fix'
-      button.onclick = () => {
-        this.hide()
-        host.quickFix!(from, to)
-      }
-      footer.append(button)
-    }
-    const href = codeDescription?.href
-    if (href && /^https?:/i.test(href)) {
-      const button = document.createElement('button')
-      button.textContent = 'Documentation'
-      button.onclick = () => host.openPage(href)
-      footer.append(button)
-    }
-    // The name of a rule starts with where it comes from, a number does not.
-    const isRule = typeof code === 'string' && code.includes('/')
-    const origin = isRule ? code : [source, code].filter(part => part !== undefined).join(' ')
-    if (origin) {
-      const name = document.createElement('span')
-      name.className = 'salp-popup-source'
-      name.textContent = origin
-      footer.append(name)
-    }
-    if (!footer.childNodes.length) footer.remove()
-    return element
-  }
-}
-
-/** Shows what is between backticks as code. */
-function addWithCode(element: HTMLElement, text: string): void {
-  text.split(/`([^`\n]+)`/).forEach((part, index) => {
-    if (index % 2) {
-      const code = document.createElement('code')
-      code.textContent = part
-      element.append(code)
-    } else if (part) element.append(part)
-  })
 }
 
 /** Only shows what the application knows, for an editor without a server. */

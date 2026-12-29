@@ -1,5 +1,7 @@
+import { Popup } from './popup'
 import {
   createSelection,
+  replaceSelections,
   defineColor,
   defineMark,
   mapPosition,
@@ -19,6 +21,7 @@ import {
 
 /** Places in a text where the user goes on typing, ordered by their tab stop. The last one is `$0`. */
 interface Fields {
+  readonly choices?: (string[] | undefined)[]
   readonly stop: number[]
   readonly from: number[]
   readonly to: number[]
@@ -43,17 +46,17 @@ const NUMBER = /\d+/y
  * which becomes its first choice. A variable becomes its default. Without a `$0`, the last stop is
  * at the end.
  */
-export function parseSnippet(template: string): Snippet {
+export function parseSnippet(template: string, filename = ''): Snippet {
   if (!template.includes('$') && !template.includes('\\'))
     return { text: template, stops: 1, stop: [0], from: [template.length], to: [template.length] }
   const defaults = new Map<number, string>()
-  let parsed = new SnippetParser(template, defaults).parse()
+  let parsed = new SnippetParser(template, defaults, filename).parse()
   // A stop can repeat before the place that has its text. Then the text is known from now on.
   for (const { number, from, to } of parsed.found)
     if (number && to > from && !defaults.has(number))
       defaults.set(number, parsed.text.slice(from, to))
   if (parsed.found.some(({ number, from, to }) => from === to && defaults.has(number)))
-    parsed = new SnippetParser(template, defaults).parse()
+    parsed = new SnippetParser(template, defaults, filename).parse()
 
   const { text, found } = parsed
   if (!found.some(({ number }) => number === 0))
@@ -67,6 +70,7 @@ export function parseSnippet(template: string): Snippet {
   return {
     text,
     stops: order.length,
+    choices: parsed.options && order.map(n => parsed.options!.get(n)),
     stop: fields.map(({ stop }) => stop),
     from: fields.map(({ from }) => from),
     to: fields.map(({ to }) => to)
@@ -76,11 +80,13 @@ export function parseSnippet(template: string): Snippet {
 class SnippetParser {
   text = ''
   readonly found: Placeholder[] = []
+  options?: Map<number, string[]>
   private at = 0
 
   constructor(
     private readonly template: string,
-    private readonly defaults: ReadonlyMap<number, string>
+    private readonly defaults: ReadonlyMap<number, string>,
+    private readonly filename: string
   ) {}
 
   parse(): this {
@@ -106,34 +112,50 @@ class SnippetParser {
     }
   }
 
+  private variable(key: string) {
+    return key === 'TM_FILENAME'
+      ? this.filename
+      : key === 'TM_FILENAME_BASE'
+        ? this.filename.replace(/(?!^)\.[^.]*$/, '')
+        : ''
+  }
   private readStop(): void {
     const { template, defaults } = this
     const from = this.text.length
     const plain = this.match(NUMBER)
     if (plain !== undefined) return this.add(Number(plain), from, defaults.get(Number(plain)))
     if (template[this.at] !== '{') {
-      if (this.match(VARIABLE) === undefined) this.text += '$'
+      const key = this.match(VARIABLE)
+      this.text += key === undefined ? '$' : this.variable(key)
       return
     }
     this.at++
     const digits = this.match(NUMBER)
-    if (digits === undefined && this.match(VARIABLE) === undefined) {
+    const key = digits === undefined ? this.match(VARIABLE) : undefined
+    if (digits === undefined && key === undefined) {
       this.text += '${'
       return
     }
     const number = digits === undefined ? undefined : Number(digits)
     let text: string | undefined
+    const count = this.found.length
     if (template[this.at] === ':') {
       this.at++
       this.read(true)
     } else if (template[this.at] === '|') {
       const end = template.indexOf('|}', this.at)
       const choices = template.slice(this.at + 1, end < 0 ? undefined : end)
-      text = choices.split(/(?<!\\),/)[0]!.replace(/\\(.)/g, '$1')
+      const items = choices.split(/(?<!\\),/).map(s => s.replace(/\\(.)/g, '$1'))
+      text = items[0]
+      if (number !== undefined) (this.options ??= new Map()).set(number, items)
       this.at = end < 0 ? template.length : end + 1
     } else if (number !== undefined) text = defaults.get(number)
     if (template[this.at] === '}') this.at++
     if (number !== undefined) this.add(number, from, text)
+    else if (key && this.variable(key)) {
+      this.text = this.text.slice(0, from) + this.variable(key)
+      this.found.length = count
+    }
   }
 
   private add(number: number, from: number, text = ''): void {
@@ -195,7 +217,11 @@ export class Snippets {
   private readonly fields = new MarkSet()
   private readonly cleanups: (() => void)[]
 
-  constructor(private readonly view: EditorView) {
+  private picker?: Popup
+  constructor(
+    private readonly view: EditorView,
+    private readonly uri = ''
+  ) {
     this.cleanups = [view.showMarks(this.fields), view.model.subscribe(this.updated)]
   }
 
@@ -204,6 +230,7 @@ export class Snippets {
   }
 
   dispose(): void {
+    this.picker?.dispose()
     for (const cleanup of this.cleanups) cleanup()
   }
 
@@ -219,9 +246,25 @@ export class Snippets {
   ): boolean {
     const { model, indentUnit } = this.view
     const { text } = model
-    const parsed = parseSnippet(template.replace(/\r\n?/g, '\n'))
+    let filename = ''
+    if (template.includes('TM_FILENAME')) {
+      filename = this.uri.split(/[?#]/, 1)[0]!.split('/').pop()!
+      try {
+        filename = decodeURIComponent(filename)
+      } catch {
+        /* Keep the literal filename. */
+      }
+    }
+    const parsed = parseSnippet(template.replace(/\r\n?/g, '\n'), filename)
     const changes = [...(options.others ?? [])]
-    const session: Session = { stops: parsed.stops, active: 0, stop: [], from: [], to: [] }
+    const session: Session = {
+      choices: parsed.choices,
+      stops: parsed.stops,
+      active: 0,
+      stop: [],
+      from: [],
+      to: []
+    }
     for (const { from, to } of places) {
       const lineStart = text.lineStart(text.lineAt(from))
       const indent = /^[ \t]*/.exec(text.slice(lineStart, Math.min(from, lineStart + 256)))![0]
@@ -296,9 +339,43 @@ export class Snippets {
     if (hasMoved || this.sessions.length < length) this.show()
   }
 
+  choose(direction: number) {
+    const session = this.sessions.at(-1)
+    const items = session?.choices?.[session.active]
+    if (!session || !items) return false
+    const { model } = this.view
+    const selection = selectionAt(session, session.active)
+    const { anchor, head } = selection.ranges[0]!
+    const index = items.indexOf(model.text.slice(anchor, head))
+    model.select(selection)
+    replaceSelections(model, () => ({
+      insert: items[(index + direction + items.length) % items.length]!
+    }))
+    model.select(selectionAt(session, session.active))
+    return true
+  }
   private show(): void {
+    this.picker?.hide()
     const session = this.sessions.at(-1)
     if (!session) return this.fields.clear()
+    const items = session.choices?.[session.active]
+    if (items) {
+      const picker = (this.picker ??= new Popup(this.view))
+      const select = document.createElement('select')
+      select.setAttribute('aria-label', 'Snippet choice')
+      select.style.cssText = 'font:inherit;background:inherit;color:inherit;padding:5px'
+      const { anchor, head } = selectionAt(session, session.active).ranges[0]!
+      for (const item of items) select.add(new Option(item, item))
+      select.value = this.view.model.text.slice(anchor, head)
+      select.onchange = () => {
+        const index = items.indexOf(this.view.model.text.slice(anchor, head))
+        this.choose(select.selectedIndex - index)
+        this.view.focus()
+      }
+      picker.element.classList.add('salp-popup-text')
+      picker.element.replaceChildren(select)
+      picker.show(anchor, false)
+    }
     // Empty stops and the last one are not visible.
     const shown = session.from
       .map((_, field) => field)

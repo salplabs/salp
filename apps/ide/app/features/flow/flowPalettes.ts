@@ -1,5 +1,6 @@
-import { isRight, kindOf, leftPin, NONE, rightPin } from '@salpland/catena/graph'
+import { FRAME, isRight, kindOf, leftPin, NONE, rightPin } from '@salpland/catena/graph'
 import {
+  DEFAULTS,
   EVENT,
   EVENT_IN,
   FIRE,
@@ -12,6 +13,7 @@ import {
   type Point,
   type Question
 } from '@salpland/editor-flow'
+import { shortKey } from './flowNames'
 import type { FlowPane } from './flowPane'
 import {
   componentSections,
@@ -35,7 +37,8 @@ const CARD_ICONS = [
 
 /**
  * What can be added on the canvas, or connected to a pin. Everything a wire could reach comes
- * first, so the list also connects cards that are far away, and without a mouse.
+ * first, so the list also connects cards that are far away, and without a mouse. A pin of a frame
+ * also offers what can go into that frame.
  */
 export function addPalette(
   pane: FlowPane,
@@ -46,6 +49,7 @@ export function addPalette(
   const { graph } = pane.flow
   const types = pin === NONE ? ~0 : pane.legalTypes(pin)
   const isOut = pin !== NONE && isRight(pin)
+  if (pin !== NONE && !isOut && !pane.actions.canTarget(pin)) return []
   const wantsEvent = pin === NONE || (isOut ? (types >> EVENT_IN) & 1 : (types >> RESPOND) & 1)
   const wantsGroup = pin === NONE || (isOut && (types >> GROUP_IN) & 1)
   const sections: PaletteSection[] = []
@@ -79,27 +83,80 @@ export function addPalette(
       items: events.map(event => ({
         id: `event ${event}`,
         label: event,
+        detail: 'Built-in event',
         icon: EVENT_ICON,
         run: () => pane.addNamed('events', event, place)
       }))
     })
   }
-  if (pin === NONE) {
-    const { favorites, recent } = pane.state.value
-    const components = pane.catalogs.catalog.value.components.map(({ name: component, value }) => ({
-      id: `component ${component}`,
-      label: component.replace(/^minecraft:/, ''),
-      icon: COMPONENT_ICON,
-      component,
-      run: () => pane.addComponent(component, value, place)
-    }))
-    sections.push(...componentSections(components, favorites, recent))
+  const owner = pin === NONE ? NONE : graph.nodeOfRow(pin >> 1)
+  const frame = owner !== NONE && graph.hasFlag(owner, FRAME) ? owner : NONE
+  if (pin === NONE || frame !== NONE) sections.push(...components(pane, frame, place))
+  else if (!isOut && graph.pinType(pin) === EVENT_IN) {
+    const event = pane.title(owner)
+    const question: Question = { kind: 'component', node: pane.frameFor(place), event }
+    sections.push(newTriggers(pane, question, 'New trigger'))
   }
-  const found = searchPalette(sections, query)
   // Making something new is the first thing on an empty canvas, and the last thing after a search.
   const creation: PaletteSection = { id: 'new', label: 'New', items: made }
-  if (!made.length || (query.trim() && !name)) return found
-  return query.trim() ? [...found, creation] : [creation, ...found]
+  const canCreate = made.length > 0 && (!query.trim() || !!name)
+  if (!canCreate) return searchPalette(sections, query)
+  return query.trim()
+    ? searchPalette(sections, query, creation)
+    : [creation, ...searchPalette(sections, query)]
+}
+
+/** All components: for a frame, those it does not have yet, or else for the place they go to. */
+function components(pane: FlowPane, frame: number, place: Point): PaletteSection[] {
+  const { flow, catalogs, state } = pane
+  const { slots, components: known } = catalogs.catalog.value
+  const container = frame === NONE ? NONE : flow.entryOf(frame)
+  const items: PaletteItem[] = []
+  for (const { name, value, words } of known) {
+    if (container !== NONE && flow.tape.named(container, name) !== NONE) continue
+    items.push({
+      id: `component ${name}`,
+      label: pane.naming.component(name),
+      detail: detailOf(pane, name, slots?.has(name) ? 'Can trigger events' : ''),
+      words,
+      icon: COMPONENT_ICON,
+      component: name,
+      run: () => pane.addComponent(name, value, place, frame)
+    })
+  }
+  const { favorites, recent } = state.value
+  const isGroup = frame !== NONE && kindOf(flow.graph.look[frame * 2]!) !== DEFAULTS
+  return componentSections(items, favorites, recent, isGroup ? ` in ${pane.title(frame)}` : '')
+}
+
+/** The key of a component, unless it is called that already, and more about it. */
+const detailOf = (pane: FlowPane, component: string, more = ''): string | undefined =>
+  [pane.state.value.showsKeys ? '' : shortKey(component), more].filter(Boolean).join(' · ') ||
+  undefined
+
+/** The components that are not there yet and could trigger an event, once for each way to do so. */
+function newTriggers(pane: FlowPane, question: Question, label: string): PaletteSection {
+  const { flow, catalogs } = pane
+  const { slots: known, components: all } = catalogs.catalog.value
+  const items: PaletteItem[] = []
+  const section = { id: 'triggers', label, items }
+  if (!pane.actions.canAddTrigger(question.node)) return section
+  const container = flow.containerOf(question.node)
+  for (const { name, value, words } of all) {
+    const slots = known?.get(name)
+    if (!slots || (container !== NONE && flow.tape.named(container, name) !== NONE)) continue
+    for (const slot of slots)
+      items.push({
+        id: `${name} ${slot.path.join('/')}`,
+        label: slotName(pane.naming.component(name), slot, slots.length === 1),
+        detail: detailOf(pane, name),
+        // All of them trigger events, which hardly any name says.
+        words: `event ${words ?? ''}`,
+        icon: 'plus',
+        run: () => pane.addTrigger(question, name, slot, value)
+      })
+  }
+  return section
 }
 
 /** All cards that a wire from a pin could go to. */
@@ -130,6 +187,7 @@ function targets(pane: FlowPane, pin: number): PaletteSection[] {
         id: `${other}${removes ? ' removes' : ''}`,
         label,
         detail: [owner === NONE ? '' : pane.title(owner), part].filter(Boolean).join(' › '),
+        words: pane.wordsOf(node),
         icon: CARD_ICONS[kindOf(graph.look[node * 2]!)]!,
         run: () =>
           isOut ? pane.connectPins(pin, other, removes) : pane.connectPins(other, pin, removes)
@@ -215,6 +273,7 @@ export function findPalette(
       node,
       label: strings.text(graph.label[first]!),
       detail: parent === NONE ? strings.text(graph.detail[first]!) : pane.title(parent),
+      words: pane.wordsOf(node),
       icon: CARD_ICONS[kind]!,
       run: () => pane.show(node)
     })
@@ -240,8 +299,8 @@ export function findPalette(
 }
 
 /** Some components are nothing but an event, so their name says it all. */
-const slotName = (component: string, { title, isDefinition, path }: EventSlot) =>
-  !isDefinition && path.length === 1 ? component : `${component}: ${title}`
+const slotName = (component: string, { title, isDefinition, path }: EventSlot, isOnly: boolean) =>
+  isOnly && !isDefinition && path.length === 1 ? component : `${component}: ${title}`
 
 /** What could trigger an event: slots of the components there are, and then of new ones. */
 export function questionPalette(
@@ -250,37 +309,29 @@ export function questionPalette(
   answers: readonly { component: number; slot: EventSlot }[],
   query: string
 ): PaletteSection[] {
-  const { flow, actions, catalogs } = pane
+  const { actions } = pane
   const sections: PaletteSection[] = [
     {
       id: 'slots',
       label: question.kind === 'slot' ? 'When' : 'Components here',
       items: answers.map(({ component, slot }) => ({
         id: `${component} ${slot.path.join('/')}`,
-        label: question.kind === 'slot' ? slot.title : slotName(pane.title(component), slot),
+        label:
+          question.kind === 'slot'
+            ? slot.title
+            : slotName(
+                pane.title(component),
+                slot,
+                answers.filter(other => other.component === component).length === 1
+              ),
+        words: pane.wordsOf(component),
         detail: actions.isSlotUsed(component, slot) ? 'replaces another event' : undefined,
         icon: COMPONENT_ICON,
         run: () => pane.answer(question, component, slot)
       }))
     }
   ]
-  if (question.kind === 'component') {
-    const { tape } = flow
-    const container = flow.entryOf(question.node)
-    const items: PaletteItem[] = []
-    for (const { name, value } of catalogs.catalog.value.components) {
-      const slots = catalogs.catalog.value.slots?.get(name)
-      if (!slots || tape.named(container, name) !== NONE) continue
-      for (const slot of slots)
-        items.push({
-          id: `${name} ${slot.path.join('/')}`,
-          label: slotName(name.replace(/^minecraft:/, ''), slot),
-          icon: 'plus',
-          run: () =>
-            pane.settleQuestion(question, () => actions.answerWithNew(question, name, slot, value))
-        })
-    }
-    sections.push({ id: 'new', label: `New ${flowComponentCategoryLabel('components')}`, items })
-  }
+  if (question.kind === 'component')
+    sections.push(newTriggers(pane, question, `New ${flowComponentCategoryLabel('components')}`))
   return searchPalette(sections, query)
 }

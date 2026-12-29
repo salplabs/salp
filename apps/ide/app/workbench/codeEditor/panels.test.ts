@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Text } from '@salpland/pegea'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { closeEditors, openEditor } from '../../../test/codeEditor'
 import { lineTarget } from './panels'
 
@@ -124,4 +124,49 @@ it('lets hints go by themselves, but not problems', async () => {
   expect(shown.panels?.messages).toMatchObject([{ severity: 'error' }])
   shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
   expect(shown.panels?.messages).toEqual([])
+})
+
+it('limits replace to the opening selection until find closes', () => {
+  const shown = openEditor({ modelValue: 'one one' })
+  shown.select(0, 3)
+  const { panels } = shown.editor
+  panels.openSearch(true)
+  panels.setQuery({ text: 'one', replacement: 'two', inSelection: true })
+  panels.withSearch(s => s.replaceAll())
+  expect(shown.text()).toBe('two one')
+  panels.closeSearch()
+  panels.openSearch()
+  expect(shown.panels?.search?.query.inSelection).toBeFalsy()
+})
+
+describe('replacing all without the panel', () => {
+  const text = 'one line\n'.repeat(20_000)
+  const start = () => {
+    // Every slice is over at once.
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 5))
+    onTestFinished(() => void vi.restoreAllMocks())
+    const shown = openEditor({ modelValue: text })
+    const { panels } = shown.editor
+    panels.openSearch(true)
+    panels.setQuery({ text: 'one', replacement: 'two' })
+    panels.closeSearch()
+    panels.withSearch(search => search.replaceAll())
+    return shown
+  }
+
+  it('goes on in the background for a large text', async () => {
+    const shown = start()
+    expect(shown.text()).toBe(text)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shown.text()).toBe(text.replaceAll('one', 'two'))
+  })
+
+  it('stops with the editor', async () => {
+    const shown = start()
+    const { document } = shown.editor
+    shown.editor.panels.dispose()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(document.text.toString()).toBe(text)
+  })
 })

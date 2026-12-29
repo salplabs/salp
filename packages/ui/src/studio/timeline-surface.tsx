@@ -235,7 +235,7 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
     root.scrollLeft = Math.max(0, left - root.clientWidth / 2)
   }
   const zoom = (value: number, anchor = props.currentTime) => {
-    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 100) / 100))
+    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 1000) / 1000))
     if (next === props.zoom) return
     props.onZoom(next)
     // Solid flushes the zoomed width first; the scroll correction then reads the new layout.
@@ -410,8 +410,10 @@ export function TimelineSurface(props: TimelineSurfaceProps) {
             event => {
               if (!(event.ctrlKey || event.metaKey)) return
               event.preventDefault()
+              // A pinch is many small steps, and a notch of a wheel is a single large one.
+              const step = Math.exp(event.deltaY * (event.deltaMode ? -0.16 : -0.01))
               zoom(
-                props.zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15),
+                props.zoom * Math.min(Math.max(step, 1 / 1.15), 1.15),
                 timelineTimeFromClientX(
                   event.clientX,
                   ruler?.getBoundingClientRect() ?? { left: 0, width: 0 },

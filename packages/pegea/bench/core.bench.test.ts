@@ -1,4 +1,6 @@
 import { it } from 'vite-plus/test'
+import { diffLines } from '../src/extensions/diff/lines'
+import { changesTo } from '../src/model/changes'
 import { json } from '../src/language/json'
 import { LineLayout } from '../src/layout/lineLayout'
 import { MarkBuffer, MarkSet } from '../src/marks/markSet'
@@ -102,3 +104,68 @@ it.runIf(isEnabled)(
   },
   60_000
 )
+
+it.runIf(isEnabled)(
+  'large comparisons',
+  () => {
+    const source = Array.from(
+      { length: 240000 },
+      (_, i) => `  "minecraft:thing_${i}": { "value": ${i}, "name": "entry ${i}", "on": true },`
+    ).join('\n')
+    const mid = source.length >> 1
+    const changed = source.slice(0, mid) + '++' + source.slice(mid)
+    const before = Text.of(source, json)
+    const edited = before.replace(mid, mid, before.create('++'))
+    const independent = Text.of(changed, json)
+    measure('240,000 lines: changed string', () => changesTo(before, changed), 1)
+    measure('240,000 lines: shared tree', () => diffLines(before, edited), 1)
+    measure('240,000 lines: independent tree', () => diffLines(before, independent), 1)
+  },
+  60000
+)
+
+it.runIf(isEnabled)('sparse and dense JSONC opens', () => {
+  const clean = ['{']
+  for (let i = 0, total = 0; total < 2 ** 20; i++) {
+    const line = `  "minecraft:thing_${i}": { "value": ${i}, "name": "entry ${i}", "on": true },`
+    clean.push(line)
+    total += line.length + 1
+  }
+  clean.push('  "end": true', '}', '')
+  const empty = Text.of('', json)
+  for (const period of [0, 350, 1]) {
+    const source = clean
+      .map((line, i) =>
+        period && (i + 175) % period === 0 ? line.replace('"entry ', '/*x*/" ') : line
+      )
+      .join('\n')
+    // create always constructs fresh chunks, even if the last open remains live.
+    measure(
+      `1 MiB JSONC: open with ${source.split('/*').length - 1} comments`,
+      () => empty.create(source),
+      1
+    )
+  }
+})
+
+it.runIf(isEnabled)('overlapping delimiters and replacement snapshots', () => {
+  const block = '/*/\n'.repeat(8192)
+  measure(
+    '1 MiB JSONC: overlapping markers',
+    () => {
+      for (let i = 0; i < 32; i++) json.scan!(block)
+    },
+    1
+  )
+  const source = Array.from({ length: 240000 }, (_, i) => '{"entry":' + i + '}\n').join('')
+  const replacement = source.slice(0, -1) + ' '
+  let alternate = false
+  measure(
+    '240,000 lines: reload with one changed unit',
+    () => {
+      alternate = !alternate
+      Text.of(alternate ? replacement : source, json)
+    },
+    1
+  )
+})

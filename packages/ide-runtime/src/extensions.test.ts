@@ -356,3 +356,25 @@ describe('extension discovery', () => {
     await expect(backing.readText('salp/extensions/demo/manifest.json')).rejects.toThrow()
   })
 })
+
+it('accepts local lexers without a guest, validates data and keeps them out of loaders', async () => {
+  const discover = async (lexer: unknown, loaders: unknown[] = []) =>
+    discoverExtensions([
+      {
+        scope: 'workspace',
+        store: memoryStore({
+          'local/manifest.json': JSON.stringify({
+            name: 'Local',
+            id: 'local',
+            version: '1',
+            contributes: { languages: [{ id: 'shader', extensions: ['.glsl'], lexer }], loaders }
+          })
+        })
+      }
+    ])
+  expect((await discover({ keywords: 'uniform' })).effective).toHaveLength(1)
+  expect((await discover({ triggers: {} })).records[0]?.errors[0]?.path).toMatch(
+    /languages.0.lexer/
+  )
+  expect((await discover({}, [{ name: 'read', language: 'shader' }])).effective).toHaveLength(0)
+})

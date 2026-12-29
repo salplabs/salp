@@ -93,7 +93,7 @@
           "items": {
             "$ref": "#/$defs/language"
           },
-          "description": "Source languages read by WebAssembly guests."
+          "description": "Editor languages with optional WebAssembly guests."
         }
       }
     },
@@ -305,10 +305,98 @@
       },
       "additionalProperties": false
     },
+    "lexer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "comments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "line": {
+              "enum": [
+                "//",
+                "#",
+                ";",
+                "--"
+              ]
+            },
+            "block": {
+              "const": [
+                "/*",
+                "*/"
+              ]
+            }
+          }
+        },
+        "strings": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "quote": {
+                "enum": [
+                  "\"",
+                  "'",
+                  "`"
+                ]
+              },
+              "escape": {
+                "const": "\\"
+              },
+              "multiline": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "quote"
+            ]
+          }
+        },
+        "brackets": {
+          "type": "string",
+          "maxLength": 6,
+          "pattern": "^(?:\\(\\)|\\[\\]|\\{\\})*$"
+        },
+        "pairs": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "keywords": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "constants": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "types": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "operators": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "numbers": {
+          "type": "boolean"
+        },
+        "caseInsensitive": {
+          "type": "boolean"
+        },
+        "propertyStrings": {
+          "type": "boolean"
+        }
+      },
+      "description": "Local colors and brackets, up to nine states including code, quotes, escapes and comment markers."
+    },
     "language": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "extensions", "path"],
+      "required": ["id", "extensions"],
+      "anyOf": [{"required":["path"]},{"required":["lexer"]}],
       "properties": {
         "id": {
           "type": "string",
@@ -329,6 +417,7 @@
           "description": "The WebAssembly file that implements the language, relative to the extension folder.",
           "pattern": "^(?:\\./)?(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*(?:/(?:[^./\\\\:\\x00]|\\.[^./\\\\:\\x00]|\\.\\.[^/\\\\:\\x00])[^/\\\\:\\x00]*)*$"
         },
+        "lexer":{"$ref":"#/$defs/lexer"},
         "lineComment": {
           "type": "string",
           "description": "The line comment token, for toggling comments in the editor."

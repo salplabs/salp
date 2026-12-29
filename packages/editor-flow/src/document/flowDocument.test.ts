@@ -246,3 +246,65 @@ it('makes room for a card that grows, and takes it back with an undo', () => {
   document.history.undo(document, { ranges: [], main: 0 } as never)
   expect([x, y, z].map(top)).toEqual(before)
 })
+
+it('calls components something else without building any card again', () => {
+  const many = Array.from({ length: 12 }, (_, index) => `"max_${index}": ${index}`)
+  const source = ENTITY.replace(
+    '"minecraft:is_baby": {}',
+    `"minecraft:is_baby": {}, "minecraft:long_one": { ${many} }, "minecraft:event": { "event": "demo:pet" }`
+  )
+  const names = {
+    component: (key: string) => `<${key}>`,
+    property: (key: string) => `[${key}]`
+  }
+  const { flow } = open(source)
+  const { graph } = flow
+  const wires = Array.from(graph.wireTag)
+  flow.setNames(names)
+  const fresh = new FlowDocument(new EditorDocument(source), undefined, names)
+  const labels = ({ graph }: FlowDocument) =>
+    Array.from(graph.order.subarray(0, graph.nodeCount), node =>
+      Array.from({ length: graph.rowCount[node]! }, (_, index) =>
+        graph.strings.text(graph.label[graph.firstRow[node]! + index]!)
+      )
+    )
+  expect(labels(flow)).toEqual(labels(fresh))
+  expect(labels(flow)).toContainEqual(['<minecraft:interact>', '[on_interact]'])
+  expect(labels(flow)).toContainEqual(['<minecraft:event>', 'Triggers'])
+  expect(labels(flow).flat()).toContain('4 more')
+  expect(Array.from(graph.wireTag)).toEqual(wires)
+})
+
+it('edits one property without disconnecting the other components in its group', () => {
+  const { flow, replace, document } = open(
+    ENTITY.replace('"minecraft:is_baby": {}', '"minecraft:health": {"value": 123}')
+  )
+  const changes = flow.graph.watch()
+  replace('123', '456')
+  expect(changes.contents.count).toBe(1)
+  expect(changes.firstWire).toBe(Infinity)
+  expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+})
+
+it('keeps parent rows and wire sources across scratch growth in nested steps', () => {
+  const entries = Array.from({ length: 80 }, (_, index) => ({
+    trigger: 'demo:target',
+    weight: index
+  }))
+  const { flow, document, replace } = open(
+    JSON.stringify({
+      events: {
+        root: {
+          sequence: [{ randomize: entries }, { trigger: 'demo:target' }],
+          trigger: 'demo:target'
+        },
+        'demo:target': {}
+      }
+    })
+  )
+  expect(flow.graph.wireCount).toBe(84)
+  replace('"weight":55', '"weight":1000')
+  expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+  document.history.undo(document, null as never)
+  expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
+})

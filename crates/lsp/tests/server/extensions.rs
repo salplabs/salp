@@ -10,7 +10,7 @@ async fn a_project_extension_language_is_loaded_listed_and_used() {
     let fs = salp_fs::MemFs::with_files([
         (
             "salp/extensions/notes/manifest.json",
-            br##"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm","lineComment":"#"}]}}"##
+            br##"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm","lineComment":"#","lexer":{"keywords":"note"}}]}}"##
                 .as_slice(),
         ),
         ("salp/extensions/notes/notes.wasm", guest),
@@ -35,6 +35,7 @@ async fn a_project_extension_language_is_loaded_listed_and_used() {
         .unwrap_or_else(|| panic!("{listed:?}"));
     assert_eq!(notes["extensions"], json!([".notes"]));
     assert_eq!(notes["lineComment"], "#");
+    assert_eq!(notes["lexer"]["keywords"], "note");
 
     let uri = "file:///workspace/BP/todo.notes";
     let opened = server.handle(notification(
@@ -87,7 +88,7 @@ async fn the_yaml_guest_loads_with_its_standalone_manifest() {
         salp_project_config::extension::ExtensionManifest::parse(source, "yaml").unwrap();
     let path = format!(
         "salp/extensions/yaml/{}",
-        manifest.contributes.languages[0].path
+        manifest.contributes.languages[0].path.as_deref().unwrap()
     );
     assert_eq!(path, "salp/extensions/yaml/salp_extension_yaml.wasm");
     let fs = salp_fs::MemFs::with_files([
