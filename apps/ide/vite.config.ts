@@ -111,6 +111,8 @@ export default defineConfig(({ mode, command }) => ({
         if (error) return
         const target = desktopBuild ? 'desktop' : 'web'
         for (const id of this.getModuleIds()) {
+          if (/pegea\/src\/extensions\/(peek|suggestions)\.ts/.test(id))
+            this.error('Demo-only code in the IDE: ' + id)
           const host = id
             .replaceAll('\\', '/')
             .match(/\/solid\/host\/(desktop|web|development)\//)?.[1]

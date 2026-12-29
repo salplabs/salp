@@ -1,3 +1,5 @@
+import { peek } from '../src/extensions/peek'
+import { suggestions } from '../src/extensions/suggestions'
 import { guides } from '../src/extensions/guides'
 import {
   defineColor,
@@ -78,6 +80,35 @@ function decorate(view: EditorView): void {
   view.addBlock(5, false, comment)
 }
 
+let preview: ReturnType<typeof peek> | undefined
+let suggestion: ReturnType<typeof suggestions> | undefined
+get('peek').onclick = () => {
+  if (!view) return
+  preview?.close()
+  const { document, text, language, selection } = model
+  const target = text.lineAt(selection.ranges[selection.main]!.head)
+  preview = peek(view, text, language, Math.max(0, target - 3), target, 7, async () => ({
+    document,
+    release() {},
+    retainUnsaved() {
+      loadingNote = 'Download to save changes'
+    }
+  }))
+  get('preview').append(preview.element)
+  preview.element.focus()
+}
+get('suggest').onclick = () => {
+  if (!view) return
+  suggestion?.dispose()
+  suggestion = suggestions(
+    view,
+    async () => '"example": true,\n"count": 1',
+    () => false
+  )
+  view.focus()
+}
+get('accept').onclick = () => suggestion?.accept()
+get('dismiss').onclick = () => suggestion?.dismiss()
 let shown = 0
 async function show(next: EditorModel): Promise<void> {
   model = next
@@ -88,6 +119,9 @@ async function show(next: EditorModel): Promise<void> {
     // Another document or renderer was chosen in the meantime.
     if (turn !== shown) return
   }
+  preview?.close()
+  suggestion?.dispose()
+  preview = suggestion = undefined
   view?.dispose()
   view = new EditorView(get('editor'), model, {
     wraps: parameters.has('wrap'),

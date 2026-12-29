@@ -1,3 +1,5 @@
+import { peek } from '../../src/extensions/peek'
+import { insertText } from '../../src/model/commands'
 import { codeLens } from '../../src/extensions/codeLens'
 import { drag } from '../../src/extensions/drag'
 import { selectionMatches } from '../../src/extensions/selectionMatches'
@@ -85,6 +87,36 @@ const bench = {
     const taken = { time: probed, count: probes }
     probed = probes = 0
     return taken
+  },
+  async peekCost(gpu: boolean) {
+    const target = model.text.lines >> 1
+    const a = performance.now()
+    const preview = peek(view, model.text, language, target - 3, target, 7, async () => ({
+      document: model.document,
+      release() {},
+      retainUnsaved() {}
+    }))
+    preview.element.style.position = 'fixed'
+    preview.element.style.inset = '10px 0 auto'
+    document.body.append(preview.element)
+    const height = preview.element.offsetHeight
+    const b = performance.now()
+    await preview.edit()
+    const inner = preview.view!
+    if (gpu) drawWithGpu(inner)
+    inner.flush()
+    if (preview.element.offsetHeight !== height || inner.scrollPosition.line !== target - 3)
+      throw Error('preview moved')
+    const c = performance.now()
+    insertText(inner.model, 'x')
+    view.flush()
+    inner.flush()
+    void inner.content.offsetHeight
+    const d = performance.now()
+    inner.model.undo()
+    preview.close()
+    view.flush()
+    return [b - a, c - b, d - c]
   },
   length: () => model.text.length,
   generate(size: number, kind = 'json', compiled = false): void {
