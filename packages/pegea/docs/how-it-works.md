@@ -33,3 +33,7 @@ Import `editorCommands` from `@salpland/pegea/commands` when binding application
 for comments, line operations or multiple selections. Import it statically with the key handler.
 The root export contains the basic commands used by editing fields. Both use the same
 `runCommand` read-only check.
+
+Search captures nonempty selection ranges at opening. Set `query.inSelection` to search
+only fully contained matches. The ranges follow edits even as navigation selects matches.
+Close and reopen search to capture another selection. Replace all is one undo step.

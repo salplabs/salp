@@ -90,6 +90,7 @@ export type EditorMessage = {
 }
 
 export type EditorSearchModel = {
+  hasSelection: boolean
   query: SearchQuery
   focus: 'search' | 'replace'
   /** Goes up with every request to focus a field. */
@@ -223,6 +224,7 @@ export class EditorPanels {
     }
     return {
       ...this.searchFocus,
+      hasSelection: search.hasSelection,
       query,
       readonly: !!this.view.options.readOnly,
       status,
@@ -266,6 +268,7 @@ export class EditorPanels {
     if (!this.search) return false
     this.search.dispose()
     this.search = null
+    this.query = { ...this.query, inSelection: false }
     this.show()
     this.view.focus()
     return true

@@ -163,3 +163,41 @@ it('highlights the other places of the selected text', () => {
   expect(boxes()).toBe(0)
   matches.dispose()
 })
+
+it('keeps reversed and separate scopes anchored while navigating, replacing and undoing', () => {
+  const { model, view } = createEditor('aa aa aa aa')
+  model.select({
+    ranges: [
+      { anchor: 2, head: 0 },
+      { anchor: 6, head: 8 }
+    ],
+    main: 1
+  })
+  const search = new Search(view)
+  search.query = { text: 'aa', replacement: 'word', inSelection: true }
+  expect(search.count).toBe(2)
+  expect(search.go(1)).toBe(true)
+  expect(search.replaceAll()).toBe(2)
+  expect(model.text.toString()).toBe('word aa word aa')
+  expect(model.undo()).toBe(true)
+  expect(search.count).toBe(2)
+  search.query = { text: 'aa ', inSelection: true }
+  expect(search.count).toBe(0)
+  search.query = { text: 'aa' }
+  expect(search.count).toBe(4)
+  search.dispose()
+  view.dispose()
+})
+
+it('counts zero-width edges once, never escaping the scope or read-only mode', () => {
+  const { model, view } = createEditor('one\ntwo\nthree', { readOnly: true })
+  model.select(singleSelection(4, 7))
+  const search = new Search(view)
+  search.query = { text: '^|$', isRegex: true, inSelection: true, replacement: 'X' }
+  expect(search.count).toBe(2)
+  expect(search.replaceAll()).toBe(0)
+  expect(search.selectAll()).toBe(true)
+  expect(model.selection.ranges.map(r => r.head)).toEqual([4, 7])
+  search.dispose()
+  view.dispose()
+})

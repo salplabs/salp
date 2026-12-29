@@ -79,6 +79,12 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           run: focused(() => runCommand(view, editorCommands.selectAll))
         },
         {
+          id: 'editor.find',
+          title: 'Find and replace',
+          icon: 'i-lucide-search',
+          run: () => editor.panels.openSearch()
+        },
+        {
           id: 'editor.format',
           title: 'Format',
           icon: 'i-lucide-align-left',
