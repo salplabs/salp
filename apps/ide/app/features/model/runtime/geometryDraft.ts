@@ -1,0 +1,132 @@
+import type { GeometryDocument } from '@salpland/editor-model'
+import { jsonEquals } from '@salpland/json-source/jsonEquals'
+
+type Fields = Record<string, unknown>
+type Node = { value: Fields; parent?: Node; key: string; view: Fields }
+export type FieldChange = { path: string[]; before: unknown; after: unknown }
+
+function at(root: unknown, path: string[]) {
+  for (const key of path) root = (root as Fields | undefined)?.[key]
+  return root
+}
+
+/** Commands can hold onto a cube or vector across pointer moves. Give each
+ * one a stable view and detach only its ancestors on the first write. */
+export function geometryDraft(source: GeometryDocument) {
+  const nodes = new WeakMap<object, Node>()
+  const views = new WeakMap<object, Node>()
+  const dirty = new Set<Node>()
+  const paths = new Map<string, string[]>()
+  let base = source
+  function detach(node: Node) {
+    if (dirty.has(node)) return
+    dirty.add(node)
+    const old = node.value
+    node.value = Array.isArray(old) ? (old.slice() as unknown as Fields) : { ...old }
+    nodes.delete(old)
+    nodes.set(node.value, node)
+    if (node.parent) {
+      detach(node.parent)
+      node.parent.value[node.key] = node.value
+    }
+  }
+  function record(node: Node, key: string) {
+    const path = [key]
+    for (let p = node; p.parent; p = p.parent) path.unshift(p.key)
+    // Array operations may shift many indices, or shorten the array in a single write.
+    if (Array.isArray(node.value) && (key === 'length' || Number(key) >= node.value.length))
+      path.pop()
+    paths.set(path.map(key => key.replaceAll('~', '~0').replaceAll('/', '~1')).join('/'), path)
+    detach(node)
+  }
+  function unwrap(value: unknown): unknown {
+    if (!value || typeof value !== 'object') return value
+    const node = views.get(value)
+    if (node) return node.value
+    // Keep the identity of a newly assigned container: commands often
+    // populate it immediately through the result of a nullish assignment.
+    const record = value as Fields
+    for (const key of Object.keys(record)) {
+      const item = unwrap(record[key])
+      if (item !== record[key]) record[key] = item
+    }
+    return value
+  }
+  function view(value: Fields, parent?: Node, key = ''): Node {
+    const known = nodes.get(value)
+    if (known) {
+      known.parent = parent
+      known.key = key
+      return known
+    }
+    const node: Node = { value, parent, key, view: {} }
+    node.view = new Proxy(Array.isArray(value) ? ([] as unknown as Fields) : {}, {
+      get(_, key: string) {
+        const child = node.value[key]
+        if (!Object.hasOwn(node.value, key)) return child
+        return child && typeof child === 'object' ? view(child as Fields, node, key).view : child
+      },
+      has: (_, key) => key in node.value,
+      ownKeys: () => Reflect.ownKeys(node.value),
+      getOwnPropertyDescriptor(_, key) {
+        const d = Object.getOwnPropertyDescriptor(node.value, key)
+        return (
+          d && {
+            ...d,
+            writable: true,
+            configurable: key !== 'length' || !Array.isArray(node.value)
+          }
+        )
+      },
+      set(_, key: string, input) {
+        const v = unwrap(input)
+        if (!Object.hasOwn(node.value, key) || node.value[key] !== v) {
+          record(node, key)
+          if (key === '__proto__')
+            Object.defineProperty(node.value, key, {
+              value: v,
+              writable: true,
+              configurable: true,
+              enumerable: true
+            })
+          else Reflect.set(node.value, key, v)
+        }
+        return true
+      },
+      deleteProperty(_, key: string) {
+        if (Object.hasOwn(node.value, key)) {
+          record(node, key)
+          Reflect.deleteProperty(node.value, key)
+        }
+        return true
+      }
+    })
+    nodes.set(value, node)
+    views.set(node.view, node)
+    return node
+  }
+  const root = view(source as unknown as Fields)
+  function changes() {
+    const result: FieldChange[] = []
+    for (const path of paths.values()) {
+      const before = at(base, path),
+        after = at(root.value, path)
+      if (!jsonEquals(before, after)) result.push({ path, before, after })
+    }
+    return result
+  }
+  return {
+    view: root.view as unknown as GeometryDocument,
+    get base() {
+      return base
+    },
+    changes,
+    finish() {
+      const edits = changes()
+      if (edits.length) base = root.value as unknown as GeometryDocument
+      dirty.clear()
+      paths.clear()
+      return edits
+    }
+  }
+}
