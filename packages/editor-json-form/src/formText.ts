@@ -1,6 +1,6 @@
 import { ARRAY, LITERAL, OBJECT, STRING, type Tape } from '@salpland/json-source/tape'
 import { humanizeKey } from './formValues'
-import { propertyOf, type FormSchema } from './formSchema'
+import { propertyOf, titleOf, type FormSchema } from './formSchema'
 
 /** Nobody reads more of a value in one line, and only the start has to be taken from the text. */
 const LONGEST_VALUE = 240
@@ -42,7 +42,8 @@ export function previewOf(tape: Tape, entry: number, schema: FormSchema | null):
   let text = ''
   for (let at = entry + 1; at < end && text.length < LONGEST_PREVIEW; at = tape.after(at)) {
     const key = tape.keyText(at)
-    const name = propertyOf(schema, key)?.schema.title || humanizeKey(key)
+    const property = propertyOf(schema, key)
+    const name = (property && titleOf(property)) || humanizeKey(key)
     text += text ? ' · ' : ''
     if (tape.kind(at) === STRING && NAMES.has(key)) text += lineOf(tape, at, LONGEST_PART)
     else text += tape.kind(at) <= ARRAY ? name : `${name} ${wordOf(tape, at)}`

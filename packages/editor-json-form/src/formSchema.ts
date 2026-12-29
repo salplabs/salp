@@ -48,7 +48,18 @@ export type FormProperty = {
   readonly name: string
   readonly required: boolean
   readonly schema: FormSchema
+  /** What {@link titleOf} and {@link isSuggested} say, for those that build their schema late. */
+  readonly title?: string | null
+  readonly isSuggested?: boolean
 }
+
+/** The name of a member as people say it, if the schema has one. */
+export const titleOf = (property: FormProperty): string | null | undefined =>
+  property.title === undefined ? property.schema.title : property.title
+
+/** Whether a member is worth offering to somebody who doesn't have it. */
+export const isSuggested = (property: FormProperty): boolean =>
+  property.isSuggested ?? (!property.schema.hidden && !property.schema.deprecated)
 
 /**
  * A member that reads its schema when somebody looks at it. A group can have hundreds of possible
@@ -63,6 +74,14 @@ class LazyProperty implements FormProperty {
 
   get required(): boolean {
     return this.property.required
+  }
+
+  get title(): string | null {
+    return this.property.title ?? null
+  }
+
+  get isSuggested(): boolean {
+    return !this.property.do_not_suggest && !this.property.deprecated
   }
 
   get schema(): FormSchema {

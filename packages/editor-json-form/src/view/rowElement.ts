@@ -45,7 +45,11 @@ export class RowElement {
   private count = 0
   private style = ''
   private code: FormSchema | null = null
+  private isVector = false
   private isOpen: boolean | null = null
+  private checked: string | null = null
+  private readonly nameText: Text
+  private readonly valueText: Text
   private y = -1
 
   constructor(owner: Document, id: string) {
@@ -58,7 +62,17 @@ export class RowElement {
     this.name.className = 'form-name'
     this.value = owner.createElement('span')
     this.value.className = 'form-value'
+    // Text that stays only has to be measured again when it is different.
+    this.nameText = owner.createTextNode('')
+    this.valueText = owner.createTextNode('')
+    this.name.append(this.nameText)
+    this.value.append(this.valueText)
     this.element.append(this.name, this.value)
+  }
+
+  /** What somebody sees of it. */
+  get looks(): string {
+    return `${this.depth}\0${this.label}\0${this.text}`
   }
 
   hide(): void {
@@ -72,7 +86,8 @@ export class RowElement {
     if (y === this.y) return
     if (this.y < 0) this.element.style.display = ''
     this.y = y
-    this.element.style.transform = `translateY(${y}px)`
+    // Each transform would be a layer of its own when the page is put together.
+    this.element.style.top = `${y}px`
   }
 
   draw({ form, host, showsKeys }: FormView, row: number): void {
@@ -88,11 +103,14 @@ export class RowElement {
     let count = 0
     let isOpen: boolean | null = null
     let code: FormSchema | null = null
+    let checked: string | null = null
+    let isVector = false
     if (kind === PROBLEM) {
       const issue = form.problems[rows.detail[row]!]!
       label = issue.message.replaceAll('`', '')
       text = issue.fixes?.[0]?.title.replaceAll('`', '') ?? ''
       classes += issue.severity === 'error' ? ' form-problem' : ' form-problem form-warning'
+      if (!text) classes += ' form-alone'
     } else {
       const control = form.control(row)
       const schema = form.schemaOf(row)
@@ -119,12 +137,12 @@ export class RowElement {
           text = previewOf(tape, entry, form.shapeOf(entry, schema))
           if (form.problems.length) count = form.problemsInside(entry)
         }
-      } else if (control === VECTOR) this.drawParts(form, entry)
+      } else if (control === VECTOR) isVector = true
       else {
         text = lineOf(tape, entry)
         if (control === TOGGLE) {
           if (text === 'true') classes += ' form-on'
-          element.setAttribute('aria-checked', text)
+          checked = text
           text = ''
         } else if (control === COLOR)
           style = `--swatch:${/^#[\da-f]+$/i.test(text) ? swatch(text) : '#0000'}`
@@ -137,15 +155,6 @@ export class RowElement {
         } else if (control === NOTHING) text = 'Nothing'
         else if (control === CODE && host.paintCode) code = schema
       }
-      if (control !== TOGGLE || kind === ABSENT) element.removeAttribute('aria-checked')
-      if (control !== VECTOR && this.parts[0]?.isConnected) {
-        this.value.replaceChildren()
-        this.text = ''
-      }
-      if (control === VECTOR && kind !== ABSENT) {
-        text = this.text = '\0'
-        this.code = null
-      }
     }
     const isSelected = form.isSelected(row)
     if (isSelected) classes += ' form-selected'
@@ -154,13 +163,23 @@ export class RowElement {
       this.classes = element.className = classes
       element.setAttribute('aria-selected', String(isSelected || row === form.active))
     }
-    if (label !== this.label) this.name.textContent = this.label = label
-    if (text !== this.text || code !== this.code) {
+    if (checked !== this.checked) {
+      this.checked = checked
+      if (checked === null) element.removeAttribute('aria-checked')
+      else element.setAttribute('aria-checked', checked)
+    }
+    if (label !== this.label) this.nameText.data = this.label = label
+    if (isVector) this.drawParts(form, entry)
+    else if (this.isVector || text !== this.text || code !== this.code) {
+      if (code) this.value.replaceChildren(host.paintCode!(text, code))
+      else {
+        if (this.isVector || this.code) this.value.replaceChildren(this.valueText)
+        if (this.valueText.data !== text) this.valueText.data = text
+      }
       this.text = text
       this.code = code
-      if (code) this.value.replaceChildren(host.paintCode!(text, code))
-      else this.value.textContent = text
     }
+    this.isVector = isVector
     if (style !== this.style) this.value.style.cssText = this.style = style
     const depth = rows.depth[row]!
     if (depth !== this.depth) {
@@ -189,7 +208,9 @@ export class RowElement {
       part.dataset.part = String(parts.length)
       parts.push(part)
     }
-    if (value.childElementCount !== count) value.replaceChildren(...parts.slice(0, count))
+    // The spans of a code before it can be just as many.
+    if (!this.isVector || value.childElementCount !== count)
+      value.replaceChildren(...parts.slice(0, count))
     for (let at = 0; at < count; at++) {
       const text = lineOf(tape, entry + 1 + at)
       if (parts[at]!.textContent !== text) parts[at]!.textContent = text

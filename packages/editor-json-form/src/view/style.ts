@@ -8,9 +8,9 @@ const STYLE = `
 .form-rows{position:relative;contain:layout style;touch-action:pan-y}
 .form-pins{position:sticky;top:0;height:0;z-index:2}
 .form-row{position:absolute;top:0;left:0;right:0;height:var(--form-row);line-height:var(--form-row);
- contain:strict;white-space:nowrap;cursor:default}
+ contain:size layout style;white-space:nowrap;cursor:default}
 .form-pins .form-row{background:var(--salp-surface);box-shadow:0 1px var(--salp-border)}
-.form-row>span{position:absolute;top:0;bottom:0;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.form-row>span{position:absolute;top:0;bottom:0;overflow:clip;text-overflow:ellipsis;box-sizing:border-box}
 .form-name{left:0;width:var(--form-name);padding:0 8px 0 calc(22px + var(--depth,0)*14px);
  background:repeating-linear-gradient(90deg,transparent 0 13px,var(--salp-border) 13px 14px) 0 0/calc(var(--depth,0)*14px) 100% no-repeat}
 .form-value{left:var(--form-name);right:56px;padding:0 8px;color:var(--salp-text-highlighted,var(--salp-text))}
@@ -56,7 +56,7 @@ const STYLE = `
 .form-problem>.form-name{right:0;width:auto}
 .form-warning{color:var(--salp-warning)}
 .form-problem>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
-.form-problem>.form-value:empty{display:none}
+.form-alone>.form-value{display:none}
 .form-tools{position:absolute;top:0;right:4px;height:var(--form-row);display:flex;align-items:center;gap:2px;z-index:1}
 .form-touch .form-tools,.form-tools[hidden]{display:none}
 .form-tools button{all:unset;width:22px;height:22px;border-radius:5px;text-align:center;font-size:15px;line-height:21px;color:var(--salp-text-muted)}
@@ -87,7 +87,7 @@ const STYLE = `
 .form-paged .form-stacked>.form-value{left:8px;right:32px;top:27px;line-height:18px;font-size:13px;color:var(--salp-text-muted)}
 .form-paged .form-problem>.form-name{right:16px;bottom:50%;height:20px;line-height:20px;padding-top:7px;box-sizing:content-box}
 .form-paged .form-problem>.form-value{left:8px;right:auto;top:25px;bottom:1px;max-width:none;line-height:20px;background:none}
-.form-paged .form-problem:has(>.form-value:empty)>.form-name{bottom:0;height:auto;padding-top:0;line-height:inherit}
+.form-paged .form-alone>.form-name{bottom:0;height:auto;padding-top:0;line-height:inherit}
 .form-paged .form-group>.form-name::before,.form-paged .form-list>.form-name::before{left:auto;right:14px}
 .form-paged .form-group,.form-paged .form-list{--depth:0}
 .form-paged .form-group::before,.form-paged .form-list::before{content:"";position:absolute;right:18px;top:50%;width:7px;height:7px;

@@ -164,6 +164,56 @@ describe('schemas', () => {
   })
 })
 
+describe('following an edit', () => {
+  it('turns a list into numbers of one row, and back', () => {
+    const { form: view, document } = form('{"size": [1, 2]}', { open: ['', '/size'] })
+    const pair = { minItems: 2, maxItems: 2 }
+    setModel(view, '', schema({ size: { types: ['array'], constraints: pair } }))
+    expect(view.rows.count).toBe(1)
+    const write = (from: number, to: number, insert: string) =>
+      document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
+    write(10, 11, 'true')
+    expect(view.rows.count).toBe(3)
+    write(10, 14, '1')
+    expect(view.rows.count).toBe(1)
+  })
+
+  it('catches up after a pause', () => {
+    const { form: view, document } = form()
+    view.setOpen(view.tape.find('/minecraft:entity/description'), false)
+    const before = lines(view)
+    view.pause()
+    const text = document.text.toString()
+    const at = text.indexOf('"minecraft:scale"')
+    document.edit({ changes: [{ from: at, to: at, insert: document.text.create('"new": 1, ') }] })
+    expect(lines(view)).toEqual(before)
+    view.resume()
+    expect(lines(view)).toEqual(before.toSpliced(before.indexOf('  Scale'), 0, '  New'))
+    undo(document)
+    expect(lines(view)).toEqual(before)
+  })
+
+  it('offers what is missing everywhere, unless that is too much', () => {
+    const items = Object.fromEntries(Array.from({ length: 40 }, (_, at) => [`g${at}`, { a: 1 }]))
+    const { form: view } = form(items)
+    view.setOpen(0, true, true)
+    const many = Object.fromEntries(Array.from({ length: 6 }, (_, at) => [`extra_${at}`, {}]))
+    const ids = view.wanted(0, 200)
+    view.setModels(
+      ids,
+      ids.map(id => (view.entryOf(id) ? schema(many) : null)),
+      0
+    )
+    const offered = () => lines(view).filter(line => line.includes('+')).length
+    view.setQuery('extra_1')
+    expect(offered()).toBe(40)
+    view.setQuery('')
+    view.activate(row(view, '/g3/a'))
+    view.setQuery('extra')
+    expect(offered()).toBe(6)
+  })
+})
+
 describe('problems', () => {
   it('lists them below the row, and counts those in closed groups', () => {
     const { form: view } = form()
@@ -321,16 +371,54 @@ function random(seed: number) {
   }
 }
 
+/** Everything that rows know, so that a list that was changed can be compared with a new one. */
+function columns({ rows, tape }: FormDocument) {
+  return Array.from({ length: rows.count }, (_, row) => [
+    rows.kind[row],
+    tape.pointer(rows.entry[row]!),
+    rows.depth[row],
+    rows.parent[row],
+    rows.detail[row],
+    rows.schema[row]
+  ])
+}
+
+const ISSUES = new Map([
+  ['/minecraft:entity/components/minecraft:scale', [{ message: 'A', severity: 'error' as const }]],
+  [
+    '/minecraft:entity/components/minecraft:scale/value',
+    [{ message: 'B', severity: 'error' as const }]
+  ],
+  ['/minecraft:entity/description', [{ message: 'C', severity: 'error' as const }]]
+])
+
 describe('any order of edits', () => {
-  it('shows the same as a form that has just been opened', () => {
+  const pair = { types: ['array' as const], constraints: { minItems: 2, maxItems: 2 } }
+  const inner = schema({ value: pair, max: { required: true }, a: pair, key_1: { required: true } })
+  const outer = schema({ family: pair, key_2: { required: true }, key_3: {} })
+  const kinds = [inner, outer, null]
+
+  it.each([
+    ['as it is', 7, false],
+    ['with schemas and problems', 11, true]
+  ])('shows the same as a form that has just been opened, %s', (_, seed, hasSchemas) => {
     const { form: view, document } = form()
-    const next = random(7)
+    const next = random(seed)
     for (let step = 0; step < 1500; step++) {
       const at = view.rows.count ? next(view.rows.count) : 0
       view.activate(at)
       const entry = view.rows.count ? view.rows.entry[at]! : 0
       const isGroup = view.tape.kind(entry) <= 2
-      switch (next(11)) {
+      if (hasSchemas) {
+        if (!next(40)) view.setShowsAll(!view.showsAll)
+        if (!next(3)) {
+          const ids = view.wanted(0, 200)
+          const models = ids.map(id => kinds[id % 3]!)
+          view.setModels(ids, models, document.version)
+        }
+        view.setIssues(ISSUES)
+      }
+      switch (next(12)) {
         case 0:
           if (view.rows.count > 12) view.remove()
           break
@@ -363,12 +451,31 @@ describe('any order of edits', () => {
           break
         case 10:
           view.setQuery(['', '', 'a', '1'][next(4)]!)
+          break
+        case 11:
+          if (!isGroup)
+            view.commit(
+              at,
+              [
+                [1, 2],
+                [true, 2],
+                [1, 2, 3]
+              ][next(3)]
+            )
       }
-      const fresh = new FormDocument(new EditorDocument(document.text), {
-        open: view.openPointers()
-      })
-      fresh.setQuery(view.query)
-      expect(lines(view)).toEqual(lines(fresh))
+      const { active } = view
+      const changed = columns(view)
+      view.refresh()
+      expect(changed).toEqual(columns(view))
+      expect(view.active).toBe(active)
+      if (!hasSchemas) {
+        const fresh = new FormDocument(new EditorDocument(document.text), {
+          open: view.openPointers()
+        })
+        fresh.setQuery(view.query)
+        expect(lines(view)).toEqual(lines(fresh))
+        fresh.dispose()
+      }
       if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
       let selected = 0
       for (let at = 0; at < view.tape.count; at++) {
@@ -378,7 +485,6 @@ describe('any order of edits', () => {
         if (view.isMarked(at)) selected++
       }
       expect(view.selectedCount).toBe(selected)
-      fresh.dispose()
     }
   })
 })

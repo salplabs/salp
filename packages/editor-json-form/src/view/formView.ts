@@ -71,8 +71,14 @@ export class FormView {
   private readonly size: ResizeObserver | undefined
   private readonly scrolls = new Map<string, number>()
   private frame = 0
+  /** Everything has to be drawn again, or else only these rows. */
+  private isStale = true
+  /** The rows on the screen are not those of the form any more. */
+  private isRelisted = false
+  private readonly stale: number[] = []
   private height = 0
-  private top = 0
+  /** How far it is scrolled. */
+  top = 0
   private first = 0
   private last = -1
   private listed = -1
@@ -140,8 +146,11 @@ export class FormView {
     })
     if (typeof ResizeObserver !== 'undefined') {
       this.size = new ResizeObserver(([entry]) => {
-        this.height = entry!.contentRect.height
-        this.draw(false)
+        const { height } = entry!.contentRect
+        // Without a height, it is not on the page.
+        if (!height || height === this.height) return
+        this.height = height
+        this.draw()
       })
       this.size.observe(element)
     }
@@ -177,11 +186,13 @@ export class FormView {
 
   // Drawing
 
-  /** Everything is drawn again with the next frame. */
-  invalidate(): void {
+  /** Everything is drawn again with the next frame, or only one row. */
+  invalidate(row = NONE): void {
+    if (row === NONE) this.isStale = true
+    else if (!this.stale.includes(row)) this.stale.push(row)
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0
-      this.draw(true)
+      this.draw()
     })
   }
 
@@ -189,11 +200,12 @@ export class FormView {
   flush(): void {
     if (this.frame > 0) cancelAnimationFrame(this.frame)
     this.frame = 0
-    this.draw(true)
+    this.draw()
   }
 
   private readonly onForm = (isSameShape: boolean): void => {
     if (!isSameShape) {
+      this.isRelisted = true
       this.anchor = NONE
       this.tools.hidden = true
       this.field.follow()
@@ -204,19 +216,17 @@ export class FormView {
 
   private readonly onScroll = (): void => {
     this.top = this.element.scrollTop
-    this.draw(false)
+    this.draw()
   }
 
-  private draw(isFresh: boolean): void {
-    const { form, pool, rowHeight, rowsElement, element, id } = this
+  private draw(): void {
+    const { form, pool, rowHeight, rowsElement, element, id, stale, isStale: isFresh } = this
+    this.isStale = false
+    this.isRelisted = false
     const { rows } = form
     const { count } = rows
-    if (count !== this.listed) {
-      this.listed = count
-      rowsElement.style.height = `${count * rowHeight}px`
-      this.top = element.scrollTop
-    }
     const height = this.height || element.clientHeight || 600
+    this.measure()
     const first = Math.max(0, Math.floor(this.top / rowHeight) - OVERSCAN)
     const last = Math.min(count, Math.ceil((this.top + height) / rowHeight) + OVERSCAN) - 1
     const size = Math.ceil(height / rowHeight) + 2 * OVERSCAN + 1
@@ -231,13 +241,13 @@ export class FormView {
     }
     for (let row = first; row <= last; row++) {
       const line = pool[row % pool.length]!
-      if (!isFresh && line.row === row) continue
+      if (!isFresh && line.row === row && !stale.includes(row)) continue
       line.moveTo(row * rowHeight)
       line.draw(this, row)
     }
     for (const line of pool) if (line.row < first || line.row > last) line.hide()
     this.drawPins(isFresh)
-    if (isFresh) {
+    if (isFresh || stale.length) {
       const active = form.active >= first && form.active <= last ? form.active : NONE
       if (active === NONE) element.removeAttribute('aria-activedescendant')
       else element.setAttribute('aria-activedescendant', `${id}-${active % pool.length}`)
@@ -247,6 +257,39 @@ export class FormView {
       this.last = last
       this.host.drawn?.(first, last)
     }
+    stale.length = 0
+  }
+
+  /** Makes room for all rows. What is above the visible ones cannot be more than there is. */
+  private measure(): void {
+    const { count } = this.form.rows
+    if (count === this.listed) return
+    this.listed = count
+    this.rowsElement.style.height = `${count * this.rowHeight}px`
+    this.top = this.fitted(this.top)
+  }
+
+  private fitted(top: number): number {
+    const { form, height, rowHeight } = this
+    return Math.max(0, Math.min(top, form.rows.count * rowHeight - height))
+  }
+
+  /** Where to go as soon as it is on the page. */
+  startAt(top: number): void {
+    this.top = top
+    this.listed = -1
+  }
+
+  /** Goes to where it was, after it has come to the page again. */
+  restoreScroll(): void {
+    this.scrollTo(this.top)
+    this.flush()
+  }
+
+  private scrollTo(top: number): void {
+    this.measure()
+    this.top = this.fitted(top)
+    this.element.scrollTop = this.top
   }
 
   /** Keeps the groups around the first visible row in sight. */
@@ -265,7 +308,7 @@ export class FormView {
           pins.push(pin)
           this.pinsElement.append(pin.element)
         }
-        if (!isFresh && pin.row === row) continue
+        if (!isFresh && pin.row === row && !this.stale.includes(row)) continue
         pin.moveTo(count * rowHeight)
         pin.draw(this, row)
       }
@@ -279,7 +322,15 @@ export class FormView {
     const element = (target as HTMLElement | null)?.closest?.<HTMLElement>('.form-row')
     if (!element) return NONE
     const lines = element.parentElement === this.pinsElement ? this.pins : this.pool
-    return lines.find(line => line.element === element)?.row ?? NONE
+    const line = lines.find(line => line.element === element)
+    if (!line) return NONE
+    if (this.isRelisted) {
+      // What the user has hit can be somewhere else by now.
+      const { looks } = line
+      this.flush()
+      if (line.looks !== looks) return NONE
+    }
+    return line.row
   }
 
   isPin(target: EventTarget | null): boolean {
@@ -316,7 +367,6 @@ export class FormView {
     const { element, rowHeight, form } = this
     const height = this.height || element.clientHeight
     if (!height) return
-    if (this.listed !== form.rows.count) this.flush()
     const y = row * rowHeight
     const covered = form.isPaged ? 0 : Math.min(MOST_PINS, form.rows.depth[row]!) * rowHeight
     let { top } = this
@@ -324,9 +374,8 @@ export class FormView {
     else if (y + rowHeight > top + height)
       top = isCentered ? y - height / 3 : y + rowHeight - height
     else return
-    element.scrollTop = Math.max(0, top)
-    this.top = element.scrollTop
-    this.draw(false)
+    this.scrollTo(top)
+    this.draw()
   }
 
   focus(): void {
@@ -339,14 +388,17 @@ export class FormView {
   activate(row: number, keepsSelection = false): void {
     const { form } = this
     this.isTabbing = false
-    if (!keepsSelection || !form.isSelected(row)) form.clearSelection()
-    this.anchor = row
-    if (row === form.active) {
+    if (form.selectedCount && (!keepsSelection || !form.isSelected(row))) {
+      form.clearSelection()
       this.invalidate()
-      return
     }
+    this.anchor = row
+    if (row === form.active) return
+    // Only these two look different.
+    if (form.active !== NONE) this.invalidate(form.active)
+    if (row === NONE) this.invalidate()
+    else this.invalidate(row)
     form.activate(row)
-    this.invalidate()
     this.host.moved?.()
   }
 
@@ -414,9 +466,7 @@ export class FormView {
 
   /** Another page has come in from one side. */
   private turned(top: number, direction: number): void {
-    this.flush()
-    this.element.scrollTop = top
-    this.top = this.element.scrollTop
+    this.scrollTo(top)
     this.flush()
     this.host.moved?.()
     const isStill = this.element.ownerDocument.defaultView?.matchMedia?.(

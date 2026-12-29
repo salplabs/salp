@@ -242,6 +242,21 @@ describe('the pointer', () => {
     expect(line('loot').textContent).toContain('Table cow')
   })
 
+  it('does nothing on a row that is somewhere else by now', () => {
+    const menu = vi.fn()
+    open(ENTITY, { host: { menu } })
+    const [health, table] = [line('health'), line('loot/table')]
+    const menuOn = (element: Element) =>
+      element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    document_.edit({ changes: [{ from: 1, to: 1, insert: document_.text.create('"new": {},') }] })
+    menuOn(table)
+    expect(menu).not.toHaveBeenCalled()
+    menuOn(health)
+    menuOn(line('health'))
+    expect(menu).toHaveBeenCalled()
+    expect(view.form.active).toBe(row('health'))
+  })
+
   it('drags a number', () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
     open()

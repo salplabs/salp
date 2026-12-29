@@ -1,5 +1,5 @@
 import { EditorDocument, Text } from '@salpland/pegea/document'
-import { FormDocument } from '../../src/index'
+import { FormDocument, formSchemaFromEditorModel, type FormSchema } from '../../src/index'
 import { FormView } from '../../src/view/index'
 
 /** The page that `bench/browser.mjs` drives. */
@@ -37,6 +37,73 @@ function entity(count: number): string {
   return JSON.stringify({ format_version: '1.21.0', groups }, null, 2)
 }
 
+/** One property the way the language server describes it. */
+const property = (name: string, types: string[], more: object = {}) => ({
+  name,
+  title: null,
+  description: `What ${name} does, in a sentence that is about as long as the usual ones are.`,
+  values: [],
+  value_descriptions: {},
+  value_options: [],
+  types,
+  default_snippets: [],
+  deprecated: false,
+  do_not_suggest: false,
+  read_only: false,
+  required: false,
+  properties: [],
+  ...more
+})
+const model = (properties: object[]) =>
+  formSchemaFromEditorModel({ properties, dynamicProperties: null } as never)
+
+/** Groups of the same kind share their schema: 200 components, as many as an entity can have. */
+const SCHEMAS: Record<string, FormSchema> = {
+  file: model([property('format_version', ['string']), property('groups', ['object'])]),
+  group: model(
+    Array.from({ length: 200 }, (_, at) =>
+      property(`minecraft:${at < 100 ? 'behavior.example' : 'component'}_${at}`, ['object'])
+    )
+  ),
+  component: model([
+    property('priority', ['integer'], { constraints: { minimum: 0, maximum: 10 } }),
+    property('speed_multiplier', ['number'], { default: 1 }),
+    property('must_reach', ['boolean']),
+    property('name', ['string']),
+    property('filters', ['object']),
+    property('cooldown', ['number'], { required: true })
+  ]),
+  filter: model([
+    property('test', ['string'], {
+      value_options: ['is_family', 'has_tag'].map(value => ({ value }))
+    }),
+    property('subject', ['string']),
+    property('value', ['string'])
+  ])
+}
+const schemaOf = (pointer: string): FormSchema | null => {
+  const depth = pointer ? pointer.split('/').length - 1 : 0
+  return [SCHEMAS.file, null, SCHEMAS.group, SCHEMAS.component, SCHEMAS.filter][depth] ?? null
+}
+
+/** Answers what the form wants to know, as the language server does. */
+function answer(first: number, last: number): void {
+  const ids = form.wanted(first, last)
+  const schemas = ids.map(id => schemaOf(form.tape.pointer(form.entryOf(id))))
+  form.setModels(ids, schemas, document_.version)
+}
+
+/** A problem in every fourth group. */
+function problems(count: number, text = 'is not a name'): void {
+  const issues = new Map<string, { message: string; severity: 'error' }[]>()
+  for (let index = 0; index < count; index += 4)
+    issues.set(`/groups/salp:group_${index}/minecraft:behavior.example_0/name`, [
+      { message: `\`value ${index}\` ${text}`, severity: 'error' }
+    ])
+  form.setIssues(issues)
+}
+
+let groups = 0
 let edits = 0
 const pointer = (type: string, target: Element, clientX: number, clientY: number) =>
   target.dispatchEvent(
@@ -44,6 +111,9 @@ const pointer = (type: string, target: Element, clientX: number, clientY: number
   )
 const lines = () => [...view.rowsElement.querySelectorAll<HTMLElement>('.form-row')]
 let grabbed: Element
+
+const tape_ = (pointer: string) => form.tape.find(pointer)
+const memberOf = (_frame: number) => form.tape.after(form.tape.find('/groups/salp:group_1') + 1)
 
 const actions: Record<string, (frame: number) => void> = {
   work,
@@ -59,7 +129,7 @@ const actions: Record<string, (frame: number) => void> = {
   type: () => {
     // A character in a text that is above everything else.
     edits++
-    const at = document_.text.toString().indexOf('1.21') + 5
+    const at = form.tape.end(1) - 2
     document_.edit({
       changes: [{ from: at, to: at + 1, insert: Text.of(String(edits % 10)) }]
     })
@@ -73,7 +143,31 @@ const actions: Record<string, (frame: number) => void> = {
     if (frame % 2) form.edit({ kind: 'remove', pointer: '/groups/salp:group_1/extra' })
     else form.addMember(entry, 'extra', 1)
   },
-  search: frame => form.setQuery(frame % 2 ? 'speed' : 'speed m')
+  search: frame => form.setQuery('example_1'.slice(0, 1 + (frame % 9))),
+  problems: frame => problems(groups, frame % 2 ? 'is not a name' : 'is no name'),
+  'all open': frame => form.setOpen(0, frame % 2 === 0, true),
+  move: frame => {
+    const { tape } = form
+    form.moveTo(tape.find(`/groups/salp:group_1/${tape.keyText(memberOf(frame))}`), 0)
+  },
+  'edit many': frame => {
+    if (!form.selectedCount)
+      form.selectAlike(tape_('/groups/salp:group_1/minecraft:behavior.example_0/priority'))
+    form.commit(
+      form.rows.of(tape_('/groups/salp:group_1/minecraft:behavior.example_0/priority')),
+      frame % 7
+    )
+  },
+  undo: frame => (frame % 2 ? form.redo() : form.undo()),
+  // As the app does it: the form stays, and catches up with the text.
+  'switch tab': () => {
+    const { parentElement } = view.element
+    view.element.remove()
+    form.pause()
+    form.resume()
+    parentElement!.append(view.element)
+    view.restoreScroll()
+  }
 }
 
 Object.assign(globalThis, {
@@ -82,10 +176,13 @@ Object.assign(globalThis, {
     nextFrame,
     async open(count: number, isOpen: boolean): Promise<void> {
       document_ = new EditorDocument(entity(count))
+      groups = count
       form = new FormDocument(document_)
-      view = new FormView(form, {})
+      view = new FormView(form, { drawn: () => {} })
       document.getElementById('form')!.append(view.element)
       if (isOpen) form.setOpen(0, true, true)
+      answer(0, form.rows.count)
+      problems(count)
       await nextFrame()
     },
     look(top: number): void {
@@ -106,6 +203,7 @@ Object.assign(globalThis, {
       }
     },
     endSearch: () => form.setQuery(''),
+    openAll: () => form.setOpen(0, true, true),
     close(): void {
       view.dispose()
       form.dispose()
