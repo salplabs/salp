@@ -9,9 +9,7 @@ export function attachSessionCommands(context: SessionContext) {
     explorerBridge,
     workflows,
     colorMode,
-    sidebarBridge,
     activeSidebarPane,
-    panels,
     editorBridge,
     safely
   } = context
@@ -88,12 +86,10 @@ export function attachSessionCommands(context: SessionContext) {
           else await window.close()
         })
     },
-    sidebarBridge.services,
     {
       notifications: context.notifications,
       agent: context.agent,
       windows: context.windows,
-      panels: panels.commands,
       editor: editorBridge.services
     }
   )

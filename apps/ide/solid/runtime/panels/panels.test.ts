@@ -15,14 +15,14 @@ import type {
 import { captureOwnedOperation } from '@salpland/ide-core/workspace'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
-import { useSearchPanel } from './search'
+import { createSearch } from './search'
 import { createSourceControl } from './sourceControl'
 import { followChanges } from '../../testState'
 import { live } from '../live'
-import { useAgentPanel } from './agent'
+import { createAgentThreads } from './agentThreads'
 import { bundledExtensions } from '../../../app/extensions/bundled'
-import { useExtensionsPanel } from './extensions'
-import { useWorldsPanel } from './worlds'
+import { createExtensions } from './extensions'
+import { createWorlds } from './worlds'
 import { createUiExtensionHost } from '@salpland/ide-extension-api'
 
 it('lists built-in UI extensions in Extensions and controls their existing lifetime', async () => {
@@ -39,17 +39,16 @@ it('lists built-in UI extensions in Extensions and controls their existing lifet
     () => {}
   )
   await ui.enable('vanilla')
-  const { model } = test.setup(() => useExtensionsPanel({ ...test.options, uiExtensions: ui }))
+  const { model } = test.setup(() => createExtensions({ ...test.options, uiExtensions: ui }))
   await whenSettled()
-  expect(model.state.rows).toContainEqual(
+  expect(model.rows().bundled).toContainEqual(
     expect.objectContaining({
       key: 'bundled:vanilla',
-      scope: 'bundled',
       icon: 'i-mdi-minecraft',
       enabled: true
     })
   )
-  model.commands.enable('bundled:vanilla', false)
+  model.enable('bundled:vanilla', false)
   await whenSettled()
   expect(ui.getSnapshot().extensions[0]?.enabled).toBe(false)
   ui.dispose()
@@ -115,7 +114,10 @@ const entry = {
   conflict: false,
   untracked: false
 }
+let projects = 0
 function fixture() {
+  // Panels remember their settings for each project.
+  const projectKey = `project-${++projects}`
   const workspace = createTestProjectWorkspace({
     revision: 0,
     projectPath: null as string | null,
@@ -197,7 +199,7 @@ function fixture() {
     get fs() {
       return workspace.project().fs
     },
-    projectKey: 'same-project-id',
+    projectKey,
     get projectPath() {
       return workspace.project().projectPath
     },
@@ -264,7 +266,7 @@ function fixture() {
   return { host, options, setup, workspace, search, git, status, extensions, toast }
 }
 
-describe('native sidebar bridges', () => {
+describe('sidebar panels', () => {
   it('copies the full current line for a bounded search preview and retires pending copies', async () => {
     const test = fixture(),
       writeText = vi.fn(async () => {})
@@ -287,19 +289,19 @@ describe('native sidebar bridges', () => {
           }
         ]
       }))
-      const { model } = test.setup(() => useSearchPanel(test.options))
+      const { model } = test.setup(() => createSearch(test.options))
       await whenSettled()
-      const row = model.state.rows.find(row => row.type === 'match')!
+      const row = model.rows().find(row => row.type === 'match')!
       const copy = () =>
-        model.commands
-          .prepareMenu(row.key)
+        model
+          .rowMenu(row.key)
           .flat()
           .find(item => item.label === 'Copy Line')!
-      model.commands.runMenu(copy().id)
+      model.runMenu(copy().id)
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(fullLine))
       const pending = deferred<string>()
       readText.mockReturnValueOnce(pending.promise)
-      model.commands.runMenu(copy().id)
+      model.runMenu(copy().id)
       test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
       pending.resolve(`first\n${fullLine}`)
       await whenSettled()
@@ -319,14 +321,14 @@ describe('native sidebar bridges', () => {
     expect(unavailable.setup(() => createSourceControl(unavailable.options)).model.hasGit()).toBe(
       false
     )
-    const extensions = test.setup(() => useExtensionsPanel(test.options)).model
-    extensions.commands.filter('no-match')
+    const extensions = test.setup(() => createExtensions(test.options)).model
+    extensions.setFilter('no-match')
     await whenSettled()
-    expect(extensions.state).toMatchObject({
-      available: true,
-      installedCount: 1 + bundledExtensions.filter(manifest => !manifest.contributes?.ui).length,
-      rows: []
-    })
+    expect(extensions.available()).toBe(true)
+    expect(extensions.installedCount()).toBe(
+      1 + bundledExtensions.filter(manifest => !manifest.contributes?.ui).length
+    )
+    expect(extensions.rows()).toEqual({ bundled: [], workspace: [], global: [] })
     test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/project' }))
     await whenSettled()
     runtime.list.mockResolvedValue([{ name: 'World', path: '/project/worlds/World' }])
@@ -335,44 +337,41 @@ describe('native sidebar bridges', () => {
       minecraftRoots: ['/minecraft'],
       minecraftWorlds: []
     })
-    const worlds = test.setup(() => useWorldsPanel(test.options)).model
-    await vi.waitFor(() => expect(worlds.state.listed).toBe(true))
-    expect(worlds.state).toMatchObject({
-      desktop: true,
-      listed: true,
-      total: 1,
-      projectRoot: 'worlds',
-      minecraftRoots: ['/minecraft'],
-      canSync: true
-    })
-    expect(worlds.state.rows[0]!.subtitle).toBe('worlds/World')
+    const worlds = test.setup(() => createWorlds({ ...test.options, active: () => true })).model
+    await vi.waitFor(() => expect(worlds.listed()).toBe(true))
+    expect(worlds.desktop()).toBe(true)
+    expect(worlds.total()).toBe(1)
+    expect(worlds.projectRoot()).toBe('worlds')
+    expect(worlds.minecraftFound()).toBe(true)
+    expect(worlds.canSync()).toBe(true)
+    expect(worlds.rows().project[0]!.subtitle).toBe('worlds/World')
   })
   it('offers theme selection but no Disable action when build hooks keep running', async () => {
     const test = fixture()
     const record = test.extensions.records()[0]!
     Object.assign(record.manifest, { contributes: { loaders: [{ path: 'loader.js' }] } })
     test.extensions.records = () => [record]
-    const { model } = test.setup(() => useExtensionsPanel(test.options))
+    const { model } = test.setup(() => createExtensions(test.options))
     await whenSettled()
     const id = 'workspace:ext'
-    expect(model.state.rows.find(row => row.key === id)?.controllable).toBe(false)
-    const labels = model.commands
-      .prepareMenu(id)
+    expect(model.rows().workspace.find(row => row.key === id)?.controllable).toBe(false)
+    const labels = model
+      .rowMenu(id)
       .flat()
       .map(item => item.label)
     expect(labels).toContain('Set Color Theme')
     expect(labels).not.toContain('Disable')
-    model.commands.enable(id, false)
+    model.enable(id, false)
     expect(test.extensions.setEnabled).not.toHaveBeenCalled()
 
     // Previously disabled extensions must still be able to restore their themes.
     record.enabled = false
-    const restore = model.commands
-      .prepareMenu(id)
+    const restore = model
+      .rowMenu(id)
       .flat()
       .find(item => item.label === 'Enable Themes')
     expect(restore).toBeDefined()
-    model.commands.runMenu(restore!.id)
+    model.runMenu(restore!.id)
     expect(test.extensions.setEnabled).toHaveBeenCalledWith(record, true)
   })
 
@@ -391,17 +390,16 @@ describe('native sidebar bridges', () => {
     runtime.bds.worlds.mockResolvedValue({ worlds: [], sources: [] })
     const pending = deferred<void>()
     vi.mocked(test.host.exportWorld).mockReturnValueOnce(pending.promise)
-    const { model } = test.setup(() => useWorldsPanel(test.options))
-    await vi.waitFor(() => expect(model.state.rows[0]?.path).toBe('/first/worlds/Demo'))
-    model.commands.act('project:/first/worlds/Demo', 'export')
-    await vi.waitFor(() => expect(model.state.busy).toBe(true))
+    const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+    await vi.waitFor(() => expect(model.rows().project[0]?.path).toBe('/first/worlds/Demo'))
+    model.act(model.rows().project[0]!, 'export')
+    await vi.waitFor(() => expect(model.busy()).toBe(true))
     test.workspace.select(previous => ({ ...previous, revision: 1, projectPath: '/second' }))
-    await vi.waitFor(() => expect(model.state.rows[0]?.path).toBe('/second/worlds/Demo'))
-    model.commands.act('project:/second/worlds/Demo', 'delete')
+    await vi.waitFor(() => expect(model.rows().project[0]?.path).toBe('/second/worlds/Demo'))
+    model.act(model.rows().project[0]!, 'delete')
     pending.resolve()
     await whenSettled()
-    const confirmation = model.state.confirmation!
-    await model.commands.settle(confirmation.token, true)
+    await model.settle(model.confirmation()!.id, true)
     expect(runtime.deleteWorld).toHaveBeenCalledExactlyOnceWith('/second', '/second/worlds/Demo')
   })
 
@@ -423,15 +421,15 @@ describe('native sidebar bridges', () => {
     runtime.bds.worlds
       .mockReturnValueOnce(older.promise)
       .mockResolvedValueOnce({ worlds: [world], sources: [] })
-    const { model } = test.setup(() => useWorldsPanel(test.options))
+    const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
     await vi.waitFor(() => expect(runtime.bds.worlds).toHaveBeenCalledOnce())
-    model.commands.refresh()
-    await vi.waitFor(() => expect(model.state.rows[0]?.active).toBe(true))
+    model.refresh()
+    await vi.waitFor(() => expect(model.rows().server[0]?.active).toBe(true))
     older.resolve({ worlds: [{ ...world, active: false }], sources: [] })
     await older.promise
     await new Promise(resolve => setTimeout(resolve, 0))
     await whenSettled()
-    expect(model.state.rows[0]?.active).toBe(true)
+    expect(model.rows().server[0]?.active).toBe(true)
   })
 
   it('retires server worlds when listing the replacement project fails', async () => {
@@ -448,9 +446,9 @@ describe('native sidebar bridges', () => {
       worlds: [{ name: 'Flat', path: '/first/server/Flat', active: false }],
       sources: []
     })
-    const { model } = test.setup(() => useWorldsPanel(test.options))
-    const key = 'server:/first/server/Flat'
-    await vi.waitFor(() => expect(model.state.rows[0]?.key).toBe(key))
+    const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+    await vi.waitFor(() => expect(model.rows().server).toHaveLength(1))
+    const row = model.rows().server[0]!
 
     const pending = deferred<void>()
     runtime.list.mockImplementation(async () => {
@@ -462,16 +460,16 @@ describe('native sidebar bridges', () => {
       projectPath: '/second',
       revision: previous.revision + 1
     }))
-    model.commands.act(key, 'open')
-    await vi.waitFor(() => expect(model.state.loading).toBe(true))
+    await vi.waitFor(() => expect(model.loading()).toBe(true))
+    model.act(row, 'open')
     expect.soft(runtime.bds.selectWorld).not.toHaveBeenCalled()
-    expect.soft(model.state.rows).toEqual([])
+    expect.soft(model.total()).toBe(0)
     pending.resolve()
-    await vi.waitFor(() => expect(model.state.error).toBe('Cannot read world roots'))
-    model.commands.act(key, 'delete')
+    await vi.waitFor(() => expect(model.error()).toBe('Cannot read world roots'))
+    model.act(row, 'delete')
     await whenSettled()
-    expect(model.state.confirmation).toBeNull()
-    expect(model.state.rows).toEqual([])
+    expect(model.confirmation()).toBeNull()
+    expect(model.total()).toBe(0)
   })
 
   it('lists dedicated server worlds and pushes, selects and deletes them through the server', async () => {
@@ -491,34 +489,35 @@ describe('native sidebar bridges', () => {
       ],
       sources: []
     })
-    const worlds = test.setup(() => useWorldsPanel(test.options)).model
-    await vi.waitFor(() =>
-      expect(worlds.state.rows.some(row => row.location === 'server')).toBe(true)
-    )
-    expect(worlds.state).toMatchObject({ serverAvailable: true, total: 3 })
-    worlds.commands.openServer()
+    const worlds = test.setup(() => createWorlds({ ...test.options, active: () => true })).model
+    await vi.waitFor(() => expect(worlds.rows().server).toHaveLength(2))
+    expect(worlds.serverAvailable()).toBe(true)
+    expect(worlds.total()).toBe(3)
+    worlds.openServer()
     expect(test.options.host.openServerPanel).toHaveBeenCalledOnce()
-    const server = worlds.state.rows.filter(row => row.location === 'server')
+    const { project, server } = worlds.rows()
     expect(server.map(row => [row.name, row.active, row.subtitle])).toEqual([
       ['Test', true, 'Server world'],
       ['Flat', false, 'Flat Land']
     ])
 
-    worlds.commands.act('server:/bds/worlds/Flat', 'open')
+    worlds.act(server[1]!, 'open')
     await vi.waitFor(() => expect(runtime.bds.selectWorld).toHaveBeenCalledWith('/project', 'Flat'))
 
-    worlds.commands.act('project:/project/worlds/World', 'pushServer')
+    await vi.waitFor(() => expect(worlds.busy()).toBe(false))
+    worlds.act(project[0]!, 'pushServer')
     await whenSettled()
-    const push = worlds.state.confirmation!
-    expect(push).toMatchObject({ kind: 'pushServer', action: 'Push' })
-    await worlds.commands.settle(push.token, true)
+    const push = worlds.confirmation()!
+    expect(push.confirmLabel).toBe('Push')
+    await worlds.settle(push.id, true)
     expect(runtime.bds.pushWorld).toHaveBeenCalledWith('/project', '/project/worlds/World', {
       replace: true
     })
 
-    worlds.commands.act('server:/bds/worlds/Flat', 'delete')
     await whenSettled()
-    await worlds.commands.settle(worlds.state.confirmation!.token, true)
+    worlds.act(server[1]!, 'delete')
+    await whenSettled()
+    await worlds.settle(worlds.confirmation()!.id, true)
     expect(runtime.bds.deleteWorld).toHaveBeenCalledWith('/project', 'Flat')
     expect(runtime.deleteWorld).not.toHaveBeenCalled()
     runtime.bds.worlds.mockResolvedValue({ worlds: [], sources: [] })
@@ -526,62 +525,68 @@ describe('native sidebar bridges', () => {
   it('rejects file and project replacements during the search debounce', async () => {
     vi.useFakeTimers()
     const test = fixture()
-    const { model } = test.setup(() => useSearchPanel(test.options))
-    model.commands.update({ query: 'old', replacement: 'replacement' })
-    model.commands.search()
+    const { model } = test.setup(() => createSearch(test.options))
+    model.update({ query: 'old', replacement: 'replacement' })
     await whenSettled()
-    model.commands.update({ query: 'new' })
-    model.commands.requestReplaceAll()
-    model.commands.replaceFile('a.json')
+    model.search()
     await whenSettled()
-    expect.soft(model.state.confirmReplace).toBeNull()
+    model.update({ query: 'new' })
+    await whenSettled()
+    model.requestReplaceAll()
+    model.replaceFile('a.json')
+    await whenSettled()
+    expect.soft(model.confirmation()).toBeNull()
     expect(test.host.replace).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(280)
-    model.commands.requestReplaceAll()
+    model.requestReplaceAll()
     await whenSettled()
-    const token = model.state.confirmReplace!.token
-    model.commands.update({ caseSensitive: true })
-    await model.commands.settleReplace(token, true)
+    const { id } = model.confirmation()!
+    model.update({ caseSensitive: true })
+    await whenSettled()
+    await model.settle(id, true)
     expect(test.host.replace).not.toHaveBeenCalled()
   })
 
   it('does not replace a new query in a file still displayed for the previous search', async () => {
     const test = fixture()
-    const { model } = test.setup(() => useSearchPanel(test.options))
-    model.commands.update({ query: 'old', replacement: 'replacement' })
-    model.commands.search()
+    const { model } = test.setup(() => createSearch(test.options))
+    model.update({ query: 'old', replacement: 'replacement' })
     await whenSettled()
-    model.commands.update({ query: 'new' })
-    model.commands.search()
+    model.search()
+    await whenSettled()
+    model.update({ query: 'new' })
+    await whenSettled()
+    model.search()
     test.search[1](previous => ({ ...previous, loading: true }))
     await whenSettled()
-    model.commands.replaceFile('a.json')
+    model.replaceFile('a.json')
     await whenSettled()
     expect(test.host.replace).not.toHaveBeenCalled()
   })
 
   it('does not admit Replace All against results from a search that is still loading', async () => {
     const test = fixture()
-    const { model } = test.setup(() => useSearchPanel(test.options))
-    model.commands.update({ query: 'new query', replacement: 'replacement' })
-    model.commands.search()
+    const { model } = test.setup(() => createSearch(test.options))
+    model.update({ query: 'new query', replacement: 'replacement' })
+    await whenSettled()
+    model.search()
     test.search[1](previous => ({ ...previous, loading: true }))
     await whenSettled()
-    model.commands.requestReplaceAll()
+    model.requestReplaceAll()
     await whenSettled()
-    expect(model.state.confirmReplace).toBeNull()
+    expect(model.confirmation()).toBeNull()
     expect(test.host.replace).not.toHaveBeenCalled()
     test.search[1](previous => ({ ...previous, loading: false }))
     await whenSettled()
-    model.commands.requestReplaceAll()
+    model.requestReplaceAll()
     await whenSettled()
-    expect(model.state.confirmReplace?.count).toBe(1)
+    expect(model.confirmation()?.description).toContain('Replace 1 occurrences across 1 files')
   })
   it('debounces Search, keeps exact replacement admission, and rejects project-switched confirmations and menus', async () => {
     vi.useFakeTimers()
     const test = fixture()
-    const { model, scope } = test.setup(() => useSearchPanel(test.options))
-    model.commands.update({
+    const { model, scope } = test.setup(() => createSearch(test.options))
+    model.update({
       query: 'old',
       replacement: 'new',
       include: 'BP, RP/**, *.json',
@@ -599,33 +604,33 @@ describe('native sidebar bridges', () => {
         regex: true
       })
     )
-    model.commands.requestReplaceAll()
+    model.requestReplaceAll()
     await whenSettled()
-    const token = model.state.confirmReplace!.token
-    model.commands.update({ replacement: 'later' })
-    await model.commands.settleReplace(token, true)
+    const { id } = model.confirmation()!
+    model.update({ replacement: 'later' })
+    await model.settle(id, true)
     expect(test.host.replace).toHaveBeenCalledWith(
       expect.objectContaining({ pattern: 'old' }),
       'new',
       ['a.json']
     )
-    model.commands.requestReplaceAll()
+    model.requestReplaceAll()
     await whenSettled()
-    const stale = model.state.confirmReplace!.token
-    const menu = model.commands
-      .prepareMenu(model.state.rows[0]!.key)
+    const stale = model.confirmation()!.id
+    const menu = model
+      .rowMenu(model.rows()[0]!.key)
       .flat()
       .find(item => item.label === 'Open')!
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
 
     await whenSettled()
-    await model.commands.settleReplace(stale, true)
+    await model.settle(stale, true)
 
-    model.commands.runMenu(menu.id)
+    model.runMenu(menu.id)
     expect(test.host.replace).toHaveBeenCalledTimes(1)
 
     expect(test.host.openFile).not.toHaveBeenCalled()
-    model.commands.update({ query: 'not after dispose' })
+    model.update({ query: 'not after dispose' })
 
     await whenSettled()
 
@@ -961,29 +966,23 @@ describe('native sidebar bridges', () => {
       rejectChanges: vi.fn(),
       requestSummon: vi.fn()
     } as unknown as AgentController
-    const { model, scope } = test.setup(() => useAgentPanel({ ...test.options, agent: controller }))
-    expect(model.state.done[0]).toMatchObject({
-      title: 'Thread',
-      outcome: 'Finished.',
-      active: true
-    })
-    model.commands.open('missing')
-
-    expect(controller.openThread).not.toHaveBeenCalled()
-    model.commands.open('one')
-
-    expect(controller.openThread).toHaveBeenCalledWith('one')
-    model.commands.beginRename('one')
-
+    const { model, scope } = test.setup(() =>
+      createAgentThreads({ ...test.options, agent: controller })
+    )
+    expect(model.sections().done).toMatchObject([{ thread: { title: 'Thread' }, level: 0 }])
+    expect(model.count()).toBe(1)
+    controller.beginRename('one')
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
-
     await whenSettled()
-    expect(model.state.rename).toBeNull()
+    expect(renamingId[0]()).toBeNull()
+
+    model.setFilter('claude')
+    await whenSettled()
+    expect(model.sections().done).toEqual([])
+    model.setFilter('codex')
+    await whenSettled()
+    expect(model.sections().done).toHaveLength(1)
     scope.dispose()
-
-    model.commands.summon()
-
-    expect(controller.requestSummon).not.toHaveBeenCalled()
   })
 
   it('keeps ExtensionHost refs intact and rejects stale deletion after the dirty guard hands off projects', async () => {
@@ -995,14 +994,17 @@ describe('native sidebar bridges', () => {
 
       return gate.promise
     })
-    const { model } = test.setup(() => useExtensionsPanel(test.options))
-    model.commands.enable('workspace:ext', false)
+    const { model } = test.setup(() => createExtensions(test.options))
+    model.enable('workspace:ext', false)
     expect(test.extensions.setEnabled).toHaveBeenCalledWith(test.extensions.records()[0], false)
-    model.commands.requestDelete('workspace:ext')
+    const remove = model
+      .rowMenu('workspace:ext')
+      .flat()
+      .find(item => item.label === 'Delete…')!
+    model.runMenu(remove.id)
     await whenSettled()
 
-    const token = model.state.confirmation!.token
-    const pending = model.commands.settleDelete(token, true)
+    const pending = model.settle(model.confirmation()!.id, true)
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
 
     await whenSettled()
@@ -1014,7 +1016,7 @@ describe('native sidebar bridges', () => {
     await pending
     expect(test.extensions.deleteExtension).not.toHaveBeenCalled()
 
-    expect(model.state.busy).toBe(false)
+    expect(model.busy()).toBe(false)
   })
 
   it.each(['push', 'pull'] as const)(
@@ -1041,26 +1043,22 @@ describe('native sidebar bridges', () => {
         destination: push ? installed.path : project.path
       }
       runtime.plan.mockResolvedValue(plan)
-      const { model } = test.setup(() => useWorldsPanel(test.options))
-      await vi.waitFor(() => expect(model.state.listed).toBe(true))
-      model.commands.act(
-        push ? 'project:' + project.path : 'minecraft:' + installed.path,
-        direction
-      )
+      const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+      await vi.waitFor(() => expect(model.listed()).toBe(true))
+      model.act(model.rows()[push ? 'project' : 'minecraft'][0]!, direction)
       await vi.waitFor(() => expect(runtime.plan).toHaveBeenCalled())
       await whenSettled()
       expect(test.toast.add).not.toHaveBeenCalled()
-      expect(model.state.confirmation).toMatchObject({
-        kind: 'sync',
-        action: 'Overwrite',
-        plan
+      expect(model.confirmation()).toMatchObject({
+        confirmLabel: 'Overwrite',
+        description: expect.stringContaining(`${plan.source} → ${plan.destination}.`)
       })
       expect(runtime.execute).not.toHaveBeenCalled()
-      expect(model.state.busy).toBe(false)
-      await model.commands.settle(model.state.confirmation!.token, true)
+      expect(model.busy()).toBe(false)
+      await model.settle(model.confirmation()!.id, true)
       // The host gets what the user saw, so it can refuse other folders.
       expect(runtime.execute).toHaveBeenCalledExactlyOnceWith('/project', plan)
-      expect(model.state.confirmation).toBeNull()
+      expect(model.confirmation()).toBeNull()
     }
   )
 
@@ -1080,16 +1078,16 @@ describe('native sidebar bridges', () => {
       minecraftRoots: ['/minecraft'],
       minecraftWorlds: [installed('a=', 'Zoo', 'stable'), installed('b=', 'Arena', 'preview')]
     })
-    const { model } = test.setup(() => useWorldsPanel(test.options))
-    await vi.waitFor(() => expect(model.state.listed).toBe(true))
-    const rows = () => model.state.rows.map(row => [row.displayName, row.subtitle])
+    const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+    await vi.waitFor(() => expect(model.listed()).toBe(true))
+    const rows = () => model.rows().minecraft.map(row => [row.title, row.subtitle])
     expect(rows()).toEqual([
       ['Arena', 'b='],
       ['Zoo', 'a=']
     ])
-    model.commands.act('minecraft:/minecraft/b=', 'open')
+    model.act(model.rows().minecraft[0]!, 'open')
     await vi.waitFor(() => expect(runtime.launch).toHaveBeenLastCalledWith('b=', 'preview'))
-    model.commands.filter('are')
+    model.setFilter('are')
     await whenSettled()
     expect(rows()).toEqual([['Arena', 'b=']])
   })
@@ -1107,9 +1105,9 @@ describe('native sidebar bridges', () => {
     const plan = deferred<unknown>()
 
     runtime.plan.mockReturnValue(plan.promise)
-    const { model, scope } = test.setup(() => useWorldsPanel(test.options))
-    await vi.waitFor(() => expect(model.state.rows.length).toBe(1))
-    model.commands.act(model.state.rows[0]!.key, 'push')
+    const { model, scope } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+    await vi.waitFor(() => expect(model.rows().project).toHaveLength(1))
+    model.act(model.rows().project[0]!, 'push')
     await vi.waitFor(() =>
       expect(runtime.plan).toHaveBeenCalledWith(
         '/first',
@@ -1130,12 +1128,12 @@ describe('native sidebar bridges', () => {
     await Promise.resolve()
 
     await whenSettled()
-    expect(model.state.confirmation).toBeNull()
+    expect(model.confirmation()).toBeNull()
 
     expect(runtime.execute).not.toHaveBeenCalled()
     scope.dispose()
 
-    model.commands.refresh()
+    model.refresh()
 
     expect(runtime.execute).not.toHaveBeenCalled()
   })
@@ -1151,10 +1149,12 @@ describe('native sidebar bridges', () => {
     runtime.list.mockResolvedValue([{ name: 'World', path: 'worlds/World' }])
     test.workspace.currentProject().fs.exists = vi.fn(async () => true)
     try {
-      const { model, scope } = test.setup(() => useWorldsPanel(test.options))
-      await vi.waitFor(() => expect(model.state.rows[0]?.preview).toBe('blob:world-1'))
-      model.commands.refresh()
-      await vi.waitFor(() => expect(model.state.rows[0]?.preview).toBe('blob:world-2'))
+      const { model, scope } = test.setup(() =>
+        createWorlds({ ...test.options, active: () => true })
+      )
+      await vi.waitFor(() => expect(model.preview(model.rows().project[0]!)).toBe('blob:world-1'))
+      model.refresh()
+      await vi.waitFor(() => expect(model.preview(model.rows().project[0]!)).toBe('blob:world-2'))
       expect(revoke).toHaveBeenCalledWith('blob:world-1')
       scope.dispose()
       expect(revoke).toHaveBeenCalledWith('blob:world-2')
@@ -1194,7 +1194,7 @@ describe('native sidebar bridges', () => {
       started += 1
       return server.promise
     })
-    const worlds = test.setup(() => useWorldsPanel(test.options)).model
+    const worlds = test.setup(() => createWorlds({ ...test.options, active: () => true })).model
     await vi.waitFor(() => expect(started).toBe(3))
     server.resolve({
       worlds: [{ name: 'Server', path: '/bds/worlds/Server', active: true }],
@@ -1202,68 +1202,95 @@ describe('native sidebar bridges', () => {
     })
     configured.resolve([{ name: 'Project', path: '/project/worlds/Project' }])
     native.resolve({ projectWorlds: [], minecraftRoots: ['/minecraft'], minecraftWorlds: [] })
-    await vi.waitFor(() => expect(worlds.state.listed).toBe(true))
-    expect(worlds.state).toMatchObject({
-      total: 2,
-      minecraftRoots: ['/minecraft'],
-      serverAvailable: true
+    await vi.waitFor(() => expect(worlds.listed()).toBe(true))
+    expect(worlds.total()).toBe(2)
+    expect(worlds.rows()).toMatchObject({
+      project: [{ name: 'Project' }],
+      minecraft: [],
+      server: [{ name: 'Server' }]
     })
-    expect(worlds.state.rows.map(row => [row.location, row.name])).toEqual([
-      ['project', 'Project'],
-      ['server', 'Server']
-    ])
   })
 })
 
-it('restores Search drafts without executing searches or retaining replace admission, and clears pending debounce', async () => {
+it('keeps the search of each project and never runs a remembered one by itself', async () => {
   vi.useFakeTimers()
   const test = fixture()
-  const { model, scope } = test.setup(() => useSearchPanel(test.options))
-  model.commands.update({ query: 'pending', replacement: 'new' })
-  model.commands.restore({
-    query: 'remembered',
-    replacement: 'draft',
-    include: 'BP/**',
-    exclude: '*.lang',
-    caseSensitive: true,
-    wholeWord: false,
-    regex: true,
-    showReplace: true,
-    showDetails: true
-  })
+  const first = test.setup(() => createSearch(test.options))
+  first.model.update({ query: 'pending', regex: true, replacement: 'new' })
   await whenSettled()
+  first.scope.dispose()
+  const { model } = test.setup(() => createSearch(test.options))
   await vi.advanceTimersByTimeAsync(500)
   expect(test.host.find).not.toHaveBeenCalled()
-  expect(model.state).toMatchObject({
-    query: 'remembered',
-    replacement: 'draft',
-    searched: false,
-    confirmReplace: null
-  })
-  model.commands.requestReplaceAll()
+  expect(model.settings).toMatchObject({ query: 'pending', regex: true, replacement: 'new' })
+  expect(model.searched()).toBe(false)
+  model.requestReplaceAll()
   await whenSettled()
-  expect(model.state.confirmReplace).toBeNull()
-  model.commands.update({ query: 'intentional' })
+  expect(model.confirmation()).toBeNull()
+
+  model.update({ query: 'intentional' })
   await vi.advanceTimersByTimeAsync(280)
   expect(test.host.find).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ pattern: 'intentional' })
   )
-  model.commands.update({ query: 'queued again' })
-  model.commands.clear()
+  model.update({ query: 'queued again' })
+  model.clear()
   await vi.advanceTimersByTimeAsync(500)
   expect(test.host.find).toHaveBeenCalledOnce()
-  expect(model.state.query).toBe('')
-  scope.dispose()
-  model.commands.restore({
-    query: 'retired',
-    replacement: '',
-    include: '',
-    exclude: '',
-    caseSensitive: false,
-    wholeWord: false,
-    regex: false,
-    showReplace: false,
-    showDetails: false
+  expect(model.settings.query).toBe('')
+
+  const other = fixture()
+  expect(other.setup(() => createSearch(other.options)).model.settings.regex).toBe(false)
+})
+
+it('folds and dismisses files without making the rows of the others again', async () => {
+  const test = fixture()
+  const at = (path: string, line: number) => ({
+    path,
+    line,
+    column: 1,
+    endColumn: 4,
+    preview: 'old value'
   })
-  expect(model.state.query).toBe('')
+  test.search[1](search => ({
+    ...search,
+    matches: [at('a.json', 1), at('b.json', 1), at('b.json', 2)]
+  }))
+  const { model } = test.setup(() => createSearch(test.options))
+  await whenSettled()
+  const [fileA, matchA, ...ofB] = model.rows()
+  model.toggle('a.json')
+  await whenSettled()
+  expect(model.expanded('a.json')).toBe(false)
+  const folded = model.rows()
+  expect(folded).toHaveLength(4)
+  for (const [index, row] of [fileA, ...ofB].entries()) expect(folded[index]).toBe(row)
+  model.toggle('a.json')
+  model.dismiss('b.json')
+  await whenSettled()
+  expect(model.rows()).toHaveLength(2)
+  expect(model.rows()[1]).toBe(matchA)
+  expect([model.resultCount(), model.fileCount()]).toEqual([1, 1])
+})
+
+it('lists worlds while they show, and a picture reaches only its own row', async () => {
+  runtime.list.mockResolvedValue([{ name: 'World', path: 'worlds/World' }])
+  const test = fixture()
+  const picture = deferred<boolean>()
+  // jsdom's own blobs have no URLs in Vitest.
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:picture')
+  test.workspace.currentProject().fs.exists = vi.fn(() => picture.promise)
+  const [active, show] = createSignal(false)
+  const { model } = test.setup(() => createWorlds({ ...test.options, active }))
+  await whenSettled()
+  expect(runtime.list).not.toHaveBeenCalled()
+  show(true)
+  await vi.waitFor(() => expect(model.rows().project).toHaveLength(1))
+  const rows = model.rows()
+  picture.resolve(true)
+  await vi.waitFor(() => expect(model.preview(rows.project[0]!)).toBe('blob:picture'))
+  expect(model.rows()).toBe(rows)
+  show(false)
+  await whenSettled()
+  expect(runtime.list).toHaveBeenCalledOnce()
 })

@@ -1,7 +1,7 @@
-import { usePanelDraft } from './panelDrafts'
 import { createComponent, createSignal, Match, Show, Switch, type Component } from 'solid-js'
 import { Button, Empty } from '@salpland/ui'
-import type { NativePanelId, NativePanelsCommands, NativePanelsSnapshot } from './contracts'
+import type { Panels } from '../runtime/panels'
+import type { NativePanelId } from './contracts'
 
 /** Loads a panel on first render; a failed chunk shows a retry instead of a blank pane. */
 export function lazyPanel<P extends object>(load: () => Promise<Component<P>>) {
@@ -82,30 +82,24 @@ export const preloadNativePanels = () =>
     WorldsPanel.preload()
   ]).then(() => undefined)
 
-/** The session bridge owns model lifetime; either sidebar region may host its view. */
-export function NativePanels(props: {
-  pane: NativePanelId
-  workspaceKey?: string | null
-  state: NativePanelsSnapshot
-  commands: NativePanelsCommands
-}) {
-  usePanelDraft(props)
+/** The session owns the models; either sidebar region may show one. */
+export function NativePanels(props: { pane: NativePanelId; panels: Panels }) {
   return (
     <Switch>
       <Match when={props.pane === 'search'}>
-        <SearchPanel state={props.state.search} commands={props.commands.search} />
+        <SearchPanel search={props.panels.search} />
       </Match>
       <Match when={props.pane === 'sourceControl'}>
-        <SourceControlPanel scm={props.state.sourceControl} />
+        <SourceControlPanel scm={props.panels.sourceControl} />
       </Match>
       <Match when={props.pane === 'agent'}>
-        <AgentPanel state={props.state.agent} commands={props.commands.agent} />
+        <AgentPanel threads={props.panels.agent} />
       </Match>
       <Match when={props.pane === 'worlds'}>
-        <WorldsPanel state={props.state.worlds} commands={props.commands.worlds} />
+        <WorldsPanel worlds={props.panels.worlds} />
       </Match>
       <Match when={props.pane === 'extensions'}>
-        <ExtensionsPanel state={props.state.extensions} commands={props.commands.extensions} />
+        <ExtensionsPanel extensions={props.panels.extensions} />
       </Match>
     </Switch>
   )

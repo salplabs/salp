@@ -1,7 +1,8 @@
 import { memoryStorage as memory } from '../../test/memoryStorage'
 import { createRoot, createSignal, flush, OBSERVE } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { createPanelDraftCache, useLocalPanelDraft } from './useLocalPanelDraft'
+import { createPanelDraftCache } from './panelDrafts'
+import { useLocalPanelDraft } from './useLocalPanelDraft'
 
 const defaults = { query: '', regex: false }
 

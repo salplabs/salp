@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from '@solidjs/signals'
-import { writeClipboardText, type ConfirmationTicket } from '@salpland/ui'
+import { writeClipboardText } from '@salpland/ui'
 import type { GitFileStatus } from '@salpland/ide-runtime/protocol'
 import { useSourceControl } from '~/components/sidebar/views/scm/useSourceControl'
 import { gitDecorationFor } from '~/utils/fileTree'
@@ -10,7 +10,6 @@ import { usePanelOwner, type PanelDependencies } from './owner'
 import { createPublish, type Publish } from './publish'
 
 type ViewMode = 'list' | 'tree'
-type Confirmation = ConfirmationTicket & { run: () => unknown }
 
 const VIEW_MODE_KEY = 'salp.scm.viewMode'
 
@@ -28,9 +27,6 @@ export function createSourceControl(options: PanelDependencies) {
   )
   // Another project starts over with these.
   const [collapsed, setCollapsed] = createSignal(() => (revision(), new Set<string>()))
-  const [confirmation, setConfirmation] = createSignal<Confirmation | null>(
-    () => (revision(), null)
-  )
   const [publishing, setPublishing] = createSignal<Publish | null>(() => (revision(), null))
 
   const rows = createMemo(() =>
@@ -84,27 +80,12 @@ export function createSourceControl(options: PanelDependencies) {
     void (group === 'staged' ? git.unstage(paths) : git.stage(paths))
   }
 
-  let serial = 0
-  function confirm(ticket: Omit<Confirmation, 'id'>) {
-    const admission = owner.capture()
-    setConfirmation({
-      ...ticket,
-      id: ++serial,
-      danger: true,
-      run: () => (admission.current() ? ticket.run() : undefined)
-    })
-  }
-  function settle(id: string | number, confirmed: boolean) {
-    const pending = confirmation()
-    if (pending?.id !== id) return
-    setConfirmation(null)
-    if (confirmed) void pending.run()
-  }
   function requestDiscard(files: readonly GitFileStatus[]) {
     if (!files.length || git.busy()) return
     const untracked = files.filter(entry => entry.untracked).length
-    confirm({
+    owner.confirm({
       title: 'Discard changes?',
+      danger: true,
       description: `${files.length} files will be reverted${untracked ? `; ${untracked} untracked files will be deleted` : ''}. This cannot be undone.`,
       confirmLabel: 'Discard',
       run: () => git.discard(files)
@@ -113,7 +94,8 @@ export function createSourceControl(options: PanelDependencies) {
   function requestAbort() {
     const status = git.status()
     if (!status?.rebaseInProgress && !status?.mergeInProgress) return
-    confirm({
+    owner.confirm({
+      danger: true,
       title: `Abort ${status.rebaseInProgress ? 'rebase' : 'merge'}?`,
       description: 'The operation will be aborted and its worktree changes reset.',
       confirmLabel: 'Abort',
@@ -240,8 +222,8 @@ export function createSourceControl(options: PanelDependencies) {
     requestDiscard,
     discardRows: (keys: readonly string[]) => requestDiscard(targets(keys)),
     requestAbort,
-    confirmation,
-    settle,
+    confirmation: owner.confirmation,
+    settle: owner.settle,
     historyMenu,
     rowMenu,
     runMenu: owner.runMenu

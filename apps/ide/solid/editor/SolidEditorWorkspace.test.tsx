@@ -234,7 +234,7 @@ describe('native editor workspace presentation', () => {
         })
       }
     }
-    const detach = host.attach({} as WorkbenchCommands, undefined, {
+    const detach = host.attach({} as WorkbenchCommands, {
       editor: { group: () => commands, setSplitLayout: () => {}, resetWidths: () => {} }
     })
     const shell = mountSolidShell(root, host)

@@ -132,7 +132,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
         dismiss: id => props.host.getNotificationServices?.()?.commands.dismiss(id)
       }}
     >
-      <SolidSidebarProvider state={snapshot().sidebar}>
+      <SolidSidebarProvider request={snapshot().sidebar?.focusRequest}>
         <div
           class={s.root}
           style={snapshot().windowStyle as JSX.CSSProperties}
