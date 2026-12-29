@@ -103,9 +103,14 @@ async function measure(browser, url) {
   // The language server reads the project first, which would count for whatever is measured.
   await pause(12_000)
   const heap = await measureHeap(browser)
-  const busy = await metric('TaskDuration')
-  await pause(5000)
-  const idle = ((await metric('TaskDuration')) - busy) * 200
+  // The browser cleans up once on its own, some seconds later. What the app repeats is in most seconds.
+  const seconds = []
+  for (let second = 0; second < 15; second++) {
+    const before = await metric('TaskDuration')
+    await pause(1000)
+    seconds.push(((await metric('TaskDuration')) - before) * 1000)
+  }
+  const idle = median(seconds)
 
   /** Opens files the way people do, and keeps their tabs. */
   const tabCount = () => evaluate(`${visible('[data-tab-id]')}.length`)
