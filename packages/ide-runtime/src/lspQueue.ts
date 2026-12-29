@@ -9,7 +9,7 @@ type LspSendQueueOptions = {
   onFailure?: (error: Error) => void
 }
 
-type QueuedMessage = { readonly message: string; readonly info: MessageInfo }
+type QueuedMessage<T> = { readonly message: T; readonly info: MessageInfo }
 
 /** Messages that change what the server knows. Queries outside of the queue wait for them. */
 const SYNCHRONIZING = new Set([
@@ -48,9 +48,9 @@ const CANCEL = '$/cancelRequest'
  * the edit and another for the request. Background requests go one at a time, so a slow one cannot
  * hold back the answers to others.
  */
-export class LspSendQueue {
-  private foreground: QueuedMessage[] = []
-  private readonly background: QueuedMessage[] = []
+export class LspSendQueue<T = string> {
+  private foreground: QueuedMessage<T>[] = []
+  private readonly background: QueuedMessage<T>[] = []
   private isRunning = false
   private isScheduled = false
   private failure: Error | null = null
@@ -58,17 +58,20 @@ export class LspSendQueue {
   private deliveredSyncs = 0
   private waiters: { seq: number; resolve: () => void; reject: (error: Error) => void }[] = []
 
-  constructor(
-    private readonly execute: (messages: string[]) => Promise<void>,
-    private readonly options: LspSendQueueOptions
-  ) {}
+  private readonly execute: (messages: T[]) => Promise<void>
+  private readonly options: LspSendQueueOptions
 
-  send(message: string, info: MessageInfo): void {
+  constructor(execute: (messages: T[]) => Promise<void>, options: LspSendQueueOptions) {
+    this.execute = execute
+    this.options = options
+  }
+
+  send(message: T, info: MessageInfo): void {
     if (this.failure) return
     const { method } = info
     if (method === CANCEL) {
       // The host has never seen a request that still waits, so nothing has to be sent.
-      const isRequest = (queued: QueuedMessage) =>
+      const isRequest = (queued: QueuedMessage<T>) =>
         queued.info.id === info.id && queued.info.method !== CANCEL
       if (this.cancelQueued(this.background, isRequest)) return
       if (this.cancelQueued(this.foreground, isRequest)) return
@@ -101,12 +104,12 @@ export class LspSendQueue {
   }
 
   private cancelQueued(
-    queue: QueuedMessage[],
-    matches: (queued: QueuedMessage) => boolean
+    queue: QueuedMessage<T>[],
+    matches: (queued: QueuedMessage<T>) => boolean
   ): boolean {
     const index = queue.findIndex(matches)
     if (index < 0) return false
-    const [{ info }] = queue.splice(index, 1) as [QueuedMessage]
+    const [{ info }] = queue.splice(index, 1) as [QueuedMessage<T>]
     this.options.onResponse({
       id: info.id,
       error: { code: -32800, message: 'Request cancelled before dispatch' }
@@ -141,7 +144,7 @@ export class LspSendQueue {
     }
   }
 
-  private delivered(batch: readonly QueuedMessage[]): void {
+  private delivered(batch: readonly QueuedMessage<T>[]): void {
     for (const { info } of batch) if (SYNCHRONIZING.has(info.method)) this.deliveredSyncs++
     if (!this.waiters.length) return
     const { waiters } = this
@@ -149,7 +152,7 @@ export class LspSendQueue {
     for (const { seq, resolve } of waiters) if (seq <= this.deliveredSyncs) resolve()
   }
 
-  private async executeWithTimeout(messages: string[]): Promise<void> {
+  private async executeWithTimeout(messages: T[]): Promise<void> {
     const { executionTimeoutMs } = this.options
     if (!executionTimeoutMs) return this.execute(messages)
     const { promise: stalled, reject } = Promise.withResolvers<never>()

@@ -6,6 +6,8 @@ mod completion;
 mod diagnostic_probe;
 mod diagnostics;
 mod dispatcher;
+mod editor;
+pub use editor::EditorMessage;
 mod handlers;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 mod native_workspace;

@@ -1203,6 +1203,7 @@ struct SemanticRequest {
 
 #[derive(Debug)]
 pub(crate) struct TokenReply {
+    pub(crate) packed: bool,
     pub(crate) id: Value,
     pub(crate) previous_result_id: Option<String>,
 }
@@ -1258,10 +1259,26 @@ impl SemanticScheduler {
         previous_result_id: Option<String>,
         due: Instant,
     ) {
-        let reply = TokenReply {
-            id,
-            previous_result_id,
-        };
+        self.schedule_reply(
+            TokenReply {
+                id,
+                previous_result_id,
+                packed: false,
+            },
+            uri,
+            version,
+            range,
+            due,
+        );
+    }
+    pub(crate) fn schedule_reply(
+        &mut self,
+        reply: TokenReply,
+        uri: String,
+        version: i32,
+        range: Option<Range>,
+        due: Instant,
+    ) {
         if let Some(request) = self
             .requests
             .iter_mut()

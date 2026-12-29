@@ -664,8 +664,7 @@ impl LanguageSessions {
         let messages = super::session::decode_messages(&messages)?;
         let acquire = messages.iter().any(|message| {
             message
-                .get("method")
-                .and_then(serde_json::Value::as_str)
+                .method()
                 .is_some_and(super::session::type_inputs_changed)
         });
         let actor = self.lookup_actor(&session_id)?;
@@ -676,7 +675,7 @@ impl LanguageSessions {
         let (mut batch, reserved) = self
             .call_actor(&actor, &session_id, "request", move |state| {
                 Box::pin(async move {
-                    let batch = state.send_batch(messages)?;
+                    let batch = state.send_editor_batch(messages)?;
                     let reserved = acquire && state.reserve_type_acquisition();
                     Ok::<_, HostError>((batch, reserved))
                 })

@@ -294,20 +294,20 @@ impl LspSessionState {
                 let Some(path) = document_path(analysis, &self.root_uri, uri) else {
                     continue;
                 };
-                let Some(document) = analysis.document_info(uri) else {
+                let Some(document) = analysis.document_revision(uri) else {
                     continue;
                 };
                 overlays
                     .entry(path.into())
                     .and_modify(|source| {
                         let text = analysis
-                            .project_document_input(uri)
-                            .map_or(&document.text, |(_, active)| active);
-                        *source = salp_workspace::SourceContent::Text(Arc::clone(text));
+                            .project_document_revision(uri)
+                            .map_or(document, |(_, active)| active);
+                        *source = salp_workspace::SourceContent::Text(text.clone());
                     })
-                    .or_insert(salp_workspace::SourceContent::Text(document.text));
+                    .or_insert(salp_workspace::SourceContent::Text(document.clone()));
             }
-            sources.set_overlays(owner, overlays);
+            sources.set_editor_overlays(owner, overlays);
             self.server.share_edits();
         }
     }
@@ -546,40 +546,55 @@ impl LspSessionState {
 
     /// Apply already-decoded messages; [`decode_messages`] rejects a
     /// malformed batch before any of it reaches the server.
+    #[cfg(test)]
     pub(crate) fn send_batch(
         &mut self,
         messages: Vec<Value>,
     ) -> Result<LspMessageBatch, HostError> {
+        self.send_editor_batch(
+            messages
+                .into_iter()
+                .map(salp_lsp::EditorMessage::Rpc)
+                .collect(),
+        )
+    }
+
+    pub(crate) fn send_editor_batch(
+        &mut self,
+        messages: Vec<salp_lsp::EditorMessage>,
+    ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
         let mut responses = Vec::new();
-        let mut only_reads = true;
+        let mut edited = None;
+        let mut reconcile = false;
         for value in messages {
-            let method = value
-                .get("method")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            only_reads &= method.as_deref().is_some_and(|method| {
-                method.starts_with("textDocument/") && !type_inputs_changed(method)
-            });
+            let method = value.method();
             let type_input = method
-                .as_deref()
                 .filter(|method| type_inputs_changed(method))
-                .and_then(|_| value.pointer("/params/textDocument/uri"))
-                .and_then(Value::as_str)
-                // The server knows its documents by this spelling.
+                .and_then(|_| value.uri())
                 .map(|uri| salp_lsp::escape_non_ascii_uri(uri).into_owned());
+            match (method, type_input.as_ref()) {
+                (Some("textDocument/didChange" | "textDocument/didSave"), Some(uri)) => {
+                    if edited.as_ref().is_some_and(|previous| previous != uri) {
+                        reconcile = true;
+                    } else if edited.is_none() {
+                        edited = Some(uri.clone())
+                    }
+                }
+                (Some(method), _)
+                    if method.starts_with("textDocument/") && !type_inputs_changed(method) => {}
+                _ => reconcile = true,
+            }
             let closing_path = type_input
                 .as_deref()
-                .filter(|_| method.as_deref() == Some("textDocument/didClose"))
-                .and_then(|uri| self.server.analysis().project_document_input(uri))
+                .filter(|_| method == Some("textDocument/didClose"))
+                .and_then(|uri| self.server.analysis().project_document_revision(uri))
                 .map(|(path, _)| path.to_owned());
             // Keep didOpen/didChange lightweight — diagnostics are drained by
             // the client poll loop.
-            let saved = type_input
-                .clone()
-                .filter(|_| method.as_deref() == Some("textDocument/didSave"));
+            let saved = method == Some("textDocument/didSave");
             if matches!(
-                method.as_deref(),
+                method,
                 Some(
                     "textDocument/didOpen"
                         | "textDocument/didClose"
@@ -588,15 +603,15 @@ impl LspSessionState {
                 )
             ) {
                 self.snapshot_persisted = false;
-                if matches!(method.as_deref(), Some("textDocument/didSave")) {
+                if matches!(method, Some("textDocument/didSave")) {
                     self.invalidate_startup_snapshot();
                 }
             }
             responses.extend(
                 self.server
-                    .handle_deferred_encoded(value)
+                    .handle_editor(value)
                     .into_iter()
-                    .map(|message| Blob::from(message.into_json().into_bytes())),
+                    .map(|message| Blob::from(message.into_editor_bytes())),
             );
             if self.server.workspace_diagnostics_enabled() {
                 if let Some(entries) = self.pending_cached_diagnostics.take() {
@@ -611,10 +626,10 @@ impl LspSessionState {
                 }
                 self.maybe_skip_initial_sweep();
             }
-            if let Some(uri) = type_input {
-                self.note_type_input(&uri, closing_path);
+            if let Some(uri) = type_input.as_deref() {
+                self.note_type_input(uri, closing_path);
             }
-            if let Some(uri) = saved {
+            if let Some(uri) = type_input.filter(|_| saved) {
                 if let (Some(path), Some(document)) = (
                     self.server
                         .analysis()
@@ -645,8 +660,27 @@ impl LspSessionState {
             }
         }
         // Requests about a document leave the text of all documents as it is.
-        if !only_reads {
+        if reconcile {
             self.sync_overlays();
+        } else if let (Some(uri), Some((sources, owner))) = (edited, &self.sources) {
+            // Alias URIs bind to the same input. Publish the winning revision
+            // exactly as a full reconciliation would, after the whole batch.
+            let replaced = self
+                .server
+                .analysis()
+                .project_document_revision(&uri)
+                .is_some_and(|(path, rev)| {
+                    sources.replace_overlay(
+                        owner,
+                        camino::Utf8Path::new(path),
+                        salp_workspace::SourceContent::Text(rev.clone()),
+                    )
+                });
+            if replaced {
+                self.server.share_edits()
+            } else {
+                self.sync_overlays()
+            }
         }
         Ok(self.batch(responses))
     }
@@ -660,7 +694,7 @@ impl LspSessionState {
             .server
             .poll_encoded_diagnostics_with_budget(force, Some(LSP_DEFERRED_POLL_BUDGET))
             .into_iter()
-            .map(|response| Blob::from(response.into_json().into_bytes()))
+            .map(|response| Blob::from(response.into_editor_bytes()))
             .collect();
         Ok(self.batch(responses))
     }
@@ -844,7 +878,7 @@ impl LspSessionState {
         let Some(path) = closing_path
             .or_else(|| {
                 analysis
-                    .project_document_input(uri)
+                    .project_document_revision(uri)
                     .map(|(path, _)| path.to_owned())
             })
             .or_else(|| analysis.workspace_relative_path(&self.root_uri, uri))
@@ -853,6 +887,12 @@ impl LspSessionState {
         };
         if salp_fs::layout::types_path(&path).is_some()
             || path.split('/').any(|part| part == "node_modules")
+        {
+            return;
+        }
+        if !self.type_input_keys.contains_key(&path)
+            && !salp_typescript::is_script(&path)
+            && salp_typescript::acquisition_input(&path, "").is_none()
         {
             return;
         }
@@ -1342,7 +1382,7 @@ impl Drop for LspSessionState {
 /// The project file an editor writes, in the project's own spelling, else
 /// the spelling of its URI.
 fn document_path(analysis: &salp_analysis::Analysis, root: &str, uri: &str) -> Option<String> {
-    match analysis.project_document_input(uri) {
+    match analysis.project_document_revision(uri) {
         Some((path, _)) => Some(path.to_owned()),
         None => analysis.workspace_relative_path(root, uri),
     }
@@ -1361,10 +1401,12 @@ pub(super) fn type_inputs_changed(method: &str) -> bool {
 /// Parse a whole batch before mutating the server, so a malformed trailing
 /// message cannot discard replies to edits already applied. Each message is
 /// parsed exactly once, straight from its frame blob.
-pub(crate) fn decode_messages(messages: &[Blob]) -> Result<Vec<Value>, HostError> {
+pub(crate) fn decode_messages(
+    messages: &[Blob],
+) -> Result<Vec<salp_lsp::EditorMessage>, HostError> {
     messages
         .iter()
-        .map(|message| serde_json::from_slice::<Value>(message).map_err(crate::error::json))
+        .map(|message| salp_lsp::EditorMessage::decode(message).map_err(crate::error::json))
         .collect()
 }
 

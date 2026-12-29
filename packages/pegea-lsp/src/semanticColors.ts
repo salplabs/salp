@@ -38,7 +38,9 @@ export class SemanticColors {
   readonly colors = new MarkSet()
   private readonly roles: Uint8Array
   private readonly found = new MarkBuffer()
-  private readonly refreshWindow: AfterPause<{ data: number[] } | null>
+  private readonly refreshWindow: AfterPause<
+    import('./protocol').Result<'textDocument/semanticTokens/range'>
+  >
   private readonly hide: () => void
 
   constructor(
@@ -75,7 +77,7 @@ export class SemanticColors {
     this.hide()
   }
 
-  private decode(text: Text, data: readonly number[]): void {
+  private decode(text: Text, data: ArrayLike<number>): void {
     const { found, roles } = this
     found.clear()
     let line = 0

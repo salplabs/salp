@@ -386,3 +386,41 @@ it('publishes a workspace change batch in one request and rejects it after dispo
     code: 'closed'
   })
 })
+
+it('orders a packed edit before viewport colors and delivers the packed reply', async () => {
+  const tags: number[] = []
+  const invoke = service({
+    sendMessages: envelope => {
+      const request = envelope.request
+      if (request.type !== 'sendMessages') throw new Error('wrong request')
+      const messages: Uint8Array[] = []
+      for (const bytes of request.messages) {
+        expect(bytes[0]).toBe(255)
+        tags.push(bytes[1]!)
+        if (bytes[1] === 2) messages.push(Uint8Array.of(255, 1, 7, 0, 0, 0, 0, 2, 1, 3, 0))
+      }
+      return { domain: 'language', response: { type: 'messages', messages, pending: false } }
+    }
+  })
+  const connection = await openTauriLanguageServer({ projectPath: '/workspace' }, client(invoke))
+  await connection.ready
+  const received = vi.fn()
+  const unsubscribe = connection.subscribe(received)
+  const textDocument = { uri: 'file:///workspace/a.json', version: 2 }
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 3 } }
+  const edit = connection.commands!['textDocument/didChange']!
+  expect(edit({ textDocument, contentChanges: [{ text: 'full' }] })).toBe(false)
+  expect(edit({ textDocument, contentChanges: [{ text: '雪', range }] })).toBe(true)
+  expect(
+    connection.commands!['textDocument/semanticTokens/range']!({ textDocument, range }, 7)
+  ).toBe(true)
+  await vi.waitFor(() =>
+    expect(received).toHaveBeenCalledWith({
+      id: 7,
+      result: { data: Uint8Array.of(0, 2, 1, 3, 0) }
+    })
+  )
+  expect(tags).toEqual([1, 2])
+  unsubscribe()
+  await connection.dispose()
+})

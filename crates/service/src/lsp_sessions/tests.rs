@@ -4174,3 +4174,115 @@ fn raw_unicode_document_uris_propagate_saves_to_the_session() {
         Some("{}")
     );
 }
+
+fn editor_frame(tag: u8, value: u32, start: u32, end: u32, text: &str) -> Blob {
+    let uri = "file:///salp/test/BP/0.json";
+    let mut bytes = vec![255, tag];
+    for field in [value, 0, start, 0, end, uri.len() as u32] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend(uri.as_bytes());
+    bytes.extend(text.as_bytes());
+    Blob::from(bytes)
+}
+
+#[test]
+fn editor_frames_are_atomic_and_match_json_even_with_cancelled_waiters() {
+    use super::session::decode_messages;
+    use serde_json::json;
+    let uri = "file:///salp/test/BP/0.json";
+    let mut state = test_state();
+    let open = json!({"method":"textDocument/didOpen",
+        "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}});
+    let rpc = |v| Blob::from(serde_json::to_vec(&v).unwrap());
+    let edit = || editor_frame(1, 2, 8, 8, "雪");
+    let colors = |id| editor_frame(2, id, 0, 11, "");
+    for malformed in [Blob::from(vec![255]), editor_frame(2, 0, 0, 0, "tail"), {
+        let mut bytes = edit().to_vec();
+        bytes.pop();
+        Blob::from(bytes)
+    }] {
+        assert!(decode_messages(&[rpc(open.clone()), edit(), malformed]).is_err());
+    }
+    let batch = decode_messages(&[
+        rpc(open), edit(), editor_frame(1, 2, 6, 8, "stale"), colors(7), colors(8),
+        rpc(json!({"method":"$/cancelRequest","params":{"id":7}})),
+        rpc(json!({"id":9,"method":"textDocument/semanticTokens/range",
+            "params":{"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":11}}}})),
+    ]).unwrap();
+    let mut replies = state.send_editor_batch(batch).unwrap().messages;
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .document_info(uri)
+            .unwrap()
+            .text
+            .as_ref(),
+        "{\"a\":\"😀雪\"}\r\n"
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while state.server.has_deferred_work() {
+        replies.extend(state.poll(true).unwrap().messages);
+        assert!(Instant::now() < until);
+        thread::yield_now();
+    }
+    let packed = replies.iter().find(|r| r.first() == Some(&255)).unwrap();
+    assert_eq!(&packed[..6], &[255, 1, 8, 0, 0, 0]);
+    assert!(packed.len() > 6);
+    let json: Vec<Value> = replies
+        .iter()
+        .filter_map(|r| serde_json::from_slice(r).ok())
+        .collect();
+    assert!(json
+        .iter()
+        .any(|r| r["id"] == 7 && r["error"]["code"] == -32800));
+    let full = json.iter().find(|r| r["id"] == 9).unwrap();
+    assert_eq!(full["result"]["data"], json!(&packed[6..]));
+}
+
+/// Exercise the service with real shared workspace overlays, including decoding.
+#[test]
+#[ignore = "release timing probe"]
+fn shared_overlay_cost() {
+    use std::time::Instant;
+    for typed in [false, true] {
+        for tabs in [1, 128, 1024] {
+            let mut state = test_state();
+            let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+            state.bind_sources(sources.clone(), "editor".into());
+            let open = (0..tabs).map(|i| serde_json::json!({
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":format!("file:///salp/test/BP/{i}.json"),"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}
+        })).collect();
+            state.send_batch(open).unwrap();
+            assert_eq!(sources.overlays_of("editor").len(), tabs);
+            let mut samples = Vec::new();
+            for i in 0..101 {
+                let frame = if typed {
+                    editor_frame(1, i + 2, 6, 6 + i % 2, if i % 2 == 0 { "x" } else { "" })
+                } else {
+                    salp_protocol::Blob::from(serde_json::to_vec(&serde_json::json!({
+                "method":"textDocument/didChange",
+                "params":{"textDocument":{"uri":"file:///salp/test/BP/0.json","version":i+2},
+                "contentChanges":[{"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":6+i%2}},"text":if i%2==0 {"x"} else {""}}]}
+            })).unwrap())
+                };
+                let start = Instant::now();
+                let batch = super::session::decode_messages(&[frame]).unwrap();
+                let decoded = start.elapsed();
+                state.send_editor_batch(batch).unwrap();
+                samples.push((decoded.as_nanos(), start.elapsed().as_nanos()));
+            }
+            let overlays = sources.overlays_of("editor");
+            assert_eq!(overlays.len(), tabs);
+            assert!(overlays
+                .values()
+                .any(|text| text.shared_text().as_deref() == Some("{\"a\":\"x😀\"}\r\n")));
+            for (decode, total) in samples {
+                let kind = if typed { "typed" } else { "overlay" };
+                println!("{kind} {tabs} {decode} {total}");
+            }
+        }
+    }
+}

@@ -41,7 +41,10 @@ export interface Requests {
     lsp.CallHierarchyOutgoingCallsParams,
     lsp.CallHierarchyOutgoingCall[] | null
   ]
-  'textDocument/semanticTokens/range': [lsp.SemanticTokensRangeParams, lsp.SemanticTokens | null]
+  'textDocument/semanticTokens/range': [
+    lsp.SemanticTokensRangeParams,
+    lsp.SemanticTokens | { data: Uint8Array | Uint16Array | Uint32Array } | null
+  ]
   'workspace/symbol': [lsp.WorkspaceSymbolParams, lsp.SymbolInformation[] | null]
   'workspace/willRenameFiles': [lsp.RenameFilesParams, lsp.WorkspaceEdit | null]
   'workspace/executeCommand': [lsp.ExecuteCommandParams, unknown]

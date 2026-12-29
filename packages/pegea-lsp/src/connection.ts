@@ -27,6 +27,12 @@ export interface ServerMessage {
 
 /** Carries messages to a language server and back, in order. */
 export interface Transport {
+  /** Optional in-process commands. False requests the ordinary JSON-RPC path. */
+  commands?: {
+    [M in keyof Notifications]?: (params: Notifications[M]) => boolean
+  } & {
+    [M in Method]?: (params: Params<M>, id: number) => boolean
+  }
   send(message: string, info: MessageInfo): void
   /**
    * Gets every message as an object, because everyone who listens then shares the work of parsing
@@ -185,12 +191,7 @@ export class LspConnection {
   /** Notifications before the server has started are dropped. */
   notify<M extends keyof Notifications>(method: M, params: Notifications[M]): void {
     if (!this.isReady) return
-    const id = method === '$/cancelRequest' ? (params as { id: number }).id : undefined
-    this.transport!.send(JSON.stringify({ jsonrpc: '2.0', method, params }), {
-      method,
-      id,
-      uri: uriOf(params)
-    })
+    this.send(method, params)
   }
 
   cancel(call: Call<any>): void {
@@ -209,9 +210,15 @@ export class LspConnection {
     const { id, method, params } = call
     call.deadline = performance.now() + this.timeout
     this.timer ??= setTimeout(this.expire, this.timeout)
-    this.transport!.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
+    this.send(method, params, id)
+  }
+
+  private send(method: Method | keyof Notifications, params: any, id?: number): void {
+    const transport = this.transport!
+    if (transport.commands?.[method]?.(params, id!)) return
+    transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), {
       method,
-      id,
+      id: method === '$/cancelRequest' ? params.id : id,
       uri: uriOf(params)
     })
   }

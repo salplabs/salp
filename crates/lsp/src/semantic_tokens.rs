@@ -63,8 +63,13 @@ impl Dispatcher {
         for TokenReply {
             id,
             previous_result_id,
+            packed,
         } in replies
         {
+            if packed {
+                responses.push(Outbound::colors(id.as_u64().unwrap() as u32, &tokens));
+                continue;
+            }
             let previous = previous_result_id
                 .as_deref()
                 .and_then(|id| history?.iter().find(|r| r.id == id));
@@ -136,6 +141,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, id)| TokenReply {
                     id: json!(i),
+                    packed: false,
                     previous_result_id: id.map(str::to_owned),
                 })
                 .collect(),

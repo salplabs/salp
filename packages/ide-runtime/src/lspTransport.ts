@@ -3,7 +3,7 @@ import { createGenerationGate } from '@salpland/task-queue'
 import { LspSendQueue } from './lspQueue'
 
 export type LspMessageBatch = {
-  messages: string[]
+  messages: (string | ServerMessage)[]
   pending: boolean
 }
 
@@ -29,7 +29,7 @@ export const LSP_TRANSPORT_TIMEOUT_MS = 16_000
  */
 export function createLspTransport(options: {
   isActive: () => boolean
-  send: (messages: string[]) => Promise<LspMessageBatch | undefined>
+  send: (messages: (string | Uint8Array)[]) => Promise<LspMessageBatch | undefined>
   awaitMessages: () => Promise<LspMessageBatch>
   onFailure: (error: Error) => void
 }) {
@@ -65,9 +65,9 @@ export function createLspTransport(options: {
   }
 
   /** Every message is parsed once, here, for everyone who listens. */
-  function deliverAll(messages: readonly string[]): void {
+  function deliverAll(messages: readonly (string | ServerMessage)[]): void {
     for (const text of messages) {
-      const message = parseMessage(text)
+      const message = typeof text === 'string' ? parseMessage(text) : text
       if (message) deliver(message)
     }
   }
@@ -115,7 +115,7 @@ export function createLspTransport(options: {
     wanted = false
   }
 
-  const sendQueue = new LspSendQueue(
+  const sendQueue = new LspSendQueue<string | Uint8Array>(
     async messages => {
       const batch = await options.send(messages)
       if (batch) applyBatch(batch)

@@ -83,7 +83,8 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // Version 72 makes export channels optional: `false` or none keeps the UUIDs and
 // versions of the manifests, and `forDevice` replaces the export `identity`.
 // Version 73 adds local CI runs to the lint domain.
-pub const PROTOCOL_VERSION: u32 = 73;
+// Version 74 adds binary edits and semantic range replies to language batches.
+pub const PROTOCOL_VERSION: u32 = 74;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {
