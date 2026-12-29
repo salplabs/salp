@@ -73,7 +73,8 @@ export function destroyDevice() {
   device.destroy()
 }
 export function meters(frames, canvases, backend) {
-  const ends = [0],
+  const split = new Uint32Array(frames),
+    ends = [0],
     contexts = []
   cursor = 0
   if (backend === 'gpu' && device?.features.has('timestamp-query'))
@@ -94,6 +95,7 @@ export function meters(frames, canvases, backend) {
       }
     },
     next(i) {
+      split[i] = cursor
       if (contexts.length === 2) {
         contexts[0].gl.endQuery(contexts[0].ext.TIME_ELAPSED_EXT)
         const { gl, ext, queries } = contexts[1]
@@ -128,7 +130,11 @@ export function meters(frames, canvases, backend) {
         const timestamps = new BigUint64Array(read.getMappedRange())
         for (let i = 0; i < frames; i++) {
           let ns = 0n
-          for (let j = ends[i]; j < ends[i + 1]; j += 2) ns += timestamps[j + 1] - timestamps[j]
+          for (let j = ends[i]; j < ends[i + 1]; j += 2) {
+            if (canvases.length === 2 && j === split[i]) rows[i].entities = Number(ns) / 1e6
+            ns += timestamps[j + 1] - timestamps[j]
+          }
+          if (canvases.length === 2) rows[i].terrain = Number(ns) / 1e6 - rows[i].entities
           rows[i].gpu = Number(ns) / 1e6
         }
         read.unmap()
@@ -147,8 +153,12 @@ export function meters(frames, canvases, backend) {
         if (contexts.every(({ gl, ext }) => !gl.getParameter(ext.GPU_DISJOINT_EXT)))
           for (let i = 0; i < frames; i++) {
             rows[i].gpu = 0
-            for (const { gl, queries } of contexts)
-              rows[i].gpu += gl.getQueryParameter(queries[i], gl.QUERY_RESULT) / 1e6
+            for (let k = 0; k < contexts.length; k++) {
+              const { gl, queries } = contexts[k]
+              const time = gl.getQueryParameter(queries[i], gl.QUERY_RESULT) / 1e6
+              if (contexts.length === 2) rows[i][k ? 'terrain' : 'entities'] = time
+              rows[i].gpu += time
+            }
           }
       }
       for (const { gl, queries } of contexts) for (const q of queries) gl.deleteQuery(q)
