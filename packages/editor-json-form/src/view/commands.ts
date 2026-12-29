@@ -1,4 +1,4 @@
-import { ARRAY, NONE } from '@salpland/json-source/tape'
+import { ARRAY, NONE, STRING } from '@salpland/json-source/tape'
 import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
 import { starterValue } from '../formValues'
 import { ABSENT, FIELD, PROBLEM } from '../rows'
@@ -13,6 +13,7 @@ export type FormCommand =
   | 'collapse'
   | 'edit'
   | 'add'
+  | 'goToDefinition'
   | 'rename'
   | 'selectAlike'
   | 'moveDown'
@@ -29,6 +30,7 @@ const KEYS: Readonly<Record<string, FormCommand>> = {
   ArrowRight: 'expand',
   ArrowLeft: 'collapse',
   Enter: 'edit',
+  F12: 'goToDefinition',
   F2: 'rename',
   Delete: 'delete',
   Backspace: 'deleteBackward',
@@ -46,7 +48,7 @@ export function commandForKey(event: KeyboardEvent): FormCommand | undefined {
   return KEYS[`${isMod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.key}`]
 }
 
-export function canRun({ form }: FormView, command: FormCommand): boolean {
+export function canRun({ form, host }: FormView, command: FormCommand): boolean {
   const { active, rows } = form
   const isField = active !== NONE && rows.kind[active] === FIELD
   switch (command) {
@@ -59,6 +61,14 @@ export function canRun({ form }: FormView, command: FormCommand): boolean {
     case 'collapse':
     case 'edit':
       return active !== NONE
+    case 'goToDefinition':
+      return (
+        !!host.goToDefinition &&
+        isField &&
+        !form.isBroken &&
+        form.tape.kind(rows.entry[active]!) === STRING &&
+        !!form.schemaOf(active)?.reference
+      )
     case 'add':
       return form.canAdd(addOwner(form.active, form))
     case 'rename':
@@ -109,6 +119,9 @@ export function run(view: FormView, command: FormCommand): boolean {
       } else if (form.hasMembers(active) && form.showsMembers(active) && !form.query)
         form.setOpen(form.rows.entry[active]!, false)
       else if (form.rows.parent[active] !== NONE) view.go(form.rows.parent[active]!)
+      break
+    case 'goToDefinition':
+      view.host.goToDefinition!()
       break
     case 'edit':
       use(view, active)
@@ -220,6 +233,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   const types = form.otherTypes(active)
   return [
     [
+      ...command('goToDefinition', 'Go to definition', 'arrow-up-right'),
       ...command('add', form.hasMembers(active) ? 'Add inside' : 'Add next to it', 'plus'),
       ...command('rename', 'Rename', 'pencil'),
       ...command('duplicate', 'Duplicate', 'copy-plus')

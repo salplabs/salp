@@ -95,6 +95,7 @@ export class FormDocument {
   root = NONE
   /** The row that commands are for, or {@link NONE}. */
   active = NONE
+  selectionVersion = 0
   selectedCount = 0
   problems: readonly FormIssue[] = []
   query = ''
@@ -977,6 +978,7 @@ export class FormDocument {
   /** Makes a row the one that commands are for. */
   activate(row: number): void {
     if (row < 0 || row >= this.rows.count) row = NONE
+    if (this.active !== row) this.selectionVersion++
     this.active = row
     if (row === NONE) this.place = null
     else this.place = this.placeAt(row)
@@ -1052,6 +1054,7 @@ export class FormDocument {
   setSelected(entry: number, isSelected: boolean): void {
     if (this.hasFlag(entry, SELECTED) === isSelected) return
     const id = this.idOf(entry)
+    this.selectionVersion++
     this.flags[id]! ^= SELECTED
     this.selectedCount += isSelected ? 1 : -1
   }
@@ -1059,6 +1062,7 @@ export class FormDocument {
   clearSelection(): void {
     if (!this.selectedCount) return
     for (let id = 0; id < this.idCount; id++) this.flags[id]! &= ~SELECTED
+    this.selectionVersion++
     this.selectedCount = 0
   }
 

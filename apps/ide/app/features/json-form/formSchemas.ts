@@ -49,6 +49,10 @@ export class FormSchemas {
   isWaiting = false
   onWaiting: ((isWaiting: boolean) => void) | undefined
 
+  get currentServer(): FormServer {
+    return this.server
+  }
+
   private server: FormServer = {}
   private requests = new AbortController()
   private stops: (() => void)[] = []

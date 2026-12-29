@@ -1,5 +1,5 @@
 import { createSignal, Show, untrack } from 'solid-js'
-import { Button, classes, Empty, IconButton } from '@salpland/ui'
+import { CommandPalette, Button, classes, Empty, IconButton } from '@salpland/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
@@ -14,6 +14,14 @@ export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, un
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"
       data-json-visual-editor
     >
+      <Show when={pane.definitionMessage.value}>
+        <p role="status" class="px-3 py-1 text-sm">
+          {pane.definitionMessage.value}
+        </p>
+      </Show>
+      <Show when={pane.definitions.value.length}>
+        <DefinitionPicker pane={pane} />
+      </Show>
       <Show when={pane.isPhone.value && !pane.isBroken.value}>
         <PhoneHeader pane={pane} />
       </Show>
@@ -200,5 +208,38 @@ function PhoneBar(props: { pane: JsonPane; showsBuild: boolean; onToggleBuild():
         </Show>
       </div>
     </div>
+  )
+}
+
+function DefinitionPicker(props: { pane: JsonPane }) {
+  const [query, setQuery] = createSignal('')
+  const [open, setOpen] = createSignal(true)
+  let pending: (() => void) | undefined
+  return (
+    <CommandPalette
+      open={open()}
+      onOpenChange={setOpen}
+      title="Go to definition"
+      placeholder="Filter definitions"
+      query={query()}
+      onQueryChange={setQuery}
+      items={props.pane.definitions.value
+        .map(({ label, description }, index) => ({
+          id: String(index),
+          label,
+          description,
+          icon: 'file'
+        }))
+        .filter(item =>
+          [item.label, item.description].join(' ').toLowerCase().includes(query().toLowerCase())
+        )}
+      onSelect={id => {
+        pending = props.pane.definitions.now[Number(id)]?.open
+      }}
+      onAfterClose={() => {
+        props.pane.definitions.set([])
+        pending?.()
+      }}
+    />
   )
 }

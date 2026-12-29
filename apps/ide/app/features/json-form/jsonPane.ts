@@ -3,6 +3,7 @@ import { canRun, run } from '@salpland/editor-json-form/view'
 import type { FormIssue } from '@salpland/editor-json-form'
 import { NONE } from '@salpland/json-source/tape'
 import { Text } from '@salpland/pegea/document'
+import { fileRow } from '~/workbench/codeEditor/fileRow'
 import { Cell } from '~/utils/cell'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
@@ -40,6 +41,11 @@ const NARROW = 600
 
 /** One open Visual Editor: the form of a file, and what the bars around it show and do. */
 export class JsonPane {
+  readonly definitionMessage = new Cell('')
+  readonly definitions = new Cell<readonly { label: string; description?: string; open(): void }[]>(
+    []
+  )
+  private lookup = 0
   readonly json: JsonForm
   readonly transformers: TransformerFile
   readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
@@ -85,6 +91,7 @@ export class JsonPane {
     if (state.active !== null) form.activate(form.rows.of(form.tape.find(state.active)))
     view.element.setAttribute('aria-label', 'Settings')
 
+    this.json.goToDefinition = () => void this.goToDefinition()
     this.json.onMoved = this.onMoved
     schemas.onIssues = this.readProblems
     schemas.onWaiting = isWaiting => this.isWaiting.set(isWaiting)
@@ -109,6 +116,7 @@ export class JsonPane {
   pause(): void {
     if (this.isPaused) return
     this.save()
+    this.clearDefinitions()
     this.isPaused = true
     const { form, view, schemas } = this.json
     view.field.finish(true)
@@ -130,7 +138,9 @@ export class JsonPane {
   }
 
   connect(server: FormServer): void {
+    const previous = this.json.schemas.currentServer
     this.json.schemas.connect(server)
+    if (previous !== this.json.schemas.currentServer) this.clearDefinitions()
     this.transformers.connect(server.connection, server.uri)
   }
 
@@ -164,6 +174,7 @@ export class JsonPane {
 
   private readonly onMoved = (): void => {
     const { form } = this.json
+    if (this.definitionMessage.now) this.definitionMessage.set('')
     const { isAtTop, root } = form
     const { now } = this.page
     let title = 'All settings'
@@ -183,6 +194,71 @@ export class JsonPane {
   }
 
   // Commands
+
+  private clearDefinitions(): void {
+    this.lookup++
+    this.definitionMessage.set('')
+    if (this.definitions.now.length) this.definitions.set([])
+  }
+
+  private async goToDefinition(): Promise<void> {
+    const { form, schemas, view } = this.json
+    view.field.finish(true)
+    this.clearDefinitions()
+    if (!canRun(view, 'goToDefinition') || this.isPaused) return
+    const server = schemas.currentServer
+    const { client, uri } = server
+    const file = uri && client?.documents.get(uri)
+    const { document, selectionVersion, active, tape, rows } = form
+    const entry = rows.entry[active]!
+    const unavailable = 'Definition lookup is unavailable.'
+    if (
+      !client ||
+      !file ||
+      file.document !== document ||
+      !client.connection.capabilities?.definitionProvider
+    ) {
+      this.definitionMessage.set(unavailable)
+      return
+    }
+    const { version } = document
+    const lookup = this.lookup
+    const current = () =>
+      lookup === this.lookup &&
+      server === schemas.currentServer &&
+      client.documents.get(file.uri) === file &&
+      version === document.version &&
+      selectionVersion === form.selectionVersion &&
+      rows.entry[form.active] === entry
+    try {
+      client.documents.flush()
+      // The first character inside the quotes, in the shared unsaved source.
+      const locations = await client.findDefinition(file, tape.start(entry) + 1)
+      if (!current()) return
+      if (!locations.length) {
+        this.definitionMessage.set('No definition found.')
+        return
+      }
+      const root = client.project.rootUri.replace(/\/?$/, '/')
+      const choices = locations.map(({ uri, range }) => {
+        const row = fileRow(uri, root, range.start)
+        return {
+          label: row.title + ' · ' + row.location,
+          description: row.detail,
+          open: () => {
+            if (!current()) return
+            this.clearDefinitions()
+            if (uri === file.uri) this.options.openSource?.(range.start)
+            else client.openFile(uri, range.start)
+          }
+        }
+      })
+      if (choices.length === 1) choices[0]!.open()
+      else this.definitions.set(choices)
+    } catch {
+      if (current()) this.definitionMessage.set(unavailable)
+    }
+  }
 
   run(command: FormCommand): void {
     run(this.json.view, command)

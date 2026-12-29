@@ -12,6 +12,8 @@ import type { EditorSession } from '../../../../app/workbench/editor/editorDefin
 import type { EditorPaneRenderContext } from '../../../../app/workbench/editor/editorRegistry'
 import { createDocumentResource } from '../../../../app/workbench/resources/editorResources'
 import { commitFormValue, formRow } from '../../../../test/jsonForm'
+import { closeEditors, connectProject, uriOf } from '../../../../test/codeEditor'
+import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
 import { rangeGeometry } from '../../../../test/rangeGeometry'
 import { JsonVisualEditor } from '../../../features/json-form/JsonVisualEditor'
 import type { NativePaneAdapterInput } from '../nativePaneInput'
@@ -52,6 +54,7 @@ async function open(
   } as unknown as EditorSession)
   const [readonly, setReadonly] = createSignal(false)
   const saved = vi.fn()
+  const openSource = vi.fn()
   const scope = createLifetime()
   cleanups.push(() => scope.dispose())
   const adapter = scope.run(() => {
@@ -74,7 +77,13 @@ async function open(
       session,
       context,
       props: createMemo(() =>
-        context() ? { ...jsonFormEditorDefinition.getProps(context()!), onStateChange: saved } : {}
+        context()
+          ? {
+              ...jsonFormEditorDefinition.getProps(context()!),
+              onStateChange: saved,
+              onOpenSource: openSource
+            }
+          : {}
       ),
       loading: () => false,
       error: () => null,
@@ -96,7 +105,17 @@ async function open(
     return view.container
   }
   const adapterSession = () => untrack(session)
-  return { resource, adapter, adapterSession, model, show, saved, setSession, setReadonly }
+  return {
+    resource,
+    adapter,
+    adapterSession,
+    model,
+    show,
+    saved,
+    openSource,
+    setSession,
+    setReadonly
+  }
 }
 
 const valueOf = (container: HTMLElement, name: string) =>
@@ -114,6 +133,98 @@ function write(content: HTMLElement, text: string) {
   // jsdom does not tell what an input would replace.
   content.dispatchEvent(Object.assign(event, { getTargetRanges: () => [] }))
 }
+
+describe('reference fields', () => {
+  const method = 'textDocument/definition'
+  const uri = uriOf('BP/entity.json')
+  const start = { line: 0, character: 2 }
+  const local = { uri, range: { start, end: start } }
+  const remote = { ...local, uri: uriOf('BP/other.json') }
+
+  async function reference() {
+    const f = await open()
+    const { client, server, project } = await connectProject({ definitionProvider: true })
+    cleanups.unshift(closeEditors)
+    const pane = f.model().getSnapshot()
+    const { form, view } = pane.json
+    const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+    pane.connect({ client, connection, uri })
+    const schema = emptyFormSchema({
+      types: ['string'],
+      reference: { kind: 'entity', key: 'identifier', scope: 'project' }
+    })
+    const root = emptyFormSchema({
+      types: ['object'],
+      properties: [{ name: 'name', required: false, schema }]
+    })
+    form.setModels(form.wanted(0, 0), [root], form.document.version)
+    form.reveal(form.tape.find('/name'))
+    const container = f.show()
+    const go = () => fireEvent.keyDown(view.element, { key: 'F12' })
+    return { f, pane, form, server, project, go, container }
+  }
+
+  it('uses the unsaved string token and opens a cross-file target without another edit', async () => {
+    const { f, pane, form, server, project, go } = await reference()
+    form.commit(form.active, 'Fox')
+    pane.setReadonly(true)
+    pane.json.menu()
+    expect(pane.json.menuItems.now.flat().some(item => item.id === 'goToDefinition')).toBe(true)
+    go()
+    expect(server.texts.get(uri)).toBe(SOURCE.replace('Bee', 'Fox'))
+    expect(server.last(method)).toMatchObject({ position: { line: 0, character: 9 } })
+    server.answer(method, [remote])
+    await waitFor(() => expect(project.openLocation).toHaveBeenCalledWith('BP/other.json', start))
+    pane.setReadonly(false)
+    await f.resource.undo()
+    expect(form.document.text.toString()).toBe(SOURCE)
+  })
+
+  it('offers ambiguous results and opens local source only after a choice', async () => {
+    const { f, pane, server, go } = await reference()
+    go()
+    server.answer(method, [remote, local])
+    await waitFor(() => expect(pane.definitions.now).toHaveLength(2))
+    expect(f.openSource).not.toHaveBeenCalled()
+    expect(pane.definitions.now[1]?.label).toContain('entity.json')
+    const input = await waitFor(() => {
+      const field = document.querySelector<HTMLInputElement>(
+        'input[placeholder="Filter definitions"]'
+      )
+      expect(field).toBeTruthy()
+      return field!
+    })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    flush()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(f.openSource).toHaveBeenCalledWith(start))
+  })
+
+  it('reports missing definitions and ignores ordinary fields', async () => {
+    const { form, server, go, container } = await reference()
+    go()
+    server.answer(method, null)
+    await waitFor(() => expect(container.textContent).toContain('No definition found.'))
+    form.reveal(form.tape.find('/enabled'))
+    go()
+    expect(server.methods().filter(m => m === method)).toHaveLength(1)
+  })
+
+  it.each(['edit', 'move', 'project', 'pause'])('discards a late answer after %s', async change => {
+    const { pane, form, server, project, go } = await reference()
+    go()
+    if (change === 'edit') form.commit(form.active, 'Fox')
+    if (change === 'move') {
+      form.reveal(form.tape.find('/enabled'))
+      form.reveal(form.tape.find('/name'))
+    }
+    if (change === 'project') pane.connect({})
+    if (change === 'pause') pane.pause()
+    server.answer(method, [remote])
+    await whenSettled()
+    expect(project.openLocation).not.toHaveBeenCalled()
+  })
+})
 
 describe('the Visual Editor of a file', () => {
   it('waits for the file, and then opens it where it was', async () => {
