@@ -92,10 +92,19 @@ async function checkOrder(device, format) {
   })
   // Multiple merge levels, a short unpaired run, count boundaries
   // on either side of the midpoint, ties and a fully clipped block.
-  const populations = [777, 0, 128, 129, 256, 257, 4097, 511].map((n, j) => {
+  const populations = [777, 0, 128, 129, 256, 257, 4097, 511, 12500, 12500, 12500].map((n, j) => {
     const data = new Float32Array(n * 8)
     for (let i = 0; i < n; i++)
-      data[8 * i] = j === 7 || ((j === 0 || j === 6) && i % 13 === 0) ? 2 : ((i * 29) % 64) / 64
+      data[8 * i] =
+        j === 8
+          ? i / n
+          : j === 9
+            ? (n - i) / n
+            : j === 10
+              ? 0.5
+              : j === 7 || ((j === 0 || j === 6) && i % 13 === 0)
+                ? 2
+                : ((i * 29) % 64) / 64
     return data
   })
   const seeds = populations[0]
@@ -267,7 +276,13 @@ export async function checkResident() {
     return ctx.getImageData(0, 0, view.width, view.height).data
   }
   const results = {}
-  for (const kind of ['combinedGpu', 'combinedLayers', 'combinedMask', 'combinedFlat']) {
+  for (const kind of [
+    'combinedGpu',
+    'combinedColorGpu',
+    'combinedLayers',
+    'combinedMask',
+    'combinedFlat'
+  ]) {
     let worst = 0,
       maxMean = 0
     const frames = 120

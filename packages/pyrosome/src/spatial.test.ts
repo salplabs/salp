@@ -27,3 +27,17 @@ it('extracts half turns around each axis and handles collapsed attachments', () 
   flat.elements[5] = 0
   expect(flat.invert().elements).toEqual(new Affine().elements)
 })
+
+it('inverts level transforms with XZ shear, reflection and nonzero height', () => {
+  const matrix = new Affine().makeBasis(
+    new Vector3(3, 0, -1),
+    new Vector3(0, 1, 0),
+    new Vector3(2, 0, -4)
+  )
+  matrix.elements.splice(12, 3, 8, -11, 5)
+  const point = new Vector3(2, 3, 4)
+  point.applyMatrix4(matrix).applyMatrix4(matrix.invert())
+  expect(point.x).toBeCloseTo(2, 12)
+  expect(point.y).toBe(3)
+  expect(point.z).toBeCloseTo(4, 12)
+})

@@ -293,6 +293,10 @@ export class Affine {
       t[2] = -g * r
       t[8] = -c * r
       t[10] = a * r
+      t[12] = -(t[0] * x + t[8] * z)
+      t[13] = -y
+      t[14] = -(t[2] * x + t[10] * z)
+      return this
     } else {
       const u = e * i - f * h,
         v = f * g - d * i,

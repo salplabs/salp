@@ -5,6 +5,7 @@ export function geometryBytes() {
 }
 let device,
   querySet,
+  computePass,
   cursor,
   submissions = 0,
   uploads = 0,
@@ -74,6 +75,7 @@ export function install(backend) {
       const begin = GPUCommandEncoder.prototype[method]
       GPUCommandEncoder.prototype[method] = function (desc) {
         if (!querySet) return begin.call(this, desc)
+        if (method === 'beginComputePass') computePass[cursor / 2] = 1
         timestampWrites.querySet = querySet
         timestampWrites.beginningOfPassWriteIndex = cursor++
         timestampWrites.endOfPassWriteIndex = cursor++
@@ -133,8 +135,10 @@ export function meters(frames, canvases, backend) {
     contexts = []
   let end = 0
   cursor = 0
-  if (backend === 'gpu' && device?.features.has('timestamp-query'))
+  if (backend === 'gpu' && device?.features.has('timestamp-query')) {
+    computePass = new Uint8Array(frames * 4)
     querySet = device.createQuerySet({ type: 'timestamp', count: frames * 8 })
+  }
   if (backend === 'gl')
     for (const canvas of canvases) {
       const gl = canvas.getContext('webgl2'),
@@ -189,6 +193,9 @@ export function meters(frames, canvases, backend) {
           let ns = 0n
           for (let j = ends[i]; j < ends[i + 1]; j += 2) {
             if (canvases.length === 2 && j === split[i]) rows[i].entities = Number(ns) / 1e6
+            if (computePass[j / 2])
+              rows[i].compute =
+                (rows[i].compute ?? 0) + Number(timestamps[j + 1] - timestamps[j]) / 1e6
             ns += timestamps[j + 1] - timestamps[j]
           }
           if (canvases.length === 2) rows[i].terrain = Number(ns) / 1e6 - rows[i].entities

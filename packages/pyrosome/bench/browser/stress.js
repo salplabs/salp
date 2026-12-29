@@ -22,12 +22,23 @@ import { createDraftReader } from '../../../../apps/ide/app/shared/preview/docum
 const frame = () => new Promise(r => requestAnimationFrame(r))
 const canvas = () => Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
 const image = () => ({ width: 16, height: 16, data: new Uint8Array(1024).fill(255) })
-function particles(count, burst) {
+function spriteImage(colored) {
+  const sprite = image()
+  if (colored)
+    for (let i = 0; i < 256; i++) {
+      sprite.data[4 * i] = (i % 16) * 17
+      sprite.data[4 * i + 1] = (i >> 4) * 17
+      sprite.data[4 * i + 2] = 255 - (i % 16) * 17
+      sprite.data[4 * i + 3] = 64 + (i % 8) * 25
+    }
+  return sprite
+}
+function particles(count, burst, colored) {
   const effects = []
   for (let k = 0; k < 4; k++) {
     const n = count / 4,
       slots = Uint32Array.from({ length: n }, (_, slot) => slot)
-    const billboardBatch = createRenderer(image(), n, 'blend')
+    const billboardBatch = createRenderer(spriteImage(colored), n, 'blend')
     billboardBatch.count = n
     const positions = new Float64Array(n * 3),
       order = new ParticleRenderOrder(),
@@ -73,7 +84,7 @@ function particles(count, burst) {
     }
   }
 }
-async function residentParticles(count, aa, flat, layered, mask) {
+async function residentParticles(count, aa, flat, layered, mask, colored) {
   const { createGpuParticles } = await import('../../../particle-renderer/src/gpu')
   const { device, format } = await connectGpu()
   const texture = flat
@@ -83,7 +94,8 @@ async function residentParticles(count, aa, flat, layered, mask) {
         format: 'rgba8unorm',
         usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
       })
-  if (texture) device.queue.writeTexture({ texture }, image().data, { bytesPerRow: 64 }, [16, 16])
+  if (texture)
+    device.queue.writeTexture({ texture }, spriteImage(colored).data, { bytesPerRow: 64 }, [16, 16])
   const tint = k => [1, k / 4, 0.5, 0.5]
   const effects = Array.from({ length: layered ? 1 : 4 }, (_, k) => {
     const seeds = new Float32Array(count * 2)
@@ -207,13 +219,16 @@ window.stress = async function (
   recover = false,
   host = false,
   readback = false,
-  verify
+  verify,
+  probe
 ) {
   if (host) {
     if (!kind.startsWith('combined') || (backend === 'gl' && !aa))
       throw Error('Use combined or combinedBurst and --aa for the shared GL context')
     shareFrames()
   }
+  const colored = kind === 'combinedColor' || kind === 'combinedColorGpu'
+  if (colored) kind = kind === 'combinedColor' ? 'combined' : 'combinedGpu'
   const flat = kind === 'combinedFlat'
   const layered = kind === 'combinedLayers'
   const mask = kind === 'combinedMask'
@@ -260,10 +275,10 @@ window.stress = async function (
     })
   let world = combined || terrainOnly ? await openTerrain() : null
   if (world) views.push(worldCanvas)
-  let gpu = resident ? await residentParticles(n, aa, flat, layered, mask) : undefined
+  let gpu = resident ? await residentParticles(n, aa, flat, layered, mask, colored) : undefined
   const sprites =
     (combined && !resident) || kind === 'particles' || kind === 'burst'
-      ? particles(n, kind === 'burst' || kind === 'combinedBurst')
+      ? particles(n, kind === 'burst' || kind === 'combinedBurst', colored)
       : undefined
   const mobs = kind === 'mobs' ? await populate(scene, rigs, bones, n) : undefined
   if (model) {
@@ -396,6 +411,7 @@ window.stress = async function (
   }
   try {
     const initial = {}
+    const ready = performance.now() - start
     step(0, initial)
     const open = performance.now() - start
     // CDP excludes Wasm linear memory from backingStorageSize. Include
@@ -413,7 +429,7 @@ window.stress = async function (
     const transfer = compilation !== previous ? compilation : undefined
     if ((studio || worker) && n >= 2000 && !transfer) throw Error('Missing geometry worker reply')
     if (verify) {
-      const control = particles(n, true)
+      const control = particles(n, true, colored)
       for (let i = 0; i < frames; i++) {
         step(i, {})
         verify(target, () => {
@@ -424,6 +440,10 @@ window.stress = async function (
       return
     }
     const before = views.map(pixels)
+    if (probe === 'cold') {
+      window.coldStats = { ready, submitted: open, verified: performance.now() - start }
+      await new Promise(resolve => (window.firstDraw = resolve))
+    }
     if (kind === 'voxel') {
       world.step(0, false)
       if (pixels(worldCanvas)[0] === before[0][0]) throw Error('No visible block models')
@@ -444,7 +464,7 @@ window.stress = async function (
       await ready
       if (gpu) {
         gpu.dispose()
-        gpu = await residentParticles(n, aa, flat, layered, mask)
+        gpu = await residentParticles(n, aa, flat, layered, mask, colored)
       }
       if (world) {
         if (!worldLost) throw Error('Terrain and model did not share graphics loss')
@@ -474,11 +494,18 @@ window.stress = async function (
       now = time
       timer.begin(i)
       started = performance.now()
-      step(i + 12, rows[i], timer, true)
+      if (probe === 'driver') {
+        const row = rows[i]
+        row.controller = performance.now() - started
+        row.edit = performance.now() - started
+        timer.next(i)
+        row.hierarchy = performance.now() - started
+        row.submit = performance.now() - started
+      } else step(i + 12, rows[i], timer, true)
     }
     function terrainFrame() {
       const start = performance.now()
-      world.step(i + 12)
+      if (probe !== 'driver') world.step(i + 12)
       rows[i].submit += performance.now() - start
     }
     for (; i < frames; i++) {
@@ -666,3 +693,4 @@ window.checkConsumers = async function (backend, aa) {
 window.checkEngines = hosted => import('./engines').then(module => module.engines(hosted))
 
 window.checkResident = () => import('./resident').then(m => m.checkResident())
+window.isolateSort = () => import('./sort').then(m => m.isolate())

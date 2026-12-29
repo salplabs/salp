@@ -55,21 +55,20 @@ class Rotation extends Quaternion {
       y = e.y,
       z = e.z
     if (x !== 0 ? y !== 0 || z !== 0 : y !== 0 && z !== 0) return super.setFromEuler(e)
+    const axis = x !== 0 ? 0 : y !== 0 ? 1 : 2
     const angle = (x + y + z) * 0.5
     const sine = Math.sin(angle)
-    const a = x === 0 ? 0 : sine,
-      b = y === 0 ? 0 : sine,
-      c = z === 0 ? 0 : sine,
-      d = Math.cos(angle)
     const { values, local } = this.joint.tree
     const i = this.offset
-    if (values[i] !== a || values[i + 1] !== b || values[i + 2] !== c || values[i + 3] !== d) {
-      values[i] = a
-      values[i + 1] = b
-      values[i + 2] = c
-      values[i + 3] = d
-      local.add(this.joint.index)
+    let changed = false
+    for (let k = 0; k < 4; k++) {
+      const v = k === 3 ? Math.cos(angle) : k === axis ? sine : 0
+      if (values[i + k] !== v) {
+        values[i + k] = v
+        changed = true
+      }
     }
+    if (changed) local.add(this.joint.index)
     if (this.linked) this.linked.stale = this.linked !== e
     return this
   }
@@ -115,20 +114,7 @@ class Joint extends Bone {
     this.quaternion.linked = this.rotation
   }
   override updateMatrix() {
-    const v = this.tree.values,
-      i = this.index * 10
-    this.matrix.composeValues(
-      v[i]!,
-      v[i + 1]!,
-      v[i + 2]!,
-      v[i + 3]!,
-      v[i + 4]!,
-      v[i + 5]!,
-      v[i + 6]!,
-      v[i + 7]!,
-      v[i + 8]!,
-      v[i + 9]!
-    )
+    this.matrix.composeColumn(this.tree.values, this.index * 10)
     this.matrixWorldNeedsUpdate = true
   }
   protected override sync() {

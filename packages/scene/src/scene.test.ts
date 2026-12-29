@@ -142,3 +142,36 @@ it('inverts level poses with reflection, shear, translation and singular scale',
   matrix.elements[0] = 6
   expect(matrix.invert().elements).toEqual(new Matrix4().elements)
 })
+
+it('composes a joint at an offset with reflected scales and a non-unit rotation', () => {
+  const values = new Float64Array(20).fill(NaN)
+  const x = 0.3,
+    y = -0.5,
+    z = 0.7,
+    w = -0.9
+  values.set([11, -7, 3, -2, 0.5, 4, x, y, z, w], 10)
+  const expected = [
+    (1 - 2 * (y * y + z * z)) * -2,
+    2 * (x * y + z * w) * -2,
+    2 * (x * z - y * w) * -2,
+    0,
+    2 * (x * y - z * w) * 0.5,
+    (1 - 2 * (x * x + z * z)) * 0.5,
+    2 * (y * z + x * w) * 0.5,
+    0,
+    2 * (x * z + y * w) * 4,
+    2 * (y * z - x * w) * 4,
+    (1 - 2 * (x * x + y * y)) * 4,
+    0,
+    11,
+    -7,
+    3,
+    1
+  ]
+  const matrix = new Matrix4()
+  matrix.elements.fill(NaN)
+  expect(matrix.composeColumn(values, 10).elements).toEqual(expected)
+  expect(matrix.composeValues(11, -7, 3, -2, 0.5, 4, x, y, z, w).elements).toEqual(expected)
+  const squared = new Matrix4().multiplyMatrices(matrix, matrix)
+  expect(matrix.multiply(matrix).elements).toEqual(squared.elements)
+})

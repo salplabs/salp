@@ -53,8 +53,13 @@ fn evaluate(e:Effect,slot:u32,i:u32)->vec2u{
   }
   return vec2u(key,slot);
 }
-// A thread owns two keys, keeping every lane busy at each compare step.
-@compute @workgroup_size(128)
+// Two consecutive compare distances form disjoint groups of four.
+// Hold the intermediate results in registers instead of crossing a barrier.
+fn pair(a:vec2u,b:vec2u,down:bool)->vec4u{
+  let flip=before(a,b)!=down;
+  return select(vec4u(a,b),vec4u(b,a),flip);
+}
+@compute @workgroup_size(64)
 fn step(@builtin(local_invocation_index) lane:u32,@builtin(workgroup_id) block:vec3u){
   let e=effects[block.y];
   let first=block.x*256u;
@@ -62,27 +67,34 @@ fn step(@builtin(local_invocation_index) lane:u32,@builtin(workgroup_id) block:v
   let i=first+lane;
   let slot=u32(e.acceleration.w)+i;
   if(i==0u){draws[block.y].vertices=4u;draws[block.y].first=block.y*4u;}
-  keys[lane]=evaluate(e,slot,i);
-  keys[lane+128u]=evaluate(e,slot+128u,i+128u);
+  for(var t=0u;t<256u;t+=64u){keys[lane+t]=evaluate(e,slot+t,i+t);}
   workgroupBarrier();
   for(var width=2u;width<=256u;width*=2u){
-    for(var gap=width/2u;gap>0u;gap/=2u){
-      let left=lane+(lane&~(gap-1u));
-      let right=left+gap;
-      let a=keys[left];let b=keys[right];
-      let flip=before(a,b)!=((left&width)==0u);
-      keys[left]=select(a,b,flip);
-      keys[right]=select(b,a,flip);
+    for(var gap=width/2u;gap>0u;gap/=4u){
+      let step=max(gap/2u,1u);
+      let left=lane+3u*(lane&~(step-1u));
+      let b=left+step;let c=b+step;let d=c+step;
+      let down=(left&width)==0u;
+      var x=vec4u(keys[left],keys[c]);
+      var y=vec4u(keys[b],keys[d]);
+      if(gap>1u){
+        x=pair(x.xy,x.zw,down);
+        y=pair(y.xy,y.zw,down);
+      }
+      let low=pair(x.xy,y.xy,down);
+      let high=pair(x.zw,y.zw,(c&width)==0u);
+      keys[left]=low.xy;keys[b]=low.zw;
+      keys[c]=high.xy;keys[d]=high.zw;
       workgroupBarrier();
     }
   }
-  // Only the last visible lane of each sorted block updates the count.
-  let k=select(lane,lane+128u,keys[128].x!=0u);
-  if(keys[k].x!=0u && (k==255u || keys[k+1u].x==0u)){
-    atomicAdd(&draws[block.y].count,k+1u);
+  for(var t=0u;t<256u;t+=64u){
+    let k=lane+t;
+    if(keys[k].x!=0u && (k==255u || keys[k+1u].x==0u)){
+      atomicAdd(&draws[block.y].count,k+1u);
+    }
+    order[slot+t]=keys[k];
   }
-  order[slot]=keys[lane];
-  order[slot+128u]=keys[lane+128u];
 }`
 
 // One lane owns eight consecutive outputs. Intersect the diagonal
@@ -115,12 +127,18 @@ fn combine(@builtin(global_invocation_id) id:vec3u){
   }
   var a=left+lo;
   var b=right+rank-lo;
+  // Keep the unconsumed head in a register. Clamp speculative reads
+  // for exhausted runs, including an unpaired final left run.
+  var x=src[min(a,end-1u)];
+  var y=src[min(b,end-1u)];
   for(var i=0u;i<8u;i++){
-    if(b>=end || (a<right && before(src[a],src[b]))){
-      dst[base+out+i]=src[a];a++;
-    }else{
-      dst[base+out+i]=src[b];b++;
-    }
+    let take=b>=end || (a<right && before(x,y));
+    dst[base+out+i]=select(y,x,take);
+    a+=u32(take);
+    b+=u32(!take);
+    let next=src[min(select(b,a,take),end-1u)];
+    x=select(x,next,take);
+    y=select(next,y,take);
   }
 }`
 

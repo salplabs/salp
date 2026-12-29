@@ -22,6 +22,63 @@ The normal renderer still uses CPU ordering. Use the optional analytic renderer 
 
 The sorted path keeps exact keys and slot tie-breaking. Its vertex shader evaluates motion from the selected seed again instead of storing a second copy of every center. This trades arithmetic for **802,816 fewer GPU buffer bytes** per independent 50,000-sprite view, from 3,211,624 to 2,408,808 including shared storage. Four tints sharing motion use 602,328 bytes. Masks and flat sprites use 1,600,272. There is no new cache. The existing per-device pipeline map distinguishes the three shader variants.
 
+### Follow-up against `0b288eab`
+
+**CPU ordering remains the default.** The opt-in GPU sort used less compute time but still increased GPU pass time in all six paired comparisons on each texture. The shared joint changes reduced early allocations. Early playback still missed 4,000 bytes per frame, and the sustained estimate rose.
+
+The release comparison alternated which build ran first and reversed case order in three of six pairs. Both builds used the same driver, 12 warm frames and 60 measured frames in fresh Chromium processes. Two 1280 × 720 outputs used 4× MSAA, 50,000 cubes, 50,000 moving sprites and 262,144 terrain quads. Every frame kept 135 draws and one submission. Initial and final hashes matched across builds for every case. The new texture varies all four channels. The original white texture exercises the same full sort.
+
+| Texture and ordering     |  CPU p95 (ms) | GPU pass p95 (ms) | Upload (B/frame) | Sampled with GPU hooks (B/frame) |
+| ------------------------ | ------------: | ----------------: | ---------------: | -------------------------------: |
+| White, default CPU       | 1.130 → 1.145 |     3.408 → 3.408 |          682,900 |                    9,091 → 6,357 |
+| White, optional GPU      | 0.363 → 0.385 |     3.572 → 3.539 |           82,500 |                    7,175 → 5,195 |
+| Multicolor, default CPU  | 1.263 → 1.225 |     3.441 → 3.473 |          682,900 |                    8,748 → 5,539 |
+| Multicolor, optional GPU | 0.350 → 0.338 |     3.572 → 3.539 |           82,500 |                    8,611 → 5,065 |
+
+These are medians of run statistics. Subtracting each CPU control's GPU p95 from the matching GPU variant **within each process** gave median overheads of 0.164 → 0.131 ms for white and 0.131 → 0.099 ms for multicolor. Both new differences ranged from 0.066 to 0.131 ms. The GPU clock advanced in 65.536 µs steps. Runs were serialized, but separate Rust builds remained active. One baseline process reached 5.702 ms for sorted white and 7.799 ms for CPU-ordered multicolor. New sorted p95s spanned 3.539–3.604 ms. These are pass timings, with no evidence of improved presentation.
+
+#### Where the GPU time went
+
+Each workgroup sorts 256 keys. Each lane now holds four keys across two compare distances, reducing synchronization points from 37 to 21 including the load. Each merge retains the unconsumed key while advancing the other input. The six global merges for 12,500 sprites per effect remain. The moving compute pass p95 fell from 0.197 to 0.131 ms on both fixtures. Median run means fell from 143 to 120 µs for white and 141 to 117 µs for multicolor.
+
+The separate frozen probe repeats production dispatches 32 times inside one timestamp interval to reduce rounding. Each entry is the median of three run medians over 24 rounds in µs per dispatch sequence. Full includes local. These measures cannot be added to the moving frame timings.
+
+| Sprites per effect, four effects |  Local sort |    Full sort |
+| -------------------------------- | ----------: | -----------: |
+| 257                              |   7.2 → 8.2 |   10.2 → 9.2 |
+| 4,097                            |   8.2 → 6.1 |  20.5 → 18.4 |
+| 12,500                           | 22.5 → 19.5 |  42.0 → 33.8 |
+| 32,768                           | 71.7 → 61.4 | 114.7 → 92.2 |
+
+At 12,500 each, a single isolated compute pass averaged 41.0 → 35.5 µs by median run mean. Replaying a frozen multicolor frame with identical shaders, counts and 80-byte writes took 401 → 434 µs indirect, 415 → 467 µs direct, and 412 → 445 µs direct with seeds rearranged in draw order. These draws got slower across builds despite unchanged draw code. No consistent advantage justified changing the draw path. Replay order rotated and the probe checked exact pixel equality and indirect counts. Preparing identical camera, time and seeds again issued no upload or compute command.
+
+#### Allocation and startup
+
+Three fresh runs per build sampled allocations every 4,096 bytes on average, including collected objects, without GPU interception. The initial draw, fingerprints and 12 warm frames precede playback. The checkpoint near frame 120 is asynchronous. All numbers include driver costs.
+
+| Sorted white, B/frame                                        | Early 120 | Remaining 360 | All 480 |
+| ------------------------------------------------------------ | --------: | ------------: | ------: |
+| Previous                                                     |     6,575 |         3,266 |   4,024 |
+| Updated                                                      |     4,729 |         3,552 |   3,830 |
+| Clock, callbacks, promises, timing and row bookkeeping alone |       553 |           560 |     558 |
+
+Full runs ranged from 3,982–4,376 before and 3,820–3,864 after. Early playback ranged from 4,624–5,035 after. Joints read ten numbers directly from their transform column. A hinge writes only changed quaternion components. Early samples attributed to joint matrix updates fell from 991 B/frame to zero observed and Euler updates from 1,060 to 342. Camera inversion still accounted for 444 and box edits for 410. Sustained Euler samples rose from zero observed to 160, box edits from 376 to 433 and inversion from 387 to 399. Sampling and JIT inlining can change the attributed caller. The updated early median included 34 B/frame tagged as bytecode compilation and 34 as idle external work. The control cannot separate all VM and browser costs, so none were subtracted.
+
+A separate cold scene run started sampling on a loaded page before calling the fixture. From renderer construction, median time to ready was 71.6 → 72.2 ms, first submission 76.8 → 77.1 ms, and synchronous verification of both outputs 100.0 → 99.3 ms. This includes readback in the last milestone and does not measure compositor presentation. Sampled allocations through verification were 28.9 → 28.0 MB, including fixture construction and geometry compilation.
+
+In the short instrumented white runs, sorted live JS heap above baseline after GC was 8.35 → 8.35 MB and peak 11.77 → 10.68 MB. Default live heap was 8.93 → 8.93 MB and peak 13.86 → 10.74 MB. Sorted backing storage stayed near 65.48 MB live and 73.20 MB peak, default near 67.99 and 75.41 MB. The multicolor sorted peak rose from 13.72 to 13.74 MB. These measurements exclude GPU buffers, whose sizes stayed unchanged.
+
+| Release distribution   |       Raw bytes |      Gzip bytes |
+| ---------------------- | --------------: | --------------: |
+| Pyrosome and scene     | 98,312 → 98,383 | 44,014 → 44,047 |
+| Pyrosome entries       | 78,445 → 78,509 | 37,884 → 37,907 |
+| Optional GPU particles | 11,056 → 11,686 |   4,389 → 4,657 |
+
+The combined distribution has three bytes of headroom under the unchanged 44,050-byte limit. Default WebGL and WebGPU each matched 40 sampled frames including recovery. All five experimental fixtures recovered after device loss.
+
+<details>
+<summary>Previous renderer comparison through 0b288eab</summary>
+
 The table reports median run-level p95s and median sampled bytes per frame in fresh Chromium processes. Each of six pairs compared production code at `e3d91acc` with the changes here using the same measurement code. Three pairs ran each version first. Three used the listed order and three reversed it. The mask case only exists in the new version. Every case used 12 warm-up frames and 60 timed frames, 4× MSAA, two 1280 × 720 outputs, 50,000 cubes, 50,000 sprites, 262,144 terrain quads, 135 draws and one submission per frame.
 
 | Ordering and surface | CPU p95 before → after (ms) | GPU pass p95 before → after (ms) | Upload (B/frame) | Sampled allocation before → after (B/frame) |
@@ -68,6 +125,8 @@ The opt-in pooled WebGL stress test is still expensive. Across four comparisons 
 
 The renderer and scene distribution has 36 bytes of headroom under the 44,050-byte limit. No limits changed.
 
+</details>
+
 ## Scheduling and GPU particles
 
 Input work in Pegea and Catena runs before ordinary draws. A caret blink can join the batch without laying out text. If the graph and camera are unchanged, Catena reuses visibility and glyph ranges. Editing a terrain section with the same quad count keeps its GPU address. Bounds, connectivity, material counts and visibility can still invalidate the draw list.
@@ -86,7 +145,7 @@ Pass `null` for the texture of a solid-color effect. Its vertex shader evaluates
 
 For full-color textures the compute pass evaluates positions, conservatively clips entire quads and sorts each effect by squared camera distance with slot order breaking ties. Local runs of 256 merge into a permutation that the vertex shader reads through a reusable indirect render bundle. An unchanged camera, time and seed revision replay the previous result. No production readback is needed.
 
-The diagnostic reads back exact sort order and indirect counts for ties, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames per variant, at most 82 of 921,600 pixels changed for any variant (0.0089%). The largest frame mean absolute difference was 0.00115 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
+The diagnostic reads back exact sort order and indirect counts for 12,500 ascending, descending and equal keys, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames per variant, at most 82 of 921,600 pixels changed on white and 94 on multicolor (0.0102%). The largest frame mean absolute difference was 0.00180 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
 
 ## Reproduce
 
@@ -103,6 +162,15 @@ node bench/allocations.mjs
 ```
 
 The first command checks all three engines in isolation and together, exercises 60 live edits, forces WebGL context and WebGPU device loss in the hosted combined fixture, and verifies recovery, draw counts, submissions, full initial and final hashes and sampled pixel fingerprints from both outputs every frame. The next three commands compare particle paths and force resident particle recovery. For the original host timings, alternate the two 40-frame commands. Add `--readback` to both for the separate blocking diagnostic. Run the final command three times for the continuous allocation measurements. To compare renderer versions, keep the current benchmark files and substitute the six changed production modules from `e3d91acc` in the baseline build. Omit the mask case in that build. Alternate fresh browser processes rather than measuring all controls first.
+
+For the follow-up, use the same benchmark files on both builds. Substitute the versions of `skeleton.ts`, particle renderer `gpu.ts`, Pyrosome `spatial.ts` and scene `transform.ts` from `0b288eab` for the control. Alternate the build and case order in fresh processes. Run the frozen and profile probes three times each. The profile probe accepts individual modes `cold`, `playback` and `driver`.
+
+```sh
+BACKENDS=gpu CASES='combined:50000 combinedGpu:50000 combinedColor:50000 combinedColorGpu:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared
+BACKENDS=gpu CASES='combinedGpu:50000 combinedColorGpu:50000 combinedLayers:50000 combinedMask:50000 combinedFlat:50000' FRAMES=8 node bench/browser.mjs --stress --aa --shared --loss
+node bench/sort.mjs
+node bench/profile.mjs
+```
 
 Before enabling pooled terrain by default, measure presentation on high-refresh displays and WebKit, especially with differing canvas sizes, scrolling text and active model manipulation. Keep the isolated switch available while checking whether a slow view delays input feedback in another.
 
