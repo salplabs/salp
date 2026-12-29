@@ -163,6 +163,9 @@ export class ControllerCanvas implements Host {
     let row = first + 1
     const put = (label: string, detail = '', bits = 0, tag = NONE) => {
       graph.setRow(row, strings.id(label), strings.id(detail), bits)
+      // Rows move when one is added above, and only transitions have wires.
+      while (!bits && graph.firstWire[rightPin(row)] !== NONE)
+        graph.disconnect(graph.firstWire[rightPin(row)]!)
       graph.rowTag[row++] = tag
     }
     const { animations } = state
