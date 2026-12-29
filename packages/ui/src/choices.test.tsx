@@ -1,11 +1,8 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createAgent } from '@ui-sdk/solid/agent'
 import { createSignal, flush } from 'solid-js'
 import { expect, it } from 'vite-plus/test'
 import { ChoiceCards } from './choice-cards'
 import { Checkbox, RadioGroup, Switch } from './controls/choices'
-
-const agent = createAgent()
 
 function Settings() {
   const [mfa, setMfa] = createSignal(false)
@@ -86,30 +83,4 @@ it('names every choice, toggles from the keyboard and moves radios with arrows',
   fireEvent.click(zombie)
   flush()
   expect(zombie.getAttribute('aria-checked')).toBe('true')
-})
-
-it('lets an agent set every choice by its label', async () => {
-  const view = render(() => <Settings />)
-  flush()
-  await Promise.resolve()
-  const entries = agent.snapshot().filter(entry => !entry.offPage && entry.component !== 'more')
-  for (const entry of entries) expect(entry.label, `${entry.component} has no name`).toBeTruthy()
-  const labels = entries.map(entry => entry.label)
-  for (const label of ['Two-factor authentication', 'Weekly digest', 'Plan', 'Starter'])
-    expect(labels, `${label} is missing from the snapshot`).toContain(label)
-  const result = await agent.act({
-    steps: [
-      { ref: 'Two-factor authentication', action: 'setChecked', args: [true] },
-      { ref: 'Plan', action: 'setValue', args: ['Yearly'] },
-      { ref: 'Starter', action: 'setValue', args: ['Cow'] }
-    ]
-  })
-  expect(result.ok, result.error?.message).toBe(true)
-  flush()
-  expect(
-    screen.getByRole('switch', { name: 'Two-factor authentication' }).getAttribute('aria-checked')
-  ).toBe('true')
-  expect(screen.getByRole('radio', { name: 'Yearly' }).getAttribute('aria-checked')).toBe('true')
-  expect(screen.getByRole('radio', { name: 'Cow' }).getAttribute('aria-checked')).toBe('true')
-  view.unmount()
 })

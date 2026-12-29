@@ -1,13 +1,10 @@
 import { classes } from '../classes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
-import {
-  SegmentedControl as UiSegmentedControl,
-  SegmentedControlItem
-} from '@ui-sdk/solid/segmented-control'
+import { radioTabStop, stepRadio } from '../controls/radio'
 import { ButtonFrame, type ButtonProps } from '../primitives'
 import { Menu } from '../overlays/menu'
 import { Tooltip } from '../overlays/tooltip'
-import { mergeOverlayTriggerProps, ToolbarButton } from '../toolbar'
+import { ToolbarButton } from '../toolbar'
 
 export type SegmentedControlOption<T extends string> = {
   value: T
@@ -160,19 +157,29 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
     }
   })
 
+  const stop = radioTabStop({
+    get options() {
+      return shown()
+    },
+    get value() {
+      return props.value
+    },
+    get disabled() {
+      return props.disabled
+    }
+  })
   const truncating = () => step() === 'truncate'
   return (
     // The row spans the room it has (shrinking beside siblings), so it measures what would fit.
     <div ref={row} class="w-full min-w-0">
-      <UiSegmentedControl
-        ref={(element: HTMLElement) => (track = element)}
-        aria-label={props.label}
-        value={props.value}
-        onValueChange={value => {
-          if (value !== null && value !== props.value) props.onValueChange(value as T)
+      <div
+        ref={element => {
+          track = element
         }}
-        disabled={props.disabled}
-        loop
+        role="radiogroup"
+        aria-label={props.label}
+        aria-disabled={props.disabled ? 'true' : undefined}
+        onKeyDown={stepRadio}
         class={classes(
           'items-center gap-0.5 rounded-md bg-[var(--salp-surface-muted)] p-0.5 align-middle',
           // Truncating, the options share the whole row; otherwise the track is as wide as they are.
@@ -185,12 +192,19 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
         <For each={shown()}>
           {option => {
             const named = () => !showLabel() || cut().has(option.value)
-            const frame = (attributes: ButtonProps) => (
+            const checked = () => props.value === option.value
+            const disabled = () => !!(props.disabled || option.disabled)
+            const segment = (hint?: ButtonProps) => (
               <ButtonFrame
-                {...attributes}
+                {...hint}
+                role="radio"
                 data-segment={option.value}
-                active={props.value === option.value}
-                tone={props.value === option.value ? 'primary' : 'default'}
+                aria-checked={checked() ? 'true' : 'false'}
+                aria-disabled={disabled() ? 'true' : undefined}
+                tabindex={stop() === option.value ? 0 : -1}
+                disabled={disabled()}
+                active={checked()}
+                tone={checked() ? 'primary' : 'default'}
                 variant="ghost"
                 size="xs"
                 icon={showIcon() ? option.icon : undefined}
@@ -198,27 +212,19 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
                 class={
                   truncating() ? 'min-w-0 flex-1! whitespace-nowrap' : 'shrink-0 whitespace-nowrap'
                 }
+                onClick={() =>
+                  untrack(() => {
+                    if (!checked()) props.onValueChange(option.value)
+                  })
+                }
               >
                 {showLabel() ? option.label : undefined}
               </ButtonFrame>
             )
             return (
-              <SegmentedControlItem
-                value={option.value}
-                disabled={option.disabled}
-                render={attributes => (
-                  <Show when={named()} fallback={frame(attributes as ButtonProps)}>
-                    <Tooltip
-                      content={option.label}
-                      trigger={hint =>
-                        frame(
-                          mergeOverlayTriggerProps(hint, attributes as ButtonProps) as ButtonProps
-                        )
-                      }
-                    />
-                  </Show>
-                )}
-              />
+              <Show when={named()} fallback={segment()}>
+                <Tooltip content={option.label} trigger={hint => segment(hint)} />
+              </Show>
             )
           }}
         </For>
@@ -247,7 +253,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
             )}
           />
         </Show>
-      </UiSegmentedControl>
+      </div>
     </div>
   )
 }

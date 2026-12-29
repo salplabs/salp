@@ -210,7 +210,7 @@ describe('controlled fields', () => {
     fireEvent.click(result.getByRole('button', { name: 'Increase value' }))
     flush()
     await waitFor(() => expect(changed).toHaveBeenLastCalledWith(3))
-    // ui-sdk's number input is a text field with a decimal keyboard, not a spinbutton.
+    // A number input is a text field with a decimal keyboard, not a spinbutton.
     const input = result.getByRole('textbox', { name: 'Count' })
     fireEvent.input(input, { target: { value: '' } })
     flush()
@@ -259,11 +259,9 @@ describe('controlled fields', () => {
     flush()
     expect(slider.valueAsNumber).toBe(10)
     expect(committed).not.toHaveBeenCalled()
-    // ui-sdk commits when the interaction ends, like a key coming up.
-    slider.focus()
-    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    fireEvent.input(slider, { target: { value: '9' } })
+    fireEvent.change(slider)
     flush()
-    fireEvent.keyUp(slider, { key: 'ArrowLeft' })
     expect(committed).toHaveBeenCalledWith(9)
     fireEvent.input(slider, { target: { value: '-10' } })
     flush()
@@ -387,11 +385,12 @@ describe('choice controls', () => {
         expect(viewport!.scrollTop).toBe(0)
         fireEvent.keyDown(input ?? document.activeElement!, { key: 'Enter' })
         flush()
-        expect(
-          result.container.querySelector<HTMLInputElement | HTMLSelectElement>(
-            input ? '[data-slot="combobox-form-input"]' : '[data-slot="select-form-input"]'
-          )?.value
-        ).toBe('item-0')
+        if (input)
+          expect(
+            result.container.querySelector<HTMLInputElement>('[data-slot="combobox-form-input"]')
+              ?.value
+          ).toBe('item-0')
+        else expect(trigger.textContent).toBe('Item 0')
       } finally {
         result.unmount()
         ancestorScroll.mockRestore()

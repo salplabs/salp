@@ -1,6 +1,7 @@
-import { children, createContext, merge } from 'solid-js'
+import { children, createContext, merge, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import type { Size } from '../primitives'
+import { controlStyles as c } from '../controls.styles'
 
 export type ControlChrome = {
   id?: string
@@ -18,32 +19,50 @@ export type ControlChrome = {
   class?: string
 }
 
-/** JSX slot getters can construct owners and DOM; repeated presence checks must reuse them. */
-export function resolveControlSlots<
-  T extends ControlChrome & { leading?: JSX.Element; trailing?: JSX.Element }
->(source: T) {
-  const label = children(() => source.label)
-  const description = children(() => source.description)
-  const error = children(() => source.error)
-  const leading = children(() => source.leading)
-  const trailing = children(() => source.trailing)
-  return merge(source, {
-    get label() {
-      return label()
-    },
-    get description() {
-      return description()
-    },
-    get error() {
-      return error()
-    },
-    get leading() {
-      return leading()
-    },
-    get trailing() {
-      return trailing()
-    }
-  })
+const SLOTS = ['label', 'description', 'error', 'leading', 'trailing'] as const
+
+/**
+ * JSX slot getters can construct owners and DOM; repeated presence checks must reuse them. A slot
+ * the caller didn't pass costs nothing.
+ */
+export function resolveControlSlots<T extends ControlChrome>(source: T): T {
+  let slots: Record<string, unknown> | undefined
+  for (const name of SLOTS)
+    if (name in source)
+      Object.defineProperty((slots ??= {}), name, {
+        enumerable: true,
+        get: children(() => (source as Record<string, JSX.Element>)[name])
+      })
+  return slots ? (merge(source, slots) as T) : source
+}
+
+type Messages = Pick<ControlChrome, 'description' | 'error'>
+
+/** Names the messages of `ControlMessages` and what else describes the control. */
+export function describedBy(id: string, props: Messages, ...more: unknown[]) {
+  let ids = ''
+  for (const other of more) if (typeof other === 'string' && other) ids += `${other} `
+  if (props.description) ids += `${id}-description `
+  if (props.error) ids += `${id}-error `
+  return ids ? ids.slice(0, -1) : undefined
+}
+
+/** What stands below a control. */
+export function ControlMessages(props: { id: string; control: Messages }) {
+  return (
+    <>
+      <Show when={props.control.description}>
+        <p class={c.description} id={`${props.id}-description`}>
+          {props.control.description}
+        </p>
+      </Show>
+      <Show when={props.control.error}>
+        <p class={c.error} id={`${props.id}-error`}>
+          {props.control.error}
+        </p>
+      </Show>
+    </>
+  )
 }
 
 export type FieldControlAttributes = {

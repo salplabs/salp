@@ -21,6 +21,8 @@ const explorerState = () =>
 const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
+  // What the disposed elements showed elsewhere on the page, like a hint, goes now.
+  flush()
   document.body.replaceChildren()
   window.localStorage.clear()
 })

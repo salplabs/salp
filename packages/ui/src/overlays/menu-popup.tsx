@@ -8,6 +8,7 @@ import { classes } from '../classes'
 import type { MenuDensity, MenuItem } from './menu-types'
 import { placePopup, type PopupAnchor, type PopupPlacement } from './place-popup'
 import { usePopupContainer } from './placement'
+import { createElementTypeahead, typesText } from './typeahead'
 
 /** Where focus starts: keys act on an item at once, a pointer has yet to choose one. */
 export type MenuFocus = 'first' | 'last' | 'menu'
@@ -56,8 +57,6 @@ export type MenuPopupProps = {
 const OPEN_DELAY = 80
 /** How long the pointer may cross other items on its way into the open submenu. */
 const CROSS_DELAY = 220
-/** A pause this long starts a new word when typing to find an item. */
-const TYPING_PAUSE = 500
 
 const hasSubmenu = (item: HTMLElement) => item.getAttribute('aria-haspopup') === 'menu'
 const isDisabled = (item: HTMLElement) => item.getAttribute('aria-disabled') === 'true'
@@ -85,9 +84,9 @@ function MenuLayer(props: MenuPopupProps) {
   })
   const [submenu, setSubmenu] = createSignal<ReturnType<MenuContextValue['submenu']>>()
   let menu!: HTMLElement
+  /** A press on the trigger that ends on an item chooses it, like in the system's menus. */
+  let pressedInside = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let typed = ''
-  let typedAt = 0
 
   const focus = (item: HTMLElement | undefined) => item?.focus({ preventScroll: true })
   const context: MenuContextValue = {
@@ -158,19 +157,7 @@ function MenuLayer(props: MenuPopupProps) {
     }
   })
 
-  const find = (items: readonly HTMLElement[], index: number, letter: string) => {
-    const now = performance.now()
-    typed = now - typedAt > TYPING_PAUSE ? letter : typed + letter
-    typedAt = now
-    // The same letter again goes to the next item that starts with it.
-    const text = [...typed].every(other => other === typed[0]) ? typed[0]! : typed
-    const from = text.length > 1 ? index : index + 1
-    for (let step = 0; step < items.length; step++) {
-      const item = items[(Math.max(from, 0) + step) % items.length]!
-      const name = item.getAttribute('aria-label') ?? item.textContent
-      if (name.trim().toLowerCase().startsWith(text)) return item
-    }
-  }
+  const find = createElementTypeahead()
   const keydown = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
     const menu = event.currentTarget
     if (event.defaultPrevented || event.isComposing) return
@@ -203,13 +190,7 @@ function MenuLayer(props: MenuPopupProps) {
         parent.closeSubmenu()
       } else if (props.onStep) props.onStep(forward ? 1 : -1)
       else return
-    } else if (
-      event.key.length === 1 &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      items.length
-    ) {
+    } else if (typesText(event) && items.length) {
       const item = find(items, index, event.key.toLowerCase())
       if (item) go(item)
     } else return
@@ -236,6 +217,15 @@ function MenuLayer(props: MenuPopupProps) {
           data-size={props.size ?? 'sm'}
           data-density={props.density ?? 'default'}
           onPointerEnter={() => parent?.holdSubmenu()}
+          onPointerDown={() => {
+            pressedInside = true
+          }}
+          onPointerUp={event => {
+            // The menu that a submenu is in has nothing to add.
+            event.stopPropagation()
+            if (!pressedInside && event.button === 0 && event.pointerType === 'mouse')
+              (event.target as Element).closest<HTMLElement>('[role^="menuitem"]')?.click()
+          }}
           onKeyDown={keydown}
         >
           {props.children}
