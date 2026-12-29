@@ -61,3 +61,20 @@ it('preserves the original stable comparator for nonfinite positions', () => {
   arena.activeParticles[50]!.worldPosition.x = 10
   expectParity(order, arena)
 })
+
+it('orders large changing columns exactly through quantization collisions and equal keys', () => {
+  const arena = new ParticleArena(4096, 4096)
+  const order = new ParticleRenderOrder()
+  for (let i = 0; i < 4096; i++) arena.acquire()!.worldPosition.set(i % 7, i % 31, i % 17)
+  for (const spread of [1, 1e15, 0]) {
+    arena.activeParticles[4000]!.worldPosition.x = spread
+    expectParity(order, arena)
+    const active = arena.activeParticles
+    expect(order.sort(active, arena.capacity, camera, arena.columns.worldPosition)).toEqual(
+      [...active].sort(
+        (a, b) =>
+          b.worldPosition.distanceToSquared(camera) - a.worldPosition.distanceToSquared(camera)
+      )
+    )
+  }
+})
