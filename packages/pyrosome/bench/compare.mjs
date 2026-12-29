@@ -18,14 +18,37 @@ export function plan(random = Math.random) {
 }
 
 export function structuralFailures(report) {
-  const { backend, spec, stats } = report
+  const { spec, stats } = report
   const [kind, size] = spec.split(':')
   const failures = []
-  if (spec === 'particles:50000' && stats.bytes[2] > (backend === 'gpu' ? 1850000 : 3400000))
+  if ((spec === 'particles:50000' || spec === 'burst:50000') && stats.bytes[2] > 601000)
     failures.push('particle stream')
+  // CDP misses the page-rounded Wasm allocation. Check the actual producer
+  // buffers for standalone particles and for the same producers under load.
+  if (size === '50000' && ['particles', 'burst', 'combined', 'combinedBurst'].includes(kind)) {
+    const limit = kind === 'particles' || kind === 'combined' ? 4194304 : 600224
+    if (!(report.opening.initial.streamBuffers <= limit)) failures.push('producer storage')
+  }
+  // Four direct batches including position columns, sorting scratch and
+  // image data. Even one extra 17-float staging stream exceeds this ceiling.
+  if (
+    spec === 'burst:50000' &&
+    report.live.backingStorageSize - report.base.backingStorageSize > 3000000
+  )
+    failures.push('burst storage')
+  if (spec === 'model:50000' || (kind.startsWith('studio') && size === '50000')) {
+    const studio = kind.startsWith('studio')
+    if (!(report.opening.initial.bufferBytes <= (studio ? 6450000 : 6520000)))
+      failures.push('box storage')
+    if (studio && !(report.opening.initial.edit <= 4)) failures.push('first edit')
+    if (studio && stats.bytes[2] > 48400) failures.push('box edit')
+  }
   if (spec === 'sparse:50000' && (stats.bytes[2] > 1024 || stats.cpu[1] > 1))
     failures.push('sparse pose')
-  if (spec === 'particles:50000' && (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000))
+  if (
+    (spec === 'particles:50000' || spec === 'burst:50000') &&
+    (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000)
+  )
     failures.push('blend sort')
   if (
     kind.startsWith('studio') &&

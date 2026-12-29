@@ -40,18 +40,20 @@ function mount(view: EditorView, map?: MapModule) {
   const strip = document.createElement('div')
   strip.setAttribute('aria-hidden', 'true')
   strip.style.cssText =
-    'position:absolute;inset:0 0 0 auto;contain:strict;cursor:pointer;width:' + (width + 9) + 'px'
+    'display:flex;position:absolute;inset:0 0 0 auto;contain:strict;cursor:pointer;width:' +
+    (width + 9) +
+    'px'
   const canvas = document.createElement('canvas')
   const slider = document.createElement('div')
   const ruler = document.createElement('canvas')
-  const ctx = ruler.getContext('2d', { willReadFrequently: true })
+  const ctx = ruler.getContext('2d')
   if (!ctx) return () => {}
   const colors: string[] = []
   const draw = map?.minimap(view, canvas, colors)
   canvas.width = width
   ruler.width = 9
   slider.style.cssText =
-    'position:absolute;inset:0 0 auto;background:currentColor;opacity:.13;pointer-events:none'
+    'position:absolute;inset:0 0 auto;background:currentColor;opacity:.1;pointer-events:none'
   if (map) strip.append(canvas)
   strip.append(ruler, slider)
   const position = parent.style.position
@@ -62,10 +64,6 @@ function mount(view: EditorView, map?: MapModule) {
     geometry = -1,
     dirty = true
   let git = gitChanges.get(view)
-  const invalidate = () => {
-    dirty = true
-    view.requestRender()
-  }
   let gitVersion: number | undefined
   const versions = new Map<MarkSet, number>()
   let needle = ''
@@ -145,8 +143,6 @@ function mount(view: EditorView, map?: MapModule) {
     }
   }
 
-  let previousOffset = -1,
-    previousThumb = -1
   let frame = 0,
     needsReset = false
   function drawMap() {
@@ -227,44 +223,39 @@ function mount(view: EditorView, map?: MapModule) {
       needsReset ||= reset
       if (!frame) frame = requestAnimationFrame(drawMap)
     }
-    thumb = Math.min(height, Math.max(8, draw ? (height * 2) / lineHeight : height * scale))
-    offset = draw
-      ? Math.min(height - thumb, Math.max(0, (view.scrollTop / lineHeight - first) * 2))
-      : ratio * (height - thumb)
-    offset = Math.round(offset)
-    if (previousThumb !== thumb) slider.style.height = (previousThumb = thumb) + 'px'
-    if (previousOffset !== offset)
-      slider.style.transform = 'translateY(' + (previousOffset = offset) + 'px)'
+    const size = Math.min(height, Math.max(8, height * (draw ? 2 / lineHeight : scale)))
+    if (thumb !== size) slider.style.height = (thumb = size) + 'px'
+    // A short file fills only the top of the map. Use the same travel for dragging.
+    const travel = Math.min(height - thumb, draw ? (extent * 2) / lineHeight : height)
+    rate = travel ? extent / travel : 0
+    const y = Math.round(ratio * travel)
+    if (y !== offset) slider.style.transform = 'translateY(' + (offset = y) + 'px)'
   }
-  let grab = 0
+  let grab = 0,
+    rate = 0
+  const localY = (e: PointerEvent) => e.clientY - strip.getBoundingClientRect().top
   function scroll(top: number) {
     const y = Math.max(0, Math.min(layout.height - view.height, top))
     const line = layout.lineAt(y)
     view.scrollToLine(line, y - layout.topOf(line))
   }
   strip.onpointerdown = e => {
-    if (e.button) return
+    if (e.button || !rate) return
     e.preventDefault()
     strip.setPointerCapture(e.pointerId)
-    const y = e.clientY - strip.getBoundingClientRect().top
-    grab = y - offset
-    if (grab < 0 || grab > thumb || e.target === ruler) {
+    const y = localY(e)
+    if (y < offset || y > offset + thumb || e.target === ruler)
       scroll((e.target === ruler ? y / scale : (first + y / 2) * view.lineHeight) - view.height / 2)
-      grab = thumb / 2
-    }
+    grab = y - view.scrollTop / rate
   }
   strip.onpointermove = e => {
-    if (strip.hasPointerCapture(e.pointerId))
-      scroll(
-        ((e.clientY - strip.getBoundingClientRect().top - grab) /
-          Math.max(1, view.height - thumb)) *
-          (layout.height - view.height)
-      )
+    if (strip.hasPointerCapture(e.pointerId)) scroll((localY(e) - grab) * rate)
   }
   const stop = view.onRendered(render)
   const theme = new MutationObserver(() => {
+    dirty = true
     colors.length = 0
-    invalidate()
+    view.requestRender()
   })
   theme.observe(document.documentElement, {
     attributes: true,

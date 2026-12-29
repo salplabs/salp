@@ -998,6 +998,22 @@ routes!(HubRequest => HubResponse {
     ScaffoldCatalog => Catalog,
 });
 
+/// What prevents Performance from using the shared Minecraft connection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum MinecraftHandover {
+    Busy,
+    /// The local world must be unlocked before another device can connect.
+    UnlockLocal,
+    UpdateRequired,
+    Multiple,
+    Rejoin {
+        offer: String,
+    },
+    Rejoining,
+}
+
 // Debugger sessions are native TCP connections; browser hosts reject this domain.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -1013,6 +1029,10 @@ pub enum DebuggerRequest {
         collectors: Option<BTreeMap<String, bool>>,
         /// Suppress the schema when the client already has this stream revision.
         known_connection: Option<u32>,
+        /// One explicit acceptance of the current handover offer.
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        rejoin: Option<String>,
         /// Without a session: Minecraft runs on another device, not this computer.
         remote: bool,
     },
@@ -1049,8 +1069,8 @@ pub enum DebuggerRequest {
         target_module_uuids: Vec<String>,
         /// Also accept games on other devices. Applies to a new session.
         remote: bool,
-        /// Let a game that needs it join its world again, as `Waiting` asked.
-        rejoin: bool,
+        /// Accept only the offer returned by the last Waiting response.
+        rejoin: Option<String>,
     },
     /// Connects to a game that runs `/script debugger listen`.
     Attach {
@@ -1127,6 +1147,9 @@ impl DebuggerCommand {
 )]
 pub enum DebuggerResponse {
     Diagnostics {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        handover: Option<MinecraftHandover>,
         connection: Option<u32>,
         schema: Option<RawJson>,
         frames: Vec<RawJson>,
@@ -1147,7 +1170,7 @@ pub enum DebuggerResponse {
         loaded_packs: Option<Vec<DebuggerPlugin>>,
         /// A game has them, but its connection debugs another pack or belongs
         /// to another Salp process: it must join its world again.
-        needs_rejoin: bool,
+        rejoin_offer: Option<String>,
     },
     Attached {
         peer_address: String,
@@ -1336,6 +1359,26 @@ mod typed_request_tests {
             Poll::Ready(result) => result,
             Poll::Pending => panic!("ready service handler unexpectedly suspended"),
         }
+    }
+
+    #[test]
+    fn diagnostics_handover_is_optional_and_consent_is_explicit() {
+        let request = serde_json::json!({"type":"diagnostics","collectors":{},"remote":false});
+        assert!(matches!(
+            serde_json::from_value::<DebuggerRequest>(request).unwrap(),
+            DebuggerRequest::Diagnostics { rejoin: None, .. }
+        ));
+        let mut response = serde_json::json!({"type":"diagnostics","frames":[]});
+        assert!(matches!(
+            serde_json::from_value::<DebuggerResponse>(response.clone()).unwrap(),
+            DebuggerResponse::Diagnostics { handover: None, .. }
+        ));
+        response["handover"] = serde_json::json!({"type":"rejoin","offer":"world"});
+        let decoded = serde_json::from_value::<DebuggerResponse>(response).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap()["handover"]["offer"],
+            "world"
+        );
     }
 
     #[test]

@@ -54,7 +54,7 @@ const CSS_TEXT = `
 }
 .salp-code{
   position:relative;overflow:auto;contain:strict;height:100%;width:var(--salp-code-width,auto);
-  overscroll-behavior:contain;overflow-anchor:none;
+  overscroll-behavior:none;overflow-anchor:none;
   background:var(--salp-code-background);color:var(--salp-code-punctuation);
   font:13px/20px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;
   font-variant-ligatures:none;font-kerning:none;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none

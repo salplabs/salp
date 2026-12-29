@@ -696,32 +696,94 @@ impl BedrockProjectIndex {
         })
     }
 
-    /// The inverted index already stores each matching row number. Counting
-    /// does not load the referencing files or build a list of locations.
-    pub fn lens_count(&self, path: &str, at: u32) -> Option<u32> {
+    /// A declaration also names its ownership siblings (for example an
+    /// entity's client definition and spawn rules). Other declarations in
+    /// the rename group, including overlays of the same kind, are not uses.
+    pub fn lens_references(&self, path: &str, at: u32) -> Option<LensReferences<'_>> {
+        if ends_with_ignore_ascii_case(path, ".mcfunction") {
+            if at != 0 {
+                return None;
+            }
+            let name = salp_language_analysis::function_name_from_path(path)?;
+            let mut spans: BTreeSet<_> = self
+                .lightning
+                .rows_with_value("use:function", &name)
+                .into_iter()
+                .filter(|(file, _)| *file != path)
+                .filter_map(|(file, usage)| usage.range.map(|range| (file, range.start, range.end)))
+                .collect();
+            let mut sites = BTreeSet::new();
+            for (file, usage) in self.lightning.rows_with_value("functionPath", path) {
+                if file == path {
+                    continue;
+                }
+                match (self.file_type(file), usage.range) {
+                    (Some("function"), Some(range)) => {
+                        spans.insert((file, range.start, range.end));
+                    }
+                    (Some("functionTick"), _) => {
+                        sites.insert((file, usage.path));
+                    }
+                    _ => {}
+                }
+            }
+            return Some(LensReferences {
+                value: name,
+                sites,
+                spans,
+            });
+        }
         let entry = self.lightning.get(path)?;
         let row = entry.row(at as usize)?;
         let tables = group_tables();
         let node = tables.lookup(&entry.file_type, row.cache_key)?;
-        if !tables.declarations[node] || self.may_change_file(path) {
+        if row.cache_key != "identifier" || !tables.declarations[node] || self.may_change_file(path)
+        {
             return None;
         }
-        let mut count = 0;
+        let siblings = tables.ownership_siblings(node);
+        let mut spans = BTreeSet::new();
+        let mut sites = BTreeSet::new();
         for &n in tables.nodes_in_group(tables.group[node]) {
             let i = n as usize;
             if tables.declarations[i] {
-                continue;
+                if i == node || siblings.contains(&n) {
+                    let key = format!("use:{}", tables.file_types[i]);
+                    for (file, usage) in self.lightning.rows_with_value(&key, row.value) {
+                        if let Some(range) = usage.range {
+                            spans.insert((file, range.start, range.end));
+                        }
+                    }
+                }
+                if !siblings.contains(&n) {
+                    continue;
+                }
             }
             let kind = &tables.file_types[i];
             if self.may_change(kind) {
                 return None;
             }
-            let key = &tables.cache_keys[i];
-            for (_, source) in self.lightning.entries_with_value(kind, key, row.value) {
-                count += source.rows_with_value(key, row.value).len() as u32;
-            }
+            self.collect_symbol_sites(i, row.value, &mut sites);
         }
-        Some(count)
+        sites.retain(|&(file, _)| file != path);
+        spans.retain(|&(file, _, _)| file != path);
+        Some(LensReferences {
+            value: row.value.to_owned(),
+            sites,
+            spans,
+        })
+    }
+
+    pub fn lens_count(&self, path: &str, at: u32) -> Option<u32> {
+        let refs = self.lens_references(path, at)?;
+        Some(
+            refs.sites
+                .iter()
+                .map(|s| s.0)
+                .chain(refs.spans.iter().map(|s| s.0))
+                .collect::<BTreeSet<_>>()
+                .len() as u32,
+        )
     }
 
     /// The file type the index classified `path` as.
@@ -825,23 +887,34 @@ impl BedrockProjectIndex {
         include_declarations: bool,
     ) -> Vec<(String, String)> {
         let tables = group_tables();
-        let lightning = &self.lightning;
         let mut occurrences = BTreeSet::new();
         for &node in tables.nodes_in_group(symbol.group) {
-            let file_type = tables.file_types[node as usize].as_ref();
-            let cache_key = tables.cache_keys[node as usize].as_ref();
-            if !include_declarations && tables.declarations[node as usize] {
-                continue;
+            if include_declarations || !tables.declarations[node as usize] {
+                self.collect_symbol_sites(node as usize, &symbol.value, &mut occurrences);
             }
-            for (path, entry) in lightning.entries_with_value(file_type, cache_key, &symbol.value) {
-                for &row_idx in entry.rows_with_value(cache_key, &symbol.value) {
-                    if let Some(row) = entry.row(row_idx as usize) {
-                        occurrences.insert((path.clone(), row.path.to_owned()));
-                    }
+        }
+        occurrences
+            .into_iter()
+            .map(|(path, pointer)| (path.to_owned(), pointer.to_owned()))
+            .collect()
+    }
+
+    fn collect_symbol_sites<'a>(
+        &'a self,
+        node: usize,
+        value: &str,
+        sites: &mut BTreeSet<(&'a str, &'a str)>,
+    ) {
+        let tables = group_tables();
+        let kind = &tables.file_types[node];
+        let key = &tables.cache_keys[node];
+        for (path, entry) in self.lightning.entries_with_value(kind, key, value) {
+            for &row in entry.rows_with_value(key, value) {
+                if let Some(row) = entry.row(row as usize) {
+                    sites.insert((path, row.path));
                 }
             }
         }
-        occurrences.into_iter().collect()
     }
 
     /// Where files name project files by path: the rows `wanted` accepts,
@@ -1148,6 +1221,13 @@ pub(crate) fn lightning_entry_for_file(
         }
     }
     Some(entry.finish(file_type.to_owned(), schemas))
+}
+
+/// Distinct indexed reference sites, ordered by file and JSON pointer.
+pub struct LensReferences<'a> {
+    pub value: String,
+    pub sites: BTreeSet<(&'a str, &'a str)>,
+    pub spans: BTreeSet<(&'a str, usize, usize)>,
 }
 
 /// A kind of named thing plus its name. `group` is an index into the bundled

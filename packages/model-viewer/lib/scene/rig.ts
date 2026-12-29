@@ -236,7 +236,6 @@ export class RigidMesh extends Mesh {
     const uvAttr = geometry.getAttribute('uv')
     const posArr = position.array
     const idxArr = indexAttr ? indexAttr.array : null
-    const uvArr = uvAttr ? uvAttr.array : null
     const material = this.material
     const isMultiMaterial = Array.isArray(material)
     const groups = geometry.groups
@@ -383,13 +382,10 @@ export class RigidMesh extends Mesh {
               face: { a, b, c, normal, materialIndex: matIndex },
               faceIndex
             }
-            if (uvArr) {
-              const a2 = a * 2
-              const b2 = b * 2
-              const c2 = c * 2
-              _uvA.set(uvArr[a2]!, uvArr[a2 + 1]!)
-              _uvB.set(uvArr[b2]!, uvArr[b2 + 1]!)
-              _uvC.set(uvArr[c2]!, uvArr[c2 + 1]!)
+            if (uvAttr) {
+              _uvA.set(uvAttr.getX(a), uvAttr.getY(a))
+              _uvB.set(uvAttr.getX(b), uvAttr.getY(b))
+              _uvC.set(uvAttr.getX(c), uvAttr.getY(c))
               const uv = Triangle.getInterpolation(
                 _hitLocal,
                 _vA,

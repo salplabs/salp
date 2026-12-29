@@ -1,5 +1,13 @@
-import { surfacePipeline } from './pipeline'
-import { linkProgram } from './program'
+import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
+  bindings,
+  writable,
+  bind,
+  surfacePipeline
+} from './pipeline'
+import { instanceColumns, linkProgram } from './program'
 
 /** Editor helpers: XYZ, signed dash coordinate and RGBA8. A negative
  * coordinate means a solid line. Handles and planes use the same stream. */
@@ -15,8 +23,7 @@ export type PrimitiveDraw = {
   dispose(): void
 }
 
-const vertex = `#version 300 es
-layout(location=0) in vec4 point;
+const vertex = `layout(location=0) in vec4 point;
 layout(location=1) in vec4 color;
 layout(location=2) in mat4 model;
 uniform mat4 clip;
@@ -27,9 +34,7 @@ void main(){
  dash=point.w;
  tint=model[3].w<0.?color*vec4(model[0].w,model[1].w,model[2].w,-model[3].w-1.):color;
 }`
-const fragment = `#version 300 es
-precision highp float;
-in vec4 tint;
+const fragment = `in vec4 tint;
 in float dash;
 out vec4 result;
 void main(){
@@ -54,11 +59,7 @@ export function glPrimitives(gl: WebGL2RenderingContext) {
       if (matrices && instances) {
         gl.bindBuffer(gl.ARRAY_BUFFER, matrices)
         gl.bufferData(gl.ARRAY_BUFFER, instances.byteLength, gl.DYNAMIC_DRAW)
-        for (let i = 0; i < 4; i++) {
-          gl.vertexAttribPointer(i + 2, 4, gl.FLOAT, false, 64, i * 16)
-          gl.enableVertexAttribArray(i + 2)
-          gl.vertexAttribDivisor(i + 2, 1)
-        }
+        instanceColumns(gl, 2, 4)
       }
       const count = vertices.length / 5
       return {
@@ -99,15 +100,15 @@ export function glPrimitives(gl: WebGL2RenderingContext) {
     }
   }
 }
-const shader = `
-@group(0) @binding(0) var<uniform> clip:mat4x4f;
-struct Out{@builtin(position) pos:vec4f,@location(0) dash:f32,@location(1) tint:vec4f}
-@vertex fn vertex(@location(0) point:vec4f,@location(1) color:vec4f)->Out{
- var p=clip*vec4f(point.xyz,1.);
+const shader = (instanced: boolean) => `
+${bindings('<uniform> clip:mat4x4f')}
+${varyings('dash:f32', 'tint:vec4f')}
+${vertexEntry('', 'point:vec4f', 'color:vec4f', ...(instanced ? ['a:vec4f', 'b:vec4f', 'c:vec4f', 'd:vec4f'] : []))}
+ var p=clip*vec4f(${instanced ? '(mat4x4f(a,b,c,d)*vec4f(point.xyz,1.)).xyz' : 'point.xyz'},1.);
  p.z=(p.z+p.w)*0.5;
- return Out(p,point.w,color);
+ return Out(p,point.w,${instanced ? 'select(color,color*vec4f(a.w,b.w,c.w,-d.w-1.),d.w<0.)' : 'color'});
 }
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  if(in.dash>=0.&&fract(in.dash)>0.6){discard;}
  return vec4f(in.tint.rgb*in.tint.a,in.tint.a);
 }`
@@ -125,21 +126,7 @@ export function gpuPrimitive(
   let pipeline = programs[key]
   if (!pipeline) {
     const module = device.createShaderModule({
-      code: instances
-        ? shader
-            .replace(
-              'color:vec4f)',
-              'color:vec4f,@location(2) a:vec4f,@location(3) b:vec4f,@location(4) c:vec4f,@location(5) d:vec4f)'
-            )
-            .replace(
-              'clip*vec4f(point.xyz,1.)',
-              'clip*vec4f((mat4x4f(a,b,c,d)*vec4f(point.xyz,1.)).xyz,1.)'
-            )
-            .replace(
-              'point.w,color);',
-              'point.w,select(color,color*vec4f(a.w,b.w,c.w,-d.w-1.),d.w<0.));'
-            )
-        : shader
+      code: shader(!!instances)
     })
     pipeline = programs[key] = device.createRenderPipeline(
       surfacePipeline(module, format, {
@@ -172,26 +159,14 @@ export function gpuPrimitive(
       })
     )
   }
-  const vb = device.createBuffer({
-    size: vertices.byteLength,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-  })
+  const vb = writable(device, vertices.byteLength, GPUBufferUsage.VERTEX)
   device.queue.writeBuffer(vb, 0, vertices)
   const count = vertices.length / 5
   const matrices = instances
-    ? device.createBuffer({
-        size: instances.byteLength,
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-      })
+    ? writable(device, instances.byteLength, GPUBufferUsage.VERTEX)
     : undefined
-  const transform = device.createBuffer({
-    size: 64,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-  })
-  const group = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: transform } }]
-  })
+  const transform = writable(device, 64)
+  const group = bind(device, pipeline.getBindGroupLayout(0), { buffer: transform })
   return {
     update() {
       device.queue.writeBuffer(vb, 0, vertices)

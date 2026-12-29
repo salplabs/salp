@@ -14,7 +14,7 @@ import {
   classes
 } from '@salpland/ui'
 import { useOutput } from './OutputContext'
-import { DebuggerConnection, MinecraftCard } from './DebuggerConnection'
+import { DebuggerConnection, MinecraftCard, RejoinWorld } from './DebuggerConnection'
 import { moduleOf } from '../../app/workbench/debugger/scriptModules'
 
 export function DebuggerSetup() {
@@ -123,9 +123,7 @@ export function DebuggerSetup() {
                     fallback={
                       <>
                         <Show when={debug.needsRejoin()}>
-                          <Button size="sm" tone="primary" onClick={() => debug.rejoinWorld()}>
-                            Rejoin world
-                          </Button>
+                          <RejoinWorld onRejoin={() => debug.rejoinWorld()} />
                         </Show>
                         <For
                           each={debug.status() === 'listening' ? (debug.loadedPacks() ?? []) : []}

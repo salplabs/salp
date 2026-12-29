@@ -77,7 +77,7 @@ pub(super) enum BuildScope {
 pub(crate) struct CapturedSources {
     pub(crate) snapshot: salp_workspace::SourceSnapshot,
     pub(crate) files: Vec<Utf8PathBuf>,
-    ignore: salp_workspace::ProjectIgnore,
+    exclusions: salp_workspace::SourceExclusions,
     discovery_ms: u128,
     read_ms: u128,
 }
@@ -86,7 +86,7 @@ pub(super) struct OneShotRead {
     pub(super) files: Vec<Utf8PathBuf>,
     pub(super) states: Vec<salp_cache::ProjectFileState>,
     reads: Vec<super::InputFile>,
-    ignore: salp_workspace::ProjectIgnore,
+    exclusions: salp_workspace::SourceExclusions,
     discovery_ms: u128,
     read_ms: u128,
 }
@@ -120,7 +120,7 @@ impl OneShotRead {
             CapturedSources {
                 snapshot,
                 files: self.files,
-                ignore: self.ignore,
+                exclusions: self.exclusions,
                 discovery_ms: self.discovery_ms,
                 read_ms: self.read_ms,
             },
@@ -131,14 +131,15 @@ impl OneShotRead {
 pub(super) async fn read_one_shot(
     source_fs: Arc<dyn ProjectFs>,
     config: &ProjectConfig,
-    profile: bool,
+    options: &BuildOptions,
     pipeline: &dyn BuildPipeline,
 ) -> Result<OneShotRead, BuildError> {
     pipeline.registry().check_cancelled()?;
-    pipeline.registry().set_profile_enabled(profile);
+    pipeline.registry().set_profile_enabled(options.profile);
     let phase_started = Instant::now();
-    let ignore = salp_workspace::ProjectIgnore::load(source_fs.as_ref(), Some(config)).await;
-    let files = super::discover_pack_files_with_ignore(source_fs.as_ref(), config, &ignore).await?;
+    let exclusions = super::build_exclusions(source_fs.as_ref(), config, options).await;
+    let files =
+        super::discover_pack_files_with_exclusions(source_fs.as_ref(), config, &exclusions).await?;
     let read_started = Instant::now();
     let reads = super::read_inputs(source_fs, &files).await?;
     if reads.len() != files.len() {
@@ -163,7 +164,7 @@ pub(super) async fn read_one_shot(
         files,
         states,
         reads,
-        ignore,
+        exclusions,
         discovery_ms: read_started.duration_since(phase_started).as_millis(),
         read_ms: read_started.elapsed().as_millis(),
     })
@@ -180,7 +181,7 @@ pub(crate) async fn capture_sources(
     pipeline.registry().check_cancelled()?;
     pipeline.registry().set_profile_enabled(options.profile);
     let phase_started = Instant::now();
-    let ignore = salp_workspace::ProjectIgnore::load(source_fs.as_ref(), Some(config)).await;
+    let exclusions = super::build_exclusions(source_fs.as_ref(), config, options).await;
     // A finalizer or a hook for every module may look at any file.
     let copied = (options.evaluate_only
         && !pipeline.registry().has_project_global_hooks()
@@ -205,12 +206,19 @@ pub(crate) async fn capture_sources(
                 })
         })
     };
-    let (snapshot, files, read_started) =
-        capture_build_snapshot(source_fs.clone(), config, sources, &ignore, scope, unread).await?;
+    let (snapshot, files, read_started) = capture_build_snapshot(
+        source_fs.clone(),
+        config,
+        sources,
+        &exclusions,
+        scope,
+        unread,
+    )
+    .await?;
     Ok(CapturedSources {
         snapshot,
         files,
-        ignore,
+        exclusions,
         discovery_ms: read_started.duration_since(phase_started).as_millis(),
         read_ms: read_started.elapsed().as_millis(),
     })
@@ -232,7 +240,7 @@ pub(super) async fn prepare_captured(
     let CapturedSources {
         snapshot,
         files,
-        ignore,
+        exclusions,
         discovery_ms,
         read_ms,
     } = captured;
@@ -311,7 +319,7 @@ pub(super) async fn prepare_captured(
         output_session_id,
         pending_output: None,
         capture: std::mem::take(capture),
-        ignore,
+        exclusions,
         rolled_back_sources: false,
     };
     let result = async {

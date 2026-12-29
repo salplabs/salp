@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
+import { EditorDocument } from '@salpland/pegea'
+import { retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { fileParts } from './languageCommands'
 
 const speak = vi.hoisted(() => vi.fn())
@@ -119,25 +121,193 @@ describe('renaming', () => {
 })
 
 describe('definitions and references', () => {
-  it('goes to a place in the same file, and leaves other files to the IDE', async () => {
-    const { shown, commands, answer, project } = await openCode(
-      { definitionProvider: true },
-      'a\nbcd'
-    )
-    void commands.goToDefinition()
+  const preview = () => document.querySelector<HTMLElement>('[data-peek]')
+  const openTab = () => document.querySelector<HTMLButtonElement>('section button')!.click()
+
+  it('peeks at a same-file definition on F12 without moving the caret and restores focus on Escape', async () => {
+    const { shown, answer, project } = await openCode({ definitionProvider: true }, 'a\nbcd')
+    expect(shown.press('F12')).toBe(true)
     await answer('textDocument/definition', { uri: uriOf('main.json'), range: range(1, 1, 2) })
-    expect(shown.selection()).toEqual([3])
+    await vi.waitFor(() => expect(preview()).toBeTruthy())
+    expect(document.activeElement).toBe(preview())
+    expect(shown.selection()).toEqual([0])
+    expect(preview()!.parentElement!.textContent).toContain('main.json:2:2')
+    preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(preview()).toBeNull()
+    expect(shown.editor.view.layout.blocks).toHaveLength(0)
+    expect(shown.editor.view.hasFocus).toBe(true)
+    expect(project.openLocation).not.toHaveBeenCalled()
+  })
+
+  it('shares unsaved text, edits and undo with the target and opens its updated position explicitly', async () => {
+    const { commands, answer, project, documents } = await openCode(
+      { definitionProvider: true },
+      'abc'
+    )
+    const doc = new EditorDocument('unsaved\nabc')
+    documents.set('b.json', doc)
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(1, 1, 2) })
+    await result
+    expect(preview()!.textContent).toContain('unsaved')
+    expect(project.loadFile).not.toHaveBeenCalled()
+    preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await settle()
+    const field = preview()!.querySelector('textarea')!
+    field.dispatchEvent(
+      new InputEvent('beforeinput', {
+        inputType: 'insertText',
+        data: 'X',
+        bubbles: true,
+        cancelable: true
+      })
+    )
+    expect(doc.text.toString()).toBe('unsaved\nXabc')
+    field.dispatchEvent(
+      new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })
+    )
+    expect(doc.text.toString()).toBe('unsaved\nabc')
+    field.dispatchEvent(
+      new InputEvent('beforeinput', { inputType: 'historyRedo', bubbles: true, cancelable: true })
+    )
+    expect(project.openLocation).not.toHaveBeenCalled()
+    openTab()
+    expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 1, character: 2 }, true)
+    expect(preview()).toBeNull()
+  })
+
+  it('does not edit a stale preview after the target changes in another tab', async () => {
+    const { commands, answer, documents, messages } = await openCode(
+      { definitionProvider: true },
+      'abc'
+    )
+    const doc = new EditorDocument('target')
+    documents.set('b.json', doc)
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+    await result
+    doc.edit({ changes: [{ from: 0, to: 0, insert: doc.text.create('new line\n') }] })
+    preview()!.click()
+    await settle()
+    expect(preview()).toBeNull()
+    expect(messages()).toContain('The file changed. Find the definition again.')
+    expect(doc.text.toString()).toBe('new line\ntarget')
+  })
+
+  it('checks a closed target again before using the preview as an editable document', async () => {
+    const { commands, answer, client, files, messages } = await openCode(
+      { definitionProvider: true },
+      'abc',
+      { 'b.json': 'before' }
+    )
+    const acquire = vi.fn(() => null)
+    client.project.acquirePeek = acquire
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+    await result
+    files['b.json'] = 'updated on disk'
+    preview()!.click()
+    await settle()
+    expect(acquire).not.toHaveBeenCalled()
+    expect(preview()).toBeNull()
+    expect(messages()).toContain('The file changed. Find the definition again.')
+  })
+
+  it('releases a pending preview without opening the target after Escape', async () => {
+    const { commands, answer, client, project } = await openCode(
+      { definitionProvider: true },
+      'abc',
+      { 'b.json': 'target' }
+    )
+    const acquire = vi.fn(() => null)
+    client.project.acquirePeek = acquire
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+    await result
+    const read = Promise.withResolvers<{ path: string; content: string }>()
+    project.loadFile.mockReturnValueOnce(read.promise)
+    preview()!.click()
+    preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    read.resolve({ path: 'b.json', content: 'target' })
+    await settle()
+    expect(preview()).toBeNull()
+    expect(acquire).not.toHaveBeenCalled()
+  })
+
+  it('ignores a changed source, cancellation and replies after detach', async () => {
+    const { commands, answer, shown, messages } = await openCode(
+      { definitionProvider: true },
+      'abc'
+    )
+    const target = { uri: uriOf('main.json'), range: range(0, 0, 1) }
     void commands.goToDefinition()
-    await answer('textDocument/definition', [{ uri: uriOf('b.json'), range: range(4, 0, 1) }])
-    expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 4, character: 0 })
+    shown.insert(0, 'x')
+    await answer('textDocument/definition', target)
+    expect(preview()).toBeNull()
+    void commands.goToDefinition()
+    shown.press('Escape')
+    await answer('textDocument/definition', target)
+    expect(preview()).toBeNull()
+    void commands.goToDefinition()
+    shown.update({ lspClient: undefined })
+    await answer('textDocument/definition', target)
+    expect(preview()).toBeNull()
+    expect(messages()).toEqual([])
+  })
+
+  it('discards a slow file load after another request and closes a superseded chooser', async () => {
+    const { commands, answer, project, dialog } = await openCode(
+      { definitionProvider: true },
+      'abc'
+    )
+    const here = { uri: uriOf('main.json'), range: range(0, 0, 1) }
+    const away = { uri: uriOf('slow.json'), range: range(0, 0, 1) }
+    const slow = Promise.withResolvers<{ path: string; content: string }>()
+    project.loadFile.mockReturnValueOnce(slow.promise)
+    const loading = commands.goToDefinition()
+    await answer('textDocument/definition', away)
+    await vi.waitFor(() => expect(project.loadFile).toHaveBeenCalled())
+    void commands.goToDefinition()
+    await answer('textDocument/definition', [here, away])
+    expect(dialog()?.kind).toBe('list')
+    const latest = commands.goToDefinition()
+    expect(dialog()).toBeNull()
+    await answer('textDocument/definition', here)
+    await latest
+    slow.resolve({ path: 'slow.json', content: 'old' })
+    await loading
+    expect(preview()?.textContent).toBe('abc')
+    expect(document.querySelectorAll('[data-peek]')).toHaveLength(1)
+  })
+
+  it('peeks on modifier click and leaves read-only definitions static', async () => {
+    const { answer, shown, project } = await openCode({ definitionProvider: true }, 'abc', {
+      'b.json': 'readonly'
+    })
+    const release = retainReadonlyResourcePath('b.json')
+    try {
+      shown.editor.view.canvas.dispatchEvent(
+        new MouseEvent('mousedown', { ctrlKey: true, metaKey: true, clientX: 150, bubbles: true })
+      )
+      await settle()
+      await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+      await vi.waitFor(() => expect(preview()?.textContent).toContain('readonly'))
+      preview()!.click()
+      await settle()
+      expect(preview()!.querySelector('textarea')).toBeNull()
+      expect(project.openDocument).not.toHaveBeenCalled()
+    } finally {
+      release()
+    }
   })
 
   it('lets the user choose among several', async () => {
     const { commands, answer, dialog, project, shown } = await openCode(
       { definitionProvider: true },
-      'a'
+      'a',
+      { 'b.json': 'a\nb\n   xyz' }
     )
-    void commands.goToDefinition()
+    const result = commands.goToDefinition()
     await answer('textDocument/definition', [
       { uri: uriOf('dir/a.json'), range: range(0, 0, 1) },
       { uri: uriOf('b.json'), range: range(2, 3, 4) }
@@ -149,8 +319,11 @@ describe('definitions and references', () => {
       { title: 'b.json', location: '3:4' }
     ])
     await shown.editor.panels.runItem(list.items[1]!)
-    await settle()
-    expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 2, character: 3 })
+    await result
+    expect(project.openLocation).not.toHaveBeenCalled()
+    expect(preview()!.textContent).toContain('xyz')
+    openTab()
+    expect(project.openLocation).toHaveBeenCalledWith('b.json', { line: 2, character: 3 }, true)
   })
 
   it('lists references with their lines, and follows them through edits', async () => {

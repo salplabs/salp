@@ -187,7 +187,7 @@ Pegea passed 266 enabled tests and all five benchmark cases. LSP passed 60, JSON
 
 ## First draft measurements at 1713993
 
-These tests compare the extension branch at `545e388` with the performance branch. Both builds have the same editing and rendering features. The IDE still loads CodeLens and the minimap on request. Editable peek and grey suggestions remain demo features.
+These tests compare the extension branch at `545e388` with the performance branch. Both builds have the same editing and rendering features. The IDE still loads CodeLens and the minimap on request. These measurements predate on-demand definition peek in the IDE. Grey suggestions remain demo-only.
 
 ### Download size
 

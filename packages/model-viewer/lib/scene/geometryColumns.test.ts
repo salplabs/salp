@@ -92,3 +92,167 @@ it('borrows ordered quad indices until a material split, without rewriting the s
     } as import('@salpland/scene').Intersection)?.cube
   ).toBe(1)
 })
+
+it('keeps normalized box endpoints through picking and patches and exits on a rotated cube', () => {
+  const source = boxes(0)
+  const cubes = source.bones![0]!.cubes!
+  cubes.push(...boxes(16).bones![0]!.cubes!)
+  cubes[1]!.mirror = true
+  cubes[2]!.inflate = 0.125
+  const instance = new BedrockModelInstance(source, resolve)
+  const mesh = instance.renderMeshes[0]!
+  const list = new EntityDrawList(true)
+  const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+  const packed = draw().boxes!
+  expect(packed.byteLength).toBe(32 * 128)
+  const ray = new Raycaster(new Vector3(-0.5, 2.5, 10), new Vector3(0, 0, -1))
+  expect(ray.intersectObjects([mesh], false)[0]!.uv).toBeDefined()
+  cubes[1]!.uv = [-4, 17]
+  instance.updateGeometry(source, [{ kind: 'cube-uv', bone: 'a', cube: 1 }])
+  expect(draw().boxes).toBe(packed)
+  const { uvs, positions } = compileBedrockGeometry(source)
+  for (let i = 0; i < 32; i++) {
+    expect(packed.slice(i * 32, i * 32 + 3)).toEqual(positions.slice(i * 72 + 6, i * 72 + 9))
+    expect(packed.slice(i * 32 + 4, i * 32 + 7)).toEqual(positions.slice(i * 72 + 12, i * 72 + 15))
+    for (let k = 0; k < 6; k++) {
+      const d = i * 32 + 8 + k * 4,
+        v = i * 48 + k * 8
+      expect(packed.slice(d, d + 4)).toEqual(
+        new Float32Array([
+          uvs[v]! / 32,
+          1 - uvs[v + 1]! / 16,
+          uvs[v + 6]! / 32,
+          1 - uvs[v + 7]! / 16
+        ])
+      )
+    }
+  }
+  cubes[2]!.rotation = [0, 5, 0]
+  instance.updateGeometry(source, [{ kind: 'cube-geometry', bone: 'a', cube: 2 }])
+  expect(draw().boxes).toBeUndefined()
+  expect(draw().uvs).toHaveLength(uvs.length)
+  expect(draw().positions).toEqual(compileBedrockGeometry(source).positions)
+})
+
+it('promotes compact data to indexed geometry on material splits and exposed UV writes', () => {
+  for (const split of [true, false]) {
+    const source = boxes(0)
+    source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+    let changed = false
+    const instance = new BedrockModelInstance(source, (_, face) => ({
+      material,
+      key: changed && face < 6 ? 'other' : 'base'
+    }))
+    const mesh = instance.renderMeshes[0]!,
+      list = new EntityDrawList(true)
+    const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+    expect(draw().boxes).toBeDefined()
+    if (split) {
+      changed = true
+      instance.refreshMaterials([0])
+    } else mesh.geometry.getAttribute('uv').array[0] = 42
+    expect(draw().boxes).toBeUndefined()
+    expect(draw().indices).toBe(mesh.geometry.index!.array)
+    if (!split) expect(draw().uvs[0]).toBe(42)
+  }
+})
+
+it.each(['position', 'normal', 'index', 'rigBone'] as const)(
+  'honors direct %s edits even across compiler patches and material rebuilds',
+  name => {
+    const source = boxes(0)
+    source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+    const instance = new BedrockModelInstance(source, resolve)
+    const mesh = instance.renderMeshes[0]!
+    const list = new EntityDrawList(true)
+    const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+    const original = draw()
+    expect(original.boxes).toBeDefined()
+    const column = name === 'index' ? mesh.geometry.index! : mesh.geometry.getAttribute(name)
+    column.array[0] = 1
+    column.needsUpdate = true
+    const edited = draw()
+    expect(edited.boxes).toBeUndefined()
+    expect(edited).not.toBe(original)
+    source.bones![0]!.cubes![1]!.origin = [9, 0, 0]
+    instance.updateGeometry(source, [{ kind: 'cube-geometry', bone: 'a', cube: 1 }])
+    expect(draw()).toBe(edited)
+    const data = {
+      position: edited.positions,
+      normal: edited.normals,
+      index: edited.indices,
+      rigBone: edited.bones
+    }
+    expect(data[name]).toBe(column.array)
+    expect(data[name][0]).toBe(1)
+    instance.setMaterialResolver(resolve)
+    expect(draw().boxes).toBeUndefined()
+  }
+)
+
+it.each(['position', 'normal', 'rigBone', 'index'])(
+  'uses indexed geometry when a replacement %s wraps the same array',
+  name => {
+    const source = boxes(0)
+    source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+    const instance = new BedrockModelInstance(source, resolve)
+    const mesh = instance.renderMeshes[0]!
+    const list = new EntityDrawList(true)
+    const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+    expect(draw().boxes).toBeDefined()
+    const original = name === 'index' ? mesh.geometry.index! : mesh.geometry.getAttribute(name)
+    const replacement = new BufferAttribute(original.array, original.itemSize)
+    if (name === 'index') mesh.geometry.setIndex(replacement)
+    else mesh.geometry.setAttribute(name, replacement)
+    replacement.array[0] = 1
+    replacement.needsUpdate = true
+    expect(draw().boxes).toBeUndefined()
+    instance.setMaterialResolver(resolve)
+    expect(draw().boxes).toBeUndefined()
+  }
+)
+
+it('keeps replacement UV attributes and arrays live through local and full edits', () => {
+  const source = boxes(0)
+  source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+  const instance = new BedrockModelInstance(source, resolve)
+  const mesh = instance.renderMeshes[0]!
+  const list = new EntityDrawList(true)
+  const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+  expect(draw().boxes).toBeDefined()
+  const uv = mesh.geometry.getAttribute('uv').clone()
+  mesh.geometry.setAttribute('uv', uv)
+  expect(draw().uvs).toBe(uv.array)
+  for (const local of [true, false]) {
+    source.bones![0]!.cubes![0]!.uv = [local ? 4 : 7, 0]
+    instance.updateGeometry(source, local ? [{ kind: 'cube-uv', bone: 'a', cube: 0 }] : [])
+    expect(draw().uvs[0]).toBe(compileBedrockGeometry(source).uvs[0]! / 32)
+  }
+  uv.array = uv.array.slice()
+  uv.needsUpdate = true
+  expect(draw().uvs).toBe(uv.array)
+})
+
+it('keeps compiler-owned position and normal revisions packed', () => {
+  const source = boxes(0)
+  source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+  const instance = new BedrockModelInstance(source, resolve)
+  const mesh = instance.renderMeshes[0]!
+  const list = new EntityDrawList(true)
+  const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+  const packed = draw().boxes!
+  for (const sparse of [true, false]) {
+    source.bones![0]!.cubes![0]!.origin = [sparse ? 4 : 7, 0, 0]
+    instance.updateGeometry(source, sparse ? [{ kind: 'cube-geometry', bone: 'a', cube: 0 }] : [])
+    expect(draw().boxes).toBe(packed)
+    expect(packed[0]).toBe(instance.data.positions[6])
+  }
+})
+
+it('withholds the box proof if a finite authored coordinate overflows the device column', () => {
+  const source = boxes(0)
+  source.bones![0]!.cubes![0]!.origin![0] = 1e40
+  const compiled = compileBedrockGeometry(source)
+  expect(compiled.positions.some(v => !Number.isFinite(v))).toBe(true)
+  expect(compiled.axisBoxes).toBe(false)
+})

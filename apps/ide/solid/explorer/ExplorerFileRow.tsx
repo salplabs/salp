@@ -9,11 +9,11 @@ import { showRowMenu } from './showRowMenu'
 import { gitDecorationColor } from '../sidebar/decorations'
 
 function explorerRowTitle(
-  row: Pick<ExplorerEntryRow, 'path' | 'kind'>,
+  row: Pick<ExplorerEntryRow, 'path' | 'kind' | 'ignored'>,
   { problem, git, agentChanged, unused }: Look
 ): string {
-  if (!problem && !git && !unused && !agentChanged) return row.path
   let title = row.path
+  if (row.ignored) title += ' • Ignored by .gitignore'
   if (problem) {
     const noun = problem.count === 1 ? 'problem' : 'problems'
     title += ` • ${row.kind === 'directory' ? 'Contains ' : ''}${problem.count} ${noun}`
@@ -61,15 +61,15 @@ const sameLook = (a: Look, b: Look) =>
   a.dirty === b.dirty &&
   a.cut === b.cut
 
-function labelTone({ problem, git, unused }: Look, kind: ExplorerEntryRow['kind']) {
+function labelTone({ problem, git, unused }: Look, row: ExplorerEntryRow) {
   // Folders only carry the problem dot; tinting every ancestor name makes a
   // single bad file read as a broken project.
-  if (problem && kind !== 'directory')
+  if (problem && row.kind !== 'directory')
     return problem.severity === 1 ? 'var(--salp-danger)' : 'var(--salp-warning)'
   // Agent changes are flagged by the sparkles icon only: the orange accent
   // tint sat between danger and warning and read as an error.
   if (git) return gitDecorationColor(git.tone)
-  return unused ? 'var(--salp-text-dimmed)' : undefined
+  return unused || row.ignored ? 'var(--salp-text-dimmed)' : undefined
 }
 
 export function ExplorerFileRow(props: {
@@ -110,7 +110,7 @@ export function ExplorerFileRow(props: {
       focused={props.focused}
       cut={look().cut}
       deleted={look().git?.tone === 'deleted'}
-      labelTone={labelTone(look(), props.row.kind)}
+      labelTone={labelTone(look(), props.row)}
       highlights={props.row.highlights}
       dropTarget={props.dropTarget}
       actions={

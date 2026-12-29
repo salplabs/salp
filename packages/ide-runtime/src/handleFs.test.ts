@@ -9,6 +9,22 @@ import {
 } from './test/handleFsFixture'
 import { PROJECT_IGNORE_CONTENTS } from './projectLayout'
 
+it('lists hidden and ignored directories at the project root and inside packs', async () => {
+  const names = ['salp', 'target', 'node_modules', '.git', 'private', '._folder', '__MACOSX']
+  const folders = () => Object.fromEntries(names.map(name => [name, directory()]))
+  const fs = createHandleFileSystem(
+    testRoot(
+      directory({ ...folders(), '.gitignore': file('private/\n'), BP: directory(folders()) })
+    )
+  )
+  for (const parent of ['', 'BP']) {
+    const entries = await fs.list(parent)
+    expect(entries.filter(entry => entry.kind === 'directory').map(entry => entry.name)).toEqual(
+      expect.arrayContaining(names)
+    )
+  }
+})
+
 it('distinguishes a missing entry from a denied lookup', async () => {
   const root = testRoot(directory({ 'a.txt': file('saved'), nested: directory() }))
   const fs = createHandleFileSystem(root)

@@ -1,3 +1,4 @@
+import { ModelUvs } from './modelUvs'
 import { Skeleton } from './skeleton'
 import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
@@ -25,7 +26,10 @@ const compare = (a: Draw, b: Draw) =>
  * are borrowed. Poses, visibility and material uniforms can change per view. */
 export class EntityDrawList {
   constructor(private readonly editable = false) {}
-  private readonly meshes = new WeakMap<RigidMesh, { mesh: EntityMesh; version: number }>()
+  private readonly meshes = new WeakMap<
+    RigidMesh,
+    { mesh: EntityMesh; version: number; boneVersion: number }
+  >()
   private readonly vp = new Matrix4()
   private readonly clip = new Matrix4()
   private readonly draws: Draw[] = []
@@ -67,40 +71,62 @@ export class EntityDrawList {
     if (this.refreshPose) obj.updatePose()
     const pose = obj.rig.matrices
     const materials = obj.material
+    const uv = geometry.getAttribute('uv')
+    const position = geometry.getAttribute('position')
+    const normal = geometry.getAttribute('normal')
+    const bones = geometry.getAttribute('rigBone')
+    const boxes =
+      uv instanceof ModelUvs &&
+      uv.boxes &&
+      uv.source.axisBoxes &&
+      uv.owns(position) &&
+      uv.owns(normal) &&
+      uv.owns(bones) &&
+      uv.owns(index) &&
+      position.array === uv.source.positions &&
+      normal.array === uv.source.normals &&
+      bones.array === uv.source.boneIndices &&
+      index.array === uv.source.indices &&
+      geometry.groups.length === 1 &&
+      geometry.groups[0]!.start === 0 &&
+      geometry.groups[0]!.count === index.count
+        ? uv.boxes
+        : undefined
     let entry = this.meshes.get(obj)
     if (
       !entry ||
+      entry.mesh.boxes !== boxes ||
+      entry.boneVersion !== bones.version ||
       (!this.editable && entry.version !== index.version) ||
-      (this.editable ? entry.mesh.edits![3] !== index : entry.mesh.indices !== index.array) ||
+      (this.editable
+        ? entry.mesh.edits![0] !== position ||
+          entry.mesh.edits![1] !== normal ||
+          entry.mesh.edits![2] !== uv ||
+          entry.mesh.edits![3] !== index
+        : entry.mesh.indices !== index.array) ||
       entry.mesh.pose !== pose
     ) {
       const mesh: EntityMesh = {
-        edits: this.editable
-          ? ([
-              geometry.getAttribute('position'),
-              geometry.getAttribute('normal'),
-              geometry.getAttribute('uv'),
-              index
-            ] as import('@salpland/scene').BufferAttribute[])
-          : undefined,
-        positions: geometry.getAttribute('position').array as Float32Array,
-        normals: geometry.getAttribute('normal').array as Float32Array,
-        uvs: geometry.getAttribute('uv').array as Float32Array,
-        bones: geometry.getAttribute('rigBone').array as Uint16Array,
+        boxes,
+        edits: this.editable ? [position, normal, uv, index] : undefined,
+        positions: position.array as Float32Array,
+        normals: normal.array as Float32Array,
+        uvs: boxes ?? (uv.array as Float32Array),
+        bones: bones.array as Uint16Array,
         indices: index.array as Uint32Array,
         pose,
         visibility: obj.rig.visibility
       }
-      this.meshes.set(obj, (entry = { mesh, version: index.version }))
+      this.meshes.set(obj, (entry = { mesh, version: index.version, boneVersion: bones.version }))
     }
     // A dense edit can replace the compiler's columns while retaining the
     // attribute objects, the index layout and the GPU allocation.
     if (this.editable) {
-      const live = entry.mesh.edits as import('@salpland/scene').BufferAttribute[]
       entry.mesh.indices = index.array as Uint32Array
-      entry.mesh.positions = live[0]!.array as Float32Array
-      entry.mesh.normals = live[1]!.array as Float32Array
-      entry.mesh.bones = geometry.getAttribute('rigBone').array as Uint16Array
+      entry.mesh.positions = position.array as Float32Array
+      entry.mesh.normals = normal.array as Float32Array
+      entry.mesh.uvs = boxes ?? (uv.array as Float32Array)
+      entry.mesh.bones = bones.array as Uint16Array
     }
     entry.mesh.poseStart = obj.rig.poseStart
     entry.mesh.poseEnd = obj.rig.poseEnd

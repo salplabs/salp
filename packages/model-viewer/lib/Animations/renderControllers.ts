@@ -73,6 +73,8 @@ export type RenderFrame = {
 
 /** Owned by a viewport. Public snapshots never retain these writable columns. */
 export class BoneColumns {
+  // Draw results are borrowed. A snapshot gets its own columns in frame().
+  fixed?: { owner: RenderControllerRuntime; normal: DrawFrame; hurt: DrawFrame }
   readonly shown: Uint8Array
   readonly materials: (string | undefined)[]
   constructor(readonly names: readonly string[]) {
@@ -189,6 +191,7 @@ function partRules<Value>(
 
 /** One render controller, its Molang and rules compiled once in the entity's scope. */
 class ControllerRenderer {
+  literal = true
   /** The geometry name this controller draws now (`default`), or null. */
   readonly geometryName: () => string | null
   readonly color: () => Rgba | null
@@ -225,6 +228,7 @@ class ControllerRenderer {
           const name = literal[2]!.toLowerCase()
           return () => name
         }
+        this.literal = false
         const evaluate = compile(molang, pickerScope, expression)
         return () => {
           const value = evaluate()
@@ -253,6 +257,16 @@ class ControllerRenderer {
     )
     this.materials = partRules(controller.materials, picker('material'))
 
+    if (
+      this.visibility.length ||
+      controller.color != null ||
+      controller.is_hurt_color != null ||
+      controller.on_fire_color != null ||
+      controller.overlay_color != null ||
+      controller.uv_anim != null ||
+      controller.light_color_multiplier != null
+    )
+      this.literal = false
     this.color = rgba(controller.color, 1)
     this.hurtColor = rgba(controller.is_hurt_color, 0.5)
     this.fireColor = rgba(controller.on_fire_color, 0.5)
@@ -315,6 +329,11 @@ class ControllerRenderer {
   }
 
   readonly show = (columns: BoneColumns) => {
+    columns.fixed = undefined
+    if (!this.visibility.length) {
+      columns.shown.fill(1)
+      return
+    }
     this.markShown(columns.names, columns.shown.fill(0))
     if (!columns.shown.includes(1)) columns.shown.fill(1)
   }
@@ -363,6 +382,7 @@ function resourcesByName(entries: unknown): Map<string, unknown> {
 }
 
 export class RenderControllerRuntime {
+  #literal = true
   /** The controllers the definition lists, each with the condition it draws under. */
   private readonly listed: { id: string; renderer: ControllerRenderer; draws: () => boolean }[]
   private readonly materials: ReadonlyMap<string, unknown>
@@ -394,6 +414,7 @@ export class RenderControllerRuntime {
       )
       .flatMap(([id, condition]) => {
         const renderer = renderers.get(id)
+        if (condition !== true || !renderer?.literal) this.#literal = false
         const draws = compileCondition(molang, scope, condition, false)
         return renderer ? [{ id, renderer, draws }] : []
       })
@@ -426,6 +447,16 @@ export class RenderControllerRuntime {
   private readonly active: ControllerRenderer[] = []
   private readonly other: { id: string; renderer: ControllerRenderer; geometry: string }[] = []
   draw(columns: BoneColumns): DrawFrame {
+    // An unconditional list of literal passes cannot change its mesh,
+    // texture or bone selection. Still evaluate both query hooks in the
+    // original order, including their short-circuit behavior.
+    const fixed = columns.fixed
+    if (fixed?.owner === this) {
+      if (this.hurtTime() > 0) return fixed.hurt
+      this.onFire()
+      return fixed.normal
+    }
+    columns.fixed = undefined
     const { active, other } = this
     active.length = other.length = 0
     for (const entry of this.listed) {
@@ -473,7 +504,7 @@ export class RenderControllerRuntime {
     columns.shown.fill(0)
     for (const renderer of active) renderer.markShown(columns.names, columns.shown)
     if (!columns.shown.includes(1)) columns.shown.fill(1)
-    return {
+    const result = {
       material,
       texture: textures[0] ?? null,
       textures,
@@ -483,5 +514,13 @@ export class RenderControllerRuntime {
       lighting: body?.lighting() ?? DEFAULT_LIGHTING,
       passes
     }
+
+    if (this.#literal)
+      columns.fixed = {
+        owner: this,
+        normal: { ...result, overlay: null },
+        hurt: { ...result, overlay: DEFAULT_HURT }
+      }
+    return result
   }
 }

@@ -1,3 +1,4 @@
+import { ModelColumn, ModelUvs } from './modelUvs'
 import { Skeleton } from './skeleton'
 import {
   Bone,
@@ -91,16 +92,9 @@ function finiteColumn(data: Float32Array) {
   return true
 }
 
-function normalizedUvs(
-  compiled: CompiledBedrockGeometry,
-  result = new Float32Array(compiled.uvs.length)
-): Float32Array {
-  const [width, height] = compiled.textureSize
-  for (let index = 0; index < compiled.uvs.length; index += 2) {
-    result[index] = compiled.uvs[index]! / width
-    result[index + 1] = 1 - compiled.uvs[index + 1]! / height
-  }
-  return result
+function commitColumn(attribute: BufferAttribute) {
+  if (attribute instanceof ModelColumn) attribute.commit()
+  else attribute.needsUpdate = true
 }
 
 /** Retain a sorted disjoint union until Pyrosome consumes the next upload. */
@@ -361,7 +355,7 @@ export class BedrockModelInstance {
       if (index) {
         index.array = ranges.indices
         index.clearUpdateRanges()
-        index.needsUpdate = true
+        commitColumn(index)
       }
     }
     if (result !== 'none') this.applyRanges()
@@ -441,18 +435,27 @@ export class BedrockModelInstance {
     if (sharedGeometry) {
       const position = sharedGeometry.getAttribute('position') as BufferAttribute
       const normal = sharedGeometry.getAttribute('normal') as BufferAttribute
-      const uvAttribute = sharedGeometry.getAttribute('uv') as BufferAttribute
+      const uvAttribute = sharedGeometry.getAttribute('uv')
       // Stable attribute identities keep GPU allocations. The compiler owns the only
       // CPU copy, including after a same-topology replacement.
-      if (sharedGeometry.index && this.ranges) sharedGeometry.index.array = this.ranges.indices
+      if (sharedGeometry.index && this.ranges) {
+        const index = sharedGeometry.index
+        index.array = this.ranges.indices
+        if (index.version && index.array === compiled.indices) {
+          index.clearUpdateRanges()
+          commitColumn(index)
+        }
+      }
       position.array = compiled.positions
       normal.array = compiled.normals
-      ;(sharedGeometry.getAttribute('rigBone') as BufferAttribute).array = compiled.boneIndices
-      normalizedUvs(compiled, uvAttribute.array as Float32Array<ArrayBuffer>)
+      const bones = sharedGeometry.getAttribute('rigBone')
+      bones.array = compiled.boneIndices
+      if (bones.version) commitColumn(bones)
+      ModelUvs.update(uvAttribute, compiled, 0, compiled.uvs.length)
       for (const attribute of [position, normal, uvAttribute]) {
         attribute.clearUpdateRanges()
-        attribute.addUpdateRange(0, attribute.array.length)
-        attribute.needsUpdate = true
+        attribute.addUpdateRange(0, attribute.count * attribute.itemSize)
+        commitColumn(attribute)
       }
     }
     if (this.geometry) {
@@ -491,54 +494,49 @@ export class BedrockModelInstance {
     if (!result) return null
     if (this.localGeometryEligible === undefined) {
       this.localGeometryEligible =
-        finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals)
+        this.compiled.axisBoxes ||
+        (finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals))
     }
     if (!this.localGeometryEligible) return null
-    this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements, this.compiled.faces)
+    this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
     const geometry = this.geometry
     const position = geometry?.getAttribute('position') as BufferAttribute | undefined
     const normal = geometry?.getAttribute('normal') as BufferAttribute | undefined
-    const uv = geometry?.getAttribute('uv') as BufferAttribute | undefined
-    const [width, height] = this.compiled.textureSize
+    const uv = geometry?.getAttribute('uv')
     const faces = this.compiled.faces
+    this.compiled.axisBoxes &&= result.data.axisBoxes
     const sourceFaces = result.data.faces
-    for (const patch of result.patches) {
-      for (const { target, source } of patch.faces) {
-        const targetStart = faces.vertexStart[target]!
-        const sourceStart = sourceFaces.vertexStart[source]!
-        const vertexCount = faces.vertexCount[target]!
-        const start = targetStart * 3
-        const count = vertexCount * 3
-        const src = sourceStart * 3
-        for (let i = 0; i < count; i++) {
-          this.compiled.positions[start + i] = result.data.positions[src + i]!
-          this.compiled.normals[start + i] = result.data.normals[src + i]!
+    for (let element = 0; element < result.targets.length; element++) {
+      const current = result.targets[element]!
+      const layout = this.compiled.elements
+      // Every cube emits a contiguous run of quads. Copy the complete
+      // run once and queue one dirty span per attribute, even for custom UVs.
+      const count = layout.faceCount[current]!
+      if (count) {
+        const first = layout.firstFace[current]!,
+          from = result.data.elements.firstFace[element]!
+        const v = faces.vertexStart[first]!,
+          src = sourceFaces.vertexStart[from]!
+        for (let i = 0; i < count * 12; i++) {
+          this.compiled.positions[v * 3 + i] = result.data.positions[src * 3 + i]!
+          this.compiled.normals[v * 3 + i] = result.data.normals[src * 3 + i]!
         }
-        if (position) appendUpdateRange(position, start, count)
-        if (normal) appendUpdateRange(normal, start, count)
-        const uvStart = targetStart * 2
-        for (let offset = 0; offset < vertexCount * 2; offset += 2) {
-          const sourceOffset = sourceStart * 2 + offset
-          const u = result.data.uvs[sourceOffset]!
-          const v = result.data.uvs[sourceOffset + 1]!
-          this.compiled.uvs[uvStart + offset] = u
-          this.compiled.uvs[uvStart + offset + 1] = v
-          if (uv) {
-            uv.array[uvStart + offset] = u / width
-            uv.array[uvStart + offset + 1] = 1 - v / height
-          }
-        }
-        if (uv) appendUpdateRange(uv, uvStart, vertexCount * 2)
-        faces.uvRotation[target] = sourceFaces.uvRotation[source]!
+        for (let i = 0; i < count * 8; i++)
+          this.compiled.uvs[v * 2 + i] = result.data.uvs[src * 2 + i]!
+        for (let i = 0; i < count; i++)
+          faces.uvRotation[first + i] = sourceFaces.uvRotation[from + i]!
+        if (position) appendUpdateRange(position, v * 3, count * 12)
+        if (normal) appendUpdateRange(normal, v * 3, count * 12)
       }
+      if (uv) this.patchUvs(uv, current)
       for (let axis = 0; axis < 6; axis++)
-        this.compiled.elements.bounds[patch.elementIndex * 6 + axis] =
-          result.data.elements.bounds[patch.sourceElement * 6 + axis]!
-      this.geometryBounds.update(patch.elementIndex)
+        this.compiled.elements.bounds[current * 6 + axis] =
+          result.data.elements.bounds[element * 6 + axis]!
+      this.geometryBounds.update(current)
     }
     this.compiled.bounds = this.geometryBounds.bounds()
     for (const attribute of [position, normal, uv]) {
-      if (attribute && attribute.updateRanges.length) attribute.needsUpdate = true
+      if (attribute && attribute.updateRanges.length) commitColumn(attribute)
     }
     if (this.geometry) {
       this.geometry.boundingBox = null
@@ -586,22 +584,19 @@ export class BedrockModelInstance {
     if (!elements) return null
     const geometry = this.geometry
     if (!geometry || !patchCubeUvs(next, this.compiled, elements)) return null
-    const attribute = geometry.getAttribute('uv') as BufferAttribute
-    const { uvs, textureSize, faces, elements: layout } = this.compiled
-    const width = textureSize[0],
-      height = textureSize[1]
-    for (const element of elements) {
-      const count = layout.faceCount[element]! * 8
-      if (!count) continue
-      const start = faces.vertexStart[layout.firstFace[element]!]! * 2
-      for (let i = start; i < start + count; i += 2) {
-        attribute.array[i] = uvs[i]! / width
-        attribute.array[i + 1] = 1 - uvs[i + 1]! / height
-      }
-      appendUpdateRange(attribute, start, count)
-    }
+    const attribute = geometry.getAttribute('uv')
+    for (const element of elements) this.patchUvs(attribute, element)
     if (attribute.updateRanges.length) attribute.needsUpdate = true
     return elements
+  }
+
+  private patchUvs(attribute: BufferAttribute, element: number) {
+    const { faces, elements } = this.compiled
+    const count = elements.faceCount[element]! * 8
+    if (!count) return
+    const start = faces.vertexStart[elements.firstFace[element]!]! * 2
+    ModelUvs.update(attribute, this.compiled, start, count)
+    appendUpdateRange(attribute, start, count)
   }
 
   pick(intersection: Intersection<Object3D>): BedrockModelHit | null {
@@ -823,10 +818,11 @@ export class BedrockModelInstance {
   /** Build the one geometry and mesh, reusing `mesh` across topology rebuilds. */
   private buildMesh(mesh: RigidMesh | null) {
     const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
-    geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
-    geometry.setAttribute('uv', new BufferAttribute(normalizedUvs(this.compiled), 2))
-    geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
+    const uv = new ModelUvs(this.compiled)
+    geometry.setAttribute('position', new ModelColumn(this.compiled.positions, 3, uv))
+    geometry.setAttribute('normal', new ModelColumn(this.compiled.normals, 3, uv))
+    geometry.setAttribute('uv', uv)
+    geometry.setAttribute('rigBone', new ModelColumn(this.compiled.boneIndices, 1, uv))
     // Same-topology edits replace `compiled` without rebuilding the ranges;
     // the resolver must see the current one (its UVs decide translucency).
     const ranges = new MaterialRanges<Material>(
@@ -834,7 +830,7 @@ export class BedrockModelInstance {
       face => this.resolver(this.materialInstance(face), face, this.compiled),
       this.bindByDirection
     )
-    geometry.setIndex(new BufferAttribute(ranges.indices, 1))
+    geometry.setIndex(new ModelColumn(ranges.indices, 1, uv))
     this.geometry = geometry
     this.ranges = ranges
     this.mesh = mesh ?? new RigidMesh(geometry, [], this.rig!)

@@ -1,3 +1,4 @@
+import { codeLens } from '../../src/extensions/codeLens'
 import { checkTransfer } from './transfer'
 import { DiffView } from '../../src/extensions/diff'
 import { peek } from '../../src/extensions/peek'
@@ -197,6 +198,64 @@ async function check(gpu: boolean) {
     styledModel.dispose()
   }
   const host = document.getElementById('editor')!
+  {
+    const model = new EditorModel(
+      new EditorDocument('    "identifier": "demo:cat",\n'.repeat(100), json)
+    )
+    const view = new EditorView(host, model)
+    const stop = gpu ? drawWithGpu(view) : undefined
+    const position = model.text.lineStart(6) + 4
+    const lens = codeLens(view, {
+      places: async () => ({
+        lines: Int32Array.of(6),
+        positions: Int32Array.of(position),
+        ids: Int32Array.of(7)
+      }),
+      counts: async () => [2],
+      label: n => n + ' connected files',
+      open() {}
+    })
+    const removeMap = view.use(overview(map))
+    try {
+      view.flush()
+      await new Promise(resolve => setTimeout(resolve, 350))
+      for (const y of [0, 7, 37, 91, 123, 32, 0]) {
+        view.dom.scrollTop = y
+        await new Promise(requestAnimationFrame)
+        view.flush()
+        const count = view.blockLayer.querySelector('button')
+        const text = view.boxOf(position)
+        if (!text || count?.textContent !== '2 connected files') {
+          errors.push('lens missing at ' + y)
+          continue
+        }
+        const rect = count.getBoundingClientRect()
+        if (Math.abs(text.left - rect.left) > 1 || Math.abs(text.top - rect.bottom) > 2)
+          errors.push('lens geometry ' + JSON.stringify({ y, rect, text }))
+      }
+      const [mini, ruler] = host.querySelectorAll<HTMLCanvasElement>(
+        ':scope > [aria-hidden=true] > canvas'
+      )
+      if (
+        !mini ||
+        !ruler ||
+        mini.getBoundingClientRect().right !== ruler.getBoundingClientRect().left ||
+        getComputedStyle(mini).maskImage === 'none'
+      )
+        errors.push('minimap layout')
+      if (view.dom.scrollHeight !== view.layout.height) errors.push('extra scroll height')
+      stop?.()
+      view.flush()
+      const first = view.blockLayer.querySelector('button')!
+      if (Math.abs(first.getBoundingClientRect().bottom - view.boxOf(position)!.top) > 2)
+        errors.push('lens fallback')
+    } finally {
+      removeMap()
+      lens.dispose()
+      view.dispose()
+      model.dispose()
+    }
+  }
   const long = new EditorModel(new EditorDocument('true false 123\n'.repeat(12000), json))
   const editor = new EditorView(host, long)
   const search = new Search(editor)

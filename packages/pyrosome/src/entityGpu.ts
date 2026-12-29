@@ -1,5 +1,18 @@
-import { surfacePipeline } from './pipeline'
-import { entityFragment, EntityUniforms } from './entityUniforms'
+import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
+  bindings,
+  writable,
+  bind,
+  bindingLayout,
+  uniformSlot,
+  vertexStorage,
+  imageSlot,
+  samplerSlot,
+  variants
+} from './pipeline'
+import { corners, masks, refresh, entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
@@ -24,19 +37,27 @@ function covered(image: EntityImage, rect?: import('./entity').PixelRect) {
 const shader = (solid = false) => `
 
 struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:vec4f,overlay:vec4f,options:vec4f}
-@group(0) @binding(0) var<uniform> u:Draw;
-@group(0) @binding(1) var<storage,read> bones:array<u32>;
-@group(0) @binding(2) var<storage,read> pose:array<vec4f>;
-@group(0) @binding(3) var<storage,read> visible:array<u32>;
-@group(0) @binding(4) var pixels:sampler;
-@group(0) @binding(5) var base:texture_2d<f32>;
-@group(0) @binding(6) var layer1:texture_2d<f32>;
-@group(0) @binding(7) var layer2:texture_2d<f32>;
-@group(0) @binding(8) var layer3:texture_2d<f32>;
+${bindings('<uniform> u:Draw', '<storage,read> bones:array<u32>', '<storage,read> pose:array<vec4f>', '<storage,read> visible:array<u32>', ' pixels:sampler', ' base:texture_2d<f32>', ' layer1:texture_2d<f32>', ' layer2:texture_2d<f32>', ' layer3:texture_2d<f32>')}
 fn flag(bit:u32)->bool{return (u32(u.options.x)&bit)!=0u;}
-struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) shade:f32,@location(2) depth:f32}
-@vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) origin:vec3f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
+${varyings('tex:vec2f', 'shade:f32', 'depth:f32')}
+${vertexEntry('@builtin(vertex_index) id:u32', 'origin:vec3f', 'normal:vec3f', 'uv:vec2f')}
  let bone=(bones[id>>1u]>>((id&1u)*16u))&65535u;
+ return project(bone,origin,normal,uv);
+}
+// The two entry points never access both views of binding 1.
+@group(0) @binding(1) var<storage,read> boxes:array<vec4f>;
+@vertex fn box(@builtin(vertex_index) v:u32,@builtin(instance_index) index:u32)->Out{
+ let i=index*8u;
+ let lo=boxes[i];let hi=boxes[i+1u];
+ let origin=select(lo.xyz,hi.xyz,((vec3u(${masks})>>vec3u(v))&vec3u(1u))!=vec3u(0u));
+ let f=v>>2u;
+ var n=vec3f(0.);
+ n[f>>1u]=f32(f&1u)*2.-1.;
+ let r=boxes[i+2u+f];
+ let uv=select(r.xy,r.zw,(vec2u(v)&vec2u(1u,2u))!=vec2u(0u));
+ return project(u32(lo.w),origin,n,uv);
+}
+fn project(bone:u32,origin:vec3f,normal:vec3f,uv:vec2f)->Out{
  let i=bone*3u;
  let a=pose[i];let b=pose[i+1u];let c=pose[i+2u];
  let basis=mat3x3f(a.xyz,b.xyz,c.xyz);
@@ -49,54 +70,51 @@ struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) sha
  return Out(p,tex,shade,u.light.w-(basis*origin+vec3f(a.w,b.w,c.w)).y);
 }
 fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));}
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  let tex=in.tex;
  let shade=in.shade;let depth=in.depth;
  ${entityFragment(true, solid)}
 }`
 async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
-  const module = device.createShaderModule({ code: shader() })
   const solid = device.createShaderModule({ code: shader(true) })
-  const layout = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: 3, buffer: { type: 'uniform' } },
-      ...[1, 2, 3].map(binding => ({
-        binding,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: 'read-only-storage' as const }
-      })),
-      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-      ...[5, 6, 7, 8].map(binding => ({
-        binding,
-        visibility: GPUShaderStage.FRAGMENT,
-        texture: {}
-      }))
-    ]
-  })
-  const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
+  const layout = bindingLayout(
+    device,
+    uniformSlot,
+    vertexStorage,
+    vertexStorage,
+    vertexStorage,
+    samplerSlot,
+    imageSlot,
+    imageSlot,
+    imageSlot,
+    imageSlot
+  )
+  const make = variants(device, format, shader(), layout)
   const pipelines = await Promise.all(
-    Array.from({ length: 9 }, (_, i) =>
-      device.createRenderPipelineAsync(
-        surfacePipeline(module, format, {
-          layout: pipelineLayout,
-          samples: sampleCount,
-          fragment: i >= 6 ? solid : module,
-          blend: i >= 3 && i < 6,
-          topology: 'triangle-list',
-          cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
-          buffers: [12, 12, 8].map((arrayStride, shaderLocation) => ({
-            arrayStride,
-            attributes: [
-              {
-                offset: 0,
-                shaderLocation,
-                format: shaderLocation === 2 ? 'float32x2' : 'float32x3'
-              }
-            ]
-          }))
-        })
-      )
-    )
+    Array.from({ length: 18 }, (_, slot) => {
+      const i = slot % 9
+      return make({
+        samples: sampleCount,
+        fragment: i >= 6 ? solid : undefined,
+        blend: i >= 3 && i < 6,
+        topology: 'triangle-list',
+        cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
+        vertex: slot >= 9 ? 'box' : 'vertex',
+        buffers:
+          slot >= 9
+            ? []
+            : [12, 12, 8].map((arrayStride, shaderLocation) => ({
+                arrayStride,
+                attributes: [
+                  {
+                    offset: 0,
+                    shaderLocation,
+                    format: shaderLocation === 2 ? 'float32x2' : 'float32x3'
+                  }
+                ]
+              }))
+      })
+    })
   )
   return { pipelines, layout, sampler: device.createSampler() }
 }
@@ -165,13 +183,24 @@ export async function gpuEntity(
   }
   function prepare(m: EntityMesh) {
     const dynamic = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    const vertex = m.boxes
+      ? []
+      : [m.positions, m.normals, m.uvs].map(data => upload(data, GPUBufferUsage.VERTEX))
+    const index = upload(m.boxes ? corners : m.indices, GPUBufferUsage.INDEX)
+    const bones = upload(m.boxes ?? m.bones, GPUBufferUsage.STORAGE)
     return {
       versions: m.edits?.map(e => e.version),
-      p: upload(m.positions, GPUBufferUsage.VERTEX),
-      n: upload(m.normals, GPUBufferUsage.VERTEX),
-      uv: upload(m.uvs, GPUBufferUsage.VERTEX),
-      index: upload(m.indices, GPUBufferUsage.INDEX),
-      bones: upload(m.bones, GPUBufferUsage.STORAGE),
+      vertex,
+      index,
+      bones,
+      write: ((k, offset, data, start, count) =>
+        device.queue.writeBuffer(
+          m.boxes ? bones : k === 3 ? index : vertex[k]!,
+          offset,
+          data,
+          start,
+          count
+        )) as Parameters<typeof refresh>[2],
       pose: upload(m.pose, dynamic),
       state: upload(m.visibility, dynamic),
       bytes: new Uint8Array(Math.ceil(m.visibility.length / 4) * 4),
@@ -192,9 +221,7 @@ export async function gpuEntity(
   const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
     for (const [mesh, b] of meshes) {
       if (keep?.includes(mesh)) continue
-      b.p.destroy()
-      b.n.destroy()
-      b.uv.destroy()
+      for (const v of b.vertex) v.destroy()
       b.index.destroy()
       b.bones.destroy()
       b.pose.destroy()
@@ -219,10 +246,7 @@ export async function gpuEntity(
         const data = uniforms.pack(list)
         if (!params || params.size < data.byteLength) {
           params?.destroy()
-          params = device.createBuffer({
-            size: data.byteLength,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-          })
+          params = writable(device, data.byteLength)
           slots.length = 0
         }
         device.queue.writeBuffer(
@@ -252,25 +276,7 @@ export async function gpuEntity(
           if (!current) meshes.set(m, (current = prepare(m)))
         }
         const b = current!
-        if (bound !== m && m.edits && b.versions) {
-          for (let k = 0; k < m.edits.length; k++) {
-            const stream = m.edits[k]!
-            if (b.versions[k] === stream.version) continue
-            const buffer = k === 0 ? b.p : k === 1 ? b.n : k === 2 ? b.uv : b.index
-            const data = (
-              k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices
-            ) as Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>
-            if (
-              !stream.updateRanges.length ||
-              b.versions[k]! < (stream.rangeBase ?? stream.version - 1)
-            )
-              device.queue.writeBuffer(buffer, 0, data)
-            else
-              for (const { start, count } of stream.updateRanges)
-                device.queue.writeBuffer(buffer, start * 4, data, start, count)
-            b.versions[k] = stream.version
-          }
-        }
+        if (bound !== m) refresh(m, b.versions, b.write)
         if (b.poseVersion !== (m.poseVersion ?? frame)) {
           const partial =
             m.poseVersion === b.poseVersion + 1 &&
@@ -303,33 +309,31 @@ export async function gpuEntity(
           slot.images[2] !== maps[2] ||
           slot.images[3] !== maps[3]
         ) {
-          const group = device.createBindGroup({
+          const group = bind(
+            device,
             layout,
-            entries: [
-              { binding: 0, resource: { buffer: params!, offset: i * uniforms.stride, size: 224 } },
-              ...[b.bones, b.pose, b.state].map((buffer, binding) => ({
-                binding: binding + 1,
-                resource: { buffer }
-              })),
-              { binding: 4, resource: sampler },
-              ...[0, 1, 2, 3].map(j => ({ binding: 5 + j, resource: image(maps[j] ?? maps[0]!) }))
-            ]
-          })
+            { buffer: params!, offset: i * uniforms.stride, size: 224 },
+            { buffer: b.bones },
+            { buffer: b.pose },
+            { buffer: b.state },
+            sampler,
+            ...[0, 1, 2, 3].map(j => image(maps[j] ?? maps[0]!))
+          )
           slots[i] = slot = { mesh: m, images: maps.slice(), group }
         }
         const next =
+          (m.boxes ? 9 : 0) +
           (item.blend ? 3 : images.get(maps[0]!)?.solid ? 6 : 0) +
           (item.cull ? (item.mirrored ? 2 : 1) : 0)
         if (next !== pipeline) pass.setPipeline(pipelines[(pipeline = next)]!)
         pass.setBindGroup(0, slot.group)
         if (bound !== m) {
           bound = m
-          pass.setVertexBuffer(0, b.p)
-          pass.setVertexBuffer(1, b.n)
-          pass.setVertexBuffer(2, b.uv)
+          for (let k = 0; k < b.vertex.length; k++) pass.setVertexBuffer(k, b.vertex[k]!)
           pass.setIndexBuffer(b.index, 'uint32')
         }
-        pass.drawIndexed(item.count, 1, item.first)
+        if (m.boxes) pass.drawIndexed(36, item.count / 36)
+        else pass.drawIndexed(item.count, 1, item.first)
       }
       if (ground && matrix) {
         grid ??= gpuGround(device, format, samples)
