@@ -62,7 +62,7 @@ it('applies the same upload and sort limits to the direct particle producer', ()
     spec: 'burst:50000',
     base: { backingStorageSize: 100 },
     live: { backingStorageSize: 3100100 },
-    stats: { bytes: [0, 0, 601001], sort: [2, 3.01] },
+    stats: { gpu: [1, 2], bytes: [0, 0, 601001], sort: [2, 3.01] },
     sampledBytesPerFrame: 0
   }
   expect(structuralFailures(report)).toEqual(['particle stream', 'burst storage', 'blend sort'])
