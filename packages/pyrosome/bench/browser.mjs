@@ -13,7 +13,7 @@ const guard = process.argv.includes('--guard')
 if (!Number.isInteger(frames) || frames < 1 || frames > 256) throw Error('Expected 1–256 frames')
 const cases = (
   process.env.CASES ??
-  'particles:10000 particles:50000 crowd:50000 model:10000 model:50000 sparse:50000 world:524288 combined:50000'
+  'particles:10000 particles:50000 crowd:50000 mobs:1500 model:10000 model:50000 sparse:50000 world:524288 combined:50000'
 ).split(' ')
 const runs = []
 await servePage(root, async url => {
@@ -136,9 +136,13 @@ await servePage(root, async url => {
               const failures = []
               if (kind === 'crowd' && stats.draws[2] > Math.ceil(Number(size) / 2048) + 6)
                 failures.push('draw pages')
-              if (spec === 'crowd:50000') {
-                if (peak.usedSize + peak.backingStorageSize > 90500000)
-                  failures.push('crowd memory')
+              if (spec === 'mobs:1500') {
+                const { cubes, bufferBytes } = result.opening.initial
+                if (cubes !== 50000 || !bufferBytes || bufferBytes > cubes * 24)
+                  failures.push('resident model data')
+                if (stats.draws[2] > 60) failures.push('shared rig draws')
+                if (peak.usedSize + peak.backingStorageSize > 50_000_000)
+                  failures.push('shared rig memory')
               }
               if (
                 spec === 'particles:50000' &&

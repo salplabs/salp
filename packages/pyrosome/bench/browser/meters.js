@@ -56,6 +56,11 @@ export function install(backend) {
   hook(gl, 'bufferData', a => {
     if (a[2] === gl.STATIC_DRAW && a[1]?.byteLength) geometry += a[1].byteLength
   })
+  // R8 visibility and RGBA32F pose textures correspond to mapped storage
+  // buffers on WebGPU. Neither backend counts skin textures or uniforms.
+  hook(gl, 'texStorage2D', a => {
+    if (a[2] === gl.R8 || a[2] === gl.RGBA32F) geometry += a[3] * a[4] * (a[2] === gl.R8 ? 1 : 16)
+  })
   const get = gl.getExtension
   const seen = new WeakSet()
   gl.getExtension = function (name) {
