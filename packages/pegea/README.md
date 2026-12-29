@@ -150,3 +150,11 @@ remove()
 Search, selectionMatches and directives have separate entries. Git markers use
 `@salpland/pegea/extensions/git`. The comparison view loads from
 `@salpland/pegea/extensions/diff` only when requested.
+
+## Token faces
+
+Use CSS variables such as `--salp-code-keyword-weight: bold` and
+`--salp-code-keyword-style: italic` on the editor. Supported weights are normal,
+bold and 700. Types use bold and comments use italic by default. Call
+`view.measure()` when changing the editor theme directly. Styled glyphs share the
+regular atlas texture and baseline. Only rows with styled runs need DOM spans.

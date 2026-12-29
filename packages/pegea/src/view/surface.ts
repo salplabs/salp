@@ -4,6 +4,8 @@ import type { EditorView } from './editorView'
 import type { Row } from './row'
 
 export interface SurfaceMetrics {
+  readonly faces: Uint8Array
+  readonly styled: number
   readonly width: number
   readonly height: number
   readonly charWidth: number

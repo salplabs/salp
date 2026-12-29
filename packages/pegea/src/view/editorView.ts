@@ -25,7 +25,7 @@ import {
   paintOf,
   SELECTION
 } from './palette'
-import { SpanPainter, type Painter } from './painter'
+import { readFaces, SpanPainter, type Painter } from './painter'
 import { LineNumbers } from './lineNumbers'
 import { LONGEST_WHOLE_LINE, RowPlan, type Row } from './row'
 import { Rows } from './rows'
@@ -155,6 +155,8 @@ export class EditorView {
   private readonly documentCleanups = new Set<() => void>()
   private readonly scrollListeners = new Set<() => void>()
 
+  readonly faces = new Uint8Array(32)
+  styled = 0
   charWidth = 8
   lineHeight = 20
   width = 0
@@ -248,7 +250,7 @@ export class EditorView {
       if (isUrgent) this.flush()
     })
     this.createBoxes()
-    this.painter = new SpanPainter(!this.nativeSelection)
+    this.painter = new SpanPainter(!this.nativeSelection, this)
     this.rows = new Rows(this.content, this.painter, {
       language: () => this.shownModel.language,
       tabSize: () => this.tabSize,
@@ -364,7 +366,7 @@ export class EditorView {
     this.dom.classList.toggle('salp-code-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.createBoxes()
-    const dom = new SpanPainter(!this.nativeSelection)
+    const dom = new SpanPainter(!this.nativeSelection, this)
     this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
     clearTimeout(this.blinkTimer)
@@ -522,12 +524,18 @@ export class EditorView {
     probe.style.cssText = 'position:absolute;visibility:hidden;width:auto;contain:none'
     probe.textContent = '0'.repeat(200)
     const charWidth = probe.getBoundingClientRect().width / 200
-    const lineHeight = Math.round(parseFloat(getComputedStyle(this.dom).lineHeight))
+    const style = getComputedStyle(this.dom)
+    const lineHeight = Math.round(parseFloat(style.lineHeight))
+    const styled = readFaces(style, this.faces)
+    if (this.styled !== styled) this.rows.isOutdated = true
+    this.styled = styled
     if (charWidth) this.charWidth = charWidth
     if (lineHeight) this.lineHeight = lineHeight
     // Before the probe goes, because the page would work out its layout once more for the size.
     this.readSize()
     probe.remove()
+    if (styled) this.dom.style.setProperty('--salp-code-cell', this.charWidth + 'px')
+    else this.dom.style.removeProperty('--salp-code-cell')
     if (this.lineHeight !== this.layout.lineHeight) {
       const part = this.anchorTop / this.layout.lineHeight
       this.layout.reset(this.lineHeight)

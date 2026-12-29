@@ -5,6 +5,7 @@ import {
   mainRange,
   singleSelection
 } from '../../src/index'
+import { json } from '../../src/language/json'
 import { connectGpu, drawWithGpu } from '../../src/gpu'
 
 async function check(gpu: boolean) {
@@ -65,6 +66,37 @@ async function check(gpu: boolean) {
   } finally {
     view.dispose()
     model.dispose()
+  }
+  const styledModel = new EditorModel(new EditorDocument('true false // comment', json))
+  const styled = new EditorView(document.getElementById('editor')!, styledModel)
+  try {
+    styled.dom.style.setProperty('--salp-code-keyword-weight', 'bold')
+    styled.dom.style.setProperty('--salp-code-keyword-style', 'italic')
+    styled.measure()
+    if (gpu) drawWithGpu(styled)
+    styled.flush()
+    const first = styled.boxOf(0)!
+    const end = styled.boxOf(10)!
+    if (styled.faces[9] !== 3 || Math.abs(end.left - first.left - 10 * styled.charWidth) > 1)
+      errors.push('styled columns')
+    if (!gpu) {
+      const keyword = styled.content.querySelector('.salp-code-keyword')!
+      const style = getComputedStyle(keyword)
+      if (
+        style.fontStyle !== 'italic' ||
+        style.fontWeight !== '700' ||
+        Math.abs(keyword.getBoundingClientRect().width - styled.charWidth * 5) > 1
+      )
+        errors.push('styled span')
+    }
+    styled.dom.style.setProperty('--salp-code-keyword-weight', 'normal')
+    styled.dom.style.setProperty('--salp-code-keyword-style', 'normal')
+    styled.measure()
+    styled.flush()
+    if (styled.faces[9]) errors.push('stale face')
+  } finally {
+    styled.dispose()
+    styledModel.dispose()
   }
   return errors
 }

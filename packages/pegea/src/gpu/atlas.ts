@@ -7,6 +7,7 @@ const HEIGHT = 1024
 const LARGEST_HEIGHT = 4096
 /** Glyphs may reach a little beyond their advance, for example in italics. */
 const PADDING = 2
+const STYLED_PADDING = 6
 /** Text is not aligned to whole pixels, so ASCII glyphs exist at this many positions in a pixel. */
 export const SUBPIXELS = 4
 const ASCII = 128
@@ -48,6 +49,15 @@ export class GlyphAtlas {
 
   private readonly ascii = new Int32Array(ASCII * SUBPIXELS)
   private readonly clusters = new Map<string, number>()
+  private readonly variants: (GlyphFace | undefined)[] = []
+  /** All faces share the texture, advances and baseline. */
+  face(style: number): GlyphFace | GlyphAtlas {
+    return style
+      ? (this.variants[style] ??= new GlyphFace((text, shift) =>
+          this.rasterize(text, shift, style)
+        ))
+      : this
+  }
   private readonly advances = new Map<string, number>()
   private nextLeft = 0
   private nextLine = 0
@@ -119,6 +129,7 @@ export class GlyphAtlas {
     this.generation++
     this.ascii.fill(NO_GLYPH)
     this.clusters.clear()
+    this.variants.length = 0
   }
 
   /** Draws what nearly every text consists of, so that the first frame does not have to. */
@@ -168,12 +179,12 @@ export class GlyphAtlas {
     this.sentLeft = this.nextLeft
   }
 
-  private rasterize(cluster: string, shift: number): number {
+  private rasterize(cluster: string, shift: number, style = 0): number {
     const { context, height } = this
     const width = Math.min(
       height * 4,
       WIDEST_GLYPH,
-      Math.ceil(this.advance(cluster) * this.scale + shift) + PADDING * 2
+      Math.ceil(this.advance(cluster) * this.scale + shift) + (style ? STYLED_PADDING : PADDING) * 2
     )
     if (this.nextLeft + width > WIDTH) {
       this.flush()
@@ -190,7 +201,16 @@ export class GlyphAtlas {
     this.nextLeft += width
     // Also cuts off what the glyph before drew beyond its own place.
     context.clearRect(left, 0, width, height)
-    context.fillText(cluster, left + PADDING + shift, this.baseline)
+    if (style) {
+      context.font = (style & 2 ? 'italic ' : '') + (style & 1 ? 'bold ' : '') + this.font
+      context.fillText(
+        cluster,
+        left + STYLED_PADDING + shift,
+        this.baseline,
+        width - 2 * STYLED_PADDING
+      )
+      context.font = this.font
+    } else context.fillText(cluster, left + PADDING + shift, this.baseline)
     const hasColors =
       PICTOGRAPH.test(cluster) && isColored(context.getImageData(left, 0, width, height).data)
     return packGlyph(left, this.nextLine, width) | (hasColors ? OWN_COLOR : 0)
@@ -208,4 +228,21 @@ function isColored(pixels: Uint8ClampedArray): boolean {
     )
       return true
   return false
+}
+
+export const STYLED_OFFSET = -STYLED_PADDING
+
+class GlyphFace {
+  private readonly ascii = new Int32Array(ASCII * SUBPIXELS)
+  private readonly clusters = new Map<string, number>()
+  constructor(private readonly draw: (cluster: string, shift: number) => number) {}
+  character(code: number, position: number) {
+    const at = code * SUBPIXELS + position
+    return (this.ascii[at] ||= this.draw(String.fromCharCode(code), position / SUBPIXELS))
+  }
+  cluster(text: string) {
+    let glyph = this.clusters.get(text)
+    if (glyph === undefined) this.clusters.set(text, (glyph = this.draw(text, 0)))
+    return glyph
+  }
 }
