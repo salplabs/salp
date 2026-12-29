@@ -9,9 +9,11 @@ if (!Number.isInteger(rounds) || rounds < 1) throw new Error('Expected positive 
 const stress = process.argv.includes('--stress')
 const frames = Number(process.env.FRAMES ?? 40)
 const rate = Number(process.env.RATE ?? 1)
+const guard = process.argv.includes('--guard')
+if (!Number.isInteger(frames) || frames < 1 || frames > 256) throw Error('Expected 1–256 frames')
 const cases = (
   process.env.CASES ??
-  'particles:10000 particles:50000 crowd:50000 model:10000 model:50000 world:524288 combined:50000'
+  'particles:10000 particles:50000 crowd:50000 model:10000 model:50000 sparse:50000 world:524288 combined:50000'
 ).split(' ')
 const runs = []
 await servePage(root, async url => {
@@ -65,7 +67,15 @@ await servePage(root, async url => {
               includeObjectsCollectedByMajorGC: true
             })
             await browser.evaluate('startTrace();window.startTrace=null')
-            await wait('endTrace')
+            let done = false
+            const end = wait('endTrace').then(() => {
+              done = true
+            })
+            while (!done) {
+              await Promise.race([end, new Promise(resolve => setTimeout(resolve, 50))])
+              const sample = await send('Runtime.getHeapUsage')
+              for (const key in sample) peak[key] = Math.max(peak[key], sample[key])
+            }
             const { profile } = await send('HeapProfiler.stopSampling')
             await browser.evaluate('endTrace();window.endTrace=null')
             const result = await trace
@@ -89,6 +99,24 @@ await servePage(root, async url => {
               base,
               peak,
               closed
+            }
+            if (guard) {
+              const failures = []
+              if (kind === 'crowd' && stats.draws[2] > Math.ceil(Number(size) / 2048) + 6)
+                failures.push('draw pages')
+              if (spec === 'sparse:50000' && (stats.bytes[2] > 1024 || stats.cpu[1] > 1))
+                failures.push('sparse pose')
+              if (
+                spec === 'particles:50000' &&
+                (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000)
+              )
+                failures.push('blend sort')
+              if (stats.cpu[1] > 4) failures.push('CPU')
+              if (!stats.gpu || stats.gpu[1] > 6) failures.push('GPU')
+              if (failures.length) {
+                console.error(backend, spec, failures)
+                process.exitCode = 1
+              }
             }
             console.log(JSON.stringify(process.env.RAW ? { ...report, rows: result.rows } : report))
           }

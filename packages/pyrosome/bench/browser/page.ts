@@ -286,6 +286,26 @@ async function checkEntity(backend: 'gpu' | 'gl', aa: boolean) {
   try {
     draw()
     for (const [x, y, ...rgba] of expected) pixel(x!, y!, rgba)
+    // Check every texel, including the transparent surround and both poses.
+    // Mirroring reverses winding. Integer boundaries avoid AA coverage ambiguity.
+    for (const mirror of [true, false]) {
+      item.mirrored = mirror
+      params[0] = mirror ? -1 : 1
+      mesh.pose[15] = mirror ? 0.25 : 0
+      draw()
+      const frame = ctx.getImageData(0, 0, 32, 32).data
+      for (let y = 0; y < 32; y++)
+        for (let x = 0; x < 32; x++) {
+          const u = mirror ? 27 - x : x
+          const sample =
+            expected[
+              u < 8 || u >= 24 || y < 8 || y >= 24 ? 4 : (u >= 16 ? 1 : 0) + (y >= 16 ? 2 : 0)
+            ]!
+          for (let c = 0; c < 4; c++)
+            if (Math.abs(frame[(y * 32 + x) * 4 + c]! - sample[2 + c]!) > 2)
+              throw Error(backend + ' unexpected entity coverage at ' + x + ',' + y)
+        }
+    }
     // A material swap keeps the original mesh resident. Mutating its CPU
     // positions without an edit notification must not cause another upload.
     const positions = mesh.positions.slice()

@@ -101,7 +101,7 @@ async function terrain(target, n) {
       f.words[32] = i
       pass.page(r, 0)
       stream(r)
-      edit.set(page.subarray(0, 4))
+      for (let k = 0; k < 4; k++) edit[k] = page[k]
       edit[3] ^= 0x5500
       pass.upload(r, 0, edit)
       pass.begin(f, atlas)
@@ -194,6 +194,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const t = i * 0.025
     camera.position.set(Math.sin(t) * 20, 0, 125)
     camera.lookAt(0, 0, 0)
+    const change = performance.now()
     if (sparse) bones[64].rotation.y = t
     else for (let j = 0; j < bones.length; j++) bones[j].rotation.y = 0.1 * Math.sin(t + j)
     if (model && !crowd && !sparse) {
@@ -203,6 +204,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       markPaint(texture, rect)
     }
     if (combined) read(doc, { revision: i + 1, source: '{"x":' + i + '}' })
+    row.edit = performance.now() - change
     sprites?.step(t, camera.position, row)
     const a = performance.now()
     scene.updateMatrixWorld(true)
@@ -254,9 +256,9 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       timer.end(row)
     }
     await new Promise(resolve => (window.endTrace = resolve))
+    await timer.finish(rows)
     step(frames + 12, {})
     const after = views.map(pixels)
-    await timer.finish(rows)
     return { open, before, after, rows }
   } finally {
     for (const v of views) v.remove()

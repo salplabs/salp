@@ -138,9 +138,12 @@ export function meters(frames, canvases, backend) {
         querySet = undefined
       }
       if (contexts.length && contexts.length === canvases.length) {
+        const until = performance.now() + 5000
         for (const { gl, queries } of contexts)
-          while (!gl.getQueryParameter(queries.at(-1), gl.QUERY_RESULT_AVAILABLE))
+          while (!gl.getQueryParameter(queries.at(-1), gl.QUERY_RESULT_AVAILABLE)) {
+            if (gl.isContextLost() || performance.now() > until) throw Error('GL timer unavailable')
             await new Promise(r => requestAnimationFrame(r))
+          }
         if (contexts.every(({ gl, ext }) => !gl.getParameter(ext.GPU_DISJOINT_EXT)))
           for (let i = 0; i < frames; i++) {
             rows[i].gpu = 0
