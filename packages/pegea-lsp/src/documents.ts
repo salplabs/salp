@@ -1,6 +1,5 @@
 import {
   mapPosition,
-  type Change,
   type Changes,
   type EditorDocument,
   type MarkSet,
@@ -18,6 +17,8 @@ const MOST_TEXTS = 8
 /** An edit in many places is sent as one, unless that repeats more text than this per place. */
 const TEXT_PER_CHANGE = 128
 const FEW_CHANGES = 16
+/** Even escaped as six JSON bytes per UTF-16 unit, this costs less than another range. */
+const MAX_GAP = 12
 
 /** A text that the server was asked about. */
 export interface Snapshot {
@@ -132,33 +133,27 @@ export class OpenDocument {
     if (this.log.length > LONGEST_LOG) this.log.shift()
     if (!this.pending.length) this.owner.changed(this)
 
-    const first = changes[0]!
-    if (changes.length > 1) {
-      this.typedTo = -1
-      const last = changes.at(-1)!
-      if (changes.length > FEW_CHANGES && last.to - first.from < changes.length * TEXT_PER_CHANGE) {
-        const to = last.to + after.length - before.length
-        this.push(before, first.from, last.to, after.slice(first.from, to))
-      }
-      // From the last to the first, so that each is where it was before the edit.
-      else
-        for (let index = changes.length - 1; index >= 0; index--)
-          this.pushChange(before, changes[index]!)
-      return
+    const count = changes.length
+    const many = count > FEW_CHANGES
+    let end = count - 1
+    const last = changes[end]!.to
+    const dense = many && last - changes[0]!.from < count * TEXT_PER_CHANGE
+    let shift = after.length - before.length
+    // Send right to left in before coordinates. Subtract each edit's delta to
+    // find the corresponding boundaries in after.
+    let until = last + shift
+    for (let i = dense ? 0 : end; i >= 0; i--) {
+      const { from, to: stop, insert } = changes[i]!
+      shift = dense ? 0 : shift + stop - from - insert.length
+      if (many && i && from - changes[i - 1]!.to <= MAX_GAP) continue
+      const { to } = changes[end]!
+      const text = i === end ? insert.toString() : after.slice(from + shift, until)
+      if (count === 1 && from === to && from === this.typedTo) this.pending.at(-1)!.text += text
+      else this.push(before, from, to, text)
+      this.typedTo = count === 1 ? from + text.length : -1
+      end = i - 1
+      if (i) until = changes[end]!.to + shift
     }
-    const isTyped = first.from === first.to
-    if (isTyped && first.from === this.typedTo) {
-      const last = this.pending.at(-1)!
-      this.pending[this.pending.length - 1] = {
-        ...last,
-        text: last.text + first.insert.toString()
-      }
-    } else this.pushChange(before, first)
-    this.typedTo = first.from + first.insert.length
-  }
-
-  private pushChange(before: Text, { from, to, insert }: Change): void {
-    this.push(before, from, to, insert.toString())
   }
 
   private push(before: Text, from: number, to: number, text: string): void {

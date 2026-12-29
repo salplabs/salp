@@ -111,6 +111,84 @@ describe('LspDocuments', () => {
     })
   })
 
+  it('replays distant groups with different UTF-16 length changes as separate ranges', async () => {
+    const group = '😀x\n'.repeat(10)
+    const gap = '-'.repeat(4000)
+    const { server, document, documents, edit } = await open(group + gap + group)
+    const changes: [number, number, string][] = []
+    for (const base of [0, group.length + gap.length])
+      for (let i = 0; i < 10; i++) {
+        const from = base + i * 4 + 2
+        changes.push([from, from + 1, base ? '' : '🌱\n'])
+      }
+    edit(...changes)
+    documents.flush()
+    expect(server.last('textDocument/didChange').contentChanges).toHaveLength(2)
+    expect(server.texts.get('file:///a.json')).toBe(document.text.toString())
+  })
+
+  it.each([
+    // The last edit forces a wide span unless the whole batch qualifies as dense.
+    { count: 16, gap: 0, span: 4000, ranges: 16 },
+    { count: 17, gap: 0, span: 17 * 128 - 1, ranges: 1 },
+    { count: 17, gap: 0, span: 17 * 128, ranges: 2 },
+    { count: 17, gap: 12, span: 4000, ranges: 2 },
+    { count: 17, gap: 13, span: 4000, ranges: 17 },
+    { count: 17, gap: 249, span: 4001, ranges: 17 }
+  ])(
+    'replays $count edits across $span units with gaps of $gap',
+    async ({ count, gap, span, ranges }) => {
+      const source = '0123456789\n'.repeat(400).slice(0, span)
+      const { server, document, documents, edit } = await open(source)
+      const changes: [number, number, string][] = []
+      let expected = ''
+      let cursor = 0
+      for (let i = 0; i < count; i++) {
+        const from = i === count - 1 ? span - 1 : i * (gap + 1)
+        const insert = ['🌱\n', '', String(i)][i % 3]!
+        changes.push([from, from + 1, insert])
+        expected += source.slice(cursor, from) + insert
+        cursor = from + 1
+      }
+      edit(...changes)
+      documents.flush()
+      expect(server.last('textDocument/didChange').contentChanges).toHaveLength(ranges)
+      expect(server.texts.get('file:///a.json')).toBe(expected)
+      expect(document.text.toString()).toBe(expected)
+    }
+  )
+
+  it('keeps coincident edits and typing in order across pending batches', async () => {
+    const gap = '-'.repeat(4000)
+    const { server, document, documents, edit } = await open('x\n' + gap)
+    edit([0, 0, 'a'])
+    edit([1, 1, 'b'])
+    for (const [prefix, replaced] of [
+      ['😀', 'x'],
+      ['🌱', '😀']
+    ] as const) {
+      const end = document.text.length
+      const tail: [number, number, string][] = Array.from({ length: 14 }, (_, i) => [
+        end,
+        end,
+        String(i)
+      ])
+      edit([2, 2, prefix], [2, 2, '\n'], [2, 2 + replaced.length, 'X'], ...tail)
+    }
+    edit([2, 2, 'c'])
+    edit([3, 3, 'd'])
+    expect(server.methods()).not.toContain('textDocument/didChange')
+    documents.flush()
+    const sent = server.last('textDocument/didChange')
+    expect(sent.textDocument.version).toBe(6)
+    expect(sent.contentChanges).toHaveLength(6)
+    expect(sent.contentChanges[0].text).toBe('ab')
+    expect(sent.contentChanges[5].text).toBe('cd')
+    const expected = 'abcd🌱\nX\nX\n' + gap + '012345678910111213'.repeat(2)
+    expect(server.texts.get('file:///a.json')).toBe(expected)
+    expect(document.text.toString()).toBe(expected)
+  })
+
   it('keeps the server at the same text through random edits', async () => {
     const { server, document, edit } = await open('0123456789\n'.repeat(40))
     let seed = 7
