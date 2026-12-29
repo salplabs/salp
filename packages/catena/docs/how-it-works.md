@@ -213,3 +213,110 @@ image, with 4,741 pixels above 32. This is larger than B (0.27 and 1,056).
 Redrawing canvas paths at rest did not change it. Removing layer promotion at
 rest raised settling work from 2.8–3.7 ms to 7.7–13.6 ms without improving
 the mean error. No phone, physical input or non-Chromium browser was measured.
+
+### Third pass on DOM and visible geometry
+
+The second pass is the control here (`293beeb`). Fractional visibility bounds
+were read repeatedly for every candidate wire. Chrome's sampling profiler
+attributed 1,815 bytes per stress pan to that loop. Reading each bound once
+and checking the second pin only on a failed edge cut the whole sample from
+3.00 to 1.07 KiB per frame. A reference test checks crossing wires, fractional
+edges and scale changes. One shared column now grows with visible cards and
+wires instead of reserving one slot per graph node even when zoomed in.
+
+The DOM card itself holds its last painted state. CSS lays out rows without
+one inline position per property. A single grid tile survives zoom steps.
+When no pins, marquee or loose wire need the foreground, the renderer sets
+the canvas width to zero. At 2× and 5,112,800 physical pixels this removes
+20,451,200 bytes of logical RGBA storage. Actual browser allocation and
+release are platform dependent and excluded from JS heap measurements.
+The browser benchmark checks both release and restoration on zooming in.
+
+Cold startup is still expensive. One Chrome trace on the control spent
+3.43 ms in layout for the first 720-card open. Subsequent layouts were
+around half a millisecond. Cloning row templates, using left and top for
+card placement and dropping containment did not consistently improve the
+full sequence. The absolute-position prototype still missed both cold gates
+and stress zoom. No work was moved out of the open interval.
+
+#### Fresh browser controls
+
+Each renderer ran the control, candidate, candidate and control in separate
+headless Chrome processes under the shared timing lock. The 4,800-card
+fixture, camera and actions match the second pass comparison. Times are raw
+main-thread work in ms, averaging 20 steps after five warmups or 12 after
+three for overview pan. Each cell gives the median of two runs followed by
+the larger run (nearest-rank p95 and max). They measure run-to-run spread,
+not individual frame tails. Memory includes backing stores after collection
+in decimal MB. The small sample and changing system load limit conclusions
+about speed. One-minute load samples ranged from 2.08 to 5.79 during the
+checks. DOM overview entry improved but still missed a frame by a wide
+margin. DOM pan and zoom regressed. WebGPU cold open and single drag
+were slower. The two candidate GPU overview entries spanned 2.43 to
+11.07 ms, too variable to claim a reliable win.
+
+| Work           |     DOM control |   DOM candidate |     GPU control |   GPU candidate |
+| -------------- | --------------: | --------------: | --------------: | --------------: |
+| Cold open      | 11.688 / 11.859 | 11.246 / 11.437 | 21.434 / 22.148 | 22.269 / 23.435 |
+| Warm open      |  8.735 / 10.224 |   8.930 / 9.144 | 10.623 / 12.257 |   7.614 / 8.044 |
+| Live MB        |   1.575 / 1.575 |   1.553 / 1.553 |   1.827 / 1.827 |   1.813 / 1.815 |
+| After close MB |   0.163 / 0.163 |   0.161 / 0.161 |   0.301 / 0.301 |   0.300 / 0.300 |
+| Pan            |   0.464 / 0.537 |   0.597 / 0.605 |   0.372 / 0.402 |   0.333 / 0.375 |
+| Zoom           |   0.468 / 0.478 |   0.522 / 0.529 |   1.563 / 1.623 |   1.170 / 1.528 |
+| Hover          |   0.209 / 0.215 |   0.199 / 0.210 |   0.577 / 0.745 |   0.461 / 0.481 |
+| Select         |   0.244 / 0.245 |   0.255 / 0.256 |   0.362 / 0.367 |   0.344 / 0.350 |
+| Rename         |   0.131 / 0.147 |   0.142 / 0.145 |   0.261 / 0.284 |   0.268 / 0.268 |
+| Connect        |   0.319 / 0.325 |   0.333 / 0.345 |   0.700 / 0.721 |   0.705 / 0.711 |
+| Drag one       |   0.710 / 0.731 |   0.706 / 0.721 |   0.328 / 0.341 |   0.369 / 0.408 |
+| Drag 500       |   0.635 / 0.657 |   0.680 / 0.708 |   0.333 / 0.406 |   0.280 / 0.430 |
+| Drag all       |   1.143 / 1.170 |   0.591 / 0.876 |   0.660 / 0.697 |   0.382 / 0.614 |
+| Pan after fit  |   0.997 / 1.633 |   0.449 / 0.450 |   0.325 / 0.327 |   0.215 / 0.315 |
+| Overview entry | 74.301 / 75.064 | 56.463 / 57.445 |   9.487 / 9.534 |  6.753 / 11.073 |
+| Overview pan   |   4.289 / 4.297 |   4.277 / 4.377 |   0.600 / 0.683 |   0.529 / 0.530 |
+| Overview MB    |   2.792 / 2.792 |   2.734 / 2.734 |   2.381 / 2.381 |   2.334 / 2.335 |
+
+#### Gates and rendering
+
+In two independent full DOM runs, stress pan allocated 1.11 and 1.10 KiB
+against 2, and repeated closes retained 1.42 and 1.39 kB per graph. Only
+the first run passed all timing gates. Normalized 720-card cold opens were
+7.16 and 31.44 ms against 9. Stress cold opens were 5.21 and 17.03 against
+13, stress zoom 0.15 and 0.57 against 0.50 and overview 2.13 and 8.86
+against 7.50. The repeat also missed both all-visible zoom gates, stress
+hover, connect and single drag. The allocation improvement reproduced.
+The cold and zoom problems remain open. No limits were relaxed.
+
+The first normalized WebGPU run missed only the 720-card cold open at
+73.58 ms against 19. A control browser timed out during drag warmup and a
+candidate during the 80-step hover test. Both processes closed and neither
+partial run contributed timings. The alternating comparison completed on
+retry. The full WebGPU retry passed all gates, with normalized cold opens
+of 9.98 and 11.14 ms. The cause of the two timeouts is unknown.
+
+Separately, the editor-flow speed tests measured an 8.1 ms open, 0.004 ms
+value edit, 0.256 ms name edit and 0.039 ms connection and undo. The large
+source had 776,192 characters, 5,105 cards and 3,301 wires. These tests run
+without the asynchronous IDE catalog and exclude drawing.
+
+Across 42 WebGPU passes, near pan took 0.655 / 0.721 / 0.721 ms and overview
+3.211 / 3.277 / 5.833 ms (timestamp median / p95 / max, excluding presentation).
+Tracked buffers used 438,008 and 571,128 bytes respectively. The new limits
+are 450,000 and 600,000. The depth attachment still requested 23,068,672
+transient bytes. Rename and connect averaged 156 and 847 uploaded bytes.
+All tracked resources were released on close. Screenshot comparisons with
+A reproduced the second pass results exactly, including the distant DOM
+difference described above.
+
+The standalone build is 79,558 / 25,341 bytes raw / gzip. The production
+graph-theme chunk is 65,831 / 23,995 and flowFeatureContribution is
+150,869 / 49,272. Relative to the second pass these add 13, 22 and 351
+gzip bytes respectively. The last includes the Flow projection correction.
+
+Flow now uses the event slot catalog to project scalar selections in addition
+to object triggers. Each occurrence keeps its own source entry, including
+repeated targets in arrays. A four-rider fixture produced the same four
+highlighted paths in DOM and WebGPU, with one wire to `blightbound:standard`
+and three to `blightbound:leave`. An unrelated event stayed unchanged.
+The fixture used the actual Flow document and benchmark colors. Scalar links
+depend on the schema catalog arriving. Tests cover late arrival, distinct
+owners, redirect, rename, disconnect, adding a rider, undo and redo.
