@@ -715,6 +715,9 @@ importers:
       '@salpland/json-source':
         specifier: workspace:*
         version: link:../json-source
+      '@salpland/pegea':
+        specifier: workspace:*
+        version: link:../pegea
       '@salpland/pegea-lsp':
         specifier: workspace:*
         version: link:../pegea-lsp

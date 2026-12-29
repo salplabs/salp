@@ -1,3 +1,4 @@
+import { withContext } from './context'
 import type { Language } from './language'
 import { createTableLexer } from './table'
 import {
@@ -90,5 +91,5 @@ export const molang: Language = {
   name: 'Molang',
   lineComment: '//',
   pairs: "(){}[]''",
-  tokenize
+  tokenize: withContext(tokenize)
 }

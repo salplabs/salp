@@ -64,7 +64,7 @@ const closes = (text: Text, position: number): boolean =>
   text.closerAfter(position, position + 1) === position
 
 /** The indentation of a new line at a position. */
-function indentAt(
+export function indentAt(
   text: Text,
   position: number,
   indentation: Indentation,
@@ -88,7 +88,7 @@ function indentAt(
   return isSibling ? inUnits(indent, indentation) : nested
 }
 
-function indentOfLine(text: Text, position: number, indentation: Indentation): string {
+export function indentOfLine(text: Text, position: number, indentation: Indentation): string {
   const { from, to } = text.line(text.lineAt(position))
   return inUnits(spaceAtStart(text.slice(from, Math.min(to, from + FARTHEST))), indentation)
 }

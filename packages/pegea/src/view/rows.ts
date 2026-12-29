@@ -288,7 +288,7 @@ export class Rows {
     if (state === row.state && depth === row.depth) return false
     row.state = state
     row.depth = depth
-    this.paint(row)
+    this.paint(row, text)
     return true
   }
 
@@ -311,6 +311,17 @@ export class Rows {
         const last = Math.ceil(plan.lastColumn / PART_SIZE) + 1
         start = Math.min(first * PART_SIZE, Math.max(0, length - PART_SIZE))
         end = Math.min(length, last * PART_SIZE)
+        // Keep both halves of a surrogate together at horizontal clipping boundaries.
+        if (
+          start &&
+          text.slice(lineStart + start - 1, lineStart + start + 1).codePointAt(0)! > 65535
+        )
+          start--
+        if (
+          end < length &&
+          text.slice(lineStart + end - 1, lineStart + end + 1).codePointAt(0)! > 65535
+        )
+          end++
       }
     }
     const isWhole = start === 0 && row.segment === 0
@@ -324,7 +335,7 @@ export class Rows {
       state === row.state &&
       depth === row.depth
     ) {
-      if (marksChanged) this.paint(row)
+      if (marksChanged) this.paint(row, text)
       return
     }
     const content = text.slice(row.from, lineStart + end)
@@ -338,14 +349,14 @@ export class Rows {
     const tabSize = this.options.tabSize()
     const indent = content.search(/[^ \t]/)
     row.indent = indent > 0 && row.hasTabs ? columnAt(content, indent, tabSize) : indent
-    this.paint(row)
+    this.paint(row, text)
   }
 
-  private paint(row: Row): void {
+  private paint(row: Row, document: DocumentText): void {
     const { text } = row
     const language = this.options.language()
     runs.reset()
-    row.nextState = language.tokenize(text, row.state, runs)
+    row.nextState = language.tokenize(text, row.state, runs, document, row)
     runs.finish(text.length)
     if (language.findBrackets && this.options.colorsBrackets()) {
       brackets.count = 0

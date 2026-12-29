@@ -90,6 +90,7 @@ export type EditorMessage = {
 }
 
 export type EditorSearchModel = {
+  hasSelection: boolean
   query: SearchQuery
   focus: 'search' | 'replace'
   /** Goes up with every request to focus a field. */
@@ -124,6 +125,8 @@ let lastId = 0
 /** The search, dialogs and messages of one editor. The IDE renders them. */
 export class EditorPanels {
   private search: Search | null = null
+  /** Replaces in the background without a panel. */
+  private replacing: Search | null = null
   /** The last query stays for the keys that go on searching without a panel. */
   private query: SearchQuery = { text: '' }
   private searchFocus: Pick<EditorSearchModel, 'focus' | 'request'> = {
@@ -157,6 +160,8 @@ export class EditorPanels {
     cancelAnimationFrame(this.frame)
     for (const timer of this.timers) clearTimeout(timer)
     this.search?.dispose()
+    this.replacing?.dispose()
+    this.replacing = null
     settle(this.dialog)
     this.publish(null)
   }
@@ -223,6 +228,7 @@ export class EditorPanels {
     }
     return {
       ...this.searchFocus,
+      hasSelection: search.hasSelection,
       query,
       readonly: !!this.view.options.readOnly,
       status,
@@ -266,13 +272,14 @@ export class EditorPanels {
     if (!this.search) return false
     this.search.dispose()
     this.search = null
+    this.query = { ...this.query, inSelection: false }
     this.show()
     this.view.focus()
     return true
   }
 
   /** Does something with the matches. Without a query, the user can enter one first. */
-  withSearch(run: (search: Search) => void): void {
+  withSearch(run: (search: Search) => unknown): void {
     const { search, query, view } = this
     if (!query.text || search?.error) return this.openSearch()
     if (search) {
@@ -282,8 +289,15 @@ export class EditorPanels {
     }
     const once = new Search(view)
     once.query = query
-    if (!once.error) run(once)
-    once.dispose()
+    const result = once.error ? undefined : run(once)
+    if (!(result instanceof Promise)) return once.dispose()
+    this.replacing?.dispose()
+    this.replacing = once
+    void result.finally(() => {
+      if (this.replacing !== once) return
+      once.dispose()
+      this.replacing = null
+    })
   }
 
   // Dialogs

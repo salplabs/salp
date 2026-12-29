@@ -62,7 +62,7 @@ export class SpanPainter implements Painter {
       this.clear(row)
       row.look = look
       element.classList.toggle('salp-code-gradient', look === GRADIENT)
-      element.style.backgroundImage = ''
+      if (look !== GRADIENT) element.style.backgroundImage = ''
     }
     if (look === GRADIENT) paintGradient(row, runs)
     else paintSpans(row, runs)
@@ -93,7 +93,11 @@ function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs
   let image = 'linear-gradient(90deg,'
   for (let index = 0; index < last; index++)
     image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
-  element.style.backgroundImage = `${image}${color} 0,${color} 0)`
+  image += `${color} 0,${color} 0)`
+  // Identical inline declarations can share the browser's parsed style on new rows.
+  if (!element.hasAttribute('style'))
+    element.setAttribute('style', `margin: 0px; background-image: ${image};`)
+  else element.style.backgroundImage = image
 }
 
 function paintSpans(row: Row, runs: TokenRuns): void {

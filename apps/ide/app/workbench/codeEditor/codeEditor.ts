@@ -1,3 +1,5 @@
+import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
+import { announce } from '@salpland/ui'
 import {
   changesTo,
   editorCommands,
@@ -75,6 +77,9 @@ const VIEW_PREFERENCES = new Set<PreferenceId>([
 /** The style sheet applies these, and the view has to measure the font again. */
 const FONT_PREFERENCES = new Set<PreferenceId>(['editorFontFamily', 'editorLineHeight'])
 
+/** Only a live tab with the very same immutable text can restore hidden lines. */
+const foldedTabs = new WeakMap<object, { text: WeakRef<object>; pairs: Int32Array }>()
+
 const FONT_SIZE = '--salp-editor-font-size'
 
 /** Rows of an expression in a form before it scrolls. */
@@ -140,9 +145,14 @@ export class CodeEditor {
     this.document = resource?.document ?? new EditorDocument(normalized(input.modelValue))
     const { document } = this
     this.client = input.lspClient ?? null
-    document.language = codeLanguage(this.language, this.client?.contributedLanguages)
+    document.language = codeLanguage(
+      this.language,
+      editorLanguages(this.client?.contributedLanguages)
+    )
     this.model = new EditorModel(document)
     this.restoredVersion = document.version
+    const tab = options.viewState?.()
+    const folds = tab && foldedTabs.get(tab)
     const saved = this.readSaved()
     // Restoring it before the view exists saves the work for a place that nobody sees.
     if (saved.selection) this.model.select(saved.selection)
@@ -155,8 +165,20 @@ export class CodeEditor {
       this.view = new EditorView(parent, this.model, this.viewOptions())
       // The few characters of a field are not worth a surface of their own.
       if (!input.isField) followGpuPreference(this.view)
-      if (saved.scroll) this.showScroll(saved.scroll)
     }
+    const { layout } = this.view
+    if (tab && this.view.options.folding !== false) {
+      if (folds?.text.deref() === this.model.text) {
+        layout.restoreFolds(folds.pairs)
+        this.view.requestRender()
+      }
+      this.cleanups.push(() => {
+        if (layout.isFolded)
+          foldedTabs.set(tab, { text: new WeakRef(this.model.text), pairs: layout.foldedLines() })
+        else foldedTabs.delete(tab)
+      })
+    }
+    if (!reused && saved.scroll) this.showScroll(saved.scroll)
     this.panels = new EditorPanels(this.view, publish)
     this.commands = new LanguageCommands(this)
     if (!document.text.length && resource?.snapshot().loading) this.awaited = saved
@@ -168,6 +190,11 @@ export class CodeEditor {
     if (this.view.hasFocus) focused()
     this.cleanups.push(
       attachKeys(this),
+      followEditorLanguages(() => {
+        this.updateLanguage()
+        this.attachClient()
+        this.updateHover()
+      }),
       () => content.removeEventListener('focusin', focused),
       () => matches.dispose(),
       subscribePreferences((_, changed) => this.preferenceChanged(changed)),
@@ -310,12 +337,14 @@ export class CodeEditor {
       bracketColors: values.editorBracketPairColors,
       whitespace: values.editorWhitespace,
       wraps: values.editorWordWrap,
+      scrollBeyondLastLine: !isField,
       ...(isField
         ? { gutter: false, activeLine: false, indentGuides: false, mostRows: MOST_FIELD_ROWS }
         : {
             lineNumbers: values.editorLineNumbers,
             activeLine: values.editorActiveLine,
             folding: values.editorFolding,
+            onFold: announceFold,
             indentGuides: values.editorIndentGuides
           })
     }
@@ -358,11 +387,14 @@ export class CodeEditor {
     if (!filePath) return language
     // Another language than the one that the path names was chosen for this editor.
     if (language !== 'plaintext' && language !== languageFromPath(filePath)) return language
-    return languageFromPath(filePath, this.client?.contributedLanguages)
+    return languageFromPath(filePath, editorLanguages(this.client?.contributedLanguages))
   }
 
   private updateLanguage(): void {
-    this.document.language = codeLanguage(this.language, this.client?.contributedLanguages)
+    this.document.language = codeLanguage(
+      this.language,
+      editorLanguages(this.client?.contributedLanguages)
+    )
     this.updateDirectives()
   }
 
@@ -672,3 +704,7 @@ export const createCodeEditor = (options: CodeEditorOptions): CodeEditorHost =>
 
 const normalized = (source = '') =>
   source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
+
+function announceFold(line: number, folded: boolean): void {
+  announce((line < 0 ? 'All regions' : 'Line ' + (line + 1)) + (folded ? ' folded' : ' unfolded'))
+}

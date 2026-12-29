@@ -8,7 +8,8 @@ import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
 import { createEditor, lineNumbers, rowTokens, stubPage } from '../testPage'
 import { EditorView } from './editorView'
-import { editorCommands, runCommand } from './keymap'
+import { editorCommands } from '../commands'
+import { runCommand } from './keymap'
 import { LabelSet } from './labels'
 import { moveByRows } from './movement'
 import { defineColor, defineMark, markValue } from './palette'
@@ -475,6 +476,55 @@ it('is as wide as the longest line again after that became shorter', () => {
   view.dispose()
 })
 
+it('only scrolls sideways when the longest line does not fit', () => {
+  const size = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000)
+  const overflow = (columns: number, left?: number) => {
+    const { view } = create('x'.repeat(columns))
+    if (left !== undefined) view.scrollToLine(0, 0, left)
+    view.flush()
+    const { canvas, charWidth, gutterWidth } = view
+    const room = Math.floor((view.width - gutterWidth - 2) / charWidth)
+    const extra = () => Math.max(0, (parseInt(canvas.style.width) || 0) - view.width)
+    const before = extra()
+    size.mockReturnValue(800)
+    view.measure()
+    view.flush()
+    const after = extra()
+    size.mockReturnValue(1000)
+    view.dispose()
+    return { room, before, after, charWidth }
+  }
+  const { room, charWidth } = overflow(1)
+  expect(overflow(room).before).toBe(0)
+  // The line, the caret behind it and four columns, but not more.
+  expect(overflow(room + 1).before).toBeGreaterThan(0)
+  expect(overflow(room + 1).before).toBeLessThanOrEqual(5 * charWidth + 2)
+  // Opening a tab at its old place does not remember how wide the window was.
+  expect(overflow(40, 0)).toMatchObject({ before: 0, after: 0 })
+  size.mockRestore()
+})
+
+it('does not resize the canvas with every key at the end of the longest line', () => {
+  const { view, model } = create('x'.repeat(300))
+  const width = () => parseInt(view.canvas.style.width)
+  const type = () => {
+    model.edit({ changes: [{ from: 300, to: 300, insert: model.text.create('y') }] })
+    view.flush()
+    return width()
+  }
+  view.focus()
+  view.flush()
+  const exact = width()
+  const typing = type()
+  expect(typing).toBeGreaterThan(exact)
+  expect([type(), type()]).toEqual([typing, typing])
+  // The next frame that is not about an edit makes it exact again.
+  view.requestRender()
+  view.flush()
+  expect(width()).toBe(exact + 3 * view.charWidth)
+  view.dispose()
+})
+
 it('makes no more room for a line with tabs than it takes up', () => {
   const widthOf = (text: string) => {
     const { view } = create(text)
@@ -513,5 +563,115 @@ it('adds rows in batches while it scrolls, and always has those on the screen', 
     }
   }
   expect(changes).toBeLessThan(scrolls / 2)
+  view.dispose()
+})
+
+it('reports explicit fold operations without announcing restoration or typing', () => {
+  const onFold = vi.fn()
+  const { view, model } = create('{\n  1\n}', { onFold })
+  view.fold(0, 1)
+  expect(onFold).not.toHaveBeenCalled()
+  view.toggleFold(0)
+  view.toggleFold(0)
+  expect(onFold.mock.calls).toEqual([
+    [0, false],
+    [0, true]
+  ])
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create(' ') }] })
+  expect(onFold).toHaveBeenCalledTimes(2)
+  view.dispose()
+})
+
+it('only reports that everything is folded if something changed', () => {
+  const onFold = vi.fn()
+  const { view } = create('{\n  1\n}', { onFold })
+  view.unfoldAll()
+  expect(onFold).not.toHaveBeenCalled()
+  view.foldAll()
+  view.foldAll()
+  view.unfoldAll()
+  view.unfoldAll()
+  expect(onFold.mock.calls).toEqual([
+    [-1, true],
+    [-1, false]
+  ])
+  view.dispose()
+})
+
+it('inserts one indented line per distinct caret line in one undo step', () => {
+  const { view, model } = create('{\n  a\n}', { indentUnit: '  ' })
+  const selection = {
+    ranges: [
+      { anchor: 0, head: 0 },
+      { anchor: 1, head: 1 },
+      { anchor: 4, head: 5 }
+    ],
+    main: 1
+  }
+  model.select(selection)
+  runCommand(view, editorCommands.insertLineBelow)
+  expect(model.text.toString()).toBe('{\n  \n  a\n  \n}')
+  expect(model.selection.ranges.map(r => r.head)).toEqual([4, 11])
+  model.undo()
+  expect(model.selection).toEqual(selection)
+  runCommand(view, editorCommands.insertLineAbove)
+  expect(model.text.toString()).toBe('\n{\n  \n  a\n}')
+  view.setOptions({ readOnly: true })
+  expect(runCommand(view, editorCommands.insertLineAbove)).toBe(false)
+  view.dispose()
+})
+
+it('keeps the last line reachable above a keyboard and clicks below it at EOF', () => {
+  const { view, model } = create('line\n'.repeat(100) + 'end', { scrollBeyondLastLine: true })
+  view.scrollToLine(100)
+  view.flush()
+  expect(view.scrollPosition).toEqual({ line: 100, offset: 0 })
+  expect(view.positionAt(30, 80)).toBe(model.text.length)
+  stubPage(390, 100)
+  view.measure()
+  view.flush()
+  expect(view.scrollPosition.line).toBe(100)
+  stubPage()
+  view.dispose()
+})
+
+it('uses the same capped tab indentation for placement, clicks and vertical motion', () => {
+  stubPage(140)
+  const { view, model } = create('\t\t' + 'a'.repeat(90), {
+    wraps: true,
+    tabSize: 4,
+    gutter: false
+  })
+  const row = view.rows.all[1]!
+  const indent = Math.floor(view.wrapColumns / 3)
+  expect(row.firstColumn).toBe(indent)
+  const box = view.boxOf(row.from)!
+  expect(view.positionAt(box.left, box.top + 2)).toBe(row.from)
+  model.select(singleSelection(row.from + 2))
+  moveByRows(view, 1, false)
+  expect(mainRange(model.selection).head).toBe(view.rows.all[2]!.from + 2)
+  view.dispose()
+  stubPage()
+})
+
+it('keeps long wrapped lines indexed without splitting surrogate pairs', () => {
+  const { view } = create('  ' + '😀'.repeat(10000), { wraps: true })
+  for (const row of view.rows.all) {
+    expect(row.text).toMatch(/^ *😀*$/u)
+    expect(view.segmentOf(0, row.from)).toBe(row.segment)
+    if (row.segment) expect(row.firstColumn).toBe(2)
+  }
+  view.dispose()
+})
+
+it('includes whole surrogate pairs where a horizontal window clips a long line', () => {
+  const source = ('a' + '😀'.repeat(2048)).repeat(3)
+  const { view } = create(source)
+  for (const x of [0, 1500, 3000]) {
+    view.scrollToLine(0, 0, x * view.charWidth)
+    view.flush()
+    const content = view.rows.all[0]!.text
+    expect(content).not.toMatch(/^[\udc00-\udfff]|[\ud800-\udbff]$/)
+  }
   view.dispose()
 })

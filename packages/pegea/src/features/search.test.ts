@@ -163,3 +163,119 @@ it('highlights the other places of the selected text', () => {
   expect(boxes()).toBe(0)
   matches.dispose()
 })
+
+it('keeps reversed and separate scopes anchored while navigating, replacing and undoing', () => {
+  const { model, view } = createEditor('aa aa aa aa')
+  model.select({
+    ranges: [
+      { anchor: 2, head: 0 },
+      { anchor: 6, head: 8 }
+    ],
+    main: 1
+  })
+  const search = new Search(view)
+  search.query = { text: 'aa', replacement: 'word', inSelection: true }
+  expect(search.count).toBe(2)
+  expect(search.go(1)).toBe(true)
+  expect(search.replaceAll()).toBe(2)
+  expect(model.text.toString()).toBe('word aa word aa')
+  expect(model.undo()).toBe(true)
+  expect(search.count).toBe(2)
+  search.query = { text: 'aa ', inSelection: true }
+  expect(search.count).toBe(0)
+  search.query = { text: 'aa' }
+  expect(search.count).toBe(4)
+  search.dispose()
+  view.dispose()
+})
+
+it('counts zero-width edges once, never escaping the scope or read-only mode', () => {
+  const { model, view } = createEditor('one\ntwo\nthree', { readOnly: true })
+  model.select(singleSelection(4, 7))
+  const search = new Search(view)
+  search.query = { text: '^|$', isRegex: true, inSelection: true, replacement: 'X' }
+  expect(search.count).toBe(2)
+  expect(search.replaceAll()).toBe(0)
+  expect(search.selectAll()).toBe(true)
+  expect(model.selection.ranges.map(r => r.head)).toEqual([4, 7])
+  search.dispose()
+  view.dispose()
+})
+
+it('cancels stale dense replacement work and commits the live one as a single undo', async () => {
+  vi.useFakeTimers()
+  const source = 'ab '.repeat(40000)
+  const { model, view } = createEditor(source)
+  model.select(singleSelection(0, source.length))
+  const search = new Search(view)
+  const clock = vi.spyOn(performance, 'now')
+  let tick = 0
+  clock.mockImplementation(() => (tick += 5))
+  try {
+    search.query = { text: '(a)b', isRegex: true, inSelection: true, replacement: '$1' }
+    const stale = search.replaceAll()
+    search.query = { ...search.query, replacement: '$1!' }
+    await vi.runAllTimersAsync()
+    expect(await stale).toBe(0)
+    expect(model.text.toString()).toBe(source)
+    const live = search.replaceAll()
+    await vi.runAllTimersAsync()
+    expect(await live).toBe(40000)
+    expect(model.text.toString()).toBe('a! '.repeat(40000))
+    expect(model.undo()).toBe(true)
+    expect(model.text.toString()).toBe(source)
+  } finally {
+    clock.mockRestore()
+    search.dispose()
+    view.dispose()
+  }
+})
+
+it('keeps dense disjoint scopes separate across a replacement', () => {
+  const { model, view } = createEditor('a'.repeat(800) + 'gap' + 'a'.repeat(800))
+  model.select({
+    ranges: [
+      { anchor: 0, head: 800 },
+      { anchor: 803, head: 1603 }
+    ],
+    main: 0
+  })
+  const search = new Search(view)
+  search.query = { text: 'a', inSelection: true, replacement: 'xx' }
+  expect(search.replaceAll()).toBe(1600)
+  search.query = { text: 'gap', inSelection: true }
+  expect(search.count).toBe(0)
+  search.dispose()
+  view.dispose()
+})
+
+it('replaces a word all over a large text with few changes', async () => {
+  const line = 'a word in a line of text\n'
+  const { model, view } = createEditor(line.repeat(20_000))
+  const search = new Search(view)
+  search.query = { text: 'word', replacement: 'name' }
+  let changed = 0
+  model.subscribe(({ changes }) => (changed += changes.length))
+  expect(await search.replaceAll()).toBe(20_000)
+  expect(changed).toBeLessThan(2000)
+  expect(model.text.toString()).toBe(line.replace('word', 'name').repeat(20_000))
+  search.dispose()
+  view.dispose()
+})
+
+it('keeps what replaces the text in front of a scope out of it', () => {
+  const { model, view } = createEditor('foobar')
+  model.select(singleSelection(3, 6))
+  const search = new Search(view)
+  search.query = { text: 'bar', inSelection: true }
+  const edit = (from: number, to: number, insert: string) =>
+    model.edit({ changes: [{ from, to, insert: model.text.create(insert) }] })
+  edit(0, 3, 'bar')
+  expect(search.count).toBe(1)
+  // Text that is put in at either end belongs to it.
+  edit(3, 3, 'bar')
+  edit(9, 9, 'bar')
+  expect(search.count).toBe(3)
+  search.dispose()
+  view.dispose()
+})

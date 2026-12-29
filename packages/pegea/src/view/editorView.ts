@@ -1,8 +1,8 @@
-import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
+import { FADED, INVALID, PLAIN } from '../language/tokens'
 import { LineLayout } from '../layout/lineLayout'
-import { wrapLine } from '../layout/wrap'
+import { wrapLine, type Breaks } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
-import { characterAt } from '../model/commands'
+import { characterAt, moveByCharacter, graphemes } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
 import { mapPosition } from '../model/changes'
 import type { Update } from '../model/document'
@@ -55,8 +55,8 @@ const DIGITS = 5
 const DIGITS_ON_TOUCH = 3
 /** Free space after the longest line, and around the caret when scrolling to it. */
 const COLUMN_MARGIN = 4
-/** The canvas grows in steps, so typing at the end of the longest line does not resize it. */
-const COLUMN_STEP = 32
+/** More of it while typing at the end of the longest line, so that not every key resizes the canvas. */
+const SPARE_COLUMNS = 32
 /** Lines wrap no narrower than this, so that a wide character always fits. */
 const FEWEST_COLUMNS = 4
 const CARET_WIDTH = 2
@@ -77,11 +77,15 @@ export interface EditorViewOptions {
   readonly label?: string
   readonly readOnly?: boolean
   readonly wraps?: boolean
+  /** Leave room to scroll the last line to the top. */
+  readonly scrollBeyondLastLine?: boolean
   readonly lineNumbers?: boolean
   readonly activeLine?: boolean
   readonly bracketColors?: boolean
   readonly indentGuides?: boolean
   readonly folding?: boolean
+  /** User actions only. Restoring saved folds stays silent. */
+  onFold?(line: number, folded: boolean): void
   readonly closeBrackets?: boolean
   /** Shows spaces and tabs. */
   readonly whitespace?: boolean
@@ -201,6 +205,8 @@ export class EditorView {
   private frame = 0
   private idle = 0
   private textChanged = true
+  /** Until the next frame without an edit, which gives the canvas its exact width again. */
+  private isTyping = false
   private revealCaret = false
   /** The position to show in the middle instead of the caret, or -1. */
   private revealed = -1
@@ -292,7 +298,7 @@ export class EditorView {
     this.brokenText = this.pairedText = this.scopedText = this.pair = undefined
     this.breaks = null
     this.columnGoals = undefined
-    this.revealCaret = this.isDepthKnown = false
+    this.revealCaret = this.isDepthKnown = this.isTyping = false
     this.shownOffset = NaN
     this.textChanged = this.caretMoved = true
     this.startsAt = place ?? { line: 0, offset: 0, left: 0 }
@@ -597,9 +603,9 @@ export class EditorView {
 
   private startAt(line: number, offset: number, left?: number): void {
     // The widest line may not be known yet, and the canvas has to be wide enough to scroll there.
-    if (left !== undefined)
+    if (left)
       this.rows.widen(
-        Math.ceil((left + this.width - this.gutterWidth) / this.charWidth) - COLUMN_MARGIN
+        (left + this.width - this.gutterWidth - CARET_WIDTH) / this.charWidth - COLUMN_MARGIN
       )
     this.resizeCanvas()
     this.updateColumns()
@@ -643,9 +649,10 @@ export class EditorView {
     if (!row) return Math.min(text.lineEnd(line), text.lineStart(line) + Math.round(column))
     const offset = row.measurable
       ? row.offsetOf(column - row.firstColumn, this.tabSize)
-      : this.closestOffset(row, clientX)
+      : this.closestOffset(row, clientX, clientY)
     // The end of a wrapped row is the start of the next one.
-    if (row.isWrapped && !row.endsLine && offset === row.text.length) return row.from + offset - 1
+    if (row.isWrapped && !row.endsLine && offset === row.text.length)
+      return row.from + characterAt(row.text, offset - 1)[0]
     return row.from + offset
   }
 
@@ -659,7 +666,7 @@ export class EditorView {
   labelAt(clientX: number, clientY: number): { label: Label; position: number } | undefined {
     const row = this.rowAt(clientY)
     if (!row?.labels.length) return undefined
-    const index = row.labelAt(this.columnAtX(clientX), this.tabSize)
+    const index = row.labelAt(this.columnAtX(clientX) - row.firstColumn, this.tabSize)
     if (index < 0) return undefined
     return { label: row.labels[index]!, position: row.from + row.labelOffsets[index]! }
   }
@@ -714,7 +721,7 @@ export class EditorView {
   }
 
   /** Where a line wraps, if it does. A very long one wraps at fixed columns instead. */
-  breaksOf(line: number): Int32Array | null {
+  breaksOf(line: number): Breaks | null {
     const { text } = this.model
     if (!this.columns) return null
     if (line === this.brokenLine && text === this.brokenText) return this.breaks
@@ -726,14 +733,19 @@ export class EditorView {
     const to = text.lineEnd(line)
     return (this.breaks =
       to - from > LONGEST_WHOLE_LINE
-        ? null
+        ? wrapLine(
+            text.slice(from, from + Math.min(this.columns, 2000)),
+            this.columns,
+            this.tabSize,
+            true
+          )
         : wrapLine(text.slice(from, to), this.columns, this.tabSize))
   }
 
   /** The last answer, because questions about a line come in a row. */
   private brokenLine = -1
   private brokenText: Text | undefined
-  private breaks: Int32Array | null = null
+  private breaks: Breaks | null = null
 
   /** The columns that lines wrap at, or 0. */
   get wrapColumns(): number {
@@ -751,6 +763,7 @@ export class EditorView {
       this.keepCaretsVisible(line, hidden)
     }
     this.foldsChanged(line)
+    this.options.onFold?.(line, !!layout.hiddenBelow(line))
     return true
   }
 
@@ -762,14 +775,21 @@ export class EditorView {
 
   /** Folds everything that is not inside of something else. */
   foldAll(): void {
-    const { text } = this.model
-    for (let line = 0; line < text.lines; line++) {
-      const hidden = this.layout.hiddenBelow(line) || this.foldableBelow(line)
-      if (!hidden) continue
-      this.layout.fold(line, hidden)
-      this.keepCaretsVisible(line, hidden)
+    const { layout, model } = this
+    let isChanged = false
+    for (let line = 0; line < model.text.lines; line++) {
+      let hidden = layout.hiddenBelow(line)
+      if (!hidden) {
+        hidden = this.foldableBelow(line)
+        if (!hidden) continue
+        layout.fold(line, hidden)
+        this.keepCaretsVisible(line, hidden)
+        isChanged = true
+      }
       line += hidden
     }
+    if (!isChanged) return
+    this.options.onFold?.(-1, true)
     this.rows.isOutdated = true
     this.requestRender()
   }
@@ -790,7 +810,9 @@ export class EditorView {
   }
 
   unfoldAll(): void {
+    if (!this.layout.isFolded) return
     this.layout.unfoldAll()
+    this.options.onFold?.(-1, false)
     this.rows.isOutdated = true
     this.requestRender()
   }
@@ -843,21 +865,20 @@ export class EditorView {
     return this.rows.containing(line, position - text.lineStart(line))
   }
 
-  private nodeAt({ nodes, painted }: Row, offset: number): Node | null {
-    if (nodes.length === 1) {
-      this.domOffset = offset
-      return nodes[0]!
-    }
-    let from = 0
-    for (let index = 0; index < painted.length; index++) {
-      const to = runEnd(painted.data[index]!)
-      if (offset <= to) {
-        this.domOffset = offset - from
-        return nodes[index]!
+  /** Goes by the texts in the DOM, because an IME changes them before the row is painted again. */
+  private nodeAt({ nodes, element }: Row, offset: number): Node {
+    for (const node of nodes) {
+      if (offset <= node.length) {
+        this.domOffset = offset
+        return node
       }
-      from = to
+      offset -= node.length
     }
-    return null
+    // The browser put the text into a node of its own.
+    let last: Node = element
+    while (last.lastChild) last = last.lastChild
+    this.domOffset = Math.min(offset, last.nodeValue?.length ?? 0)
+    return last
   }
 
   positionFromDom(node: Node, offset: number): number | null {
@@ -920,7 +941,10 @@ export class EditorView {
     for (const { from, insert } of changes)
       if (from < INDENT_SAMPLE && (insert.length > 1000 || (!this.indentStep && insert.lines > 1)))
         this.indentStep = -1
-    if (before !== after) this.textChanged = true
+    if (before !== after) {
+      this.textChanged = true
+      this.isTyping = this.input.focused
+    }
     this.caretMoved = true
     this.requestRender()
   }
@@ -1074,12 +1098,14 @@ export class EditorView {
   segmentOf(line: number, offset: number): number {
     if (!this.columns) return 0
     const breaks = this.breaksOf(line)
-    if (!breaks) {
-      const { text } = this.model
-      const length = text.lineEnd(line) - text.lineStart(line)
-      return length > LONGEST_WHOLE_LINE
-        ? Math.min(Math.floor(offset / this.columns), this.rowCount(line) - 1)
-        : 0
+    if (!breaks) return 0
+    if (!breaks.length) {
+      const indent = breaks.indent!
+      const segment = Math.max(
+        0,
+        Math.min(Math.floor((offset - indent) / (this.columns - indent)), this.rowCount(line) - 1)
+      )
+      return segment && this.segmentStart(line, segment) > offset ? segment - 1 : segment
     }
     let segment = 0
     while (segment < breaks.length && breaks[segment]! <= offset) segment++
@@ -1090,17 +1116,28 @@ export class EditorView {
   segmentStart(line: number, segment: number): number {
     if (!segment) return 0
     const breaks = this.breaksOf(line)
-    const start = breaks ? breaks[segment - 1] : this.columns ? segment * this.columns : undefined
-    const length = this.model.text.lineEnd(line) - this.model.text.lineStart(line)
-    return Math.min(start ?? length, length)
+    const { text } = this.model
+    const from = text.lineStart(line)
+    const length = text.lineEnd(line) - from
+    if (!breaks || breaks.length) return breaks?.[segment - 1] ?? length
+    const start = segment * this.columns - (segment - 1) * breaks.indent!
+    if (start >= length) return length
+    return start + Number(text.slice(from + start - 1, from + start + 1).codePointAt(0)! > 65535)
   }
 
   private rowCount(line: number): number {
     const breaks = this.breaksOf(line)
-    if (breaks) return breaks.length + 1
+    if (!breaks) return 1
+    if (breaks.length) return breaks.length + 1
     const { text } = this.model
-    const length = text.lineEnd(line) - text.lineStart(line)
-    return length > LONGEST_WHOLE_LINE ? Math.ceil(length / this.columns) : 1
+    const indent = breaks.indent!
+    const count = Math.ceil(
+      (text.lineEnd(line) - text.lineStart(line) - indent) / (this.columns - indent)
+    )
+    return count > 1 &&
+      this.segmentStart(line, count - 1) === text.lineEnd(line) - text.lineStart(line)
+      ? count - 1
+      : count
   }
 
   private planRow(
@@ -1186,7 +1223,7 @@ export class EditorView {
     if (this.caretMoved || !this.input.focused) this.blink()
     this.drawSurface()
     if (this.caretMoved) this.input.syncSelection()
-    this.caretMoved = false
+    this.caretMoved = this.isTyping = false
     this.scrollListeners.forEach(listener => listener())
     options.onRender?.(performance.now() - start)
   }
@@ -1273,12 +1310,25 @@ export class EditorView {
         for (const layer of this.layers) layer.style.left = left
       }
     }
-    const columns = Math.ceil(this.rows.widestColumn / COLUMN_STEP) * COLUMN_STEP + COLUMN_MARGIN
-    const top = this.vertical.resize(this.layout.height, this.height)
-    const left = this.horizontal.resize(
-      this.options.wraps ? 0 : Math.ceil(columns * this.charWidth) + this.gutterWidth,
-      this.width
+    // Nothing to scroll sideways while the longest line and the caret behind it fit.
+    let across = this.gutterWidth + Math.ceil(this.rows.widestColumn * this.charWidth) + CARET_WIDTH
+    if (this.options.wraps || across <= this.width) across = 0
+    else {
+      across += COLUMN_MARGIN * this.charWidth
+      const spare = SPARE_COLUMNS * this.charWidth
+      if (this.isTyping && this.canvasWidth !== across)
+        across =
+          this.canvasWidth > across && this.canvasWidth <= across + spare
+            ? this.canvasWidth
+            : across + spare
+      across = Math.ceil(across)
+    }
+    const top = this.vertical.resize(
+      this.layout.height +
+        (this.options.scrollBeyondLastLine ? Math.max(0, this.height - this.lineHeight) : 0),
+      this.height
     )
+    const left = this.horizontal.resize(across, this.width)
     const height = this.vertical.elementSize
     const width = this.horizontal.elementSize
     if (this.canvasHeight !== height) this.canvas.style.height = `${(this.canvasHeight = height)}px`
@@ -1488,6 +1538,22 @@ export class EditorView {
       const start = Math.max(from, row.from)
       const end = Math.min(to, rowTo)
       if (end < start) continue
+      if (row.isJoined && end > start) {
+        const range = this.shapedRange(row, start - row.from)
+        range.setEnd(this.nodeAt(row, end - row.from), this.domOffset)
+        const left = this.content.getBoundingClientRect().left
+        for (const rect of range.getClientRects())
+          if (rect.width) boxes.place(paint, rect.left - left, row.top + offset, rect.width, height)
+        if (showsBreaks && to > rowTo && row.endsLine)
+          boxes.place(
+            paint,
+            this.xOf(row, row.text.length),
+            row.top + offset,
+            this.charWidth / 2,
+            height
+          )
+        continue
+      }
       const x1 = this.xOf(row, start - row.from, true)
       let x2 = end > start ? this.xOf(row, end - row.from) : x1
       // Shows that the line break is selected too.
@@ -1743,7 +1809,10 @@ export class EditorView {
       this.caretShownAt = performance.now()
       this.showCaret(!this.isCaretShown)
       // Nothing else changed, unless a frame is on its way already.
-      if (!this.frame) this.drawSurface()
+      if (!this.frame) {
+        this.resizeCanvas()
+        this.drawSurface()
+      }
     }
     this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }
@@ -1762,21 +1831,77 @@ export class EditorView {
     const start = row.firstColumn * this.charWidth
     if (!row.measurable && this.surface && !row.isDomDrawn)
       return start + this.surface.xOf(row, offset) - this.horizontal.base
+    if (row.isJoined)
+      return (
+        this.shapedRange(row, offset).getBoundingClientRect().left -
+        this.content.getBoundingClientRect().left
+      )
     if (!row.measurable && offset) {
       const range = document.createRange()
-      const node = this.nodeAt(row, offset)
-      if (node) {
-        range.setStart(row.element, 0)
-        range.setEnd(node, this.domOffset)
-        return row.left + range.getBoundingClientRect().width
-      }
+      range.setStart(row.element, 0)
+      range.setEnd(this.nodeAt(row, offset), this.domOffset)
+      return row.left + range.getBoundingClientRect().width
     }
     const column = row.columnOf(offset, this.tabSize, behind)
     return start + column * this.charWidth - this.horizontal.base
   }
 
+  private shapedRange(row: Row, offset: number) {
+    const range = document.createRange()
+    range.setStart(this.nodeAt(row, offset), this.domOffset)
+    return range
+  }
+
+  /** Visual movement only affects arrows. Deletion still follows logical order. */
+  adjacent(position: number, direction: -1 | 1): number {
+    const row = this.rowOf(position)
+    if (!row?.isJoined || row.stale || position < row.from || position > row.from + row.text.length)
+      return moveByCharacter(this.model.text, position, direction)
+    const x = this.shapedRange(row, position - row.from).getBoundingClientRect().left
+    const offset = this.visualOffset(row, x, direction)
+    return offset < 0
+      ? moveByCharacter(
+          this.model.text,
+          row.from + (direction < 0 ? 0 : row.text.length),
+          direction
+        )
+      : row.from + offset
+  }
+
+  /** The positions of mixed runs need not increase from left to right. */
+  private visualOffset(row: Row, x: number, direction = 0) {
+    let best = Infinity
+    let offset = -1
+    const range = document.createRange()
+    let base = 0,
+      pos = 0
+    const segments = graphemes(row.text)
+    for (const node of row.nodes) {
+      while (pos <= base + node.length) {
+        const at = pos - base
+        range.setStart(node, at)
+        range.collapse(true)
+        const delta = range.getBoundingClientRect().left - x
+        if ((!direction || delta * direction > 0) && Math.abs(delta) < best) {
+          best = Math.abs(delta)
+          offset = pos
+        }
+        if (pos === row.text.length) return offset
+        pos += segments.containing(pos)!.segment.length
+      }
+      base += node.length
+    }
+    return offset
+  }
+
   /** Finds the offset in a row by measuring, for text whose characters differ in width. */
-  private closestOffset(row: Row, clientX: number): number {
+  private closestOffset(row: Row, clientX: number, clientY: number): number {
+    if (row.isJoined) {
+      const hit = document.caretPositionFromPoint?.(clientX, clientY)
+      if (hit && this.rows.holding(hit.offsetNode) === row)
+        return this.positionFromDom(hit.offsetNode, hit.offset)! - row.from
+      return this.visualOffset(row, clientX)
+    }
     const x = clientX - this.content.getBoundingClientRect().left
     let low = 0
     let high = row.text.length

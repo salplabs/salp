@@ -1,3 +1,4 @@
+import { announce } from '@salpland/ui'
 import {
   isCaret,
   mainRange,
@@ -374,8 +375,16 @@ export class LanguageCommands {
     const range = mainRange(model.selection)
     const problem = file && this.client!.diagnostics.of(file).next(rangeFrom(range), direction)
     if (!problem) return false
-    this.editor.goTo(problem.from, problem.to)
+    this.visitProblem(problem)
     return true
+  }
+
+  private visitProblem({ from, to, diagnostic }: import('@salpland/pegea-lsp').Problem): void {
+    this.editor.goTo(from, to)
+    const { line, character } = positionOf(this.editor.model.text, from)
+    const { message, severity = 1 } = diagnostic
+    const detail = typeof message === 'string' ? message : message.value
+    announce(`Line ${line + 1}, column ${character + 1}, ${SEVERITIES[severity - 1]}. ${detail}`)
   }
 
   showProblems(): void {
@@ -413,7 +422,7 @@ export class LanguageCommands {
           detail: source ? `${source} · ${place}` : place,
           severity: name,
           icon: SEVERITY_ICONS[name],
-          run: () => this.editor.goTo(from, to),
+          run: () => this.visitProblem({ from, to, diagnostic }),
           ...(this.canFix && {
             actions: [{ title: 'Quick fix', run: () => this.quickFix(from, to) }]
           })

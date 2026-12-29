@@ -99,3 +99,18 @@ it('wraps at the end of words', () => {
   expect(rows('a bcdefgh', 4)).toEqual(['a ', 'bcde', 'fgh'])
   expect(rows('abcd😀😀', 7)).toEqual(['abcd😀', '😀'])
 })
+
+it('restores nested folds after resizing without saving wrap measurements', () => {
+  const layout = new LineLayout(20, 50)
+  layout.setRows(5, 3)
+  layout.fold(4, 4)
+  layout.fold(1, 12)
+  layout.fold(21, 3)
+  layout.reset(15)
+  expect(layout.hiddenBelow(1)).toBe(12)
+  layout.unfold(1)
+  expect(layout.hiddenBelow(4)).toBe(4)
+  layout.unfold(4)
+  expect(layout.rowsOf(5)).toBe(1)
+  expect(layout.hiddenBelow(21)).toBe(3)
+})

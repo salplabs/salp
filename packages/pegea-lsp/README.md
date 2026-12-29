@@ -22,3 +22,12 @@ const features = client.attach(view, uri, languageId)
 ## Limits
 
 Tests fail when the client reaches 21.5 KB compressed, or when filtering 5,000 suggestions takes 0.7 ms. What shows Markdown is not part of that. It loads with the first text to show.
+
+Translation hints follow the visible rows with up to 60 lines of context. Each request covers
+at most 170 lines and 65,536 UTF-16 units. Folded gaps split the request into consecutive
+windows, with one active call. A scroll outside the window cancels it. The client publishes
+up to 512 hints and 65,536 units of text and tooltips together after all windows arrive.
+The document color request stays independent because it has no range.
+For dense replies conversion examines at most 4,096 hints per window and 128 parts
+per label. Labels clear when a file crosses the four-million-unit server cutoff.
+Run `node bench/hints.mjs` to measure publication and retained heap in Chromium.

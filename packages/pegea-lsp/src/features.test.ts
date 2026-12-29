@@ -5,6 +5,7 @@ import {
   EditorView,
   mainRange,
   MarkBuffer,
+  type MarkSet,
   plainText,
   singleSelection,
   typeText
@@ -596,4 +597,178 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
   view.scrollToLine(50)
   view.flush()
   expect(popup.isConnected && !popup.hidden).toBe(false)
+})
+
+it('bounds translation windows, cancels obsolete scrolls and leaves swatches alone', async () => {
+  const { server, view } = await open('entry\n'.repeat(5000), {
+    caret: 0,
+    capabilities: { colorProvider: true }
+  })
+  const method = 'textDocument/inlayHint'
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.line).toBeLessThan(170)
+  view.scrollToLine(1200)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  const range = server.last(method).range
+  expect(range.start.line).toBeGreaterThan(1100)
+  expect(range.end.line - range.start.line).toBeLessThan(170)
+  expect(server.methods().filter(m => m === 'textDocument/documentColor')).toHaveLength(1)
+  expect(server.methods()).toContain('$/cancelRequest')
+  server.answer(
+    method,
+    Array.from({ length: 1000 }, (_, i) => ({
+      position: { line: 1200, character: i % 4 },
+      label: 'hello'
+    }))
+  )
+  await vi.advanceTimersByTimeAsync(20)
+  expect(view.rows.labels[0]!.length).toBe(512)
+})
+
+it('keeps huge folded gaps and clipped tails out of translation requests', async () => {
+  const { server, view } = await open('a\n'.repeat(5000) + 'x'.repeat(100000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  view.fold(0, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.line).toBe(0)
+  server.answer(method, [{ position: { line: 0, character: 0 }, label: 'first' }])
+  await vi.advanceTimersByTimeAsync(5)
+  expect(server.last(method).range.start.line).toBe(4901)
+  server.answer(method, [{ position: { line: 4901, character: 0 }, label: 'last' }])
+  await vi.advanceTimersByTimeAsync(5)
+  expect(view.rows.labels[0]!.labels.map(l => l.text)).toEqual([' first', ' last'])
+  view.scrollToLine(5000)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.character).toBeLessThanOrEqual(65536)
+})
+
+it('bounds retained translation text across labels and tooltips', async () => {
+  const { server, view } = await open('entry')
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer('textDocument/inlayHint', [
+    { position: { line: 0, character: 2 }, label: 'a'.repeat(50000), tooltip: 'b'.repeat(50000) }
+  ])
+  await vi.advanceTimersByTimeAsync(30)
+  const label = view.rows.labels[0]!.labels[0]!
+  expect(label.text.length + label.title!.length).toBe(65536)
+})
+
+it('drops mapped labels once a file grows past the server limit', async () => {
+  const { model, server, view, features } = await open('entry', { caret: 0 })
+  await vi.advanceTimersByTimeAsync(60)
+  const method = 'textDocument/inlayHint'
+  server.answer(method, [{ position: { line: 0, character: 2 }, label: 'hi' }])
+  await vi.advanceTimersByTimeAsync(20)
+  expect(view.rows.labels[0]!.length).toBe(1)
+  model.edit({ changes: [{ from: 5, to: 5, insert: model.text.create('x'.repeat(4_000_000)) }] })
+  await vi.advanceTimersByTimeAsync(450)
+  expect(view.rows.labels[0]!.length).toBe(0)
+  features.dispose()
+  view.dispose()
+  model.dispose()
+})
+
+it('does not ask again for lines that only wrap while they scroll into view', async () => {
+  const { server, view } = await open('word '.repeat(60).concat('\n').repeat(400), { caret: 0 })
+  view.setOptions({ wraps: true })
+  view.flush()
+  const asked = () => server.methods().filter(m => m === 'textDocument/inlayHint').length
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer('textDocument/inlayHint', [])
+  await vi.advanceTimersByTimeAsync(20)
+  const before = asked()
+  for (let line = 5; line <= 30; line += 5) {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(60)
+  }
+  expect(asked()).toBe(before)
+})
+
+it('asks for lines that come back when they are unfolded', async () => {
+  const { server, view } = await open('a\n'.repeat(5000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  view.fold(0, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer(method, [])
+  await vi.advanceTimersByTimeAsync(5)
+  server.answer(method, [])
+  await vi.advanceTimersByTimeAsync(20)
+  view.unfoldAll()
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.start.line).toBe(0)
+  expect(server.last(method).range.end.line).toBeGreaterThan(20)
+})
+
+it('keeps the colors on both sides of a fold when there are too many', async () => {
+  const { server, view, features } = await open('a\n'.repeat(5000), {
+    languageId: 'javascript',
+    caret: 0
+  })
+  const method = 'textDocument/semanticTokens/range'
+  const { colors } = (features as unknown as { colors: { colors: MarkSet } }).colors
+  // Colors of lines that were visible before.
+  const old = Array.from({ length: 4000 }, (_, index) => 2 * (index + 500))
+  const starts = Int32Array.from([...old, ...old, ...old].toSorted((a, b) => a - b)).subarray(
+    0,
+    9960
+  )
+  colors.set(
+    starts,
+    starts.map(from => from + 1),
+    starts.map(() => 1)
+  )
+  view.fold(1, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  const { line } = server.last(method).range.end
+  expect(line).toBe(1)
+  server.answer(method, { data: [0, 0, 1, 0, 0] })
+  await vi.advanceTimersByTimeAsync(5)
+  const many = Array.from({ length: 60 }, (_, index) => [index ? 1 : 4902, 0, 1, 0, 0]).flat()
+  server.answer(method, { data: many })
+  await vi.advanceTimersByTimeAsync(20)
+  const found = new MarkBuffer()
+  colors.collect(0, 2, found)
+  expect(found.length).toBe(1)
+})
+
+it('asks again for hints that there was no room for', async () => {
+  const { server, view } = await open('entry\n'.repeat(5000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  const asked = () => server.methods().filter(name => name === method).length
+  await vi.advanceTimersByTimeAsync(60)
+  const answer = async (perLine: number) => {
+    const { start, end } = server.last(method).range
+    const hints = Array.from({ length: (end.line - start.line) * perLine }, (_, index) => ({
+      position: { line: start.line + Math.floor(index / perLine), character: index % perLine },
+      label: 'hi'
+    }))
+    server.answer(method, hints)
+    await vi.advanceTimersByTimeAsync(60)
+  }
+  const scrollTo = async (line: number) => {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  await answer(1)
+  let before = asked()
+  await scrollTo(20)
+  expect(asked()).toBe(before)
+  await scrollTo(1000)
+  await answer(5)
+  before = asked()
+  // Without scrolling, there is nothing more to ask for.
+  view.flush()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(asked()).toBe(before)
+  await scrollTo(1030)
+  expect(asked()).toBe(before + 1)
 })

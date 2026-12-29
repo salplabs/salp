@@ -9,21 +9,8 @@ import {
   selectAll,
   simplifySelection
 } from '../model/commands'
-import {
-  bracketPair,
-  caretsAtLineEnds,
-  commentBlocks,
-  commentLines,
-  copyLines,
-  deleteLines,
-  indentSelection,
-  moveLines,
-  selectLines,
-  splitLine,
-  transposeCharacters
-} from '../model/lineCommands'
+import { bracketPair, indentSelection, splitLine, transposeCharacters } from '../model/lineCommands'
 import { insertNewline } from '../model/newline'
-import { selectAllOccurrences, selectNextOccurrence } from '../model/occurrences'
 import {
   createSelection,
   isCaret,
@@ -60,10 +47,10 @@ export const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 
 const byCharacter =
   (direction: -1 | 1): Command =>
-  ({ model }, extend) =>
-    moveSelection(model, extend, range =>
+  (view, extend) =>
+    moveSelection(view.model, extend, range =>
       extend || isCaret(range)
-        ? moveByCharacter(model.text, range.head, direction)
+        ? view.adjacent(range.head, direction)
         : direction < 0
           ? rangeFrom(range)
           : rangeTo(range)
@@ -153,19 +140,6 @@ const indent = (isOutdent: boolean | undefined, always: boolean) =>
 
 /** Commands that an application can offer in menus and give other keys. */
 export const editorCommands = {
-  toggleComment: editing(({ model }) => commentLines(model, 'toggle')),
-  toggleBlockComment: editing(({ model }) => commentBlocks(model)),
-  addLineComment: editing(({ model }) => commentLines(model, 'add')),
-  removeLineComment: editing(({ model }) => commentLines(model, 'remove')),
-  deleteLine: editing(({ model }) => deleteLines(model)),
-  moveLineUp: editing(({ model }) => moveLines(model, -1)),
-  moveLineDown: editing(({ model }) => moveLines(model, 1)),
-  copyLineUp: editing(({ model }) => copyLines(model, -1)),
-  copyLineDown: editing(({ model }) => copyLines(model, 1)),
-  selectLine: ({ model }) => selectLines(model),
-  selectNextOccurrence: ({ model }) => selectNextOccurrence(model),
-  selectAllOccurrences: ({ model }) => selectAllOccurrences(model),
-  cursorAtLineEnds: ({ model }) => caretsAtLineEnds(model),
   indent: indent(false, true),
   outdent: indent(true, true),
   fold: setFold(true),

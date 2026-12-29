@@ -16,6 +16,11 @@ import {
 const WINDOW = 256
 
 let segmenter: Intl.Segmenter | undefined
+export function graphemes(line: string) {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  return segmenter.segment(line)
+}
+
 const PLAIN = /^[\x20-\x7e]*$/
 const SPACE = /\s/
 const LETTER = /[\p{L}\p{N}\p{M}_]/u
@@ -31,9 +36,7 @@ export function moveByCharacter(text: Text, position: number, direction: -1 | 1)
   const char = direction < 0 ? nearby.at(-1)! : nearby[0]!
   if (char === '\n' || PLAIN.test(direction < 0 ? nearby.slice(-2) : nearby.slice(0, 2)))
     return position + direction
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  const segments = [...segmenter.segment(nearby)]
-  const { length } = segments.at(direction < 0 ? -1 : 0)!.segment
+  const { length } = graphemes(nearby).containing(direction < 0 ? nearby.length - 1 : 0)!.segment
   return position + direction * length
 }
 
@@ -41,8 +44,7 @@ export function moveByCharacter(text: Text, position: number, direction: -1 | 1)
 export function characterAt(line: string, offset: number): [from: number, to: number] {
   if (offset >= line.length) return [line.length, line.length]
   if (PLAIN.test(line.slice(offset, offset + 2))) return [offset, offset + 1]
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  const { index, segment } = segmenter.segment(line).containing(offset)!
+  const { index, segment } = graphemes(line).containing(offset)!
   return [index, index + segment.length]
 }
 

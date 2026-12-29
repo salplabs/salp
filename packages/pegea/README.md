@@ -56,7 +56,7 @@ Without WebGPU, the DOM draws the same editor. [WebGPU and the DOM](docs/webgpu.
 - **Made to be extended.** Put [highlights, hints or whole blocks](docs/decorations.md) between the lines. They move along as the text changes.
 - **Nothing else to install.** Pegea has no dependencies.
 
-Two things to know: text that runs from right to left isn't supported yet. And if you use a screen reader, turn off **GPU rendering** in Salp's settings, so it can read more than the current line.
+The browser shapes mixed Arabic, Hebrew and Latin rows, even with WebGPU enabled. At a change in direction two insertion points can share the same screen position. If you use a screen reader, enable **Screen reader mode** in Settings → Editor before opening a file. This keeps visible rows in the DOM.
 
 ## Try it
 
@@ -82,3 +82,52 @@ drawWithGpu(view) // Leave this out to draw with the DOM.
 ```
 
 Want to make it even faster? [Speed and limits](docs/speed.md) shows how we measure, and which limits a change has to keep.
+
+### Define a language
+
+Import `defineLanguage` from `@salpland/pegea/lexer`. Compile once, then reuse the
+language across documents. The editor does not import the builder.
+
+```ts
+import { defineLanguage, FUNCTION, PROPERTY } from '@salpland/pegea/lexer'
+
+const shader = defineLanguage({
+  name: 'Shader',
+  comments: { line: '//', block: ['/*', '*/'] },
+  brackets: '{}[]()',
+  types: 'float vec3 vec4',
+  keywords: 'uniform void return',
+  numbers: true,
+  wordRole(text, from, to, before, after) {
+    return after === 40 ? FUNCTION : before === 46 ? PROPERTY : 0
+  }
+})
+```
+
+`manifestLanguage(name, data)` validates JSON and rejects callbacks. Only trusted
+application code may supply `wordRole` or `triggers`. A trigger is keyed by one
+ASCII character, adds runs with `runs.add(from, end, role)` and returns the first
+unconsumed UTF-16 offset. It must advance within the line and respect structural
+delimiters. See [the examples](src/lexer/examples.ts) and [the data fields](src/lexer/spec.ts).
+Use `verifyLanguage(language, [{ source, tokens, brackets }])` from
+`@salpland/pegea/lexer/test` with independent examples. It checks the table, tree,
+brackets and token cuts against each other and reports the first disagreement.
+
+The tree composes up to nine states in one integer. Over-budget grammars fail at
+definition. Nesting, interpolation and regex literals require a hand-written
+`Language`. The low-level kit exports word scanners, roles, run readers,
+`TokenRuns`, `BracketList`, types and `withContext`. Table storage and shared
+scratch state remain internal. At a cut, supply the document and line part to
+`tokenize` as the view does. Structural state is exact. Word and key lookaround
+extends 256 UTF-16 units on each side so one enormous line cannot stall scrolling.
+Longer unresolved context can use the general name or string color.
+
+Run `node bench/geometry.mjs` for the phone-width mixed-script checks and
+`node bench/lexer.mjs [--dom] [--molang] [--rounds=5]` to alternate fresh browsers
+between hand-written and compiled lexers. The latter prints individual samples,
+including probe-adjusted times, retained heap and heap after closing.
+It also checks the state at the end of a 50,000-line script after inserting a
+comment opener at the start. The 95th percentile of 101 edits must stay under
+or at 1 ms. For the standard suite, `node bench/browser.mjs --samples` prints
+each browser's load, raw and probe-adjusted results, including the distribution
+of 300 scroll frames. Pass `--dom` to test without WebGPU.

@@ -5,8 +5,12 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./commands": "./src/commands.ts",
     "./document": "./src/document.ts",
     "./languages": "./src/language/index.ts",
+    "./lexer": "./src/lexer/index.ts",
+    "./lexer/spec": "./src/lexer/spec.ts",
+    "./lexer/test": "./src/lexer/test.ts",
     "./files": "./src/files/files.ts",
     "./features": "./src/features/index.ts",
     "./diff": "./src/diff/index.ts",

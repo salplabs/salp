@@ -49,11 +49,20 @@ export class Search {
   private pending = new MarkBuffer()
   private timer: ReturnType<typeof setTimeout> | undefined
   private readonly cleanups: (() => void)[]
+  private readonly scopes: { from: number; to: number }[] = []
+  get hasSelection(): boolean {
+    return this.scopes.length > 0
+  }
   private current: SearchQuery = { text: '' }
   /** Called when there are more or fewer matches, or another one is selected. */
   onChange: (() => void) | undefined
 
   constructor(private readonly view: EditorView) {
+    for (const range of view.model.selection.ranges) {
+      const from = rangeFrom(range),
+        to = rangeTo(range)
+      if (from < to) this.scopes.push({ from, to })
+    }
     this.cleanups = [
       view.showMarks(this.matches),
       view.showMarks(this.selected),
@@ -74,10 +83,11 @@ export class Search {
   set query(query: SearchQuery) {
     const old = this.current
     this.current = query
-    this.matcher = new Matcher(query)
+    this.matcher = new Matcher(query, query.inSelection ? this.scopes : undefined)
     // The replacement does not change what is found.
     if (
       old.text === query.text &&
+      !old.inSelection === !query.inSelection &&
       !old.isRegex === !query.isRegex &&
       !old.matchesCase === !query.matchesCase &&
       !old.wholeWord === !query.wholeWord
@@ -119,6 +129,7 @@ export class Search {
   }
 
   dispose(): void {
+    this.replacement++
     clearTimeout(this.timer)
     this.near.dispose()
     for (const cleanup of this.cleanups) cleanup()
@@ -155,27 +166,65 @@ export class Search {
     return true
   }
 
-  /** Replaces every match, which can be undone at once. Returns how many there were. */
-  replaceAll(): number {
+  private replacement = 0
+
+  /** Large replacements prepare in slices and publish one undoable edit. */
+  replaceAll(): number | Promise<number> {
     const { model, options } = this.view
-    if (options.readOnly || this.matcher.isEmpty) return 0
+    const { matcher } = this
+    if (options.readOnly || matcher.isEmpty) return 0
     const { text } = model
+    const job = ++this.replacement
     const all = new MarkBuffer()
     const inserts: string[] = []
-    this.matcher.find(text, 0, text.length + 1, all, inserts)
     const changes: Change[] = []
-    const joinsNear = all.length > FEW_REPLACEMENTS
-    for (let index = 0; index < all.length;) {
-      const from = all.from[index]!
-      let to = all.to[index]!
-      let insert = inserts[index++]!
-      while (joinsNear && index < all.length && all.from[index]! - to < NEAR) {
-        insert += text.slice(to, all.from[index]!) + inserts[index]!
-        to = all.to[index++]!
-      }
-      changes.push({ from, to, insert: text.create(insert) })
+    let scope = 0,
+      cursor = 0,
+      count = 0
+    const step = (): number | Promise<number> => {
+      if (
+        this.replacement !== job ||
+        this.matcher !== matcher ||
+        this.view.model !== model ||
+        model.text !== text ||
+        this.view.options.readOnly
+      )
+        return 0
+      const end = performance.now() + 2
+      do {
+        all.clear()
+        inserts.length = 0
+        cursor = matcher.find(
+          text,
+          cursor,
+          text.length <= WINDOW ? text.length + 1 : cursor + 8192,
+          all,
+          inserts
+        )
+        count += all.length
+        const joinsNear = count > FEW_REPLACEMENTS
+        for (let index = 0; index < all.length;) {
+          const from = all.from[index]!
+          while (this.current.inSelection && this.scopes[scope]!.to < from) scope++
+          const boundary = this.current.inSelection ? this.scopes[scope]!.to : text.length
+          let to = all.to[index]!
+          let insert = inserts[index++]!
+          while (
+            joinsNear &&
+            index < all.length &&
+            all.from[index]! < boundary &&
+            all.from[index]! - to < NEAR
+          ) {
+            insert += text.slice(to, all.from[index]!) + inserts[index]!
+            to = all.to[index++]!
+          }
+          changes.push({ from, to, insert: text.create(insert) })
+        }
+        if (cursor > text.length) return changes.length && model.edit({ changes }) ? count : 0
+      } while (performance.now() < end)
+      return new Promise<void>(resolve => setTimeout(resolve)).then(step)
     }
-    return changes.length && model.edit({ changes }) ? all.length : 0
+    return step()
   }
 
   selectAll(): boolean {
@@ -298,6 +347,27 @@ export class Search {
   }
 
   private updated({ before, after, changes }: Update): void {
+    if (changes.length && this.scopes.length) {
+      // Both lists are sorted. Map the endpoints in a single pass, even on replace-all.
+      let i = 0,
+        shift = 0
+      const map = (point: number, right: boolean) => {
+        while (i < changes.length) {
+          const change = changes[i]!
+          if (change.from > point || (change.from === point && change.to > point)) break
+          // Of what ends at the start of a scope, only text put in right there becomes part of it.
+          if (change.to > point || (!right && change.from === point))
+            return change.from + shift + (right ? change.insert.length : 0)
+          shift += change.insert.length + change.from - change.to
+          i++
+        }
+        return point + shift
+      }
+      for (const scope of this.scopes) {
+        scope.from = map(scope.from, false)
+        scope.to = map(scope.to, true)
+      }
+    }
     if (this.matcher.isEmpty) return
     if (!changes.length) {
       if (before === after) this.changed()
