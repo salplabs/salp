@@ -25,13 +25,14 @@ _One graph with 4,788 cards, drawn with WebGPU. The blue frame on the small map 
 ## Fast, however large it gets
 
 A 120 Hz screen gives the whole application 8.33 ms per frame. With 4,800 cards
-and 7,680 wires, the graph uses **1.95 MB of JS heap and backing storage** with
-WebGPU and 1.697 MB with the DOM. Both renderers together download in **24.8 KiB gzip**.
+and 7,680 wires, the graph uses **1.83 MB of JS heap and backing storage** with
+WebGPU and 1.58 MB with the DOM. Both renderers together download in **24.7 KiB gzip**.
 
-On one Mac, a pan took 0.16 ms of main-thread work and 0.72 ms on the GPU at
-normal zoom. With every card and the minimap on screen, the GPU took 3.47 ms.
-The DOM fallback took 15.5 ms of main-thread work in that full overview. Cold
-opens also remain over budget. See the [measurements and limitations](docs/how-it-works.md#what-changed-on-the-4800-card-graph)
+On one Mac, a pan took 0.34 ms of main-thread work and 0.66 ms of GPU work at
+normal zoom. With every card and the minimap on screen, the GPU took 3.21 ms.
+The DOM fallback took 4.28 ms of main-thread work per frame in that overview.
+Cold opens, entering the overview and some longer pan steps still exceed a frame.
+See the [measurements and limitations](docs/how-it-works.md#what-changed-on-the-4800-card-graph)
 for the fixtures, run counts and before/after results.
 
 ## It only works on what changed
