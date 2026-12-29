@@ -29,7 +29,8 @@ export const EDITOR_WORKFLOWS: readonly {
   {
     value: 'balanced',
     label: 'Hybrid',
-    description: 'Studios for models, particles and dialogue. Text for everything else.',
+    description:
+      'Studios for models, particles and dialogue. Text for everything else, or settings on a phone.',
     icon: 'scale'
   },
   {
@@ -220,8 +221,15 @@ export function selectedEditor(
 export function defaultEditorFor(
   target: FileOpenTarget,
   workflow: EditorWorkflow,
-  overrides = editorDefaultsStore().snapshot()
+  overrides = editorDefaultsStore().snapshot(),
+  isPhone = isPhoneScreen()
 ): string | undefined {
   const entry = editorCategoryFor(target)
-  return entry ? selectedEditor(entry, workflow, overrides) : undefined
+  const editor = entry && selectedEditor(entry, workflow, overrides)
+  // Hybrid has text where text is quicker, and with a thumb on glass it isn't.
+  return isPhone && workflow === 'balanced' && editor === TEXT_EDITOR ? 'json-form' : editor
 }
+
+const isPhoneScreen = () =>
+  typeof window !== 'undefined' &&
+  !!window.matchMedia?.('(pointer: coarse) and (max-width: 767px)').matches
