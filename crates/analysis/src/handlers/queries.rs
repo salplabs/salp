@@ -60,16 +60,34 @@ impl Analysis {
         recursive: bool,
         skip_validation: bool,
     ) -> Vec<Option<Arc<crate::JsonEditorModel>>> {
-        let Ok(mut job) =
+        self.json_editor_models_without(uri, pointers, recursive, skip_validation, None)
+            .models
+    }
+
+    /// The same without the models whose shapes a client has.
+    pub fn json_editor_models_without(
+        &self,
+        uri: &str,
+        pointers: &[String],
+        recursive: bool,
+        skip_validation: bool,
+        known: Option<Vec<String>>,
+    ) -> crate::JsonEditorModels {
+        let nothing = || crate::JsonEditorModels {
+            models: vec![None; pointers.len()],
+            shapes: Vec::new(),
+        };
+        let Ok(job) =
             self.prepare_json_editor_models(uri, pointers.to_vec(), recursive, skip_validation)
         else {
-            return vec![None; pointers.len()];
+            return nothing();
         };
+        let mut job = job.without_known(known);
         loop {
             match job.run_next() {
                 Ok(true) => {}
-                Ok(false) => return job.into_models(),
-                Err(_) => return vec![None; pointers.len()],
+                Ok(false) => return job.into_answer(),
+                Err(_) => return nothing(),
             }
         }
     }

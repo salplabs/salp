@@ -58,7 +58,7 @@ pub use analysis::{Analysis, DocumentInfo, SweepInputs};
 pub use batch::{LintJobs, ProjectDiagnostics};
 pub use completion::CompletionOrigin;
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
-pub use editor_models::{JsonEditorModelError, JsonEditorModelJob};
+pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};
 pub use findings::{
     FileFindings, Finding, FindingContext, FindingEdit, FindingFix, FindingRelated, Severity,
 };
