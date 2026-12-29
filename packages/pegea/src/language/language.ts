@@ -3,6 +3,13 @@ import type { Replacement, SelectionRange } from '../model/selection'
 import type { Text } from '../text/text'
 import type { TokenRuns } from './tokens'
 
+/** Location of the rendered substring in its logical line and document. */
+export interface LinePart {
+  readonly start: number
+  readonly length: number
+  readonly from: number
+}
+
 export interface Language extends Lexer {
   readonly name: string
   readonly lineComment?: string
@@ -22,7 +29,7 @@ export interface Language extends Lexer {
    * be in the middle of a token. Returns the state at the start of the next line, provided that the
    * part goes to the end of its line.
    */
-  tokenize(text: string, state: number, runs: TokenRuns): number
+  tokenize(text: string, state: number, runs: TokenRuns, document?: Text, part?: LinePart): number
 }
 
 export const plainText: Language = {

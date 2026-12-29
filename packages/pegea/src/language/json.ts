@@ -1,3 +1,4 @@
+import { withContext } from './context'
 import type { Language } from './language'
 import { createTableLexer } from './table'
 import { COMMENT, KEYWORD, NUMBER, PROPERTY, STRING, type TokenRuns } from './tokens'
@@ -126,7 +127,7 @@ export const json: Language = {
   lineComment: '//',
   blockComment: ['/*', '*/'],
   pairs: '{}[]""',
-  tokenize
+  tokenize: withContext(tokenize)
 }
 
 /** The state after `text`, for tests and callers without a text tree. */

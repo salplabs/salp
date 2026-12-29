@@ -189,3 +189,26 @@ it.each([javascript, json, molang, mcfunction, lang])('agrees with itself: $name
       )
   }
 })
+
+it.each([
+  [molang, 'math.sin(1)'],
+  [json, '"minecraft:entity" : true']
+] as const)('keeps context on either side of every $name cut', (language, source) => {
+  const text = Text.of(source, language)
+  function roles(start: number, end: number) {
+    const runs = new TokenRuns()
+    language.tokenize(source.slice(start, end), text.stateAt(start), runs, text, {
+      from: start,
+      start,
+      length: text.length
+    })
+    runs.finish(end - start)
+    const result: number[] = []
+    for (const run of runs.data.subarray(0, runs.length))
+      while (result.length < runEnd(run)) result.push(runRole(run))
+    return result
+  }
+  const all = roles(0, text.length)
+  for (let at = 0; at < source.length; at++)
+    expect(roles(at, at + 1)).toEqual(all.slice(at, at + 1))
+})
