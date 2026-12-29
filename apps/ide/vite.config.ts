@@ -51,6 +51,8 @@ function bootChunkPreloads(): Plugin {
           visited.add(file)
           const chunk = ctx.bundle?.[file]
           if (chunk?.type !== 'chunk') return
+          if (chunk.moduleIds.some(id => /\/packages\/pegea\/src\/view\//.test(id)))
+            throw new Error(`Pegea editor UI reached web startup through ${file}`)
           const href = `${base}${file}`
           if (!html.includes(href)) hrefs.add(href)
           chunk.imports.forEach(visit)
@@ -195,14 +197,26 @@ export default defineConfig(({ mode, command }) => ({
                   },
                   {
                     name: 'workbench',
-                    test: /\/solid\/loadWorkbench\.static\.ts$/
+                    // Keep the native editor in the local bundle even when startup
+                    // only imports the document entry.
+                    test: /\/(solid\/loadWorkbench\.static|packages\/pegea\/src\/index)\.ts$/
                   }
                 ]
               : [
-                  // Keep one copy of the editor across startup, recovery, panels
-                  // and the lazy code editor. Share diff internals only between
-                  // Git and split diff. Keep their UI and the language helpers separate.
-                  { name: 'pegea', test: /\/packages\/pegea\/src\/index\.ts$/, priority: 2 },
+                  // Share extension manifests and language lookup between startup and highlighting.
+                  { name: 'editorLanguage', test: /\/workbench\/codeEditor\/editorLanguage\.ts$/ },
+                  // Recovery needs documents synchronously. Claim them before the editor graph.
+                  {
+                    name: 'pegeaDocument',
+                    test: /\/packages\/pegea\/src\/document\.ts$/,
+                    priority: 3
+                  },
+                  // Share commands with panels and rendering helpers with diff and search.
+                  {
+                    name: 'pegea',
+                    test: /\/packages\/pegea\/src\/(index|commands|features\/(staticCode|visibleMarks)|extensions\/(overviewSources|pause))\.ts$/,
+                    priority: 2
+                  },
                   {
                     name: 'lineChanges',
                     test: /\/packages\/pegea\/src\/extensions\/diff\/(?!index\.|diffView\.)[^/]+\.ts$/,
