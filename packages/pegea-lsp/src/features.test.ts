@@ -846,7 +846,7 @@ it('keeps collapsed ranges when refreshing and cancels a stale highlight', async
   expect(view.layout.hiddenBelow(0)).toBe(2)
 })
 
-it('offers no fix when a server returns only disabled actions', async () => {
+it('offers no fix when a server returns disabled actions, refactors or empty edits', async () => {
   const { features, server } = await open('a', {
     caret: 0,
     quickFix: vi.fn(),
@@ -859,7 +859,13 @@ it('offers no fix when a server returns only disabled actions', async () => {
   })
   await vi.advanceTimersByTimeAsync(200)
   server.answer('textDocument/codeAction', [
-    { title: 'Fix', disabled: { reason: 'unavailable' }, edit: { changes: {} } }
+    {
+      title: 'Fix',
+      disabled: { reason: 'unavailable' },
+      command: { title: 'Fix', command: 'fix' }
+    },
+    { title: 'Refactor', kind: 'refactor', command: { title: 'Extract', command: 'extract' } },
+    { title: 'Empty', kind: 'quickfix', edit: { changes: { [URI]: [] } } }
   ])
   const shown = features.hover.showAt(0)
   server.answer('textDocument/hover', null)

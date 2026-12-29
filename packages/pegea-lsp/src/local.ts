@@ -152,9 +152,21 @@ export class Local {
           ).then(actions => {
             if (
               signal.aborted ||
-              !actions?.some(
-                a => !('disabled' in a && a.disabled) && (a.command || ('edit' in a && a.edit))
-              )
+              !actions?.some(a => {
+                if ('disabled' in a && a.disabled) return false
+                if (
+                  'kind' in a &&
+                  a.kind &&
+                  a.kind !== 'quickfix' &&
+                  !a.kind.startsWith('quickfix.')
+                )
+                  return false
+                if (a.command) return true
+                if (!('edit' in a) || !a.edit) return false
+                const { changes, documentChanges } = a.edit
+                if (changes) for (const uri in changes) if (changes[uri]?.length) return true
+                return documentChanges?.some(c => !('edits' in c) || c.edits.length)
+              })
             )
               return
             this.fixAt = head
