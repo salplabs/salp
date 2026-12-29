@@ -1,3 +1,4 @@
+import { plainGeometry } from './geometryDraft'
 import type { ContributedFileOpenOptions } from '@salpland/ide-core'
 import { untrack } from '@solidjs/signals'
 import { createStore } from '@solidjs/signals'
@@ -264,7 +265,7 @@ export function useModelEditPanel(
   const editablePreview = createEditableGeometryPreview()
   function buildEditableGeometry(changes?: readonly GeometryChange[]): GeometryEntry | null {
     const geometry = activeGeometry()
-    return geometry ? editablePreview.build(geometry, changes) : null
+    return geometry ? editablePreview.build(plainGeometry(geometry), changes, geometry) : null
   }
 
   let previewFrame: number | null = null
@@ -350,14 +351,16 @@ export function useModelEditPanel(
   /** Skip the texturePath→updateUvTexture watch when we upgrade to a concrete path mid-load. */
   let suppressUvTextureWatch = false
 
+  /** All bones, to look through and not to change. */
+  const plainBones = () => plainGeometry(bones())
   const unsupportedPolyMesh = computed(() =>
-    bones().some(bone => Boolean(bone.extras?.poly_mesh || bone.extras?.texture_meshes))
+    plainBones().some(bone => Boolean(bone.extras?.poly_mesh || bone.extras?.texture_meshes))
   )
   /** The material instances faces name that the stage cannot draw, so they show another texture. */
   const missingMaterialInstances = computed(() => {
     const drawn = previewRef[0]()?.drawnMaterialInstances?.()
     if (!drawn) return []
-    const named = bones().flatMap(bone =>
+    const named = plainBones().flatMap(bone =>
       bone.cubes.flatMap(cube =>
         isFaceUv(cube.uv)
           ? Object.values(cube.uv).flatMap(face => face?.material_instance || [])
@@ -859,7 +862,7 @@ export function useModelEditPanel(
 
   /** Select cubes in the active geometry. */
   function selectAllCubes() {
-    const refs: OutlinerElementRef[] = bones().flatMap(bone =>
+    const refs: OutlinerElementRef[] = plainBones().flatMap(bone =>
       bone.cubes.map((_, index) => ({ kind: 'cube' as const, bone: bone.name, index }))
     )
     if (refs.length === 0) return
@@ -996,7 +999,7 @@ export function useModelEditPanel(
     })),
     selectedSeedGeometryId: selectedSeedGeometryId[0](),
     selectedGeometryIndex: selectedGeometryIndex[0](),
-    bones: bones(),
+    bones: plainBones(),
     expandedBones: expandedBones[0](),
     selectedBoneName: selectedBoneName[0](),
     selectedBoneGroup: selectedBoneGroup[0](),
@@ -1080,7 +1083,7 @@ export function useModelEditPanel(
     return `${count} ${selectedCubeIndex[0]() !== null ? 'cubes' : 'bones'} selected`
   })
   const viewportStats = computed(() => {
-    const bonesValue9 = bones()
+    const bonesValue9 = plainBones()
     const cubes = bonesValue9.reduce((sum, bone) => sum + bone.cubes.length, 0)
     const description = activeGeometry()?.description
     const size =
