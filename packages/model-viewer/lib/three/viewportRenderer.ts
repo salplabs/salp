@@ -186,7 +186,10 @@ export class ViewportRenderer {
   private readonly matrix = new Float32Array(16)
   private readonly meshes: EntityMesh[] = []
   private readonly images: EntityImage[] = []
-  private readonly versions = new WeakMap<EntityImage, number>()
+  private readonly versions: number[] = []
+  // A texture can move to another slot when transparent draws change order.
+  // Check identity only on a slot change or paint, never on a steady frame.
+  private readonly uploaded = new WeakMap<EntityImage, number>()
   private first?: ParticleRuntime
   private second?: ParticleRuntime
   private disposed = false
@@ -300,30 +303,39 @@ export class ViewportRenderer {
       meshCount = 0,
       imageCount = 0
     for (const draw of draws) {
-      if (this.meshes[meshCount - 1] !== draw.mesh) {
+      if (!meshCount || this.meshes[meshCount - 1] !== draw.mesh) {
         if (this.meshes[meshCount] !== draw.mesh) replaced = true
         this.meshes[meshCount++] = draw.mesh
       }
       for (let i = 0; i < draw.images.length; i++) {
         const image = draw.images[i]!
-        if (this.images[imageCount - 1] !== image) {
-          if (this.images[imageCount] !== image) replaced = true
-          this.images[imageCount++] = image
-        }
         const version = draw.textures[i]!.version
-        if (this.versions.get(image) !== version) {
-          if (!replaced) pass.repaint?.(image)
-          this.versions.set(image, version)
+        if (
+          imageCount &&
+          this.images[imageCount - 1] === image &&
+          this.versions[imageCount - 1] === version
+        )
+          continue
+        const moved = this.images[imageCount] !== image
+        if (moved || this.versions[imageCount] !== version) {
+          if (moved) {
+            replaced = true
+            this.images[imageCount] = image
+          }
+          const last = this.uploaded.get(image)
+          if (last !== version) {
+            if (last !== undefined) pass.repaint?.(image)
+            this.uploaded.set(image, version)
+          }
+          this.versions[imageCount] = version
         }
+        imageCount++
       }
     }
-    if (
-      (replaced || meshCount !== this.meshes.length || imageCount !== this.images.length) &&
-      this.meshes.length
-    )
-      pass.releaseModels()
+    replaced ||= meshCount !== this.meshes.length || imageCount !== this.images.length
     this.meshes.length = meshCount
-    this.images.length = imageCount
+    this.images.length = this.versions.length = imageCount
+    if (replaced) pass.releaseModels(this.meshes, this.images)
     pass.draw(draws, undefined, undefined, this.after)
     for (const mesh of this.meshes)
       if (mesh.edits)

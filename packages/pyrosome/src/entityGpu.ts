@@ -157,10 +157,7 @@ export async function gpuEntity(
     sprites?.dispose()
     return null
   }
-  const buffers: GPUBuffer[] = [],
-    textures: GPUTexture[] = []
-  const images = new Map<EntityImage, GPUTextureView>()
-  const backing = new WeakMap<EntityImage, GPUTexture>()
+  const images = new Map<EntityImage, { texture: GPUTexture; view: GPUTextureView }>()
   function paint(img: EntityImage, t: GPUTexture) {
     const size = [img.width, img.height]
     if (!('data' in img))
@@ -185,12 +182,10 @@ export async function gpuEntity(
           GPUTextureUsage.TEXTURE_BINDING |
           GPUTextureUsage.RENDER_ATTACHMENT
       })
-      textures.push(t)
-      backing.set(img, t)
       paint(img, t)
-      images.set(img, (view = t.createView()))
+      images.set(img, (view = { texture: t, view: t.createView() }))
     }
-    return view
+    return view.view
   }
   function upload(data: ArrayBufferView, usage: number) {
     const b = device.createBuffer({
@@ -198,7 +193,6 @@ export async function gpuEntity(
       usage: usage | GPUBufferUsage.COPY_DST,
       mappedAtCreation: true
     })
-    buffers.push(b)
     new Uint8Array(b.getMappedRange()).set(
       new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
     )
@@ -231,13 +225,25 @@ export async function gpuEntity(
   }[] = []
   let frame = 0
   let grid: ReturnType<typeof gpuGround> | undefined
-  const releaseModels = () => {
-    for (const b of buffers) b.destroy()
-    for (const t of textures) t.destroy()
-    buffers.length = textures.length = 0
-    images.clear()
-    meshes.clear()
+  const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
+    for (const [mesh, b] of meshes) {
+      if (keep?.includes(mesh)) continue
+      b.p.destroy()
+      b.n.destroy()
+      b.uv.destroy()
+      b.index.destroy()
+      b.bones.destroy()
+      b.pose.destroy()
+      b.state.destroy()
+      meshes.delete(mesh)
+    }
+    for (const [image, t] of images) {
+      if (live?.includes(image)) continue
+      t.texture.destroy()
+      images.delete(image)
+    }
     slots.length = 0
+    if (keep?.length) return
     params?.destroy()
     params = undefined
     uniforms.clear()
@@ -266,6 +272,7 @@ export async function gpuEntity(
       }
       let bound: EntityMesh | undefined,
         pipeline = -1
+      let current: ReturnType<typeof prepare> | undefined
       const pass = target.begin()
       for (let i = 0; i < list.length; i++) {
         const item = list[i]!,
@@ -277,8 +284,11 @@ export async function gpuEntity(
           pipeline = -1
           bound = undefined
         }
-        let b = meshes.get(m)
-        if (!b) meshes.set(m, (b = prepare(m)))
+        if (bound !== m) {
+          current = meshes.get(m)
+          if (!current) meshes.set(m, (current = prepare(m)))
+        }
+        const b = current!
         if (bound !== m && m.edits && b.versions) {
           for (let k = 0; k < m.edits.length; k++) {
             const stream = m.edits[k]!
@@ -350,8 +360,8 @@ export async function gpuEntity(
       target.end(pass)
     },
     repaint(img) {
-      const texture = backing.get(img)
-      if (texture && images.has(img)) paint(img, texture)
+      const texture = images.get(img)?.texture
+      if (texture) paint(img, texture)
     },
     releaseModels,
     dispose() {

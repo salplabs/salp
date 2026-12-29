@@ -92,18 +92,15 @@ export function glEntity(
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   const names = ['base', 'layer1', 'layer2', 'layer3', 'pose', 'visible']
   for (let i = 0; i < names.length; i++) gl.uniform1i(gl.getUniformLocation(program, names[i]!), i)
-  const buffers: WebGLBuffer[] = []
-  const textures: WebGLTexture[] = []
   const images = new Map<EntityImage, WebGLTexture>()
   function buffer(target: number, data: ArrayBufferView) {
     const b = gl!.createBuffer()!
-    buffers.push(b)
     gl!.bindBuffer(target, b)
     gl!.bufferData(target, data, gl!.STATIC_DRAW)
+    return b
   }
   function texture(unit: number, format: number, width: number, height: number) {
     const t = gl!.createTexture()!
-    textures.push(t)
     gl!.activeTexture(gl!.TEXTURE0 + unit)
     gl!.bindTexture(gl!.TEXTURE_2D, t)
     gl!.texStorage2D(gl!.TEXTURE_2D, 1, format, width, height)
@@ -114,7 +111,7 @@ export function glEntity(
     return t
   }
   function prepare(m: EntityMesh) {
-    const offset = buffers.length
+    const buffers: WebGLBuffer[] = []
     const vao = gl!.createVertexArray()!
     gl!.bindVertexArray(vao)
     for (const [location, data, size] of [
@@ -123,19 +120,19 @@ export function glEntity(
       [2, m.uvs, 2],
       [3, m.bones, 1]
     ] as const) {
-      buffer(gl!.ARRAY_BUFFER, data)
+      buffers.push(buffer(gl!.ARRAY_BUFFER, data))
       if (location === 3) gl!.vertexAttribIPointer(location, 1, gl!.UNSIGNED_SHORT, 0, 0)
       else gl!.vertexAttribPointer(location, size, gl!.FLOAT, false, 0, 0)
       gl!.enableVertexAttribArray(location)
     }
-    buffer(gl!.ELEMENT_ARRAY_BUFFER, m.indices)
+    buffers.push(buffer(gl!.ELEMENT_ARRAY_BUFFER, m.indices))
     const pw = Math.min(4096, m.pose.length / 4),
       ph = m.pose.length / 4 / pw
     const sw = Math.min(4096, m.visibility.length),
       sh = m.visibility.length / sw
     return {
       vao,
-      offset,
+      buffers,
       versions: m.edits?.map(e => e.version),
       pw,
       ph,
@@ -155,14 +152,22 @@ export function glEntity(
   gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, 'Draw'), 0)
   let frame = 0
   let grid: ReturnType<typeof glGround> | undefined
-  const releaseModels = () => {
-    for (const { vao } of meshes.values()) gl.deleteVertexArray(vao)
-    for (const b of buffers) gl.deleteBuffer(b)
-    for (const t of textures) gl.deleteTexture(t)
-    buffers.length = textures.length = 0
-    images.clear()
-    meshes.clear()
+  const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
+    for (const [mesh, obj] of meshes) {
+      if (keep?.includes(mesh)) continue
+      gl!.deleteVertexArray(obj.vao)
+      for (const buffer of obj.buffers) gl!.deleteBuffer(buffer)
+      gl!.deleteTexture(obj.pose)
+      gl!.deleteTexture(obj.visibility)
+      meshes.delete(mesh)
+    }
+    for (const [image, t] of images) {
+      if (live?.includes(image)) continue
+      gl!.deleteTexture(t)
+      images.delete(image)
+    }
     boundImages.length = 0
+    if (keep?.length) return
     uniforms.clear()
     gl.bindBuffer(gl.UNIFORM_BUFFER, uniform)
     gl.bufferData(gl.UNIFORM_BUFFER, 0, gl.DYNAMIC_DRAW)
@@ -232,7 +237,7 @@ export function glEntity(
               if (obj.versions[k] === stream.version) continue
               const data = k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices
               const target = k === 3 ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER
-              gl.bindBuffer(target, buffers[obj.offset + (k === 3 ? 4 : k)]!)
+              gl.bindBuffer(target, obj.buffers[k === 3 ? 4 : k]!)
               if (!stream.updateRanges.length) gl.bufferSubData(target, 0, data)
               else
                 for (const { start, count } of stream.updateRanges)

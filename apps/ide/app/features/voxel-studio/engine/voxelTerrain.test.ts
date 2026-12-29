@@ -216,7 +216,7 @@ describe('voxel terrain', () => {
     expect(terrain.stats()).toMatchObject({ sections: 4, drawn: 3, culled: 1 })
   })
 
-  it('falls back to one draw per section without multi-draw', () => {
+  it('coalesces contiguous sections without multi-draw', () => {
     const { terrain, draw } = setup(false)
     for (const x of [0, 1])
       terrain.set(`s${x}`, {
@@ -228,10 +228,29 @@ describe('voxel terrain', () => {
       })
     const calls = draw()
     const draws = calls.filter(([name]) => name === 'drawElements')
-    expect(draws).toHaveLength(2)
-    // Nothing changes between the two draws.
-    const between = calls.slice(calls.indexOf(draws[0]!) + 1, calls.indexOf(draws[1]!))
-    expect(between).toEqual([])
+    expect(draws).toHaveLength(1)
+    expect(draws[0]![1][1]).toBe(4 * 6)
+    expect(terrain.stats()).toMatchObject({ drawCalls: 1, drawn: 2 })
+  })
+
+  it('keeps holes out of a joined range when a section is removed', () => {
+    const { terrain, draw } = setup(false)
+    for (let i = 0; i < 4; i++) {
+      const z = -10 - i
+      terrain.set(String(i), {
+        origin: { x: 0, y: 0, z },
+        quads: quads(1),
+        solid: 1,
+        cutout: 0,
+        bounds: [0, 0, z, 1, 1, z + 1]
+      })
+    }
+    terrain.remove('1')
+    const draws = draw().filter(([name]) => name === 'drawElements')
+    expect(draws.map(([, args]) => [args[1], args[3]])).toEqual([
+      [6, 0],
+      [12, 48]
+    ])
   })
 
   it('removes sections and releases their storage', () => {
@@ -320,7 +339,7 @@ describe('voxel terrain', () => {
     const multi = fadeFrame.filter(([name]) => name === 'multiDrawElements')
     // Both draw in the cut-out (second) bucket; the opaque bucket is empty.
     expect(multi).toHaveLength(1)
-    expect((multi[0]![1][1] as number[]).sort((a, b) => a - b)).toEqual([2 * 6, 3 * 6])
+    expect(multi[0]![1]).toEqual([[0], [5 * 6], 1])
     // After the fade, only the new section remains and draws opaque again.
     const now = performance.now
     performance.now = () => now.call(performance) + 1000

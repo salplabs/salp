@@ -34,7 +34,8 @@ export interface EntityDraw {
   mirrored: boolean
 }
 export interface EntityPass {
-  releaseModels(): void
+  /** Keep live storage across ordering, visibility and texture changes. */
+  releaseModels(meshes?: readonly EntityMesh[], images?: readonly EntityImage[]): void
   repaint?(image: EntityImage): void
   draw(
     list: readonly EntityDraw[],

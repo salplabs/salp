@@ -286,6 +286,19 @@ async function checkEntity(backend: 'gpu' | 'gl', aa: boolean) {
   try {
     draw()
     for (const [x, y, ...rgba] of expected) pixel(x!, y!, rgba)
+    // A material swap keeps the original mesh resident. Mutating its CPU
+    // positions without an edit notification must not cause another upload.
+    const positions = mesh.positions.slice()
+    mesh.positions.fill(0)
+    const replacement = { ...sprite, data: sprite.data.slice() }
+    replacement.data.set([16, 64, 255, 255])
+    item.images[0] = replacement
+    pass.releaseModels([mesh], item.images)
+    draw()
+    pixel(12, 12, [16, 64, 255, 255])
+    mesh.positions.set(positions)
+    item.images[0] = sprite
+    pass.releaseModels([mesh], item.images)
     const left = params.slice()
     left[12] = -0.5
     params[12] = 0.5

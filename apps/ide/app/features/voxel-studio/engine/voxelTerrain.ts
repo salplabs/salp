@@ -84,6 +84,12 @@ export function createVoxelTerrain(
 
   function pushDraw(bucket: DrawBucket, firstBytes: number, indexCount: number) {
     const at = bucket.length
+    // Every quad carries its own section slot. Joining consecutive ranges
+    // preserves submission order, even during dithering and alpha blending.
+    if (at && bucket.firsts[at - 1]! + bucket.counts[at - 1]! * 4 === firstBytes) {
+      bucket.counts[at - 1]! += indexCount
+      return
+    }
     if (at >= bucket.firsts.length) {
       const nextSize = bucket.firsts.length * 2
       const nextFirsts = new Int32Array(nextSize)
