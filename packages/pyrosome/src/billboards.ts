@@ -45,7 +45,12 @@ export function spriteShader(gpu: boolean) {
 
 export type SpriteImage = HTMLImageElement | { width: number; height: number; data: Uint8Array }
 export interface BillboardDraw {
-  draw(matrix: Float32Array<ArrayBuffer>, stream: Float32Array<ArrayBuffer>, count: number): void
+  draw(
+    matrix: Float32Array<ArrayBuffer>,
+    stream: Float32Array<ArrayBuffer>,
+    count: number,
+    centersOnly?: boolean
+  ): void
   dispose(): void
 }
 export interface BillboardSurface {
@@ -90,7 +95,11 @@ export class SpriteStream {
   data = new Float32Array(0)
   layout = 0
 
-  pack(src: Float32Array, count: number) {
+  pack(src: Float32Array, count: number, centersOnly = false) {
+    if (centersOnly) {
+      this.layout = 2
+      return false
+    }
     this.layout = 0
     if (count < 32) return false
     const last = (count - 1) * 17

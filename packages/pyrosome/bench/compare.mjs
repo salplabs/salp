@@ -21,7 +21,8 @@ export function structuralFailures(report) {
   const { spec, stats } = report
   const [kind, size] = spec.split(':')
   const failures = []
-  if (spec === 'particles:50000' && stats.bytes[2] > 601000) failures.push('particle stream')
+  if ((spec === 'particles:50000' || spec === 'burst:50000') && stats.bytes[2] > 601000)
+    failures.push('particle stream')
   if (spec === 'model:50000' || (kind.startsWith('studio') && size === '50000')) {
     const studio = kind.startsWith('studio')
     if (!(report.opening.initial.bufferBytes <= (studio ? 6450000 : 6520000)))
@@ -30,7 +31,10 @@ export function structuralFailures(report) {
   }
   if (spec === 'sparse:50000' && (stats.bytes[2] > 1024 || stats.cpu[1] > 1))
     failures.push('sparse pose')
-  if (spec === 'particles:50000' && (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000))
+  if (
+    (spec === 'particles:50000' || spec === 'burst:50000') &&
+    (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000)
+  )
     failures.push('blend sort')
   if (
     kind.startsWith('studio') &&
