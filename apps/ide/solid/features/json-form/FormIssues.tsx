@@ -1,13 +1,9 @@
 import { For, Show } from 'solid-js'
-import { Button, Icon } from '@salpland/ui'
-import type { FormFix, FormIssue } from '@salpland/editor-json-form'
+import { Icon } from '@salpland/ui'
+import type { FormIssue } from '@salpland/editor-json-form'
 
 const tone = { error: 'danger', warning: 'warning', info: 'info' } as const
-export function FormIssues(props: {
-  issues: readonly FormIssue[]
-  readOnly?: boolean
-  onFix?(fix: FormFix): void
-}) {
+export function FormIssues(props: { issues: readonly FormIssue[] }) {
   return (
     <ul class="flex flex-col gap-1.5" role="list">
       <For each={props.issues}>
@@ -50,23 +46,6 @@ export function FormIssues(props: {
                 <p class="whitespace-pre-wrap text-[var(--salp-text-muted)] wrap-anywhere">
                   {issue.help}
                 </p>
-              </Show>
-              <Show when={!props.readOnly && issue.fixes?.length}>
-                <div class="flex flex-wrap gap-1">
-                  <For each={issue.fixes}>
-                    {fix => (
-                      <Button
-                        size="xs"
-                        tone={tone[issue.severity]}
-                        variant="soft"
-                        icon={fix.edit.kind === 'remove' ? 'trash-2' : 'wand-sparkles'}
-                        onClick={() => props.onFix?.(fix)}
-                      >
-                        {fix.title}
-                      </Button>
-                    )}
-                  </For>
-                </div>
               </Show>
             </div>
           </li>

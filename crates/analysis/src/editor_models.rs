@@ -34,7 +34,59 @@ pub struct JsonEditorModelJob {
     pointers: Vec<String>,
     options: JsonEditorModelOptions,
     models: Vec<Option<Arc<JsonEditorModel>>>,
+    /// Shapes the client has already. `None` if it did not ask for shapes.
+    known: Option<Vec<String>>,
+    shapes: Vec<Option<String>>,
     cancelled: Arc<AtomicBool>,
+}
+
+/// Models, and a name for the shape of each if the client keeps them.
+#[derive(Default)]
+pub struct JsonEditorModels {
+    pub models: Vec<Option<Arc<JsonEditorModel>>>,
+    pub shapes: Vec<Option<String>>,
+}
+
+/// Everything of a model that does not say where it is.
+#[derive(serde::Serialize)]
+struct Shape<'a> {
+    file_type: &'a Option<String>,
+    properties: &'a [salp_editor_types::BedrockSchemaProperty],
+    dynamic_properties: &'a Option<salp_editor_types::BedrockDynamicProperty>,
+    valid: bool,
+    truncated: bool,
+}
+
+struct HashWriter(xxhash_rust::xxh3::Xxh3);
+
+impl std::io::Write for HashWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A name for the shape of a model, or `None` if the model has more to say than its shape.
+fn shape_of(model: &JsonEditorModel) -> Option<String> {
+    if !model.diagnostics.is_empty() {
+        return None;
+    }
+    let shape = Shape {
+        file_type: &model.file_type,
+        properties: &model.properties,
+        dynamic_properties: &model.dynamic_properties,
+        valid: model.valid,
+        truncated: model.truncated,
+    };
+    // Strings are written piece by piece, and hashing larger ones is much faster.
+    let mut writer = std::io::BufWriter::new(HashWriter(Default::default()));
+    serde_json::to_writer(&mut writer, &shape).ok()?;
+    let hasher = writer.into_inner().ok()?.0;
+    Some(format!("{:032x}", hasher.digest128()))
 }
 
 impl Analysis {
@@ -74,12 +126,21 @@ impl Analysis {
                 max_bytes: MAX_MODEL_BYTES / count,
             },
             models: Vec::new(),
+            known: None,
+            shapes: Vec::new(),
             cancelled: Arc::default(),
         })
     }
 }
 
 impl JsonEditorModelJob {
+    /// Name the shapes, and leave out the models whose shapes the client has. Many places of a
+    /// file have the same shape, and an edit rarely changes any of them.
+    pub fn without_known(mut self, known: Option<Vec<String>>) -> Self {
+        self.known = known;
+        self
+    }
+
     pub fn cancellation(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancelled)
     }
@@ -98,7 +159,7 @@ impl JsonEditorModelJob {
             .checkout()
             .ok_or(JsonEditorModelError::Cancelled)?;
         let model = match (self.file, &self.source, context.catalog) {
-            (Some(file), Some((version, _)), Some(catalog)) => {
+            (Some(file), Some(_), Some(catalog)) => {
                 let pointer = self.pointers[self.models.len()].clone();
                 salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
                     json_editor_model(
@@ -106,7 +167,6 @@ impl JsonEditorModelJob {
                         catalog,
                         context.workspace,
                         file,
-                        *version,
                         pointer,
                         self.options,
                     )
@@ -122,7 +182,17 @@ impl JsonEditorModelJob {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(JsonEditorModelError::Cancelled);
         }
-        self.models.push(model);
+        let Some(known) = &mut self.known else {
+            self.models.push(model);
+            return Ok(true);
+        };
+        let shape = model.as_deref().and_then(shape_of);
+        let is_known = shape.as_ref().is_some_and(|shape| known.contains(shape));
+        if let Some(shape) = shape.as_ref().filter(|_| !is_known) {
+            known.push(shape.clone());
+        }
+        self.models.push(model.filter(|_| !is_known));
+        self.shapes.push(shape);
         Ok(true)
     }
 
@@ -147,6 +217,13 @@ impl JsonEditorModelJob {
 
     pub fn into_models(self) -> Vec<Option<Arc<JsonEditorModel>>> {
         self.models
+    }
+
+    pub fn into_answer(self) -> JsonEditorModels {
+        JsonEditorModels {
+            models: self.models,
+            shapes: self.shapes,
+        }
     }
 }
 
@@ -300,6 +377,26 @@ mod tests {
         assert!(first.valid);
     }
     #[test]
+    fn a_new_version_with_the_same_text_computes_nothing_again() {
+        let mut analysis = analysis();
+        let models = |analysis: &Analysis| {
+            let pointers = vec!["/minecraft:entity/components".into()];
+            run(analysis
+                .prepare_json_editor_models(URI, pointers, false, true)
+                .unwrap())
+            .into_models()
+            .pop()
+            .flatten()
+            .unwrap()
+        };
+        let first = models(&analysis);
+        analysis.open_document(URI.into(), "json".into(), 2, SOURCE.into(), true);
+        assert!(Arc::ptr_eq(&first, &models(&analysis)));
+        let other = SOURCE.replace("minecraft:health", "minecraft:nothing");
+        analysis.open_document(URI.into(), "json".into(), 3, other.into(), true);
+        assert!(!Arc::ptr_eq(&first, &models(&analysis)));
+    }
+    #[test]
     fn admission_rejects_unbounded_pointer_lists_and_strings() {
         let analysis = analysis();
         assert!(matches!(
@@ -381,5 +478,33 @@ mod tests {
             .and_then(|schema| schema.properties(&path, Some(&value), false))
             .unwrap();
         assert_eq!(model.properties, expected);
+    }
+
+    #[test]
+    fn leaves_out_shapes_that_the_client_has() {
+        let analysis = analysis();
+        let health = || "/minecraft:entity/components/minecraft:health".to_owned();
+        let group = || "/minecraft:entity/component_groups/demo:baby".to_owned();
+        let other = || "/minecraft:entity/component_groups/demo:adult".to_owned();
+        let ask = |pointers: Vec<String>, known| {
+            run(analysis
+                .prepare_json_editor_models(URI, pointers, false, true)
+                .unwrap()
+                .without_known(known))
+            .into_answer()
+        };
+        assert!(ask(vec![health()], None).shapes.is_empty());
+
+        let first = ask(vec![group(), other(), health()], Some(vec![]));
+        assert_eq!(first.shapes[0], first.shapes[1]);
+        assert_ne!(first.shapes[0], first.shapes[2]);
+        assert!(first.models[0].is_some());
+        assert!(first.models[1].is_none(), "the same shape is sent once");
+        assert!(first.models[2].is_some());
+
+        let known = first.shapes.iter().flatten().cloned().collect();
+        let second = ask(vec![group(), health()], Some(known));
+        assert!(second.models.iter().all(Option::is_none));
+        assert_eq!(second.shapes[0], first.shapes[0]);
     }
 }

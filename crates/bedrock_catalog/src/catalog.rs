@@ -4197,7 +4197,7 @@ fn missing_required_root_diagnostics(
             severity: salp_syntax::Severity::Error,
             code: "required".into(),
             instance_path: String::new(),
-            message: format!("missing required property `{name}`."),
+            message: format!("Missing required property `{name}`."),
             help: "Add the required property to this object.".into(),
             fixes: vec![BedrockSchemaFix {
                 title: format!("Add `{name}`"),

@@ -9,11 +9,13 @@ describe('Visual Editor local actions', () => {
       action => action.category === 'Visual Editor'
     )
     const commands = actions.filter(action => action.defaultKeybind)
-    expect(commands).toHaveLength(12)
+    expect(commands).toHaveLength(15)
     expect(commands.map(action => action.id)).toEqual(
       expect.arrayContaining([
         'jsonForm.nextRow',
         'jsonForm.expand',
+        'jsonForm.add',
+        'jsonForm.rename',
         'jsonForm.moveDown',
         'jsonForm.duplicate',
         'jsonForm.deleteBackward'

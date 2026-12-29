@@ -7,8 +7,9 @@ import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
 import type { FlowServices } from '../../../features/flow/contracts'
 import type { NativePane } from '../../../editor/nativePane'
 import type { NativePaneAdapterInput } from '../nativePaneInput'
-import { jsonRowCommandForKey } from '../json-form/rowCommands'
 import { waitForText } from '../waitForText'
+import { codeOptionsOf } from '../json-form/codeOptions'
+import { jsonRowCommandForKey } from '../json-form/rowCommands'
 
 type FlowProps = {
   documentKey?: string
@@ -58,39 +59,26 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       return () => setPane(null)
     }
     const isCurrent = () => input.isCurrent(session, key)
-    const initial = untrack(props)
-    const current = new FlowPane({
-      filePath,
-      source,
-      layout,
-      viewState: untrack(() => ({ ...props().viewState })),
-      openSource: () => {
-        if (isCurrent()) untrack(props).onOpenSource?.()
-      },
-      saveState: state => {
-        if (isCurrent()) untrack(props).onStateChange?.(state)
-      }
-    })
-    const services: FlowServices = {
-      documentKey: initial.documentKey,
-      filePath,
-      commandForKey: jsonRowCommandForKey,
-      codeOptions: (pointer, language) =>
-        untrack(() => {
-          const context = input.context()
-          return {
-            modelValue: '',
-            language,
-            documentKey: `${key}:field:${pointer}`,
-            filePath,
-            fontSize: context?.fontSize,
-            tabSize: context?.tabSize,
-            indentSpaces: context?.indentSpaces,
-            lspClient: context?.lspClient,
-            lspUri: context?.lspUri,
-            lspFeatureMode: 'interactive'
+    const current = untrack(
+      () =>
+        new FlowPane({
+          filePath,
+          source,
+          layout,
+          viewState: { ...props().viewState },
+          openSource: () => {
+            if (isCurrent()) untrack(props).onOpenSource?.()
+          },
+          saveState: state => {
+            if (isCurrent()) untrack(props).onStateChange?.(state)
           }
         })
+    )
+    const services: FlowServices = {
+      identity: key,
+      filePath,
+      commandForKey: jsonRowCommandForKey,
+      codeOptions: () => codeOptionsOf(input)
     }
     setFlow(current)
     setHandle(current.handle)

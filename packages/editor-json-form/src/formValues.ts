@@ -1,4 +1,4 @@
-import { emptyFormSchema, FORM_JSON_TYPES, type FormJsonType, type FormSchema } from './formSchema'
+import type { FormJsonType, FormSchema } from './formSchema'
 
 export function jsonValueType(value: unknown): FormJsonType | null {
   if (value === null) return 'null'
@@ -37,38 +37,6 @@ export function schemaValueTypes(schema: FormSchema): FormJsonType[] {
   if (schema.properties.length || schema.dynamic) return OBJECT_TYPES
   if (schema.items) return ARRAY_TYPES
   return EMPTY_TYPES
-}
-
-/**
- * The type the editor presents: the current value's type when the schema
- * accepts it, otherwise the type of the value the schema would start with.
- */
-export function resolveFormType(schema: FormSchema, value?: unknown): FormJsonType | null {
-  const types = schemaValueTypes(schema)
-  const current = jsonValueType(value)
-  if (current) {
-    let accepted = types.length === 0
-    if (!accepted) {
-      for (let index = 0; index < types.length; index++) {
-        if (typeAccepts(types[index]!, current)) {
-          accepted = true
-          break
-        }
-      }
-    }
-    if (accepted) {
-      // Report integers as numbers unless the schema is integer-only.
-      return current === 'integer' && types.includes('number') && !types.includes('integer')
-        ? 'number'
-        : current
-    }
-    if (value !== undefined) return current
-  }
-  const starterType = jsonValueType(starterValue(schema))
-  if (starterType && (!types.length || types.some(type => typeAccepts(type, starterType)))) {
-    return starterType === 'integer' && !types.includes('integer') ? 'number' : starterType
-  }
-  return types.find(type => FORM_JSON_TYPES.includes(type)) ?? null
 }
 
 function clone<T>(value: T): T {
@@ -141,7 +109,11 @@ function newestVersion(values: readonly unknown[]): string | undefined {
  * default, first snippet, first known value, then an empty value of its type.
  * A `null` default is skipped when the schema accepts non-null values.
  */
-export function starterValue(schema: FormSchema, preferredType?: FormJsonType | null): unknown {
+export function starterValue(
+  schema: FormSchema | null,
+  preferredType?: FormJsonType | null
+): unknown {
+  if (!schema) return emptyValueForType(preferredType)
   if (preferredType) {
     const typed = [
       schema.default,
@@ -166,38 +138,6 @@ export function starterValue(schema: FormSchema, preferredType?: FormJsonType | 
     schema.types[0] ??
     (schema.properties.length || schema.dynamic ? 'object' : schema.items ? 'array' : null)
   return emptyValueForType(type, schema)
-}
-
-const inferredSchemas = new Map<string, FormSchema>()
-
-/**
- * A schema describing an existing value, for documents (or parts) no schema
- * covers. It is shallow and shared per JSON type: rows list an object's
- * present keys as free-form entries, and array items are shaped one by one.
- */
-export function inferFormSchema(value: unknown): FormSchema {
-  const raw = jsonValueType(value)
-  const type = raw === 'integer' ? 'number' : raw
-  const key = type ?? 'any'
-  let schema = inferredSchemas.get(key)
-  if (!schema) {
-    schema = emptyFormSchema({
-      types: type ? [type] : [],
-      inferred: true,
-      dynamic:
-        type === 'object'
-          ? {
-              schema: emptyFormSchema({ inferred: true }),
-              keyPatterns: [],
-              namePatterns: [],
-              keyPatternRequired: false,
-              keySuggestions: []
-            }
-          : null
-    })
-    inferredSchemas.set(key, schema)
-  }
-  return schema
 }
 
 export function jsonEqual(left: unknown, right: unknown): boolean {

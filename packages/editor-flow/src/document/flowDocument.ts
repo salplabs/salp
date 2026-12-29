@@ -42,7 +42,7 @@ import {
   EVENT_IN,
   GROUP_IN
 } from './kinds'
-import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from './tape'
+import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from '@salpland/json-source/tape'
 import { Room } from './room'
 
 export const CARD_WIDTH = 260
@@ -178,13 +178,10 @@ export class FlowDocument {
   private follow({ after, changes }: Update): void {
     if (!changes.length) return
     const { tape } = this
-    const { from } = changes[0]!
-    const { to } = changes[changes.length - 1]!
-    const added = after.length - tape.text.length + to - from
-    if (tape.update(after, from, to, added)) {
+    if (tape.update(after, changes)) {
       for (let at = 0; at < tape.lostCount; at++) this.remove(tape.lost[at]!)
-      const { container, first, end } = tape.damage
-      tape.retag(this.graph.tag, first)
+      const { container, first, end, hasMoved } = tape.damage
+      if (hasMoved) tape.retag(this.graph.tag, first)
       this.round++
       const before = this.entity
       this.entity = this.findEntity()

@@ -2020,13 +2020,15 @@ mod editor_model_transport_tests {
         };
         let result = LanguageQueryResult::JsonEditorModels {
             models: vec![Some(std::sync::Arc::new(model.clone())), None],
+            shapes: vec![],
         };
         let wire = serde_json::to_value(result).unwrap();
+        assert!(wire.get("shapes").is_none());
         assert!(wire["models"][0].get("truncated").is_none());
         assert!(wire["models"][0]["properties"][0]
             .get("constraints")
             .is_none());
-        let LanguageQueryResult::JsonEditorModels { models } =
+        let LanguageQueryResult::JsonEditorModels { models, .. } =
             serde_json::from_value(wire).unwrap()
         else {
             panic!("expected editor models");

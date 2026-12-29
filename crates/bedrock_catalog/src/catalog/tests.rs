@@ -309,7 +309,7 @@ fn classifies_and_validates_a_manifest() {
     let findings = catalog.validate_value("manifest", &json!({})).unwrap();
     assert!(findings
         .iter()
-        .any(|finding| finding.message.contains("missing required property")));
+        .any(|finding| finding.message.contains("Missing required property")));
 }
 
 #[test]
@@ -1470,8 +1470,8 @@ fn malformed_root_documents_use_fast_required_field_diagnostics() {
             .map(|finding| finding.message.as_str())
             .collect::<Vec<_>>(),
         vec![
-            "missing required property `format_version`.",
-            "missing required property `minecraft:entity`."
+            "Missing required property `format_version`.",
+            "Missing required property `minecraft:entity`."
         ]
     );
 }
@@ -3403,7 +3403,7 @@ fn union_failures_report_the_concrete_nested_reason() {
     assert!(!finding.message.contains("any allowed schema form"));
     assert!(finding
         .message
-        .contains("missing required property `spawn_entity`"));
+        .contains("Missing required property `spawn_entity`"));
     assert!(finding.help.contains("Add the required property"));
 }
 

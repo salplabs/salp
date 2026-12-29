@@ -15,6 +15,12 @@ import type {
   EditorViewState
 } from './editorDefinitions'
 
+/** A place in a text. Lines and characters are counted from 0. */
+export interface SourcePosition {
+  readonly line: number
+  readonly character: number
+}
+
 export type EditorPaneHandle = {
   panels?: EditorPanelCommandTarget
   capabilities?: EditorPaneCapabilities
@@ -94,7 +100,7 @@ export type EditorPaneServices = {
 export type EditorPaneEvent =
   | { type: 'state-change'; state: unknown }
   | { type: 'open-path'; path: string; preview?: boolean }
-  | { type: 'open-source'; path: string }
+  | { type: 'open-source'; path: string; position?: SourcePosition }
   | {
       type: 'open-with'
       openerId: string

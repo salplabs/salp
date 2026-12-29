@@ -122,7 +122,7 @@ export function TransformerStatement(props: Props) {
           )}
         </For>
       </div>
-      <FormIssues issues={props.issues} readOnly={props.readOnly} />
+      <FormIssues issues={props.issues} />
     </div>
   )
 }
