@@ -33,10 +33,12 @@ export interface EntityDraw {
   cull: boolean
   mirrored: boolean
 }
+/** Top-left origin and exclusive right and bottom edges, in source pixels. */
+export type PixelRect = { left: number; top: number; right: number; bottom: number }
 export interface EntityPass {
   /** Keep live storage across ordering, visibility and texture changes. */
   releaseModels(meshes?: readonly EntityMesh[], images?: readonly EntityImage[]): void
-  repaint?(image: EntityImage): void
+  repaint?(image: EntityImage, rect?: PixelRect): void
   draw(
     list: readonly EntityDraw[],
     ground?: Float32Array,

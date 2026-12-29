@@ -1,5 +1,5 @@
 import { EntityUniforms } from './entityUniforms'
-import type { EntityImage, EntityMesh, EntityPass } from './entity'
+import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
 import { linkProgram } from './program'
@@ -173,10 +173,29 @@ export function glEntity(
     gl.bufferData(gl.UNIFORM_BUFFER, 0, gl.DYNAMIC_DRAW)
     capacity = 0
   }
-  function paint(img: EntityImage) {
+  function paint(img: EntityImage, rect?: PixelRect) {
     if (!('data' in img))
       gl!.texSubImage2D(gl!.TEXTURE_2D, 0, 0, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, img)
-    else
+    else if (rect) {
+      const { left, top, right, bottom } = rect
+      gl!.pixelStorei(gl!.UNPACK_ROW_LENGTH, img.width)
+      try {
+        gl!.texSubImage2D(
+          gl!.TEXTURE_2D,
+          0,
+          left,
+          top,
+          right - left,
+          bottom - top,
+          gl!.RGBA,
+          gl!.UNSIGNED_BYTE,
+          img.data,
+          (top * img.width + left) * 4
+        )
+      } finally {
+        gl!.pixelStorei(gl!.UNPACK_ROW_LENGTH, 0)
+      }
+    } else
       gl!.texSubImage2D(
         gl!.TEXTURE_2D,
         0,
@@ -296,11 +315,11 @@ export function glEntity(
       }
       if (after && sprites) after(sprites)
     },
-    repaint(img) {
+    repaint(img, rect) {
       const texture = images.get(img)
       if (texture) {
         gl.bindTexture(gl.TEXTURE_2D, texture)
-        paint(img)
+        paint(img, rect)
       }
     },
     releaseModels,

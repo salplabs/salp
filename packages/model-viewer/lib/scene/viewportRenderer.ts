@@ -1,3 +1,4 @@
+import { paintRegion } from './imageCache'
 import {
   Color,
   Matrix4,
@@ -324,7 +325,8 @@ export class ViewportRenderer {
           }
           const last = this.uploaded.get(image)
           if (last !== version) {
-            if (last !== undefined) pass.repaint?.(image)
+            const rect = paintRegion(draw.textures[i]!, last)
+            if (last !== undefined) pass.repaint?.(image, rect)
             this.uploaded.set(image, version)
           }
           this.versions[imageCount] = version

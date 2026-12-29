@@ -18,7 +18,12 @@ import {
 } from 'three'
 import { Animator, type BoneRestPose } from './Animations/Animator'
 import { PoseHistory } from './Animations/poseHistory'
-import { loadSharedImage, paintTexture, type ModelTexture as Texture } from './scene/imageCache'
+import {
+  loadSharedImage,
+  markPaint,
+  paintTexture,
+  type ModelTexture as Texture
+} from './scene/imageCache'
 import type { EntityState } from './Animations/entityState'
 
 import {
@@ -471,11 +476,8 @@ export class Model {
    */
   setTextureImage(image: ImageData, dirty?: PixelRect) {
     if (this.texture && this.paintedImage === image) {
-      this.texture.version++
-      this.repaintTranslucency(
-        image,
-        dirty ?? { left: 0, top: 0, right: image.width, bottom: image.height }
-      )
+      const region = markPaint(this.texture, dirty)
+      if (region) this.repaintTranslucency(image, dirty ?? region)
       return
     }
     this.applyBaseTexture(paintTexture(image))

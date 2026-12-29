@@ -1,5 +1,5 @@
 import { EntityUniforms } from './entityUniforms'
-import type { EntityImage, EntityMesh, EntityPass } from './entity'
+import type { EntityImage, EntityMesh, EntityPass, PixelRect } from './entity'
 import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
 import { acquireDevice } from './device'
@@ -158,17 +158,22 @@ export async function gpuEntity(
     return null
   }
   const images = new Map<EntityImage, { texture: GPUTexture; view: GPUTextureView }>()
-  function paint(img: EntityImage, t: GPUTexture) {
-    const size = [img.width, img.height]
-    if (!('data' in img))
-      device.queue.copyExternalImageToTexture({ source: img }, { texture: t }, size)
-    else
-      device.queue.writeTexture(
-        { texture: t },
-        img.data as Uint8Array<ArrayBuffer>,
-        { bytesPerRow: img.width * 4 },
-        size
-      )
+  function paint(img: EntityImage, t: GPUTexture, rect?: PixelRect) {
+    if (!('data' in img)) {
+      device.queue.copyExternalImageToTexture({ source: img }, { texture: t }, [
+        img.width,
+        img.height
+      ])
+      return
+    }
+    const x = rect?.left ?? 0,
+      y = rect?.top ?? 0
+    device.queue.writeTexture(
+      { texture: t, origin: { x, y } },
+      img.data as Uint8Array<ArrayBuffer>,
+      { offset: (y * img.width + x) * 4, bytesPerRow: img.width * 4 },
+      [(rect?.right ?? img.width) - x, (rect?.bottom ?? img.height) - y]
+    )
   }
   function image(img: EntityImage) {
     let view = images.get(img)
@@ -359,9 +364,9 @@ export async function gpuEntity(
       }
       target.end(pass)
     },
-    repaint(img) {
+    repaint(img, rect) {
       const texture = images.get(img)?.texture
-      if (texture) paint(img, texture)
+      if (texture) paint(img, texture, rect)
     },
     releaseModels,
     dispose() {
