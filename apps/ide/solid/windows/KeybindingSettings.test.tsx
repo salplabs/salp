@@ -3,7 +3,8 @@ import { waitFor, screen } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { KeybindingSettings } from './KeybindingSettings'
-import type { KeybindDraft, SettingsAction, SettingsModel } from './contracts'
+import type { Settings } from '../runtime/windows/settings'
+import type { KeybindDraft, SettingsAction } from './contracts'
 import {
   keybindsConflict,
   recordKeybind,
@@ -30,12 +31,12 @@ it('supersedes an unresolved feature read and never displays the stale result', 
     actions: { id: string; label: string; shortcuts: string[][] }[]
   }>()
   const load = vi.fn((id: string) => (id === 'one' ? one.promise : two.promise))
-  const model = { commands: { loadKeybindPage: load } } as unknown as SettingsModel
+  const keybinds = { load } as unknown as Settings['keybinds']
   let select!: (id: string) => unknown
   render(() => {
     const [id, setId] = createSignal('one')
     select = setId
-    return <KeybindingSettings page={id()} model={model} />
+    return <KeybindingSettings page={id()} keybinds={keybinds} />
   })
   flush()
   expect(screen.getByRole('status').textContent).toContain('Loading')
@@ -66,7 +67,7 @@ it('reports a rejected read and retries through the graph', async () => {
   render(() => (
     <KeybindingSettings
       page="flow-keybinds"
-      model={{ commands: { loadKeybindPage: load } } as unknown as SettingsModel}
+      keybinds={{ load } as unknown as Settings['keybinds']}
     />
   ))
   await screen.findByText('Could not load keybindings')
@@ -91,14 +92,18 @@ function recordingModel(
   })
   const resetKeybind = vi.fn()
   const removeKeybind = vi.fn()
-  const loadKeybindPage = vi.fn(async () => ({ title: 'Keybindings', actions }))
+  const load = vi.fn(async () => ({ title: 'Keybindings', actions }))
   return {
     recorded,
     resetKeybind,
     removeKeybind,
-    model: {
-      commands: { loadKeybindPage, draftKeybind, capture, removeKeybind, resetKeybind }
-    } as unknown as SettingsModel
+    keybinds: {
+      load,
+      draft: draftKeybind,
+      capture,
+      remove: removeKeybind,
+      reset: resetKeybind
+    } as unknown as Settings['keybinds']
   }
 }
 
@@ -108,8 +113,8 @@ async function startRecording(name: string) {
 }
 
 it('previews held modifiers and saves the full chord only on Enter', async () => {
-  const { recorded, model } = recordingModel()
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const { recorded, keybinds } = recordingModel()
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Add shortcut for Demo command')
     expect(screen.getByText('Press shortcut…')).toBeTruthy()
@@ -145,8 +150,8 @@ it('previews held modifiers and saves the full chord only on Enter', async () =>
 })
 
 it('saves two strokes as a chord', async () => {
-  const { recorded, model } = recordingModel()
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const { recorded, keybinds } = recordingModel()
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Add shortcut for Demo command')
     fireEvent.keyDown(window, { key: 'j', metaKey: true })
@@ -172,12 +177,12 @@ it('saves two strokes as a chord', async () => {
 })
 
 it('finds chords by their first stroke, then by both', async () => {
-  const { model } = recordingModel([
+  const { keybinds } = recordingModel([
     { id: 'save', label: 'Save raw', shortcuts: [['⌘', 'K', 'then', 'S']] },
     { id: 'fold', label: 'Fold everything', shortcuts: [['⌘', 'K', 'then', '⌘', '0']] },
     { id: 'delete', label: 'Delete line', shortcuts: [['⌘', '⇧', 'K']] }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await screen.findByText('Delete line')
     const toggle = screen.getByRole('button', { name: 'Search by pressing a shortcut' })
@@ -200,8 +205,8 @@ it('finds chords by their first stroke, then by both', async () => {
 })
 
 it('starts over on a third stroke and cancels on Escape', async () => {
-  const { recorded, model } = recordingModel()
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const { recorded, keybinds } = recordingModel()
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Add shortcut for Demo command')
     fireEvent.keyDown(window, { key: 'j', metaKey: true })
@@ -221,8 +226,8 @@ it('starts over on a third stroke and cancels on Escape', async () => {
 })
 
 it('warns about commands that already use the chord before saving', async () => {
-  const { recorded, model } = recordingModel()
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const { recorded, keybinds } = recordingModel()
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Add shortcut for Demo command')
     fireEvent.keyDown(window, { key: 'k', metaKey: true })
@@ -242,11 +247,11 @@ it('warns about commands that already use the chord before saving', async () => 
 })
 
 it('finds commands by pressing their exact shortcut', async () => {
-  const { model } = recordingModel([
+  const { keybinds } = recordingModel([
     { id: 'palette', label: 'Command palette', shortcuts: [['⌘', 'K']] },
     { id: 'delete', label: 'Delete line', shortcuts: [['⌘', '⇧', 'K']] }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await screen.findByText('Delete line')
     fireEvent.click(screen.getByRole('button', { name: 'Search by pressing a shortcut' }))
@@ -267,11 +272,11 @@ it('finds commands by pressing their exact shortcut', async () => {
 })
 
 it('offers Reset only for shortcuts the user changed', async () => {
-  const { model, resetKeybind } = recordingModel([
+  const { keybinds, resetKeybind } = recordingModel([
     { id: 'palette', label: 'Command palette', shortcuts: [['⌘', 'K']] },
     { id: 'delete', label: 'Delete line', shortcuts: [['⌘', 'J']], modified: true }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await screen.findByText('Delete line')
     expect(screen.queryByRole('button', { name: 'Reset Command palette to default' })).toBeNull()
@@ -283,7 +288,7 @@ it('offers Reset only for shortcuts the user changed', async () => {
 })
 
 it('adds another shortcut next to the existing ones', async () => {
-  const { recorded, model } = recordingModel([
+  const { recorded, keybinds } = recordingModel([
     {
       id: 'comment',
       label: 'Toggle comment',
@@ -293,7 +298,7 @@ it('adds another shortcut next to the existing ones', async () => {
       ]
     }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Add shortcut for Toggle comment')
     expect(screen.getByRole('button', { name: 'Change ⌘ / for Toggle comment' })).toBeTruthy()
@@ -312,7 +317,7 @@ it('adds another shortcut next to the existing ones', async () => {
 })
 
 it('replaces the shortcut that was clicked', async () => {
-  const { recorded, model } = recordingModel([
+  const { recorded, keybinds } = recordingModel([
     {
       id: 'comment',
       label: 'Toggle comment',
@@ -322,7 +327,7 @@ it('replaces the shortcut that was clicked', async () => {
       ]
     }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Change ⌘ # for Toggle comment')
     fireEvent.keyDown(window, { key: 'j', metaKey: true })
@@ -347,7 +352,7 @@ it('replaces the shortcut that was clicked', async () => {
 })
 
 it('removes a single shortcut', async () => {
-  const { removeKeybind, model } = recordingModel([
+  const { removeKeybind, keybinds } = recordingModel([
     {
       id: 'comment',
       label: 'Toggle comment',
@@ -357,7 +362,7 @@ it('removes a single shortcut', async () => {
       ]
     }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove ⌘ # from Toggle comment' }))
     expect(removeKeybind).toHaveBeenCalledExactlyOnceWith('comment', 1)
@@ -367,7 +372,7 @@ it('removes a single shortcut', async () => {
 })
 
 it('hides the remove button of the shortcut being re-recorded and cancels on outside click', async () => {
-  const { recorded, removeKeybind, model } = recordingModel([
+  const { recorded, removeKeybind, keybinds } = recordingModel([
     {
       id: 'comment',
       label: 'Toggle comment',
@@ -377,7 +382,7 @@ it('hides the remove button of the shortcut being re-recorded and cancels on out
       ]
     }
   ])
-  const view = render(() => <KeybindingSettings page="keybindings" model={model} />)
+  const view = render(() => <KeybindingSettings page="keybindings" keybinds={keybinds} />)
   try {
     await startRecording('Change ⌘ # for Toggle comment')
     expect(screen.queryByRole('button', { name: 'Remove ⌘ # from Toggle comment' })).toBeNull()

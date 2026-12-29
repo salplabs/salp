@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../test/scaffoldCatalog'
 import type { CreateProjectResult } from '../../app/utils/libraryTypes'
 import { testState } from '../testState'
-import type { LibraryCommands, LibraryModel, LibrarySnapshot } from './contracts'
+import type { LibraryDependencies } from '../runtime/serviceContracts'
 import { ProjectLibrary } from './ProjectLibrary'
 
 const cleanup: Array<() => void> = []
@@ -15,7 +15,22 @@ afterEach(() => {
     .forEach(close => close())
   localStorage.removeItem('salp.newProject.preferences')
 })
-function snapshot(): LibrarySnapshot {
+type Library = LibraryDependencies['library']
+type Read<K extends keyof Library['workspace']> = Library['workspace'][K] extends () => infer V
+  ? V
+  : never
+type Snapshot = {
+  visible: boolean
+  hub: Read<'hub'>
+  projects: Read<'catalogProjects'>
+  libraries: Read<'libraries'>
+  catalog: Read<'scaffoldCatalog'>
+  createRequest: number
+  catalogBusy: boolean
+  catalogLabel: string | null
+  loading: boolean
+}
+function snapshot(): Snapshot {
   return {
     visible: true,
     hub: {
@@ -28,14 +43,11 @@ function snapshot(): LibrarySnapshot {
     },
     projects: [],
     libraries: [],
-    currentId: null,
-    icons: {},
     catalog: testScaffoldCatalog,
     createRequest: 0,
     catalogBusy: false,
     catalogLabel: null,
-    loading: false,
-    error: null
+    loading: false
   }
 }
 function project(id: string, time: number) {
@@ -50,32 +62,56 @@ function project(id: string, time: number) {
     valid: true
   }
 }
-function fixture(initial = snapshot(), overrides: Partial<LibraryCommands> = {}) {
+function fixture(
+  initial = snapshot(),
+  overrides: Partial<Record<'create' | 'prepareCreate', ReturnType<typeof vi.fn>>> = {}
+) {
   const live = testState(initial)
-  const commands: LibraryCommands = {
-    openFolder: vi.fn(),
-    openDroppedFolder: vi.fn(),
-    linkDroppedFolder: vi.fn(),
-    openFiles: vi.fn(),
+  const state = () => live.state
+  const commands = {
     openRecent: vi.fn(),
     linkLibrary: vi.fn(),
     favorite: vi.fn(),
     rename: vi.fn(),
     remove: vi.fn(),
     locate: vi.fn(),
-    unlink: vi.fn(),
-    prepareCreate: vi.fn(async () => live.state.catalog),
+    prepareCreate: vi.fn(async () => state().catalog),
     consumeCreateRequest: vi.fn(),
     create: vi.fn(async (): Promise<CreateProjectResult> => ({ kind: 'created' })),
     ...overrides
   }
-  const model: LibraryModel = {
-    get state() {
-      return live.state
-    },
-    commands
-  }
-  const view = render(() => <ProjectLibrary model={model} />)
+  const page = {
+    library: {
+      get visible() {
+        return state().visible
+      },
+      get createRequest() {
+        return state().createRequest
+      },
+      icons: {},
+      openRecent: commands.openRecent,
+      remove: commands.remove,
+      create: commands.create,
+      consumeCreateRequest: commands.consumeCreateRequest,
+      workspace: {
+        hub: () => state().hub,
+        catalogProjects: () => state().projects,
+        libraries: () => state().libraries,
+        scaffoldCatalog: () => state().catalog,
+        catalogBusy: () => state().catalogBusy,
+        catalogLabel: () => state().catalogLabel,
+        loading: () => state().loading,
+        project: () => null,
+        error: () => null,
+        linkLibrary: commands.linkLibrary,
+        toggleFavorite: commands.favorite,
+        renameInCatalog: commands.rename,
+        locateProject: commands.locate,
+        ensureScaffoldCatalog: commands.prepareCreate
+      }
+    }
+  } as unknown as LibraryDependencies
+  const view = render(() => <ProjectLibrary page={page} />)
   cleanup.push(view.unmount)
   flush()
   return {
@@ -107,7 +143,7 @@ describe('native project library', () => {
     const promise = new Promise<void>(done => {
       resolve = done
     })
-    const prepare = vi.fn(async (_signal: AbortSignal) => {
+    const prepare = vi.fn(async () => {
       await promise
       return testScaffoldCatalog
     })
@@ -120,9 +156,7 @@ describe('native project library', () => {
     )
     f.update({ ...initial, createRequest: 1 })
     expect(prepare).toHaveBeenCalledOnce()
-    const signal = prepare.mock.calls[0]![0]
     f.view.unmount()
-    expect(signal.aborted).toBe(true)
     resolve()
     await Promise.resolve()
     flush()
@@ -286,18 +320,14 @@ it('defers a global creation request while busy and prepares it when the operati
 })
 
 it('ignores withdrawn creation requests and admits only the latest metadata result', async () => {
-  const requests: Array<{
-    signal: AbortSignal
-    resolve: (value: typeof testScaffoldCatalog) => void
-  }> = []
+  const requests: Array<{ resolve: (value: typeof testScaffoldCatalog) => void }> = []
   const initial = snapshot()
   const f = fixture(initial, {
-    prepareCreate: vi.fn(signal => new Promise(resolve => requests.push({ signal, resolve })))
+    prepareCreate: vi.fn(() => new Promise(resolve => requests.push({ resolve })))
   })
   expect(f.commands.prepareCreate).not.toHaveBeenCalled()
   f.update({ ...initial, createRequest: 1 })
   f.update({ ...initial, createRequest: 2 })
-  expect(requests[0]!.signal.aborted).toBe(true)
   requests[0]!.resolve(testScaffoldCatalog)
   await Promise.resolve()
   flush()

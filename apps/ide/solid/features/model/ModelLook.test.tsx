@@ -523,9 +523,10 @@ it('edits tints, uv animation and lighting', async () => {
   )
 
   // Lighting stays folded until a controller sets some.
-  expect(screen.getByText('Filter lighting shows only in game.')).toBeTruthy()
+  expect(screen.queryByText('Filter lighting shows only in game.')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /^Lighting/ }))
   flush()
+  expect(screen.getByText('Filter lighting shows only in game.')).toBeTruthy()
   fireEvent.click(screen.getByRole('switch', { name: 'Ignore lighting' }))
   await waitFor(() => expect(llama.controller().ignore_lighting).toBe(true))
   commit('Light colour multiplier', '2')

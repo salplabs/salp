@@ -37,9 +37,9 @@ export function ShellStatusBar(props: {
   const snapshot = () => props.state
   const commands = props.host.commands
   const hints = createMemo(() => snapshot().status.hints)
-  const server = () => snapshot().outputContent?.server.status
+  const server = () => snapshot().outputContent?.host.server.status
   const serverState = () => server()?.state
-  const terminals = () => snapshot().outputContent?.terminal.sessions ?? []
+  const terminals = () => snapshot().outputContent?.host.terminal.sessions ?? []
   const liveTerminals = () =>
     terminals().filter(session => session.state === 'running' || session.state === 'starting')
       .length

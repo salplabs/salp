@@ -13,6 +13,7 @@ export function menuGroups(sections: IdeMenuSections, path = ''): MenuItem[][] {
         description: item.description,
         disabled: !!item.disabled,
         checked: item.checked,
+        quick: item.quick,
         shortcuts: item.kbds,
         iconName: item.icon,
         tone: actionTone(item.color),

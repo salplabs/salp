@@ -1,27 +1,32 @@
 import { createMemo, For, Show } from 'solid-js'
 import { AgentStatus, Button, Icon, classes } from '@salpland/ui'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 import { crispWhenSmall } from './AgentOutcome'
 import { THREAD_TONES } from './threadTone'
-import type { AgentReviewFile, AgentThreadView } from './contracts'
+import type { AgentThreadView } from '../runtime/agent/agentView'
 
 /** What a take made, by kind: its model, its texture and so on. */
 function kinds(take: AgentThreadView): { concept: string; paths: string[] }[] {
   const paths = new Map<string, string[]>()
-  const files: AgentReviewFile[] = take.review?.groups.flatMap(group => group.files) ?? []
-  for (const file of files) paths.set(file.concept, [...(paths.get(file.concept) ?? []), file.path])
+  for (const group of take.review?.groups ?? [])
+    for (const { concept, path } of group.files) {
+      const known = paths.get(concept)
+      if (known) known.push(path)
+      else paths.set(concept, [path])
+    }
   return [...paths].map(([concept, paths]) => ({ concept, paths }))
 }
 
 /** A job's takes side by side. The user uses one, or mixes them kind by kind. */
 export function AgentTakes(props: { jobId: string }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const takes = createMemo(() =>
-    ui.state.threads
+    ui
+      .threads()
       .filter(thread => thread.take && thread.over?.id === props.jobId && !thread.archived)
       .sort((a, b) => a.take!.letter.localeCompare(b.take!.letter))
   )
-  const job = () => ui.state.threads.find(thread => thread.id === props.jobId)
+  const job = () => ui.thread(props.jobId)
   const locked = () => takes().some(take => take.reviewing) || !!job()?.run || !!job()?.reviewing
   const working = () => takes().some(take => take.run || take.waiting)
   return (
@@ -37,7 +42,7 @@ export function AgentTakes(props: { jobId: string }) {
             size="xs"
             variant="ghost"
             disabled={locked() || working()}
-            onClick={() => ui.run({ type: 'takesDone', thread: props.jobId })}
+            onClick={() => ui.agent.closeTakes(props.jobId)}
           >
             Done
           </Button>
@@ -48,9 +53,9 @@ export function AgentTakes(props: { jobId: string }) {
               const letter = () => take().take!.letter
               const picked = (paths: string[]) =>
                 paths.length > 0 && paths.every(path => take().take!.picked.includes(path))
-              const all = () => kinds(take()).flatMap(kind => kind.paths)
-              const use = (paths?: string[]) =>
-                ui.run({ type: 'useTake', thread: take().id, ...(paths ? { paths } : {}) })
+              const made = createMemo(() => kinds(take()))
+              const all = createMemo(() => made().flatMap(kind => kind.paths))
+              const use = (paths?: string[]) => ui.run(() => ui.agent.useTake(take().id, paths))
               return (
                 <article
                   aria-label={`Take ${letter()}`}
@@ -63,7 +68,7 @@ export function AgentTakes(props: { jobId: string }) {
                     type="button"
                     aria-label={`Open take ${letter()}`}
                     class="flex h-28 w-full cursor-pointer items-center justify-center overflow-hidden rounded-md bg-[var(--salp-surface-muted)]"
-                    onClick={() => ui.run({ type: 'openThread', thread: take().id })}
+                    onClick={() => ui.agent.openThread(take().id)}
                   >
                     <Show
                       when={take().take!.image}
@@ -107,19 +112,19 @@ export function AgentTakes(props: { jobId: string }) {
                       >
                         {picked(all()) ? 'In use' : 'Use this'}
                       </Button>
-                      <Show when={ui.state.native}>
+                      <Show when={ui.agent.nativeAgent}>
                         <Button
                           size="xs"
                           variant="outline"
                           aria-label={`Test take ${letter()}`}
                           disabled={locked()}
-                          onClick={() => ui.run({ type: 'test', thread: take().id })}
+                          onClick={() => ui.run(() => ui.agent.testDraft(take().id))}
                         >
-                          {ui.state.testing === take().id ? 'Test again' : 'Test'}
+                          {ui.agent.testing() === take().id ? 'Test again' : 'Test'}
                         </Button>
                       </Show>
-                      <Show when={kinds(take()).length > 1}>
-                        <For each={kinds(take())} keyed={kind => kind.concept}>
+                      <Show when={made().length > 1}>
+                        <For each={made()} keyed={kind => kind.concept}>
                           {kind => (
                             <Button
                               size="xs"

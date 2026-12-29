@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, markRaw, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, markRaw, type Accessor } from '@solidjs/signals'
 
 import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
 import { shouldShowExplorerEntry } from '@salpland/ide-runtime/browser/shell'
@@ -45,6 +45,8 @@ const FILTER_DEBOUNCE_MS = 120
 export function useExplorerTree(options: {
   fs: () => ProjectFileSystem | null
   projectKey: () => string | undefined
+  /** Its owner remembers it for each project. */
+  filterInput: readonly [Accessor<string>, (value: string) => void]
   listProjectFiles: () => Promise<string[]> | string[]
   onError: (message: string) => void
 }) {
@@ -71,7 +73,7 @@ export function useExplorerTree(options: {
   const pendingCreate = createSignal<{ parent: string; kind: 'file' | 'directory' } | null>(null)
   const renamingPath = createSignal<string | null>(null)
 
-  const filterInput = createSignal('')
+  const { filterInput } = options
   const filterQuery = createSignal('')
   const filterLoading = createSignal(false)
   const filterTree = createSignal<Map<string, FileTreeEntry[]> | null>(null)
@@ -321,28 +323,24 @@ export function useExplorerTree(options: {
     }
   }
 
-  createEffect(
-    () => filterInput[0](),
-    value => {
-      untrack(() => {
-        if (filterTimer) clearTimeout(filterTimer)
-        const query = value.trim()
-        if (!query) {
-          filterSerial++
-          filterQuery[1](() => '')
-          filterTree[1](() => null)
-          filterLoading[1](() => false)
-          return
-        }
-        filterTimer = setTimeout(() => {
-          filterTimer = null
-          filterQuery[1](() => query)
-          void runFilter(query)
-        }, FILTER_DEBOUNCE_MS)
-      })
-    },
-    { defer: true }
-  )
+  function applyFilter(value: string, delay = FILTER_DEBOUNCE_MS) {
+    if (filterTimer) clearTimeout(filterTimer)
+    filterTimer = null
+    const query = value.trim()
+    if (!query) {
+      filterSerial++
+      filterQuery[1](() => '')
+      filterTree[1](() => null)
+      filterLoading[1](() => false)
+      return
+    }
+    filterTimer = setTimeout(() => {
+      filterTimer = null
+      filterQuery[1](() => query)
+      void runFilter(query)
+    }, delay)
+  }
+  createEffect(filterInput[0], value => applyFilter(value), { defer: true })
 
   /** The rows of each listing, in its order, so that opening a folder only makes rows for its files. */
   const shownRows = new WeakMap<readonly FileTreeEntry[], ExplorerEntryRow[]>()
@@ -429,8 +427,10 @@ export function useExplorerTree(options: {
     replaceExpanded(new Set(readPersistedExpanded()))
     pendingCreate[1](() => null)
     renamingPath[1](() => null)
-    filterInput[1](() => '')
+    // No file of another project may show as a match in this one.
+    applyFilter('')
     if (!options.fs()) return
+    applyFilter(filterInput[0](), 0)
     await refresh()
   }
 

@@ -1,35 +1,22 @@
-import { NativeEditorBoundary } from './NativeEditorBoundary'
-import { createEffect, createMemo, createSignal, Loading, Show } from 'solid-js'
+import { Loading, Show } from 'solid-js'
 import { Dynamic, Portal } from '@solidjs/web'
 import { Empty, LoadingState } from '@salpland/ui'
-import type { NativeFeaturePane, NativePaneServices } from './nativePane'
-import { useEditorServices } from './useEditorServices'
-/** Presentation registration is independent of the retained canonical pane session. */
+import type { EditorGroup } from '../runtime/editor/group'
+import { NativeEditorBoundary } from './NativeEditorBoundary'
+
+/** Shows a feature's own editor. The pane keeps its session whichever renderer shows it. */
 export function NativeFeatureEditor(props: {
-  services: NativePaneServices | undefined
+  group: Pick<EditorGroup, 'pane' | 'renderer'>
   target: HTMLElement | undefined
 }) {
-  const { value: services } = useEditorServices(() => props.services)
-  const [pane, setPane] = createSignal<NativeFeaturePane | null>(null, { ownedWrite: true })
-  const [version, setVersion] = createSignal(0, { ownedWrite: true })
-  createEffect(services, service => {
-    const changed = () => setVersion(value => value + 1)
-    return service?.subscribeNativeRenderers?.(changed)
-  })
-  createEffect(services, service => {
-    const sync = () => {
-      const binding = service?.getNativePane()
-      setPane(binding?.type === 'feature' ? binding : null)
-    }
-    sync()
-    return service?.subscribeNativePane(sync)
-  })
-  const renderer = createMemo(() => {
-    version()
-    const service = services(),
-      current = pane()
-    return current ? service?.getNativeRenderer?.(current.renderer) : undefined
-  })
+  const pane = () => {
+    const pane = props.group.pane()
+    return pane?.type === 'feature' ? pane : null
+  }
+  const renderer = () => {
+    const current = pane()
+    return current ? props.group.renderer(current.renderer) : undefined
+  }
   return (
     <Show when={props.target && pane()?.connectionId} keyed>
       {_connection => (

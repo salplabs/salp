@@ -11,7 +11,7 @@ import {
   TooltipArea
 } from '@salpland/ui'
 import { VanillaPacksNotice } from '../vanillaPacks/VanillaPacksNotice'
-import type { SettingsCommands, VanillaSettingsSnapshot } from './contracts'
+import type { VanillaSettings } from '../runtime/windows/vanillaSettings'
 
 type RowProps = { highlighted?: string | null; query?: string }
 
@@ -19,26 +19,25 @@ type RowProps = { highlighted?: string | null; query?: string }
  * The release the edition and version settings select, and the one way to
  * install another: the shared vanilla packs state and download dialog.
  */
-export function VanillaInstalledRow(
-  props: RowProps & { state: VanillaSettingsSnapshot; commands: SettingsCommands['vanilla'] }
-) {
+export function VanillaInstalledRow(props: RowProps & { vanilla: VanillaSettings }) {
   onSettled(() => {
-    props.commands.loadReleases()
-    props.commands.loadStorage(['vanilla'])
+    void props.vanilla.loadReleases()
+    void props.vanilla.loadStorage(['vanilla'])
   })
-  const packs = () => props.state.packs
+  const packs = () => props.vanilla.packs
   const installed = () => {
-    const { status, install } = packs().state
+    const { status, install } = packs().state()
     return status.kind === 'installed' && install.kind === 'idle' ? status.version : null
   }
   /** Another installed release stands in for the one the settings choose. */
   const fallback = () => {
-    const { status } = packs().state
+    const { status } = packs().state()
     return status.kind === 'installed' && !!status.fallback
   }
   const size = (version: string) =>
-    props.state.storage.entries.find(entry => entry.area === 'vanilla' && entry.version === version)
-      ?.bytes
+    props.vanilla
+      .storage()
+      .entries.find(entry => entry.area === 'vanilla' && entry.version === version)?.bytes
   return (
     <SettingRow
       data-setting="vanilla-resolved"
@@ -53,10 +52,10 @@ export function VanillaInstalledRow(
           fallback={
             <VanillaPacksNotice
               variant="banner"
-              state={packs().state}
-              canDownload={packs().canDownload}
-              onRequest={() => props.commands.request()}
-              onRefresh={() => props.commands.refresh()}
+              state={packs().state()}
+              canDownload={packs().canDownload()}
+              onRequest={() => void packs().request()}
+              onRefresh={() => void packs().refresh()}
             />
           }
         >
@@ -84,14 +83,14 @@ export function VanillaInstalledRow(
                 size="sm"
                 variant="outline"
                 icon="download"
-                onClick={() => props.commands.request()}
+                onClick={() => void packs().request()}
               >
                 Install another…
               </Button>
             </div>
           )}
         </Show>
-        <Show when={props.state.releases.error}>
+        <Show when={props.vanilla.releases().error}>
           {error => (
             <p class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--salp-text-muted)]">
               <span>Release list unavailable: {error()}</span>
@@ -99,7 +98,7 @@ export function VanillaInstalledRow(
                 size="xs"
                 variant="ghost"
                 icon="refresh-cw"
-                onClick={() => props.commands.loadReleases()}
+                onClick={() => void props.vanilla.loadReleases()}
               >
                 Retry
               </Button>
@@ -135,7 +134,7 @@ export function DownloadsLinkRow(
   )
 }
 
-type StorageRow = VanillaSettingsSnapshot['storage']['entries'][number]
+type StorageRow = ReturnType<VanillaSettings['storage']>['entries'][number]
 
 const rowLabel = (entry: StorageRow) => {
   const area = entry.areaLabel
@@ -162,14 +161,11 @@ const rowDescription = (entry: StorageRow) =>
  * per partition): caches and data on this device and in this browser, and the
  * open project's `salp/.local/` directory.
  */
-export function StorageSettings(props: {
-  state: VanillaSettingsSnapshot
-  commands: SettingsCommands['vanilla']
-}) {
+export function StorageSettings(props: { vanilla: VanillaSettings }) {
   onSettled(() => {
-    props.commands.loadStorage()
+    void props.vanilla.loadStorage()
   })
-  const storage = () => props.state.storage
+  const storage = () => props.vanilla.storage()
   const removing = (id: string) => storage().removing.includes(id)
   const groups = () =>
     [
@@ -200,7 +196,7 @@ export function StorageSettings(props: {
           <SidebarNotice tone="danger">
             <div class="flex flex-wrap items-center gap-2">
               <span class="min-w-0 flex-1">{error()}</span>
-              <Button size="sm" icon="refresh-cw" onClick={() => props.commands.loadStorage()}>
+              <Button size="sm" icon="refresh-cw" onClick={() => void props.vanilla.loadStorage()}>
                 Retry
               </Button>
             </div>
@@ -224,7 +220,7 @@ export function StorageSettings(props: {
                 variant="ghost"
                 icon="refresh-cw"
                 loading={storage().loading}
-                onClick={() => props.commands.loadStorage()}
+                onClick={() => void props.vanilla.loadStorage()}
               >
                 Refresh
               </Button>
@@ -262,7 +258,7 @@ export function StorageSettings(props: {
                         loading={removing(entry().id)}
                         disabled={removing(entry().id) || entry().inUse}
                         aria-label={`Remove ${rowLabel(entry())}`}
-                        onClick={() => props.commands.removeStorage(entry().id)}
+                        onClick={() => void props.vanilla.removeStorage(entry().id)}
                       >
                         Remove
                       </Button>

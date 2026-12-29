@@ -32,6 +32,8 @@ const viewers: Array<{
   dispose: ReturnType<typeof vi.fn>
   updateGeometry: ReturnType<typeof vi.fn>
   loadAnimations: ReturnType<typeof vi.fn>
+  onRender: () => void
+  states: Record<string, string>
 }> = []
 vi.mock('../../../app/features/model/loadModelViewer', () => ({
   loadModelViewer: async () => ({
@@ -45,8 +47,24 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
       loadAnimations = vi.fn((clips: Record<string, unknown>) => {
         this.clips = clips
       })
-      constructor() {
+      onRender: () => void
+      states: Record<string, string> = {}
+      constructor(
+        _canvas: unknown,
+        _model: unknown,
+        _texture: unknown,
+        options: { onRender: () => void }
+      ) {
+        this.onRender = options.onRender
         viewers.push(this)
+      }
+
+      getModel() {
+        return {
+          bones: [],
+          getBoneMap: () => new Map(),
+          animator: { getEntityRuntime: () => ({ states: this.states, current: [] }) }
+        }
       }
 
       positionCamera() {}
@@ -492,6 +510,27 @@ it('owns one native viewer/controller and preserves canonical geometry gesture u
   expect(f.resource.dirty.value).toBe(false)
   expect(f.setups()).toBe(1)
   expect(viewers.length).toBe(1)
+})
+it('reads the running entity along with drawn frames, and never while the model stands still', async () => {
+  const f = await fixture(),
+    { exposed } = f.runtime().preview
+  await new Promise(resolve => setTimeout(resolve, 200))
+  const scope = createOwnerScope(null)
+  cleanups.push(scope.dispose)
+  const seen: Array<Record<string, string>> = []
+  scope.run(() =>
+    observeEffect(exposed.controllerStates, states => {
+      seen.push(states)
+    })
+  )
+  flush()
+  const timer = vi.spyOn(globalThis, 'setInterval')
+  viewers[0]!.states = { move: 'walking' }
+  await new Promise(resolve => setTimeout(resolve, 200))
+  expect(seen).toEqual([{}])
+  for (let frame = 0; frame < 5; frame++) viewers[0]!.onRender()
+  await vi.waitFor(() => expect(seen).toEqual([{}, { move: 'walking' }]))
+  expect(timer).not.toHaveBeenCalled()
 })
 it('edits animation keys through shared history and preserves the resource across renderer remount', async () => {
   const f = await fixture(),

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { Tree, TreeContextMenu, type MenuItem, type TreeHandle, type TreeProps } from '@salpland/ui'
 /** Shared bottom-list selection, keyboard focus and deferred context-menu ownership. */
 export function OutputTree<T>(
@@ -16,7 +16,6 @@ export function OutputTree<T>(
     | 'renderRow'
     | 'typeAheadLabel'
   > & {
-    revision: number
     menu?: (row: T | null) => MenuItem[][]
     api?: (value: TreeHandle<T>) => void
   }
@@ -24,13 +23,7 @@ export function OutputTree<T>(
   const [focused, setFocused] = createSignal<string | null>(null)
   const [selection, setSelection] = createSignal<readonly string[]>([])
   const [groups, setGroups] = createSignal<MenuItem[][]>([])
-  const revision = createMemo(() => props.revision)
   let tree: TreeHandle<T> | undefined
-  createEffect(revision, () => {
-    setFocused(null)
-    setSelection([])
-    setGroups([])
-  })
   return (
     <TreeContextMenu
       groups={groups()}

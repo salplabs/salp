@@ -1,5 +1,4 @@
 import { untrack } from '@solidjs/signals'
-import { createStore } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
 import { createEffect } from '@solidjs/signals'
 import {
@@ -1093,41 +1092,103 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     }
   }
   return {
-    timeline: createStore(() => ({
-      hasActiveClip: !!activeAnimateClip(),
-      duration: resolvedAnimateDuration(),
-      currentTime: timelinePlayhead(),
-      keyframeTimes: animateKeyframeTimes(),
-      channelLanes: animateChannelLanes(),
-      poseDetails: animatePoseDetails(),
-      animationBones: animateBoneOptions(),
-      eventTimes: animateEventTimes(),
-      eventRows: animateEventRows(),
-      selectedMarker: selectedAnimationMarker[0](),
-      selectedPose: animateSelectedPose(),
-      selectedEvent: selectedAnimateEvent[0](),
-      zoom: timelineZoom[0](),
-      poseExpanded: timelinePoseExpanded[0](),
-      eventsExpanded: timelineEventsExpanded[0](),
-      selectedTime: selectedKeyframeTime[0](),
-      selectedKeyframeDetail: selectedKeyframeDetail(),
-      selectedKeyframeChannel: selectedKeyframeChannel[0](),
-      selectedKeyframeFormat: selectedKeyframeFormat[0](),
-      keyframeFormatWarning: keyframeFormatWarning[0](),
-      selectedKeyframeSide: selectedKeyframeSide[0](),
-      selectedKeyframeChannelDetail: selectedKeyframeChannelDetail(),
-      selectedKeyframeSideDetail: selectedKeyframeSideDetail(),
-      selectedKeyframeSideEval: selectedKeyframeSideEval(),
-      selectedBoneName: selectedBoneName[0](),
-      selectedKeyframeDelta: selectedKeyframeDelta(),
-      currentElementLocked: options.currentElementLocked(),
-      selectedBoneRelativeTo: selectedBoneRelativeTo(),
-      eventDraftTrack: eventDraftTrack[0](),
-      eventDraftTime: eventDraftTime[0](),
+    timeline: {
+      get hasActiveClip() {
+        return !!activeAnimateClip()
+      },
+      get duration() {
+        return resolvedAnimateDuration()
+      },
+      get currentTime() {
+        return timelinePlayhead()
+      },
+      get keyframeTimes() {
+        return animateKeyframeTimes()
+      },
+      get channelLanes() {
+        return animateChannelLanes()
+      },
+      get poseDetails() {
+        return animatePoseDetails()
+      },
+      get animationBones() {
+        return animateBoneOptions()
+      },
+      get eventTimes() {
+        return animateEventTimes()
+      },
+      get eventRows() {
+        return animateEventRows()
+      },
+      get selectedMarker() {
+        return selectedAnimationMarker[0]()
+      },
+      get selectedPose() {
+        return animateSelectedPose()
+      },
+      get selectedEvent() {
+        return selectedAnimateEvent[0]()
+      },
+      get zoom() {
+        return timelineZoom[0]()
+      },
+      get poseExpanded() {
+        return timelinePoseExpanded[0]()
+      },
+      get eventsExpanded() {
+        return timelineEventsExpanded[0]()
+      },
+      get selectedTime() {
+        return selectedKeyframeTime[0]()
+      },
+      get selectedKeyframeDetail() {
+        return selectedKeyframeDetail()
+      },
+      get selectedKeyframeChannel() {
+        return selectedKeyframeChannel[0]()
+      },
+      get selectedKeyframeFormat() {
+        return selectedKeyframeFormat[0]()
+      },
+      get keyframeFormatWarning() {
+        return keyframeFormatWarning[0]()
+      },
+      get selectedKeyframeSide() {
+        return selectedKeyframeSide[0]()
+      },
+      get selectedKeyframeChannelDetail() {
+        return selectedKeyframeChannelDetail()
+      },
+      get selectedKeyframeSideDetail() {
+        return selectedKeyframeSideDetail()
+      },
+      get selectedKeyframeSideEval() {
+        return selectedKeyframeSideEval()
+      },
+      get selectedBoneName() {
+        return selectedBoneName[0]()
+      },
+      get selectedKeyframeDelta() {
+        return selectedKeyframeDelta()
+      },
+      get currentElementLocked() {
+        return options.currentElementLocked()
+      },
+      get selectedBoneRelativeTo() {
+        return selectedBoneRelativeTo()
+      },
+      get eventDraftTrack() {
+        return eventDraftTrack[0]()
+      },
+      get eventDraftTime() {
+        return eventDraftTime[0]()
+      },
       setEventDraftTime: (value: string) => {
         eventDraftTime[1](value)
       },
-      eventDraftValue: eventDraftValue[0](),
+      get eventDraftValue() {
+        return eventDraftValue[0]()
+      },
       eventDraftField,
       eventDraftBoolean,
       setEventDraftTrack: (value: import('@salpland/editor-model').AnimationEventTrackName) => {
@@ -1137,8 +1198,12 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
         eventDraftValue[1](value)
       },
       formatDelta,
-      filePath: activeAnimationPath[0]() || props.path,
-      keyframeFormatConfirmOpen: keyframeFormatConfirmOpen[0](),
+      get filePath() {
+        return activeAnimationPath[0]() || props.path
+      },
+      get keyframeFormatConfirmOpen() {
+        return keyframeFormatConfirmOpen[0]()
+      },
       onAnimateSeek,
       addAnimateKeyframeAtTime,
       onAnimateSelectKeyframe,
@@ -1179,28 +1244,56 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       onAnimateKeyframeFormatConfirm,
       onAnimateKeyframeFormatDialogOpenChange,
       navigateAnimateKeyframe
-    }))[0],
-    clips: createStore(() => ({
-      animateStatus: animateStatus[0](),
-      diagnostics: animationDocument[0]()?.diagnostics ?? [],
-      connectedAnimationPaths: connectedAnimationPaths[0](),
-      activeAnimationPath: activeAnimationPath[0](),
-      animationDocument: animationDocument[0](),
-      animationImportPath: animationImportPath[0](),
+    },
+    clips: {
+      get animateStatus() {
+        return animateStatus[0]()
+      },
+      get diagnostics() {
+        return animationDocument[0]()?.diagnostics ?? []
+      },
+      get connectedAnimationPaths() {
+        return connectedAnimationPaths[0]()
+      },
+      get activeAnimationPath() {
+        return activeAnimationPath[0]()
+      },
+      get animationDocument() {
+        return animationDocument[0]()
+      },
+      get animationImportPath() {
+        return animationImportPath[0]()
+      },
       setAnimationImportPath: (value: string | null) => {
         animationImportPath[1](value)
       },
-      animationIds: animationIds[0](),
-      selectedAnimation: selectedAnimation[0](),
-      activeAnimateClip: activeAnimateClip(),
-      animationDirty: animationDirty(),
-      clipOptionsOpen: clipOptionsOpen[0](),
+      get animationIds() {
+        return animationIds[0]()
+      },
+      get selectedAnimation() {
+        return selectedAnimation[0]()
+      },
+      get activeAnimateClip() {
+        return activeAnimateClip()
+      },
+      get animationDirty() {
+        return animationDirty()
+      },
+      get clipOptionsOpen() {
+        return clipOptionsOpen[0]()
+      },
       setClipOptionsOpen: (value: boolean) => {
         clipOptionsOpen[1](value)
       },
-      clipOptionsTarget: clipOptionsTarget[0](),
-      clipOptionsClip: clipOptionsClip(),
-      clipOptionsMinimumLength: clipOptionsMinimumLength(),
+      get clipOptionsTarget() {
+        return clipOptionsTarget[0]()
+      },
+      get clipOptionsClip() {
+        return clipOptionsClip()
+      },
+      get clipOptionsMinimumLength() {
+        return clipOptionsMinimumLength()
+      },
       shortClipLabel,
       selectAnimationFile,
       importAnimationFile,
@@ -1210,17 +1303,33 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       onAnimateClipChange,
       openClipOptions,
       applyClipOptions
-    }))[0],
-    playback: createStore(() => ({
+    },
+    playback: {
       /** The clips the timeline plays, paused ones included. */
-      playingAnimationIds: playingAnimationIds[0](),
-      animatePlaybackSpeed: animatePlaybackSpeed[0](),
-      animatePlaying: animatePlaying(),
-      timelinePlayhead: timelinePlayhead(),
-      onionEnabled: onionEnabled[0](),
-      onionMode: onionMode[0](),
-      onionOpacity: onionOpacity[0](),
-      onionKeyedBonesOnly: onionKeyedBonesOnly[0](),
+      get playingAnimationIds() {
+        return playingAnimationIds[0]()
+      },
+      get animatePlaybackSpeed() {
+        return animatePlaybackSpeed[0]()
+      },
+      get animatePlaying() {
+        return animatePlaying()
+      },
+      get timelinePlayhead() {
+        return timelinePlayhead()
+      },
+      get onionEnabled() {
+        return onionEnabled[0]()
+      },
+      get onionMode() {
+        return onionMode[0]()
+      },
+      get onionOpacity() {
+        return onionOpacity[0]()
+      },
+      get onionKeyedBonesOnly() {
+        return onionKeyedBonesOnly[0]()
+      },
       setOnionEnabled: (value: boolean) => {
         onionEnabled[1](value)
       },
@@ -1238,7 +1347,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       toggleClipPlaying,
       stopAnimationClip,
       setAnimatePlaybackSpeed
-    }))[0],
+    },
     playingAnimationIds,
     animateTime,
     animateLength,

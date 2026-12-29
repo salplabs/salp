@@ -21,10 +21,9 @@ import { getAssetDocumentBytes } from '~/shared/preview/assetStore'
 import type { DocumentResource, ProjectResourceServices } from '../resources/editorResources'
 import { hasUnsavedResourceChanges } from '@salpland/ide-core/workspace'
 import { useIdeWorkspace } from './useIdeWorkspace'
-import { sameDocumentPath } from './documentIdentity'
+import { normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { TabGroupsKey } from './tabGroups'
-import type { EditorDocument } from './ideGroups'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
 import { formatOnSaveEnabled } from './formatOnSave'
@@ -368,15 +367,15 @@ export function useSalpEditorWorkspace(
   })
   const splitSizeStyle = createMemo(() => splits.sizeStyle())
 
-  const documentMapRead = createMemo(() => {
-    const map = new Map<string, EditorDocument>()
-    for (const file of files()) {
-      map.set(file.id, file)
+  /** Open documents by path. Every publication lists them again; few change which there are. */
+  const documentIds = createMemo(
+    (): ReadonlyMap<string, string> =>
+      new Map(files().map(file => [normalizeDocumentPath(file.path), file.id])),
+    {
+      equals: (before, next) =>
+        before.size === next.size && [...next].every(([path, id]) => before.get(path) === id)
     }
-    return map
-  })
-
-  const documentsById = createMemo(documentMapRead)
+  )
 
   function canSplitGroup(groupId: string): boolean {
     void groups()
@@ -996,7 +995,7 @@ export function useSalpEditorWorkspace(
     focusedGroupId,
     splits,
     splitSizeStyle,
-    documentsById,
+    documentIds,
     canSplitGroup,
     isCurrentTab,
     currentTabs: () => docs.groupStore.listTabs(),

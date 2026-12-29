@@ -1,12 +1,12 @@
 import { memoryStorage } from '../../../test/memoryStorage'
 import { describe, expect, it } from 'vitest'
-import type { EditorWorkspaceSnapshot } from '../../editor/contracts'
+import { testEditorWorkspace } from '../../../test/editorGroup'
 import {
   editorHasTabs,
   loadRestorePlan,
   parseRestorePlan,
   restorePlanFromEditor,
-  restoringEditorSnapshot,
+  restoringEditor,
   saveRestorePlan
 } from './restorePlan'
 
@@ -27,25 +27,15 @@ const tab = (id: string, selected = false) => ({
   count: 1
 })
 
-const editor: EditorWorkspaceSnapshot = {
-  focusedGroupId: 'right',
+const editor = testEditorWorkspace(() => ({
   widths: ['60%', '40%'],
   groups: ['left', 'right'].map(id => ({
     id,
     activeTabId: `${id}-b`,
     focused: id === 'right',
-    sections: [{ id: `${id}-s`, group: null, tabs: [tab(`${id}-a`), tab(`${id}-b`, true)] }],
-    canSplit: true,
-    toolbar: [],
-    controls: [],
-    featureMenu: null,
-    rename: null,
-    dropHint: null,
-    pane: 'file',
-    paneKey: `${id}-b`,
-    fontSize: 14
+    sections: [{ id: `${id}-s`, group: null, tabs: [tab(`${id}-a`), tab(`${id}-b`, true)] }]
   }))
-}
+}))
 
 describe('workbench restore plan', () => {
   it('round-trips the visible layout without transient tab state', () => {
@@ -111,21 +101,19 @@ describe('workbench restore plan', () => {
   })
 
   it('renders the saved layout as inert, clean tabs over a restoring pane', () => {
-    const restoring = restoringEditorSnapshot(
-      restorePlanFromEditor({ id: 'p1', name: 'Pack' }, editor)
-    )
-    expect(restoring.widths).toEqual(['60%', '40%'])
-    expect(restoring.groups.map(group => [group.id, group.pane, group.focused])).toEqual([
+    const restoring = restoringEditor(restorePlanFromEditor({ id: 'p1', name: 'Pack' }, editor))
+    expect(restoring.widths()).toEqual(['60%', '40%'])
+    expect(restoring.groups().map(group => [group.id, group.kind(), group.focused()])).toEqual([
       ['left', 'restoring', false],
       ['right', 'restoring', true]
     ])
-    const tabs = restoring.groups[1]!.sections[0]!.tabs
-    expect(tabs.map(entry => [entry.id, entry.selected, entry.dirty, entry.menu])).toEqual([
+    const tabs = restoring.groups()[1]!.sections()[0]!.tabs()
+    expect(tabs.map(entry => [entry.id, entry.selected(), entry.dirty(), entry.menu()])).toEqual([
       ['right-a', false, false, false],
       ['right-b', true, false, false]
     ])
     expect(editorHasTabs(restoring)).toBe(true)
-    expect(editorHasTabs({ ...restoring, groups: [] })).toBe(false)
+    expect(editorHasTabs({ ...restoring, groups: () => [] })).toBe(false)
     expect(editorHasTabs(null)).toBe(false)
   })
 })

@@ -1,4 +1,4 @@
-import { testState } from '../testState'
+import { testModel, testState } from '../testState'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { entityBase as base } from '../../test/featureFixtures'
 import { flush } from 'solid-js'
@@ -14,11 +14,7 @@ import type {
   FeaturePlanResult
 } from '~/shared/featurePlanning'
 import type { EditorPaneHandle } from '../../app/workbench/editor/editorRegistry'
-import type {
-  FeatureStudioCommands,
-  FeatureStudioModel,
-  FeatureStudioSnapshot
-} from './featureStudioContracts'
+import type { FeatureStudioModel } from '../runtime/featureStudio'
 import { FeatureStudioEditor } from './FeatureStudioEditor'
 
 const kinds = [
@@ -116,35 +112,38 @@ const planOf = (
     commit: vi.fn()
   }
 })
-const lastRequest = (commands: FeatureStudioCommands) =>
+const lastRequest = (commands: Pick<FeatureStudioModel, 'plan'>) =>
   vi.mocked(commands.plan).mock.calls.at(-1)![0]
 
 /** Pins as each project's `salp/feature-pins.json` would hold them. */
 type PinFiles = Map<string, FeatureBaseRef[]>
 const refOf = ({ kind, source, path }: FeatureBase): FeatureBaseRef => ({ kind, source, path })
 
-function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFiles = new Map()) {
-  const live = testState<FeatureStudioSnapshot>({
-    ownerKey: 'project',
-    kinds,
-    busy: false,
-    namespace: 'demo',
-    revision: 1,
-    vanilla: {
-      state: {
-        status: {
-          kind: 'installed',
-          version: { edition: 'stable', version: '1.21.60', revision: 'r' }
-        },
-        install: { kind: 'idle' }
-      },
-      canDownload: true
+const values = {
+  ownerKey: 'project' as string | null,
+  activation: undefined as number | undefined,
+  kinds,
+  busy: false,
+  namespace: 'demo',
+  revision: 1 as number,
+  thumbnails: 1 as number | string,
+  vanilla: {
+    status: {
+      kind: 'installed',
+      version: { edition: 'stable', version: '1.21.60', revision: 'r' }
     },
+    install: { kind: 'idle' }
+  } as object
+}
+
+function harness(snapshot: Partial<typeof values> = {}, pinFiles: PinFiles = new Map()) {
+  const live = testState({
+    ...values,
     ...snapshot
   })
   const openListeners = new Set<(request: { kind: string | null }) => void>()
   let handle: EditorPaneHandle | null = null
-  const commands: FeatureStudioCommands = {
+  const commands = {
     onOpen: vi.fn(listener => {
       openListeners.add(listener)
       return () => openListeners.delete(listener)
@@ -168,8 +167,6 @@ function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFil
         { label: 'Open pig.json', path: 'BP/entities/pig.json' }
       ]
     })),
-    requestVanillaPacks: vi.fn(),
-    refreshVanillaPacks: vi.fn(),
     copyText: vi.fn(async () => {}),
     readPins: vi.fn(async (owner: string) => [...(pinFiles.get(owner) ?? [])]),
     updatePins: vi.fn(
@@ -180,24 +177,30 @@ function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFil
         return next ?? current
       }
     ),
-    connect: vi.fn(next => {
+    thumbnail: async () => null,
+    resources: async () => [],
+    preview: () => null,
+    vanillaPacks: {
+      state: () => live.state.vanilla,
+      canDownload: () => true,
+      request: vi.fn(),
+      refresh: vi.fn()
+    }
+  }
+  const model = {
+    studio: testModel<FeatureStudioModel>(() => live.state, commands),
+    connect(next: EditorPaneHandle) {
       handle = next
       return () => {
         handle = null
       }
-    })
-  }
-  const model: FeatureStudioModel = {
-    get state() {
-      return live.state
-    },
-    commands
+    }
   }
   return {
     model,
     commands,
     handle: () => handle,
-    setState(patch: Partial<FeatureStudioSnapshot>) {
+    setState(patch: Partial<typeof values>) {
       live.update(patch)
     },
     open(kind: string | null) {
@@ -324,10 +327,7 @@ describe('Browse', () => {
 
   it('lists project features and offers the vanilla packs when they are missing', async () => {
     const test = harness({
-      vanilla: {
-        state: { status: { kind: 'missing' }, install: { kind: 'idle' } },
-        canDownload: true
-      }
+      vanilla: { status: { kind: 'missing' }, install: { kind: 'idle' } }
     })
     const root = await mount(test)
     expect(await within(root).findByText('No vanilla packs downloaded yet')).toBeTruthy()
@@ -338,7 +338,7 @@ describe('Browse', () => {
       expect.anything()
     )
     fireEvent.click(within(root).getByRole('button', { name: 'Download…' }))
-    expect(test.commands.requestVanillaPacks).toHaveBeenCalled()
+    expect(test.commands.vanillaPacks.request).toHaveBeenCalled()
     fireEvent.click(within(root).getByRole('radio', { name: /Project/ }))
     flush()
     expect(await within(root).findByText('This project has no entities yet')).toBeTruthy()

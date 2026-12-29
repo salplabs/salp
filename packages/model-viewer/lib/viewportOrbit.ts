@@ -65,9 +65,10 @@ export class ViewportOrbit {
     this.yaw = this.pitch = 0
     this.object.lookAt(this.target)
   }
-  step(delta = 1 / 60) {
+  /** Says whether damping still has movement left for the next frame. */
+  step(delta = 1 / 60): boolean {
     const c = this.object
-    if (!this.yaw && !this.pitch) return
+    if (!this.yaw && !this.pitch) return false
 
     const d = this.offset.copy(c.position).sub(this.target)
     const radius = d.length()
@@ -88,6 +89,7 @@ export class ViewportOrbit {
     this.pitch *= 1 - step
     if (Math.abs(this.yaw) + Math.abs(this.pitch) < 1e-6) this.yaw = this.pitch = 0
     c.lookAt(this.target)
+    return this.yaw !== 0 || this.pitch !== 0
   }
   dispose() {
     this.input.dispose()

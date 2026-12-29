@@ -25,8 +25,14 @@ import type {
   SalpEditorWorkspaceEmits,
   SalpEditorWorkspaceInput
 } from '~/workbench/editor/useSalpEditorWorkspace'
-import type { CreationCommands, CreationSnapshot } from '../windows/creationContracts'
-import type { LibrarySnapshot } from '../library/contracts'
+import type { ProjectPackIcon } from '~/composables/useProjectPackIcons'
+import type {
+  ExistingTextureSetMapSelection,
+  TextureCreateDraft,
+  TextureCreateInput
+} from '~/shared/assets/textureCreation'
+import type { ExportFormat } from '@salpland/ide-runtime/protocol'
+import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/utils/templateExport'
 
 // These facets name canonical owners and their consumed capabilities. They do
 // not depend on the page composition's inferred return shape or allocate owners.
@@ -80,9 +86,9 @@ export type LibraryDependencies = {
       | 'locateProject'
       | 'unlinkLibrary'
       | 'ensureScaffoldCatalog'
-    > & { snapshot(): Pick<ReturnType<ProjectWorkspace['snapshot']>, 'loading'> }
+    >
     readonly visible: boolean
-    readonly icons: LibrarySnapshot['icons']
+    readonly icons: Record<string, ProjectPackIcon>
     readonly createRequest: number
     consumeCreateRequest(request: number): void
     openRecent(id: string): unknown
@@ -134,17 +140,17 @@ export type CreationDependencies = {
   library: { readonly workspace: Pick<ProjectWorkspace, 'project'> }
   texture: {
     open: boolean
-    readonly target: CreationSnapshot['texture']['target']
+    readonly target: TextureCreateDraft
     readonly creating: boolean
     readonly error: string | null
     setupOpen: boolean
-    readonly setupKind: CreationSnapshot['setup']['kind']
+    readonly setupKind: 'animation' | 'texture-set'
     readonly setupPath: string
     readonly setupWidth: number
     readonly setupHeight: number
-    create: CreationCommands['texture']
-    createSet: CreationCommands['textureSet']
-    createAnimation: CreationCommands['animation']
+    create(input: TextureCreateInput): unknown
+    createSet(input: ExistingTextureSetMapSelection): unknown
+    createAnimation(input: { frameCount: number; ticksPerFrame: number }): unknown
   }
   structure: {
     open: boolean
@@ -152,14 +158,19 @@ export type CreationDependencies = {
     readonly name: string
     readonly creating: boolean
     readonly error: string | null
-    create: CreationCommands['structure']
+    create(input: {
+      directory: string
+      name: string
+      size: { x: number; y: number; z: number }
+      initialBlock: string
+    }): unknown
   }
   jigsaw: {
     open: boolean
     readonly directory: string
     readonly creating: boolean
     readonly error: string | null
-    create: CreationCommands['jigsaw']
+    create(input: { directory: string; name: string }): unknown
   }
   world: {
     open: boolean
@@ -167,20 +178,43 @@ export type CreationDependencies = {
     readonly target: 'project' | 'server'
     readonly creating: boolean
     readonly error: string | null
-    create: CreationCommands['world']
+    create(input: {
+      directory: string
+      name: string
+      generator: 'void' | 'superflat' | 'normal'
+    }): unknown
   }
+}
+export type ExportInput = {
+  format: ExportFormat
+  /** Selected pack ids for `.mcaddon` and `.mcpack`. Omit to use the profile selection. */
+  packs?: string[]
+  world?: TemplateExportTarget
+  /** A channel other than the profile's. */
+  channel?: string
+  /** Export what the live session builds, on its profile's channel. */
+  development: boolean
 }
 export type ExportDependencies = {
   exportDialog: {
     open: boolean
     readonly busy: boolean
     readonly error: string | null
+    /** Pack ids from `config.json`, in order. */
     readonly packs: readonly string[]
-    readonly worlds: readonly import('~/utils/templateExport').TemplateExportTarget[]
-    readonly worldDiscovery: import('~/utils/templateExport').WorldDiscoveryStatus
-    readonly channels: import('../windows/exportContracts').ExportSnapshot['channels']
-    run(input: import('../windows/exportContracts').ExportInput): Promise<unknown>
+    readonly worlds: readonly TemplateExportTarget[]
+    readonly worldDiscovery: WorldDiscoveryStatus
+    /**
+     * The channel each source exports each format on unless another is entered;
+     * null keeps the UUIDs and versions in the manifests.
+     */
+    readonly channels: Record<'release' | 'development', Record<ExportFormat, string | null>>
+    run(input: ExportInput): Promise<unknown>
   }
+}
+export type AboutDependencies = {
+  shell: { aboutOpen: boolean; openLicenses(version?: string): Promise<void> }
+  library: { readonly workspace: Pick<ProjectWorkspace, 'runtimeKind'> }
 }
 export type DeviceDependencies = {
   deviceLink: Pick<
@@ -233,7 +267,7 @@ export type FeatureStudioDependencies = {
 }
 export type NoticeDependencies = {
   library: {
-    readonly workspace: Pick<ProjectWorkspace, 'currentProject' | 'project'>
+    readonly workspace: Pick<ProjectWorkspace, 'project'>
     readonly recovery: Pick<
       ReturnType<typeof useWorkspaceRecovery>,
       | 'retainedPaths'
@@ -256,7 +290,6 @@ export type NoticeDependencies = {
   editor: {
     readonly documents: Pick<IdeDocuments, 'activationRevision'> & {
       readonly resources: Pick<IdeDocuments['resources'], 'forPath'>
-      readonly controller: Pick<IdeDocuments['controller'], 'revision'>
     }
   }
   shell: { readonly hasProject: boolean }
@@ -270,7 +303,7 @@ export type CommandBarDependencies = {
   }
   command: {
     open: boolean
-    readonly mode: CommandBarMode
+    mode: CommandBarMode
     readonly featureGroups: readonly import('~/shared/featureGroups').FeatureGroupView[]
     readonly featureGroupsReady: boolean
     readonly featureGroupsRevision: string

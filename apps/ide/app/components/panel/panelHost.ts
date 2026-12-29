@@ -48,7 +48,6 @@ export type PanelHost = {
   }
 
   readonly build: {
-    snapshot?(): { state: BuildState; isBuilding: boolean }
     readonly state: BuildState
     readonly elapsedMs: number
     readonly isBuilding: boolean

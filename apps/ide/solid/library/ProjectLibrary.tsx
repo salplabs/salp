@@ -4,7 +4,6 @@ import {
   createSignal,
   For,
   isPending,
-  onCleanup,
   onSettled,
   Show,
   untrack
@@ -33,8 +32,8 @@ import {
   projectNeedsAttention,
   selectRecentProjects
 } from '../../app/utils/libraryCatalog'
-import type { LibraryCreateRequest } from '../../app/utils/libraryTypes'
-import type { LibraryModel } from './contracts'
+import type { CreateProjectResult, LibraryCreateRequest } from '../../app/utils/libraryTypes'
+import type { LibraryDependencies } from '../runtime/serviceContracts'
 import { LibraryWelcome } from './LibraryWelcome'
 import { LibraryRename } from './LibraryRename'
 import { LibraryFolderDrop } from './LibraryFolderDrop'
@@ -42,8 +41,9 @@ import { ProjectCard } from './ProjectCard'
 import { NewProjectWindow } from './NewProjectWindow'
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
-export function ProjectLibrary(props: { model: LibraryModel }) {
-  const state = () => props.model.state
+export function ProjectLibrary(props: { page: LibraryDependencies }) {
+  const library = () => props.page.library
+  const workspace = () => library().workspace
   const [query, setQuery] = createSignal('')
   const [createOpen, setCreateOpen] = createSignal(false)
   const [intent, setIntent] = createSignal<{
@@ -68,7 +68,12 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
     disposed = true
     pending = undefined
   })
-  const commands = () => untrack(() => props.model.commands)
+  const openFolder = (handle?: FileSystemDirectoryHandle) => {
+    const { openFolder } = workspace()
+    void props.page.shell.withDirtyGuard(() => openFolder(handle))
+  }
+  const openFiles = () => void props.page.files.intake.pick()
+  const linkLibrary = () => void workspace().linkLibrary()
   /** Folder drops are handled here; the file intake leaves them alone and claims archives. */
   function dropFolder(event: DragEvent) {
     const items = [...(event.dataTransfer?.items ?? [])].filter(item => item.kind === 'file')
@@ -89,43 +94,38 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
       const folders = resolved.filter(
         (handle): handle is FileSystemDirectoryHandle => handle?.kind === 'directory'
       )
-      if (folders[0] && state().hub.canLinkLibrary) setDroppedFolder(folders[0])
+      if (folders[0] && workspace().hub().canLinkLibrary) setDroppedFolder(folders[0])
       else setError('This browser cannot open dropped folders. Use Open folder instead.')
     })
   }
   const openCreate = (request = 0) =>
     untrack(() => {
-      if (state().loading) return
+      if (workspace().loading()) return
       setError(null)
       setIntent({ serial: ++serial, request })
     })
   const prepared = createMemo(() => {
     const next = intent()
-    const owner = props.model
-    if (!next) return null
-    const abort = new AbortController()
-    onCleanup(() => abort.abort())
-    return owner.commands.prepareCreate(abort.signal).then(() => ({ ...next, owner }))
+    return next && untrack(() => workspace().ensureScaffoldCatalog()).then(() => next)
   })
   createEffect(prepared, {
     effect: next => {
       if (
         !next ||
         disposed ||
-        untrack(() => props.model) !== next.owner ||
         next.serial !== serial ||
-        (next.request && untrack(() => state().createRequest) !== next.request)
+        (next.request && untrack(() => library().createRequest) !== next.request)
       )
         return
       setCreateOpen(true)
-      if (next.request) commands().consumeCreateRequest(next.request)
+      if (next.request) library().consumeCreateRequest(next.request)
     },
     error: cause => {
       if (!disposed) setError(cause instanceof Error ? cause.message : String(cause))
     }
   })
   createEffect(
-    createMemo(() => [state().createRequest, state().loading, state().visible] as const, {
+    createMemo(() => [library().createRequest, workspace().loading(), library().visible] as const, {
       equals: (before, next) => before.every((value, index) => value === next[index])
     }),
     ([request, loading, visible]) => {
@@ -133,7 +133,7 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
     }
   )
   createEffect(
-    createMemo(() => state().visible),
+    createMemo(() => library().visible),
     visible => {
       if (!visible) {
         serial++
@@ -143,7 +143,9 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
       }
     }
   )
-  const ordered = createMemo(() => selectRecentProjects([...state().projects], Infinity))
+  const ordered = createMemo(() =>
+    selectRecentProjects([...workspace().catalogProjects()], Infinity)
+  )
   const hero = createMemo(() => ordered()[0])
   const favorites = createMemo(() =>
     ordered().filter(project => project.favorite && project.id !== hero()?.id)
@@ -152,19 +154,26 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
     ordered().filter(project => !project.favorite && project.id !== hero()?.id)
   )
   const results = createMemo(() =>
-    selectRecentProjects(filterCatalogProjects([...state().projects], query()), Infinity)
+    selectRecentProjects(
+      filterCatalogProjects([...workspace().catalogProjects()], query()),
+      Infinity
+    )
   )
-  const attention = createMemo(() => state().projects.filter(projectNeedsAttention).length)
+  const attention = createMemo(
+    () => workspace().catalogProjects().filter(projectNeedsAttention).length
+  )
   const canCreate = () =>
-    state().hub.canCreateOpfs || state().hub.canUseNative || state().libraries.length > 0
+    workspace().hub().canCreateOpfs ||
+    workspace().hub().canUseNative ||
+    workspace().libraries().length > 0
   const cardActions = {
     get catalogBusy() {
-      return state().catalogBusy
+      return workspace().catalogBusy()
     },
-    onOpen: (id: string) => commands().openRecent(id),
-    onFavorite: (id: string) => commands().favorite(id),
+    onOpen: (id: string) => void library().openRecent(id),
+    onFavorite: (id: string) => void workspace().toggleFavorite(id),
     onRename: (project: ProjectCatalogEntry) => setRename(project),
-    onLocate: (id: string) => commands().locate(id),
+    onLocate: (id: string) => void workspace().locateProject(id),
     onRemove: (project: ProjectCatalogEntry, deleteFiles: boolean) =>
       setConfirmation({
         id: ++ticket,
@@ -174,8 +183,10 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
         deleteFiles
       })
   }
-  /** The window stays open, busy, until the project opened or failed. */
-  const submit = (request: LibraryCreateRequest) => commands().create(request)
+  const create = async (request: LibraryCreateRequest): Promise<CreateProjectResult> =>
+    workspace().loading()
+      ? { kind: 'failed', message: 'Wait for the current project to finish opening.' }
+      : library().create(request)
   const cancelCreate = () => {
     pending = undefined
     setCreateOpen(false)
@@ -188,21 +199,23 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
       onDrop={dropFolder}
     >
       <main class="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-8 sm:px-6 md:py-12">
-        <Show when={state().error || error()}>
-          <Alert tone="danger" title={state().error || error() || ''} />
+        <Show when={workspace().error() || error()}>
+          <Alert tone="danger" title={workspace().error() || error() || ''} />
         </Show>
         <Show
-          when={state().projects.length || state().catalogBusy || state().error}
+          when={
+            workspace().catalogProjects().length || workspace().catalogBusy() || workspace().error()
+          }
           fallback={
             <LibraryWelcome
-              hub={state().hub}
-              busy={state().loading}
+              hub={workspace().hub()}
+              busy={workspace().loading()}
               preparing={isPending(prepared)}
               canCreate={canCreate()}
               onCreate={() => openCreate()}
-              onOpen={() => commands().openFolder()}
-              onImport={() => commands().openFiles()}
-              onLink={() => commands().linkLibrary()}
+              onOpen={() => openFolder()}
+              onImport={openFiles}
+              onLink={linkLibrary}
             />
           }
         >
@@ -212,7 +225,7 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                 Library
               </h1>
               <p class="mt-1 text-sm text-[var(--salp-text-muted)]">
-                {count(state().projects.length, 'project')}
+                {count(workspace().catalogProjects().length, 'project')}
                 <Show when={attention()}>
                   <span aria-hidden="true"> · </span>
                   <span class="text-[var(--salp-warning)]">{`${attention()} need${attention() === 1 ? 's' : ''} attention`}</span>
@@ -233,7 +246,7 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                   onKeyDown: event => {
                     if (event.key === 'Enter') {
                       const first = results()[0]
-                      if (first) commands().openRecent(first.id)
+                      if (first) void library().openRecent(first.id)
                     } else if (event.key === 'Escape') setQuery('')
                   }
                 }}
@@ -243,9 +256,9 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                   data-testid="hub-open"
                   variant="outline"
                   icon="folder-open"
-                  loading={state().loading}
-                  disabled={!(state().hub.canOpenFolder || state().hub.canUseNative)}
-                  onClick={() => commands().openFolder()}
+                  loading={workspace().loading()}
+                  disabled={!(workspace().hub().canOpenFolder || workspace().hub().canUseNative)}
+                  onClick={() => openFolder()}
                 >
                   Open
                 </Button>
@@ -258,17 +271,17 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                         id: 'import',
                         label: 'Open files or import project',
                         iconName: 'file-input',
-                        disabled: state().loading,
-                        onSelect: () => commands().openFiles()
+                        disabled: workspace().loading(),
+                        onSelect: openFiles
                       },
-                      ...(state().hub.canLinkLibrary
+                      ...(workspace().hub().canLinkLibrary
                         ? [
                             {
                               id: 'link',
                               label: 'Link a projects folder',
                               iconName: 'folder-tree',
-                              disabled: state().loading,
-                              onSelect: () => commands().linkLibrary()
+                              disabled: workspace().loading(),
+                              onSelect: linkLibrary
                             }
                           ]
                         : [])
@@ -298,8 +311,8 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
               </Button>
             </div>
           </header>
-          <Show when={state().catalogBusy && state().catalogLabel}>
-            <LoadingState variant="inline" label={state().catalogLabel!} />
+          <Show when={workspace().catalogBusy() && workspace().catalogLabel()}>
+            <LoadingState variant="inline" label={workspace().catalogLabel()!} />
           </Show>
           <Show
             when={query().trim()}
@@ -310,9 +323,9 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                     <ProjectCard
                       {...cardActions}
                       project={project()}
-                      icon={state().icons[project().id]}
-                      current={project().id === state().currentId}
-                      loading={state().loading}
+                      icon={library().icons[project().id]}
+                      current={project().id === workspace().project()?.id}
+                      loading={workspace().loading()}
                       variant="hero"
                     />
                   )}
@@ -325,9 +338,9 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                           <ProjectCard
                             {...cardActions}
                             project={project()}
-                            icon={state().icons[project().id]}
-                            current={project().id === state().currentId}
-                            loading={state().loading}
+                            icon={library().icons[project().id]}
+                            current={project().id === workspace().project()?.id}
+                            loading={workspace().loading()}
                             variant="tile"
                           />
                         )}
@@ -343,9 +356,9 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                           <ProjectCard
                             {...cardActions}
                             project={project()}
-                            icon={state().icons[project().id]}
-                            current={project().id === state().currentId}
-                            loading={state().loading}
+                            icon={library().icons[project().id]}
+                            current={project().id === workspace().project()?.id}
+                            loading={workspace().loading()}
                           />
                         )}
                       </For>
@@ -376,9 +389,9 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                       <ProjectCard
                         {...cardActions}
                         project={project()}
-                        icon={state().icons[project().id]}
-                        current={project().id === state().currentId}
-                        loading={state().loading}
+                        icon={library().icons[project().id]}
+                        current={project().id === workspace().project()?.id}
+                        loading={workspace().loading()}
                       />
                     )}
                   </For>
@@ -386,18 +399,18 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
               </Show>
             </PageSection>
           </Show>
-          <Show when={!query().trim() && state().hub.canLinkLibrary}>
+          <Show when={!query().trim() && workspace().hub().canLinkLibrary}>
             <PageSection
               title="Linked folders"
-              count={state().libraries.length || undefined}
+              count={workspace().libraries().length || undefined}
               actions={
-                <Show when={state().libraries.length}>
+                <Show when={workspace().libraries().length}>
                   <Button
                     icon="link"
                     size="xs"
                     variant="ghost"
-                    disabled={state().loading}
-                    onClick={() => commands().linkLibrary()}
+                    disabled={workspace().loading()}
+                    onClick={linkLibrary}
                   >
                     Link folder
                   </Button>
@@ -405,7 +418,7 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
               }
             >
               <Show
-                when={state().libraries.length}
+                when={workspace().libraries().length}
                 fallback={
                   <Empty
                     variant="inline"
@@ -418,8 +431,8 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                         variant="outline"
                         size="xs"
                         icon="link"
-                        disabled={state().loading}
-                        onClick={() => commands().linkLibrary()}
+                        disabled={workspace().loading()}
+                        onClick={linkLibrary}
                       >
                         Link folder
                       </Button>
@@ -428,7 +441,7 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                 }
               >
                 <ListGroup>
-                  <For each={state().libraries} keyed={library => library.id}>
+                  <For each={workspace().libraries()} keyed={library => library.id}>
                     {library => (
                       <ListItem
                         leading={
@@ -461,7 +474,7 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
                               size="sm"
                               label={`Unlink ${library().name}`}
                               tooltip="Unlink"
-                              disabled={state().loading}
+                              disabled={workspace().loading()}
                               onClick={() =>
                                 setConfirmation({
                                   id: ++ticket,
@@ -486,13 +499,13 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
       <LibraryFolderDrop
         folder={droppedFolder()}
         onClose={() => setDroppedFolder(null)}
-        onProject={handle => commands().openDroppedFolder(handle)}
-        onLibrary={handle => commands().linkDroppedFolder(handle)}
+        onProject={openFolder}
+        onLibrary={handle => void workspace().linkLibrary(handle)}
       />
       <LibraryRename
         target={rename()}
         onClose={() => setRename(null)}
-        onRename={(id, name) => commands().rename(id, name)}
+        onRename={(id, name) => void workspace().renameInCatalog(id, name)}
       />
       <ConfirmationDialog
         ticket={
@@ -526,23 +539,25 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
           if (!target || target.id !== id) return
           setConfirmation(null)
           if (confirmed) {
-            if (target.kind === 'unlink') commands().unlink(target.target)
-            else if (target.deleteFiles) commands().remove(target.target, true)
+            if (target.kind === 'unlink') void workspace().unlinkLibrary(target.target)
+            else if (target.deleteFiles) void library().remove(target.target, true)
             else {
-              const project = state().projects.find(entry => entry.id === target.target)
-              if (project && canRemoveFromCatalog(project, state().catalogBusy))
-                commands().remove(target.target, false)
+              const project = workspace()
+                .catalogProjects()
+                .find(entry => entry.id === target.target)
+              if (project && canRemoveFromCatalog(project, workspace().catalogBusy()))
+                void library().remove(target.target, false)
             }
           }
         }}
       />
       <NewProjectWindow
-        state={state()}
+        workspace={workspace()}
         open={createOpen()}
         onClose={cancelCreate}
-        onCreate={submit}
+        onCreate={create}
         onLink={() => {
-          pending = () => commands().linkLibrary()
+          pending = linkLibrary
           setCreateOpen(false)
         }}
         onAfterClose={() => {

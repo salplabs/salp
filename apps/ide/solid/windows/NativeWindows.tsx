@@ -1,7 +1,7 @@
 import { createMemo, lazy, Loading, Show } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { AboutLauncher } from './AboutLauncher'
-import type { GuidedToursModel, NativeWindowServices, SettingsModel } from './contracts'
-import type { CreationModel } from './creationContracts'
+import type { Windows } from './contracts'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 
 const SettingsWindow = lazy(() =>
@@ -34,113 +34,54 @@ const VanillaDownloadDialog = lazy(() =>
   }))
 )
 
-function useEverOpened(isOpen: () => boolean) {
-  return createMemo<boolean>(prev => prev === true || isOpen())
-}
-
-function SettingsWindowsGate(props: { model: SettingsModel }) {
-  const state = () => props.model.state
-  const mountSettings = useEverOpened(() => state().open)
-  const mountWelcome = useEverOpened(() => state().workflowPending === true && !state().open)
-  return (
-    <>
-      <Show when={mountSettings()}>
-        <Loading>
-          <SettingsWindow model={props.model} />
-        </Loading>
-      </Show>
-      <Show when={mountWelcome()}>
-        <Loading>
-          <WorkflowWelcome model={props.model} />
-        </Loading>
-      </Show>
-    </>
-  )
-}
-
-export function CreationWindowsGate(props: { model: CreationModel }) {
-  const state = () => props.model.state
-  const mountCreation = useEverOpened(() =>
-    Object.values(state()).some(window => typeof window === 'object' && !!window?.open)
-  )
-  return (
-    <Show when={mountCreation()}>
-      <Loading>
-        <CreationWindows model={props.model} />
-      </Loading>
-    </Show>
-  )
-}
-
-function ExportWindowGate(props: { model: import('./exportContracts').ExportModel }) {
-  const state = () => props.model.state
-  const mounted = useEverOpened(() => state().open)
+/** Loads and mounts a window when it opens for the first time. */
+function Opened(props: { when: boolean; children: JSX.Element }) {
+  const mounted = createMemo<boolean>(opened => opened === true || props.when)
   return (
     <Show when={mounted()}>
-      <Loading>
-        <ExportWindow model={props.model} />
-      </Loading>
+      <Loading>{props.children}</Loading>
     </Show>
   )
 }
 
-function DeviceLinkWindowGate(props: { model: import('./deviceContracts').DeviceModel }) {
-  const state = () => props.model.state
-  const mounted = useEverOpened(() => state().open)
-  const chooser = useEverOpened(() => state().choosing)
+export function NativeWindows(props: { windows: Windows }) {
+  const page = () => props.windows.page
+  const settings = () => props.windows.settings
   return (
     <>
-      <Show when={mounted()}>
-        <Loading>
-          <DeviceLinkWindow model={props.model} />
-        </Loading>
-      </Show>
-      <Show when={chooser()}>
-        <Loading>
-          <BuildMethodWindow model={props.model} />
-        </Loading>
-      </Show>
-    </>
-  )
-}
-
-function ConnectMinecraftWindowGate(props: { model: import('./deviceContracts').LiveReloadModel }) {
-  const state = () => props.model.state
-  const mounted = useEverOpened(() => state().open)
-  return (
-    <Show when={mounted()}>
-      <Loading>
-        <ConnectMinecraftWindow model={props.model} />
-      </Loading>
-    </Show>
-  )
-}
-
-function GuidedToursGate(props: { model: GuidedToursModel }) {
-  const state = () => props.model.state
-  const mounted = useEverOpened(() => state().tour !== null)
-  return (
-    <Show when={mounted()}>
-      <Loading>
-        <GuidedTours model={props.model} />
-      </Loading>
-    </Show>
-  )
-}
-
-/** Individual guards also admit an older retained session during development HMR. */
-export function NativeWindows(props: { services: NativeWindowServices }) {
-  return (
-    <>
-      <Show when={props.services.about}>{model => <AboutLauncher model={model()} />}</Show>
-      <Show when={props.services.settings}>{model => <SettingsWindowsGate model={model()} />}</Show>
-      <Show when={props.services.creation}>{model => <CreationWindowsGate model={model()} />}</Show>
-      <Show when={props.services.tours}>{model => <GuidedToursGate model={model()} />}</Show>
-      <Show when={props.services.exporting}>{model => <ExportWindowGate model={model()} />}</Show>
-      <Show when={props.services.device}>{model => <DeviceLinkWindowGate model={model()} />}</Show>
-      <Show when={props.services.liveReload}>
-        {model => <ConnectMinecraftWindowGate model={model()} />}
-      </Show>
+      <AboutLauncher page={page()} />
+      <Opened when={settings().open()}>
+        <SettingsWindow settings={settings()} />
+      </Opened>
+      <Opened when={settings().workflowPending() && !settings().open()}>
+        <WorkflowWelcome settings={settings()} />
+      </Opened>
+      <Opened
+        when={
+          page().texture.open ||
+          page().texture.setupOpen ||
+          page().structure.open ||
+          page().jigsaw.open ||
+          page().world.open
+        }
+      >
+        <CreationWindows page={page()} />
+      </Opened>
+      <Opened when={props.windows.tours.tour() !== null}>
+        <GuidedTours tours={props.windows.tours} />
+      </Opened>
+      <Opened when={page().exportDialog.open}>
+        <ExportWindow dialog={page().exportDialog} />
+      </Opened>
+      <Opened when={page().deviceLink.open()}>
+        <DeviceLinkWindow link={page().deviceLink} />
+      </Opened>
+      <Opened when={page().buildMethod.choosing()}>
+        <BuildMethodWindow page={page()} />
+      </Opened>
+      <Opened when={page().liveReload.open()}>
+        <ConnectMinecraftWindow page={page()} />
+      </Opened>
       <Show when={vanillaPacks.dialog()}>
         {request => (
           <Loading>

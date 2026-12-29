@@ -120,11 +120,17 @@ export function useBuildSession(options: {
 
   const isBuilding = createMemo(() => isBusy(state[0]().phase))
 
-  const elapsedMs = createMemo(() => {
-    const current = state[0]()
-    if (!current.startedAt) return 0
-    return (current.finishedAt ?? Date.now()) - current.startedAt
+  const now = createSignal(0)
+  createEffect(isBuilding, busy => {
+    if (!busy) return
+    now[1](Date.now())
+    const timer = setInterval(() => now[1](Date.now()), 100)
+    return () => clearInterval(timer)
   })
+  const elapsedMs = () => {
+    const { startedAt, finishedAt } = state[0]()
+    return startedAt ? Math.max(0, (finishedAt ?? now[0]()) - startedAt) : 0
+  }
 
   async function executeBuild(opened: OpenedProject, generation: number) {
     const isSessionCurrent = () =>

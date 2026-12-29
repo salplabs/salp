@@ -1,5 +1,5 @@
 import { fireEvent, render, within } from '@solidjs/testing-library'
-import { createMemo, createSignal, flush, OBSERVE, type Setter } from 'solid-js'
+import { createSignal, flush, OBSERVE, type Setter } from 'solid-js'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
@@ -13,7 +13,8 @@ async function settled() {
 }
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { SolidExplorer } from './SolidExplorer'
-import type { ExplorerCommands, ExplorerEntryRow, ExplorerSnapshot } from './contracts'
+import type { MenuItem } from '@salpland/ui'
+import type { Explorer, ExplorerEntryRow } from '../runtime/explorer'
 
 import { createHandleFileSystem } from '../../../../packages/ide-runtime/src/handleFs'
 import {
@@ -27,9 +28,16 @@ import {
 } from '../../../../packages/ide-runtime/src/projectTrash'
 import { useExplorerCommands } from '../../app/components/sidebar/views/explorer/useExplorerCommands'
 import type { useExplorerTree } from '../../app/components/sidebar/views/explorer/useExplorerTree'
-import type { SidebarHost, SidebarProjectOperation } from '../../app/shared/sidebarHost'
+import type {
+  SidebarFeatureDuplicateSnapshot,
+  SidebarFeatureGroups,
+  SidebarHost,
+  SidebarProjectOperation,
+  SidebarVanillaImportSnapshot
+} from '../../app/shared/sidebarHost'
+import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
-import { explorerIcons, explorerSnapshot } from '../../test/explorer'
+import { testExplorer, type ExplorerValues } from '../../test/explorer'
 
 function fileRow(index: number): ExplorerEntryRow {
   const name = `file-${String(index).padStart(4, '0')}.json`
@@ -44,83 +52,101 @@ function fileRow(index: number): ExplorerEntryRow {
     loading: false
   }
 }
-function initialState(count = 5): ExplorerSnapshot {
-  return explorerSnapshot(
-    'Test project',
-    Array.from({ length: count }, (_, index) => fileRow(index))
-  )
+type TestState = ExplorerValues & {
+  /** What the services behind the dialogs show. */
+  features?: ReturnType<SidebarFeatureGroups['snapshot']>
+  vanilla?: SidebarVanillaImportSnapshot
+  duplicate?: SidebarFeatureDuplicateSnapshot
 }
-function commands(): ExplorerCommands {
+function initialState(count = 5): TestState & { rows: ExplorerEntryRow[] } {
+  return { rows: Array.from({ length: count }, (_, index) => fileRow(index)) }
+}
+function commands() {
   return {
-    setExplorerFilter: vi.fn(),
-    openExplorerEntry: vi.fn(),
-    renameExplorerEntry: vi.fn(),
-    expandExplorerEntry: vi.fn(),
-    revealExplorerEntry: vi.fn(),
-    collapseExplorerEntry: vi.fn(),
-    createExplorerEntry: vi.fn(),
-    setExplorerCreateTarget: vi.fn(),
-    setExplorerClipboardRows: vi.fn(),
-    refreshExplorer: vi.fn(),
-    collapseExplorer: vi.fn(),
-    setExplorerInput: vi.fn(),
-    commitExplorerInput: vi.fn(),
-    cancelExplorerInput: vi.fn(),
-    setExplorerDeleteOpen: vi.fn(),
-    setExplorerDeleteConnected: vi.fn(),
-    chooseExplorerFeatureGroup: vi.fn(),
-    closeExplorerFeatureGroup: vi.fn(),
-    confirmExplorerDelete: vi.fn(),
-    closeVanillaImport: vi.fn(),
-    requestVanillaPacks: vi.fn(),
-    retryVanillaImport: vi.fn(),
-    selectVanillaImport: vi.fn(),
-    backVanillaImport: vi.fn(),
-    setVanillaImportOverwrite: vi.fn(),
-    confirmVanillaImport: vi.fn(),
-    closeFeatureDuplicate: vi.fn(),
-    confirmFeatureDuplicate: vi.fn(),
-    setExplorerTrashOpen: vi.fn(),
-    refreshExplorerTrash: vi.fn(),
-    restoreExplorerTrash: vi.fn(),
-    purgeExplorerTrash: vi.fn(),
-    emptyExplorerTrash: vi.fn(),
-    explorerKeydown: vi.fn(),
-    prepareExplorerMenu: vi.fn(() => [[{ id: 'rename', label: 'Rename…', icon: 'pencil' }]]),
-    runExplorerMenuItem: vi.fn(),
-    beginExplorerDrag: vi.fn(() => ({
-      path: 'file-0000.json',
-      entryKind: 'file' as const,
-      paths: ['file-0000.json']
+    setOwnsEdit: vi.fn(),
+    open: vi.fn(),
+    rename: vi.fn(),
+    expand: vi.fn(),
+    revealPack: vi.fn(),
+    collapse: vi.fn(),
+    create: vi.fn(),
+    refresh: vi.fn(),
+    collapseAll: vi.fn(),
+    keydown: vi.fn(),
+    menu: vi.fn((): MenuItem[][] => [[{ id: 'rename', label: 'Rename…', iconName: 'pencil' }]]),
+    startDrag: vi.fn((row: ExplorerEntryRow) => ({
+      path: row.path,
+      entryKind: row.kind,
+      paths: [row.path]
     })),
-    endExplorerDrag: vi.fn(),
-    moveExplorerEntries: vi.fn(),
-    importExplorerFiles: vi.fn(),
-    openExplorerEditor: vi.fn(),
-    closeExplorerEditors: vi.fn(),
-    prepareOpenEditorsMenu: vi.fn(() => []),
-    openSavedExplorerGroup: vi.fn(),
-    prepareSavedExplorerGroupMenu: vi.fn(() => []),
-    setSavedExplorerRenameOpen: vi.fn(),
-    renameSavedExplorerGroup: vi.fn(),
-    refreshSavedExplorerGroups: vi.fn()
+    endDrag: vi.fn(),
+    dropInto: vi.fn(),
+    importFiles: vi.fn(),
+    filter: { setQuery: vi.fn() },
+    input: { setValue: vi.fn(), commit: vi.fn(), cancel: vi.fn() },
+    deletion: { setOpen: vi.fn(), setConnected: vi.fn(), confirm: vi.fn() },
+    trash: {
+      setOpen: vi.fn(),
+      refresh: vi.fn(),
+      restore: vi.fn(),
+      purge: vi.fn(),
+      empty: vi.fn()
+    },
+    openEditors: { open: vi.fn(), close: vi.fn(), closeAll: vi.fn(), menu: vi.fn(() => []) },
+    savedGroups: {
+      open: vi.fn(),
+      rename: vi.fn(),
+      cancelRename: vi.fn(),
+      hasPending: () => false,
+      updating: () => false
+    },
+    featureGroups: { choose: vi.fn(), close: vi.fn() },
+    vanillaImport: {
+      close: vi.fn(),
+      requestPacks: vi.fn(),
+      select: vi.fn(),
+      back: vi.fn(),
+      setOverwrite: vi.fn(),
+      confirm: vi.fn()
+    },
+    duplicateFeature: { close: vi.fn(), confirm: vi.fn() }
   }
 }
-function setup(value: ExplorerSnapshot) {
-  let setState!: Setter<ExplorerSnapshot>
+function setup(value: TestState) {
+  let setState!: Setter<TestState>
   const actions = commands()
+  const { featureGroups, vanillaImport, duplicateFeature, ...rest } = actions
   const result = render(() => {
     const [state, changeState] = createSignal(value)
     setState = changeState
+    const services = {
+      featureGroups: value.features && { ...featureGroups, snapshot: () => state().features },
+      vanillaImport: value.vanilla && { ...vanillaImport, snapshot: () => state().vanilla },
+      duplicateFeature: value.duplicate && {
+        ...duplicateFeature,
+        snapshot: () => state().duplicate
+      }
+    }
+    const explorer = testExplorer(() => ({ ...services, ...state() }), rest as object)
     return (
-      <SolidSidebarProvider state={null}>
-        <SolidExplorer state={state()} commands={actions} />
+      <SolidSidebarProvider request={null}>
+        <SolidExplorer explorer={explorer} />
       </SolidSidebarProvider>
     )
   })
   flush()
   return { ...result, actions, setState }
 }
+function savedGroups(renaming: SavedTabGroup | null = null): ExplorerValues['savedGroups'] {
+  const group = {
+    id: 'saved-group',
+    name: 'Saved workspace',
+    members: [{ memberPath: 'BP/one.json' }, { memberPath: 'RP/two.json' }]
+  } as SavedTabGroup
+  return { list: [group], loading: false, error: null, renaming, focused: null, selection: [] }
+}
+/** The row of a file, as the commands get it. */
+const rowOf = (key: string) => expect.objectContaining({ key })
 /** Presses `source` and releases over `target`; jsdom has no layout, so `target` is under the pointer. */
 async function pointerDrag(source: Element, target: Element) {
   const at = { clientX: 40, clientY: 10, pointerId: 1, button: 0, buttons: 1, isPrimary: true }
@@ -166,7 +192,7 @@ describe('native Solid Explorer', () => {
         }
       ],
       error: null,
-      pending: false
+      retentionDays: 0
     }
     const view = setup(state)
     const dialog = within(within(document.body).getByRole('dialog', { name: 'Project Trash' }))
@@ -175,23 +201,21 @@ describe('native Solid Explorer', () => {
     fireEvent.input(dialog.getByRole('textbox', { name: 'Restore path for BP/old.json' }), {
       target: { value: 'BP/restored.json' }
     })
+    flush()
     fireEvent.click(dialog.getByRole('button', { name: 'Restore here', exact: true }))
-    expect(view.actions.restoreExplorerTrash).toHaveBeenCalledWith(
-      'retained-id',
-      'BP/restored.json'
-    )
+    expect(view.actions.trash.restore).toHaveBeenCalledWith('retained-id', 'BP/restored.json')
     fireEvent.click(dialog.getByRole('button', { name: 'Restore BP/old.json to another path' }))
     flush()
     expect(dialog.queryByRole('textbox', { name: 'Restore path for BP/old.json' })).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Restore BP/old.json' }))
-    expect(view.actions.restoreExplorerTrash).toHaveBeenLastCalledWith('retained-id', 'BP/old.json')
+    expect(view.actions.trash.restore).toHaveBeenLastCalledWith('retained-id', 'BP/old.json')
     fireEvent.click(dialog.getByRole('button', { name: 'Delete BP/old.json permanently' }))
-    expect(view.actions.purgeExplorerTrash).not.toHaveBeenCalled()
+    expect(view.actions.trash.purge).not.toHaveBeenCalled()
     flush()
     fireEvent.click(
       within(document.body).getByRole('button', { name: 'Delete permanently', exact: true })
     )
-    expect(view.actions.purgeExplorerTrash).toHaveBeenCalledWith('retained-id')
+    expect(view.actions.trash.purge).toHaveBeenCalledWith('retained-id')
   })
   it('runs delete, reopen, collision review, alternate restore and permanent-delete cancellation through the mounted dialog', async () => {
     vi.stubGlobal('crypto', webcrypto)
@@ -257,29 +281,35 @@ describe('native Solid Explorer', () => {
           reveal: vi.fn(),
           clipboardStore: createExplorerClipboardStore()
         })
-        const state = createMemo(() => ({
-          ...initialState(),
-          deleteDialog: actions.deleteDialog(),
-          trash: {
-            open: actions.trashOpen[0](),
-            entries: actions.trashEntries[0](),
-            error: actions.trashError[0](),
-            pending: actions.pending[0]()
+        const explorer = testExplorer(
+          () => ({
+            ...initialState(),
+            pending: actions.pending[0](),
+            deletion: { dialog: actions.deleteDialog() },
+            trash: {
+              open: actions.trashOpen[0](),
+              entries: actions.trashEntries[0](),
+              error: actions.trashError[0](),
+              retentionDays: 0
+            }
+          }),
+          {
+            deletion: {
+              setOpen: actions.setDeleteOpen,
+              setConnected: actions.setDeleteConnected,
+              confirm: () => void actions.confirmDelete()
+            },
+            trash: {
+              setOpen: actions.setTrashOpen,
+              refresh: () => void actions.refreshTrash(),
+              restore: (id, path) => void actions.restoreTrash(id, path),
+              purge: id => void actions.purgeTrash(id)
+            }
           }
-        }))
-        const api = {
-          ...commands(),
-          setExplorerDeleteOpen: actions.setDeleteOpen,
-          setExplorerDeleteConnected: actions.setDeleteConnected,
-          confirmExplorerDelete: actions.confirmDelete,
-          setExplorerTrashOpen: actions.setTrashOpen,
-          refreshExplorerTrash: actions.refreshTrash,
-          restoreExplorerTrash: actions.restoreTrash,
-          purgeExplorerTrash: actions.purgeTrash
-        }
+        )
         return (
-          <SolidSidebarProvider state={null}>
-            <SolidExplorer state={state()} commands={api} />
+          <SolidSidebarProvider request={null}>
+            <SolidExplorer explorer={explorer} />
           </SolidSidebarProvider>
         )
       })
@@ -320,6 +350,7 @@ describe('native Solid Explorer', () => {
     fireEvent.input(dialog.getByRole('textbox', { name: 'Restore path for BP/old' }), {
       target: { value: 'recovered/nested/old' }
     })
+    flush()
     fireEvent.click(dialog.getByRole('button', { name: 'Restore here', exact: true }))
     await vi.waitFor(() => expect(dialog.getByText('Project Trash is empty')).toBeTruthy())
     expect(await fs.readText('recovered/nested/old/saved.json')).toBe('saved')
@@ -359,16 +390,14 @@ describe('native Solid Explorer', () => {
     const scroll = tree.scrollTop
     view.setState(previous => ({
       ...previous,
-      rows: previous.rows.map(row => ({ ...row })),
-      resolveIcon: explorerIcons({
-        'file-0999.json': { icon: 'mdi-code-json', color: '#f59e0b' }
-      })
+      rows: previous.rows!.map(row => ({ ...row })),
+      icons: { 'file-0999.json': { icon: 'mdi-code-json', color: '#f59e0b' } }
     }))
     await settled()
     expect(document.activeElement).toBe(active)
     expect(tree.scrollTop).toBe(scroll)
     fireEvent.keyDown(active, { key: 'Enter', altKey: true })
-    expect(view.actions.openExplorerEntry).toHaveBeenCalledWith('file-0999.json', {
+    expect(view.actions.open).toHaveBeenCalledWith(rowOf('file-0999.json'), {
       pinned: true,
       side: true,
       repeat: false
@@ -378,15 +407,12 @@ describe('native Solid Explorer', () => {
   it('keeps Edit commands on the tree while a menu is open and releases them elsewhere', async () => {
     const view = setup(initialState())
     await settled()
-    const rows = view.actions.setExplorerClipboardRows
+    const owns = view.actions.setOwnsEdit
     view.getByRole('tree', { name: 'Project files' }).focus()
     await settled()
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
     await settled()
-    expect(rows).toHaveBeenLastCalledWith({
-      focused: 'file-0001.json',
-      selected: ['file-0001.json']
-    })
+    expect(owns).toHaveBeenLastCalledWith(true)
     const menu = document.createElement('div')
     menu.setAttribute('role', 'menu')
     menu.tabIndex = -1
@@ -396,16 +422,16 @@ describe('native Solid Explorer', () => {
     try {
       menu.focus()
       await settled()
-      expect(rows).not.toHaveBeenLastCalledWith(null)
+      expect(owns).toHaveBeenLastCalledWith(true)
       otherTrigger.focus()
       await settled()
-      expect(rows).toHaveBeenLastCalledWith(null)
+      expect(owns).toHaveBeenLastCalledWith(false)
       view.getByRole('tree', { name: 'Project files' }).focus()
       await settled()
-      expect(rows).not.toHaveBeenLastCalledWith(null)
+      expect(owns).toHaveBeenLastCalledWith(true)
       view.getByLabelText('Filter files').focus()
       await settled()
-      expect(rows).toHaveBeenLastCalledWith(null)
+      expect(owns).toHaveBeenLastCalledWith(false)
     } finally {
       menu.remove()
       otherTrigger.remove()
@@ -422,10 +448,10 @@ describe('native Solid Explorer', () => {
       fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
       await settled()
       fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
-      expect(view.actions.renameExplorerEntry).toHaveBeenCalledWith('file-0001.json')
-      expect(view.actions.openExplorerEntry).not.toHaveBeenCalled()
+      expect(view.actions.rename).toHaveBeenCalledWith(rowOf('file-0001.json'))
+      expect(view.actions.open).not.toHaveBeenCalled()
       fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', metaKey: true })
-      expect(view.actions.openExplorerEntry).toHaveBeenCalledWith('file-0001.json', {
+      expect(view.actions.open).toHaveBeenCalledWith(rowOf('file-0001.json'), {
         pinned: true,
         side: false,
         repeat: false
@@ -443,10 +469,10 @@ describe('native Solid Explorer', () => {
       view.getByRole('tree', { name: 'Project files' }).focus()
       await settled()
       fireEvent.keyDown(document.activeElement!, { key: 'F2' })
-      expect(view.actions.renameExplorerEntry).toHaveBeenCalledWith('file-0000.json')
+      expect(view.actions.rename).toHaveBeenCalledWith(rowOf('file-0000.json'))
       fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
-      expect(view.actions.renameExplorerEntry).toHaveBeenCalledTimes(1)
-      expect(view.actions.openExplorerEntry).toHaveBeenCalledWith('file-0000.json', {
+      expect(view.actions.rename).toHaveBeenCalledTimes(1)
+      expect(view.actions.open).toHaveBeenCalledWith(rowOf('file-0000.json'), {
         pinned: true,
         side: false,
         repeat: false
@@ -458,14 +484,11 @@ describe('native Solid Explorer', () => {
 
   it('keeps an inline rename input focused when unrelated file appearances arrive', () => {
     const state = initialState()
-    state.inlineEdit = {
-      kind: 'rename',
-      key: 'file-0000.json',
-      parent: '',
-      entryKind: 'file',
+    state.input = {
+      creating: null,
+      renaming: 'file-0000.json',
       value: 'file-0000.json',
-      message: null,
-      pending: false
+      message: null
     }
     const view = setup(state)
     const input = view.getByRole('textbox', { name: 'Rename' }) as HTMLInputElement
@@ -473,17 +496,17 @@ describe('native Solid Explorer', () => {
     expect(input.selectionEnd).toBe(9)
     view.setState(previous => ({
       ...previous,
-      rows: previous.rows.map(row => ({ ...row })),
-      resolveIcon: explorerIcons({ 'file-0001.json': { icon: 'file-code' } })
+      rows: previous.rows!.map(row => ({ ...row })),
+      icons: { 'file-0001.json': { icon: 'file-code' } }
     }))
     flush()
     expect(view.getByRole('textbox', { name: 'Rename' })).toBe(input)
     expect(document.activeElement).toBe(input)
     fireEvent.input(input, { target: { value: 'renamed.json' } })
-    expect(view.actions.setExplorerInput).toHaveBeenCalledWith('renamed.json')
+    expect(view.actions.input.setValue).toHaveBeenCalledWith('renamed.json')
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(view.actions.commitExplorerInput).toHaveBeenCalledTimes(1)
-    expect(view.actions.explorerKeydown).not.toHaveBeenCalled()
+    expect(view.actions.input.commit).toHaveBeenCalledTimes(1)
+    expect(view.actions.keydown).not.toHaveBeenCalled()
   })
 
   it('expands a collapsed Files section when an inline create input starts', () => {
@@ -494,15 +517,7 @@ describe('native Solid Explorer', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     view.setState(previous => ({
       ...previous,
-      inlineEdit: {
-        kind: 'create',
-        key: '__new__',
-        parent: '',
-        entryKind: 'file',
-        value: '',
-        message: null,
-        pending: false
-      }
+      input: { creating: { parent: '', kind: 'file' }, renaming: null, value: '', message: null }
     }))
     flush()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
@@ -510,22 +525,24 @@ describe('native Solid Explorer', () => {
 
   it('opens row action menus with the correct selection and preserves filter keyboard focus', async () => {
     const view = setup(initialState())
+    const onSelect = vi.fn()
+    view.actions.menu.mockReturnValue([[{ id: 'rename', label: 'Rename…', onSelect }]])
     const filter = view.getByRole('textbox', { name: 'Filter files' })
     fireEvent.input(filter, { target: { value: 'file' } })
-    expect(view.actions.setExplorerFilter).toHaveBeenCalledWith('file')
+    expect(view.actions.filter.setQuery).toHaveBeenCalledWith('file')
     fireEvent.keyDown(filter, { key: 'ArrowDown' })
     await settled()
     const tree = view.getByRole('tree', { name: 'Project files' })
     expect(tree.contains(document.activeElement)).toBe(true)
     fireEvent.click(await view.findByRole('button', { name: 'Actions for file-0000.json' }))
     flush()
-    expect(view.actions.prepareExplorerMenu).toHaveBeenCalledWith('file-0000.json', [
-      'file-0000.json'
+    expect(view.actions.menu).toHaveBeenCalledWith(rowOf('file-0000.json'), [
+      rowOf('file-0000.json')
     ])
     const item = await within(document.body).findByRole('menuitem', { name: 'Rename…' })
     fireEvent.click(item)
     flush()
-    await vi.waitFor(() => expect(view.actions.runExplorerMenuItem).toHaveBeenCalledWith('rename'))
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalled())
   })
 
   it('keeps file, folder, open-editor and saved-group rows free of tooltips while explaining icon actions', () => {
@@ -539,11 +556,18 @@ describe('native Solid Explorer', () => {
       kind: 'directory'
     }
     state.decorations = {
-      ...state.decorations,
-      agentChangedPaths: new Set(['BP/entities'])
+      dirty: new Set(),
+      cut: null,
+      problems: new Map(),
+      git: { files: new Map(), directories: new Map(), untrackedRoots: [] },
+      agentChanged: new Set(['BP/entities']),
+      unused: undefined
     }
     state.openEditors = {
+      any: true,
       dirtyCount: 1,
+      focused: null,
+      selection: [],
       rows: [
         {
           type: 'editor',
@@ -561,18 +585,11 @@ describe('native Solid Explorer', () => {
         }
       ]
     }
-    state.savedGroups.rows = [
-      {
-        id: 'saved-group',
-        name: 'Saved workspace',
-        memberPaths: ['BP/one.json', 'RP/two.json'],
-        pending: false,
-        syncing: false
-      }
-    ]
+    state.savedGroups = savedGroups()
     const view = setup(state)
     try {
       fireEvent.click(view.getByRole('button', { name: /^Open Editors/ }))
+      fireEvent.click(view.getByRole('button', { name: /^Saved Groups/ }))
       flush()
       const names = ['file-0000.json', 'entities', 'Open document', 'Saved workspace']
       for (const name of names) {
@@ -600,7 +617,7 @@ describe('native Solid Explorer', () => {
       const tooltip = within(document.body).getByRole('tooltip')
       expect(tooltip.textContent).toBe('Actions for file-0000.json')
       expect(action.getAttribute('aria-describedby')).toBe(tooltip.id)
-      expect(view.actions.prepareExplorerMenu).not.toHaveBeenCalled()
+      expect(view.actions.menu).not.toHaveBeenCalled()
     } finally {
       view.unmount()
       vi.useRealTimers()
@@ -611,9 +628,9 @@ describe('native Solid Explorer', () => {
     const view = setup(initialState())
     const row = view.getByText('file-0000.json').closest('[data-sidebar-row]')!
     await pointerDrag(view.getByText('file-0000.json'), row)
-    expect(view.actions.moveExplorerEntries).toHaveBeenCalledWith(['file-0000.json'], '')
-    const moveOrder = view.actions.moveExplorerEntries.mock.invocationCallOrder[0]!
-    const endOrder = view.actions.endExplorerDrag.mock.invocationCallOrder.at(-1)!
+    expect(view.actions.dropInto).toHaveBeenCalledWith('')
+    const moveOrder = view.actions.dropInto.mock.invocationCallOrder[0]!
+    const endOrder = view.actions.endDrag.mock.invocationCallOrder.at(-1)!
     expect(moveOrder).toBeLessThan(endOrder)
     const file = new File(['{}'], 'external.json')
     const external = { types: ['Files'], files: [file], dropEffect: 'copy' }
@@ -622,7 +639,7 @@ describe('native Solid Explorer', () => {
     const drop = dataDrag(row, 'drop', external)
     flush()
     expect(drop.defaultPrevented).toBe(true)
-    expect(view.actions.importExplorerFiles).toHaveBeenCalledWith([file], '')
+    expect(view.actions.importFiles).toHaveBeenCalledWith([file], '')
   })
 
   it('highlights only the hovered folder and drops on empty space at the project root', () => {
@@ -651,7 +668,7 @@ describe('native Solid Explorer', () => {
     expect(marked(child)).toBe(false)
     const zone = document.querySelector('[data-salp-drop-zone="explorer"]')!
     dataDrag(zone, 'drop', external)
-    expect(view.actions.importExplorerFiles).toHaveBeenLastCalledWith([file], '')
+    expect(view.actions.importFiles).toHaveBeenLastCalledWith([file], '')
     view.unmount()
   })
 
@@ -671,28 +688,30 @@ describe('native Solid Explorer', () => {
     const external = { types: ['Files'], files: [file], dropEffect: 'copy' }
     dataDrag(folder, 'dragover', external)
     dataDrag(folder, 'drop', external)
-    expect(view.actions.importExplorerFiles).toHaveBeenCalledWith([file], 'BP')
+    expect(view.actions.importFiles).toHaveBeenCalledWith([file], 'BP')
     flush()
 
     await pointerDrag(view.getByText('file-0000.json'), folder)
-    expect(view.actions.moveExplorerEntries).toHaveBeenCalledWith(['file-0000.json'], 'BP')
+    expect(view.actions.dropInto).toHaveBeenCalledWith('BP')
     view.unmount()
   })
 
   it('renders native delete confirmation and submits saved group names with current input', async () => {
     const state = initialState()
-    state.resolveIcon = explorerIcons({
-      'RP/texture.png': { icon: 'i-lucide-image', color: '#ff8800' }
-    })
-    state.deleteDialog = {
-      ...state.deleteDialog,
+    state.icons = { 'RP/texture.png': { icon: 'i-lucide-image', color: '#ff8800' } }
+    const deletion = {
       open: true,
+      loading: false,
+      pending: false,
+      error: null,
+      selectedConnectedPaths: new Set<string>(),
       targets: [{ path: 'file-0000.json', name: 'file-0000.json', kind: 'file' }],
       connected: [
         { path: 'RP/model.geo.json', name: 'model.geo.json', kind: 'file' },
         { path: 'RP/texture.png', name: 'texture.png', kind: 'file' }
       ]
-    }
+    } satisfies ReturnType<Explorer['deletion']['dialog']>
+    state.deletion = { dialog: deletion }
     const view = setup(state)
     const dialog = within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
     fireEvent.click(
@@ -706,12 +725,11 @@ describe('native Solid Explorer', () => {
     expect(selectAll.getAttribute('aria-checked')).toBe('false')
     expect(texture.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(texture)
-    expect(view.actions.setExplorerDeleteConnected).toHaveBeenCalledWith(true, 'RP/texture.png')
+    expect(view.actions.deletion.setConnected).toHaveBeenCalledWith(true, 'RP/texture.png')
     view.setState(previous => ({
       ...previous,
-      deleteDialog: {
-        ...previous.deleteDialog,
-        selectedConnectedPaths: new Set(['RP/texture.png'])
+      deletion: {
+        dialog: { ...deletion, selectedConnectedPaths: new Set(['RP/texture.png']) }
       }
     }))
     flush()
@@ -719,21 +737,20 @@ describe('native Solid Explorer', () => {
     expect(texture.getAttribute('aria-checked')).toBe('true')
     expect(within(dialog).getByRole('button', { name: 'Move 2 items' })).toBeTruthy()
     fireEvent.click(selectAll)
-    expect(view.actions.setExplorerDeleteConnected).toHaveBeenLastCalledWith(true)
+    expect(view.actions.deletion.setConnected).toHaveBeenLastCalledWith(true)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move 2 items' }))
-    expect(view.actions.confirmExplorerDelete).toHaveBeenCalledTimes(1)
+    expect(view.actions.deletion.confirm).toHaveBeenCalledTimes(1)
     view.setState(previous => ({
       ...previous,
-      deleteDialog: { ...previous.deleteDialog, open: false },
-      savedGroups: { ...previous.savedGroups, rename: { id: 'saved-one', name: 'Saved group' } }
+      deletion: undefined,
+      savedGroups: savedGroups({ id: 'saved-one', name: 'Saved group' } as SavedTabGroup)
     }))
     flush()
     const name = within(document.body).getByRole('textbox', { name: 'Name' })
     fireEvent.input(name, { target: { value: '  Updated group  ' } })
     flush()
     fireEvent.submit(name.closest('form')!)
-    expect(view.actions.renameSavedExplorerGroup).toHaveBeenCalledWith('Updated group')
-    expect(view.actions.setSavedExplorerRenameOpen).toHaveBeenCalledWith(false)
+    expect(view.actions.savedGroups.rename).toHaveBeenCalledWith('Updated group')
   })
 
   it('keeps the page, filter and selection when connected files are collapsed', async () => {
@@ -743,13 +760,16 @@ describe('native Solid Explorer', () => {
       name: `connected-${index}.json`,
       kind: 'file' as const
     }))
-    state.deleteDialog = {
-      ...state.deleteDialog,
+    const deletion = {
       open: true,
+      loading: false,
+      pending: false,
+      error: null,
       targets: [{ path: 'BP/seed.json', name: 'seed.json', kind: 'file' }],
       connected: files,
       selectedConnectedPaths: new Set([files[0]!.path])
-    }
+    } satisfies ReturnType<Explorer['deletion']['dialog']>
+    state.deletion = { dialog: deletion }
     const view = setup(state)
     const dialog = within(
       within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
@@ -793,13 +813,13 @@ describe('native Solid Explorer', () => {
     expect(dialog.getByText('1 of 137 selected')).toBeTruthy()
     expect(dialog.getByRole('button', { name: 'Move 2 items' })).toBeTruthy()
     fireEvent.click(dialog.getByRole('checkbox', { name: 'Select all connected files' }))
-    expect(view.actions.setExplorerDeleteConnected).toHaveBeenCalledWith(true)
+    expect(view.actions.deletion.setConnected).toHaveBeenCalledWith(true)
     view.unmount()
   })
 })
 
 describe('Explorer session selection and editor groups', () => {
-  it('forwards native multiselection and clears it for a replaced activation with the same project key', async () => {
+  it('forwards native multiselection', async () => {
     const view = setup(initialState())
     await settled()
     const tree = view.getByRole('tree', { name: 'Project files' })
@@ -811,26 +831,20 @@ describe('Explorer session selection and editor groups', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', shiftKey: true })
     await settled()
     fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
-    expect(view.actions.explorerKeydown).toHaveBeenLastCalledWith(
+    expect(view.actions.keydown).toHaveBeenLastCalledWith(
       expect.any(KeyboardEvent),
-      'file-0001.json',
-      ['file-0000.json', 'file-0001.json']
-    )
-    view.setState(previous => ({ ...previous, revision: 2 }))
-    await settled()
-    expect(tree.querySelector('[data-focused]')).toBeNull()
-    fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
-    expect(view.actions.explorerKeydown).toHaveBeenLastCalledWith(
-      expect.any(KeyboardEvent),
-      null,
-      []
+      rowOf('file-0001.json'),
+      [rowOf('file-0000.json'), rowOf('file-0001.json')]
     )
   })
 
-  it('activates open editors, closes all supplied editor keys and opens saved groups', () => {
+  it('activates open editors, closes all of them and opens saved groups', () => {
     const state = initialState()
     state.openEditors = {
+      any: true,
       dirtyCount: 1,
+      focused: null,
+      selection: [],
       rows: [
         {
           type: 'editor',
@@ -848,24 +862,19 @@ describe('Explorer session selection and editor groups', () => {
         }
       ]
     }
-    state.savedGroups.rows = [
-      {
-        id: 'saved-group',
-        name: 'Saved workspace',
-        memberPaths: ['one.json'],
-        pending: true,
-        syncing: false
-      }
-    ]
+    state.savedGroups = savedGroups()
     const view = setup(state)
     fireEvent.click(view.getByRole('button', { name: /^Open Editors/ }))
+    fireEvent.click(view.getByRole('button', { name: /^Saved Groups/ }))
     flush()
     fireEvent.click(view.getByText('Open document'))
-    expect(view.actions.openExplorerEditor).toHaveBeenCalledWith('group:tab')
+    expect(view.actions.openEditors.open).toHaveBeenCalledWith(rowOf('group:tab'))
     fireEvent.click(view.getByRole('button', { name: 'Close All Editors' }))
-    expect(view.actions.closeExplorerEditors).toHaveBeenCalledWith(['group:tab'])
+    expect(view.actions.openEditors.closeAll).toHaveBeenCalledOnce()
     fireEvent.click(view.getByText('Saved workspace'))
-    expect(view.actions.openSavedExplorerGroup).toHaveBeenCalledWith('saved-group')
+    expect(view.actions.savedGroups.open).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'saved-group' })
+    )
   })
 })
 
@@ -874,14 +883,14 @@ describe('Explorer Solid v2 boundaries', () => {
     const capture = OBSERVE!.diagnostics.capture()
     try {
       const state = initialState(100)
-      state.revealRequest = { serial: 1, key: 'file-0080.json', focus: true, align: 'center' }
+      state.revealRequest = { key: 'file-0080.json', focus: true, align: 'center' }
       const view = setup(state)
       await settled()
       view.getByRole('tree', { name: 'Project files' })
       expect(document.activeElement?.textContent).toContain('file-0080.json')
       view.setState(previous => ({
         ...previous,
-        revealRequest: { serial: 2, key: 'file-0005.json', focus: true, align: 'auto' }
+        revealRequest: { key: 'file-0005.json', focus: true, align: 'auto' }
       }))
       await settled()
       expect(document.activeElement?.textContent).toContain('file-0005.json')
@@ -902,34 +911,29 @@ describe('Explorer create input lifecycle', () => {
     const capture = OBSERVE!.diagnostics.capture()
     try {
       const view = setup(initialState())
-      vi.mocked(view.actions.createExplorerEntry).mockImplementation(() => {
+      vi.mocked(view.actions.create).mockImplementation(() => {
         view.setState(previous => ({
           ...previous,
           rows: [
             { type: 'input', key: '\u0000create', parent: '', kind: 'file', depth: 0 },
-            ...previous.rows
+            ...previous.rows!
           ],
-          inlineEdit: {
-            kind: 'create',
-            key: '\u0000create',
-            parent: '',
-            entryKind: 'file',
+          input: {
+            creating: { parent: '', kind: 'file' },
+            renaming: null,
             value: '',
-            message: null,
-            pending: false
+            message: null
           }
         }))
       })
-      vi.mocked(view.actions.setExplorerInput).mockImplementation(value => {
+      vi.mocked(view.actions.input.setValue).mockImplementation(value => {
         view.setState(previous => ({
           ...previous,
-          inlineEdit: {
-            ...previous.inlineEdit!,
+          input: {
+            ...previous.input!,
             value,
             message:
-              value === 'invalid'
-                ? { message: 'That name already exists', severity: 'error' }
-                : null
+              value === 'invalid' ? { text: 'That name already exists', severity: 'error' } : null
           }
         }))
       })
@@ -943,11 +947,11 @@ describe('Explorer create input lifecycle', () => {
       expect(view.getByRole('textbox', { name: 'New file name' })).toBe(input)
       expect(view.getByRole('alert').textContent).toBe('That name already exists')
       fireEvent.keyDown(input, { key: 'Enter' })
-      expect(view.actions.commitExplorerInput).not.toHaveBeenCalled()
+      expect(view.actions.input.commit).not.toHaveBeenCalled()
       fireEvent.input(input, { target: { value: 'created.json' } })
       flush()
       fireEvent.keyDown(input, { key: 'Enter' })
-      expect(view.actions.commitExplorerInput).toHaveBeenCalledTimes(1)
+      expect(view.actions.input.commit).toHaveBeenCalledTimes(1)
       expect(
         capture.events.filter(
           event =>
@@ -964,22 +968,15 @@ describe('Explorer create input lifecycle', () => {
 
 it('hands a Rename menu action to the inline input after the menu releases focus', async () => {
   const view = setup(initialState())
-  vi.mocked(view.actions.runExplorerMenuItem).mockImplementation(() => {
+  const onSelect = () => {
     view.setState(previous => ({
       ...previous,
-      inlineEdit: {
-        kind: 'rename',
-        key: 'file-0000.json',
-        parent: '',
-        entryKind: 'file',
-        value: 'file-0000.json',
-        message: null,
-        pending: false
-      }
+      input: { creating: null, renaming: 'file-0000.json', value: 'file-0000.json', message: null }
     }))
-  })
-  vi.mocked(view.actions.commitExplorerInput).mockImplementation(() => {
-    view.setState(previous => ({ ...previous, inlineEdit: null }))
+  }
+  view.actions.menu.mockReturnValue([[{ id: 'rename', label: 'Rename…', onSelect }]])
+  vi.mocked(view.actions.input.commit).mockImplementation(() => {
+    view.setState(previous => ({ ...previous, input: undefined }))
   })
   fireEvent.click(await view.findByRole('button', { name: 'Actions for file-0000.json' }))
   flush()
@@ -989,13 +986,13 @@ it('hands a Rename menu action to the inline input after the menu releases focus
   const input = (await view.findByRole('textbox', { name: 'Rename' })) as HTMLInputElement
   await vi.waitFor(() => expect(document.activeElement).toBe(input))
   expect(input.selectionEnd).toBe(9)
-  expect(view.actions.commitExplorerInput).not.toHaveBeenCalled()
-  expect(view.actions.cancelExplorerInput).not.toHaveBeenCalled()
+  expect(view.actions.input.commit).not.toHaveBeenCalled()
+  expect(view.actions.input.cancel).not.toHaveBeenCalled()
 })
 
 it('asks which feature to open for a shared asset and dispatches the exact chosen key', async () => {
   const state = initialState()
-  state.featureGroupPicker = {
+  state.features = {
     path: 'RP/textures/shared.png',
     loading: false,
     error: null,
@@ -1006,22 +1003,22 @@ it('asks which feature to open for a shared asset and dispatches the exact chose
   }
   const view = setup(state)
   const dialog = await within(document.body).findByRole('dialog', { name: 'Open as Feature Group' })
-  expect(view.actions.chooseExplorerFeatureGroup).not.toHaveBeenCalled()
+  expect(view.actions.featureGroups.choose).not.toHaveBeenCalled()
   fireEvent.input(within(dialog).getByRole('combobox', { name: 'Open as Feature Group' }), {
     target: { value: 'pig' }
   })
   flush()
   expect(within(dialog).queryByRole('option', { name: /demo:cow/ })).toBeNull()
   fireEvent.click(within(dialog).getByRole('option', { name: /demo:pig/ }))
-  expect(view.actions.chooseExplorerFeatureGroup).toHaveBeenCalledWith('feature:pig')
-  expect(view.actions.closeExplorerFeatureGroup).not.toHaveBeenCalled()
+  expect(view.actions.featureGroups.choose).toHaveBeenCalledWith('feature:pig')
+  expect(view.actions.featureGroups.close).not.toHaveBeenCalled()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
-  expect(view.actions.closeExplorerFeatureGroup).toHaveBeenCalled()
+  expect(view.actions.featureGroups.close).toHaveBeenCalled()
 })
 
 it('does not show a chooser while a single feature is opening', async () => {
   const state = initialState()
-  state.featureGroupPicker = {
+  state.features = {
     path: 'cow.json',
     loading: true,
     error: null,
@@ -1034,7 +1031,7 @@ it('does not show a chooser while a single feature is opening', async () => {
 it('shows a missing feature message only once', async () => {
   const state = initialState()
   const error = 'No connected feature found for this file.'
-  state.featureGroupPicker = { path: 'notes.txt', loading: false, error, choices: [] }
+  state.features = { path: 'notes.txt', loading: false, error, choices: [] }
   setup(state)
   const dialog = await within(document.body).findByRole('dialog', { name: 'Open as Feature Group' })
   expect(within(dialog).getAllByText(error)).toHaveLength(1)
@@ -1042,8 +1039,8 @@ it('shows a missing feature message only once', async () => {
 })
 
 function vanillaState(
-  patch: Partial<NonNullable<ExplorerSnapshot['vanillaImport']>> = {}
-): NonNullable<ExplorerSnapshot['vanillaImport']> {
+  patch: Partial<SidebarVanillaImportSnapshot> = {}
+): SidebarVanillaImportSnapshot {
   return {
     open: true,
     mode: 'group',
@@ -1073,7 +1070,7 @@ function vanillaState(
 
 it('searches the vanilla catalog of the release chosen in settings', async () => {
   const state = initialState()
-  state.vanillaImport = vanillaState()
+  state.vanilla = vanillaState()
   const view = setup(state)
   const dialog = await within(document.body).findByRole('dialog', {
     name: 'Import Vanilla Feature Group'
@@ -1085,13 +1082,13 @@ it('searches the vanilla catalog of the release chosen in settings', async () =>
   flush()
   expect(within(dialog).queryByRole('option', { name: /cow\.json/ })).toBeNull()
   fireEvent.click(within(dialog).getByRole('option', { name: /pig\.json/ }))
-  expect(view.actions.selectVanillaImport).toHaveBeenCalledWith('behavior_pack/entities/pig.json')
+  expect(view.actions.vanillaImport.select).toHaveBeenCalledWith('behavior_pack/entities/pig.json')
   expect(within(dialog).queryByRole('combobox', { name: 'Release' })).toBeNull()
 })
 
 it('offers to download vanilla packs when none are installed', async () => {
   const state = initialState()
-  state.vanillaImport = vanillaState({
+  state.vanilla = vanillaState({
     catalog: { loading: false, missing: true, error: null, version: null, files: [] }
   })
   const view = setup(state)
@@ -1100,11 +1097,11 @@ it('offers to download vanilla packs when none are installed', async () => {
   })
   expect(within(dialog).getByText('No vanilla packs downloaded yet')).toBeTruthy()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Download…' }))
-  expect(view.actions.requestVanillaPacks).toHaveBeenCalled()
+  expect(view.actions.vanillaImport.requestPacks).toHaveBeenCalled()
   view.setState({
     ...state,
-    vanillaImport: {
-      ...state.vanillaImport!,
+    vanilla: {
+      ...state.vanilla!,
       packs: {
         state: {
           status: { kind: 'missing' },
@@ -1121,7 +1118,7 @@ it('offers to download vanilla packs when none are installed', async () => {
 
 it('reviews vanilla imports and asks before replacing existing files', async () => {
   const state = initialState()
-  state.vanillaImport = vanillaState({
+  state.vanilla = vanillaState({
     stage: 'review',
     selection: 'behavior_pack/entities/pig.json',
     review: {
@@ -1154,22 +1151,22 @@ it('reviews vanilla imports and asks before replacing existing files', async () 
   expect(within(dialog).getByText('This project has no resource pack.')).toBeTruthy()
   expect(within(dialog).getByText('1 file already exists and is kept.')).toBeTruthy()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 file' }))
-  expect(view.actions.confirmVanillaImport).toHaveBeenCalled()
+  expect(view.actions.vanillaImport.confirm).toHaveBeenCalled()
   fireEvent.click(within(dialog).getByRole('switch', { name: 'Replace existing files' }))
-  expect(view.actions.setVanillaImportOverwrite).toHaveBeenCalledWith(true)
-  view.setState({ ...state, vanillaImport: { ...state.vanillaImport!, overwrite: true } })
+  expect(view.actions.vanillaImport.setOverwrite).toHaveBeenCalledWith(true)
+  view.setState({ ...state, vanilla: { ...state.vanilla!, overwrite: true } })
   flush()
   expect(within(dialog).getByRole('button', { name: 'Import 2 files' })).toBeTruthy()
   expect(within(dialog).getByText('Replace')).toBeTruthy()
   expect(within(dialog).queryByText(/already exists and is kept/)).toBeNull()
   expect(within(dialog).getByText('1 existing file will be replaced.')).toBeTruthy()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }))
-  expect(view.actions.backVanillaImport).toHaveBeenCalled()
+  expect(view.actions.vanillaImport.back).toHaveBeenCalled()
 })
 
 it('virtualizes bulk import review and lets an active import minimize into the footer', async () => {
   const state = initialState()
-  state.vanillaImport = vanillaState({
+  state.vanilla = vanillaState({
     stage: 'review',
     pending: true,
     review: {
@@ -1213,7 +1210,7 @@ it('virtualizes bulk import review and lets an active import minimize into the f
       .find(button => !button.hasAttribute('aria-label'))!
     expect((minimize as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(minimize)
-    expect(view.actions.closeVanillaImport).toHaveBeenCalledOnce()
+    expect(view.actions.vanillaImport.close).toHaveBeenCalledOnce()
     expect(animate).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ opacity: 0 })]),
       expect.objectContaining({ duration: 260 })
@@ -1232,7 +1229,7 @@ it('virtualizes bulk import review and lets an active import minimize into the f
 
 it('duplicates an entity under the suggested or an edited identifier', async () => {
   const state = initialState()
-  state.featureDuplicate = {
+  state.duplicate = {
     path: 'BP/entities/pig.json',
     label: 'Entity',
     baseIdentifier: 'demo:pig',
@@ -1266,15 +1263,15 @@ it('duplicates an entity under the suggested or an edited identifier', async () 
   fireEvent.click(copyLinked)
   flush()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }))
-  expect(view.actions.confirmFeatureDuplicate).toHaveBeenCalledWith({
+  expect(view.actions.duplicateFeature.confirm).toHaveBeenCalledWith({
     identifier: 'demo:mud_pig',
     name: 'Mud Pig',
     copyLinkedFiles: true
   })
   view.setState({
     ...state,
-    featureDuplicate: {
-      ...state.featureDuplicate,
+    duplicate: {
+      ...state.duplicate,
       error: 'Already in the project: BP/entities/mud_pig.json'
     }
   })
@@ -1284,7 +1281,7 @@ it('duplicates an entity under the suggested or an edited identifier', async () 
 
 it('asks no name for a feature the game does not name', async () => {
   const state = initialState()
-  state.featureDuplicate = {
+  state.duplicate = {
     path: 'RP/particles/spark.json',
     label: 'Particle',
     baseIdentifier: 'demo:spark',
@@ -1301,7 +1298,7 @@ it('asks no name for a feature the game does not name', async () => {
   expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
   // The planner refuses a name for a kind without one, so none is sent.
   fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }))
-  expect(view.actions.confirmFeatureDuplicate).toHaveBeenCalledWith({
+  expect(view.actions.duplicateFeature.confirm).toHaveBeenCalledWith({
     identifier: 'demo:spark_2',
     copyLinkedFiles: false
   })

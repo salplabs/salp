@@ -1,18 +1,17 @@
 import { createMemo, createEffect, createSignal, Show } from 'solid-js'
 import { NumberField, Window } from '@salpland/ui'
-import type { CreationCommands, CreationSnapshot } from './creationContracts'
+import type { CreationDependencies } from '../runtime/serviceContracts'
 import { CreationActions } from './CreationActions'
 import { defaultTextureMaps, TextureMapFields } from './TextureMapFields'
 
-export function TextureSetupWindow(props: {
-  state: CreationSnapshot['setup']
-  commands: CreationCommands
-}) {
+export function TextureSetupWindow(props: { dialog: CreationDependencies['texture'] }) {
   const [maps, setMaps] = createSignal(defaultTextureMaps())
   const [frames, setFrames] = createSignal(1)
   const [ticks, setTicks] = createSignal(10)
   createEffect(
-    createMemo(() => JSON.stringify([props.state.open, props.state.width, props.state.height])),
+    createMemo(() =>
+      JSON.stringify([props.dialog.setupOpen, props.dialog.setupWidth, props.dialog.setupHeight])
+    ),
     key => {
       const [open, width, height] = JSON.parse(key) as [boolean, number, number]
       if (open) {
@@ -22,35 +21,36 @@ export function TextureSetupWindow(props: {
       }
     }
   )
-  const animation = () => props.state.kind === 'animation'
+  const animation = () => props.dialog.setupKind === 'animation'
   const error = () =>
     animation()
       ? !Number.isInteger(frames()) || frames() < 1
         ? 'Frame count must be a positive whole number.'
         : !Number.isInteger(ticks()) || ticks() < 1
           ? 'Ticks per frame must be a positive whole number.'
-          : props.state.height / frames() !== props.state.width
+          : props.dialog.setupHeight / frames() !== props.dialog.setupWidth
             ? 'Each frame must be square and the strip must be vertical.'
             : null
       : !Object.values(maps()).some(Boolean)
         ? 'Select at least one linked map.'
         : null
   const submit = () => {
-    if (props.state.busy || error()) return
-    if (animation()) props.commands.animation({ frameCount: frames(), ticksPerFrame: ticks() })
-    else props.commands.textureSet(maps())
+    if (!props.dialog.setupOpen || props.dialog.creating || error()) return
+    if (animation())
+      void props.dialog.createAnimation({ frameCount: frames(), ticksPerFrame: ticks() })
+    else void props.dialog.createSet(maps())
   }
   return (
     <Window
-      open={props.state.open}
-      busy={props.state.busy}
+      open={props.dialog.setupOpen}
+      busy={props.dialog.creating}
       title={animation() ? 'Set up texture animation' : 'Create a texture set'}
       icon={animation() ? 'film' : 'layers'}
-      description={props.state.path}
+      description={props.dialog.setupPath}
       onPrimary={submit}
       primaryDisabled={!!error()}
       onOpenChange={open => {
-        if (!open) props.commands.close('setup')
+        if (!open) props.dialog.setupOpen = false
       }}
     >
       <form
@@ -80,10 +80,10 @@ export function TextureSetupWindow(props: {
           </p>
         </Show>
         <CreationActions
-          busy={props.state.busy}
-          error={props.state.error || error()}
+          busy={props.dialog.creating}
+          error={props.dialog.error || error()}
           disabled={!!error()}
-          onCancel={() => props.commands.close('setup')}
+          onCancel={() => (props.dialog.setupOpen = false)}
         />
       </form>
     </Window>

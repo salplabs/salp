@@ -8,7 +8,7 @@ import { AgentInbox } from './AgentInbox'
 import { AgentTranscriptTurns } from './AgentTranscript'
 import { AgentQueue } from './AgentQueue'
 import { AgentTakes } from './AgentTakes'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 /** The Desk: one conversation about all threads, their questions and results. It can also show one thread. */
 export function AgentSummonPanel(props: {
@@ -19,10 +19,10 @@ export function AgentSummonPanel(props: {
   onMinimize(): void
   focusRef(focus: (() => void) | undefined): void
 }) {
-  const ui = useAgentUi()
-  const thread = () => ui.state.threads.find(entry => entry.id === props.threadId)
+  const ui = useAgent()
+  const thread = () => ui.thread(props.threadId)
   const single = () => (thread() && !thread()!.desk ? thread()! : null)
-  const provider = () => thread()?.settings.provider ?? ui.state.defaults.provider
+  const provider = () => thread()?.settings.provider ?? ui.defaults().provider
   return (
     <AgentPanel
       data-agent-dialog
@@ -35,7 +35,7 @@ export function AgentSummonPanel(props: {
             when={single()}
             fallback={
               <Show when={thread()?.started && !thread()?.run}>
-                <Button size="xs" variant="link" onClick={() => ui.run({ type: 'clearDesk' })}>
+                <Button size="xs" variant="link" onClick={() => ui.agent.clearDesk()}>
                   Start over
                 </Button>
               </Show>
@@ -47,7 +47,7 @@ export function AgentSummonPanel(props: {
                   size="xs"
                   variant="link"
                   icon="arrow-left"
-                  onClick={() => ui.run({ type: 'panel', thread: null })}
+                  onClick={() => ui.agent.showInPanel(null)}
                 >
                   All threads
                 </Button>

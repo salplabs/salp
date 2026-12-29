@@ -2097,6 +2097,7 @@ export function useIdeIndexPage() {
     projectNamespace: projectNamespace[0],
     openExplorerFile: path => openExplorerFile(path),
     openExplorerFileFromEditor,
+    showEditor: () => panels.showPanel('editor'),
     toast,
     projectFeatureGroup: requestFeatureGroupFor,
     projectFeatureCatalog: kind => previewServices.requestFeatureCatalog(kind),
@@ -2360,18 +2361,13 @@ export function useIdeIndexPage() {
   })
   /** Whether application shortcuts apply to a key pressed on this target. */
   function acceptsAppShortcut(event: KeyboardEvent): boolean {
-    // Native form controls own all keyboard behavior, including application
-    // shortcuts. Contenteditable surfaces intentionally remain eligible for
-    // editor-local handling below.
-    if (isUiInputTarget(event.target)) {
-      // The agent's composer keeps the keys that edit text and leaves the rest to the app.
+    // A form control keeps the keys that may edit its text and leaves the rest to the app.
+    // Contenteditable surfaces intentionally remain eligible for editor-local handling below.
+    if (isUiInputTarget(event.target))
       return (
         (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        /^[a-uw-y]$/i.test(event.key) &&
-        !!(event.target as Element).closest('[data-agent-composer]')
+        (event.shiftKey ? /^[a-uw-y]$/i : /^p$/i).test(event.key)
       )
-    }
     const isMinecraftLaunchKey =
       event.key.toLowerCase() === 'f5' &&
       !event.metaKey &&

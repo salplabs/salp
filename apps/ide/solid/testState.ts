@@ -27,7 +27,27 @@ export function testState<S extends object>(initial: S) {
 }
 
 /**
- * Follows each value of a `state` on its own, as components do. Gives a function that runs a change
+ * A fake model in tests: `actions` are its functions, and everything else is an accessor of the
+ * current `values`. Those named in `stores` are values themselves, as a store is.
+ */
+export function testModel<M extends object>(
+  values: () => object,
+  actions: { [K in keyof M]?: unknown } = {},
+  stores: readonly (keyof M)[] = []
+) {
+  return new Proxy(actions, {
+    get: (own, key) =>
+      // Solid looks at what a memo returns for these, to tell a promise or an iterable.
+      typeof key === 'symbol' || key === 'then'
+        ? undefined
+        : stores.includes(key as keyof M)
+          ? Reflect.get(values(), key)
+          : (Reflect.get(own, key) ?? (() => Reflect.get(values(), key)))
+  }) as unknown as M
+}
+
+/**
+ * Follows each getter or function of a `state` on its own, as components do. Gives a function that runs a change
  * and names the values it reached, so a test can say that nothing else updated:
  *
  *     const changed = await followChanges(host.state)
@@ -37,7 +57,10 @@ export async function followChanges(state: object) {
   const changed = new Set<string>()
   const follow = (part: object, path: string) => {
     for (const key of Object.keys(part)) {
-      const read = () => Reflect.get(part, key) as unknown
+      const read = () => {
+        const value = Reflect.get(part, key) as unknown
+        return typeof value === 'function' ? (value() as unknown) : value
+      }
       const value = untrack(read)
       // The parts of a state are objects of getters; anything else is one value.
       if (

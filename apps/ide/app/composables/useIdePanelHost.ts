@@ -3,7 +3,6 @@ import { Accessor } from '@solidjs/signals'
 
 import type { LintDiagnostic, SalpDiagnostic } from '@salpland/ide-runtime/protocol'
 import type { PanelHost } from '~/components/panel/panelHost'
-import { isBusy } from '~/utils/buildState'
 import type { useBuildSession } from './useBuildSession'
 import type { useLanguageService } from './useLanguageService'
 import type { useContentLogDiagnostics } from './useContentLogDiagnostics'
@@ -97,10 +96,6 @@ export function useIdePanelHost(deps: {
     build: {
       get state() {
         return buildState()
-      },
-      snapshot() {
-        const state = build.snapshot()
-        return { state, isBuilding: isBusy(state.phase) }
       },
       get elapsedMs() {
         return build.elapsedMs()

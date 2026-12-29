@@ -2,7 +2,7 @@ import { createMemo, createEffect, createSignal, For, Show } from 'solid-js'
 import { Checkbox, Input, SegmentedControl, Select, Window } from '@salpland/ui'
 import type { ExportFormat } from '@salpland/ide-runtime/protocol'
 import { CreationActions } from './CreationActions'
-import type { ExportModel } from './exportContracts'
+import type { ExportDependencies } from '../runtime/serviceContracts'
 import { packLabel } from '~/shared/packLabels'
 
 const FORMATS = [
@@ -27,37 +27,36 @@ const FORMAT_NOTES: Record<ExportFormat, string> = {
 /** Matches what `salp_export::validate_label` accepts. */
 const CHANNEL = /^[a-z0-9._-]{1,31}$/
 
-export function ExportWindow(props: { model: ExportModel }) {
-  const state = () => props.model.state
+export function ExportWindow(props: { dialog: ExportDependencies['exportDialog'] }) {
   const [format, setFormat] = createSignal<ExportFormat>('mcaddon')
   const [source, setSource] = createSignal<'release' | 'development'>('release')
   /** Packs left out, so packs that load or appear while open start selected. */
   const [excluded, setExcluded] = createSignal<readonly string[]>([])
-  const packs = () => state().packs.filter(id => !excluded().includes(id))
+  const packs = () => props.dialog.packs.filter(id => !excluded().includes(id))
   const [world, setWorld] = createSignal('')
   const [channel, setChannel] = createSignal('')
   createEffect(
-    createMemo(() => state().open),
+    createMemo(() => props.dialog.open),
     open => {
       if (!open) return
       setExcluded([])
-      setWorld(state().worlds[0]?.path ?? '')
+      setWorld(props.dialog.worlds[0]?.path ?? '')
     }
   )
   const worldFormat = () => format() === 'mcworld' || format() === 'mctemplate'
   // Worlds found after opening offer the first one until another is chosen.
   const selectedWorld = () =>
-    state().worlds.find(target => target.path === world()) ??
-    (world() ? undefined : state().worlds[0])
+    props.dialog.worlds.find(target => target.path === world()) ??
+    (world() ? undefined : props.dialog.worlds[0])
   /** Where the archives get their UUIDs and versions. */
   const identity = () => {
-    const name = channel().trim() || state().channels[source()][format()]
+    const name = channel().trim() || props.dialog.channels[source()][format()]
     return name ? `on the ${name} export channel` : 'with the UUIDs and versions in your manifests'
   }
   const error = () => {
     if (worldFormat()) {
       if (!selectedWorld())
-        return state().worldDiscovery === 'searching'
+        return props.dialog.worldDiscovery === 'searching'
           ? 'Looking for worlds…'
           : 'Choose a world to package.'
     } else if (packs().length === 0) return 'Select at least one pack.'
@@ -67,8 +66,8 @@ export function ExportWindow(props: { model: ExportModel }) {
     return null
   }
   const submit = () => {
-    if (state().busy || error()) return
-    props.model.commands.export({
+    if (!props.dialog.open || props.dialog.busy || error()) return
+    void props.dialog.run({
       format: format(),
       ...(worldFormat() ? { world: selectedWorld() } : { packs: packs() }),
       ...(channel().trim() ? { channel: channel().trim() } : {}),
@@ -79,15 +78,15 @@ export function ExportWindow(props: { model: ExportModel }) {
     setExcluded(current => (checked ? current.filter(pack => pack !== id) : [...current, id]))
   return (
     <Window
-      open={state().open}
-      busy={state().busy}
+      open={props.dialog.open}
+      busy={props.dialog.busy}
       title="Export"
       icon="package"
       description="Build the project and package it for Minecraft."
       onPrimary={submit}
       primaryDisabled={!!error()}
       onOpenChange={open => {
-        if (!open) props.model.commands.close()
+        if (!open) props.dialog.open = false
       }}
     >
       <form
@@ -125,7 +124,7 @@ export function ExportWindow(props: { model: ExportModel }) {
             <fieldset class="space-y-2">
               <legend class="text-sm font-medium">Packs</legend>
               <div class="grid gap-2 sm:grid-cols-2">
-                <For each={state().packs}>
+                <For each={props.dialog.packs}>
                   {id => (
                     <Checkbox
                       label={packLabel(id)}
@@ -145,9 +144,11 @@ export function ExportWindow(props: { model: ExportModel }) {
             label="World"
             value={selectedWorld()?.path ?? world()}
             placeholder={
-              state().worldDiscovery === 'searching' ? 'Looking for worlds…' : 'No worlds found'
+              props.dialog.worldDiscovery === 'searching'
+                ? 'Looking for worlds…'
+                : 'No worlds found'
             }
-            options={state().worlds.map(target => ({
+            options={props.dialog.worlds.map(target => ({
               value: target.path,
               label: target.name,
               description: target.location === 'project' ? 'Project world' : 'Minecraft world'
@@ -158,16 +159,16 @@ export function ExportWindow(props: { model: ExportModel }) {
         <Input
           label="Export channel"
           value={channel()}
-          placeholder={state().channels[source()][format()] ?? 'None'}
+          placeholder={props.dialog.channels[source()][format()] ?? 'None'}
           onValueChange={setChannel}
           description="Exports on one channel update each other in Minecraft. Leave empty for the profile’s setting."
         />
         <CreationActions
-          busy={state().busy}
-          error={state().error || error()}
+          busy={props.dialog.busy}
+          error={props.dialog.error || error()}
           disabled={!!error()}
           label="Export"
-          onCancel={() => props.model.commands.close()}
+          onCancel={() => (props.dialog.open = false)}
         />
       </form>
     </Window>

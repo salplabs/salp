@@ -1,65 +1,44 @@
-import { useEditorServices } from './useEditorServices'
-import { createSignal, onSettled } from 'solid-js'
+import { createSignal } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { ContextMenu, type MenuHeader, type MenuItem } from '@salpland/ui'
-import type { EditorGroupServices } from './contracts'
-import { editorMenuItems } from './menuItems'
+import { TreeContextMenu, type MenuHeader, type MenuItem } from '@salpland/ui'
+import type { EditorGroup } from '../runtime/editor/group'
 
-type Services = Pick<EditorGroupServices, 'codeMenu' | 'runCodeMenu'>
-function find(groups: readonly (readonly MenuItem[])[], id: string): MenuItem | undefined {
-  for (const item of groups.flat()) {
-    if (item.id === id) return item
-    const nested = item.children && find(item.children, id)
-    if (nested) return nested
-  }
-}
-/** Preparing the menu snapshots the current editor; commands follow focus release. */
+/** The menu is made for the editor as it is when it opens. Its commands run once focus is back. */
 export function CodeContextMenu(props: {
-  enabled: boolean
-  services: Services | undefined
+  group: EditorGroup
   returnFocus: () => HTMLElement | undefined
-  /** Read when the menu opens: the file and the cursor it acts on. */
-  header?: () => MenuHeader | undefined
   children: JSX.Element
 }) {
-  const { value: services, current: commands } = useEditorServices(() => props.services)
   const [groups, setGroups] = createSignal<MenuItem[][]>([])
   const [header, setHeader] = createSignal<MenuHeader>()
-  let pending: string | undefined
-  let disposed = false
-  onSettled(() => () => {
-    disposed = true
-    pending = undefined
-  })
+  const enabled = () => props.group.kind() === 'file'
   const prepare = () => {
-    if (!props.enabled) return
-    setGroups(editorMenuItems(commands()?.codeMenu() ?? []))
-    setHeader(props.header?.())
+    const code = enabled() && props.group.code()
+    if (!code) return
+    setGroups(code.menu())
+    const tab = props.group
+      .sections()
+      .flatMap(section => section.tabs())
+      .find(item => item.selected())
+    setHeader(
+      tab && {
+        icon: tab.icon(),
+        iconColor: tab.color(),
+        title: tab.label(),
+        detail: code.detail()
+      }
+    )
   }
   return (
-    <ContextMenu
+    <TreeContextMenu
       ariaLabel="Code editor actions"
       groups={groups()}
       header={header()}
       density="compact"
-      disabled={!props.enabled || !services()}
-      triggerTabIndex={-1}
-      triggerClass="flex min-h-0 flex-1 flex-col"
+      disabled={!enabled()}
       returnFocus={props.returnFocus}
-      onSelect={id => {
-        const item = find(groups(), id)
-        if (!item || item.disabled) return
-        if (item.closeOnSelect ?? item.checked === undefined) pending = id
-        else {
-          commands()?.runCodeMenu(id)
-          prepare()
-        }
-      }}
-      onAfterClose={() => {
-        const id = pending
-        pending = undefined
-        if (!disposed && props.enabled && id) commands()?.runCodeMenu(id)
-      }}
+      // An item that keeps the menu open, such as a toggle, shows its new state.
+      onSelect={prepare}
     >
       <div
         class="flex min-h-0 flex-1 flex-col"
@@ -74,6 +53,6 @@ export function CodeContextMenu(props: {
       >
         {props.children}
       </div>
-    </ContextMenu>
+    </TreeContextMenu>
   )
 }

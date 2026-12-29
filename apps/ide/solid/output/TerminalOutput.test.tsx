@@ -2,8 +2,7 @@ import { loadXterm } from '@salpland/ui'
 import { render } from '@solidjs/testing-library'
 import { createStore, flush, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import type { NativeOutputCommands, NativeOutputSnapshot } from './contracts'
-import { OutputProvider } from './OutputContext'
+import { OutputContext, type OutputPanel } from './OutputContext'
 import { TerminalOutput } from './TerminalOutput'
 
 let terminal: InstanceType<Awaited<ReturnType<typeof loadXterm>>['Terminal']> | undefined
@@ -34,6 +33,17 @@ vi.mock('@salpland/ui', async original => ({
   }
 }))
 
+const panel = (terminal: object, commands: object = {}, toolbar?: HTMLElement) =>
+  ({
+    host: {
+      terminal: new Proxy(terminal, {
+        get: (state, key) => Reflect.get(commands, key) ?? Reflect.get(state, key)
+      })
+    },
+    active: () => true,
+    toolbar: () => toolbar
+  }) as unknown as OutputPanel
+
 describe('terminal output sync', () => {
   async function mountSessions(output = 'hello', actionsTarget?: HTMLElement) {
     const session = {
@@ -46,31 +56,19 @@ describe('terminal output sync', () => {
       state: 'running' as const,
       error: null
     }
-    const snapshot = {
-      revision: 1,
-      terminal: {
-        available: true,
-        sessions: [session, { ...session, id: 'two', cwd: '/q' }],
-        activeSessionId: 'one',
-        creating: false,
-        error: null
-      }
-    } as unknown as NativeOutputSnapshot
-    const [store, setStore] = createStore(snapshot)
+    const [store, setStore] = createStore({
+      available: true,
+      sessions: [session, { ...session, id: 'two', cwd: '/q' }],
+      activeSessionId: 'one',
+      creating: false,
+      error: null
+    })
     const send = vi.fn()
-    const commands = {
-      terminal: { send, interrupt: vi.fn(), clear: vi.fn() }
-    } as unknown as NativeOutputCommands
+    const commands = { send, interrupt: vi.fn(), clear: vi.fn() }
     const view = render(() => (
-      <OutputProvider
-        state={store}
-        commands={commands}
-        activeTab="terminal"
-        visible
-        actionsTarget={actionsTarget}
-      >
+      <OutputContext value={panel(store, commands, actionsTarget)}>
         <TerminalOutput />
-      </OutputProvider>
+      </OutputContext>
     ))
     await Promise.resolve()
     flush()
@@ -82,7 +80,7 @@ describe('terminal output sync', () => {
     type('first\rdraft')
     send.mockClear()
     setStore(draft => {
-      draft.terminal.activeSessionId = 'two'
+      draft.activeSessionId = 'two'
     })
     flush()
     type('\r')
@@ -90,21 +88,11 @@ describe('terminal output sync', () => {
     type('\r')
     expect(send).not.toHaveBeenCalled()
     setStore(draft => {
-      draft.terminal.activeSessionId = 'one'
+      draft.activeSessionId = 'one'
     })
     flush()
     type('\r')
-    expect(send).toHaveBeenCalledExactlyOnceWith(1, 'one', 'draft')
-    send.mockClear()
-    type('unfinished')
-    setStore(draft => {
-      draft.revision++
-    })
-    flush()
-    type('\r')
-    type('\u001b[A')
-    type('\r')
-    expect(send).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledExactlyOnceWith('draft')
     view.unmount()
   })
 
@@ -158,7 +146,7 @@ describe('terminal output sync', () => {
     try {
       type('draft')
       setStore(draft => {
-        const session = draft.terminal.sessions[0]!
+        const session = draft.sessions[0]!
         session.outputStart = session.output.length
         session.output = ''
       })
@@ -168,7 +156,7 @@ describe('terminal output sync', () => {
       type('\u0003')
       await drain()
       setStore(draft => {
-        draft.terminal.sessions[0]!.output = 'next'
+        draft.sessions[0]!.output = 'next'
       })
       flush()
       await drain()
@@ -190,7 +178,7 @@ describe('terminal output sync', () => {
     try {
       for (const chunk of ['version', '\r\n', 'copyright', '\r\n\r\n', 'end\r\n']) {
         setStore(draft => {
-          draft.terminal.sessions[0]!.output += chunk
+          draft.sessions[0]!.output += chunk
         })
         flush()
       }
@@ -235,39 +223,29 @@ describe('terminal output sync', () => {
       state: 'running' as const,
       error: null
     }
-    const snapshot = {
-      revision: 1,
-      terminal: {
-        available: true,
-        sessions: [session],
-        activeSessionId: 'one',
-        creating: false,
-        error: null
-      }
-    } as unknown as NativeOutputSnapshot
-    return { session, snapshot }
+    const state = {
+      available: true,
+      sessions: [session],
+      activeSessionId: 'one',
+      creating: false,
+      error: null
+    }
+    return { session, state }
   }
   it('writes new output when a reconciled store updates the session in place', async () => {
     writes.length = 0
-    const { session, snapshot } = runningTerminal()
-    const [store, setStore] = createStore(snapshot)
-    const commands = { terminal: {} } as unknown as NativeOutputCommands
+    const { session, state } = runningTerminal()
+    const [store, setStore] = createStore(state)
     const view = render(() => (
-      <OutputProvider state={store} commands={commands} activeTab="terminal" visible>
+      <OutputContext value={panel(store)}>
         <TerminalOutput />
-      </OutputProvider>
+      </OutputContext>
     ))
     await Promise.resolve()
     flush()
     setStore(
       reconcile(
-        {
-          ...snapshot,
-          terminal: {
-            ...snapshot.terminal,
-            sessions: [{ ...session, output: 'file.txt\n', outputStart: 0 }]
-          }
-        },
+        { ...state, sessions: [{ ...session, output: 'file.txt\n', outputStart: 0 }] },
         'id'
       )
     )
@@ -278,19 +256,18 @@ describe('terminal output sync', () => {
 
   it('turns Ctrl+C into a session interrupt instead of shell input', async () => {
     writes.length = 0
-    const { snapshot } = runningTerminal()
+    const { state } = runningTerminal()
     const terminal = { interrupt: vi.fn(), send: vi.fn(), write: vi.fn() }
-    const commands = { terminal } as unknown as NativeOutputCommands
     const view = render(() => (
-      <OutputProvider state={snapshot} commands={commands} activeTab="terminal" visible>
+      <OutputContext value={panel(state, terminal)}>
         <TerminalOutput />
-      </OutputProvider>
+      </OutputContext>
     ))
     await Promise.resolve()
     flush()
     type('half a comm')
     type('\u0003')
-    expect(terminal.interrupt).toHaveBeenCalledExactlyOnceWith(1, 'one')
+    expect(terminal.interrupt).toHaveBeenCalledExactlyOnceWith()
     expect(terminal.write).not.toHaveBeenCalled()
     expect(writes.join('')).toContain('^C')
     type('\r')
