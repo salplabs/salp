@@ -43,3 +43,32 @@ it('keeps every Pyrosome entry and both backends inside the distribution budget'
   expect(raw).toBeGreaterThan(0)
   expect(gzip).toBeLessThan(MAX_GZIP_BYTES)
 }, 60_000)
+
+it('ships the complete renderer and scene distribution under 42 kB gzip', async () => {
+  const { default: config, entries } = await import('../vite.config.mjs')
+  const result = await build({
+    ...config,
+    configFile: false,
+    logLevel: 'error',
+    build: { ...config.build, write: false }
+  })
+  const names = new Set()
+  let raw = 0,
+    gzip = 0
+  const chunks = new Map()
+  for (const output of Array.isArray(result) ? result : [result]) {
+    for (const file of output.output) {
+      if (file.type === 'chunk') {
+        if (file.isEntry) names.add(file.name)
+        chunks.set(file.name, file)
+      }
+      const bytes = Buffer.from(file.type === 'chunk' ? file.code : file.source)
+      raw += bytes.length
+      gzip += gzipSync(bytes).length
+    }
+  }
+  expect(names).toEqual(new Set([...Object.keys(entries), 'scene']))
+  for (const name of ['webgl', 'webgpu']) expect(chunks.get(name)?.code.length).toBeGreaterThan(0)
+  console.info(`Pyrosome + scene distribution ${raw} bytes, ${gzip} bytes gzip`)
+  expect(gzip).toBeLessThan(MAX_GZIP_BYTES)
+}, 60000)
