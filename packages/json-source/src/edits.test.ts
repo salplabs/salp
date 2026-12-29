@@ -138,3 +138,13 @@ it('inserts items before an existing value without reprinting it', () => {
     run('[\n  1.0,\n  3e0,\n]', (tape, edits) => edits.insertBefore(tape.find('/1'), [2]))
   ).toBe('[\n  1.0,\n  2,\n  3e0,\n]')
 })
+
+it('keeps final block comments on their list items and leaves a prefix alone', () => {
+  const source = '[0, 1, 2 /* A */, 3 /* B */]'
+  const moved = move(source, 3, 2)!
+  expect(moved).toBe('[0, 1, 3 /* B */, 2 /* A */]')
+  expect(run(moved, (tape, edits) => edits.remove(tape.find('/3')))).toBe('[0, 1, 3 /* B */]')
+  expect(run(source, (tape, edits) => edits.insertBefore(tape.find('/3'), [4]))).toBe(
+    '[0, 1, 2 /* A */, 4, 3 /* B */]'
+  )
+})

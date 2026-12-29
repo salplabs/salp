@@ -140,16 +140,17 @@ export class Edits<T extends Lines = Text> {
     this.write(rest, close, `${separator}${block}\n${outer}`)
   }
 
-  /** Insert before an existing array item without reprinting the following items. */
+  /** Inserts list items without rewriting their neighbours or the separator before them. */
   insertBefore(entry: number, values: readonly unknown[]): void {
-    const start = this.tape.start(entry)
+    const { tape } = this
+    const start = tape.memberStart(entry)
     const indent = this.indentAt(start)
-    const separator =
-      this.tape.text.lineAt(start) ===
-      this.tape.text.lineAt(this.tape.start(this.tape.parent(entry)))
-        ? ', '
-        : `,\n${indent}`
-    this.write(start, start, values.map(value => this.print(value, indent) + separator).join(''))
+    const line = tape.text.lineStart(tape.text.lineAt(start))
+    const gap =
+      line > tape.start(tape.parent(entry)) && !tape.text.slice(line, start).trim()
+        ? ',\n' + indent
+        : ', '
+    this.write(start, start, values.map(value => this.print(value, indent) + gap).join(''))
   }
 
   /** Writes a value right behind another one, before whatever follows it. */
@@ -176,20 +177,33 @@ export class Edits<T extends Lines = Text> {
     const members: Member[] = []
     let gap = tape.start(container) + 1
     let entry = container + 1
+    const first = Math.min(from, to)
     const last = Math.max(from, to)
+    if (first < 0 || first === last) return false
     for (let index = 0; index <= last && entry < tape.after(container); index++) {
+      if (index < first - 1) {
+        entry = tape.after(entry)
+        continue
+      }
+      const comma = commaAfter(tape, container, entry)
+      if (index < first) {
+        gap = this.tailEnd(comma + 1)
+        entry = tape.after(entry)
+        continue
+      }
       const start = tape.memberStart(entry)
       const comment = text.slice(gap, start).search(/\/[/*]/)
-      const comma = commaAfter(tape, container, entry)
       const hasComment = comma >= 0 && !!text.slice(tape.end(entry), comma).trim()
-      const end = hasComment ? comma : tape.end(entry)
+      const end = hasComment ? comma : this.valueEnd(entry, comma)
       const tail = comma >= 0 ? comma + 1 : end
       const tailEnd = this.tailEnd(tail)
       members.push({ start: comment < 0 ? start : gap + comment, end, tail, tailEnd })
       gap = tailEnd
       entry = tape.after(entry)
     }
-    if (from === to || !members[from] || !members[to]) return false
+    from -= first
+    to -= first
+    if (!members[from] || !members[to]) return false
     const order = members.map((_, index) => index)
     order.splice(to, 0, ...order.splice(from, 1))
     // What follows would become a part of a comment that goes to the end of its line.
@@ -212,6 +226,14 @@ export class Edits<T extends Lines = Text> {
         this.write(old.tail, old.tailEnd, text.slice(next.tail, next.tailEnd))
     })
     return true
+  }
+
+  /** A final block comment before ] belongs to the item, like one before a comma. */
+  private valueEnd(entry: number, comma: number): number {
+    const end = this.tape.end(entry)
+    if (comma >= 0 || this.tape.kind(this.tape.parent(entry)) !== ARRAY) return end
+    const tail = this.tailEnd(end)
+    return this.tape.text.slice(end, tail).trimStart().startsWith('/*') ? tail : end
   }
 
   remove(entry: number): void {
@@ -247,7 +269,7 @@ export class Edits<T extends Lines = Text> {
     if (tail === entries.length) return
     const first = entries[tail]!
     const from = tape.memberStart(first)
-    const to = tape.end(entries[entries.length - 1]!)
+    const to = this.valueEnd(entries[entries.length - 1]!, NONE)
     let previous = NONE
     for (let at = container + 1; at < first; at = tape.after(at)) previous = at
     if (previous === NONE) {
