@@ -213,14 +213,17 @@ impl Analysis {
     pub(crate) fn write_document_input(
         &mut self,
         uri: &str,
-        content: Arc<str>,
+        content: salp_source::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
     ) -> DocumentInput {
         self.revoke_lint_leases();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
-                self.detached.remove(uri);
+                if let Some(file) = self.detached.remove(uri) {
+                    file.set_revision(&mut self.db).to("".into());
+                    salp_source::set_parse_base(&mut self.db, file, None);
+                }
                 return DocumentInput {
                     file: project
                         .set_overlay(&mut self.db, path, content, base, due)
@@ -231,14 +234,14 @@ impl Analysis {
         }
         let file = match self.detached.get(uri) {
             Some(&file) => {
-                if !Arc::ptr_eq(file.content(&self.db), &content) {
-                    file.set_content(&mut self.db).to(content);
+                if !file.revision(&self.db).same(&content) {
+                    file.set_revision(&mut self.db).to(content);
                     salp_source::set_parse_base(&mut self.db, file, base);
                 }
                 file
             }
             None => {
-                let file = SourceFile::new(&self.db, uri_path_string(uri), content, true);
+                let file = SourceFile::from_revision(&self.db, uri_path_string(uri), content, true);
                 self.detached.insert(uri.to_owned(), file);
                 file
             }
@@ -246,6 +249,16 @@ impl Analysis {
         DocumentInput {
             file,
             workspace: None,
+        }
+    }
+
+    /// Salsa keeps input identities. Empty detached buffers on close or
+    /// promotion so the identity doesn't keep obsolete source bytes.
+    pub(crate) fn release_detached(&mut self, uri: &str) {
+        if let Some(&file) = self.detached.get(uri) {
+            self.revoke_lint_leases();
+            file.set_revision(&mut self.db).to("".into());
+            salp_source::set_parse_base(&mut self.db, file, None);
         }
     }
 
@@ -311,7 +324,7 @@ impl Analysis {
             let document = &self.documents[uri];
             document
                 .input
-                .is_some_and(|input| input.file.content(&self.db) == &document.text)
+                .is_some_and(|input| input.file.revision(&self.db) == &document.text)
         });
         let overlays = uris
             .iter()
@@ -334,7 +347,7 @@ impl Analysis {
         let now = Instant::now();
         for uri in uris {
             let text = Arc::clone(&self.documents[&uri].text);
-            let input = self.write_document_input(&uri, text, None, now);
+            let input = self.write_document_input(&uri, text.into(), None, now);
             if let Some(document) = self.documents.get_mut(&uri) {
                 document.input = Some(input);
             }
@@ -511,7 +524,7 @@ impl Analysis {
             return false;
         };
         // Another editor of the same file wrote it last and keeps its text.
-        if input.file.content(&self.db) != &document.text {
+        if input.file.revision(&self.db) != &document.text {
             return false;
         }
         let path = input.file.path(&self.db).clone();
@@ -945,12 +958,20 @@ impl Analysis {
     /// The path and effective text of the live project input bound to this
     /// editor. Two editor URIs can share one input.
     pub fn project_document_input(&self, uri: &str) -> Option<(&str, &Arc<str>)> {
+        self.project_document_revision(uri).map(|(p, r)| (p, &**r))
+    }
+
+    pub fn document_revision(&self, uri: &str) -> Option<&salp_source::Revision> {
+        Some(&self.documents.get(uri)?.text)
+    }
+
+    pub fn project_document_revision(&self, uri: &str) -> Option<(&str, &salp_source::Revision)> {
         let input = self.documents.get(uri)?.input?;
         input.workspace?;
         let path = input.file.path(&self.db);
         // A case-only rename can retire the input of an open editor.
         self.project.as_ref()?.file(path)?;
-        Some((path, input.file.content(&self.db)))
+        Some((path, input.file.revision(&self.db)))
     }
 
     /// The spelling of the project's live file at `path`, on a host that
@@ -1249,10 +1270,11 @@ impl Analysis {
         uri: &str,
         language_id: String,
         version: i32,
-        text: Arc<str>,
+        text: impl Into<salp_source::Revision>,
         incremental: Option<IncrementalSnapshotState>,
         input: Option<DocumentInput>,
     ) -> Document {
+        let text = text.into();
         let (line_index, json_index) = match incremental {
             Some(IncrementalSnapshotState {
                 line_index,
@@ -1283,7 +1305,7 @@ impl Analysis {
                 version,
                 &language_id,
                 uri,
-                Arc::clone(&text),
+                text,
                 line_index,
                 json_index,
             ),
@@ -1397,6 +1419,17 @@ pub struct DocumentInfo {
     pub text: Arc<str>,
 }
 impl Analysis {
+    /// Metadata-only queries must not request contiguous source bytes.
+    pub fn supported_document(&self, uri: &str) -> Option<(Language, i32)> {
+        let doc = self.documents.get(uri)?;
+        doc.language
+            .is_supported()
+            .then_some((doc.language, doc.version))
+    }
+
+    pub fn document_version(&self, uri: &str) -> Option<i32> {
+        self.documents.get(uri).map(|d| d.version)
+    }
     pub fn document_info(&self, uri: &str) -> Option<DocumentInfo> {
         let document = self.documents.get(uri)?;
         Some(DocumentInfo {

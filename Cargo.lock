@@ -5793,6 +5793,7 @@ dependencies = [
  "salp_fs",
  "salp_project_config",
  "salp_protocol",
+ "salp_syntax",
  "serde",
  "serde_json",
  "similar",

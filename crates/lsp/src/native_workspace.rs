@@ -439,12 +439,14 @@ impl NativeWorkspace {
         let responses = send(server, message);
         if let Some(uri) = edited {
             if let Some((path, document)) = relative_path_from_workspace_uri(root, &uri)
-                .zip(server.analysis().document_info(&uri))
+                .zip(server.analysis().document_revision(&uri))
             {
-                let source = SourceContent::Text(document.text);
+                let source = SourceContent::Text(document.clone());
                 if save {
-                    self.sources
-                        .set_saved(path.clone().into(), Some(source.clone()));
+                    self.sources.set_saved(
+                        path.clone().into(),
+                        Some(SourceContent::Text(Arc::clone(document))),
+                    );
                 }
                 if !self.aliased_overlays
                     && self

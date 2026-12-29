@@ -12,6 +12,7 @@ native = ["salp_fs/native", "dep:rayon"]
 wasm = ["salp_fs/wasm"]
 
 [dependencies]
+salp_syntax.workspace = true
 salp_bundled_extensions.workspace = true
 salp_protocol = { workspace = true }
 regex = { workspace = true }

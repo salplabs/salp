@@ -12,7 +12,7 @@ use salp_bedrock::LangDocument;
 use salp_bedrock_catalog::{BedrockCatalog, EmbeddedRule};
 use salp_extension_host::{ExtensionError, LanguageDefinition, ProjectedDocument};
 use salp_json::JsonRead;
-use salp_json::{JsonDocument, JsonNode, JsonParseError, JsonSourceIndex, JsonSourceToken};
+use salp_json::{JsonDocument, JsonNode, JsonParseError, JsonSourceIndex};
 use salp_mcfunction::{
     CommandDocument, EmbeddedJsonArgument, McfunctionLanguageService, McfunctionPresentation,
     ParsedEmbeddedMcfunction,
@@ -36,7 +36,7 @@ pub(crate) struct Document {
     pub(crate) language_id: String,
     pub(crate) language: Language,
     pub(crate) version: i32,
-    pub(crate) text: Arc<str>,
+    pub(crate) text: salp_source::Revision,
     /// Immediate position/classification state. On the deferred stdio path this
     /// stays lightweight until analysis finishes.
     pub(crate) snapshot: DocumentSnapshot,
@@ -66,7 +66,7 @@ impl Clone for Document {
             language_id: self.language_id.clone(),
             language: self.language,
             version: self.version,
-            text: Arc::clone(&self.text),
+            text: self.text.clone(),
             snapshot: self.snapshot.clone(),
             analysis: Arc::clone(&self.analysis),
             input: self.input,
@@ -86,7 +86,7 @@ impl Document {
             language_id,
             language: snapshot.language(),
             version,
-            text: Arc::clone(&snapshot.source),
+            text: snapshot.source.clone(),
             snapshot,
             analysis: Arc::new(OnceLock::new()),
             input: None,
@@ -204,7 +204,7 @@ impl Document {
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
     pub version: i32,
-    pub source: Arc<str>,
+    pub source: salp_source::Revision,
     payload: DocumentPayload,
     pub(crate) line_index: LineIndex,
     pub(crate) feature_cache: Arc<LazyLock<DocumentFeatureCache>>,
@@ -965,10 +965,11 @@ impl DocumentSnapshot {
         version: i32,
         language_id: &str,
         uri: &str,
-        source: Arc<str>,
+        source: impl Into<salp_source::Revision>,
         line_index: LineIndex,
         json_index: Option<JsonSourceIndex>,
     ) -> Self {
+        let source = source.into();
         let payload = match Language::detect(uri, language_id) {
             Language::Json => DocumentPayload::Json(Arc::new(JsonSnapshot::new(
                 Arc::new(json_index.unwrap_or_else(|| JsonSourceIndex::lazy(Arc::clone(&source)))),
@@ -989,13 +990,13 @@ impl DocumentSnapshot {
 
     fn with_payload(
         version: i32,
-        source: Arc<str>,
+        source: impl Into<salp_source::Revision>,
         line_index: LineIndex,
         payload: DocumentPayload,
     ) -> Self {
         Self {
             version,
-            source,
+            source: source.into(),
             payload,
             line_index,
             feature_cache: Arc::new(LazyLock::new(DocumentFeatureCache::default)),
@@ -1103,7 +1104,7 @@ impl DocumentSnapshot {
     ) -> Option<&Mutex<Option<salp_bedrock_catalog::CachedValidationResult>>> {
         self.json().map(|json| &json.cache.validation_result)
     }
-    pub fn json_tokens(&self) -> Option<&[JsonSourceToken]> {
+    pub fn json_tokens(&self) -> Option<&salp_json::JsonTokens> {
         self.json_index().map(JsonSourceIndex::tokens)
     }
     /// The strict parsed document. Prefer it over [`Self::json_value`].
@@ -1368,9 +1369,11 @@ impl DocumentSnapshot {
             .symbols
             .get_or_init(|| match self.language() {
                 Language::Extension => crate::features::projected::symbols(self),
-                Language::Json => {
-                    json_symbols_with_index(&self.source, self.json_tokens(), &self.line_index)
-                }
+                Language::Json => json_symbols_with_index(
+                    &self.source,
+                    self.json_tokens().map(|t| t.absolute()).as_deref(),
+                    &self.line_index,
+                ),
                 Language::Lang => self
                     .lang()
                     .map(AsRef::as_ref)
@@ -1438,7 +1441,7 @@ impl DocumentSnapshot {
                 Language::Extension => crate::features::projected::folding(self),
                 Language::Json => json_folding_ranges_with_index(
                     &self.source,
-                    self.json_tokens(),
+                    self.json_tokens().map(|t| t.absolute()).as_deref(),
                     &self.line_index,
                 ),
                 Language::Lang => self
@@ -1575,7 +1578,7 @@ impl DocumentSnapshot {
             if doc.is_tolerant() {
                 return crate::formatting::format_json(
                     doc,
-                    tokens.into(),
+                    tokens.absolute(),
                     salp_bedrock_catalog::BedrockCatalog::formatting_languages(
                         "",
                         doc.root(),
@@ -1586,7 +1589,12 @@ impl DocumentSnapshot {
                 );
             }
         }
-        format_document_text(&self.source, tokens, tab_size, insert_spaces)
+        format_document_text(
+            &self.source,
+            tokens.map(|t| t.absolute()).as_deref(),
+            tab_size,
+            insert_spaces,
+        )
     }
 }
 
@@ -2472,7 +2480,7 @@ mod payload_tests {
         let offset = text.find("mob").unwrap();
         let tokens = snapshot.json_tokens().unwrap();
         assert_eq!(
-            salp_json::json_pointer_at_with_tokens(text, tokens, offset).as_deref(),
+            salp_json::json_pointer_at_with_tokens(text, &tokens.absolute(), offset).as_deref(),
             Some("/minecraft:type_family/family/0"),
             "the token reading this replaces"
         );

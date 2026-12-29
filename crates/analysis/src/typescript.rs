@@ -293,7 +293,7 @@ fn open_documents(analysis: &Analysis, root: &ScriptRoot) -> OpenDocuments {
                 .or_else(|| raw.clone())
                 .filter(|path| relevant(path));
             if let Some(path) = &path {
-                let text = input.map_or(&document.text, |(_, text)| text);
+                let text: &Arc<str> = input.map_or(&document.text, |(_, text)| text);
                 selected
                     .entry(path.clone())
                     .and_modify(|value| *value = Some(text))

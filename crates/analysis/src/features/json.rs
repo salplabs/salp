@@ -696,9 +696,11 @@ impl Analysis {
         };
         let source = file.source.as_ref();
         let offset = LineIndex::new(source).offset(source.len(), Position::new(line, character));
-        let Some(pointer) =
-            salp_json::json_pointer_at_with_tokens(source, parsed.json_index.tokens(), offset)
-        else {
+        let Some(pointer) = salp_json::json_pointer_at_with_tokens(
+            source,
+            &parsed.json_index.tokens().absolute(),
+            offset,
+        ) else {
             return Vec::new();
         };
         let root = parsed.document.root();
@@ -968,8 +970,9 @@ pub(crate) fn property_name_at(
     if offset > token.range.end || token.kind != salp_json::JsonSourceTokenKind::String {
         return None;
     }
-    let next = tokens[index + 1..]
+    let next = tokens
         .iter()
+        .skip(index + 1)
         .find(|token| token.kind != salp_json::JsonSourceTokenKind::Comment)?;
     if next.kind != salp_json::JsonSourceTokenKind::Colon {
         return None;

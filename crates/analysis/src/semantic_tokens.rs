@@ -8,7 +8,7 @@ use salp_mcfunction::McfunctionLanguageService;
 use salp_molang::MolangLanguageService;
 use std::borrow::Borrow;
 
-use salp_json::{JsonSource, JsonSourceToken, JsonSourceTokenKind};
+use salp_json::{JsonSourceToken, JsonSourceTokenKind};
 use salp_mcfunction::{McfunctionSource, ParsedEmbeddedMcfunction};
 
 #[cfg(test)]
@@ -520,7 +520,7 @@ pub(crate) fn merge_embedded_json_semantic_tokens(
         let inner = embedded.snapshot();
         let inner_tokens = json_semantic_tokens_from_tokens_for_range(
             &inner.source,
-            inner.json_tokens().unwrap_or(&[]),
+            inner.json_tokens().expect("embedded JSON index"),
             None,
             &inner.line_index,
         );
@@ -561,7 +561,7 @@ pub(crate) fn json_semantic_tokens(
 ) -> Vec<u32> {
     json_semantic_tokens_from_tokens_for_range(
         source,
-        &JsonSource::scan(source).tokens,
+        salp_json::JsonSourceIndex::scan(source).tokens(),
         range,
         lines,
     )
@@ -569,20 +569,21 @@ pub(crate) fn json_semantic_tokens(
 
 pub(crate) fn json_semantic_tokens_from_tokens_for_range(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &salp_json::JsonTokens,
     range: Option<Range>,
     lines: &LineIndex,
 ) -> Vec<u32> {
     let byte_range = range
         .as_ref()
         .map(|r| line_range_to_byte_range_with_index(source, r, lines));
-    let tokens = if let Some(byte_range) = byte_range.as_ref() {
-        let start = tokens.partition_point(|token| token.range.end <= byte_range.start);
-        let end = tokens.partition_point(|token| token.range.start < byte_range.end);
-        &tokens[start.min(end)..end]
-    } else {
-        tokens
-    };
+    let mut bounds = 0..tokens.len();
+    if let Some(range) = &byte_range {
+        bounds.end = tokens.partition_point(|t| t.range.start < range.end);
+        bounds.start = tokens
+            .partition_point(|t| t.range.end <= range.start)
+            .min(bounds.end);
+    }
+    let tokens = tokens.iter().take(bounds.end).skip(bounds.start);
     let directives = salp_json::TransformerComment::discover(source)
         .map(|comment| comment.tokens(source))
         .unwrap_or_default();
@@ -593,7 +594,7 @@ pub(crate) fn json_semantic_tokens_from_tokens_for_range(
     let mut previous_start = 0;
     let mut data = Vec::with_capacity(tokens.len() * 2);
     for token in tokens {
-        json_highlights(source, token, &directives, |span, kind| {
+        json_highlights(source, &token, &directives, |span, kind| {
             let start = span.start.min(source.len());
             let end = span.end.min(source.len());
             if start >= end {

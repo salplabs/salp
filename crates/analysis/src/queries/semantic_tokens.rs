@@ -123,7 +123,7 @@ fn lang_tokens(source: &str, document: &salp_bedrock::LangDocument) -> Vec<u32> 
 fn json_tokens(source: &str, tokens: &JsonSourceIndex) -> Vec<u32> {
     let line_index = LineIndex::new(source);
     let mut absolute = Vec::new();
-    for token in tokens.tokens() {
+    for token in tokens.tokens().iter() {
         let token_type = match token.kind {
             JsonSourceTokenKind::String => TOKEN_STRING,
             JsonSourceTokenKind::Number => TOKEN_NUMBER,

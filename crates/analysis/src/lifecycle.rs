@@ -2,7 +2,7 @@
 use crate::analysis::IncrementalSnapshotState;
 use crate::{Analysis, Language, LineIndex};
 use lsp_types::Position;
-use std::borrow::Cow;
+use salp_source::Revision;
 use std::sync::Arc;
 
 /// UTF-16 line/character position shared by editor hosts.
@@ -24,27 +24,9 @@ pub struct DocumentChange {
     language_id: String,
     version: i32,
     previous_version: i32,
-    previous_source: Arc<str>,
-    text: Arc<str>,
+    previous_source: Revision,
+    text: Revision,
     incremental: IncrementalSnapshotState,
-}
-
-/// Concatenate valid UTF-8 directly in its final shared allocation.
-fn join_revision(prefix: &str, inserted: &str, suffix: &str) -> Arc<str> {
-    let len = prefix
-        .len()
-        .checked_add(inserted.len())
-        .and_then(|n| n.checked_add(suffix.len()))
-        .expect("document length overflow");
-    let mut bytes = Arc::<[u8]>::new_uninit_slice(len);
-    let (left, rest) = Arc::get_mut(&mut bytes).unwrap().split_at_mut(prefix.len());
-    let (middle, right) = rest.split_at_mut(inserted.len());
-    left.write_copy_of_slice(prefix.as_bytes());
-    middle.write_copy_of_slice(inserted.as_bytes());
-    right.write_copy_of_slice(suffix.as_bytes());
-    // SAFETY: the three disjoint slices cover the allocation, each filled
-    // from a str. str and [u8] have identical layout and length metadata.
-    unsafe { Arc::from_raw(Arc::into_raw(bytes.assume_init()) as *const str) }
 }
 
 impl Analysis {
@@ -62,7 +44,7 @@ impl Analysis {
         let indexes = self
             .documents
             .get(&uri)
-            .filter(|old| old.text.as_ref() == text)
+            .filter(|old| old.text.equals(&text))
             .map(|old| {
                 let snapshot = &old.snapshot;
                 IncrementalSnapshotState {
@@ -83,12 +65,8 @@ impl Analysis {
         if version <= document.version {
             return None;
         }
-        // A single splice writes directly into the next immutable revision.
-        // For ordered batches keep one mutable buffer across intermediate edits.
         let editor = document.effective_snapshot();
-        let mut text = Cow::Borrowed(document.text.as_ref());
-        let single = changes.len() == 1;
-        let mut spliced = None;
+        let mut text = document.text.clone();
         let mut line_index = editor.line_index.clone();
         let mut json_index = editor.json_index().cloned();
         for change in changes {
@@ -96,28 +74,24 @@ impl Analysis {
                 let start =
                     line_index.offset(text.len(), Position::new(start_line, start_character));
                 let end = line_index.offset(text.len(), Position::new(end_line, end_character));
-                if start > end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-                    return None;
-                }
                 let replacement = change.text;
-                if text[start..end] == replacement {
+                if end.checked_sub(start)? == replacement.len()
+                    && text.read(start..end, |old| old == replacement)?
+                {
                     continue;
                 }
-                let inserted_len = replacement.len();
-                let updated: &str = if single {
-                    spliced.insert(join_revision(&text[..start], &replacement, &text[end..]))
-                } else {
-                    text.to_mut().replace_range(start..end, &replacement);
-                    text.as_ref()
-                };
-                line_index.update_after_replace(updated, start, end, inserted_len);
+                let next = text.replace(start..end, &replacement)?;
+                let inserted = replacement.len();
+                let rows = line_index.changed_lines(next.len(), start, end, inserted);
+                next.read(rows, |segment| {
+                    line_index.update_lines(segment, next.len(), start, end, inserted)
+                })?;
                 json_index = json_index
-                    .and_then(|index| index.try_apply_replace(updated, start..end, inserted_len));
-            } else if change.text != text {
-                // Hosts may resend an unchanged full document to advance the
-                // version; keep both indexes in that case.
-                text = Cow::Owned(change.text);
-                line_index = LineIndex::new(&text);
+                    .and_then(|index| index.edit_revision(&text, &next, start..end, &replacement));
+                text = next;
+            } else if !text.equals(&change.text) {
+                line_index = LineIndex::new(&change.text);
+                text = change.text.into();
                 json_index = None;
             }
         }
@@ -131,11 +105,8 @@ impl Analysis {
             language_id,
             version,
             previous_version: document.version,
-            previous_source: Arc::clone(&document.text),
-            text: spliced.unwrap_or_else(|| match text {
-                Cow::Borrowed(_) => Arc::clone(&document.text),
-                Cow::Owned(text) => Arc::from(text),
-            }),
+            previous_source: document.text.clone(),
+            text,
             incremental,
         })
     }
@@ -145,7 +116,7 @@ impl Analysis {
             // A new open always owns a fresh allocation. A no-op change
             // can reuse its source because its version strictly advances.
             document.version != change.previous_version
-                || !Arc::ptr_eq(&document.text, &change.previous_source)
+                || !document.text.same(&change.previous_source)
         }) {
             return false;
         }
@@ -164,7 +135,7 @@ impl Analysis {
         uri: String,
         language_id: String,
         version: i32,
-        text: Arc<str>,
+        text: Revision,
         incremental: Option<IncrementalSnapshotState>,
         defer: bool,
     ) {
@@ -188,8 +159,7 @@ impl Analysis {
         // One input per resource: inside the project this is the overlay of
         // the project's input, so the index and this view share its parse.
         // The document and the input share this version's one allocation.
-        let input =
-            self.write_document_input(&uri, Arc::clone(&text), base, Self::overlay_due(defer));
+        let input = self.write_document_input(&uri, text.clone(), base, Self::overlay_due(defer));
         // A JSON view whose tokens could not be updated in place takes them
         // from the revision's shared parse (a splice after most edits)
         // instead of lexing the text a second time.
@@ -229,6 +199,7 @@ impl Analysis {
     pub fn close_document(&mut self, uri: &str) -> Option<(Language, bool)> {
         let document = self.documents.remove(uri)?;
         let changed = self.remove_document_overlay(&document);
+        self.release_detached(uri);
         Some((document.language, changed))
     }
 }

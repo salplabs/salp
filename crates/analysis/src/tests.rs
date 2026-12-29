@@ -415,7 +415,7 @@ fn hover_property_paths_follow_the_document() {
     ] {
         let index = JsonSourceIndex::scan(source);
         let document = JsonDocument::parse(source);
-        for token in index.tokens() {
+        for token in index.tokens().iter() {
             if token.kind != JsonSourceTokenKind::String {
                 continue;
             }

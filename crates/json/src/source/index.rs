@@ -32,14 +32,15 @@ pub struct JsonSourceIndex {
 struct TokenStream {
     // The source is needed only until initialization. Keep it outside
     // the shared allocation so later revisions can take the spans alone.
-    tokens: Arc<OnceLock<Vec<JsonSourceToken>>>,
-    source: Option<Arc<str>>,
+    tokens: Arc<OnceLock<JsonTokens>>,
+    source: Option<crate::Revision>,
 }
 
 impl TokenStream {
-    fn get(&self) -> &[JsonSourceToken] {
-        self.tokens
-            .get_or_init(|| scan_tokens(self.source.as_deref().unwrap_or_default()))
+    fn get(&self) -> &JsonTokens {
+        self.tokens.get_or_init(|| {
+            JsonTokens::new(scan_tokens(self.source.as_ref().map_or("", |s| s.as_ref())))
+        })
     }
 }
 
@@ -52,7 +53,10 @@ struct SourceMetadata {
 impl std::fmt::Debug for JsonSourceIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JsonSourceIndex")
-            .field("token_count", &self.tokens.tokens.get().map(Vec::len))
+            .field(
+                "token_count",
+                &self.tokens.tokens.get().map(JsonTokens::len),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -77,7 +81,7 @@ impl JsonSourceIndex {
         Self {
             tokens: TokenStream {
                 tokens: Arc::default(),
-                source: Some(source),
+                source: Some(source.into()),
             },
             metadata: Arc::default(),
             object_keys: Arc::default(),
@@ -90,7 +94,7 @@ impl JsonSourceIndex {
         tokens.shrink_to_fit();
         Self {
             tokens: TokenStream {
-                tokens: Arc::new(OnceLock::from(tokens)),
+                tokens: Arc::new(OnceLock::from(JsonTokens::new(tokens))),
                 source: None,
             },
             metadata: Arc::default(),
@@ -121,31 +125,72 @@ impl JsonSourceIndex {
         Self::from_tokens(tokens)
     }
 
-    pub fn tokens(&self) -> &[JsonSourceToken] {
+    pub fn tokens(&self) -> &JsonTokens {
         self.tokens.get()
     }
 
     /// Splicing must not force a token scan on a document no editor read.
-    pub(crate) fn ready_tokens(&self) -> Option<&[JsonSourceToken]> {
-        self.tokens.tokens.get().map(Vec::as_slice)
+    pub(crate) fn ready_tokens(&self) -> Option<&JsonTokens> {
+        self.tokens.tokens.get()
     }
 
-    /// The parser proved that only the contents of a string value changed.
-    /// Key ids, path checkpoints and token kinds are still valid. A change
-    /// in width supplies shifted ranges, otherwise the spans are shared.
-    pub(crate) fn after_string_edit(&self, shifted: Option<Vec<JsonSourceToken>>) -> Self {
-        debug_assert!(self.ready_tokens().is_some());
+    /// Only the width of one scalar changed. Keep keys, checkpoints and
+    /// offsets shared without carrying the previous source into the new index.
+    pub(crate) fn resized(&self, at: usize, delta: usize) -> Self {
+        let tokens = if delta == 0 {
+            self.tokens.tokens.clone()
+        } else {
+            Arc::new(OnceLock::from(self.tokens().resized(at, delta)))
+        };
         Self {
             tokens: TokenStream {
-                tokens: shifted.map_or_else(
-                    || self.tokens.tokens.clone(),
-                    |v| Arc::new(OnceLock::from(v)),
-                ),
+                tokens,
                 source: None,
             },
             metadata: self.metadata.clone(),
             object_keys: self.object_keys.clone(),
         }
+    }
+
+    /// Keep a cold stream cold. A clean string interior can be checked
+    /// locally; escapes and token boundaries take the tolerant lexer path.
+    pub fn edit_revision(
+        &self,
+        old: &crate::Revision,
+        next: &crate::Revision,
+        range: Range<usize>,
+        inserted: &str,
+    ) -> Option<Self> {
+        let Some(tokens) = self.ready_tokens() else {
+            return Some(Self {
+                tokens: TokenStream {
+                    tokens: Arc::default(),
+                    source: Some(next.clone()),
+                },
+                metadata: Arc::default(),
+                object_keys: Arc::default(),
+            });
+        };
+        if let Some(at) = tokens
+            .partition_point(|t| t.range.start < range.start)
+            .checked_sub(1)
+        {
+            let t = tokens.at(at);
+            let plain = |s: &str| !s.bytes().any(|b| b == b'"' || b == b'\\' || b < 32);
+            if t.kind == JsonSourceTokenKind::String
+                && range.end < t.range.end
+                && !is_key_token(tokens, at)
+                && plain(inserted)
+                && old.read(t.range, |s| {
+                    s.strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .is_some_and(plain)
+                }) == Some(true)
+            {
+                return Some(self.resized(at, inserted.len().wrapping_sub(range.len())));
+            }
+        }
+        self.try_apply_replace(next, range, inserted.len())
     }
 
     /// Update an index after an edit wholly contained in one non-key scalar or
@@ -185,50 +230,34 @@ impl JsonSourceIndex {
         // on, together with the tokens that touch it from the left, which it
         // can join: `0.1.2` has three, and `1.2` one. If all end where they
         // should, the rest of the text reads as before.
-        let run = self.tokens()[..=token_index]
-            .windows(2)
+        let run = (1..=token_index)
             .rev()
-            .take_while(|pair| pair[0].range.end == pair[1].range.start)
-            .take_while(|pair| pair.iter().all(|token| is_bare(token.kind)))
+            .take_while(|&i| {
+                let left = self.tokens().at(i - 1);
+                let right = self.tokens().at(i);
+                left.range.end == right.range.start && is_bare(left.kind) && is_bare(right.kind)
+            })
             .count();
         let first = token_index - run;
-        let start = self.tokens()[first].range.start;
+        let start = self.tokens().at(first).range.start;
         let rescanned = scan_tokens_before(new_source.get(start..)?, new_token_end - start);
         let (edited, before) = rescanned.split_last()?;
         let stays = |now: &JsonSourceToken, old: &JsonSourceToken, end: usize| {
             now.kind == old.kind && now.range == (old.range.start - start..end - start)
         };
-        if !stays(edited, token, new_token_end)
+        if !stays(edited, &token, new_token_end)
             || before.len() != run
             || !before
                 .iter()
-                .zip(&self.tokens()[first..])
-                .all(|(now, old)| stays(now, old, old.range.end))
+                .zip(self.tokens().iter().skip(first))
+                .all(|(now, old)| stays(now, &old, old.range.end))
         {
             return None;
         }
 
         // What follows moves by `delta`, which wraps for a shorter text.
         let delta = inserted_len.wrapping_sub(removed_len);
-        // The rescan proved the kind and boundaries still match. A scalar
-        // replacement of equal width leaves even the absolute offsets intact.
-        if delta == 0 && self.tokens.source.is_none() {
-            return Some(self.clone());
-        }
-        let mut tokens = self.tokens().to_vec();
-        tokens[token_index].range.end = new_token_end;
-        for token in &mut tokens[token_index + 1..] {
-            token.range.start = token.range.start.wrapping_add(delta);
-            token.range.end = token.range.end.wrapping_add(delta);
-        }
-        Some(Self {
-            tokens: TokenStream {
-                tokens: Arc::new(OnceLock::from(tokens)),
-                source: None,
-            },
-            metadata: Arc::clone(&self.metadata),
-            object_keys: Arc::clone(&self.object_keys),
-        })
+        Some(self.resized(token_index, delta))
     }
 
     pub fn string_value_tokens(&self) -> &[usize] {
@@ -240,9 +269,9 @@ impl JsonSourceIndex {
         let tokens = self.tokens();
         let first = tokens.partition_point(|token| token.range.end <= range.start);
         (first..tokens.len())
-            .take_while(move |&index| tokens[index].range.start < range.end)
+            .take_while(move |&index| tokens.at(index).range.start < range.end)
             .filter(|&index| self.is_string_value(index))
-            .map(|index| tokens[index].range.clone())
+            .map(|index| tokens.at(index).range.clone())
     }
 
     pub fn is_string_value(&self, token_index: usize) -> bool {
@@ -257,8 +286,11 @@ impl JsonSourceIndex {
         is_key_token(self.tokens(), token_index)
     }
 
-    pub fn token_at_offset(&self, source: &str, offset: usize) -> Option<&JsonSourceToken> {
-        token_at_offset(self.tokens(), offset.min(source.len()))
+    pub fn token_at_offset(&self, source: &str, offset: usize) -> Option<JsonSourceToken> {
+        self.tokens().get(token_index_at_offset(
+            self.tokens(),
+            offset.min(source.len()),
+        )?)
     }
 
     pub fn string_value_range_at_offset(
@@ -309,8 +341,9 @@ impl JsonSourceIndex {
             return false;
         };
         let tokens = self.tokens();
-        let previous = tokens[..at]
+        let previous = tokens
             .iter()
+            .take(at)
             .rev()
             .find(|token| token.kind != JsonSourceTokenKind::Comment)
             .map(|token| token.kind);
@@ -319,7 +352,7 @@ impl JsonSourceIndex {
             Some(JsonSourceTokenKind::Comma) => path_state_at_offset(
                 source,
                 tokens,
-                tokens[at].range.start,
+                tokens.at(at).range.start,
                 &self.metadata().path_checkpoints,
             )
             .containers
@@ -392,9 +425,9 @@ impl JsonSourceIndex {
         keys.keys[start..end].iter().map_while(move |&id| {
             if id & ESCAPED != 0 {
                 let (token, name) = &keys.escaped[(id ^ ESCAPED) as usize];
-                return (tokens[*token as usize].range.start < limit).then_some(name.as_ref());
+                return (tokens.at(*token as usize).range.start < limit).then_some(name.as_ref());
             }
-            let range = &tokens[meta.key_tokens[id as usize]].range;
+            let range = tokens.at(meta.key_tokens[id as usize]).range;
             if range.start >= limit {
                 return None;
             }

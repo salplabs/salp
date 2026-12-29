@@ -263,7 +263,7 @@ pub(crate) fn generic_value_replace_range(
     // including incomplete string values containing spaces.
     let end = tokens.partition_point(|token| token.range.start < offset);
     for token_index in (0..end).rev() {
-        let token = &tokens[token_index];
+        let token = tokens.at(token_index);
         let is_boundary = match token.kind {
             JsonSourceTokenKind::Colon => is_structural_value_colon(source, index, token_index),
             JsonSourceTokenKind::OpenArray | JsonSourceTokenKind::Comma => {
@@ -316,8 +316,9 @@ fn is_structural_value_colon(source: &str, index: &JsonSourceIndex, colon_index:
     else {
         return false;
     };
-    let previous = tokens[..colon_index]
+    let previous = tokens
         .iter()
+        .take(colon_index)
         .rev()
         .find(|token| token.kind != JsonSourceTokenKind::Comment);
     previous.is_some_and(|token| token.kind == JsonSourceTokenKind::String)
@@ -364,7 +365,7 @@ fn tolerant_unquoted_property_before_value(
     let end = tokens.partition_point(|token| token.range.end <= before_value.min(source.len()));
     let colon_index = (0..end)
         .rev()
-        .find(|index| tokens[*index].kind != JsonSourceTokenKind::Comment)?;
+        .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)?;
     tolerant_unquoted_property_before_colon(source, index, colon_index).map(str::to_owned)
 }
 
@@ -384,7 +385,7 @@ fn tolerant_json_string_value_range(
     }
     let colon_index = (0..token_index)
         .rev()
-        .find(|index| tokens[*index].kind != JsonSourceTokenKind::Comment)?;
+        .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)?;
     is_structural_value_colon(source, index, colon_index).then_some(())?;
     Some(token.string_contents(source).0)
 }
@@ -607,13 +608,14 @@ fn enclosing_property_name(
     // The last name written before `limit`: a string followed by a colon.
     let tokens = index.tokens();
     let code = |position: usize| {
-        tokens[position..]
+        tokens
             .iter()
+            .skip(position)
             .find(|token| token.kind != JsonSourceTokenKind::Comment)
     };
     let end = tokens.partition_point(|token| token.range.start < limit);
     (0..end).rev().find_map(|position| {
-        let token = &tokens[position];
+        let token = tokens.at(position);
         let colon = code(position + 1)?;
         (token.kind == JsonSourceTokenKind::String
             && colon.kind == JsonSourceTokenKind::Colon
@@ -1188,7 +1190,7 @@ pub(crate) fn schema_property_replace_range(
     let containing = tokens
         .partition_point(|token| token.range.start < offset)
         .checked_sub(1)
-        .map(|position| &tokens[position])
+        .map(|position| tokens.at(position))
         .filter(|token| token.kind == JsonSourceTokenKind::String && offset <= token.range.end);
     if let Some(token) = containing {
         if json_member_context(source, token.range.start, index) {
@@ -1260,8 +1262,9 @@ pub(crate) fn json_member_context(source: &str, offset: usize, index: &JsonSourc
     let offset = offset.min(source.len());
     let tokens = index.tokens();
     let before = tokens.partition_point(|token| token.range.end <= offset);
-    let previous = tokens[..before]
+    let previous = tokens
         .iter()
+        .take(before)
         .rev()
         .find(|token| token.kind != JsonSourceTokenKind::Comment)
         .map(|token| token.kind);

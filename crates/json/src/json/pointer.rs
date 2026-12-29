@@ -659,7 +659,7 @@ mod document_tests {
             .string_value_tokens()
             .iter()
             .map(|&token| {
-                let range = index.tokens()[token].range.clone();
+                let range = index.tokens().at(token).range.clone();
                 let text = crate::decode_string_literal(&SOURCE[range.clone()]).unwrap();
                 (text.into_owned(), range)
             })

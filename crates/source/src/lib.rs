@@ -10,6 +10,7 @@
 //! can compose it.
 
 mod artifacts;
+pub use salp_json::Revision;
 mod database;
 mod json;
 
@@ -35,7 +36,7 @@ pub const EDITOR_DURABILITY: Durability = Durability::LOW;
 pub const PROJECT_DURABILITY: Durability = Durability::MEDIUM;
 
 /// Durability of an input holding these lanes.
-fn lane_durability(overlay: &Option<Arc<str>>) -> Durability {
+fn lane_durability<T>(overlay: &Option<T>) -> Durability {
     if overlay.is_some() {
         EDITOR_DURABILITY
     } else {
@@ -48,16 +49,16 @@ fn project_file<Db>(db: &Db, path: String, text: Arc<str>, overlay: bool) -> Sou
 where
     Db: ?Sized + salsa::Database,
 {
-    SourceFile::builder(path, text, overlay)
+    SourceFile::builder(path, text.into(), overlay)
         .durability(PROJECT_DURABILITY)
         .new(db)
 }
 
 /// Effective text for a source path in one database.
-#[salsa::input(debug)]
+#[salsa::input(debug, constructor = from_revision)]
 pub struct SourceFile {
     pub path: String,
-    pub content: std::sync::Arc<str>,
+    pub revision: Revision,
     /// The text is unsaved: an overlay that differs from the saved text.
     pub overlay: bool,
     /// The previous revision's parse, set by an editor writing a change, so
@@ -70,6 +71,37 @@ pub struct SourceFile {
     /// files have no overlay: editors write them to disk.
     #[default]
     pub bytes: Option<Arc<[u8]>>,
+}
+
+impl SourceFile {
+    pub fn new<Db: ?Sized + salsa::Database>(
+        db: &Db,
+        path: String,
+        text: Arc<str>,
+        overlay: bool,
+    ) -> Self {
+        Self::from_revision(db, path, text.into(), overlay)
+    }
+    /// Contiguous access for parsers and consumers of complete files.
+    pub fn content<Db: ?Sized + salsa::Database>(self, db: &Db) -> &Arc<str> {
+        self.revision(db)
+    }
+    pub fn set_content<Db: ?Sized + salsa::Database>(
+        self,
+        db: &mut Db,
+    ) -> impl Setter<FieldTy = Arc<str>> + '_ {
+        ContentSetter(self.set_revision(db))
+    }
+}
+struct ContentSetter<S>(S);
+impl<S: Setter<FieldTy = Revision>> Setter for ContentSetter<S> {
+    type FieldTy = Arc<str>;
+    fn with_durability(self, d: Durability) -> Self {
+        Self(self.0.with_durability(d))
+    }
+    fn to(self, value: Self::FieldTy) -> Self::FieldTy {
+        Arc::clone(&self.0.to(value.into()))
+    }
 }
 
 /// How one update changed the inputs of a [`SourceInputs`] owner.
@@ -100,18 +132,20 @@ impl SourceUpdate {
 struct Entry {
     file: SourceFile,
     disk: Option<Arc<str>>,
-    overlay: Option<Arc<str>>,
+    overlay: Option<Revision>,
     /// The effective text is published into `file` (overlay, else disk).
     member: bool,
 }
 
 impl Entry {
     fn effective(&self) -> Option<&Arc<str>> {
-        self.overlay.as_ref().or(self.disk.as_ref())
+        self.overlay.as_deref().or(self.disk.as_ref())
     }
 
     fn unsaved(&self) -> bool {
-        unsaved(&self.disk, &self.overlay)
+        self.overlay
+            .as_ref()
+            .is_some_and(|text| self.disk.as_ref().is_none_or(|disk| text != disk))
     }
 }
 
@@ -180,7 +214,7 @@ impl SourceInputs {
     }
 
     pub fn overlay(&self, path: &str) -> Option<&Arc<str>> {
-        self.entries.get(path)?.overlay.as_ref()
+        self.entries.get(path)?.overlay.as_deref()
     }
 
     pub fn len(&self) -> usize {
@@ -267,7 +301,7 @@ impl SourceInputs {
         }
         self.update(db, path, |lane_disk, lane_overlay| {
             *lane_disk = disk;
-            *lane_overlay = overlay;
+            *lane_overlay = overlay.map(Revision::from);
         })
     }
 
@@ -277,7 +311,7 @@ impl SourceInputs {
         self.entries
             .iter()
             .filter(|(_, entry)| entry.member)
-            .map(|(path, entry)| (path.as_str(), entry.disk.as_ref(), entry.overlay.as_ref()))
+            .map(|(path, entry)| (path.as_str(), entry.disk.as_ref(), entry.overlay.as_deref()))
     }
 
     /// Set or clear the editor overlay of `path`.
@@ -290,7 +324,7 @@ impl SourceInputs {
     where
         Db: ?Sized + salsa::Database,
     {
-        self.update(db, path, |_, overlay| *overlay = text)
+        self.update(db, path, |_, overlay| *overlay = text.map(Revision::from))
     }
 
     /// [`Self::set_overlay`] for an editor change, with the parse of the
@@ -305,6 +339,16 @@ impl SourceInputs {
     where
         Db: ?Sized + salsa::Database,
     {
+        self.set_revision_after(db, path, text.into(), base)
+    }
+
+    pub fn set_revision_after<Db: ?Sized + salsa::Database>(
+        &mut self,
+        db: &mut Db,
+        path: &str,
+        text: Revision,
+        base: Option<ParseBase>,
+    ) -> SourceUpdate {
         let update = self.update(db, path, |_, overlay| *overlay = Some(text));
         if update.content {
             if let Some(file) = self.retained(path) {
@@ -424,7 +468,7 @@ impl SourceInputs {
                 &mut self.members,
                 entry,
                 lanes.disk,
-                lanes.overlay,
+                lanes.overlay.map(Revision::from),
             ));
             if sync_bytes && entry.member {
                 update.content |= write_bytes(db, entry.file, lanes.bytes);
@@ -485,7 +529,7 @@ impl SourceInputs {
         &mut self,
         db: &mut Db,
         path: &str,
-        change: impl FnOnce(&mut Option<Arc<str>>, &mut Option<Arc<str>>),
+        change: impl FnOnce(&mut Option<Arc<str>>, &mut Option<Revision>),
     ) -> SourceUpdate
     where
         Db: ?Sized + salsa::Database,
@@ -503,7 +547,7 @@ impl SourceInputs {
             path,
             SourceLanes {
                 disk,
-                overlay,
+                overlay: overlay.map(|r| Arc::clone(&r)),
                 bytes: None,
             },
         ) else {
@@ -540,17 +584,19 @@ impl SourceInputs {
                 write_bytes(db, file, bytes);
                 file
             }
-            None => {
-                SourceFile::builder(path.to_owned(), Arc::clone(text), unsaved(&disk, &overlay))
-                    .bytes(bytes)
-                    .durability(durability)
-                    .new(db)
-            }
+            None => SourceFile::builder(
+                path.to_owned(),
+                Arc::clone(text).into(),
+                unsaved(&disk, &overlay),
+            )
+            .bytes(bytes)
+            .durability(durability)
+            .new(db),
         };
         Some(Entry {
             file,
             disk,
-            overlay,
+            overlay: overlay.map(Revision::from),
             member: true,
         })
     }
@@ -690,25 +736,22 @@ fn apply<Db>(
     members: &mut usize,
     entry: &mut Entry,
     mut disk: Option<Arc<str>>,
-    mut overlay: Option<Arc<str>>,
+    mut overlay: Option<Revision>,
 ) -> SourceUpdate
 where
     Db: ?Sized + salsa::Database,
 {
-    let current = Arc::clone(entry.file.content(db));
-    let keep = |lane: &mut Option<Arc<str>>| {
-        if let Some(text) = lane {
-            if !Arc::ptr_eq(text, &current) && **text == *current {
-                *text = Arc::clone(&current);
-            }
-        }
-    };
-    keep(&mut disk);
-    keep(&mut overlay);
+    let current = entry.file.revision(db);
+    if disk.as_ref().is_some_and(|text| current == text) {
+        disk = Some(Arc::clone(current));
+    }
+    if overlay.as_ref() == Some(current) {
+        overlay = Some(current.clone());
+    }
     entry.disk = disk;
     entry.overlay = overlay;
     let mut update = SourceUpdate::default();
-    let member = entry.effective().is_some();
+    let member = entry.overlay.is_some() || entry.disk.is_some();
     if member != entry.member {
         entry.member = member;
         if member {
@@ -718,18 +761,22 @@ where
         }
         update.membership = true;
     }
-    let Some(text) = entry.effective() else {
+    let Some(text) = entry
+        .overlay
+        .clone()
+        .or_else(|| entry.disk.clone().map(Revision::from))
+    else {
         // A removed file's bytes must not reappear when its path returns.
         write_bytes(db, entry.file, None);
         return update;
     };
     let durability = lane_durability(&entry.overlay);
-    if !Arc::ptr_eq(text, &current) {
+    if !text.same(current) {
         entry
             .file
-            .set_content(db)
+            .set_revision(db)
             .with_durability(durability)
-            .to(Arc::clone(text));
+            .to(text);
         // A base parse belongs to the text it parsed; an editor change sets
         // the new one right after this.
         set_parse_base(db, entry.file, None);

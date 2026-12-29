@@ -1013,14 +1013,14 @@ impl Project {
         &mut self,
         db: &mut SalpDatabase,
         relative_path: String,
-        source: Arc<str>,
+        source: salp_source::Revision,
         base: Option<salp_source::ParseBase>,
         due: Instant,
     ) -> Option<SourceFile> {
         let transformed = self.is_unbuilt_transformed(&relative_path);
         let update = self
             .sources
-            .set_overlay_after(db, &relative_path, source, base);
+            .set_revision_after(db, &relative_path, source, base);
         let file = self.sources.retained(&relative_path);
         if update.changed() {
             self.note_edit(&relative_path);

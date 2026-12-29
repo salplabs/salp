@@ -96,21 +96,33 @@ impl JsonDocument {
         u32::try_from(source.len()).ok()?;
         let change = TextChange::between(&self.source, &source)?;
         let ready = index.and_then(JsonSourceIndex::ready_tokens);
-        let shifted = if change.old_end == change.new_end {
-            None
-        } else {
-            ready
-        };
-        let (result, plain) = match self.edit_plain_string(shifted, &source, change) {
-            Some(result) => (result, true),
-            None => (self.splice_change(ready, &source, change)?, false),
-        };
-        let updated = index.map(|old| match ready {
+        if let Some(result) = self.edit_plain_string(None, &source, change) {
+            let updated = match (index, ready) {
+                (Some(old), Some(tokens)) => {
+                    let at = tokens
+                        .partition_point(|t| t.range.start < change.start as usize)
+                        .checked_sub(1)?;
+                    let token = tokens.at(at);
+                    if token.kind != crate::JsonSourceTokenKind::String
+                        || token.range.end <= change.old_end as usize
+                    {
+                        return None;
+                    }
+                    Some(old.resized(
+                        at,
+                        (change.new_end as usize).wrapping_sub(change.old_end as usize),
+                    ))
+                }
+                (Some(_), None) => Some(JsonSourceIndex::lazy(source)),
+                _ => None,
+            };
+            return Some((result.document, updated, result.reparsed_bytes));
+        }
+        let absolute = ready.map(crate::JsonTokens::absolute);
+        let result = self.splice_change(absolute.as_deref(), &source, change)?;
+        let updated = index.map(|_| match result.tokens {
             None => JsonSourceIndex::lazy(source),
-            Some(_) if plain => old.after_string_edit(result.tokens),
-            Some(_) => {
-                JsonSourceIndex::from_tokens(result.tokens.expect("spliced supplied tokens"))
-            }
+            Some(tokens) => JsonSourceIndex::from_tokens(tokens),
         });
         Some((result.document, updated, result.reparsed_bytes))
     }

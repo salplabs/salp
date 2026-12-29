@@ -83,7 +83,9 @@ fn main() {
             }
         }));
     });
-    assert_eq!(s.analysis().document_info(uri).unwrap().text.as_ref(), text);
+    sample("read_after_burst", 1, |_| {
+        assert_eq!(s.analysis().document_info(uri).unwrap().text.as_ref(), text);
+    });
     s.handle_deferred(
         json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
     );
@@ -173,10 +175,9 @@ fn main() {
         menu_bytes < 480_000,
         "edit and completion allocated {menu_bytes} bytes"
     );
-    // Requested bytes, including JSON-RPC envelopes. A single splice can
-    // afford one final source and a page directory, never a second source.
+    // Requested bytes, including JSON-RPC envelopes. A splice must share the source.
     assert!(opened < 14_000_000, "open allocated {opened} bytes");
-    assert!(bytes < 6_000_000, "one splice allocated {bytes} bytes");
+    assert!(bytes < 64_000, "one splice allocated {bytes} bytes");
     assert!(
         tokens < 4_000_000,
         "four token replies allocated {tokens} bytes"

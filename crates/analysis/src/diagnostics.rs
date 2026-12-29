@@ -7,7 +7,7 @@ use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
 use salp_json::{
     JsonDiagnosticSeverity, JsonDocument, JsonParseError, JsonPathSegment, JsonSource,
-    JsonSourceIndex, JsonSourceToken, JsonSourceTokenKind,
+    JsonSourceIndex, JsonSourceTokenKind,
 };
 use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction, SchemaValueProvider};
 use salp_molang::{MolangLanguageService, MolangSource, ParsedEmbeddedMolang};
@@ -667,7 +667,7 @@ impl<'a> SourcePointers<'a> {
     }
 
     /// The token stream, read only where a fix needs it.
-    pub(crate) fn tokens(&self) -> &[JsonSourceToken] {
+    pub(crate) fn tokens(&self) -> &salp_json::JsonTokens {
         self.index.tokens()
     }
 
@@ -808,7 +808,7 @@ fn attach_fixes(findings: &mut [Finding], source: &str, pointers: &SourcePointer
                 let text = closers.get_or_insert_with(|| {
                     JsonSource::container_stack_at_offset_with_tokens(
                         source,
-                        pointers.tokens(),
+                        &pointers.tokens().absolute(),
                         source.len(),
                     )
                     .iter()
@@ -823,7 +823,7 @@ fn attach_fixes(findings: &mut [Finding], source: &str, pointers: &SourcePointer
                 ("Close JSON document", text.clone(), true)
             }
             "salp.json.syntax.trailing_comma" => {
-                for pair in pointers.tokens().windows(2) {
+                for pair in pointers.tokens().absolute().windows(2) {
                     if pair[0].kind == JsonSourceTokenKind::Comma
                         && matches!(
                             pair[1].kind,

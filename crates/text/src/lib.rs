@@ -288,19 +288,44 @@ impl LineIndex {
         end: usize,
         inserted_len: usize,
     ) {
+        let range = self.changed_lines(source.len(), start, end, inserted_len);
+        self.update_lines(&source[range], source.len(), start, end, inserted_len);
+    }
+
+    /// The new bytes needed for a splice, including both boundary rows.
+    pub fn changed_lines(
+        &self,
+        len: usize,
+        start: usize,
+        end: usize,
+        inserted_len: usize,
+    ) -> Range<usize> {
+        let first = &self.pages[self.page_at(start)];
+        let last = &self.pages[self.page_at(end)];
+        first.start(first.row(start))
+            ..(last.start(last.row(end) + 1) - (end - start) + inserted_len).min(len)
+    }
+
+    /// Same update from just the segment returned by `changed_lines`.
+    pub fn update_lines(
+        &mut self,
+        segment: &str,
+        len: usize,
+        start: usize,
+        end: usize,
+        inserted_len: usize,
+    ) {
         let a = self.page_at(start);
         let b = self.page_at(end);
         let first = &self.pages[a];
         let last = &self.pages[b];
         let from = first.row(start);
         let to = last.row(end) + 1;
-        let left = first.start(from);
         let right = last.start(to) - (end - start) + inserted_len;
-        let segment = &source[left..right.min(source.len())];
         // An actual LF ends the last touched row before an unchanged
         // suffix. At EOF the virtual LF adds one final (possibly empty) row.
-        let changed_count = memchr::memchr_iter(b'\n', segment.as_bytes()).count()
-            + usize::from(right > source.len());
+        let changed_count =
+            memchr::memchr_iter(b'\n', segment.as_bytes()).count() + usize::from(right > len);
         let mut changed = scan(segment).take(changed_count).peekable();
         if a == b && to == from + 1 && changed_count == 1 {
             let old = first.rows(from..to).next().unwrap();

@@ -100,11 +100,7 @@ impl Dispatcher {
     pub(crate) fn completion(&mut self, params: CompletionParams) -> CompletionReply {
         let uri = params.text_document_position.text_document.uri.to_string();
         let position = params.text_document_position.position;
-        let Some(document) = self
-            .analysis
-            .document_info(&uri)
-            .filter(|document| document.language.is_supported())
-        else {
+        let Some((language, version)) = self.analysis.supported_document(&uri) else {
             return CompletionReply {
                 items: Arc::default(),
                 language: Language::Other,
@@ -112,8 +108,6 @@ impl Dispatcher {
                 is_incomplete: false,
             };
         };
-        let version = document.version;
-        let language = document.language;
         let (items, is_incomplete) = self
             .analysis
             .shared_completion_items_at(&uri, position, params.context.as_ref(), false)

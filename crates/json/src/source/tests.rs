@@ -521,7 +521,7 @@ fn incremental_tokens_equal_a_full_scan() {
 fn path_checkpoints_keep_linear_space_for_unclosed_arrays() {
     let source = "[".repeat(8192);
     let tokens = scan_tokens(&source);
-    let (_, _, checkpoints) = path::build_source_metadata(&tokens);
+    let (_, _, checkpoints) = path::build_source_metadata(tokens.as_slice());
     let frames: usize = checkpoints.iter().map(|state| state.containers.len()).sum();
     assert!(
         frames <= 2 * tokens.len(),
@@ -530,7 +530,7 @@ fn path_checkpoints_keep_linear_space_for_unclosed_arrays() {
     );
     let offset = source.len() - 1;
     assert_eq!(
-        path::value_path_at_tokens(&source, &tokens, offset, &checkpoints).unwrap(),
+        path::value_path_at_tokens(&source, tokens.as_slice(), offset, &checkpoints).unwrap(),
         vec![JsonPathSegment::ArrayIndex(0); offset],
     );
 }
@@ -546,7 +546,11 @@ fn shared_traversal_preserves_value_paths_at_checkpoints_and_incomplete_input() 
     for offset in 0..=source.len() {
         assert_eq!(
             index.value_path_at_offset(&source, offset),
-            JsonSource::value_path_at_offset_with_tokens(&source, index.tokens(), offset),
+            JsonSource::value_path_at_offset_with_tokens(
+                &source,
+                &index.tokens().absolute(),
+                offset
+            ),
             "value mismatch at {offset}"
         );
     }
@@ -618,7 +622,7 @@ fn indexed_object_keys_preserve_duplicate_property_paths() {
         .collect();
     assert_eq!(index.object_keys_at_offset(source, offset), expected);
     assert_eq!(
-        path::object_keys_at_tokens(source, &scan_tokens(source), offset),
+        path::object_keys_at_tokens(source, scan_tokens(source).as_slice(), offset),
         expected
     );
 }

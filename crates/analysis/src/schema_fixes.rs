@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use salp_json::{JsonSourceToken, JsonSourceTokenKind};
+use salp_json::{JsonSourceTokenKind, JsonTokens};
 
 use crate::diagnostics::SourcePointers;
 #[cfg(test)]
@@ -12,18 +12,18 @@ use serde_json::Value;
 
 use salp_bedrock_catalog::{BedrockSchemaFix as SchemaFix, BedrockSchemaFixTarget};
 
-fn significant(tokens: &[JsonSourceToken], from: usize) -> Option<usize> {
-    (from..tokens.len()).find(|index| tokens[*index].kind != JsonSourceTokenKind::Comment)
+fn significant(tokens: &JsonTokens, from: usize) -> Option<usize> {
+    (from..tokens.len()).find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)
 }
 
-fn significant_before(tokens: &[JsonSourceToken], before: usize) -> Option<usize> {
+fn significant_before(tokens: &JsonTokens, before: usize) -> Option<usize> {
     (0..before)
         .rev()
-        .find(|index| tokens[*index].kind != JsonSourceTokenKind::Comment)
+        .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)
 }
 
 /// Index of the token closing the container opened at `open`.
-fn matching_close(tokens: &[JsonSourceToken], open: usize) -> Option<usize> {
+fn matching_close(tokens: &JsonTokens, open: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate().skip(open) {
         match token.kind {
@@ -41,7 +41,7 @@ fn matching_close(tokens: &[JsonSourceToken], open: usize) -> Option<usize> {
 }
 
 /// Token span of a value starting at token `start`.
-fn value_tokens(tokens: &[JsonSourceToken], start: usize) -> Option<Range<usize>> {
+fn value_tokens(tokens: &JsonTokens, start: usize) -> Option<Range<usize>> {
     match tokens.get(start)?.kind {
         JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::OpenArray => {
             Some(start..matching_close(tokens, start)? + 1)
@@ -57,7 +57,7 @@ fn value_tokens(tokens: &[JsonSourceToken], start: usize) -> Option<Range<usize>
 /// The member at `pointer`: its first token (the key for properties) and its
 /// value's tokens.
 fn member(
-    tokens: &[JsonSourceToken],
+    tokens: &JsonTokens,
     pointers: &SourcePointers<'_>,
     pointer: &str,
 ) -> Option<(usize, Range<usize>)> {
@@ -67,12 +67,12 @@ fn member(
     }
     let found = pointers.get(pointer)?;
     // Tokens are ordered by start offset.
-    let first = tokens
-        .binary_search_by_key(&found.start, |token| token.range.start)
-        .ok()?;
+    let first = tokens.index_start(found.start)?;
     // Properties start at their key; array items at their value.
-    let value_start = match significant(tokens, first + 1).map(|index| tokens[index].kind) {
-        Some(JsonSourceTokenKind::Colon) if tokens[first].kind == JsonSourceTokenKind::String => {
+    let value_start = match significant(tokens, first + 1).map(|index| tokens.at(index).kind) {
+        Some(JsonSourceTokenKind::Colon)
+            if tokens.at(first).kind == JsonSourceTokenKind::String =>
+        {
             significant(tokens, significant(tokens, first + 1)? + 1)?
         }
         _ => first,
@@ -99,7 +99,7 @@ pub(crate) fn renamed_pointer(fix: &SchemaFix) -> Option<String> {
 /// The text edit for a fix: `(byte range, replacement)`.
 pub(crate) fn schema_fix_edit(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &JsonTokens,
     pointers: &SourcePointers<'_>,
     fix: &SchemaFix,
 ) -> Option<(Range<usize>, String)> {
@@ -109,13 +109,13 @@ pub(crate) fn schema_fix_edit(
             return None;
         }
         let first = match fix.target {
-            Some(BedrockSchemaFixTarget::Existing { key_start, .. }) => tokens
-                .binary_search_by_key(&(key_start as usize), |token| token.range.start)
-                .ok()?,
+            Some(BedrockSchemaFixTarget::Existing { key_start, .. }) => {
+                tokens.index_start(key_start as usize)?
+            }
             _ => member(tokens, pointers, &fix.pointer)?.0,
         };
         return Some((
-            tokens[first].range.clone(),
+            tokens.at(first).range.clone(),
             serde_json::to_string(name).ok()?,
         ));
     }
@@ -127,9 +127,7 @@ pub(crate) fn schema_fix_edit(
             if let Some(next) = &fix.value {
                 return Some((value_range, serde_json::to_string(next).ok()?));
             }
-            let first = tokens
-                .binary_search_by_key(&(key_start as usize), |token| token.range.start)
-                .ok()?;
+            let first = tokens.index_start(key_start as usize)?;
             let value_end_token =
                 tokens.partition_point(|token| token.range.start < value.end as usize);
             return remove_member_edit(source, tokens, first, value_end_token, value_range);
@@ -138,9 +136,7 @@ pub(crate) fn schema_fix_edit(
             let value = fix.value.as_ref()?;
             let (_, name) = fix.pointer.rsplit_once('/')?;
             let name = name.replace("~1", "/").replace("~0", "~");
-            let open_idx = tokens
-                .binary_search_by_key(&(parent.start as usize), |token| token.range.start)
-                .ok()?;
+            let open_idx = tokens.index_start(parent.start as usize)?;
             let close_idx = tokens
                 .partition_point(|token| token.range.start < parent.end as usize)
                 .checked_sub(1)?;
@@ -150,7 +146,7 @@ pub(crate) fn schema_fix_edit(
     }
 
     if let Some((first, value)) = member(tokens, pointers, &fix.pointer) {
-        let value_range = tokens[value.start].range.start..tokens[value.end - 1].range.end;
+        let value_range = tokens.at(value.start).range.start..tokens.at(value.end - 1).range.end;
         return match &fix.value {
             Some(next) => Some((value_range, serde_json::to_string(next).ok()?)),
             None => remove_member_edit(source, tokens, first, value.end, value_range),
@@ -226,19 +222,19 @@ pub(crate) fn declare_name_edit(
 
 fn remove_member_edit(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &JsonTokens,
     first: usize,
     value_end: usize,
     value_range: Range<usize>,
 ) -> Option<(Range<usize>, String)> {
     // Remove the member with one neighbouring comma.
-    let start = tokens[first].range.start;
+    let start = tokens.at(first).range.start;
     if let Some(comma) = significant(tokens, value_end)
-        .filter(|index| tokens[*index].kind == JsonSourceTokenKind::Comma)
+        .filter(|index| tokens.at(*index).kind == JsonSourceTokenKind::Comma)
     {
         let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
         let whole_line = source[line_start..start].trim().is_empty();
-        let mut end = tokens[comma].range.end;
+        let mut end = tokens.at(comma).range.end;
         // Consume only whitespace, never a following member's comment.
         while matches!(source.as_bytes().get(end), Some(b' ' | b'\t' | b'\r')) {
             end += 1;
@@ -251,20 +247,22 @@ fn remove_member_edit(
         };
         Some((start..end, String::new()))
     } else if let Some(comma) = significant_before(tokens, first)
-        .filter(|index| tokens[*index].kind == JsonSourceTokenKind::Comma)
+        .filter(|index| tokens.at(*index).kind == JsonSourceTokenKind::Comma)
     {
         // The preceding member's trailing comment may sit after
         // its comma. Keep that trivia, including line endings so
         // a line comment cannot swallow the closing delimiter.
-        let trivia = if tokens[comma + 1..first]
+        let trivia = if tokens
             .iter()
+            .take(first)
+            .skip(comma + 1)
             .any(|token| token.kind == JsonSourceTokenKind::Comment)
         {
-            source[tokens[comma].range.end..start].to_owned()
+            source[tokens.at(comma).range.end..start].to_owned()
         } else {
             String::new()
         };
-        Some((tokens[comma].range.start..value_range.end, trivia))
+        Some((tokens.at(comma).range.start..value_range.end, trivia))
     } else {
         Some((start..value_range.end, String::new()))
     }
@@ -272,17 +270,17 @@ fn remove_member_edit(
 
 fn insert_property_edit(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &JsonTokens,
     open_idx: usize,
     close_idx: usize,
     name: &str,
     value: &serde_json::Value,
 ) -> Option<(Range<usize>, String)> {
-    let open = &tokens[open_idx];
+    let open = tokens.at(open_idx);
     if open.kind != JsonSourceTokenKind::OpenObject {
         return None;
     }
-    let close = &tokens[close_idx];
+    let close = tokens.at(close_idx);
     if close.kind != JsonSourceTokenKind::CloseObject {
         return None;
     }
@@ -298,10 +296,10 @@ fn insert_property_edit(
             ))
         }
         Some(last) => {
-            let last_end = tokens[last].range.end;
+            let last_end = tokens.at(last).range.end;
             // Align with the member that starts the last line.
-            let member_indent = line_indent(source, tokens[last].range.start);
-            let separator = if tokens[last].kind == JsonSourceTokenKind::Comma {
+            let member_indent = line_indent(source, tokens.at(last).range.start);
+            let separator = if tokens.at(last).kind == JsonSourceTokenKind::Comma {
                 ""
             } else {
                 ","
@@ -332,9 +330,9 @@ mod tests {
             rename: None,
             target: None,
         };
-        let index = salp_json::JsonSourceIndex::from_tokens(tokens.clone());
+        let index = salp_json::JsonSourceIndex::from_tokens(tokens);
         let pointers = SourcePointers::new(source, &index, &document);
-        let (range, text) = schema_fix_edit(source, &tokens, &pointers, &fix).expect("edit");
+        let (range, text) = schema_fix_edit(source, index.tokens(), &pointers, &fix).expect("edit");
         format!("{}{}{}", &source[..range.start], text, &source[range.end..])
     }
 
@@ -349,9 +347,9 @@ mod tests {
                 rename: Some("hand".into()),
                 target: None,
             };
-            let index = salp_json::JsonSourceIndex::from_tokens(tokens.clone());
+            let index = salp_json::JsonSourceIndex::from_tokens(tokens);
             let pointers = SourcePointers::new(source, &index, &document);
-            schema_fix_edit(source, &tokens, &pointers, &fix).map(|(range, text)| {
+            schema_fix_edit(source, index.tokens(), &pointers, &fix).map(|(range, text)| {
                 format!("{}{text}{}", &source[..range.start], &source[range.end..])
             })
         };
@@ -485,7 +483,7 @@ mod tests {
     fn precomputed_targets_match_pointer_fallback() {
         let source = "{\n  \"a\": \"yes\",\n  \"b\": { \"c\": [1, 2] }\n}";
         let (document, tokens) = salp_json::JsonDocument::parse_with_tokens(source);
-        let index = salp_json::JsonSourceIndex::from_tokens(tokens.clone());
+        let index = salp_json::JsonSourceIndex::from_tokens(tokens);
         let pointers = SourcePointers::new(source, &index, &document);
         let root = document.root().unwrap();
         let root_obj = root.as_object().unwrap();
@@ -577,8 +575,8 @@ mod tests {
                 target: Some(target),
             };
             assert_eq!(
-                schema_fix_edit(source, &tokens, &pointers, &fast),
-                schema_fix_edit(source, &tokens, &pointers, &fallback),
+                schema_fix_edit(source, index.tokens(), &pointers, &fast),
+                schema_fix_edit(source, index.tokens(), &pointers, &fallback),
                 "mismatch for {pointer}"
             );
         }

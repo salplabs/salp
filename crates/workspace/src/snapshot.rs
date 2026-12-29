@@ -6,8 +6,8 @@ use salp_fs::{PathKey, PathMapExt};
 
 /// Immutable authored contents shared by snapshot consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SourceContent {
-    Text(Arc<str>),
+pub enum SourceContent<T = Arc<str>> {
+    Text(T),
     Binary(Arc<[u8]>),
 }
 

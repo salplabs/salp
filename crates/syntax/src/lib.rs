@@ -9,6 +9,8 @@
 //! belong to the language crates, which differ in what a node needs to store.
 
 mod change;
+mod revision;
+pub use revision::Revision;
 mod hash;
 mod ignore;
 mod index;

@@ -9,6 +9,25 @@ use salp_fs::{PathKey, PathMapExt};
 
 use crate::{SourceContent, SourceExclusions, SourceSnapshot};
 use salp_project_config::ProjectConfig;
+use salp_syntax::Revision;
+
+type Overlay = SourceContent<Revision>;
+impl Overlay {
+    fn materialize(&self) -> SourceContent {
+        match self {
+            Self::Text(text) => SourceContent::Text(Arc::clone(text)),
+            Self::Binary(bytes) => SourceContent::Binary(bytes.clone()),
+        }
+    }
+}
+impl From<SourceContent> for Overlay {
+    fn from(source: SourceContent) -> Self {
+        match source {
+            SourceContent::Text(text) => Self::Text(text.into()),
+            SourceContent::Binary(bytes) => Self::Binary(bytes),
+        }
+    }
+}
 
 #[derive(Default)]
 struct Sources {
@@ -19,7 +38,7 @@ struct Sources {
     /// Kept separate so metadata invalidation never triggers copy-on-write on
     /// `saved_sources`.
     saved_meta: BTreeMap<PathKey, FsMetadata>,
-    overlays: BTreeMap<String, BTreeMap<PathKey, SourceContent>>,
+    overlays: BTreeMap<String, BTreeMap<PathKey, Overlay>>,
     revision: u64,
     generation: u64,
     reads: BTreeMap<PathKey, u64>,
@@ -48,8 +67,17 @@ impl WorkspaceSources {
             .overlays
             .values()
             .filter_map(|lane| lane.get_path(path))
-            .chain(state.saved_sources.get_path(path))
-            .find_map(|source| source.shared_text().filter(|held| held.as_ref() == text))
+            .find_map(|source| match source {
+                Overlay::Text(s) if s.equals(text) => Some(Arc::clone(s)),
+                _ => None,
+            })
+            .or_else(|| {
+                state
+                    .saved_sources
+                    .get_path(path)?
+                    .shared_text()
+                    .filter(|s| s.as_ref() == text)
+            })
     }
 
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
@@ -79,7 +107,7 @@ impl WorkspaceSources {
 
     /// Update one existing document without rebuilding this owner's other
     /// overlays. A missing entry asks the host to reconcile membership.
-    pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: SourceContent) -> bool {
+    pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: Overlay) -> bool {
         let mut state = self.lock();
         let Some(previous) = state
             .overlays
@@ -96,6 +124,13 @@ impl WorkspaceSources {
     }
 
     pub fn set_overlays(&self, owner: &str, sources: BTreeMap<PathKey, SourceContent>) {
+        self.set_editor_overlays(
+            owner,
+            sources.into_iter().map(|(p, s)| (p, s.into())).collect(),
+        )
+    }
+
+    pub fn set_editor_overlays(&self, owner: &str, sources: BTreeMap<PathKey, Overlay>) {
         let mut state = self.lock();
         if state
             .overlays
@@ -140,7 +175,13 @@ impl WorkspaceSources {
 
     /// The editor overlays `owner` published, without saved text.
     pub fn overlays_of(&self, owner: &str) -> BTreeMap<PathKey, SourceContent> {
-        self.lock().overlays.get(owner).cloned().unwrap_or_default()
+        self.lock()
+            .overlays
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .map(|(p, s)| (p.clone(), s.materialize()))
+            .collect()
     }
 
     pub fn snapshot(&self, owner: Option<&str>) -> SourceSnapshot {
@@ -155,7 +196,7 @@ impl WorkspaceSources {
         sources.extend(
             overlays
                 .iter()
-                .map(|(path, source)| (path.clone(), source.clone())),
+                .map(|(path, source)| (path.clone(), source.materialize())),
         );
         SourceSnapshot::new(state.revision, sources)
     }
