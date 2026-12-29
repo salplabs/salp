@@ -87,6 +87,11 @@ export class DomSurface implements Surface {
   private readonly spare: Card[] = []
   private readonly live: Card[] = []
   private shown = new Int32Array(64)
+  /** The wires of each style, and those that stand out. */
+  private readonly paths: (Path2D | undefined)[] = []
+  /** One dot of the background, which is drawn again and again. */
+  private dot: CanvasPattern | null = null
+  private dotCell = 0
   private frame = 0
   private density = 1
   private theme: Theme | undefined
@@ -109,6 +114,7 @@ export class DomSurface implements Surface {
 
   setTheme(theme: Theme): void {
     this.theme = theme
+    this.dotCell = 0
     const { style } = this.element
     for (const name of [
       'card',
@@ -126,6 +132,7 @@ export class DomSurface implements Surface {
 
   resize(width: number, height: number, density: number): void {
     this.density = density
+    this.dotCell = 0
     for (const canvas of [this.under, this.over]) {
       canvas.width = Math.max(1, Math.round(width * density))
       canvas.height = Math.max(1, Math.round(height * density))
@@ -289,42 +296,41 @@ export class DomSurface implements Surface {
     const right = x + width / scale
     const bottom = y + height / scale
     // One path per style and strength, because every stroke costs a lot more than its length.
+    const { paths } = this
+    paths.length = 0
+    for (let wire = 0; wire < graph.wireEnd; wire++) {
+      if (!graph.isWire(wire) || wire === scene.movedWire) continue
+      const from = graph.wireFrom(wire)
+      const to = graph.wireTo(wire)
+      const y0 = graph.pinY(from)
+      const y1 = graph.pinY(to)
+      if (Math.max(y0, y1) < y || Math.min(y0, y1) > bottom) continue
+      const x0 = graph.pinX(from)
+      const x1 = graph.pinX(to)
+      const reach = wireReach(x1 - x0, y1 - y0)
+      if (Math.max(x0, x1) + reach < x || Math.min(x0, x1) - reach > right) continue
+      const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
+      const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
+      if (start === end && graph.hasFlag(start, COLLAPSED)) continue
+      const isActive = scene.isActive(wire)
+      const path = (paths[graph.wireStyle(wire) * 2 + Number(isActive)] ??= new Path2D())
+      path.moveTo(x0, y0)
+      if (graph.isBusy(wire) && !isActive) {
+        path.lineTo(x0 + STUB, y0)
+        path.moveTo(x1 - STUB, y1)
+        path.lineTo(x1, y1)
+      } else path.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
+    }
     for (let pass = 0; pass < theme.wires.length * 2; pass++) {
+      const path = paths[pass]
       const style = pass >> 1
       const isStrong = pass & 1
-      let isEmpty = true
-      for (let wire = 0; wire < graph.wireEnd; wire++) {
-        if (!graph.isWire(wire) || graph.wireStyle(wire) !== style || wire === scene.movedWire)
-          continue
-        const from = graph.wireFrom(wire)
-        const to = graph.wireTo(wire)
-        const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
-        const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
-        if (start === end && graph.hasFlag(start, COLLAPSED)) continue
-        const isActive = scene.isActive(wire)
-        if (Number(isActive) !== isStrong) continue
-        const y0 = graph.pinY(from)
-        const y1 = graph.pinY(to)
-        if (Math.max(y0, y1) < y || Math.min(y0, y1) > bottom) continue
-        const x0 = graph.pinX(from)
-        const x1 = graph.pinX(to)
-        const reach = wireReach(x1 - x0, y1 - y0)
-        if (Math.max(x0, x1) + reach < x || Math.min(x0, x1) - reach > right) continue
-        if (isEmpty) context.beginPath()
-        isEmpty = false
-        context.moveTo(x0, y0)
-        if (graph.isBusy(wire) && !isActive) {
-          context.lineTo(x0 + STUB, y0)
-          context.moveTo(x1 - STUB, y1)
-          context.lineTo(x1, y1)
-        } else context.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
-      }
-      if (isEmpty) continue
+      if (!path) continue
       context.strokeStyle = theme.wires[style]!
       context.globalAlpha = scene.wirePin !== NONE ? 0.2 : isStrong ? 1 : 0.7
       context.lineWidth = Math.max(2, 1 / scale) + (isStrong ? 1 / scale : 0)
       context.setLineDash(theme.dashed[style] ? [6 / scale, 4 / scale] : [])
-      context.stroke()
+      context.stroke(path)
     }
     context.globalAlpha = 1
     context.setTransform(density, 0, 0, density, 0, 0)
@@ -409,13 +415,28 @@ export class DomSurface implements Surface {
     const scale = scene.scale * density
     if (theme) {
       const step = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(10 / (20 * scene.scale)))) * scale
-      const size = 1.5 * density
-      context.fillStyle = theme.grid
-      const top = ((-scene.y * scale) % step) - step
-      const left = ((-scene.x * scale) % step) - step
-      for (let y = top; y < canvas.height; y += step)
-        for (let x = left; x < canvas.width; x += step) context.fillRect(x, y, size, size)
+      const cell = Math.ceil(step)
+      const dots = this.dots(context, cell, theme.grid)
+      if (dots) {
+        // The tile has whole pixels, and the steps between the dots do not.
+        const a = step / cell
+        dots.setTransform({ a, d: a, e: (-scene.x * scale) % step, f: (-scene.y * scale) % step })
+        context.fillStyle = dots
+        context.fillRect(0, 0, canvas.width, canvas.height)
+      }
     }
     context.setTransform(scale, 0, 0, scale, -scene.x * scale, -scene.y * scale)
+  }
+
+  private dots(context: CanvasRenderingContext2D, cell: number, color: string) {
+    if (cell === this.dotCell) return this.dot
+    this.dotCell = cell
+    const tile = document.createElement('canvas')
+    tile.width = tile.height = cell
+    const inner = tile.getContext('2d')!
+    const size = 1.5 * this.density
+    inner.fillStyle = color
+    inner.fillRect(0, 0, size, size)
+    return (this.dot = context.createPattern(tile, 'repeat'))
   }
 }
