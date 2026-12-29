@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
 import { DoubleSide, Matrix4, type Camera, type Object3D } from '@salpland/scene'
@@ -44,13 +45,19 @@ export class EntityDrawList {
     this.count = 0
     if (camera instanceof Float32Array) this.vp.fromArray(camera)
     else this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    root.traverseVisible(this.visit)
+    this.visit(root)
     this.draws.length = this.count
     if (!this.ordered) this.draws.sort(compare)
     return this.draws
   }
   private readonly visit = (obj: Object3D) => {
+    if (!obj.visible) return
     this.auxiliary?.(obj)
+    this.mesh(obj)
+    const children = obj instanceof Skeleton && !obj.external ? obj.surfaces : obj.children
+    for (let i = 0; i < children.length; i++) this.visit(children[i]!)
+  }
+  private mesh(obj: Object3D) {
     if (!(obj instanceof RigidMesh) || !obj.isMesh) return
     const geometry = obj.geometry,
       index = geometry.index
@@ -91,6 +98,9 @@ export class EntityDrawList {
       entry.mesh.normals = live[1]!.array as Float32Array
       entry.mesh.bones = geometry.getAttribute('rigBone').array as Uint16Array
     }
+    entry.mesh.poseStart = obj.rig.poseStart
+    entry.mesh.poseEnd = obj.rig.poseEnd
+    entry.mesh.stateSlot = obj.rig.stateSlot
     entry.mesh.poseVersion = obj.rig.version
     entry.mesh.stateVersion = obj.rig.stateVersion
 

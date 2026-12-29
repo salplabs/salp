@@ -310,12 +310,25 @@ export async function gpuEntity(
           }
         }
         if (b.poseVersion !== (m.poseVersion ?? frame)) {
-          device.queue.writeBuffer(b.pose, 0, m.pose as Float32Array<ArrayBuffer>)
+          const partial =
+            m.poseVersion === b.poseVersion + 1 &&
+            m.poseStart !== undefined &&
+            m.poseEnd !== undefined
+          const start = partial ? m.poseStart! : 0
+          device.queue.writeBuffer(
+            b.pose,
+            start * 4,
+            m.pose as Float32Array<ArrayBuffer>,
+            start,
+            (partial ? m.poseEnd! : m.pose.length) - start
+          )
           b.poseVersion = m.poseVersion ?? frame
         }
         if (b.stateVersion !== (m.stateVersion ?? frame)) {
           b.bytes.set(m.visibility)
-          device.queue.writeBuffer(b.state, 0, b.bytes)
+          const partial = m.stateVersion === b.stateVersion + 1 && m.stateSlot !== undefined
+          const start = partial ? m.stateSlot! & ~3 : 0
+          device.queue.writeBuffer(b.state, start, b.bytes, start, partial ? 4 : b.bytes.length)
           b.stateVersion = m.stateVersion ?? frame
         }
         let slot = slots[i]

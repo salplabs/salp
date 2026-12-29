@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 /**
  * Rigid skinning: every vertex belongs to exactly one bone, so the shader
  * reads one bone index and one matrix per vertex. Three RGBA texels hold the affine transform, one byte the visibility.
@@ -31,6 +32,9 @@ export class RigPose {
   readonly boneCount: number
   readonly matrices: Float32Array<ArrayBuffer>
   readonly visibility: Uint8Array<ArrayBuffer>
+  poseStart = 0
+  poseEnd = 0
+  stateSlot = 0
   stateVersion = 0
   private readonly inverseBind: Float64Array
   private readonly scratch = new Matrix4()
@@ -83,6 +87,7 @@ export class RigPose {
 
   /** Replace a bone's inverse bind matrix after a bind-pose edit. */
   setInverseBind(bone: number, matrix: ArrayLike<number>) {
+    if (this.root instanceof Skeleton && !this.root.external) this.root.world.add(bone)
     packAffine(this.inverseBind, bone * POSE_FLOATS, matrix)
   }
 
@@ -94,12 +99,13 @@ export class RigPose {
   setVisible(bone: number, visible: boolean): boolean {
     if (bone < 0 || bone >= this.boneCount || this.isVisible(bone) === visible) return false
     this.visibility[bone] = visible ? 255 : 0
+    this.stateSlot = bone
     this.stateVersion++
     return true
   }
 
   /**
-   * Recompute every skin matrix from the bones' world matrices, relative to
+   * Recompute changed skin matrices from the bones' world matrices, relative to
    * the rig's root, at most once per rendered frame (`frame`, the renderer's
    * frame counter); without one, always.
    */
@@ -118,15 +124,25 @@ export class RigPose {
     if (!identity) this.meshInverse.copy(root).invert()
     const data = this.matrices
     const scratch = this.scratch
-    let changed = false
-    for (let bone = 0; bone < this.boneCount; bone++) {
+    const dirty = this.root instanceof Skeleton && !this.root.external ? this.root.world : undefined
+    const count = dirty?.count ?? this.boneCount
+    let first = this.boneCount,
+      end = 0
+    for (let i = 0; i < count; i++) {
+      const bone = dirty ? dirty.indices[i]! : i
       const world = this.bones[bone]!.matrixWorld
       const elems = identity
         ? world.elements
         : scratch.multiplyMatrices(this.meshInverse, world).elements
-      if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) changed = true
+      if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) {
+        if (bone < first) first = bone
+        if (bone >= end) end = bone + 1
+      }
     }
-    if (changed) {
+    dirty?.clear()
+    if (end) {
+      this.poseStart = first * POSE_FLOATS
+      this.poseEnd = end * POSE_FLOATS
       this.version++
     }
   }

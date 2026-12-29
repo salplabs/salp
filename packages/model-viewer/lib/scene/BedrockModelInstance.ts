@@ -1,3 +1,4 @@
+import { Skeleton } from './skeleton'
 import {
   Bone,
   Box3,
@@ -129,7 +130,7 @@ function appendUpdateRange(attribute: BufferAttribute, start: number, count: num
  * bone writes one texel instead of rebuilding meshes.
  */
 export class BedrockModelInstance {
-  readonly root = new Group()
+  readonly root: Group
   private compiled: CompiledBedrockGeometry
   private resolver: BedrockMaterialResolver
   private mesh: RigidMesh | null = null
@@ -167,6 +168,8 @@ export class BedrockModelInstance {
     this.resolver = resolver
     this.compiled = isCompiledGeometry(source) ? source : compileBedrockGeometry(source)
     this.hiddenBoneIndices = new Uint8Array(this.compiled.bones.length)
+    this.root =
+      this.compiled.bones.length >= 128 ? new Skeleton(this.compiled.bones.length) : new Group()
     this.root.name = isCompiledGeometry(source)
       ? 'bedrock-model'
       : (source.description?.identifier ?? 'bedrock-model')
@@ -722,7 +725,10 @@ export class BedrockModelInstance {
 
   private setupSkeleton() {
     this.bones = this.compiled.bones.map(entry => {
-      const bone = new Bone()
+      const bone =
+        this.root instanceof Skeleton && !this.root.ready
+          ? this.root.joints[entry.index]!
+          : new Bone()
       bone.name = `#pivot.${entry.name}`
       bone.rotation.order = 'ZYX'
       return bone
@@ -843,6 +849,7 @@ export class BedrockModelInstance {
     this.mesh = null
     this.geometry = null
     this.ranges = null
+    if (this.root instanceof Skeleton && this.bones.length) this.root.retire()
     for (const bone of this.bones) bone.removeFromParent()
     this.bones = []
     this.rig = null

@@ -19,6 +19,11 @@ export interface EntityMesh {
   uvs: Float32Array
   bones: Uint16Array
   indices: Uint32Array
+  /** Float lanes changed in this revision. Consumers skipping a revision
+   * must replace the entire stream. */
+  poseStart?: number
+  poseEnd?: number
+  stateSlot?: number
   poseVersion?: number
   stateVersion?: number
   pose: Float32Array

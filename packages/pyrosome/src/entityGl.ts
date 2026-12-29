@@ -266,22 +266,62 @@ export function glEntity(
           }
           gl.activeTexture(gl.TEXTURE4)
           gl.bindTexture(gl.TEXTURE_2D, obj.pose)
-          if (obj.poseVersion !== (m.poseVersion ?? frame))
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, obj.pw, obj.ph, gl.RGBA, gl.FLOAT, m.pose)
+          if (obj.poseVersion !== (m.poseVersion ?? frame)) {
+            const first = (m.poseStart ?? 0) / 4,
+              end = (m.poseEnd ?? 0) / 4
+            if (
+              obj.poseVersion >= 0 &&
+              m.poseVersion === obj.poseVersion + 1 &&
+              end > first &&
+              first >> 12 === (end - 1) >> 12
+            )
+              gl.texSubImage2D(
+                gl.TEXTURE_2D,
+                0,
+                first & 4095,
+                first >> 12,
+                end - first,
+                1,
+                gl.RGBA,
+                gl.FLOAT,
+                m.pose,
+                first * 4
+              )
+            else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, obj.pw, obj.ph, gl.RGBA, gl.FLOAT, m.pose)
+          }
           gl.activeTexture(gl.TEXTURE5)
           gl.bindTexture(gl.TEXTURE_2D, obj.visibility)
-          if (obj.stateVersion !== (m.stateVersion ?? frame))
-            gl.texSubImage2D(
-              gl.TEXTURE_2D,
-              0,
-              0,
-              0,
-              obj.sw,
-              obj.sh,
-              gl.RED,
-              gl.UNSIGNED_BYTE,
-              m.visibility
+          if (obj.stateVersion !== (m.stateVersion ?? frame)) {
+            if (
+              obj.stateVersion >= 0 &&
+              m.stateVersion === obj.stateVersion + 1 &&
+              m.stateSlot !== undefined
             )
+              gl.texSubImage2D(
+                gl.TEXTURE_2D,
+                0,
+                m.stateSlot & 4095,
+                m.stateSlot >> 12,
+                1,
+                1,
+                gl.RED,
+                gl.UNSIGNED_BYTE,
+                m.visibility,
+                m.stateSlot
+              )
+            else
+              gl.texSubImage2D(
+                gl.TEXTURE_2D,
+                0,
+                0,
+                0,
+                obj.sw,
+                obj.sh,
+                gl.RED,
+                gl.UNSIGNED_BYTE,
+                m.visibility
+              )
+          }
           obj.poseVersion = m.poseVersion ?? frame
           obj.stateVersion = m.stateVersion ?? frame
         }

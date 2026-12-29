@@ -129,7 +129,8 @@ window.install = install
 window.stress = async function (backend, kind, n, frames, aa = false, recover = false) {
   const combined = kind === 'combined',
     crowd = kind === 'crowd',
-    model = combined || crowd || kind === 'model'
+    sparse = kind === 'sparse',
+    model = combined || sparse || crowd || kind === 'model'
   const target = canvas(),
     worldCanvas = canvas(),
     views = [],
@@ -159,7 +160,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   if (world) views.push(worldCanvas)
   const sprites = combined || kind === 'particles' ? particles(n) : undefined
   if (model) {
-    const per = crowd ? 16 : 50
+    const per = crowd ? 16 : sparse ? 8 : 50
     for (let i = 0; i < n; i += per) {
       const name = 'b' + i,
         cubes = []
@@ -193,8 +194,9 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const t = i * 0.025
     camera.position.set(Math.sin(t) * 20, 0, 125)
     camera.lookAt(0, 0, 0)
-    for (let j = 0; j < bones.length; j++) bones[j].rotation.y = 0.1 * Math.sin(t + j)
-    if (model && !crowd) {
+    if (sparse) bones[64].rotation.y = t
+    else for (let j = 0; j < bones.length; j++) bones[j].rotation.y = 0.1 * Math.sin(t + j)
+    if (model && !crowd && !sparse) {
       source.bones[0].cubes[0].origin[0] = -100 + Math.sin(t)
       rigs[0].updateGeometry(source, changed)
       texture.image.data[0] = i & 255
