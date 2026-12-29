@@ -208,8 +208,7 @@ export default defineConfig(({ mode, command }) => ({
       '@tauri-apps/api/core',
       '@tauri-apps/api/event',
       '@tauri-apps/api/window',
-      'three',
-      'three/examples/jsm/controls/OrbitControls.js'
+      'three'
     ]
   }
 }))

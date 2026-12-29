@@ -16,6 +16,7 @@
     ".": "./lib/main.ts",
     "./core": "./lib/core/index.ts",
     "./three": "./lib/three/index.ts",
+    "./orbit": "./lib/viewportOrbit.ts",
     "./editor": "./lib/editor/index.ts"
   },
   "scripts": {

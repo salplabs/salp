@@ -14,11 +14,10 @@ import type {
   Group,
   PerspectiveCamera,
   Scene,
-  Camera,
   Object3DEventMap,
   OrthographicCamera
 } from 'three'
-import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewBinding } from '../../studio/runtime/featureRuntime'
@@ -39,7 +38,7 @@ type Context = {
   renderer: ParticleViewport | null
   scene: Scene<Object3DEventMap> | null
   camera: PerspectiveCamera | OrthographicCamera | null
-  controls: OrbitControls<Camera> | null
+  controls: ViewportOrbit | null
   disposeRuntime: (releaseViewport?: boolean) => void
   loading: StudioCell<boolean>
   error: StudioCell<string | null>
@@ -139,7 +138,7 @@ export function createParticlePreviewMount(bindings: Context) {
       const [assets, three, controlsModule, document] = await Promise.all([
         resolveParticleAssets(context, bindings.props.path),
         import('~/shared/preview/scenePrimitives'),
-        import('three/examples/jsm/controls/OrbitControls.js'),
+        import('@salpland/model-viewer/orbit'),
         bindings.readParticleDocument(context)
       ])
       if (!bindings.runtimeSession.isCurrent(generation)) return
@@ -188,7 +187,7 @@ export function createParticlePreviewMount(bindings: Context) {
             4 * BEDROCK_MODEL_UNITS_PER_BLOCK
           )
         }
-        bindings.controls = new controlsModule.OrbitControls(bindings.camera, canvas)
+        bindings.controls = new controlsModule.ViewportOrbit(bindings.camera, canvas)
         bindings.controls.enableDamping = true
         if (restoreCamera) bindings.controls.target.set(...restoreCamera.target)
         else bindings.controls.target.set(0, 0, 0)
@@ -292,7 +291,7 @@ export function createParticlePreviewMount(bindings: Context) {
           ? Math.min(0.1, Math.max(0, (now - bindings.lastFrame) / 1000))
           : 0
         bindings.lastFrame = now
-        bindings.controls.update()
+        bindings.controls.step(delta)
         const q = bindings.camera.quaternion
         const previous = bindings.cameraQuaternion[0]()
         if (

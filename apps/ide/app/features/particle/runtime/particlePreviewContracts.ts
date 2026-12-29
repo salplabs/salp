@@ -10,7 +10,7 @@ import type { ParticlePreviewSettings } from '../types'
 import type { ParticleStageEntity } from './particleStageEntity'
 
 export type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
-export type OrbitControlsModule = typeof import('three/examples/jsm/controls/OrbitControls.js')
+export type ViewportOrbitModule = typeof import('@salpland/model-viewer/orbit')
 export type CameraSnapshot = {
   path: string
   position: [number, number, number]

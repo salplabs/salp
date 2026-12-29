@@ -5,15 +5,8 @@ import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
 import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer/three'
-import type {
-  Box3,
-  OrthographicCamera,
-  PerspectiveCamera,
-  Camera,
-  Group,
-  Object3DEventMap
-} from 'three'
-import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { Box3, OrthographicCamera, PerspectiveCamera, Group, Object3DEventMap } from 'three'
+import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
 import { createParticleGuides, disposeParticleGuides } from '../particleStageGuides'
@@ -22,7 +15,7 @@ import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePrevie
 
 type Context = {
   camera: PerspectiveCamera | OrthographicCamera | null
-  controls: OrbitControls<Camera> | null
+  controls: ViewportOrbit | null
   cameraSnapshot: CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
   cameraView: StudioCell<PreviewCameraView>

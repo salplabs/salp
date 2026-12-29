@@ -28,14 +28,17 @@ vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const Renderer = mockParticleRenderer(counts, 'rendererDispose')
   return { openParticleViewport: async () => new Renderer() }
 })
-vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
+vi.mock('@salpland/model-viewer/orbit', async () => {
   const { Vector3 } = await import('three')
   return {
-    OrbitControls: class {
+    ViewportOrbit: class {
       target = new Vector3()
       enableDamping = false
       constructor(public object: import('three').Camera) {
         counts.controls++
+      }
+      step() {
+        this.update()
       }
       update() {
         playback.direction = this.object.position.clone().sub(this.target).normalize().toArray()

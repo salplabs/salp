@@ -17,7 +17,7 @@ import { createParticlePicking } from './particlePicking'
 import { createParticlePreviewCamera } from './particlePreviewCamera'
 import type {
   CameraSnapshot,
-  OrbitControlsModule,
+  ViewportOrbitModule,
   ParticlePreviewPanelProps,
   ThreeModule
 } from './particlePreviewContracts'
@@ -59,7 +59,7 @@ export function createParticlePreviewPanel(
   const runtimeSession = features.preview(() => props.previewResource)
   const runtime = runtimeSession.snapshot
   let renderer: ParticleViewport | null = null
-  let controls: InstanceType<OrbitControlsModule['OrbitControls']> | null = null
+  let controls: InstanceType<ViewportOrbitModule['ViewportOrbit']> | null = null
   let scene: InstanceType<ThreeModule['Scene']> | null = null
   let camera:
     | InstanceType<ThreeModule['PerspectiveCamera']>

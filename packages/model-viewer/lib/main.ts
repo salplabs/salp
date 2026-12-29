@@ -2,7 +2,6 @@ import { openEntityCapture } from './three/entityCapture'
 import { EditorMarkers } from './three/editorMarkers'
 import { CAMERA_VIEW_DIRECTIONS } from './three/directions'
 import {
-  AmbientLight,
   Box3,
   BoxHelper,
   BoxGeometry,
@@ -29,7 +28,7 @@ import {
   Vector2,
   Vector3
 } from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { ViewportOrbit } from './viewportOrbit'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { configureBedrockTransformHandles } from './bedrockTransformHandles'
 import {
@@ -379,7 +378,7 @@ export class ModelEditorViewport {
   protected hoverFrame: number | null = null
   protected onHover?: (hit: ModelViewerHit | null) => void
   protected renderingRequested = false
-  protected controls: OrbitControls
+  protected controls: ViewportOrbit
   protected transformControls: TransformControls
   protected selectionHelper?: BoxHelper
   protected pivotMarker?: Mesh
@@ -480,10 +479,14 @@ export class ModelEditorViewport {
     // changes only the frustum, never the camera distance.
     this.orthographicCamera = new OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
     this.camera = this.perspectiveCamera
-    this.controls = new OrbitControls(this.camera, canvasElement)
+    this.controls = new ViewportOrbit(
+      this.camera,
+      canvasElement,
+      this.onControlsChange,
+      this.onControlsStart
+    )
     this.scene = new Scene()
     this.scene.matrixWorldAutoUpdate = false
-    this.scene.add(new AmbientLight(0xffffff))
     this.model = new Model(modelData, texturePath, options.materialContext)
     this.modelStage.name = '#model-stage'
     this.modelStage.matrixAutoUpdate = false
@@ -503,7 +506,7 @@ export class ModelEditorViewport {
       if (this.dragging) this.scheduleLiveTransform()
     })
     // TransformControls dispatches mouseDown/mouseUp. Listening
-    // to these events keeps OrbitControls out of the way while an axis handle is
+    // to these events keeps ViewportOrbit out of the way while an axis handle is
     // active and lets the UI consume the following click as a gizmo interaction.
     this.transformControls.addEventListener('mouseDown', () => {
       this.transformInteractionPending = true
@@ -530,9 +533,6 @@ export class ModelEditorViewport {
     this.scene.add(this.transformControls.getHelper())
 
     if (this.ownsWindowSize) window.addEventListener('resize', this.onWindowResize)
-    this.controls.addEventListener('change', this.onControlsChange)
-    // Any manual orbit/pan/zoom cancels a running view transition.
-    this.controls.addEventListener('start', this.onControlsStart)
     canvasElement.addEventListener('pointerdown', this.onResizePointerDown, true)
     canvasElement.addEventListener('pointermove', this.onCanvasPointerMove)
     canvasElement.addEventListener('pointerleave', this.onCanvasPointerLeave)
@@ -560,7 +560,6 @@ export class ModelEditorViewport {
     this.lastRenderTime = now
 
     this.stepCameraTween(now)
-    this.controls.update()
     if (checkShouldTick && this.model.shouldTick) this.model.tick(elapsedSeconds)
     const { particleRuntime, entityParticleRuntime } = this.model.animator
     if (particleRuntime || entityParticleRuntime) {
@@ -801,8 +800,6 @@ export class ModelEditorViewport {
       this.rafId = null
     }
     if (this.ownsWindowSize) window.removeEventListener('resize', this.onWindowResize)
-    this.controls.removeEventListener('change', this.onControlsChange)
-    this.controls.removeEventListener('start', this.onControlsStart)
     this.canvasElement.removeEventListener('pointermove', this.onCanvasPointerMove)
     this.canvasElement.removeEventListener('pointerleave', this.onCanvasPointerLeave)
     this.canvasElement.removeEventListener('pointerdown', this.onResizePointerDown, true)
