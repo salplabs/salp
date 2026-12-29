@@ -125,9 +125,8 @@ function fixture(
       safely: vi.fn(),
       commandBridge: { state: {} },
       explorerBridge: { state: null },
-      sidebarBridge: { state: null },
       workflows: { requests: () => [] },
-      panels: { state: null },
+      panels: null,
       editorBridge: { state: editorSnapshot },
       outputContent: null,
       notices: { state: null }

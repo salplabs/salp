@@ -113,7 +113,7 @@ function setup(value: ExplorerSnapshot) {
     const [state, changeState] = createSignal(value)
     setState = changeState
     return (
-      <SolidSidebarProvider state={null}>
+      <SolidSidebarProvider request={null}>
         <SolidExplorer state={state()} commands={actions} />
       </SolidSidebarProvider>
     )
@@ -278,7 +278,7 @@ describe('native Solid Explorer', () => {
           purgeExplorerTrash: actions.purgeTrash
         }
         return (
-          <SolidSidebarProvider state={null}>
+          <SolidSidebarProvider request={null}>
             <SolidExplorer state={state()} commands={api} />
           </SolidSidebarProvider>
         )

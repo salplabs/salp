@@ -1,6 +1,5 @@
 import { createSignal } from '@solidjs/signals'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
-import type { SidebarServices } from '../sidebar/contracts'
 import type {
   WorkbenchCommands,
   WorkbenchHostController,
@@ -107,7 +106,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
     )
   ) as WorkbenchState
   let activeCommands: WorkbenchCommands | null = null
-  let activeSidebarServices: SidebarServices | null = null
   let activeServices: WorkbenchSessionServices = {}
   let uiExtensions: UiExtensionHost | null = null
   const call = <K extends keyof WorkbenchCommands>(
@@ -134,8 +132,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
     configureUiExtensions: runtime => {
       uiExtensions = runtime
     },
-    getSidebarServices: () => activeSidebarServices,
-    getPanelCommands: () => activeServices.panels ?? null,
     getEditorServices: () => activeServices.editor ?? null,
     getWindowServices: () => activeServices.windows ?? null,
     getAgentServices: () => activeServices.agent ?? null,
@@ -225,15 +221,13 @@ export function createWorkbenchHost(): WorkbenchHostController {
       windowControl: action => call('windowControl', action)
     },
     show: next => void setSource(() => next),
-    attach(commands, sidebarServices, services) {
+    attach(commands, services) {
       activeCommands = commands
-      activeSidebarServices = sidebarServices ?? null
       activeServices = services ?? {}
       setDetached(false)
       return () => {
         if (activeCommands !== commands) return
         activeCommands = null
-        activeSidebarServices = null
         activeServices = {}
         setDetached(true)
       }

@@ -18,9 +18,8 @@ import { useColorMode } from '~/composables/useColorMode'
 import { useToast } from '~/composables/useToast'
 import { useWorkbenchCommandBar } from '../commandBarBridge'
 import { useWorkbenchExplorer } from '../explorerBridge'
-import { useWorkbenchSidebar } from '../sidebarBridge'
 import { useWorkbenchWorkflows } from '../workflowBridge'
-import { useWorkbenchPanels } from '../panels'
+import { createPanels } from '../panels'
 import { createOutput } from '../output'
 import { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { WorkbenchHostController } from '../host'
@@ -40,7 +39,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   const colorMode = useColorMode()
   const toast = useToast()
   const notifications = useNativeNotifications(toast, reportError)
-  const sidebarBridge = useWorkbenchSidebar(sidebar.host)
   const workflows = useWorkbenchWorkflows({
     dirty: () => dialogs.dirtyRequest,
     setup: () => dialogs.setupRequest,
@@ -94,13 +92,13 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     })
   }
 
-  const panels = useWorkbenchPanels({
+  const panels = createPanels({
     uiExtensions: host.getUiExtensions?.(),
     host: sidebar.host,
     toast,
     agent: shell.agent,
     ownerRevision: () => editor.documents.activationRevision(),
-    activePanes: () => [sidebar.desktopPane, sidebar.secondaryPane, sidebar.mobilePane]
+    visible: () => [sidebar.desktopPane, sidebar.secondaryPane, sidebar.mobilePane]
   })
   const editorBridge = useWorkbenchEditorWorkspace()
   const { liveReload } = page
@@ -152,7 +150,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     explorerBridge,
     workflows,
     colorMode,
-    sidebarBridge,
     activeSidebarPane,
     panels,
     editorBridge,

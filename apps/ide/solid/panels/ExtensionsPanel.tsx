@@ -10,19 +10,49 @@ import {
   SidebarSection,
   SidebarSections,
   SidebarView,
-  Switch
+  Switch,
+  type SidebarAction
 } from '@salpland/ui'
+import type { Extensions } from '../runtime/panels/extensions'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { PanelLoading } from './PanelLoading'
 import { PanelTree } from './PanelTree'
-import type { ExtensionsPanelCommands, ExtensionsPanelSnapshot } from './contracts'
 
-export function ExtensionsPanel(props: {
-  state: ExtensionsPanelSnapshot
-  commands: ExtensionsPanelCommands
-}) {
+const SCOPES = [
+  { id: 'bundled', title: 'Built in', icon: 'globe', label: 'Built-in extensions', empty: '' },
+  {
+    id: 'workspace',
+    title: 'This Project',
+    icon: 'folder-cog',
+    label: 'Project extensions',
+    empty: 'No extensions in this project'
+  },
+  {
+    id: 'global',
+    title: 'Global',
+    icon: 'globe',
+    label: 'Global extensions',
+    empty: 'No global extensions'
+  }
+] as const
+
+export function ExtensionsPanel(props: { extensions: Extensions }) {
   let filter: HTMLInputElement | undefined
   useSidebarPanelFocus('extensions', () => filter?.focus({ preventScroll: true }))
+  const actions: SidebarAction[] = [
+    {
+      id: 'refresh',
+      label: 'Refresh Extensions',
+      icon: 'refresh-cw',
+      get loading() {
+        return props.extensions.loading()
+      },
+      get disabled() {
+        return props.extensions.busy() || !props.extensions.available()
+      },
+      run: () => props.extensions.refresh()
+    }
+  ]
   return (
     <SidebarView
       title="Extensions"
@@ -30,162 +60,124 @@ export function ExtensionsPanel(props: {
       eyebrow="Salp"
       description="Tools, themes and pack contributions"
       meta={
-        props.state.available && props.state.installedCount ? (
-          <span>{`${props.state.installedCount} installed`}</span>
-        ) : undefined
+        <Show when={props.extensions.available() && props.extensions.installedCount()}>
+          <span>{`${props.extensions.installedCount()} installed`}</span>
+        </Show>
       }
-      busy={props.state.loading}
-      actions={[
-        {
-          id: 'refresh',
-          label: 'Refresh Extensions',
-          icon: 'refresh-cw',
-          loading: props.state.loading,
-          disabled: props.state.busy || !props.state.available,
-          run: () => props.commands.refresh()
-        }
-      ]}
+      busy={props.extensions.loading()}
+      actions={actions}
       toolbar={
         <SidebarFilterInput
           label="Search installed extensions"
           placeholder="Search extensions"
-          value={props.state.filter}
-          onValueChange={value => props.commands.filter(value)}
+          value={props.extensions.filter()}
+          onValueChange={value => props.extensions.setFilter(value)}
           inputRef={element => {
             filter = element
           }}
         />
       }
     >
-      <Show when={props.state.error}>
-        <SidebarNotice tone="danger">{props.state.error}</SidebarNotice>
+      <Show when={props.extensions.error()}>
+        <SidebarNotice tone="danger">{props.extensions.error()}</SidebarNotice>
       </Show>
       <Show
-        when={props.state.installedCount > 0 || props.state.loading}
+        when={props.extensions.installedCount() > 0 || props.extensions.loading()}
         fallback={
           <Empty
             variant="sidebar"
             compact
             icon="puzzle"
-            title={props.state.filter ? 'No matching extensions' : 'No extensions installed'}
+            title={props.extensions.filter() ? 'No matching extensions' : 'No extensions installed'}
             description="Extensions add themes and data-only contributions. Place them in the global or project extension folder."
           />
         }
       >
         <SidebarSections storageKey="extensions">
-          <For
-            each={(['bundled', 'workspace', 'global'] as const).filter(
-              scope => scope !== 'bundled' || props.state.rows.some(row => row.scope === 'bundled')
-            )}
-          >
+          <For each={SCOPES}>
             {scope => (
-              <SidebarSection
-                id={scope}
-                title={
-                  scope === 'bundled'
-                    ? 'Built in'
-                    : scope === 'workspace'
-                      ? 'This Project'
-                      : 'Global'
-                }
-                icon={scope === 'workspace' ? 'folder-cog' : 'globe'}
-                count={props.state.rows.filter(row => row.scope === scope).length}
-              >
-                <Show
-                  when={props.state.rows.some(row => row.scope === scope)}
-                  fallback={
-                    props.state.loading && !props.state.installedCount ? (
-                      <PanelLoading label="Loading extensions" />
-                    ) : (
-                      <Empty
-                        variant="inline"
-                        title={
-                          props.state.filter
-                            ? 'No matching extensions'
-                            : scope === 'workspace'
-                              ? 'No extensions in this project'
-                              : 'No global extensions'
-                        }
-                      />
-                    )
-                  }
+              <Show when={scope.id !== 'bundled' || props.extensions.rows().bundled.length}>
+                <SidebarSection
+                  id={scope.id}
+                  title={scope.title}
+                  icon={scope.icon}
+                  count={props.extensions.rows()[scope.id].length}
                 >
-                  <PanelTree
-                    revision={props.state.revision}
-                    label={
-                      scope === 'bundled'
-                        ? 'Built-in extensions'
-                        : scope === 'workspace'
-                          ? 'Project extensions'
-                          : 'Global extensions'
+                  <Show
+                    when={props.extensions.rows()[scope.id].length}
+                    fallback={
+                      <Show
+                        when={props.extensions.installedCount() || !props.extensions.loading()}
+                        fallback={<PanelLoading label="Loading extensions" />}
+                      >
+                        <Empty
+                          variant="inline"
+                          title={props.extensions.filter() ? 'No matching extensions' : scope.empty}
+                        />
+                      </Show>
                     }
-                    items={props.state.rows.filter(row => row.scope === scope)}
-                    itemKey={row => row.key}
-                    rowHeight={52}
-                    typeAheadLabel={row => row.name}
-                    prepareMenu={key => props.commands.prepareMenu(key)}
-                    runMenu={id => props.commands.runMenu(id)}
-                    renderRow={context => (
-                      <SidebarMediaRow
-                        title={context.item.name}
-                        subtitle={context.item.description}
-                        icon={context.item.icon}
-                        selected={context.selected}
-                        focused={context.focused}
-                        muted={!context.item.enabled}
-                        badges={
-                          <>
-                            <Show when={context.item.version}>
-                              <span class="text-3xs text-[var(--salp-text-dimmed)]">
-                                {`v${context.item.version}`}
+                  >
+                    <PanelTree
+                      revision={props.extensions.revision()}
+                      label={scope.label}
+                      items={props.extensions.rows()[scope.id]}
+                      itemKey={row => row.key}
+                      rowHeight={52}
+                      typeAheadLabel={row => row.name}
+                      prepareMenu={key => props.extensions.rowMenu(key)}
+                      runMenu={id => props.extensions.runMenu(id)}
+                      renderRow={context => (
+                        <SidebarMediaRow
+                          title={context.item.name}
+                          subtitle={context.item.description}
+                          icon={context.item.icon}
+                          selected={context.selected}
+                          focused={context.focused}
+                          muted={!context.item.enabled}
+                          badges={
+                            <>
+                              <Show when={context.item.version}>
+                                <span class="text-3xs text-[var(--salp-text-dimmed)]">
+                                  {`v${context.item.version}`}
+                                </span>
+                              </Show>
+                              <Show when={context.item.errors.length}>
+                                <ExtensionErrors errors={context.item.errors} />
+                              </Show>
+                            </>
+                          }
+                          trailing={
+                            <Show when={context.item.controllable}>
+                              <span
+                                onMouseDown={event => event.stopPropagation()}
+                                onClick={event => event.stopPropagation()}
+                              >
+                                <Switch
+                                  size="xs"
+                                  ariaLabel={`${context.item.enabled ? 'Disable' : 'Enable'} ${context.item.name}`}
+                                  checked={context.item.enabled}
+                                  disabled={props.extensions.loading() || props.extensions.busy()}
+                                  onCheckedChange={enabled =>
+                                    props.extensions.enable(context.item.key, enabled)
+                                  }
+                                />
                               </span>
                             </Show>
-                            <Show when={context.item.errors.length}>
-                              <ExtensionErrors errors={context.item.errors} />
-                            </Show>
-                          </>
-                        }
-                        trailing={
-                          <Show when={context.item.valid && context.item.controllable !== false}>
-                            <span
-                              onMouseDown={event => event.stopPropagation()}
-                              onClick={event => event.stopPropagation()}
-                            >
-                              <Switch
-                                size="xs"
-                                ariaLabel={`${context.item.enabled ? 'Disable' : 'Enable'} ${context.item.name}`}
-                                checked={context.item.enabled}
-                                disabled={props.state.loading || props.state.busy}
-                                onCheckedChange={enabled =>
-                                  props.commands.enable(context.item.key, enabled)
-                                }
-                              />
-                            </span>
-                          </Show>
-                        }
-                      />
-                    )}
-                  />
-                </Show>
-              </SidebarSection>
+                          }
+                        />
+                      )}
+                    />
+                  </Show>
+                </SidebarSection>
+              </Show>
             )}
           </For>
         </SidebarSections>
       </Show>
       <ConfirmationDialog
-        ticket={
-          props.state.confirmation
-            ? {
-                id: props.state.confirmation.token,
-                title: 'Delete extension',
-                description: `Delete ${props.state.confirmation.name} and its files?`,
-                confirmLabel: 'Delete',
-                danger: true
-              }
-            : null
-        }
-        pending={props.state.busy}
-        onResolve={(token, confirmed) => props.commands.settleDelete(Number(token), confirmed)}
+        ticket={props.extensions.confirmation()}
+        pending={props.extensions.busy()}
+        onResolve={(id, confirmed) => props.extensions.settle(id, confirmed)}
       />
     </SidebarView>
   )

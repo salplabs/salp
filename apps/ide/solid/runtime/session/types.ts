@@ -8,9 +8,8 @@ import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import type { useColorMode } from '~/composables/useColorMode'
 import type { useWorkbenchCommandBar } from '../commandBarBridge'
 import type { useWorkbenchExplorer } from '../explorerBridge'
-import type { useWorkbenchSidebar } from '../sidebarBridge'
 import type { useWorkbenchWorkflows } from '../workflowBridge'
-import type { useWorkbenchPanels } from '../panels'
+import type { Panels } from '../panels'
 import type { Output } from '../output'
 import type { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { WorkbenchHostController } from '../host'
@@ -26,9 +25,8 @@ export type SessionContext = {
   host: WorkbenchHostController
   commandBridge: ReturnType<typeof useWorkbenchCommandBar>
   explorerBridge: ReturnType<typeof useWorkbenchExplorer>
-  sidebarBridge: ReturnType<typeof useWorkbenchSidebar>
   workflows: ReturnType<typeof useWorkbenchWorkflows>
-  panels: ReturnType<typeof useWorkbenchPanels>
+  panels: Panels
   outputContent: Output
   editorBridge: ReturnType<typeof useWorkbenchEditorWorkspace>
   colorMode: ReturnType<typeof useColorMode>

@@ -16,7 +16,7 @@ export function NativeSidebarPanels(props: {
   outlets: WorkbenchOutlets
 }) {
   const workspaceKey = () =>
-    props.state.sidebar?.hasProject ? (props.state.sidebar.projectKey ?? null) : null
+    props.state.sidebar?.fs ? (props.state.sidebar.projectKey ?? null) : null
   useLocalPanelDraft({
     scope: workspaceKey,
     epoch: () => props.state.explorer?.revision ?? 0,
@@ -83,22 +83,8 @@ export function NativeSidebarPanels(props: {
       <For each={PANES}>
         {pane => (
           <Portal mount={mount(pane)}>
-            <Show
-              when={
-                mounted(pane) &&
-                props.state.panels &&
-                props.state.ready &&
-                props.host.getPanelCommands?.()
-              }
-            >
-              {commands => (
-                <NativePanels
-                  pane={pane}
-                  workspaceKey={workspaceKey()}
-                  state={props.state.panels!}
-                  commands={commands()}
-                />
-              )}
+            <Show when={mounted(pane) && props.state.ready && props.state.panels}>
+              {panels => <NativePanels pane={pane} panels={panels()} />}
             </Show>
           </Portal>
         )}

@@ -108,51 +108,21 @@ test('commands return synchronous menu data and drag paths without copying their
   assert.equal(host.commands.beginExplorerDrag('file:one', []), null)
 })
 
-test('sidebar services follow the current session and detach readiness without clearing newer services', () => {
+test('editor services belong only to the current attached session', () => {
   const host = createWorkbenchHost()
-  assert.equal(host.getSidebarServices(), null)
-  const first = { getGit: () => ({ session: 'first' }) }
-  const second = { getGit: () => ({ session: 'second' }) }
-  const stopFirst = host.attach({}, first)
-  host.show({ ...initialWorkbenchState(), ready: true })
-  flush()
-  assert.equal(host.getSidebarServices(), first)
-  const stopSecond = host.attach({}, second)
-  stopFirst()
-  assert.equal(host.getSidebarServices(), second)
-  assert.equal(host.state.ready, true)
-  let disposed = false
-  const ready = follow(() => {
-    disposed = !host.state.ready && host.getSidebarServices() === null
-  })
-  stopSecond()
-  flush()
-  ready.stop()
-  assert.equal(disposed, true)
-  assert.equal(host.getSidebarServices(), null)
-  stopSecond()
-  assert.equal(host.getSidebarServices(), null)
-})
-
-test('native panel and editor services belong only to the current attached session', () => {
-  const host = createWorkbenchHost()
-  assert.equal(host.getPanelCommands(), null)
   assert.equal(host.getEditorServices(), null)
-  const first = { panels: { session: 'first' }, editor: { session: 'first' } }
-  const second = { panels: { session: 'second' }, editor: { session: 'second' } }
-  const detachFirst = host.attach({}, undefined, first)
-  assert.equal(host.getPanelCommands(), first.panels)
+  const first = { editor: { session: 'first' } }
+  const second = { editor: { session: 'second' } }
+  const detachFirst = host.attach({}, first)
   assert.equal(host.getEditorServices(), first.editor)
-  const detachSecond = host.attach({}, undefined, second)
+  const detachSecond = host.attach({}, second)
   host.show({ ...initialWorkbenchState(), ready: true })
   flush()
   detachFirst()
-  assert.equal(host.getPanelCommands(), second.panels)
   assert.equal(host.getEditorServices(), second.editor)
   let fullyDetached = false
   const ready = follow(() => {
-    fullyDetached =
-      !host.state.ready && host.getPanelCommands() === null && host.getEditorServices() === null
+    fullyDetached = !host.state.ready && host.getEditorServices() === null
   })
   detachSecond()
   flush()

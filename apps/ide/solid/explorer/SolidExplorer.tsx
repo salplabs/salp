@@ -2,7 +2,6 @@ import { createMemo, For, Show } from 'solid-js'
 import { Empty, SidebarSections, SidebarView, SidebarViewChip } from '@salpland/ui'
 import { ProjectIcon } from '../library/ProjectCard'
 import type { WorkbenchProject } from '../runtime/host'
-import { useSolidSidebarHost } from '../sidebar/SidebarContext'
 import type { SolidExplorerProps } from './types'
 import { OpenEditors } from './OpenEditors'
 import { SavedGroups } from './SavedGroups'
@@ -11,8 +10,7 @@ import { ExplorerFiles } from './ExplorerFiles'
 /** Native Explorer presentation; each section owns its interaction lifecycle. */
 /** `project` carries the loaded pack icon so the header matches the title bar and library. */
 export function SolidExplorer(props: SolidExplorerProps & { project?: WorkbenchProject | null }) {
-  const sidebar = useSolidSidebarHost()
-  const name = () => sidebar.state?.projectName || props.state.projectName || 'File Explorer'
+  const name = () => props.state.projectName || 'File Explorer'
   // Root pack folders carry a pack accent; they double as a glanceable summary of what the project contains.
   let lastPacks: readonly { key: string; name: string; color: string }[] = []
   const packs = createMemo(() => {

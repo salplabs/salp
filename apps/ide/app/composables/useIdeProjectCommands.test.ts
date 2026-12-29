@@ -21,7 +21,7 @@ import { useIdeDocumentPersistence } from './useIdeDocumentPersistence'
 import { useIdeProjectCommands } from './useIdeProjectCommands'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
 import { useIdeSidebarHost } from './useIdeSidebarHost'
-import { useSearchPanel } from '../../solid/runtime/panels/search'
+import { createSearch } from '../../solid/runtime/panels/search'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createToastQueue } from './useToast'
 import { useNativeNotifications } from '../../solid/runtime/notificationBridge'
@@ -1108,8 +1108,16 @@ function searchPanel(f: ReturnType<typeof setup>) {
       replace: f.commands.onProjectReplace
     } as never)
   )!
-  return f.scope.run(() => useSearchPanel({ host, toast: f.toast }))!
+  return f.scope.run(() => createSearch({ host, toast: f.toast }))!
 }
+
+const shown = (panel: ReturnType<typeof searchPanel>) => ({
+  ...panel.settings,
+  searched: panel.searched(),
+  loading: panel.loading(),
+  error: panel.error(),
+  rows: panel.rows()
+})
 
 it.each(['resolve', 'reject'] as const)(
   'keeps Search cleared after its pending query later %ss',
@@ -1126,12 +1134,12 @@ it.each(['resolve', 'reject'] as const)(
     )
     const panel = searchPanel(f)
     try {
-      panel.commands.update({ query: 'old' })
-      panel.commands.search()
+      panel.update({ query: 'old' })
+      panel.search()
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-      panel.commands.clear()
+      panel.clear()
       await whenSettled()
-      expect(panel.state).toMatchObject({
+      expect(shown(panel)).toMatchObject({
         query: '',
         searched: false,
         loading: false,
@@ -1145,7 +1153,7 @@ it.each(['resolve', 'reject'] as const)(
       else fail(new Error('Old search failed'))
       await Promise.resolve()
       await whenSettled()
-      expect(panel.state).toMatchObject({
+      expect(shown(panel)).toMatchObject({
         query: '',
         searched: false,
         loading: false,
@@ -1182,17 +1190,17 @@ it('keeps a new Search pending when Clear and a new query arrive before publicat
     )
   const panel = searchPanel(f)
   try {
-    panel.commands.update({ query: 'old' })
-    panel.commands.search()
+    panel.update({ query: 'old' })
+    panel.search()
     await vi.waitFor(() => expect(finishOld).toBeTypeOf('function'))
-    panel.commands.clear()
-    panel.commands.update({ query: 'latest' })
-    panel.commands.search()
+    panel.clear()
+    panel.update({ query: 'latest' })
+    panel.search()
     await vi.waitFor(() => expect(finishNew).toBeTypeOf('function'))
     finishOld([{ path: 'RP/old.json' }] as never[])
     await Promise.resolve()
     await whenSettled()
-    expect(panel.state).toMatchObject({
+    expect(shown(panel)).toMatchObject({
       query: 'latest',
       searched: true,
       loading: true,
@@ -1202,8 +1210,8 @@ it('keeps a new Search pending when Clear and a new query arrive before publicat
     finishNew([
       { path: 'RP/latest.json', line: 1, column: 1, endColumn: 7, preview: 'latest content' }
     ] as never[])
-    await vi.waitFor(() => expect(panel.state.loading).toBe(false))
-    expect(panel.state.rows.map(row => row.key)).toEqual([
+    await vi.waitFor(() => expect(panel.loading()).toBe(false))
+    expect(panel.rows().map(row => row.key)).toEqual([
       'f:RP/latest.json',
       'm:RP/latest.json\u00001\u00001'
     ])
@@ -1266,14 +1274,14 @@ it('keeps accepted results and responsive controls while the next native Search 
           reject = fail
         })
     )
-    panel.commands.update({ query: 'next' })
-    panel.commands.search()
+    panel.update({ query: 'next' })
+    panel.search()
     await vi.waitFor(() => expect(reject).toBeTypeOf('function'))
     // A deferred read keeps both the prior result and independently committed
     // search controls available instead of holding the whole sidebar update.
-    panel.commands.update({ replacement: 'editable while searching', showReplace: true })
+    panel.update({ replacement: 'editable while searching', showReplace: true })
     await whenSettled()
-    expect(panel.state).toMatchObject({
+    expect(shown(panel)).toMatchObject({
       query: 'next',
       replacement: 'editable while searching',
       showReplace: true,
@@ -1282,15 +1290,15 @@ it('keeps accepted results and responsive controls while the next native Search 
     })
     expect(f.commands.searchMatches()).toBe(accepted)
     reject(new Error('Search index unavailable'))
-    await vi.waitFor(() => expect(panel.state.error).toBe('Search index unavailable'))
-    expect(panel.state).toMatchObject({ loading: false, rows: [] })
+    await vi.waitFor(() => expect(panel.error()).toBe('Search index unavailable'))
+    expect(shown(panel)).toMatchObject({ loading: false, rows: [] })
     const recovered = [
       { path: 'RP/next.json', line: 1, column: 1, endColumn: 5, preview: 'next content' }
     ]
     f.search.find.mockResolvedValueOnce(recovered as never[])
-    panel.commands.search()
+    panel.search()
     await vi.waitFor(() => expect(f.commands.searchMatches()).toBe(recovered))
-    expect(panel.state).toMatchObject({ loading: false, error: null, query: 'next' })
+    expect(shown(panel)).toMatchObject({ loading: false, error: null, query: 'next' })
     expect(
       capture.events.filter(event =>
         [

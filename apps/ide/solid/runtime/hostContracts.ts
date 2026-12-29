@@ -8,10 +8,10 @@ import type { WorkspaceNoticeAction, WorkspaceNoticesSnapshot } from '../notices
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
 import type { NativeWindowServices } from '../windows/contracts'
 import type { Output } from './output'
-import type { NativePanelsCommands, NativePanelsSnapshot } from '../panels/contracts'
+import type { Panels } from './panels'
 import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
-import type { SidebarHostSnapshot, SidebarServices } from '../sidebar/contracts'
+import type { SidebarHost } from '../../app/shared/sidebarHost'
 import type { ExplorerSnapshot, ExplorerCommands } from '../explorer/contracts'
 import type { WorkflowChoice, WorkflowRequest } from '../workflows/contracts'
 export type WorkbenchNavigationItem = IdeNavigationItem
@@ -91,10 +91,10 @@ export type WorkbenchState = {
     mobileViewport: boolean
   }
   commandBar: WorkbenchCommandBarSnapshot
-  sidebar: SidebarHostSnapshot | null
+  sidebar: SidebarHost | null
   workflows: WorkflowRequest[]
   explorer: ExplorerSnapshot | null
-  panels: NativePanelsSnapshot | null
+  panels: Panels | null
   outputContent: Output | null
   editor: EditorWorkspaceSnapshot | null
   menus: WorkbenchMenuGroup[]
@@ -192,8 +192,6 @@ export type WorkbenchHost = {
   /** Reads the session directly, so whoever reads a field follows that field alone. */
   readonly state: WorkbenchState
   commands: WorkbenchCommands
-  getSidebarServices?(): SidebarServices | null
-  getPanelCommands?(): NativePanelsCommands | null
   getEditorServices?(): EditorWorkspaceServices | null
   getWindowServices?(): NativeWindowServices | null
   getNotificationServices?(): NotificationServices | null
@@ -205,7 +203,6 @@ export type WorkbenchSessionServices = {
   notifications?: NotificationServices
   agent?: AgentServices
   windows?: NativeWindowServices
-  panels?: NativePanelsCommands
   editor?: EditorWorkspaceServices
 }
 
@@ -214,9 +211,5 @@ export type WorkbenchHostController = WorkbenchHost & {
   configureUiExtensions?(runtime: UiExtensionHost): void
   /** Has `state` read from here on. */
   show(state: WorkbenchState): void
-  attach(
-    commands: WorkbenchCommands,
-    sidebarServices?: SidebarServices,
-    services?: WorkbenchSessionServices
-  ): () => void
+  attach(commands: WorkbenchCommands, services?: WorkbenchSessionServices): () => void
 }
