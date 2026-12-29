@@ -121,6 +121,7 @@ await servePage(root, async url => {
               rate,
               spec,
               open: result.open,
+              opening: result.opening,
               before: result.before,
               after: result.after,
               stats,
@@ -142,6 +143,7 @@ await servePage(root, async url => {
                 (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000)
               )
                 failures.push('blend sort')
+              if (stats.controller?.[1] > 0.5) failures.push('controller evaluation')
               if (stats.cpu[1] > 4) failures.push('CPU')
               if (!stats.gpu || stats.gpu[1] > 6) failures.push('GPU')
               if (failures.length) {

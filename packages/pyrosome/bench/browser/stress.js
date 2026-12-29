@@ -1,5 +1,10 @@
 import { install, meters, destroyDevice } from './meters'
 import { Scene, PerspectiveCamera } from '../../../scene/src/index'
+import { compileBedrockGeometryAsync } from '../../../model-viewer/lib/core/compileAsync'
+import {
+  BoneColumns,
+  RenderControllerRuntime
+} from '../../../model-viewer/lib/Animations/renderControllers'
 import { BedrockModelInstance } from '../../../model-viewer/lib/scene/BedrockModelInstance'
 import { ViewportRenderer } from '../../../model-viewer/lib/scene/viewportRenderer'
 import { createEntityTextureMaterial } from '../../../model-viewer/lib/entityTextureMaterial'
@@ -130,7 +135,8 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   const combined = kind === 'combined',
     crowd = kind === 'crowd',
     sparse = kind === 'sparse',
-    model = combined || sparse || crowd || kind === 'model'
+    worker = kind === 'worker',
+    model = combined || sparse || crowd || worker || kind === 'model'
   const target = canvas(),
     worldCanvas = canvas(),
     views = [],
@@ -148,7 +154,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   const changed = [{ kind: 'cube-geometry', bone: 'b0', cube: 0 }]
   const read = createDraftReader(),
     doc = {}
-  let restored
+  let restored, controller, columns, passes, post, compiled, constructed
   const start = performance.now()
   const renderer =
     kind === 'world'
@@ -180,9 +186,44 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     }
     if (crowd) for (const bone of source.bones) add({ ...source, bones: [bone] })
     else {
-      add(source)
+      if (worker) {
+        const sent = performance.now()
+        const pending = compileBedrockGeometryAsync(source)
+        post = performance.now() - sent
+        const result = await pending
+        compiled = performance.now() - sent
+        add(result)
+      } else add(source)
       add({ ...source, bones: source.bones.slice(0, 5) })
       add({ ...source, bones: source.bones.slice(-5) })
+      constructed = performance.now() - start
+      if (!sparse) {
+        const names = ['default', 'layer', 'trim']
+        controller = new RenderControllerRuntime(
+          {
+            render_controllers: names,
+            materials: { default: 'body' },
+            textures: { default: 'skin' },
+            geometry: { layer: 'overlay', trim: 'trim' }
+          },
+          Object.fromEntries(
+            names.map(name => [
+              name,
+              {
+                geometry: 'Geometry.' + name,
+                materials: [{ '*': 'Material.default' }],
+                textures: ['Texture.default']
+              }
+            ])
+          ),
+          { query: { hurt_time: 0, is_on_fire: 0 } }
+        )
+        columns = new BoneColumns(source.bones.map(b => b.name))
+        passes = [
+          new BoneColumns(columns.names.slice(0, 5)),
+          new BoneColumns(columns.names.slice(-5))
+        ]
+      }
     }
   }
   await renderer?.ready
@@ -197,6 +238,13 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const change = performance.now()
     if (sparse) bones[64].rotation.y = t
     else for (let j = 0; j < bones.length; j++) bones[j].rotation.y = 0.1 * Math.sin(t + j)
+    if (controller) {
+      const a = performance.now()
+      const current = controller.draw(columns)
+      if (current.passes.length !== 2) throw Error('Missing controller pass')
+      for (let j = 0; j < 2; j++) current.passes[j].show(passes[j])
+      row.controller = performance.now() - a
+    }
     if (model && !crowd && !sparse) {
       source.bones[0].cubes[0].origin[0] = -100 + Math.sin(t)
       rigs[0].updateGeometry(source, changed)
@@ -216,7 +264,8 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     row.submit = performance.now() - b
   }
   try {
-    step(0, {})
+    const initial = {}
+    step(0, initial)
     const open = performance.now() - start
     const before = views.map(pixels)
     if (recover && renderer && !world) {
@@ -259,7 +308,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     await timer.finish(rows)
     step(frames + 12, {})
     const after = views.map(pixels)
-    return { open, before, after, rows }
+    return { open, opening: { post, compiled, constructed, initial }, before, after, rows }
   } finally {
     for (const v of views) v.remove()
     renderer?.dispose()
