@@ -50,7 +50,7 @@
     "large: garbage per drag (KB)": 4.4,
     "large: drag 500": 1.6,
     "large: pan, all visible": 6.7,
-    "large: zoom, all visible": 1.9,
+    "large: zoom, all visible": 1,
     "stress: memory (MB)": 2.9,
     "stress: open, first time": 13,
     "stress: memory after closing (MB)": 0.5,
@@ -66,7 +66,7 @@
     "stress: garbage per drag (KB)": 4.8,
     "stress: drag 500": 1.2,
     "stress: pan, all visible": 2.8,
-    "stress: zoom, all visible": 2.1,
+    "stress: zoom, all visible": 1.1,
     "left behind per graph (KB)": 10
   }
 }
