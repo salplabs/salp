@@ -4,45 +4,6 @@ import { Icon } from '../primitives'
 import { graphStyles as s } from './graph.styles'
 import { classes } from '../classes'
 
-export type GraphPinShape = 'circle' | 'diamond' | 'arrow'
-export type GraphPinState = 'connecting' | 'compatible' | 'incompatible' | null
-
-export type GraphPinProps = Omit<
-  JSX.ButtonHTMLAttributes<HTMLButtonElement>,
-  'children' | 'class' | 'style' | 'type'
-> & {
-  side: 'left' | 'right'
-  /** CSS color of the dot. */
-  color: string
-  shape?: GraphPinShape
-  connected?: boolean
-  state?: GraphPinState
-  ariaLabel: string
-}
-
-/** A connection point centered on its row's edge. Filled when wired, hollow when open. */
-export function GraphPin(props: GraphPinProps) {
-  const rest = omit(props, 'side', 'color', 'shape', 'connected', 'state', 'ariaLabel')
-  return (
-    <button
-      {...rest}
-      type="button"
-      class={classes(s.pin, 'group/pin')}
-      style={{ '--graph-pin': props.color }}
-      data-side={props.side}
-      data-state={props.state ?? undefined}
-      aria-label={props.ariaLabel}
-    >
-      <span
-        class={s.pinDot}
-        data-shape={props.shape ?? 'circle'}
-        data-connected={props.connected ? '' : undefined}
-        data-state={props.state ?? undefined}
-      />
-    </button>
-  )
-}
-
 export type GraphRowProps = {
   /** Pin entering from the left edge. */
   input?: JSX.Element
