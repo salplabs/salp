@@ -107,8 +107,8 @@ export class Edits<T extends Lines = Text> {
     }
     let last = container + 1
     for (let at = last; at < tape.after(container); at = tape.after(at)) last = at
-    const end = tape.end(last)
     const comma = commaAfter(tape, container, last)
+    const end = this.valueEnd(last, comma)
     const line = text.lineAt(open)
     const outer = this.indentAt(open)
     const isBeside = text.lineAt(tape.memberStart(last)) === line
@@ -163,7 +163,23 @@ export class Edits<T extends Lines = Text> {
     const indent = this.indentAt(start)
     const separator = isOnOwnLine && from > tape.start(tape.parent(entry)) ? `\n${indent}` : ' '
     const name = key === null ? '' : `${JSON.stringify(key)}: `
-    const end = tape.end(entry)
+    const parent = tape.parent(entry)
+    const comma = key === null ? commaAfter(tape, parent, entry) : NONE
+    if (comma !== NONE) {
+      // A same-line comment following the separator stays with the original.
+      const tail = this.tailEnd(comma + 1)
+      if (tail !== comma + 1) {
+        const gap = text
+          .slice(comma + 1, tail)
+          .trimStart()
+          .startsWith('//')
+          ? '\n' + indent
+          : separator
+        this.write(tail, tail, gap + this.print(value, indent) + ',')
+        return
+      }
+    }
+    const end = comma === NONE ? this.valueEnd(entry, comma) : comma
     this.write(end, end, `,${separator}${name}${this.print(value, indent)}`)
   }
 
@@ -175,7 +191,7 @@ export class Edits<T extends Lines = Text> {
     container: number,
     from: number,
     to: number,
-    replacements?: ReadonlyMap<number, string>
+    options?: { replacements?: ReadonlyMap<number, string>; separateLines?: boolean }
   ): boolean {
     const { tape } = this
     const { text } = tape
@@ -219,7 +235,7 @@ export class Edits<T extends Lines = Text> {
     const order = members.map((_, index) => index)
     order.splice(to, 0, ...order.splice(from, 1))
     // What follows would become a part of a comment that goes to the end of its line.
-    const isBlocked = order.some((source, index) => {
+    const blocked = (source: number, index: number) => {
       const { tail, tailEnd } = members[source]!
       const rest = members[index]!.tailEnd
       return (
@@ -227,13 +243,13 @@ export class Edits<T extends Lines = Text> {
         text.slice(tail, tailEnd).includes('//') &&
         !/[\r\n]/.test(text.slice(rest, rest + 1))
       )
-    })
-    if (isBlocked) return false
+    }
+    if (!options?.separateLines && order.some(blocked)) return false
     order.forEach((source, index) => {
       if (source === index) return
       const old = members[index]!
       const next = members[source]!
-      const value = replacements?.get(source + first)
+      const value = options?.replacements?.get(source + first)
       this.write(
         old.start,
         old.end,
@@ -244,7 +260,12 @@ export class Edits<T extends Lines = Text> {
               text.slice(next.valueEnd, next.end)
       )
       if (old.tail !== old.tailEnd || next.tail !== next.tailEnd)
-        this.write(old.tail, old.tailEnd, text.slice(next.tail, next.tailEnd))
+        this.write(
+          old.tail,
+          old.tailEnd,
+          text.slice(next.tail, next.tailEnd) +
+            (blocked(source, index) ? '\n' + this.indentAt(old.start) : '')
+        )
     })
     return true
   }
@@ -336,7 +357,12 @@ export class Edits<T extends Lines = Text> {
   /** Where the comments end that follow a position on the same line. */
   private tailEnd(position: number): number {
     const { text } = this.tape
-    const line = text.slice(position, text.lineEnd(text.lineAt(position)))
+    const end = text.lineEnd(text.lineAt(position))
+    // A compact array can occupy one very long line. In the common case the
+    // next token rules a comment out without copying the rest of the line.
+    if (end - position > 32 && /^[ \t]*[^ \t/]/.test(text.slice(position, position + 32)))
+      return position
+    const line = text.slice(position, end)
     return position + (TAIL.exec(line)?.[0].length ?? 0)
   }
 }

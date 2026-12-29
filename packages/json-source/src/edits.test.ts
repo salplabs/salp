@@ -151,6 +151,21 @@ it('keeps final block comments on their list items and leaves a prefix alone', (
 
 it('carries edited strings with their comments during a move', () => {
   expect(
-    run('[0, "a" /* A */, "b"]', (_, edits) => edits.move(0, 1, 2, new Map([[1, 'new']])))
+    run('[0, "a" /* A */, "b"]', (_, edits) =>
+      edits.move(0, 1, 2, { replacements: new Map([[1, 'new']]) })
+    )
   ).toBe('[0, "b", "new" /* A */]')
+})
+
+it('protects comments when inserting beside an item and optionally breaks a line for moves', () => {
+  expect(run('[1 /* keep */, 2]', (_, edits) => edits.insertAfter(1, null, 3))).toBe(
+    '[1 /* keep */, 3, 2]'
+  )
+  expect(run('[1 /* keep */]', (_, edits) => edits.append(0, null, 2))).toBe('[1 /* keep */, 2]')
+  expect(run('[1, // keep\n 2]', (_, edits) => edits.insertAfter(1, null, 3))).toBe(
+    '[1, // keep\n3,\n 2]'
+  )
+  expect(
+    run('[1, // one\n 2, 3]', (_, edits) => edits.move(0, 0, 1, { separateLines: true }))
+  ).toBe('[2,\n 1, // one\n  3]')
 })
