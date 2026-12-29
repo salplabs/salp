@@ -6,7 +6,7 @@ import { MarkSet } from '../marks/markSet'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
-import { createEditor, rowTokens, stubPage } from '../testPage'
+import { createEditor, lineNumbers, rowTokens, stubPage } from '../testPage'
 import { EditorView } from './editorView'
 import { editorCommands, runCommand } from './keymap'
 import { LabelSet } from './labels'
@@ -171,7 +171,7 @@ it('keeps the number of the active line apart when numbers come back', () => {
   expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
   view.setOptions({ lineNumbers: true })
   view.flush()
-  expect(view.dom.querySelectorAll('.salp-code-line-numbers > *').length).toBe(2)
+  expect(lineNumbers(view)).toEqual(['1', '2'])
   expect(view.dom.querySelector('.salp-code-line-number-active')?.textContent).toBe('1')
   view.dispose()
 })
@@ -396,10 +396,7 @@ it('only creates the blocks near the screen', () => {
 
 it('numbers the lines that come back after an undo', () => {
   const { model, view } = create('a\nb\nc')
-  const numbers = () =>
-    [...view.canvas.querySelectorAll('.salp-code-line-numbers > *')].map(
-      number => number.textContent
-    )
+  const numbers = () => lineNumbers(view)
   for (let round = 0; round < 3; round++) {
     model.edit({ changes: [{ from: 1, to: 3, insert: model.text.create('') }] })
     view.flush()
@@ -413,10 +410,11 @@ it('numbers the lines that come back after an undo', () => {
 
 it('takes line numbers along while it scrolls', () => {
   const { view } = create(Array.from({ length: 500 }, () => 'a').join('\n'))
-  const numbers = () => [...view.canvas.querySelectorAll('.salp-code-line-numbers > *')]
+  const texts = () =>
+    view.canvas.querySelectorAll('.salp-code-line-numbers > :not(.salp-code-line-number-active)')
   const checkAll = () => {
     const shown = view.rows.all.map(row => String(row.line + 1))
-    expect(numbers().map(number => number.textContent)).toEqual(shown)
+    expect(lineNumbers(view)).toEqual(shown)
   }
   const scrollTo = (line: number) => {
     view.scrollToLine(line)
@@ -424,16 +422,34 @@ it('takes line numbers along while it scrolls', () => {
     checkAll()
   }
   scrollTo(100)
-  const kept = numbers().find(number => number.textContent === '105')!
   scrollTo(103)
   scrollTo(98)
-  expect(kept.textContent).toBe('105')
   view.fold(99, 7)
   view.flush()
   checkAll()
   scrollTo(120)
   scrollTo(97)
+  view.setOptions({ lineNumbers: false })
+  view.setOptions({ lineNumbers: true })
   scrollTo(400)
+  view.model.select(singleSelection(view.model.text.lineStart(401)))
+  view.flush()
+  expect(texts()).toHaveLength(1)
+  // Numbers behind a block whose height is not that of whole rows are a text of their own.
+  const render = () => document.createElement('div')
+  const blocks = view.addBlocks([
+    { line: 402, isAbove: true, height: 2 * view.lineHeight, render },
+    { line: 405, isAbove: true, height: 25, render }
+  ])
+  view.flush()
+  expect([...texts()].map(({ textContent }) => textContent!.includes('403\n'))).toContain(true)
+  expect(texts()).toHaveLength(2)
+  checkAll()
+  view.removeBlocks(blocks)
+  view.flush()
+  expect(texts()).toHaveLength(1)
+  checkAll()
+  view.dispose()
 })
 
 it('is as wide as the longest line again after that became shorter', () => {

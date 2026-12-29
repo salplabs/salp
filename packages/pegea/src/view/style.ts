@@ -62,9 +62,9 @@ const CSS_TEXT = `
   position:sticky;left:0;z-index:1;height:100%;contain:strict;user-select:none;-webkit-user-select:none;
   background:var(--salp-code-background);color:var(--salp-code-gutter);text-align:right
 }
-.salp-code-line-numbers{position:absolute;right:16px}
-.salp-code-line-numbers>*{height:1lh}
-.salp-code-line-number-active{color:var(--salp-code-punctuation)}
+.salp-code-line-numbers{position:absolute;right:16px;white-space:pre}
+.salp-code-line-numbers>*{position:absolute;right:0}
+.salp-code-line-number-active{z-index:1;color:var(--salp-code-punctuation);background:var(--salp-code-background)}
 .salp-code-content,.salp-code-layer{position:absolute;inset:0}
 .salp-code-content{outline:none;cursor:text;caret-color:transparent;-webkit-tap-highlight-color:transparent}
 .salp-code-layer{pointer-events:none}
