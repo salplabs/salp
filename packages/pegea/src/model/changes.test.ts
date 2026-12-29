@@ -9,6 +9,32 @@ import { EditorDocument, type Update } from './document'
 import { EditorModel } from './editorModel'
 import { singleSelection } from './selection'
 
+it('keeps bracket summaries independent when surrounding code and a comment', () => {
+  const block = ' '.repeat(1024)
+  const comment = '//'.padEnd(block.length)
+  const model = new EditorModel(new EditorDocument(block + comment + block, json))
+  model.select({
+    ranges: [
+      { anchor: 0, head: 1024 },
+      { anchor: 2048, head: 3072 }
+    ],
+    main: 0
+  })
+  typeText(model, '{')
+  // Keep the two openers separated by a comment. Only the first is code.
+  const insert = model.text.create('')
+  model.edit({
+    changes: [
+      { from: 1, to: 1026, insert },
+      { from: 2051, to: 3076, insert }
+    ]
+  })
+  expect(model.text.toString()).toBe('{' + comment + '{')
+  model.text.readBrackets(10)
+  expect(model.text.openerBefore(model.text.length)).toBe(0)
+  model.dispose()
+})
+
 it('keeps the order of touching deletions and insertions at the same offset', () => {
   const text = Text.of('abcd')
   const insert = Text.of('')

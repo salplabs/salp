@@ -182,12 +182,12 @@ function surround(model: EditorModel, open: string, close: string): void {
   const { text } = model
   const { ranges, main } = model.selection
   const changes: Change[] = []
-  const left = text.create(open)
-  const right = text.create(close)
   const inside = ranges.map((range, index) => {
     const from = rangeFrom(range)
     const to = rangeTo(range)
-    changes.push({ from, to: from, insert: left }, { from: to, to, insert: right })
+    // Each occurrence can start in a different lexer state and needs its own bracket summary.
+    changes.push({ from, to: from, insert: text.create(open) })
+    changes.push({ from: to, to, insert: text.create(close) })
     const shift = index * 2 + 1
     return { anchor: range.anchor + shift, head: range.head + shift }
   })
