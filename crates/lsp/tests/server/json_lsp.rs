@@ -3337,3 +3337,33 @@ fn strings_being_typed_complete_and_close() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn ui_texture_sidecar_completion_and_visual_model_share_the_schema() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/RP/textures/ui/panel.jsonc";
+    let source = "{\n  // keep this\n  \"custom\": true,\n  \"base_size\": [12, 9],\n  \n}";
+    server.handle(jsonc_update(uri, 1, source));
+    let root = json_editor_model(&server, uri, "", true);
+    assert_eq!(root["fileType"], "uiTexture", "{root}");
+    let properties = root["properties"].as_array().unwrap();
+    for name in ["nineslice_size", "base_size"] {
+        let field = properties
+            .iter()
+            .find(|field| field["name"] == name)
+            .unwrap();
+        assert!(field["description"].as_str().unwrap().contains("pixels"));
+    }
+    let completion = server.handle(request(
+        71, "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": position_at(source, source.rfind('\n').unwrap()) }),
+    ));
+    let items = completion_items(&completion[0]);
+    let item = items
+        .iter()
+        .find(|item| item["label"] == "nineslice_size")
+        .unwrap_or_else(|| panic!("{items:?}"));
+    let edited = apply_completion_text_edit(source, item);
+    assert!(edited.starts_with(source.trim_end_matches('}').trim_end()));
+    assert!(edited.contains("nineslice_size"));
+}

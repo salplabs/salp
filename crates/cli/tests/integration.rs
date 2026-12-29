@@ -901,7 +901,7 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
         ),
         (
             "compiled/schema/inventory.json",
-            Some(r#"{"version":2,"value":{"reach":{"keys":"x","ends":[2],"reaches":[0],"edges":[],"kinds":[],"overrides":[]}}}"#.as_bytes()),
+            Some(r#"{"version":3,"value":{"reach":{"keys":"x","ends":[2],"reaches":[0],"edges":[],"kinds":[],"overrides":[]}}}"#.as_bytes()),
             "key range out of bounds",
         ),
         (
@@ -3153,4 +3153,31 @@ fn ci_without_a_reader_finishes_its_exports_and_the_report() {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(errors.contains("check found 1 error(s)"), "{errors}");
     fs::remove_dir_all(cwd).unwrap();
+}
+
+#[test]
+fn check_validates_ui_texture_metadata_in_custom_resource_packs() {
+    let root = tempfile::tempdir().unwrap();
+    support::write(
+        root.path(),
+        "config.json",
+        r#"{"name":"test","packs":{"resourcePack":"art"}}"#,
+    );
+    let path = "art/textures/ui/panel.json";
+    let check = |source| {
+        support::write(root.path(), path, source);
+        isolated(Command::new(binary_path()))
+            .args(["check", "--category", "language", "--format", "json"])
+            .current_dir(root.path())
+            .output()
+            .unwrap()
+    };
+    let valid = check(r#"{"nineslice_size":[1,2,3,4],"base_size":[16,20]}"#);
+    assert!(valid.status.success(), "{valid:?}");
+    let invalid = check(r#"{"nineslice_size":[1,2],"base_size":[16,20]}"#);
+    assert!(!invalid.status.success(), "{invalid:?}");
+    assert!(
+        String::from_utf8_lossy(&invalid.stdout).contains(path),
+        "{invalid:?}"
+    );
 }

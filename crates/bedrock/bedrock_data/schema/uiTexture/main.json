@@ -1,0 +1,24 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema",
+	"title": "UI Texture Metadata",
+	"type": "object",
+	"properties": {
+		"nineslice_size": {
+			"title": "Nine-slice border",
+			"description": "Border thickness in pixels. Use one value for all edges or four values for individual edges.",
+			"type": ["integer", "array"],
+			"minimum": 0,
+			"minItems": 4,
+			"maxItems": 4,
+			"items": { "type": "integer", "minimum": 0 }
+		},
+		"base_size": {
+			"title": "Base size",
+			"description": "Original width and height of the texture in pixels, before stretching.",
+			"type": "array",
+			"minItems": 2,
+			"maxItems": 2,
+			"items": { "type": "integer", "minimum": 1 }
+		}
+	}
+}

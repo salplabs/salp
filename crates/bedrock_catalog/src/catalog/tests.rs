@@ -6840,3 +6840,85 @@ fn validation_regression_unreadable_reference_is_an_error() {
         assert!(error.to_string().contains("missing-part.json"), "{error}");
     }
 }
+
+#[test]
+fn ui_texture_sidecars_need_the_resource_path_and_metadata() {
+    let catalog = catalog();
+    let roots = crate::PackRoots {
+        resource_pack: Some("content/art".into()),
+        behavior_pack: Some("content/logic".into()),
+        ..Default::default()
+    };
+    let classify = |path: &str, text: &str| catalog.classify_with_pack_roots(path, text, &roots);
+    let source = r#"{ /* custom */ "nineslice_size": 3, "vendor": true }"#;
+    let path = "content/art/textures/ui/dialogs/panel.jsonc";
+    assert_eq!(classify(path, source), Some("uiTexture"));
+    assert_eq!(classify(path, "{}"), Some("uiTexture"));
+    assert_eq!(classify(path, r#"{"frames":[]}"#), None);
+    assert_eq!(classify(path, r#"{"metadata":{"base_size":[6,7]}}"#), None);
+    for other in [
+        "content/logic/textures/ui/panel.json",
+        "other/textures/ui/panel.json",
+        "RP/textures/ui/panel.json",
+        "content/art/textures/ui_extra/panel.json",
+        "content/art/other/textures/ui/panel.json",
+        "content/art/notes.json",
+        "loose.json",
+    ] {
+        assert_ne!(classify(other, source), Some("uiTexture"), "{other}");
+    }
+    for extension in ["json", "jsonc"] {
+        let path = format!("content/art/textures/ui/panel.texture_set.{extension}");
+        assert_eq!(classify(&path, source), Some("textureSet"));
+    }
+    assert_eq!(classify("content/art/ui/panel.json", source), Some("ui"));
+    assert_eq!(
+        classify("content/art/textures/ui/panel.png", ""),
+        Some("texture")
+    );
+}
+
+#[test]
+fn ui_texture_sidecar_shapes() {
+    let catalog = catalog();
+    for document in [
+        json!({"base_size":[12,8],"nineslice_size":2}),
+        json!({"nineslice_size":[1,0,2,3],"base_size":[13,21]}),
+        json!({"base_size":[10,14]}),
+    ] {
+        valid(&catalog, "uiTexture", &document);
+    }
+    for document in [
+        json!({"nineslice_size":"4"}),
+        json!({"nineslice_size":-1}),
+        json!({"nineslice_size":[1,2]}),
+        json!({"nineslice_size":[1,2,3,4,5]}),
+        json!({"nineslice_size":[1,2,true,4]}),
+        json!({"base_size":1}),
+        json!({"base_size":[4]}),
+        json!({"base_size":[4,8,2]}),
+        json!({"base_size":[4,"8"]}),
+    ] {
+        assert_eq!(
+            catalog.classify("RP/textures/ui/panel.json", &document.to_string()),
+            Some("uiTexture")
+        );
+        invalid(&catalog, "uiTexture", &document);
+    }
+}
+
+// Use an external checkout per docs/catalog-policy.md. These three fixtures
+// cover scalar, four-edge and base-only metadata in Mojang v1.26.70.3.
+#[test]
+#[ignore = "set SALP_BEDROCK_SAMPLES to a Mojang bedrock-samples checkout"]
+fn ui_texture_mojang_sidecars() {
+    let root = std::path::PathBuf::from(std::env::var_os("SALP_BEDROCK_SAMPLES").unwrap());
+    let catalog = catalog();
+    for stem in ["background_panel", "book_binding", "world_upgrade"] {
+        let path = format!("textures/ui/{stem}.json");
+        let text = std::fs::read_to_string(root.join("resource_pack").join(&path)).unwrap();
+        let kind = catalog.classify(&format!("RP/{path}"), &text).unwrap();
+        assert_eq!(kind, "uiTexture");
+        valid(&catalog, kind, &parse_jsonc(&text).unwrap());
+    }
+}
