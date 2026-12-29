@@ -51,6 +51,9 @@ export function createProjectDocumentResource<T>(
     optional: options.optional,
     onOverlay: ({ source, dirty }, isCurrent) => {
       if (isCurrent && !isCurrent()) return
+      // Admission can precede a queued transform or strict parse by several
+      // frames. Schedule its completed revision too. The frame queue deduplicates.
+      services?.previewEdit?.(options.path(), resource)
       return services?.publishOverlay?.(options.path(), source, dirty)
     },
     save: async () => {
@@ -64,6 +67,8 @@ export function createProjectDocumentResource<T>(
       options.revert ??
       (services ? async () => services.readExternalText?.(options.path()) : undefined)
   })
+  // An editor can open before the workspace binds its preview services.
+  if (services) resource.subscribeEdits?.(() => services.previewEdit?.(options.path(), resource))
   return resource
 }
 
@@ -118,6 +123,12 @@ function createOwnedDocumentResource<T>(
   )
   const document: EditorDocument = new EditorDocument(initial.normalized, plainText, history)
   // Commands own this plain draft. Only immutable publications enter Solid's graph.
+  // Positions shared by every change since the last preview frame. Prefix
+  // and suffix lengths stay valid across arbitrarily many edits and undo.
+  let previewRevision = 0,
+    previewLength = document.text.length
+  let prefix = Infinity,
+    suffix = Infinity
   const draft = {
     source: new SourceText(document.text, initial.ending, options.initialSource ?? ''),
     parsed: null as T | null,
@@ -214,7 +225,11 @@ function createOwnedDocumentResource<T>(
   }
   document.canEdit = () =>
     !options.readonly?.() && lifecycle.isOpen() && !lifecycle.reserved && !isWriting
-  document.subscribe(({ after, changes }) => {
+  document.subscribe(({ before, after, changes }) => {
+    if (changes.length) {
+      prefix = Math.min(prefix, changes[0]!.from)
+      suffix = Math.min(suffix, before.length - changes[changes.length - 1]!.to)
+    }
     if (isWriting || !changes.length) {
       // Another language only describes the same characters differently.
       if (!isWriting && after !== draft.source.text) draft.source = draft.source.withText(after)
@@ -540,14 +555,14 @@ function createOwnedDocumentResource<T>(
   }
 
   function writeSource(
-    sourceValue: string,
+    sourceValue: string | Changes,
     commitOptions: DocumentCommitOptions,
     result: { ok: true; value: T | null } | { ok: false; error: string },
     deferred: boolean
   ): void {
     const { addHistory = true, amend, historyGroup, selections, transaction } = commitOptions
     if (historyGroup === undefined) history.close()
-    writeString(sourceValue, changes => {
+    const record = (changes: Changes) => {
       if (!addHistory || (amend && history.dirty && history.position > 0)) absorb(changes)
       else
         history.add(document.text, changes, {
@@ -555,7 +570,12 @@ function createOwnedDocumentResource<T>(
           group: historyGroup,
           transaction: transaction && joinTransaction(transaction)
         })
-    })
+    }
+    if (typeof sourceValue === 'string') writeString(sourceValue, record)
+    else {
+      record(sourceValue)
+      write(draft.source.ending, () => document.apply(sourceValue))
+    }
     if (!addHistory) history.close()
     if (result.ok && !deferred) {
       draft.parsed = result.value
@@ -590,7 +610,7 @@ function createOwnedDocumentResource<T>(
 
   // Workspace batches preflight every member, then stage all changes without awaiting.
   function stageSource(
-    next: string,
+    next: string | Changes,
     expectedRevision: number,
     transaction?: ResourceTransaction
   ): boolean {
@@ -913,6 +933,30 @@ function createOwnedDocumentResource<T>(
     kind: 'document' as const,
     read: publication,
     snapshot,
+    previewSnapshot() {
+      const { revision, source } = draft
+      const { text } = source
+      const sourceEdit =
+        prefix === Infinity
+          ? undefined
+          : {
+              base: previewRevision,
+              from: prefix,
+              to: previewLength - suffix,
+              added: text.length - prefix - suffix
+            }
+      previewRevision = revision
+      previewLength = text.length
+      prefix = suffix = Infinity
+      return {
+        revision,
+        text,
+        sourceEdit,
+        get source() {
+          return source.toString()
+        }
+      }
+    },
     subscribeEdits(listener: () => void): () => void {
       if (lifecycle.isDisposed()) return () => {}
       editListeners.add(listener)

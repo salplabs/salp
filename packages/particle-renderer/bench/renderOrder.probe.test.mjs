@@ -1,7 +1,8 @@
+import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
-import { DataTexture, InstancedMesh, PerspectiveCamera } from 'three'
+import { PerspectiveCamera } from '@salpland/scene'
 import { ParticleRuntime } from '../src/runtime'
 
 // Manual paired-process probe; ordinary unit-test runs skip timing work.
@@ -13,7 +14,9 @@ it.skipIf(!process.env.SALP_PARTICLE_PROBE_OUTPUT)(
     const results = []
     for (const count of [16, 1000, 5000]) {
       for (const motion of ['coherent', 'camera-jump', 'churn']) {
-        const texture = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+        const texture = {
+          imageData: { data: new Uint8Array([255, 255, 255, 255]), width: 1, height: 1 }
+        }
         const runtime = new ParticleRuntime({
           seed: 4219,
           maxParticles: count,
@@ -97,18 +100,11 @@ it.skipIf(!process.env.SALP_PARTICLE_PROBE_OUTPUT)(
           cpuSamples.push((cpu.user + cpu.system) / 1000 / frames)
         }
         const hash = createHash('sha256')
-        let meshCount = 0
-        instance.renderNode.traverse(node => {
-          if (!(node instanceof InstancedMesh)) return
-          meshCount += node.count
-          for (const array of [
-            node.instanceMatrix.array,
-            node.geometry.getAttribute('instanceColor').array,
-            node.geometry.getAttribute('instanceUv').array
-          ]) {
-            hash.update(Buffer.from(array.buffer, array.byteOffset, array.byteLength))
-          }
-        })
+        const batch = instance.billboardBatch
+        const meshCount = batch.count
+        hash.update(
+          Buffer.from(batch.data.buffer, batch.data.byteOffset, meshCount * BILLBOARD_STRIDE * 4)
+        )
         results.push({
           count,
           motion,

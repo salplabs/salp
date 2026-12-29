@@ -42,7 +42,7 @@ import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { Cell } from '~/utils/cell'
 import { FlowCatalogs, type FlowCatalog } from './flowCatalogs'
-import { flowNames, shortKey, type ComponentNames } from './flowNames'
+import { flowNames, type ComponentNames } from './flowNames'
 import type { FlowEditorCapabilities } from './flowContracts'
 import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flowEditorState'
 import { flowMenu, type FlowMenuItem } from './flowMenu'
@@ -491,10 +491,13 @@ export class FlowPane implements Host {
   }
 
   /** The wire that gets another start goes first, and both are one step for undo. */
-  settleQuestion({ replaces }: Question, answer: () => Changes | null): void {
+  private settleQuestion({ replaces }: Question, answer: () => Changes | null): boolean {
     const group = this.nextGroup()
-    if (replaces !== undefined && !this.apply(this.actions.disconnect(replaces), group)) return
-    this.apply(answer(), group)
+    if (replaces !== undefined) {
+      // Validate before disconnecting. Afterwards the tape offsets may have changed.
+      if (!answer()?.length || !this.apply(this.actions.disconnect(replaces), group)) return false
+    }
+    return this.apply(answer(), group)
   }
 
   /** The wires that look the same from both of their ends, in the order of the file. */
@@ -731,7 +734,7 @@ export class FlowPane implements Host {
   wordsOf(node: number): string {
     const key = this.keyOf(node)
     const isComponent = kindOf(this.flow.graph.look[node * 2]!) === COMPONENT
-    return isComponent ? `${shortKey(key)} ${this.naming.title(key)}`.toLowerCase() : ''
+    return isComponent ? `${key} ${this.naming.title(key)}`.toLowerCase() : ''
   }
 
   /** A card, and one of its rows if it is not the first one. */
@@ -910,8 +913,11 @@ export class FlowPane implements Host {
 
   /** Adds a component that triggers an event. */
   addTrigger(question: Question, name: string, slot: EventSlot, value: unknown): void {
-    this.settleQuestion(question, () => this.actions.answerWithNew(question, name, slot, value))
-    this.addedComponent(question.node, name)
+    if (!this.actions.canAddTrigger(question.node, name)) return
+    const added = this.settleQuestion(question, () =>
+      this.actions.answerWithNew(question, name, slot, value)
+    )
+    if (added) this.addedComponent(question.node, name)
   }
 
   /** Remembers a component, and shows its card. */

@@ -2,26 +2,26 @@
  * The scene of Pegea's hero: a sea of code up to the horizon, and a chain of Pegea, the salp,
  * that glows above it. `draw-readme-art.mjs` opens this page in a browser and gets the picture.
  */
-import * as THREE from 'three'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { PerspectiveCamera, Vector3, Quaternion, Object3D, SphereGeometry } from '@salpland/scene'
+import { painter } from './draw.mjs'
+import { target, expose } from './exposure.mjs'
+import { shell, spline, water } from './geometry.mjs'
 
 const WIDTH = 1920
 const HEIGHT = 963
 const TURN = Math.PI * 2
 const SALPS = 62
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
-renderer.setPixelRatio(2)
-renderer.setSize(WIDTH, HEIGHT)
-renderer.toneMapping = THREE.ACESFilmicToneMapping
-renderer.toneMappingExposure = 1.05
-document.body.append(renderer.domElement)
-
-const scene = new THREE.Scene()
-const camera = new THREE.PerspectiveCamera(38, WIDTH / HEIGHT, 0.1, 400)
+const canvas = Object.assign(document.createElement('canvas'), {
+  width: 2 * WIDTH,
+  height: 2 * HEIGHT
+})
+const gl = canvas.getContext('webgl2', { alpha: false, preserveDrawingBuffer: true })
+if (!gl?.getExtension('EXT_color_buffer_float'))
+  throw Error('The hero needs floating point WebGL2 targets')
+document.body.append(canvas)
+const scene = target(gl, canvas.width, canvas.height, true)
+const camera = new PerspectiveCamera(38, WIDTH / HEIGHT, 0.1, 400)
 camera.position.set(0, 3.1, 9)
 camera.lookAt(0, 3.55, -20)
 
@@ -85,10 +85,19 @@ function drawCode() {
       x = (x + gap) % canvas.width
     }
   }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
-  texture.colorSpace = THREE.SRGBColorSpace
-  texture.anisotropy = renderer.capabilities.getMaxAnisotropy()
+  const texture = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, texture)
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  gl.generateMipmap(gl.TEXTURE_2D)
+  const ext = gl.getExtension('EXT_texture_filter_anisotropic')
+  if (ext)
+    gl.texParameterf(
+      gl.TEXTURE_2D,
+      ext.TEXTURE_MAX_ANISOTROPY_EXT,
+      gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)
+    )
   return texture
 }
 
@@ -99,16 +108,10 @@ const SWELL = `
       + 0.07 * sin(at.x * 0.9 + at.y * -0.55);
   }`
 
-const uniforms = {
-  code: { value: drawCode() },
-  lights: { value: Array.from({ length: SALPS }, () => new THREE.Vector3()) }
-}
-
-const sea = new THREE.Mesh(
-  new THREE.PlaneGeometry(260, 150, 500, 420).rotateX(-Math.PI / 2).translate(0, 0, -62),
-  new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: `
+const code = drawCode()
+const lights = Array.from({ length: SALPS }, () => new Vector3())
+const sea = {
+  vertexShader: `
       ${SWELL}
       varying vec3 place;
       varying vec2 slope;
@@ -119,7 +122,7 @@ const sea = new THREE.Mesh(
         slope = (slope - place.y) * 10.0;
         gl_Position = projectionMatrix * viewMatrix * vec4(place, 1.0);
       }`,
-    fragmentShader: `
+  fragmentShader: `
       uniform sampler2D code;
       uniform vec3 lights[${SALPS}];
       varying vec3 place;
@@ -148,17 +151,10 @@ const sea = new THREE.Mesh(
         color = mix(color, vec3(0.018, 0.17, 0.175), fog);
         gl_FragColor = vec4(color, 1.0);
       }`
-  })
-)
-scene.add(sea)
-
-const sky = new THREE.Mesh(
-  new THREE.PlaneGeometry(2, 2),
-  new THREE.ShaderMaterial({
-    depthWrite: false,
-    depthTest: false,
-    vertexShader: `varying vec2 at; void main() { at = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
-    fragmentShader: `
+}
+const sky = {
+  vertexShader: `varying vec2 at; void main() { at = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
+  fragmentShader: `
       varying vec2 at;
       void main() {
         float height = max(at.y + 0.13, 0.0);
@@ -167,14 +163,10 @@ const sky = new THREE.Mesh(
         color += vec3(0.01, 0.075, 0.09) * exp(-height * 2.6) * exp(-pow((at.x - 0.55) * 1.3, 2.0));
         gl_FragColor = vec4(color, 1.0);
       }`
-  })
-)
-sky.renderOrder = -1
-sky.frustumCulled = false
-scene.add(sky)
+}
 
 /** From far out in the night down to the viewer. It never crosses itself. */
-const path = new THREE.CatmullRomCurve3(
+const path = spline(
   [
     [47, 9.5, -47],
     [34, 13.6, -41],
@@ -185,14 +177,14 @@ const path = new THREE.CatmullRomCurve3(
     [7.3, 3, -4.8],
     [4.7, 2, -0.6],
     [1.5, 1.45, 1.8]
-  ].map(point => new THREE.Vector3(...point))
+  ].map(point => new Vector3(...point))
 )
-path.arcLengthDivisions = 2000
+
 /** They are smaller at the front, or the first one would hide the rest. */
 const sizeAt = along => 1.5 - 1.02 * along
 /** Where each salp is on the path. Their distance follows their size, so they always touch. */
 const places = []
-for (let along = 0.004, total = path.getLength(); places.length < SALPS;) {
+for (let along = 0.004, total = path.length; places.length < SALPS;) {
   places.push(along)
   along += (0.78 * sizeAt(along)) / total
 }
@@ -200,7 +192,7 @@ const longest = places.at(-1)
 places.forEach((along, index) => (places[index] = (along / longest) * 0.995))
 
 /** Half of a salp's outline from its front to its back: a barrel with an opening at both ends. */
-const outline = new THREE.CatmullRomCurve3(
+const outline = spline(
   [
     [0.2, -1],
     [0.34, -0.93],
@@ -209,17 +201,9 @@ const outline = new THREE.CatmullRomCurve3(
     [0.44, 0.5],
     [0.3, 0.88],
     [0.13, 1.02]
-  ].map(([x, y]) => new THREE.Vector3(x, y, 0))
+  ].map(([x, y]) => new Vector3(x, y, 0))
 )
-const body = new THREE.LatheGeometry(
-  outline.getPoints(48).map(({ x, y }) => new THREE.Vector2(x, y)),
-  64
-)
-const glass = new THREE.ShaderMaterial({
-  transparent: true,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-  blending: THREE.AdditiveBlending,
+const glass = {
   vertexShader: `
     varying vec3 normalInView;
     varying vec3 toEye;
@@ -252,21 +236,14 @@ const glass = new THREE.ShaderMaterial({
       color += vec3(1.0, 0.33, 0.05) * exp(-pow(distance(inside, vec3(0.0, 0.62, 0.0)) / 0.4, 2.0)) * 0.3;
       gl_FragColor = vec4(color, 1.0);
     }`
-})
-const bodies = new THREE.InstancedMesh(body, glass, SALPS)
-const guts = new THREE.InstancedMesh(
-  new THREE.SphereGeometry(0.13, 24, 16),
-  new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 1.15, 0.2) }),
-  SALPS
-)
-bodies.frustumCulled = guts.frustumCulled = false
-const chain = new THREE.Group().add(bodies, guts)
-scene.add(chain)
-
-const teal = new THREE.Color(0.1, 0.95, 0.86)
-const violet = new THREE.Color(0.42, 0.42, 1)
-for (let index = 0; index < SALPS; index++)
-  bodies.setColorAt(index, teal.clone().lerp(violet, 0.5 + 0.5 * Math.sin(index * 0.2 + 2.2)))
+}
+const bodies = [],
+  guts = [],
+  tints = []
+for (let i = 0; i < SALPS; i++) {
+  const t = 0.5 + 0.5 * Math.sin(i * 0.2 + 2.2)
+  tints.push(0.1 + 0.32 * t, 0.95 - 0.53 * t, 0.86 + 0.14 * t)
+}
 
 /** Plankton in the light. */
 const PLANKTON = 420
@@ -276,43 +253,36 @@ for (let index = 0; index < PLANKTON; index++) {
   specks.set([(random() - 0.4) * 46, random() * 15.9, -34 + random() * 38], index * 3)
   sizes[index] = 0.3 + random() ** 3
 }
-const plankton = new THREE.Points(
-  new THREE.BufferGeometry()
-    .setAttribute('position', new THREE.BufferAttribute(specks, 3))
-    .setAttribute('size', new THREE.BufferAttribute(sizes, 1)),
-  new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    vertexShader: `
+const plankton = {
+  vertexShader: `
       attribute float size;
       void main() {
         vec4 at = modelViewMatrix * vec4(position, 1.0);
         gl_PointSize = size * 150.0 / -at.z;
         gl_Position = projectionMatrix * at;
       }`,
-    fragmentShader: `
+  fragmentShader: `
       void main() {
         float near = max(1.0 - length(gl_PointCoord - 0.5) * 2.0, 0.0);
         gl_FragColor = vec4(vec3(0.12, 0.45, 0.43) * near * near, 1.0);
       }`
-  })
-)
-scene.add(plankton)
+}
 
-const UP = new THREE.Vector3(0, 1, 0)
-const salp = new THREE.Object3D()
-const gut = new THREE.Object3D()
+const UP = new Vector3(0, 1, 0)
+const salp = new Object3D()
+const gut = new Object3D()
 places.forEach((along, index) => {
-  const point = path.getPointAt(along)
-  const tangent = path.getTangentAt(along)
+  const point = path.point(along)
+  const tangent = path.tangent(along)
   const wave = -Math.sin((TURN * index) / 11)
   point.y += wave * 0.2
   point.x += Math.cos((TURN * index) / 14) * 0.12
   // They hang side by side, each a little turned against the next.
-  const across = new THREE.Vector3().crossVectors(tangent, UP).normalize()
+  const across = new Vector3().crossVectors(tangent, UP).normalize()
   const lean = UP.clone()
-    .applyAxisAngle(tangent, 0.45 + Math.sin(index * 0.5) * 0.18 + wave * 0.12)
+    .applyQuaternion(
+      new Quaternion().setFromAxisAngle(tangent, 0.45 + Math.sin(index * 0.5) * 0.18 + wave * 0.12)
+    )
     .addScaledVector(tangent, 0.55)
     .addScaledVector(across, 0.15)
     .normalize()
@@ -323,19 +293,38 @@ places.forEach((along, index) => {
   const size = sizeAt(along)
   salp.scale.set(size * squeeze, size * (2 - squeeze), size * squeeze)
   salp.updateMatrix()
-  bodies.setMatrixAt(index, salp.matrix)
+  bodies.push(...salp.matrix.elements)
   gut.position.set(0, 0.62, 0).applyMatrix4(salp.matrix)
   gut.scale.setScalar(size)
   gut.updateMatrix()
-  guts.setMatrixAt(index, gut.matrix)
-  uniforms.lights.value[index].copy(point)
+  guts.push(...gut.matrix.elements)
+  lights[index].copy(point)
 })
 
-const composer = new EffectComposer(renderer)
-composer.addPass(new RenderPass(scene, camera))
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(WIDTH, HEIGHT), 0.2, 0.7, 0.5))
-composer.addPass(new OutputPass())
-composer.render()
-
-const picture = await new Promise(resolve => renderer.domElement.toBlob(resolve))
+camera.updateMatrixWorld()
+const draw = painter(gl, camera, lights)
+gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+draw(sky, { vertices: [-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0], indices: [0, 2, 1, 2, 3, 1] })
+gl.enable(gl.DEPTH_TEST)
+gl.depthFunc(gl.LEQUAL)
+gl.enable(gl.CULL_FACE)
+draw(sea, water(), [{ texture: code }])
+const sphere = new SphereGeometry(0.13, 24, 16)
+draw(
+  {
+    vertexShader:
+      'void main(){gl_Position=projectionMatrix*(modelViewMatrix*instanceMatrix*vec4(position,1.));}',
+    fragmentShader: 'void main(){gl_FragColor=vec4(3.4,1.15,.2,1.);}'
+  },
+  { vertices: sphere.attributes.position.array, indices: sphere.index.array, matrices: guts }
+)
+gl.depthMask(false)
+gl.enable(gl.BLEND)
+gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
+const body = { ...shell(outline), matrices: bodies, tints }
+gl.disable(gl.CULL_FACE)
+draw(glass, body)
+draw(plankton, { vertices: specks, sizes })
+expose(gl, scene, draw)
+const picture = await new Promise(resolve => canvas.toBlob(resolve))
 await fetch('/picture', { method: 'POST', body: picture })

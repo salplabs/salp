@@ -6,7 +6,7 @@ import {
 } from '@salpland/editor-particle'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
 
-type ThreeModule = typeof import('three')
+type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
 
 const GIZMO_COLOR = 0x38bdf8
 const ACCELERATION_COLOR = 0xf59e0b

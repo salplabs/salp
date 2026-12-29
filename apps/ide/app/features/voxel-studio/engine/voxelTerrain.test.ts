@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import * as three from 'three'
+import * as three from '@salpland/scene'
 import { writeRectQuad } from '@salpland/ide-runtime/protocol'
 import { ARENA_ROW_QUADS } from './terrainArena'
 import { ALL_FACES_CONNECTED } from './terrainVisibility'
 import { createVoxelTerrain, SECTION_SIZE } from './voxelTerrain'
-import type { VoxelAtlas } from './voxelAtlas'
+import { createVoxelAtlas } from './voxelAtlas'
+import { glWorld } from '@salpland/pyrosome/worldGl'
+import { glslFaceUv } from '@salpland/pyrosome/blockUv'
 
 type Call = [string, unknown[]]
 
@@ -43,6 +45,18 @@ function fakeGl(multiDraw: boolean) {
       if (name.startsWith('create')) return () => ({ kind: name })
       if (name === 'isContextLost') return () => false
       return (...args: unknown[]) => {
+        if (name === 'texSubImage2D' && args.length === 10) {
+          const offset = args[9] as number
+          args[8] = (args[8] as Uint32Array).subarray(
+            offset,
+            offset + 4 * (args[4] as number) * (args[5] as number)
+          )
+        }
+        // Preserve the integer bits in the mixed float/int frame block.
+        if (name === 'bufferSubData' && args[0] === 'UNIFORM_BUFFER') {
+          const frame = args[2] as Float32Array
+          args[2] = new Int32Array(frame.buffer, frame.byteOffset, frame.length)
+        }
         const copied = args.map(arg =>
           ArrayBuffer.isView(arg) ? Array.from(arg as unknown as ArrayLike<number>) : arg
         )
@@ -55,54 +69,16 @@ function fakeGl(multiDraw: boolean) {
 
 function setup(multiDraw = true) {
   const { gl, calls } = fakeGl(multiDraw)
-  let frame = 0
-  const renderer = {
-    getContext: () => gl,
-    state: {
-      activeTexture() {},
-      bindTexture() {},
-      useProgram() {},
-      setMaterial() {}
-    },
-    info: {
-      render: {
-        get frame() {
-          return frame
-        }
-      }
-    },
-    initTexture() {},
-    properties: { get: () => ({ __webglTexture: {} }) },
-    getRenderTarget: () => null,
-    outputColorSpace: three.SRGBColorSpace
-  } as unknown as three.WebGLRenderer
-  const atlas = {
-    textures: {
-      atlas: new three.Texture(),
-      materialTable: new three.Texture(),
-      colorTable: new three.Texture()
-    },
-    fog: {
-      fogColor: { value: new three.Color() },
-      fogNear: { value: 1 },
-      fogFar: { value: 2 }
-    },
-    tints: [new three.Vector3()]
-  } as unknown as VoxelAtlas
-  const terrain = createVoxelTerrain(three, renderer, atlas)
+  const pass = glWorld({ getContext: () => gl } as unknown as HTMLCanvasElement, glslFaceUv())
+  const atlas = createVoxelAtlas(three)
+  atlas.setFog(0, 1, 2)
+  const terrain = createVoxelTerrain(three, pass, atlas)
   const camera = new three.PerspectiveCamera(90, 1, 0.1, 1000)
   const draw = (blended = false) => {
-    frame++
     calls.length = 0
-    camera.updateMatrixWorld()
-    terrain.proxies[blended ? 1 : 0].onBeforeRender(
-      renderer,
-      new three.Scene(),
-      camera,
-      new three.BufferGeometry(),
-      new three.MeshBasicMaterial(),
-      null as unknown as three.Group
-    )
+    terrain.begin(camera)
+    terrain.draw(blended)
+    pass.end()
     return calls
   }
   return { terrain, calls, camera, draw }
@@ -197,8 +173,14 @@ describe('voxel terrain', () => {
       ['multiDrawElements', [[0], [3 * 6], 1]],
       ['multiDrawElements', [[3 * 6 * 4], [2 * 6], 1]]
     ])
-    // Camera goes in once per pass program, split into whole blocks.
-    expect(opaque.find(([name]) => name === 'uniform3i')![1].slice(1)).toEqual([1000, 40, 1000])
+    // One shared frame for both programs, with the whole-block camera after two matrices.
+    const writes = opaque.filter(
+      ([name, args]) => name === 'bufferSubData' && args[0] === 'UNIFORM_BUFFER'
+    )
+    expect(writes).toHaveLength(1)
+    const frame = writes[0]![1][2] as number[]
+    expect(frame).toHaveLength(68)
+    expect(frame.slice(32, 35)).toEqual([1000, 40, 1000])
     // The blended pass draws the remaining quad after solid + cutout (quad 5).
     const blended = draw(true).filter(([name]) => name === 'multiDrawElements')
     expect(blended).toEqual([['multiDrawElements', [[5 * 6 * 4], [6], 1]]])
@@ -245,7 +227,7 @@ describe('voxel terrain', () => {
     expect(terrain.stats()).toMatchObject({ sections: 4, drawn: 3, culled: 1 })
   })
 
-  it('falls back to one draw per section without multi-draw', () => {
+  it('coalesces contiguous sections without multi-draw', () => {
     const { terrain, draw } = setup(false)
     for (const x of [0, 1])
       terrain.set(`s${x}`, {
@@ -257,10 +239,29 @@ describe('voxel terrain', () => {
       })
     const calls = draw()
     const draws = calls.filter(([name]) => name === 'drawElements')
-    expect(draws).toHaveLength(2)
-    // Nothing changes between the two draws.
-    const between = calls.slice(calls.indexOf(draws[0]!) + 1, calls.indexOf(draws[1]!))
-    expect(between).toEqual([])
+    expect(draws).toHaveLength(1)
+    expect(draws[0]![1][1]).toBe(4 * 6)
+    expect(terrain.stats()).toMatchObject({ drawCalls: 1, drawn: 2 })
+  })
+
+  it('keeps holes out of a joined range when a section is removed', () => {
+    const { terrain, draw } = setup(false)
+    for (let i = 0; i < 4; i++) {
+      const z = -10 - i
+      terrain.set(String(i), {
+        origin: { x: 0, y: 0, z },
+        quads: quads(1),
+        solid: 1,
+        cutout: 0,
+        bounds: [0, 0, z, 1, 1, z + 1]
+      })
+    }
+    terrain.remove('1')
+    const draws = draw().filter(([name]) => name === 'drawElements')
+    expect(draws.map(([, args]) => [args[1], args[3]])).toEqual([
+      [6, 0],
+      [12, 48]
+    ])
   })
 
   it('removes sections and releases their storage', () => {
@@ -349,7 +350,7 @@ describe('voxel terrain', () => {
     const multi = fadeFrame.filter(([name]) => name === 'multiDrawElements')
     // Both draw in the cut-out (second) bucket; the opaque bucket is empty.
     expect(multi).toHaveLength(1)
-    expect((multi[0]![1][1] as number[]).sort((a, b) => a - b)).toEqual([2 * 6, 3 * 6])
+    expect(multi[0]![1]).toEqual([[0], [5 * 6], 1])
     // After the fade, only the new section remains and draws opaque again.
     const now = performance.now
     performance.now = () => now.call(performance) + 1000
@@ -381,7 +382,9 @@ describe('voxel terrain', () => {
       cutout: 0,
       bounds: [0, 0, 0, 1, 1, 1]
     })
-    const indices = calls.find(([name]) => name === 'bufferData')![1][1] as number[]
+    const indices = calls.find(
+      ([name, args]) => name === 'bufferData' && args[0] === 'ELEMENT_ARRAY_BUFFER'
+    )![1][1] as number[]
     expect(indices.slice(0, 12)).toEqual([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7])
     expect(indices.length).toBe(64 * ARENA_ROW_QUADS * 6)
   })

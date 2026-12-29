@@ -126,7 +126,7 @@ export function createAnimationClipCommands(bindings: Context) {
       Reflect.deleteProperty(rawAnimationValues, draft.id)
       next = { ...next, rawAnimationValues }
     }
-    if (jsonEquals(next, doc)) return
+    if (identifier === draft.id && jsonEquals(nextClip, current)) return
 
     if (identifier !== draft.id) {
       const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null

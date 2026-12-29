@@ -1,3 +1,7 @@
+import { cloneJson } from '@salpland/json-source'
+import { applyChanges, type Changes } from '@salpland/pegea/document'
+import { replay, type FieldChange } from './runtime/geometryDraft'
+import { geometryEdits, animationEdits, curveEdits, modelTape } from './modelSourceEdits'
 import {
   getOwner,
   createMemo,
@@ -25,7 +29,6 @@ import {
   parseGeometryDocument,
   parseAnimationDocument,
   restoreAnimationEditorData,
-  serializeAnimationEditorData,
   type FaceName,
   type GeometryDocument
 } from '@salpland/editor-model'
@@ -78,36 +81,15 @@ export type ModelResourceState = {
   selection: ModelSelectionSnapshot
 }
 
-export type ModelResourceStateInput = {
-  geometry: GeometryDocument
-  geometrySourceSnapshot: string
-  geometryPath: string | null
-  animation: AnimationDocument | null
-  animationSourceSnapshot: string | null
-  animationPath: string | null
-  animationDirty: boolean
-  locks: Record<string, boolean>
-  selection: ModelSelectionSnapshot
-}
-
-/** Build an immutable model state while retaining the exact authored sources. */
-export function createModelResourceState(input: ModelResourceStateInput): ModelResourceState {
-  return {
-    geometry: immutableDocument(input.geometry),
-    geometrySourceSnapshot: input.geometrySourceSnapshot,
-    geometryPath: input.geometryPath,
-    animation: input.animation ? immutableDocument(input.animation) : null,
-    animationSourceSnapshot: input.animationSourceSnapshot,
-    animationPath: input.animationPath,
-    animationDirty: input.animationDirty,
-    locks: { ...input.locks },
-    selection: { ...input.selection }
-  }
+/** Take ownership of an imported, mutable model. Visual commands already
+ * share immutable branches and never need to import their own projection. */
+export function createModelResourceState(input: ModelResourceState): ModelResourceState {
+  return snapshotModelResourceState(input)
 }
 
 /**
  * Resolve the source snapshot for a state capture. Existing state owns the
- * authored source until an explicit visual edit supplies a new serialization.
+ * authored source. Only an unbound, newly created model needs a text fallback.
  */
 export function geometrySourceSnapshotForCapture(
   geometry: GeometryDocument,
@@ -117,17 +99,12 @@ export function geometrySourceSnapshotForCapture(
   return explicit ?? current?.geometrySourceSnapshot ?? serializeGeometryDocument(geometry)
 }
 
-function cloneUnknown<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value
-  return JSON.parse(JSON.stringify(value)) as T
-}
-
 const immutableDocuments = new WeakSet<object>()
 
-/** Only resource snapshots are shared; editor restore still makes mutable copies. */
+/** Detached copies are only required for mutable imports. */
 function immutableDocument<T extends object>(value: T): T {
   if (immutableDocuments.has(value)) return value
-  const snapshot = cloneUnknown(value)
+  const snapshot = cloneJson(value)
   const pending: object[] = [snapshot]
   while (pending.length) {
     const item = pending.pop()!
@@ -171,18 +148,29 @@ export type ModelResource = ReturnType<typeof createResourceCollection<ModelReso
   load(state: ModelResourceState, options?: { publish?: boolean }): Promise<boolean>
   commit(
     state: ModelResourceState,
-    options?: { addHistory?: boolean; label?: string; before?: ModelResourceState }
+    options?: {
+      addHistory?: boolean
+      label?: string
+      before?: ModelResourceState
+      fields?: FieldChange[]
+    }
   ): Promise<boolean>
-  publish(state: ModelResourceState, dirty?: boolean): Promise<void>
+  publish(
+    state: ModelResourceState,
+    dirty?: boolean,
+    /** The model as it is during a gesture, before its text changes. */
+    geometry?: GeometryDocument
+  ): Promise<void>
 }
 
 export function commitModelResourceTransition(
   resource: ModelResource,
   before: ModelResourceState,
   after: ModelResourceState,
-  label: string
+  label: string,
+  fields?: FieldChange[]
 ): Promise<boolean> {
-  return resource.commit(after, { before, label })
+  return resource.commit(after, { before, label, fields })
 }
 
 export function acquireModelResource(
@@ -243,6 +231,7 @@ export function acquireModelResource(
       } finally {
         if (apply.phase === 'applying') {
           apply = { phase: 'idle', gate: apply.gate }
+          if (members().some(changed)) projection = project()
         }
       }
     }
@@ -275,9 +264,31 @@ export function acquireModelResource(
       },
       dispose() {}
     })
+    // A projection acknowledges exactly the revisions it was built from.
+    const versions = new WeakMap<DocumentResource<unknown>, number>()
+    const changed = (doc: DocumentResource<unknown> | null) =>
+      !!doc && versions.get(doc) !== doc.snapshot().revision
     const update = (state: ModelResourceState) => {
       if (!modelApplyAcceptsWork(apply)) return
-      collection.setValue(snapshotModelResourceState(state))
+      const { geometry, animation } = memberDraft
+      for (const doc of members()) versions.set(doc, doc.snapshot().revision)
+      const geo = geometry?.snapshot(),
+        anim = animation?.snapshot()
+      collection.setValue({
+        geometry: state.geometry,
+        animation: state.animation,
+        geometryPath: state.geometryPath,
+        animationPath: state.animationPath,
+        animationDirty: state.animationDirty,
+        locks: { ...state.locks },
+        selection: { ...state.selection },
+        get geometrySourceSnapshot() {
+          return geo?.source ?? null
+        },
+        get animationSourceSnapshot() {
+          return anim?.source ?? null
+        }
+      })
     }
     async function project() {
       const current = collection.snapshot().value
@@ -285,20 +296,24 @@ export function acquireModelResource(
       if (!current || !binding || apply.phase === 'applying' || !modelApplyAcceptsWork(apply))
         return
       const { geometry, animation, curves } = memberDraft
-      const geometrySource = geometry?.snapshot().source ?? current.geometrySourceSnapshot
-      const animationSource = animation?.snapshot().source ?? current.animationSourceSnapshot
-      const isGeometryNew =
-        geometrySource !== null && geometrySource !== current.geometrySourceSnapshot
-      // Without anything to parse, the change shows at once.
-      const [nextGeometry, parsedAnimation] =
-        isGeometryNew || animationSource !== null
-          ? await Promise.all([
-              isGeometryNew ? binding.parseGeometry(geometrySource) : current.geometry,
-              animationSource !== null ? binding.parseAnimation(animationSource) : current.animation
-            ])
-          : [current.geometry, current.animation]
+      const isGeometryNew = changed(geometry) || current.geometryPath !== binding.geometryPath
+      const isAnimationNew =
+        changed(animation) ||
+        changed(curves) ||
+        current.animationPath !== (binding.animationPath ?? null) ||
+        (!current.animation && !!animation?.snapshot().source)
+      if (!isGeometryNew && !isAnimationNew) return
+      const revisions = members().map(doc => doc.snapshot().revision)
+      const [nextGeometry, parsedAnimation] = await Promise.all([
+        isGeometryNew && geometry
+          ? binding.parseGeometry(geometry.snapshot().source)
+          : current.geometry,
+        isAnimationNew && animation
+          ? binding.parseAnimation(animation.snapshot().source)
+          : current.animation
+      ])
       let nextAnimation = parsedAnimation
-      if (nextAnimation && curves?.snapshot().source) {
+      if (isAnimationNew && nextAnimation && curves?.snapshot().source) {
         try {
           nextAnimation = await restoreAnimationEditorData(nextAnimation, curves.snapshot().source)
         } catch (cause) {
@@ -308,15 +323,14 @@ export function acquireModelResource(
       if (
         !modelApplyAcceptsWork(apply) ||
         modelApplyIsApplying(apply) ||
-        !apply.gate.isCurrent(captured)
+        !apply.gate.isCurrent(captured) ||
+        members().some((doc, i) => doc.snapshot().revision !== revisions[i])
       )
         return
       update({
         ...current,
         geometry: nextGeometry ?? current.geometry,
-        geometrySourceSnapshot: geometrySource,
         animation: nextAnimation ?? current.animation,
-        animationSourceSnapshot: animationSource,
         animationDirty: !!animation?.snapshot().dirty,
         geometryPath: binding.geometryPath ?? current.geometryPath,
         animationPath: binding.animationPath ?? null
@@ -347,7 +361,7 @@ export function acquireModelResource(
       observation.run(() => {
         const sources = createMemo(
           () =>
-            Object.values(readMembers()).flatMap(resource => [resource, resource?.read().source]),
+            Object.values(readMembers()).flatMap(resource => [resource, resource?.read().revision]),
           {
             equals: (before, next) =>
               before?.length === next.length &&
@@ -390,70 +404,158 @@ export function acquireModelResource(
       await whenSettled()
       await projection
     }
+    // Create replay closures outside the command. No source, pending
+    // changes or previous model root may be retained by an undo entry.
+    function remember(
+      transaction: ReturnType<typeof store.transactions.create>,
+      before: ModelResourceState,
+      state: ModelResourceState,
+      fields: FieldChange[] | undefined,
+      geometry: ModelMembers['geometry']
+    ) {
+      const views = {
+        undo: { locks: { ...before.locks }, selection: { ...before.selection } },
+        redo: { locks: { ...state.locks }, selection: { ...state.selection } }
+      }
+      transaction.restore.add(async direction => {
+        if (!modelApplyAcceptsWork(apply)) return
+        await collection.flush()
+        await project()
+        const projected = collection.snapshot().value
+        if (projected) update({ ...projected, ...views[direction] })
+      })
+      if (fields?.length && geometry) {
+        const delta = fields
+        transaction.onStage = direction => {
+          if (
+            !modelApplyAcceptsWork(apply) ||
+            memberDraft.geometry !== geometry ||
+            versions.get(geometry) !== geometry.snapshot().revision - 1 ||
+            changed(memberDraft.animation) ||
+            changed(memberDraft.curves)
+          )
+            return
+          const value = collection.snapshot().value
+          if (!value?.geometry) return
+          update({
+            ...value,
+            geometry: replay(value.geometry, delta, direction),
+            ...views[direction]
+          })
+        }
+      }
+    }
     async function commit(
       state: ModelResourceState,
-      options: { addHistory?: boolean; label?: string; before?: ModelResourceState } = {}
+      options: {
+        addHistory?: boolean
+        label?: string
+        before?: ModelResourceState
+        fields?: FieldChange[]
+      } = {}
     ) {
       return queue.enqueue(async () => {
         if (isReadonlyResourcePath(seed)) return false
         if (!modelApplyAcceptsWork(apply)) return false
+        if (
+          options.fields &&
+          (binding?.geometryPath !== state.geometryPath ||
+            binding?.animationPath !== state.animationPath)
+        )
+          return false
         ensureBinding(state)
         await collection.flush()
         if (!modelApplyAcceptsWork(apply)) return false
         const before = options.before ?? collection.snapshot().value
         if (options.addHistory === false || !before) {
+          if (memberDraft.animation) modelTape(memberDraft.animation.document)
           update(state)
           return true
         }
         const { geometry, animation, curves } = memberDraft
-        const curveSource = serializeAnimationEditorData(state.animation) ?? ''
-        const changes = [
-          geometry && state.geometrySourceSnapshot !== null
-            ? {
-                resource: geometry,
-                source: state.geometrySourceSnapshot,
-                before: before.geometrySourceSnapshot ?? undefined
-              }
-            : null,
-          animation && state.animationSourceSnapshot !== null
-            ? {
-                resource: animation,
-                source: state.animationSourceSnapshot,
-                before: before.animationSourceSnapshot ?? undefined
-              }
-            : null,
-          curves && (curveSource || curves.snapshot().source)
-            ? { resource: curves, source: curveSource }
-            : null
-        ].filter(
-          (change): change is NonNullable<typeof change> =>
-            !!change && change.source !== change.resource.snapshot().source
+        const current = collection.snapshot().value
+        const fields = options.fields
+        const changes: {
+          resource: DocumentResource<unknown>
+          source: Changes | string
+          revision: number
+        }[] = []
+        function stage(resource: DocumentResource<unknown>, source: Changes | string) {
+          const snapshot = resource.snapshot()
+          if (typeof source === 'string' ? source !== snapshot.source : source.length > 0)
+            changes.push({ resource, source, revision: snapshot.revision })
+        }
+        if (fields) {
+          if (
+            current?.geometry !== before.geometry ||
+            current.animation !== before.animation ||
+            members().some(changed)
+          )
+            return false
+          if (fields.length && geometry && before.geometry && state.geometry)
+            stage(
+              geometry,
+              geometryEdits(modelTape(geometry.document), before.geometry, state.geometry)
+            )
+          if (
+            animation &&
+            before.animation &&
+            state.animation &&
+            before.animation !== state.animation
+          )
+            stage(
+              animation,
+              animationEdits(modelTape(animation.document), before.animation, state.animation)
+            )
+        } else {
+          // Explicit source imports can also replace opaque files with no editable projection.
+          for (const [doc, source, previous] of [
+            [geometry, state.geometrySourceSnapshot, before.geometrySourceSnapshot],
+            [animation, state.animationSourceSnapshot, before.animationSourceSnapshot]
+          ] as const) {
+            if (!doc || source === null || source === doc.snapshot().source) continue
+            if (previous !== null && previous !== doc.snapshot().source) return false
+            stage(doc, source)
+          }
+        }
+        if (
+          curves &&
+          before.animation !== state.animation &&
+          (state.animation?.editorDataPresent ||
+            before.animation?.editorDataPresent ||
+            curves.document.text.length ||
+            !fields)
         )
+          stage(curves, curveEdits(modelTape(curves.document), before.animation, state.animation))
         if (!changes.length) {
           update(state)
           return true
         }
         const transaction = store.transactions.create()
         transaction.label = options.label
-        for (const { resource } of changes) transaction.rewrites.add(resource)
-        // Only view restoration metadata is retained; documents are parsed from canonical sources.
-        const views = {
-          undo: { locks: { ...before.locks }, selection: { ...before.selection } },
-          redo: { locks: { ...state.locks }, selection: { ...state.selection } }
-        }
-        transaction.restore.add(async direction => {
-          if (!modelApplyAcceptsWork(apply)) return
-          await collection.flush()
-          await project()
-          const projected = collection.snapshot().value
-          if (projected) update({ ...projected, ...views[direction] })
-        })
+
+        remember(
+          transaction,
+          before,
+          state,
+          changes.length === 1 && changes[0]!.resource === geometry ? fields : undefined,
+          geometry
+        )
         return withApply(async () => {
-          const committed = await commitDocumentTransaction(changes, transaction, () =>
-            modelApplyAcceptsWork(apply)
+          const committed = await commitDocumentTransaction(
+            changes,
+            transaction,
+            () =>
+              modelApplyAcceptsWork(apply) &&
+              memberDraft.geometry === geometry &&
+              memberDraft.animation === animation &&
+              memberDraft.curves === curves &&
+              (!fields || !members().some(changed)),
+            () => {
+              update(state)
+            }
           )
           if (committed && modelApplyAcceptsWork(apply)) {
-            update(state)
             previewDraft.error = null
             publishPreview()
             previewPublication.failed = false
@@ -548,15 +650,35 @@ export function acquireModelResource(
           if (!modelApplyAcceptsWork(apply)) return false
         }
         update(state)
+        if (memberDraft.geometry) modelTape(memberDraft.geometry.document)
+        if (memberDraft.animation) modelTape(memberDraft.animation.document)
         return true
       },
-      publish(state, dirty = true) {
+      publish(state, dirty = true, geometry) {
+        const child = memberDraft.geometry
+        if (
+          geometry &&
+          (!child ||
+            changed(child) ||
+            isReadonlyResourcePath(seed) ||
+            state.geometry !== collection.snapshot().value?.geometry)
+        )
+          return Promise.resolve()
+        let preview = state.geometrySourceSnapshot
+        if (geometry && child && state.geometry) {
+          const tape = modelTape(child.document)
+          const changes = geometryEdits(tape, state.geometry, geometry)
+          preview = applyChanges(tape.text, changes).toString()
+          if (state.geometrySourceSnapshot?.includes('\r\n'))
+            preview = preview.replaceAll('\n', '\r\n')
+        }
+
         return queue.enqueue(async () => {
           if (!modelApplyAcceptsWork(apply)) return
           await previewPublication.publish(
             async isCurrent => {
               for (const [path, source] of [
-                [state.geometryPath, state.geometrySourceSnapshot],
+                [state.geometryPath, preview],
                 [state.animationPath, state.animationSourceSnapshot]
               ]) {
                 if (!isCurrent()) return

@@ -10,7 +10,7 @@
 import type { AssetChange } from '@salpland/asset-source'
 import { captureOwnedOperation, type CapturedOperation } from '@salpland/ide-core/workspace'
 import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -359,18 +359,26 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
       soundsDirty = true
       void schedule()
     }
+    if (change.kind !== 'texture' && change.kind !== 'particle') return
     if (change.kind === 'texture') context.assetStore?.invalidateAsset(change.path)
-    let content = change.content
-    if (change.kind === 'particle' && typeof content === 'string') {
+    let content = change.kind === 'particle' && change.parseDraft ? undefined : change.content
+    if (change.kind === 'particle' && (change.parseDraft || typeof content === 'string')) {
       try {
-        content = await context.parseJsonc(content)
+        content = await (change.parseDraft?.() ?? context.parseJsonc(content as string))
       } catch {
-        content = undefined
+        return
       }
       if (!lifetime.isCurrent()) return
     }
     if (change.kind === 'particle') updateParticleSource(change.path, content)
-    const updates = [...runtimes].map(runtime => runtime.sourceUpdated({ ...change, content }))
+    const updates = [...runtimes].map(runtime =>
+      runtime.sourceUpdated({
+        path: change.path,
+        kind: change.kind,
+        revision: change.revision,
+        content
+      })
+    )
     await Promise.all(updates)
     if (change.kind === 'particle') {
       const names = [...particleEntries]

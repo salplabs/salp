@@ -51,7 +51,7 @@ describe('the layout file', () => {
     expect(file.error).toBeNull()
     expect(file.read('a')?.places.get('/x')).toEqual([0, 0])
     expect(file.sourceOf('a')).toContain('"/x"')
-    expect(file.move('a', new Map([['/x', [1, 2]]]))).toHaveLength(1)
+    expect(file.move('a', new Map([['/x', [1, 2]]]))).toHaveLength(2)
     expect(slice).not.toHaveBeenCalledWith(0, document.text.length)
     slice.mockRestore()
   })
@@ -59,7 +59,7 @@ describe('the layout file', () => {
   it.each([' \t\n', '\uFEFF', '\u00A0'])(
     'treats whitespace after a valid file as empty: %j',
     source => {
-      const { document, file } = open('{"version":3,"layouts":{"a":{}}}')
+      const { document, file, write } = open('{"version":3,"layouts":{"a":{}}}')
       const { text } = document
       document.apply([{ from: 0, to: text.length, insert: text.create(source) }])
       expect(file.error).toBeNull()
@@ -67,6 +67,9 @@ describe('the layout file', () => {
       expect(file.sourceOf('a')).toBe('')
       expect(file.move('a', new Map())).toBeNull()
       expect(file.write('a', null)).toEqual([])
+      write('b', layout([['/b', [2, 3]]]))
+      expect(file.read('b')?.places.get('/b')).toEqual([2, 3])
+      expect(file.read('a')).toBeNull()
     }
   )
 
@@ -92,7 +95,7 @@ describe('the layout file', () => {
     const before = text()
     const [change, ...others] = write('a', layout([places[0]!, ['/b', [2, 1]]]))
     expect(others).toEqual([])
-    expect(change!.insert.toString()).toBe('[2, 1]')
+    expect(change!.insert.toString()).toBe('2')
     expect(text()).toBe(before.replace('[1, 1]', '[2, 1]'))
     write('a', layout([...places, ['/c', [3, 3]]]))
     write('a', layout([['/c', [3, 3]]]))

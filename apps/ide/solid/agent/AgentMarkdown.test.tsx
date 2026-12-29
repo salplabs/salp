@@ -1,6 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ViewShown } from '@salpland/ui'
 import { AgentMarkdown } from './AgentMarkdown'
 
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
@@ -49,6 +50,53 @@ describe('native Agent Markdown parity', () => {
     setText(value => `${value}[1]: https://example.com`)
     flush()
     expect(view.getByRole('link', { name: 'the docs' })).toBeDefined()
+    view.unmount()
+  })
+
+  it('only writes the text that a streamed reply adds, whatever block it ends in', async () => {
+    const reply =
+      '# Plan\n\nSee **the [docs](https://example.com) now** or `x`.\n\n> Quoted *text*\n\n- One\n- Two **bold** and\n\n| Key | Value |\n| --- | --- |\n| ok | **true** |\n\n```json\n{"ok":true,\n"b":1}\n```\n\nDone *now*'
+    const [text, setText] = createSignal('')
+    const view = render(() => <AgentMarkdown text={text()} onOpen={() => {}} />)
+    const grown = new Set<string>()
+    for (let end = 1; end <= reply.length; end++) {
+      const blocks = [...view.container.firstElementChild!.children]
+      const before = blocks.slice(0, -1).map(block => block.outerHTML)
+      const last = blocks.at(-1)
+      setText(reply.slice(0, end))
+      flush()
+      const now = [...view.container.firstElementChild!.children]
+      // Every block but the last is the same element with the same content.
+      expect(now.slice(0, before.length)).toEqual(blocks.slice(0, -1))
+      expect(now.slice(0, before.length).map(block => block.outerHTML)).toEqual(before)
+      if (last && last.textContent && now[blocks.length - 1] === last) grown.add(last.tagName)
+    }
+    expect([...grown].sort()).toEqual(['BLOCKQUOTE', 'DIV', 'H2', 'P', 'UL'])
+    const whole = render(() => <AgentMarkdown text={reply} onOpen={() => {}} />)
+    flush()
+    await vi.waitFor(() => {
+      flush()
+      expect(view.container.textContent).toBe(whole.container.textContent)
+    })
+    whole.unmount()
+    view.unmount()
+  })
+
+  it('waits with a streamed reply while nobody sees it', () => {
+    const [text, setText] = createSignal('One')
+    const [shown, setShown] = createSignal(false)
+    const view = render(() => (
+      <ViewShown value={shown}>
+        <AgentMarkdown text={text()} onOpen={() => {}} />
+      </ViewShown>
+    ))
+    flush()
+    setText('One two')
+    flush()
+    expect(view.container.textContent).toBe('One')
+    setShown(true)
+    flush()
+    expect(view.container.textContent).toBe('One two')
     view.unmount()
   })
 

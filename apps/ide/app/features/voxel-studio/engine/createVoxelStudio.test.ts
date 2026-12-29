@@ -16,7 +16,7 @@ vi.mock('~/features/shared/vanillaModelCatalog', () => ({
 }))
 vi.mock('./voxelRenderer', () => ({
   createVoxelRenderer: async () => {
-    const three = await import('three')
+    const three = await import('@salpland/scene')
     const perspective = new three.PerspectiveCamera()
     return {
       three,
@@ -25,7 +25,7 @@ vi.mock('./voxelRenderer', () => ({
       orthographic: new three.OrthographicCamera(),
       overlays: new three.Group(),
       size: { width: 100, height: 100 },
-      project: () => null,
+      nearestHandle: () => undefined,
       screenRay: (x: number) => ({ origin: { x, y: 5, z: 1 }, direction: { x: 0, y: -1, z: 0 } }),
       setAtmosphere: vi.fn(),
       requestRender: vi.fn(),

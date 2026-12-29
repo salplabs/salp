@@ -1,4 +1,5 @@
-import { editorCommands, mainRange, runCommand, wordAt, isCaret } from '@salpland/pegea'
+import { editorCommands } from '@salpland/pegea/commands'
+import { mainRange, runCommand, wordAt, isCaret } from '@salpland/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
@@ -72,6 +73,22 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           run: () => void pasteFromClipboard(view)
         },
         {
+          id: 'editor.expandSelection',
+          title: 'Expand Selection',
+          icon: 'i-lucide-expand',
+          disabled: !editor.client?.connection.capabilities?.selectionRangeProvider,
+          defaultKeybind: { key: 'ArrowRight', alt: true, shift: true },
+          run: focused(() => void editor.features?.local?.select(true))
+        },
+        {
+          id: 'editor.shrinkSelection',
+          title: 'Shrink Selection',
+          icon: 'i-lucide-shrink',
+          disabled: !editor.client?.connection.capabilities?.selectionRangeProvider,
+          defaultKeybind: { key: 'ArrowLeft', alt: true, shift: true },
+          run: focused(() => void editor.features?.local?.select(false))
+        },
+        {
           id: 'editor.selectAll',
           defaultKeybind: { key: 'a', primary: true },
           title: 'Select All',
@@ -79,11 +96,92 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           run: focused(() => runCommand(view, editorCommands.selectAll))
         },
         {
+          id: 'editor.insertLineAbove',
+          title: 'Insert line above',
+          icon: 'i-lucide-arrow-up-to-line',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.insertLineAbove))
+        },
+        {
+          id: 'editor.insertLineBelow',
+          title: 'Insert line below',
+          icon: 'i-lucide-arrow-down-to-line',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.insertLineBelow))
+        },
+        {
+          id: 'editor.selectNextOccurrence',
+          title: 'Select next occurrence',
+          icon: 'i-lucide-text-select',
+          run: focused(() => runCommand(view, editorCommands.selectNextOccurrence))
+        },
+        {
+          id: 'editor.skipOccurrence',
+          title: 'Skip occurrence',
+          icon: 'i-lucide-skip-forward',
+          run: focused(() => runCommand(view, editorCommands.skipOccurrence))
+        },
+        {
+          id: 'editor.toggleFold',
+          title: 'Toggle fold',
+          icon: 'i-lucide-fold-vertical',
+          disabled: view.options.folding === false,
+          run: focused(() => view.toggleFold(model.text.lineAt(mainRange(model.selection).head)))
+        },
+        {
+          id: 'editor.find',
+          title: 'Find and replace',
+          icon: 'i-lucide-search',
+          run: () => editor.panels.openSearch()
+        },
+        {
           id: 'editor.format',
           title: 'Format',
           icon: 'i-lucide-align-left',
           disabled: !commands.canFormat,
           run: () => void editor.format()
+        },
+        {
+          id: 'editor.joinLines',
+          icon: 'i-lucide-wrap-text',
+          title: 'Join Lines',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.joinLines))
+        },
+        {
+          id: 'editor.sortLines',
+          icon: 'i-lucide-arrow-down-a-z',
+          title: 'Sort Lines Ascending',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.sortLines))
+        },
+        {
+          id: 'editor.reverseSort',
+          icon: 'i-lucide-arrow-up-a-z',
+          title: 'Sort Lines Descending',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.reverseSort))
+        },
+        {
+          id: 'editor.trimTrailing',
+          icon: 'i-lucide-remove-formatting',
+          title: 'Trim Trailing Whitespace',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.trimTrailing))
+        },
+        {
+          id: 'editor.uppercase',
+          icon: 'i-lucide-case-upper',
+          title: 'Convert to Uppercase',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.uppercase))
+        },
+        {
+          id: 'editor.lowercase',
+          icon: 'i-lucide-case-lower',
+          title: 'Convert to Lowercase',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.lowercase))
         }
       ]
     },
@@ -97,6 +195,16 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           disabled: !commands.canFindDefinition,
           run: focused(() => commands.goToDefinition())
         },
+        ...(editor.lens
+          ? [
+              {
+                id: 'editor.showCodeLens',
+                title: 'Show CodeLens for This Line',
+                icon: 'i-lucide-scan',
+                run: focused(() => editor.lens?.show())
+              }
+            ]
+          : []),
         {
           id: 'editor.findReferences',
           title: 'Find References',

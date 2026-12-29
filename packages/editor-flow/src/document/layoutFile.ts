@@ -70,8 +70,9 @@ export class FlowLayoutFile {
   /** Why the file cannot be read. Nothing may be written to it then, because that would lose it. */
   get error(): string | null {
     if (this.isEmpty) return null
-    const { tape, version } = this
+    const { tape } = this
     if (tape.isBroken || !tape.count) return 'The Flow layout file is not valid JSON.'
+    const { version } = this
     if (version > VERSION) return 'The Flow layout file is from a newer version of Salp.'
     const layouts = tape.kind(0) === OBJECT ? tape.named(0, 'layouts') : NONE
     return version >= 1 && layouts !== NONE && tape.kind(layouts) === OBJECT
@@ -131,8 +132,8 @@ export class FlowLayoutFile {
    */
   write(key: string, layout: Omit<FlowLayout, 'isOld'> | null): Changes {
     const { tape, document } = this
-    const { error, isEmpty, version } = this
-    if (error) return []
+    if (this.error) return []
+    const { isEmpty } = this
     if (!layout) {
       const entry = isEmpty ? NONE : this.entry(key)
       if (entry === NONE) return []
@@ -140,7 +141,7 @@ export class FlowLayoutFile {
       edits.remove(entry)
       return edits.finish()
     }
-    if (isEmpty || version < VERSION) {
+    if (isEmpty || this.version < VERSION) {
       const layouts: Record<string, unknown> = {}
       if (!isEmpty) {
         const all = tape.named(0, 'layouts')
@@ -150,7 +151,9 @@ export class FlowLayoutFile {
       layouts[key] = printed(layout)
       // Written by the same code as everything that comes later.
       const { text } = document
-      const whole = new Edits(this.tape).print({ version: VERSION, layouts }, '')
+      // A broken tape still points into the previous layout, even for indentation.
+      const source = isEmpty && tape.count ? new Tape(text, new Strings()) : tape
+      const whole = new Edits(source).print({ version: VERSION, layouts }, '')
       return [{ from: 0, to: text.length, insert: text.create(`${whole}\n`) }]
     }
     const edits = new Edits(tape)

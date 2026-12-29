@@ -85,3 +85,18 @@ it('is never wrong about where the lines of a block are', () => {
     }
   expect(kept).toBeGreaterThan(300)
 })
+
+it('checks only the changed characters inside a long table-lexed line', () => {
+  const lengths: number[] = []
+  const lang: Language = {
+    ...json,
+    findBrackets(...args) {
+      if (args[0].length < 512) lengths.push(args[2] - args[1])
+      return json.findBrackets!(...args)
+    }
+  }
+  const line = 'a'.repeat(100000)
+  expect(edit(line, 65536, 65536, 'x', lang).keeps).toBe(true)
+  expect(lengths).toEqual([0, 1])
+  expect(edit(line, 65536, 65536, '{', lang).keeps).toBe(false)
+})

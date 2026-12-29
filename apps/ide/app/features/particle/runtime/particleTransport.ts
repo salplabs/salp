@@ -1,11 +1,11 @@
-import { createEffect, createSignal, untrack, type StoreSetter } from '@solidjs/signals'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
+import { createEffect, createMemo, createSignal, untrack, type StoreSetter } from '@solidjs/signals'
 import type { ParticleEditorActionState } from '../particleActions'
 import { copyParticlePreviewSettings, type ParticlePreviewSettings } from '../types'
 import type { createParticlePreviewPanel } from './createParticlePreviewPanel'
 import type { ParticleTraces } from './particleTraces'
 
 type ParticlePreviewHandle = ReturnType<typeof createParticlePreviewPanel>['exposed']
+type PlaybackState = ReturnType<ParticlePreviewHandle['getParticlePlaybackState']>
 
 type Options = {
   previewSettings: ParticlePreviewSettings
@@ -27,22 +27,38 @@ const FRAME = 1 / 60
 
 /**
  * Playback and its two clocks: effect time, and the age of one particle. The
- * preview panel owns the runtime; this mirrors its state for the transport,
+ * preview panel owns the runtime; this follows its state for the transport,
  * timeline and action bar, and keeps preview-only settings out of the file.
  */
 export function createParticleTransport(options: Options) {
   const preview = createSignal<ParticlePreviewHandle | null>(null)
-  const ready = createSignal(false)
-  const playing = createSignal(options.initial.playing)
-  const time = createSignal(options.initial.time)
+  const state = () => preview[0]()?.getParticlePlaybackState?.()
+  const ready = createMemo(() => !!state()?.ready)
+  /**
+   * Follows a value of the preview once it is ready, and keeps the last one without it. Restoring
+   * a session writes it before there is a preview, and a seek before the preview gets there.
+   */
+  const follow = <T>(initial: T, read: (state: PlaybackState) => T | undefined | null) =>
+    createSignal<T>((last = initial) => (ready() ? (read(state()!) ?? last) : last))
+  const playing = follow(options.initial.playing, state => state.playing)
+  const time = follow(options.initial.time, state => state.time)
   /** Seconds since the effect started, which keeps counting across loops. */
-  const elapsed = createSignal(options.initial.time)
-  const duration = createSignal(10)
-  const projection = createSignal<'perspective' | 'orthographic'>('perspective')
-  const cameraView = createSignal<ParticleEditorActionState['cameraView']>('perspective')
-  const diagnostics = createSignal<NonNullable<ParticleEditorActionState['diagnostics']>>([])
-  const texturePath = createSignal<string | null>(null)
-  let reported: { ready: boolean; playing: boolean } | undefined
+  const elapsed = follow(options.initial.time, state => state.elapsed)
+  const duration = createMemo<number>((last = 10) => (ready() ? state()!.duration : last))
+  const projection = follow<PlaybackState['projection']>('perspective', state => state.projection)
+  const cameraView = follow<ParticleEditorActionState['cameraView']>(
+    'perspective',
+    state => state.cameraView
+  )
+  const diagnostics = createMemo<PlaybackState['diagnostics']>((last = []) =>
+    ready() ? state()!.diagnostics : last
+  )
+  /** What the project's index says, for as long as the preview has not decoded a texture. */
+  const [indexedTexture, setTexturePath] = createSignal<string | null>(null)
+  const texturePath = [
+    createMemo(() => (ready() ? state()!.texturePath : null) ?? indexedTexture()),
+    setTexturePath
+  ] as const
   let scrubWasPlaying = false
 
   createEffect(
@@ -55,41 +71,20 @@ export function createParticleTransport(options: Options) {
     { defer: true }
   )
 
-  /** Pull the preview's state; cheap, so it also runs on a short interval. */
-  function sync(publish = false) {
-    const state = preview[0]()?.getParticlePlaybackState?.()
-    if (!state) return
-    const changed =
-      !reported ||
-      reported.ready !== state.ready ||
-      (state.ready && reported.playing !== state.playing)
-    reported = { ready: state.ready, playing: state.playing }
-    if (ready[0]() !== state.ready) ready[1](state.ready)
-    if (!state.ready) {
-      if (playing[0]()) playing[1](false)
-      if (publish || changed) options.emitState(state as Partial<ParticleEditorActionState>)
-      return
-    }
-    if (playing[0]() !== state.playing) playing[1](state.playing)
-    if (time[0]() !== state.time) time[1](state.time)
-    if (elapsed[0]() !== state.elapsed) elapsed[1](state.elapsed)
-    if (duration[0]() !== state.duration) duration[1](state.duration)
-    projection[1](state.projection)
-    if (state.cameraView && cameraView[0]() !== state.cameraView) cameraView[1](state.cameraView)
-    if (!jsonEquals(diagnostics[0](), state.diagnostics ?? []))
-      diagnostics[1](state.diagnostics ?? [])
-    if (state.texturePath && texturePath[0]() !== state.texturePath)
-      texturePath[1](state.texturePath)
-    if (publish || changed) options.emitState(state as Partial<ParticleEditorActionState>)
-  }
+  createEffect(
+    () => [ready(), playing[0]()],
+    () => untrack(() => options.emitState()),
+    { defer: true }
+  )
 
+  /** For actions that move the clock: the effect above only hears of playing and pausing. */
   async function run(action: (handle: ParticlePreviewHandle) => unknown) {
     const handle = preview[0]()
     if (handle) await action(handle)
-    sync(true)
+    options.emitState()
   }
 
-  const toggle = () => run(handle => handle.toggleParticlePlayback?.())
+  const toggle = async () => void (await preview[0]()?.toggleParticlePlayback?.())
   const reset = () => run(handle => handle.resetParticlePlayback?.())
   const stop = () => run(handle => handle.stopParticlePlayback?.())
   const step = () => run(handle => handle.stepParticlePlayback?.())
@@ -97,7 +92,7 @@ export function createParticleTransport(options: Options) {
   async function seek(value: number) {
     if (!Number.isFinite(value)) return
     const frame = Math.round(value / FRAME) * FRAME
-    const target = Math.max(0, Math.min(duration[0](), frame))
+    const target = Math.max(0, Math.min(duration(), frame))
     time[1](target)
     elapsed[1](target)
     await run(handle => handle.seekParticle?.(target))
@@ -122,7 +117,7 @@ export function createParticleTransport(options: Options) {
         first <= part.length ? first : Math.min(part.length, time[0]() - part.start)
       )
     },
-    length: () => options.part()?.length ?? duration[0](),
+    length: () => options.part()?.length ?? duration(),
     seek(value: number) {
       const part = options.part()
       return part
@@ -157,13 +152,12 @@ export function createParticleTransport(options: Options) {
   async function startScrub() {
     scrubWasPlaying = playing[0]()
     if (scrubWasPlaying) await preview[0]()?.pauseParticlePlayback?.()
-    sync()
   }
 
   async function finishScrub() {
     if (scrubWasPlaying) await preview[0]()?.resumeParticlePlayback?.()
+    else options.emitState()
     scrubWasPlaying = false
-    sync(true)
   }
 
   function updateSetting<K extends keyof ParticlePreviewSettings>(
@@ -187,7 +181,6 @@ export function createParticleTransport(options: Options) {
     cameraView,
     diagnostics,
     texturePath,
-    sync,
     toggle,
     reset,
     stop,

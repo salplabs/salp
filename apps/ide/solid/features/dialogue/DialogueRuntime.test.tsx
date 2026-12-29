@@ -2,12 +2,16 @@ import { blankJsoncComments } from '@salpland/json-source'
 import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { OBSERVE, flush } from 'solid-js'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { within } from '@testing-library/dom'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
 import { DialogueEditor } from './DialogueEditor'
 
+beforeEach(() => {
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  cleanups.push(() => canvas.mockRestore())
+})
 const cleanups: Array<() => void> = []
 afterEach(() => {
   cleanups
@@ -298,6 +302,11 @@ it('promotes translation string substitutions to a rich-text envelope without lo
   expect(
     JSON.parse(f.resource.source.value)['minecraft:npc_dialogue'].scenes[0].text.rawtext[0].with
   ).toEqual({ rawtext: [{ selector: 'Sam' }, { text: 'friend' }] })
+  // Typing the argument and changing its type are separate gestures.
+  expect(f.resource.history.undoSize).toBe(2)
+  await f.resource.undo()
+  flush()
+  expect(f.resource.source.value).toBe(richSource.replace('Alex', 'Sam'))
   await f.resource.undo()
   flush()
   await settledTick()
@@ -2110,4 +2119,19 @@ it('follows a uniquely tagged scene moved externally while the tag is being edit
       (scene: { scene_tag: string }) => scene.scene_tag
     )
   ).toEqual(['second', 'my-draft'])
+})
+
+it('searches a long target picker without mounting all its choices', async () => {
+  const data = JSON.parse(source)
+  for (let i = 0; i < 200; i++)
+    data['minecraft:npc_dialogue'].scenes.push({ scene_tag: 'destination' + i, text: 'hello' })
+  const f = await renderDialogue(JSON.stringify(data))
+  const input = f.view.getByRole('combobox', { name: 'Target scene' })
+  fireEvent.focus(input)
+  fireEvent.input(input, { target: { value: 'destination189' } })
+  const choice = await within(document.body).findByRole('option', { name: 'destination189' })
+  expect(within(document.body).getAllByRole('option').length).toBeLessThan(60)
+  fireEvent.click(choice)
+  await f.resource.flush()
+  expect(f.resource.source.value).toContain('/dialogue change @e destination189')
 })

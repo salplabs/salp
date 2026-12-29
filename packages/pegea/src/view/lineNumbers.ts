@@ -1,3 +1,4 @@
+import { part } from './element'
 import type { Row } from './row'
 
 /**
@@ -5,25 +6,23 @@ import type { Row } from './row'
  * the page has hardly anything to lay out. Only blocks between the lines start another one.
  */
 export class LineNumbers {
-  private readonly container = document.createElement('div')
-  private readonly texts: HTMLElement[] = []
+  readonly #container = part('line-numbers')
+  readonly #texts: HTMLElement[] = []
   /** Lies above the number in the text, so that moving the caret does not rewrite that. */
-  private readonly active = document.createElement('div')
-  private first = -1
-  private last = -1
-  private version = -1
-  private top = NaN
-  private activeLine = -1
-  private activeTop = NaN
+  readonly #active = part('line-number-active')
+  #first = -1
+  #last = -1
+  #version = -1
+  #top = NaN
+  #activeLine = -1
+  #activeTop = NaN
 
   constructor(private readonly gutter: HTMLElement) {
-    this.container.className = 'salp-code-line-numbers'
-    this.active.className = 'salp-code-line-number-active'
-    this.container.append(this.active)
+    this.#container.append(this.#active)
   }
 
   clear(): void {
-    this.container.remove()
+    this.#container.remove()
   }
 
   /**
@@ -38,30 +37,31 @@ export class LineNumbers {
     version: number,
     active: Row | undefined
   ): void {
-    const { container } = this
+    const container = this.#container
     if (!container.parentNode) this.gutter.append(container)
     while (first < last && rows[first]!.segment) first++
     if (first > last) return
     const { line, top } = rows[first]!
     const lastLine = rows[last]!.line
-    if (top !== this.top) container.style.top = `${(this.top = top)}px`
-    if (line !== this.first || lastLine !== this.last || version !== this.version) {
-      this.first = line
-      this.last = lastLine
-      this.version = version
-      this.write(rows, first, last, lineHeight)
+    if (top !== this.#top) container.style.top = `${(this.#top = top)}px`
+    if (line !== this.#first || lastLine !== this.#last || version !== this.#version) {
+      this.#first = line
+      this.#last = lastLine
+      this.#version = version
+      this.#write(rows, first, last, lineHeight)
     }
     const activeLine = active ? active.line : -1
     const activeTop = active ? active.top - top : 0
-    if (activeLine === this.activeLine && activeTop === this.activeTop) return
-    this.activeLine = activeLine
-    this.activeTop = activeTop
-    this.active.textContent = active ? String(activeLine + 1) : ''
-    this.active.style.top = `${activeTop}px`
+    if (activeLine === this.#activeLine && activeTop === this.#activeTop) return
+    this.#activeLine = activeLine
+    this.#activeTop = activeTop
+    this.#active.textContent = active ? String(activeLine + 1) : ''
+    this.#active.style.top = `${activeTop}px`
   }
 
-  private write(rows: readonly Row[], first: number, last: number, lineHeight: number): void {
-    const { container, texts } = this
+  #write(rows: readonly Row[], first: number, last: number, lineHeight: number): void {
+    const container = this.#container,
+      texts = this.#texts
     let count = 0
     while (first <= last) {
       const { top, line } = rows[first]!
@@ -77,7 +77,7 @@ export class LineNumbers {
       }
       const element = (texts[count] ??= container.appendChild(document.createElement('div')))
       element.textContent = text
-      element.style.top = `${top - this.top}px`
+      element.style.top = `${top - this.#top}px`
       count++
     }
     while (texts.length > count) texts.pop()!.remove()

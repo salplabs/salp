@@ -1,9 +1,4 @@
-import {
-  childPointer,
-  hasJsoncValue,
-  jsoncNodeValue,
-  removeJsoncProperty
-} from '@salpland/json-source'
+import { childPointer, hasJsoncValue, jsoncNodeValue, removeJsoncNode } from '@salpland/json-source'
 import { particleComponentPointer } from './recipe'
 import { setJsoncPath } from './jsonc'
 
@@ -42,7 +37,7 @@ function removeChildren(source: string, pointer: string, names: readonly string[
   for (const name of names) {
     const child = childPointer(pointer, name)
     if (!result || !hasJsoncValue(result, child)) continue
-    result = removeJsoncProperty(result, child)
+    result = removeJsoncNode(result, child)
   }
   return result
 }

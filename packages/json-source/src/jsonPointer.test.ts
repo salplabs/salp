@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { blankJsoncComments, jsoncNodeValue } from './jsoncSourceEdit'
+import { blankJsoncComments } from './comments'
 import { isPointerWithin, uniqueKey, valueAtPointer } from './jsonPointer'
+import { jsoncNodeValue } from './sourceEdits'
 
 describe('valueAtPointer', () => {
   const root = { a: { 'b/c': [1, { '~d': 'x' }] } }

@@ -32,16 +32,16 @@ export class InputField {
   /** Whether the editor went on since the field was filled. */
   isStale = true
   /** The document that the field was filled from. */
-  private source: Text | undefined
+  #source: Text | undefined
   /** What the field has, and the part that is selected. */
   private text = ''
   private start = 0
   private end = 0
   /** The selection in the document. */
-  private from = 0
+  #from = 0
   private to = 0
-  private staleUntil = 0
-  private timer = 0
+  #staleUntil = 0
+  #timer = 0
 
   constructor(private readonly view: EditorView) {
     const { element } = this
@@ -50,28 +50,26 @@ export class InputField {
     element.tabIndex = 0
   }
 
-  /** Goes on with another document. The old text stays until the pause, unless an IME changes it. */
-  open(isComposing: boolean): void {
-    if (isComposing) {
-      this.element.value = this.text = ''
-      this.start = this.end = this.from = this.to = 0
-    }
-    this.source = undefined
+  /** No pending input or text slice from the last document belongs to the new one. */
+  open(): void {
+    this.element.value = this.text = ''
+    this.start = this.end = this.#from = this.to = 0
+    this.#source = undefined
     this.isStale = true
   }
 
   /** Fills the field after a pause. */
   invalidate(): void {
     this.isStale = true
-    this.staleUntil = performance.now() + DELAY_MS
-    this.timer ||= window.setTimeout(this.fillWhenIdle, DELAY_MS)
+    this.#staleUntil = performance.now() + DELAY_MS
+    this.#timer ||= window.setTimeout(this.#fillWhenIdle, DELAY_MS)
   }
 
-  private readonly fillWhenIdle = (): void => {
-    this.timer = 0
+  readonly #fillWhenIdle = (): void => {
+    this.#timer = 0
     if (!this.isStale || !this.view.hasFocus) return
-    const rest = this.staleUntil - performance.now()
-    if (rest > 1) this.timer = window.setTimeout(this.fillWhenIdle, rest)
+    const rest = this.#staleUntil - performance.now()
+    if (rest > 1) this.#timer = window.setTimeout(this.#fillWhenIdle, rest)
     else this.fill()
   }
 
@@ -79,7 +77,7 @@ export class InputField {
     const { element } = this
     const { text, selection } = this.view.model
     const main = mainRange(selection)
-    const from = (this.from = rangeFrom(main))
+    const from = (this.#from = rangeFrom(main))
     const to = (this.to = rangeTo(main))
     const first = Math.max(text.lineStart(text.lineAt(from)), from - AROUND)
     const last = Math.min(text.lineEnd(text.lineAt(to)), to + AROUND)
@@ -88,11 +86,11 @@ export class InputField {
         ? text.slice(first, from + AROUND) + text.slice(to - AROUND, last)
         : text.slice(first, last)
     this.isStale = false
-    this.source = text
+    this.#source = text
     this.start = from - first
     this.end = content.length - (last - to)
     if (content !== this.text) element.value = this.text = content
-    if (!this.isUntouched)
+    if (!this.#isUntouched)
       element.setSelectionRange(
         this.start,
         this.end,
@@ -119,7 +117,7 @@ export class InputField {
     window.setTimeout(() => this.place(), MENU_MS)
   }
 
-  private get isUntouched(): boolean {
+  get #isUntouched(): boolean {
     const { selectionStart, selectionEnd } = this.element
     return selectionStart === this.start && selectionEnd === this.end
   }
@@ -127,10 +125,10 @@ export class InputField {
   /** What the browser selected in the field by itself. */
   get selected(): SelectionRange | 'all' | undefined {
     // What was selected to be replaced no longer is once that happened.
-    if (this.source !== this.view.model.text || this.isUntouched) return undefined
+    if (this.#source !== this.view.model.text || this.#isUntouched) return undefined
     const { selectionStart: start, selectionEnd: end } = this.element
     if (!start && end > 0 && end === this.text.length) return 'all'
-    return { anchor: this.positionOf(start), head: this.positionOf(end) }
+    return { anchor: this.#positionOf(start), head: this.#positionOf(end) }
   }
 
   /** Reads what the browser changed by itself. */
@@ -149,27 +147,27 @@ export class InputField {
     while (end < mostAfter && value.at(-1 - end) === text.at(-1 - end)) end++
     const mostBefore = Math.min(isReplaced ? oldStart : text.length - end, value.length - end)
     while (start < mostBefore && value[start] === text[start]) start++
-    const from = this.positionOf(start)
-    const to = this.positionOf(text.length - end)
+    const from = this.#positionOf(start)
+    const to = this.#positionOf(text.length - end)
     this.text = value
     this.start = this.end = caret
-    this.from = this.to = from + caret - start
-    return { from, to, insert: value.slice(start, value.length - end), caret: this.from }
+    this.#from = this.to = from + caret - start
+    return { from, to, insert: value.slice(start, value.length - end), caret: this.#from }
   }
 
   /** Moves along with a change from elsewhere while the browser goes on in the field. */
   follow(changes: Changes): void {
-    this.from = mapPosition(this.from, changes, -1)
+    this.#from = mapPosition(this.#from, changes, -1)
     this.to = mapPosition(this.to, changes, -1)
   }
 
-  private positionOf(offset: number): number {
+  #positionOf(offset: number): number {
     if (offset >= this.end) return this.to + offset - this.end
-    return this.from + offset - this.start
+    return this.#from + offset - this.start
   }
 
   dispose(): void {
-    clearTimeout(this.timer)
+    clearTimeout(this.#timer)
     this.element.remove()
   }
 }

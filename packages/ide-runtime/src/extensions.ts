@@ -1,3 +1,4 @@
+import { validateLexer, type LexerSpec } from '@salpland/pegea/lexer/spec'
 import type { FsEntry, ProjectFileSystem } from './contracts'
 import { blankJsoncComments } from '@salpland/json-source'
 import { STORAGE_AREAS } from '@salpland/protocol'
@@ -37,7 +38,8 @@ export type ExtensionLanguageContribution = {
   id: string
   extensions: string[]
   /** The WebAssembly guest that reads the language. */
-  path: string
+  path?: string
+  lexer?: LexerSpec
   lineComment?: string
   completionTriggers?: string[]
   indentation?: ExtensionLanguageIndentation
@@ -449,6 +451,39 @@ function validateContributions(
   }
 }
 
+/** Local editor rules can run before a guest or the server has read the manifest. */
+function validEditorRules(entry: Record<string, unknown>) {
+  const short = (value: unknown) =>
+    typeof value === 'string' && value.length > 0 && value.length <= 64
+  const list = (value: unknown) =>
+    value === undefined || (Array.isArray(value) && value.length <= 32 && value.every(short))
+  if (entry.lineComment !== undefined && !short(entry.lineComment)) return false
+  const indentation = entry.indentation
+  if (indentation === undefined) return true
+  if (
+    !isRecord(indentation) ||
+    typeof indentation.width !== 'number' ||
+    !Number.isInteger(indentation.width) ||
+    indentation.width < 1 ||
+    indentation.width > 16 ||
+    !list(indentation.increaseAfter)
+  )
+    return false
+  const rule = indentation.onEnter
+  return (
+    rule === undefined ||
+    (isRecord(rule) &&
+      short(rule.continuePrefix) &&
+      list(rule.literalBlockMarkers) &&
+      list(rule.valuePrefixes) &&
+      list(rule.flowBrackets) &&
+      list(rule.multilineQuotes) &&
+      (rule.literalBlockModifiers === undefined ||
+        (typeof rule.literalBlockModifiers === 'string' &&
+          rule.literalBlockModifiers.length <= 64)))
+  )
+}
+
 function validateLanguages(
   contributes: Record<string, unknown>,
   path: string,
@@ -465,20 +500,28 @@ function validateLanguages(
     if (
       !isRecord(entry) ||
       !isString(entry.id) ||
-      !isPackagePath(entry.path) ||
+      (entry.path === undefined ? entry.lexer === undefined : !isPackagePath(entry.path)) ||
       !Array.isArray(entry.extensions) ||
       entry.extensions.length === 0 ||
       !entry.extensions.every(isSuffix)
     ) {
       errors.push(
         error(
-          'Expected an id, file extensions and a package-relative path.',
+          'Expected an id, file extensions and a package-relative path or lexer.',
           `${path}.contributes.languages.${index}`
         )
       )
       continue
     }
-    ids.add(entry.id)
+    if (entry.lexer !== undefined) {
+      try {
+        validateLexer(entry.lexer)
+        if (!validEditorRules(entry)) throw new Error('Invalid comment or indentation rules')
+      } catch (cause) {
+        errors.push(error(String(cause), `${path}.contributes.languages.${index}.lexer`))
+      }
+    }
+    if (entry.path !== undefined) ids.add(entry.id)
   }
   const loaders = contributes.loaders
   if (loaders !== undefined && !Array.isArray(loaders)) {

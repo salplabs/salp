@@ -1,4 +1,4 @@
-import type * as Three from 'three'
+import type * as Three from '@salpland/scene'
 import type { VoxelRenderer } from './voxelRenderer'
 import { boxSize, FACE_NORMALS, type Box, type Cell, type Face } from './studioTypes'
 
@@ -314,19 +314,10 @@ export function createOverlays(renderer: VoxelRenderer) {
   /** Face handle within `radius` pixels of the pointer. */
   function handleAt(clientX: number, clientY: number, radius = 14): SelectionHandle | null {
     if (!selectionBox || !showHandles || !selection.visible) return null
-    let best: SelectionHandle | null = null
-    let bestDistance = radius
-    for (const handle of handles) {
-      const point = { x: handle.position.x, y: handle.position.y, z: handle.position.z }
-      const screen = renderer.project(point)
-      if (!screen) continue
-      const distance = Math.hypot(screen.x - clientX, screen.y - clientY)
-      if (distance < bestDistance) {
-        bestDistance = distance
-        best = { face: handle.userData.face as Face, point }
-      }
-    }
-    return best
+    const handle = renderer.nearestHandle(handles, clientX, clientY, radius)
+    if (!handle) return null
+    const { x, y, z } = handle.position
+    return { face: handle.userData.face as Face, point: { x, y, z } }
   }
 
   // --- Ghost preview ------------------------------------------------------
@@ -554,7 +545,7 @@ export function createOverlays(renderer: VoxelRenderer) {
         outline.positions[offset] = centerX
         outline.positions[offset + 1] = centerY
         outline.positions[offset + 2] = centerZ
-        arrowTip.toArray(outline.positions, offset + 3)
+        arrowTip.toArray(outline.positions as Float32Array, offset + 3)
         color.toArray(outline.colors, offset)
         color.toArray(outline.colors, offset + 3)
         outlineVertex += 2

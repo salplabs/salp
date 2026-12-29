@@ -10,6 +10,7 @@ const STEP = 256
 const BUFFERS = isWebKit() ? 3 : 0
 
 const stepAbove = (size: number) => Math.ceil(size / STEP) * STEP
+const fits = (size: number, needed: number) => size >= needed && size < needed + 2 * STEP
 
 /** A canvas that may be larger than what is visible. It stays invisible while it could flicker. */
 export class Screen {
@@ -23,9 +24,9 @@ export class Screen {
     const { canvas } = this
     canvas.width = stepAbove(width)
     canvas.height = stepAbove(height)
-    canvas.style.cssText = `position:absolute;left:0;top:0;opacity:${this.isFilled ? 1 : 0}`
+    canvas.style.cssText = `position:absolute;top:0;left:0;opacity:${+this.isFilled}`
     const context = canvas.getContext('webgpu')
-    if (!context) throw new Error('The page has no more room for the GPU')
+    if (!context) throw new Error('WebGPU unavailable.')
     this.context = context
     // The DOM draws the background, because an opaque canvas is black before its first frame.
     context.configure({ device, format, alphaMode: 'premultiplied' })
@@ -33,8 +34,7 @@ export class Screen {
 
   fits(width: number, height: number): boolean {
     const { canvas } = this
-    const isBetween = (size: number, needed: number) => size >= needed && size < needed + 2 * STEP
-    return isBetween(canvas.width, width) && isBetween(canvas.height, height)
+    return fits(canvas.width, width) && fits(canvas.height, height)
   }
 
   /** Whether it had something to show in all buffers. */
@@ -46,8 +46,10 @@ export class Screen {
   nextTexture(): GPUTexture {
     const texture = this.context.getCurrentTexture()
     // Two frames in the same task go to the same buffer.
-    if (texture !== this.texture && this.emptyBuffers) this.emptyBuffers--
-    this.texture = texture
+    if (this.emptyBuffers && texture !== this.texture) {
+      this.emptyBuffers--
+      this.texture = texture
+    }
     return texture
   }
 

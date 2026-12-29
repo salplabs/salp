@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/catena": "workspace:*",
+    "@salpland/columns": "workspace:*",
     "@salpland/editor-model": "workspace:*",
     "@salpland/json-source": "workspace:*",
     "@salpland/pegea": "workspace:*",

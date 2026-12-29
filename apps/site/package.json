@@ -21,6 +21,8 @@
     "@iconify-json/simple-icons": "^1.2.107",
     "@salpland/model-viewer": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
+    "@salpland/pyrosome": "workspace:*",
+    "@salpland/scene": "workspace:*",
     "@salpland/ui": "workspace:*",
     "@solidjs/signals": "2.0.4",
     "@solidjs/web": "2.0.4",
@@ -30,15 +32,13 @@
     "astro": "^7.5.3",
     "astro-icon": "^1.1.5",
     "solid-js": "2.0.4",
-    "tailwindcss": "4.3.5",
-    "three": "0.188.0"
+    "tailwindcss": "4.3.5"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@fontsource/inter": "^5.3.2",
     "@salpland/protocol": "workspace:*",
     "@solidjs/vite-plugin": "3.0.1",
-    "@types/three": "^0.188.0",
     "adm-zip": "^0.6.1",
     "jsdom": "^31.3.0",
     "remark-directive": "^4.0.0",

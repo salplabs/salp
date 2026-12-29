@@ -1,8 +1,13 @@
 import { expect, it } from 'vite-plus/test'
-import { Vector3 } from 'three'
+import { Vector3 } from '@salpland/scene'
 import { ParticleArena } from './arena'
 import { ParticleRenderOrder } from './particleRenderOrder'
 
+function shift(v: { x: number; y: number; z: number }, s: number) {
+  v.x += s
+  v.y += s
+  v.z += s
+}
 const camera = new Vector3(20, -10, 30)
 
 function expectParity(order: ParticleRenderOrder, arena: ParticleArena) {
@@ -25,7 +30,7 @@ it('matches stable camera-distance sorting through coherent frames, jumps, ties 
   expectParity(order, arena)
   for (let frame = 0; frame < 80; frame++) {
     for (const particle of arena.activeParticles)
-      particle.worldPosition.addScalar((random() - 0.5) * (frame % 10 === 0 ? 100 : 0.02))
+      shift(particle.worldPosition, (random() - 0.5) * (frame % 10 === 0 ? 100 : 0.02))
     if (frame % 3 === 0) {
       for (let index = 0; index < 8; index++)
         arena.release(arena.activeParticles[Math.floor(random() * arena.activeCount)]!)
@@ -36,7 +41,7 @@ it('matches stable camera-distance sorting through coherent frames, jumps, ties 
       for (let index = 0; index < 80; index++)
         arena.activeParticles[index]!.worldPosition.set(1, 1, 1)
     }
-    camera.addScalar(random() - 0.5)
+    shift(camera, random() - 0.5)
     expectParity(order, arena)
   }
   arena.clear()
@@ -60,4 +65,21 @@ it('preserves the original stable comparator for nonfinite positions', () => {
   arena.activeParticles[5]!.worldPosition.x = 10
   arena.activeParticles[50]!.worldPosition.x = 10
   expectParity(order, arena)
+})
+
+it('orders large changing columns exactly through quantization collisions and equal keys', () => {
+  const arena = new ParticleArena(4096, 4096)
+  const order = new ParticleRenderOrder()
+  for (let i = 0; i < 4096; i++) arena.acquire()!.worldPosition.set(i % 7, i % 31, i % 17)
+  for (const spread of [1, 1e15, 0]) {
+    arena.activeParticles[4000]!.worldPosition.x = spread
+    expectParity(order, arena)
+    const active = arena.activeParticles
+    expect(order.sort(active, arena.capacity, camera, arena.columns.worldPosition)).toEqual(
+      [...active].sort(
+        (a, b) =>
+          b.worldPosition.distanceToSquared(camera) - a.worldPosition.distanceToSquared(camera)
+      )
+    )
+  }
 })

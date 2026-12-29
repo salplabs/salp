@@ -1,4 +1,4 @@
-import { appendJsoncArrayItem, jsoncPrimitiveArray, setJsoncPath } from '@salpland/json-source'
+import { appendJsoncArrayItem, jsoncNodeValue, setJsoncPath } from '@salpland/json-source'
 
 export const CONFIG_PATH = 'config.json'
 const KEEP = '/salp/check/usedElsewhere'
@@ -20,8 +20,9 @@ export function keepPattern(path: string): string {
  * pattern could re-keep; Keep as Used is offered for those only.
  */
 export function withKept(config: string, pattern: string): string | null {
-  const kept = jsoncPrimitiveArray(config, KEEP)
-  if (!kept) return setJsoncPath(config, ['salp', 'check', 'usedElsewhere'], [pattern])
+  const kept = jsoncNodeValue(config, KEEP)
+  if (!Array.isArray(kept))
+    return setJsoncPath(config, ['salp', 'check', 'usedElsewhere'], [pattern])
   const negated = kept.findLastIndex(entry => typeof entry === 'string' && entry.startsWith('!'))
   if (kept.lastIndexOf(pattern) > negated) return null
   const next = appendJsoncArrayItem(config, KEEP, pattern)

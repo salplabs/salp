@@ -108,56 +108,47 @@ export function matchOffsets(name: string, typed: string): number[] {
 
 /** Finds names while the user types. All arrays are made once per list. */
 export class Matcher {
-  /** The indices of the names that match, best first. Only `count` of them are valid. */
-  readonly matches: Int32Array
   count = 0
   private readonly lower: string[]
-  /** The place of each name in `order`. */
-  private readonly ranks: Int32Array
-  private readonly keys: Float64Array
-  private readonly candidates: Int32Array
-  private candidateCount: number
-  private typed = ''
+  private readonly keys: Uint32Array | Float64Array
+  private typed?: string
 
-  /** Names that match equally well come in this order of indices. Nothing matches before `filter`. */
   constructor(
     private readonly names: readonly string[],
     private readonly order: Int32Array,
-    /** Names that are likely to be meant. They come first among similar ones. */
-    private readonly preselected: number = -1
+    private readonly preselected = -1
   ) {
-    const { length } = names
     this.lower = names.map(name => name.toLowerCase())
-    this.ranks = new Int32Array(length)
-    for (let rank = 0; rank < length; rank++) this.ranks[order[rank]!] = rank
-    this.matches = new Int32Array(length)
-    this.keys = new Float64Array(length)
-    this.candidates = order.slice()
-    this.candidateCount = length
+    // The largest key is 8192 * length + length - 1. Preserve exact
+    // server order even for lists beyond the 32-bit packing limit.
+    this.keys = new (names.length <= 0x100000000 / 8193 ? Uint32Array : Float64Array)(names.length)
+  }
+
+  /** Only decode the entries that the popup actually shows. */
+  at(row: number): number {
+    return this.order[this.keys[row]! % this.names.length]!
   }
 
   filter(typed: string): void {
-    const { names, lower, order, ranks, keys, matches, candidates } = this
+    if (typed === this.typed) return
+    const { names, lower, order, keys } = this
     const { length } = names
-    // Whatever did not match before does not match with more characters either.
-    if (!typed.startsWith(this.typed)) {
-      for (let index = 0; index < length; index++) candidates[index] = index
-      this.candidateCount = length
-    }
+    // Each key already carries its rank. Narrow the sorted prefix in place:
+    // the write cursor never passes the candidate we're reading.
+    const narrow = this.typed !== undefined && typed.startsWith(this.typed)
+    const end = narrow ? this.count : length
     this.typed = typed
     const typedLower = typed.toLowerCase()
     let count = 0
-    for (let at = 0; at < this.candidateCount; at++) {
-      const index = candidates[at]!
+    for (let at = 0; at < end; at++) {
+      const rank = narrow ? keys[at]! % length : at
+      const index = order[rank]!
       const score = matchScore(names[index]!, lower[index]!, typed, typedLower)
       if (score < 0) continue
-      candidates[count] = index
       const boost = index === this.preselected ? 500 : 0
-      // One number per match sorts without calling back: the best score first, then by rank.
-      keys[count++] = (8192 - score - boost) * length + ranks[index]!
+      keys[count++] = (8192 - score - boost) * length + rank
     }
-    this.count = this.candidateCount = count
-    const sorted = keys.subarray(0, count).sort()
-    for (let at = 0; at < count; at++) matches[at] = order[sorted[at]! % length]!
+    this.count = count
+    keys.subarray(0, count).sort()
   }
 }

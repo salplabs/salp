@@ -1,6 +1,6 @@
 import { NodeKind, type Node } from './instructions'
 import { createDynamicPath, resolvePath } from './runtime'
-import { compilerBytes } from './generated/compiler'
+import { previewCompilerModule } from './previewCompilerModule'
 import type { MolangEnvironment } from './types'
 
 type CompilerAbi = {
@@ -18,8 +18,7 @@ function instructions(source: string): unknown[] {
   if (cached) return cached
   if (source.length > 256 * 1024) throw new Error('Molang source exceeds 256 KiB')
   if (!compiler) {
-    const bytes = Uint8Array.from(atob(compilerBytes), byte => byte.charCodeAt(0))
-    const module = new WebAssembly.Module(bytes)
+    const module = previewCompilerModule()
     compiler = new WebAssembly.Instance(module).exports as CompilerAbi
   }
   const input = encoder.encode(source)

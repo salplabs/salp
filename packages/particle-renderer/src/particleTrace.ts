@@ -117,15 +117,17 @@ export async function traceParticleEffect(input: ParticleTraceInput): Promise<Pa
     const life = (lives[id] ??= { id, bornAt, lifetime, diedAt })
     life.diedAt = diedAt
     const reach = Math.max(size.x, size.y)
-    for (const [axis, value] of [at.x, at.y, at.z].entries()) {
-      min[axis] = Math.min(min[axis]!, value - reach)
-      max[axis] = Math.max(max[axis]!, value + reach)
-    }
+    if (at.x - reach < min[0]) min[0] = at.x - reach
+    if (at.y - reach < min[1]) min[1] = at.y - reach
+    if (at.z - reach < min[2]) min[2] = at.z - reach
+    if (at.x + reach > max[0]) max[0] = at.x + reach
+    if (at.y + reach > max[1]) max[1] = at.y + reach
+    if (at.z + reach > max[2]) max[2] = at.z + reach
   }
   const step = await run(
     input,
     effect => {
-      const particles = effect.particles
+      const particles = effect.arena.activeParticles
       alive.push(particles.length)
       peak = Math.max(peak, particles.length)
       for (const particle of particles) record(particle, null)
@@ -169,7 +171,7 @@ export async function traceParticlePath(
   await run(
     input,
     effect => {
-      const particle = effect.particles.find(entry => entry.id === id)
+      const particle = effect.inspectParticle(id)
       if (particle) record(particle)
       else if (path) return false
     },

@@ -6,7 +6,7 @@ import type {
 } from '@salpland/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
-import type { EditorDocument } from '@salpland/pegea/document'
+import type { Changes, EditorDocument } from '@salpland/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
@@ -33,6 +33,7 @@ export type ProjectResourceServices = {
   subscribeBytes?: (path: string, listener: (bytes: Uint8Array) => void) => () => void
   /** Subscribe to project file changes, including live text overlays. */
   subscribeProjectChanges?: (listener: (path: string) => void) => () => void
+  previewEdit?: (path: string, document: Pick<DocumentResource<unknown>, 'snapshot'>) => void
   publishOverlay?: (path: string, source: string, dirty: boolean) => void | Promise<void>
   publishBinaryOverlay?: (path: string, bytes: Uint8Array, dirty: boolean) => void | Promise<void>
   saveText?: (path: string, source: string) => undefined | boolean | Promise<unknown>
@@ -167,6 +168,12 @@ export type DocumentResource<T> = Omit<
     /** Authoritative command draft, including changes staged in the current transaction. */
     snapshot(): DocumentSnapshot<T>
     /** Semantic command admission; fires before parsing, without waiting for graph settlement. */
+    previewSnapshot?(): {
+      readonly revision: number
+      readonly source: string
+      readonly text: EditorDocument['text']
+      readonly sourceEdit?: { base: number; from: number; to: number; added: number }
+    }
     subscribeEdits?(listener: () => void): () => void
     /** Accepted edits waiting for parse/publication; initial reads never count as edits. */
     hasPendingEdits?(): boolean
@@ -208,7 +215,11 @@ export type DocumentResource<T> = Omit<
       options?: DocumentTransformOptions
     ): Promise<boolean>
     canStageSource(expectedRevision: number): boolean
-    stageSource(next: string, expectedRevision: number, transaction?: ResourceTransaction): boolean
+    stageSource(
+      next: string | Changes,
+      expectedRevision: number,
+      transaction?: ResourceTransaction
+    ): boolean
     publishSource(): Promise<void>
     /** Set while the current source revision is the result of undo or redo. */
     historyRestore?(): DocumentHistoryRestore | undefined
@@ -358,7 +369,10 @@ export type ProjectDocumentResourceOptions<T> = {
   revert?: () => Promise<string | undefined>
   /** The file may not exist yet; see `DocumentResourceOptions.optional`. */
   optional?: boolean
-  services?: Pick<ProjectResourceServices, 'publishOverlay' | 'saveText' | 'readExternalText'>
+  services?: Pick<
+    ProjectResourceServices,
+    'previewEdit' | 'publishOverlay' | 'saveText' | 'readExternalText'
+  >
 }
 
 export type BinaryResourceOptions<T> = {

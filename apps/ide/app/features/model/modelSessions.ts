@@ -15,7 +15,8 @@ export function createModelEditSetup(context: EditorSessionFactoryContext): Edit
   const { previewResource, sourceResource, readExternalText, parseJson, services } =
     createSessionTools(context)
   const sourceDocument = (path: string) => {
-    if (!path.startsWith('salp/animation-curves/')) return sourceResource(path, 'json', parseJson)
+    if (!path.startsWith('salp/animation-curves/'))
+      return sourceResource(path, 'json', parseJson, undefined, undefined, false, true)
     const read = async (currentPath: string) => {
       try {
         return (await readExternalText(currentPath)) ?? ''
@@ -24,7 +25,15 @@ export function createModelEditSetup(context: EditorSessionFactoryContext): Edit
         throw cause
       }
     }
-    return sourceResource(path, 'json', source => (source ? parseJson(source) : null), read, read)
+    return sourceResource(
+      path,
+      'json',
+      source => (source ? parseJson(source) : null),
+      read,
+      read,
+      false,
+      true
+    )
   }
   const handle = acquireModelResource(
     tab.path,
