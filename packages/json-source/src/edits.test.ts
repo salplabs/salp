@@ -148,3 +148,9 @@ it('keeps final block comments on their list items and leaves a prefix alone', (
     '[0, 1, 2 /* A */, 4, 3 /* B */]'
   )
 })
+
+it('carries edited strings with their comments during a move', () => {
+  expect(
+    run('[0, "a" /* A */, "b"]', (_, edits) => edits.move(0, 1, 2, new Map([[1, 'new']])))
+  ).toBe('[0, "b", "new" /* A */]')
+})

@@ -171,7 +171,12 @@ export class Edits<T extends Lines = Text> {
    * Moves a member to the place of another one, and those between them by one. Comments above a
    * member, and behind it on the same line, stay with it. Returns false if they are in the way.
    */
-  move(container: number, from: number, to: number): boolean {
+  move(
+    container: number,
+    from: number,
+    to: number,
+    replacements?: ReadonlyMap<number, string>
+  ): boolean {
     const { tape } = this
     const { text } = tape
     const members: Member[] = []
@@ -197,7 +202,14 @@ export class Edits<T extends Lines = Text> {
       const end = hasComment ? comma : this.valueEnd(entry, comma)
       const tail = comma >= 0 ? comma + 1 : end
       const tailEnd = this.tailEnd(tail)
-      members.push({ start: comment < 0 ? start : gap + comment, end, tail, tailEnd })
+      members.push({
+        valueStart: tape.start(entry),
+        valueEnd: tape.end(entry),
+        start: comment < 0 ? start : gap + comment,
+        end,
+        tail,
+        tailEnd
+      })
       gap = tailEnd
       entry = tape.after(entry)
     }
@@ -221,7 +233,16 @@ export class Edits<T extends Lines = Text> {
       if (source === index) return
       const old = members[index]!
       const next = members[source]!
-      this.write(old.start, old.end, text.slice(next.start, next.end))
+      const value = replacements?.get(source + first)
+      this.write(
+        old.start,
+        old.end,
+        value === undefined
+          ? text.slice(next.start, next.end)
+          : text.slice(next.start, next.valueStart) +
+              JSON.stringify(value) +
+              text.slice(next.valueEnd, next.end)
+      )
       if (old.tail !== old.tailEnd || next.tail !== next.tailEnd)
         this.write(old.tail, old.tailEnd, text.slice(next.tail, next.tailEnd))
     })
@@ -322,6 +343,8 @@ export class Edits<T extends Lines = Text> {
 
 /** Where a member is with the comments that belong to it. */
 interface Member {
+  readonly valueStart: number
+  readonly valueEnd: number
   readonly start: number
   readonly end: number
   /** What is behind it on the same line. */
