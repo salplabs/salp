@@ -45,31 +45,21 @@ export function applyChanges(text: Text, changes: Changes): Text {
   return text
 }
 
-/** Consecutive identical replacements can share one immutable tree. */
-export function repeatedText(text: Text) {
-  let previous: string | undefined
-  let value: Text
-  return (source: string) => {
-    if (source !== previous) {
-      previous = source
-      value = text.create(source)
-    }
-    return value
-  }
-}
-
 /** The changes that restore `before` from the text these changes produced. */
 export function invertChanges(before: Text, changes: Changes): Changes {
   let shift = 0
-  const create = repeatedText(before)
+  let previous: Text | undefined
   return changes.map(({ from, to, insert }) => {
     const start = from + shift
     shift += insert.length - (to - from)
-    return {
-      from: start,
-      to: start + insert.length,
-      insert: to - from <= 64 ? create(before.slice(from, to)) : before.cut(from, to)
-    }
+    // Compare only short, equal-length cuts. Large deletions keep their shared subtrees.
+    if (
+      to - from > 64 ||
+      previous?.length !== to - from ||
+      before.slice(from, to) !== previous.toString()
+    )
+      previous = before.cut(from, to)
+    return { from: start, to: start + insert.length, insert: previous }
   })
 }
 

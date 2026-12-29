@@ -2,7 +2,7 @@ import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import { Text } from '../text/text'
 import { applyChanges, invertChanges } from './changes'
-import { insertText } from './commands'
+import { insertText, replaceSelections } from './commands'
 import { EditorDocument } from './document'
 import { EditorModel } from './editorModel'
 import { singleSelection } from './selection'
@@ -81,4 +81,20 @@ it('keeps individual changes and shared selections through 10,000 replacements a
   expect(counts).toEqual([10000, 10000, 10000])
   model.dispose()
   other.dispose()
+})
+
+it('distinguishes equal-length replacements and discards redo on the next edit', () => {
+  const model = new EditorModel(new EditorDocument('a b c'))
+  model.select({
+    ranges: [0, 2, 4].map(anchor => ({ anchor, head: anchor + 1 })),
+    main: 1
+  })
+  replaceSelections(model, (_, i) => ({ insert: i === 1 ? 'y' : 'x' }))
+  expect(model.text.toString()).toBe('x y x')
+  model.undo()
+  expect(model.text.toString()).toBe('a b c')
+  insertText(model, 'z')
+  expect(model.redo()).toBe(false)
+  expect(model.text.toString()).toBe('z z z')
+  model.dispose()
 })

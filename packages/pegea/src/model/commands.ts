@@ -1,6 +1,6 @@
 import { graphemes } from '../text/columns'
 import type { Text } from '../text/text'
-import { repeatedText, type Change } from './changes'
+import type { Change } from './changes'
 import type { EditorModel } from './editorModel'
 import {
   createSelection,
@@ -120,13 +120,20 @@ export function replaceSelections(
   const changes: Change[] = []
   let shift = 0
   let end = 0
-  const create = repeatedText(model.text)
+  let previous: string | undefined
+  let value: Text
   const selection = movedSelection(model, false, (range, index) => {
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
-    if (start !== end || insert) changes.push({ from: start, to: end, insert: create(insert) })
+    if (start !== end || insert) {
+      if (previous !== insert) {
+        value = model.text.create(insert)
+        previous = insert
+      }
+      changes.push({ from: start, to: end, insert: value })
+    }
     const head = start + shift + (caret ?? insert.length)
     shift += insert.length - (end - start)
     return head
