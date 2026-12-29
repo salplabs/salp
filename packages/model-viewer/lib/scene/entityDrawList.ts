@@ -68,6 +68,8 @@ export class EntityDrawList {
     const materials = obj.material
     if (
       obj.packed?.active &&
+      obj.packed.geometry === geometry &&
+      obj.packed.index === index &&
       index.version === 0 &&
       geometry.groups.length === 1 &&
       geometry.groups[0]!.start === 0 &&

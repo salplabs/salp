@@ -82,7 +82,7 @@ function defer(
   mesh: EntityMesh,
   texels: Float32Array
 ) {
-  const packed = { mesh, active: true }
+  const packed = { mesh, geometry, index: geometry.index, active: true }
   const attributes = geometry.attributes
   const instances = mesh.instances!
   function restore() {

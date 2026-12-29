@@ -839,6 +839,7 @@ export class BedrockModelInstance {
     this.geometry = geometry
     this.ranges = ranges
     this.mesh = mesh ?? new RigidMesh(geometry, [], this.rig!)
+    if (packed) packed.index = geometry.index
     this.mesh.packed = packed
     this.mesh.geometry = geometry
     this.mesh.rig = this.rig!

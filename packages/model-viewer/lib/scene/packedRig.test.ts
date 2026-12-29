@@ -2,7 +2,8 @@ import { expect, it } from 'vite-plus/test'
 import { BedrockModelInstance } from './BedrockModelInstance'
 import { compileBedrockGeometry } from '../core/geometryCompiler'
 import type { IGeoSchema } from '../Schema/Model'
-import { MeshBasicMaterial } from '@salpland/scene'
+import { EntityDrawList } from './entityDrawList'
+import { BufferAttribute, MeshBasicMaterial } from '@salpland/scene'
 
 function boxes(start: number): IGeoSchema {
   return {
@@ -50,4 +51,13 @@ it('keeps borrowed columns live across material replacement and skips nonuniform
   expect(a.renderMeshes[0]!.geometry.getAttribute('position').array).toBe(p)
   source.bones![0]!.cubes![6]!.uv = [1, 1]
   expect(new BedrockModelInstance(source).renderMeshes[0]!.packed).toBeUndefined()
+})
+
+it('respects a replacement index even at revision zero', () => {
+  const mesh = new BedrockModelInstance(boxes(0)).renderMeshes[0]!
+  const indices = new Uint32Array(mesh.geometry.index!.array).reverse()
+  mesh.geometry.setIndex(new BufferAttribute(indices, 1))
+  mesh.material = []
+  new EntityDrawList().collect(mesh, new Float32Array(16))
+  expect(mesh.packed?.active).toBe(false)
 })
