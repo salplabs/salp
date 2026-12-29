@@ -375,15 +375,37 @@ describe('native Solid Explorer', () => {
     expect((await listProjectTrash(fs)).entries).toHaveLength(1)
     view.close()
   })
-  it('dims ignored folders without disabling them', async () => {
+  it('dims ignored names while preserving status colors and whole-row cut feedback', async () => {
     const state = initialState()
     state.rows[0] = { ...fileRow(0), kind: 'directory', ignored: true }
+    for (const index of [1, 2, 3]) state.rows[index] = { ...fileRow(index), ignored: true }
+    state.decorations = {
+      dirty: new Set(),
+      cut: new Set(['file-0004.json']),
+      problems: new Map([['file-0002.json', { severity: 1 as const, count: 1 }]]),
+      git: {
+        files: new Map([['file-0003.json', { tone: 'added', letter: 'A', tooltip: 'Added' }]]),
+        directories: new Map(),
+        untrackedRoots: []
+      },
+      agentChanged: new Set(),
+      unused: new Map()
+    }
     const view = setup(state)
     await settled()
-    const row = view.getByText('file-0000.json').closest('[data-slot="row"]')!
-    expect(row.hasAttribute('data-dimmed')).toBe(true)
-    expect(row.hasAttribute('data-disabled')).toBe(false)
-    expect(row.getAttribute('aria-description')).toContain('Ignored by .gitignore')
+    const label = (index: number) => view.getByText(fileRow(index).name)
+    const tone = (index: number) => label(index).style.getPropertyValue('--tree-label-tone')
+    const row = (index: number) => label(index).closest('[data-slot="row"]')!
+    expect(tone(0)).toBe('var(--salp-text-dimmed)')
+    expect(tone(1)).toBe('var(--salp-text-dimmed)')
+    expect(tone(2)).toBe('var(--salp-danger)')
+    expect(tone(3)).toBe('var(--salp-success)')
+    for (const index of [0, 1, 2, 3]) {
+      expect(row(index).hasAttribute('data-dimmed')).toBe(false)
+      expect(row(index).hasAttribute('data-disabled')).toBe(false)
+      expect(row(index).getAttribute('aria-description')).toContain('Ignored by .gitignore')
+    }
+    expect(row(4).hasAttribute('data-dimmed')).toBe(true)
     view.unmount()
   })
 
