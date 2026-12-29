@@ -151,3 +151,26 @@ fn builds_into_minecraft_carry_the_profiles_label() {
         source
     );
 }
+
+#[test]
+fn nested_target_override_is_excluded_with_and_without_cache() {
+    let root = tempfile::tempdir().unwrap();
+    support::write(
+        root.path(),
+        "config.json",
+        r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+    );
+    support::write(root.path(), "BP/nested/target/a.json", "{}");
+    for extra in [&[][..], &[][..], &["--no-cache"][..]] {
+        let output = isolated(Command::new(env!("CARGO_BIN_EXE_salp")))
+            .args(["build", "--target", "BP/target", "--quiet"])
+            .args(extra)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let pack = root.path().join("BP/target/BP");
+        assert!(pack.join("nested/target/a.json").is_file());
+        assert!(!pack.join("target").exists());
+    }
+}

@@ -1708,7 +1708,11 @@ export function useIdeIndexPage() {
     notifyWorkspaceFileChange,
     captureFileChangeNotifications,
     emitAssetChange,
-    scheduleWatchBuild: path => build.scheduleWatchBuild(path),
+    scheduleWatchBuild(path) {
+      if (path === '.gitignore' || path?.endsWith('/.gitignore'))
+        explorerRevision[1](previous => previous + 1)
+      build.scheduleWatchBuild(path)
+    },
     refreshGitStatus: refreshGitStatusQuietly,
     markProjectIndexDirty,
     refreshProjectContext,

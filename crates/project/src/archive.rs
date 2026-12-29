@@ -428,8 +428,7 @@ async fn unconfigured_entries(
         for entry in listed {
             if entry.is_dir {
                 if !entry.name.starts_with('.')
-                    && !salp_workspace::is_os_metadata(&entry.name)
-                    && !salp_workspace::IGNORED_ROOT_NAMES.contains(&entry.name.as_str())
+                    && salp_workspace::is_search_source_path(&entry.path)
                 {
                     children.push((entry.path, depth + 1));
                 }
@@ -708,6 +707,25 @@ mod tests {
         assert_eq!(
             fs.walk_files(Utf8Path::new("")).await.unwrap(),
             ["config.json"]
+        );
+    }
+
+    #[tokio::test]
+    async fn finds_nested_packs_named_after_tool_folders() {
+        let behavior = manifest("data");
+        let fs = MemFs::with_files(
+            [
+                "salp",
+                "target",
+                "packs/salp",
+                "packs/target",
+                "packs/node_modules",
+            ]
+            .map(|dir| (format!("{dir}/manifest.json"), behavior.as_slice())),
+        );
+        assert_eq!(
+            find_packs(&fs).await.unwrap(),
+            ["packs/salp", "packs/target"]
         );
     }
 
