@@ -37,9 +37,12 @@ export function testModel<M extends object>(
 ) {
   return new Proxy(actions, {
     get: (own, key) =>
-      stores.includes(key as keyof M)
-        ? Reflect.get(values(), key)
-        : (Reflect.get(own, key) ?? (() => Reflect.get(values(), key)))
+      // Solid looks at what a memo returns for these, to tell a promise or an iterable.
+      typeof key === 'symbol' || key === 'then'
+        ? undefined
+        : stores.includes(key as keyof M)
+          ? Reflect.get(values(), key)
+          : (Reflect.get(own, key) ?? (() => Reflect.get(values(), key)))
   }) as unknown as M
 }
 

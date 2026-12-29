@@ -1,5 +1,4 @@
 import { afterFirstPaint } from '../utils/afterFirstPaint'
-import { useLocalPanelDraft } from './useLocalPanelDraft'
 import { ExtensionSurfaces } from '../extensions/ExtensionSurfaces'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
@@ -15,16 +14,6 @@ export function NativeSidebarPanels(props: {
   host: WorkbenchHost
   outlets: WorkbenchOutlets
 }) {
-  const workspaceKey = () =>
-    props.state.sidebar?.fs ? (props.state.sidebar.projectKey ?? null) : null
-  useLocalPanelDraft({
-    scope: workspaceKey,
-    epoch: () => props.state.explorer?.revision ?? 0,
-    pane: 'explorer',
-    defaults: { filter: '' },
-    read: () => ({ filter: props.state.explorer?.filter.query ?? '' }),
-    restore: value => props.host.commands.setExplorerFilter(value.filter)
-  })
   const parked = document.createElement('div')
   parked.hidden = true
   parked.dataset.salpNativeSidebarParking = ''
@@ -71,13 +60,7 @@ export function NativeSidebarPanels(props: {
       </Show>
       <Portal mount={mount('explorer')}>
         <Show when={mounted('explorer') && props.state.explorer}>
-          {state => (
-            <SolidExplorer
-              state={state()}
-              commands={props.host.commands}
-              project={props.state.project}
-            />
-          )}
+          {explorer => <SolidExplorer explorer={explorer()} project={props.state.project} />}
         </Show>
       </Portal>
       <For each={PANES}>

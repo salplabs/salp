@@ -2,21 +2,11 @@ import { isSidebarPaneId } from '~/utils/sidebarPanes'
 import type { SessionContext } from './types'
 
 export function attachSessionCommands(context: SessionContext) {
-  const {
-    page,
-    host,
-    commandBar,
-    explorerBridge,
-    workflows,
-    colorMode,
-    activeSidebarPane,
-    editorBridge,
-    safely
-  } = context
+  const { page, host, commandBar, workflows, colorMode, activeSidebarPane, editorBridge, safely } =
+    context
   const { shell, library, sidebar, editor, status, output } = page
   return host.attach(
     {
-      ...explorerBridge.commands,
       resolveWorkflow: (id, choice) => safely(() => workflows.commands.resolveWorkflow(id, choice)),
       runAction: id => safely(() => shell.ideActions.run(id)),
       selectNavigation: id =>

@@ -7,7 +7,7 @@ import type { Windows } from '../../windows/contracts'
 import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import type { useColorMode } from '~/composables/useColorMode'
 import type { CommandBar } from '../commandBar'
-import type { useWorkbenchExplorer } from '../explorerBridge'
+import type { Explorer } from '../explorer'
 import type { useWorkbenchWorkflows } from '../workflowBridge'
 import type { Panels } from '../panels'
 import type { Output } from '../output'
@@ -24,7 +24,7 @@ export type SessionContext = {
   page: WorkbenchPage
   host: WorkbenchHostController
   commandBar: CommandBar
-  explorerBridge: ReturnType<typeof useWorkbenchExplorer>
+  explorer: Explorer
   workflows: ReturnType<typeof useWorkbenchWorkflows>
   panels: Panels
   outputContent: Output

@@ -13,8 +13,8 @@ import type {
 import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
 import type { SavedTabGroups } from '../../app/workbench/editor/useSavedTabGroups'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
-import type { ExplorerMenuGroups } from '../explorer/contracts'
-import { useWorkbenchExplorer } from './explorerBridge'
+import type { MenuItem } from '@salpland/ui'
+import { createExplorer } from './explorer'
 
 // The app installs contributions and a worker during bootstrap; this controller test needs neither.
 vi.mock('../../app/workbench/editor/ideComposition', async importOriginal => ({
@@ -28,16 +28,13 @@ afterEach(() => {
   scopes.splice(0).forEach(scope => scope.dispose())
   localStorage.clear()
 })
-function menuId(groups: ExplorerMenuGroups, label: string): string {
-  for (const group of groups)
-    for (const item of group) {
-      if (item.label === label) return item.id
-      if (item.children) {
-        const child = menuId(item.children, label)
-        if (child) return child
-      }
-    }
-  return ''
+/** Chooses an item of a menu, wherever it is. */
+function choose(groups: readonly (readonly MenuItem[])[], label: string): boolean {
+  return groups.flat().some(item => {
+    if (item.label !== label) return !!item.children && choose(item.children, label)
+    item.onSelect?.()
+    return true
+  })
 }
 const file = (path: string) => ({ path, name: path.split('/').pop()!, kind: 'file' as const })
 const folder = (path: string) => ({
@@ -59,6 +56,7 @@ function savedGroup(id: string, name = id): SavedTabGroup {
     updatedAt: 0
   } as SavedTabGroup
 }
+let projects = 0
 function fixture() {
   const list = vi.fn(async (path: string) =>
     path === ''
@@ -75,7 +73,7 @@ function fixture() {
   }
   const project = createTestProjectWorkspace({
     fs: fs as unknown as ProjectFileSystem,
-    id: 'same-id'
+    id: `project-${projects++}`
   })
   let acceptedActivation = 0
   const activation = createSignal(0)
@@ -266,8 +264,8 @@ function fixture() {
   } as unknown as SidebarHost
   const scope = createLifetime()
   scopes.push(scope)
-  const bridge = scope.run(() =>
-    useWorkbenchExplorer({
+  const explorer = scope.run(() =>
+    createExplorer({
       host,
       toast,
       savedGroups: saved,
@@ -276,8 +274,14 @@ function fixture() {
       ownerRevision: () => activation[0]()
     })
   )!
+  const row = (key: string) => {
+    const found = explorer.rows().find(row => row.key === key)
+    if (found?.type !== 'entry') throw new Error(`No row for ${key}`)
+    return found
+  }
   return {
-    bridge,
+    explorer,
+    row,
     scope,
     host,
     featureGroups,
@@ -311,31 +315,27 @@ function fixture() {
   }
 }
 async function loaded(test: ReturnType<typeof fixture>) {
-  await vi.waitFor(() => expect(test.bridge.state.rows.map(row => row.key)).toContain('loose.json'))
+  await vi.waitFor(() => expect(test.explorer.rows().map(row => row.key)).toContain('loose.json'))
 }
 
-describe('Explorer session bridge', () => {
+describe('the Explorer', () => {
   it("groups file and vanilla imports in one Import submenu beside a folder's New items", async () => {
     const test = fixture()
     await loaded(test)
-    const folderMenu = test.bridge.commands.prepareExplorerMenu('BP', ['BP'])
+    const folderMenu = test.explorer.menu(test.row('BP'), [test.row('BP')])
     expect(folderMenu[0]?.at(-1)).toMatchObject({ label: 'Import' })
     expect(folderMenu[0]?.at(-1)?.children?.map(group => group.map(item => item.label))).toEqual([
       ['Files…'],
       ['Vanilla File…', 'Vanilla Feature Group…']
     ])
-    test.bridge.commands.runExplorerMenuItem(menuId(folderMenu, 'Vanilla Feature Group…'))
+    choose(folderMenu, 'Vanilla Feature Group…')
     expect(test.vanillaImport.open).toHaveBeenCalledWith('group')
-    test.bridge.commands.runExplorerMenuItem(menuId(folderMenu, 'Files…'))
+    choose(folderMenu, 'Files…')
     expect(test.pickImportFiles).toHaveBeenCalledWith('BP')
-    test.bridge.commands.runExplorerMenuItem(menuId(folderMenu, 'Vanilla File…'))
+    choose(folderMenu, 'Vanilla File…')
     expect(test.vanillaImport.open).toHaveBeenLastCalledWith('file')
-    const fileMenu = test.bridge.commands.prepareExplorerMenu('loose.json', ['loose.json'])
+    const fileMenu = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
     expect(fileMenu.flat().map(item => item.label)).not.toContain('Import')
-    test.bridge.commands.selectVanillaImport('behavior_pack/entities/pig.json')
-    test.bridge.commands.confirmVanillaImport()
-    expect(test.vanillaImport.select).toHaveBeenCalledWith('behavior_pack/entities/pig.json')
-    expect(test.vanillaImport.confirm).toHaveBeenCalled()
   })
 
   it("starts New File in the reported folder, falling back to the active file's parent", async () => {
@@ -344,13 +344,17 @@ describe('Explorer session bridge', () => {
     test.activePath[1](() => 'BP/two.json')
     test.create[1](() => ({ kind: 'file', serial: 1 }))
     await vi.waitFor(() =>
-      expect(test.bridge.state.inlineEdit).toMatchObject({ kind: 'create', parent: 'BP' })
+      expect(test.explorer.input.creating()).toEqual({ kind: 'file', parent: 'BP' })
     )
-    test.bridge.commands.cancelExplorerInput()
-    test.bridge.commands.setExplorerCreateTarget('BP/sub')
+    test.explorer.input.cancel()
+    test.explorer.expand(test.row('BP'))
+    await vi.waitFor(() => expect(test.row('BP/one.json')).toBeTruthy())
+    test.activePath[1](null)
+    test.explorer.setFocused('BP/one.json')
+    await whenSettled()
     test.create[1](() => ({ kind: 'file', serial: 2 }))
     await vi.waitFor(() =>
-      expect(test.bridge.state.inlineEdit).toMatchObject({ kind: 'create', parent: 'BP/sub' })
+      expect(test.explorer.input.creating()).toEqual({ kind: 'file', parent: 'BP' })
     )
   })
 
@@ -358,14 +362,15 @@ describe('Explorer session bridge', () => {
     const test = fixture()
     await loaded(test)
     const publish = test.setClipboardTarget
-    test.bridge.commands.setExplorerClipboardRows({ focused: 'loose.json', selected: [] })
+    test.explorer.setFocused('loose.json')
+    test.explorer.setOwnsEdit(true)
     await whenSettled()
     expect(publish.mock.lastCall![0]).toMatchObject({ canCopy: true, canPaste: false })
     publish.mock.lastCall![0]!.cut()
     await whenSettled()
     expect(publish.mock.lastCall![0]).toMatchObject({ canCopy: true, canPaste: true })
-    expect([...test.bridge.state.decorations.cutPaths]).toEqual(['loose.json'])
-    test.bridge.commands.setExplorerClipboardRows(null)
+    expect([...test.explorer.decorations().cut!]).toEqual(['loose.json'])
+    test.explorer.setOwnsEdit(false)
     await whenSettled()
     expect(publish).toHaveBeenLastCalledWith(null)
   })
@@ -373,12 +378,12 @@ describe('Explorer session bridge', () => {
   it('reveals a pack folder by expanding it and aligning it to the top of the tree', async () => {
     const test = fixture()
     await loaded(test)
-    test.bridge.commands.revealExplorerEntry('BP')
+    test.explorer.revealPack('BP')
     await vi.waitFor(() =>
-      expect(test.bridge.state.rows.map(row => row.key)).toContain('BP/one.json')
+      expect(test.explorer.rows().map(row => row.key)).toContain('BP/one.json')
     )
     await vi.waitFor(() =>
-      expect(test.bridge.state.revealRequest).toMatchObject({
+      expect(test.explorer.revealRequest()).toMatchObject({
         key: 'BP',
         focus: true,
         align: 'start'
@@ -390,43 +395,45 @@ describe('Explorer session bridge', () => {
     await loaded(test)
     expect(test.list.mock.calls.map(call => call[0])).toEqual([''])
     expect(test.resolveIcon).not.toHaveBeenCalled()
-    test.bridge.commands.expandExplorerEntry('BP')
+    test.explorer.expand(test.row('BP'))
     await vi.waitFor(() =>
-      expect(test.bridge.state.rows.map(row => row.key)).toContain('BP/one.json')
+      expect(test.explorer.rows().map(row => row.key)).toContain('BP/one.json')
     )
-    const row = test.bridge.state.rows.find(row => row.key === 'BP/one.json')
+    const row = test.explorer.rows().find(row => row.key === 'BP/one.json')
     expect(row).toMatchObject({
       type: 'entry',
       depth: 1
     })
-    const decorations = test.bridge.state.decorations
+    const decorations = test.explorer.decorations()
     expect(decorations.problems.get('BP/one.json')).toEqual({ count: 2, severity: 1 })
-    expect(decorations.agentChangedPaths.has('BP/one.json')).toBe(true)
-    expect(decorations.agentChangedPaths.has('BP')).toBe(true)
-    expect(decorations.dirtyPaths.has('BP/one.json')).toBe(true)
-    expect(decorations.unusedFiles.get('BP/two.json')).toBe('No file in the project references it.')
-    const rows = test.bridge.state.rows
+    expect(decorations.agentChanged.has('BP/one.json')).toBe(true)
+    expect(decorations.agentChanged.has('BP')).toBe(true)
+    expect(decorations.dirty.has('BP/one.json')).toBe(true)
+    expect(decorations.unused!.get('BP/two.json')).toBe('No file in the project references it.')
+    const rows = test.explorer.rows()
     test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
     test.activePath[1](() => 'BP/two.json')
-    await vi.waitFor(() => expect(test.bridge.state.decorations.activePath).toBe('BP/two.json'))
-    expect(test.bridge.state.decorations.problems.get('BP/one.json')).toEqual({
+    await vi.waitFor(() =>
+      expect({ ...test.explorer.activePaths }).toEqual({ 'BP/two.json': true })
+    )
+    expect(test.explorer.decorations().problems.get('BP/one.json')).toEqual({
       count: 5,
       severity: 2
     })
-    expect(test.bridge.state.rows).toBe(rows)
-    const icon = () => test.bridge.state.resolveIcon('BP/one.json', 'file')
+    expect(test.explorer.rows()).toBe(rows)
+    const icon = () => test.explorer.resolveIcon('BP/one.json', 'file')
     expect(icon()).toEqual({ icon: 'i-lucide-file-json', color: '#aa0000' })
     test.color[1](() => '#00aa00')
     await whenSettled()
     expect(icon().color).toBe('#00aa00')
-    expect(test.bridge.state.rows).toBe(rows)
-    test.bridge.commands.openExplorerEntry('BP/one.json')
+    expect(test.explorer.rows()).toBe(rows)
+    test.explorer.open(test.row('BP/one.json'))
     expect(test.openFile).toHaveBeenLastCalledWith('BP/one.json', {
       preview: true,
       side: false,
       preserveFocus: true
     })
-    test.bridge.commands.openExplorerEntry('BP/one.json', { pinned: true, side: true })
+    test.explorer.open(test.row('BP/one.json'), { pinned: true, side: true })
     expect(test.openFile).toHaveBeenLastCalledWith('BP/one.json', {
       preview: false,
       side: true,
@@ -437,62 +444,58 @@ describe('Explorer session bridge', () => {
   it('preserves an active file filter for passive editor changes and clears it for explicit reveals', async () => {
     const test = fixture()
     await loaded(test)
-    test.bridge.commands.setExplorerFilter('two')
+    test.explorer.filter.setQuery('two')
     await vi.waitFor(() =>
-      expect(test.bridge.state.filter).toMatchObject({ active: true, count: 1 })
+      expect([test.explorer.filter.active(), test.explorer.filter.count()]).toEqual([true, 1])
     )
-    expect(test.bridge.state.rows.map(row => row.key)).toEqual(['BP', 'BP/two.json'])
+    expect(test.explorer.rows().map(row => row.key)).toEqual(['BP', 'BP/two.json'])
     test.activePath[1](() => 'loose.json')
     await whenSettled()
-    expect(test.bridge.state.filter.query).toBe('two')
-    expect(test.bridge.state.revealRequest).toBeNull()
+    expect(test.explorer.filter.query()).toBe('two')
+    expect(test.explorer.revealRequest()).toBeNull()
     test.reveal[1](() => ({ serial: 3, path: 'loose.json' }))
     await vi.waitFor(() =>
-      expect(test.bridge.state.revealRequest).toMatchObject({
+      expect(test.explorer.revealRequest()).toMatchObject({
         key: 'loose.json',
         focus: true,
         align: 'center'
       })
     )
-    expect(test.bridge.state.filter.query).toBe('')
+    expect(test.explorer.filter.query()).toBe('')
   })
 
-  it('starts an inline rename for a keyed entry and ignores unknown keys', async () => {
+  it('starts an inline rename for a keyed entry and leaves the name being typed alone', async () => {
     const test = fixture()
     await loaded(test)
-    test.bridge.commands.renameExplorerEntry('missing.json')
+    test.explorer.rename(test.row('loose.json'))
     await whenSettled()
-    expect(test.bridge.state.inlineEdit).toBeNull()
-    test.bridge.commands.renameExplorerEntry('loose.json')
-    await whenSettled()
-    expect(test.bridge.state.inlineEdit).toMatchObject({
-      kind: 'rename',
-      key: 'loose.json',
-      value: 'loose.json'
-    })
+    expect(test.explorer.input.renaming()).toBe('loose.json')
+    expect(test.explorer.input.value()).toBe('loose.json')
   })
 
   it('invalidates prepared context actions and original inline/delete prompts on same-key activation replacement', async () => {
     const test = fixture()
     await loaded(test)
-    const oldRevision = test.bridge.state.revision
-    const oldMenu = test.bridge.commands.prepareExplorerMenu('loose.json', ['loose.json'])
-    test.bridge.commands.runExplorerMenuItem(menuId(oldMenu, 'Rename…'))
+    test.explorer.setFocused('loose.json')
+    test.explorer.setSelection(['loose.json'])
+    const oldMenu = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
+    choose(oldMenu, 'Rename…')
     await whenSettled()
-    expect(test.bridge.state.inlineEdit).toMatchObject({ kind: 'rename', key: 'loose.json' })
-    const deleteMenu = test.bridge.commands.prepareExplorerMenu('loose.json', ['loose.json'])
-    test.bridge.commands.runExplorerMenuItem(menuId(deleteMenu, 'Delete'))
+    expect(test.explorer.input.renaming()).toBe('loose.json')
+    const deleteMenu = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
+    choose(deleteMenu, 'Delete')
     await whenSettled()
-    expect(test.bridge.state.deleteDialog.open).toBe(true)
+    expect(test.explorer.deletion.dialog().open).toBe(true)
     test.replaceActivation()
     await whenSettled()
-    expect(test.bridge.state.revision).toBeGreaterThan(oldRevision)
-    expect(test.bridge.state.inlineEdit).toBeNull()
-    expect(test.bridge.state.deleteDialog.open).toBe(false)
-    test.bridge.commands.runExplorerMenuItem(menuId(oldMenu, 'Open'))
-    test.bridge.commands.setExplorerInput('replacement.json')
-    test.bridge.commands.commitExplorerInput()
-    test.bridge.commands.confirmExplorerDelete()
+    expect(test.explorer.focused()).toBeNull()
+    expect(test.explorer.selection()).toEqual([])
+    expect(test.explorer.input.renaming()).toBeNull()
+    expect(test.explorer.deletion.dialog().open).toBe(false)
+    choose(oldMenu, 'Open')
+    test.explorer.input.setValue('replacement.json')
+    test.explorer.input.commit()
+    test.explorer.deletion.confirm()
     await whenSettled()
     expect(test.openFile).not.toHaveBeenCalled()
     expect(test.applyMutation).not.toHaveBeenCalled()
@@ -502,32 +505,32 @@ describe('Explorer session bridge', () => {
   it('does not move an admitted drag into the replacement project and delegates imports to the shared importer', async () => {
     const test = fixture()
     await loaded(test)
-    expect(test.bridge.commands.beginExplorerDrag('loose.json', ['loose.json'])).toEqual({
+    expect(test.explorer.startDrag(test.row('loose.json'))).toEqual({
       path: 'loose.json',
       entryKind: 'file',
       paths: ['loose.json']
     })
     test.project.select(() => ({ ...test.project.currentProject() }))
-    test.bridge.commands.moveExplorerEntries(['loose.json'], 'BP')
+    test.explorer.dropInto('BP')
     await whenSettled()
     expect(test.applyMutation).not.toHaveBeenCalled()
     expect(test.fs.exists).not.toHaveBeenCalled()
-    test.bridge.commands.endExplorerDrag()
+    test.explorer.endDrag()
     const files = [new File(['archive'], 'pack.mcpack')]
-    test.bridge.commands.importExplorerFiles(files, '')
+    test.explorer.importFiles(files, '')
     expect(test.importFiles).toHaveBeenCalledExactlyOnceWith(files, '')
   })
 
   it('moves only entries of the drag in progress and rejects unadmitted or completed ones', async () => {
     const test = fixture()
     await loaded(test)
-    test.bridge.commands.moveExplorerEntries(['loose.json'], 'BP')
+    test.explorer.dropInto('BP')
     expect(test.fs.exists).not.toHaveBeenCalled()
-    test.bridge.commands.beginExplorerDrag('loose.json', ['loose.json'])
-    test.bridge.commands.moveExplorerEntries(['loose.json'], 'BP')
-    test.bridge.commands.endExplorerDrag()
+    test.explorer.startDrag(test.row('loose.json'))
+    test.explorer.dropInto('BP')
+    test.explorer.endDrag()
     await vi.waitFor(() => expect(test.applyMutation).toHaveBeenCalledOnce())
-    test.bridge.commands.moveExplorerEntries(['loose.json'], 'BP')
+    test.explorer.dropInto('BP')
     expect(test.fs.exists).toHaveBeenCalledOnce()
     expect(test.applyMutation).toHaveBeenCalledTimes(1)
   })
@@ -535,78 +538,74 @@ describe('Explorer session bridge', () => {
   it('keeps editor pane identity when one resource is open in multiple panes', async () => {
     const test = fixture()
     await loaded(test)
-    expect(test.bridge.state.openEditors.rows.map(row => row.key)).toEqual([
+    expect(test.explorer.openEditors.rows().map(row => row.key)).toEqual([
       'group:left',
       'left:one',
       'left:two',
       'group:right',
       'right:one'
     ])
-    expect(test.bridge.state.openEditors.dirtyCount).toBe(2)
-    test.bridge.commands.openExplorerEditor('right:one')
+    expect(test.explorer.openEditors.dirtyCount()).toBe(2)
+    const { openEditors } = test.explorer
+    const row = (key: string) => openEditors.rows().find(row => row.key === key)!
+    openEditors.open(row('right:one'))
     expect(test.activateEditor).toHaveBeenCalledExactlyOnceWith('right', 'one')
-    const menu = test.bridge.commands.prepareOpenEditorsMenu('left:one', ['right:one'])
-    test.bridge.commands.runExplorerMenuItem(menuId(menu, 'Close Others'))
+    const menu = openEditors.menu(row('left:one'), [row('right:one')])
+    choose(menu, 'Close Others')
     expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors[0]()[1]])
-    test.bridge.commands.closeExplorerEditors(['group:right'])
+    openEditors.close([row('group:right')])
     expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors[0]()[2]])
   })
 
   it('delegates saved group opening, manual sync, and rename to the existing provider', async () => {
     const test = fixture()
     await loaded(test)
-    expect(test.bridge.state.savedGroups.rows).toEqual([
-      {
-        id: 'animals',
-        name: 'Animals',
-        memberPaths: ['BP/one.json'],
-        pending: true,
-        syncing: false
-      }
-    ])
-    test.bridge.commands.openSavedExplorerGroup('animals')
+    const saved = test.explorer.savedGroups!
+    expect(saved.hasPending('animals')).toBe(true)
+    void saved.open(saved.list()[0]!)
     expect(test.savedOpen).toHaveBeenCalledExactlyOnceWith('animals')
     await whenSettled()
-    let menu = test.bridge.commands.prepareSavedExplorerGroupMenu('animals')
-    test.bridge.commands.runExplorerMenuItem(menuId(menu, 'Save Tab Group'))
+    let menu = saved.menu(saved.list()[0]!)
+    choose(menu, 'Save Tab Group')
     expect(test.savedSync).toHaveBeenCalledExactlyOnceWith('animals')
     await whenSettled()
-    menu = test.bridge.commands.prepareSavedExplorerGroupMenu('animals')
-    test.bridge.commands.runExplorerMenuItem(menuId(menu, 'Rename Saved Group'))
+    menu = saved.menu(saved.list()[0]!)
+    choose(menu, 'Rename Saved Group')
     await whenSettled()
-    expect(test.bridge.state.savedGroups.rename).toMatchObject({
+    expect(saved.renaming()).toMatchObject({
       id: 'animals',
       name: 'Animals'
     })
-    test.bridge.commands.renameSavedExplorerGroup('Creatures')
+    saved.rename('Creatures')
     expect(test.savedRename).toHaveBeenCalledExactlyOnceWith('animals', 'Creatures')
     await whenSettled()
-    expect(test.bridge.state.savedGroups.rename).toBeNull()
+    expect(saved.renaming()).toBeNull()
     await whenSettled()
     test.savedMode[1](() => 'live')
     await whenSettled()
-    menu = test.bridge.commands.prepareSavedExplorerGroupMenu('animals')
+    menu = saved.menu(saved.list()[0]!)
     const save = menu.flat().find(item => item.label === 'Save Tab Group')!
     expect(save.disabled).toBe(true)
-    test.bridge.commands.runExplorerMenuItem(save.id)
+    save.onSelect!()
     expect(test.savedSync).toHaveBeenCalledTimes(1)
   })
 
   it('accepts one saved-group open until its pending operation settles', async () => {
     const test = fixture()
     await loaded(test)
+    const saved = test.explorer.savedGroups!
     const pending = Promise.withResolvers<boolean>()
     test.savedOpen.mockReturnValueOnce(pending.promise)
-    test.bridge.commands.openSavedExplorerGroup('animals')
-    test.bridge.commands.openSavedExplorerGroup('animals')
+    void saved.open(saved.list()[0]!)
+    void saved.open(saved.list()[0]!)
     expect(test.savedOpen).toHaveBeenCalledExactlyOnceWith('animals')
     await whenSettled()
-    expect(test.bridge.state.savedGroups.pendingId).toBe('animals')
-    test.bridge.commands.openSavedExplorerGroup('animals')
+    expect(saved.updating(saved.list()[0]!)).toBe(true)
+    void saved.open(saved.list()[0]!)
     expect(test.savedOpen).toHaveBeenCalledOnce()
     pending.resolve(true)
-    await vi.waitFor(() => expect(test.bridge.state.savedGroups.pendingId).toBeNull())
-    test.bridge.commands.openSavedExplorerGroup('animals')
+    await vi.waitFor(() => expect(saved.updating(saved.list()[0]!)).toBe(false))
+    void saved.open(saved.list()[0]!)
     expect(test.savedOpen).toHaveBeenCalledTimes(2)
   })
 
@@ -615,13 +614,14 @@ describe('Explorer session bridge', () => {
     async failure => {
       const test = fixture()
       await loaded(test)
+      const saved = test.explorer.savedGroups!
       test.savedRemove.mockImplementationOnce(async () => {
         if (failure === 'rejected') throw new Error('The project is read-only')
         test.savedError[1]('The project is read-only')
         return false
       })
-      const menu = test.bridge.commands.prepareSavedExplorerGroupMenu('animals')
-      test.bridge.commands.runExplorerMenuItem(menuId(menu, 'Remove Saved Group'))
+      const menu = saved.menu(saved.list()[0]!)
+      choose(menu, 'Remove Saved Group')
       await vi.waitFor(() =>
         expect(test.toast.add).toHaveBeenCalledWith({
           title: 'Could not remove saved group',
@@ -630,41 +630,41 @@ describe('Explorer session bridge', () => {
         })
       )
       expect(test.savedRemove).toHaveBeenCalledExactlyOnceWith('animals')
-      expect(test.bridge.state.savedGroups.rows).toEqual([
-        expect.objectContaining({ id: 'animals', name: 'Animals' })
-      ])
-      expect(test.bridge.state.savedGroups.pendingId).toBeNull()
+      expect(saved.list()).toEqual([expect.objectContaining({ id: 'animals', name: 'Animals' })])
+      expect(saved.updating(saved.list()[0]!)).toBe(false)
     }
   )
 
   it('drops stale saved-group menus and rename dialogs even when the replacement reuses the group ID', async () => {
     const test = fixture()
     await loaded(test)
-    const menu = test.bridge.commands.prepareSavedExplorerGroupMenu('animals')
-    test.bridge.commands.runExplorerMenuItem(menuId(menu, 'Rename Saved Group'))
+    const saved = test.explorer.savedGroups!
+    const menu = saved.menu(saved.list()[0]!)
+    choose(menu, 'Rename Saved Group')
     test.project.select(() => ({ ...test.project.currentProject() }))
     test.replaceSavedList([savedGroup('animals', 'Replacement')])
-    test.bridge.commands.renameSavedExplorerGroup('Wrong project')
-    test.bridge.commands.runExplorerMenuItem(menuId(menu, 'Remove Saved Group'))
+    saved.rename('Wrong project')
+    choose(menu, 'Remove Saved Group')
     expect(test.savedRename).not.toHaveBeenCalled()
     expect(test.savedRemove).not.toHaveBeenCalled()
     await whenSettled() // Publish the replacement project's rows before starting its new UI gesture.
     const task = Promise.withResolvers<boolean>()
     test.savedOpen.mockImplementationOnce(() => task.promise)
-    test.bridge.commands.openSavedExplorerGroup('animals')
+    void saved.open(saved.list()[0]!)
     await whenSettled()
-    expect(test.bridge.state.savedGroups.pendingId).toBe('animals')
+    expect(saved.updating(saved.list()[0]!)).toBe(true)
     test.replaceActivation()
     test.savedError[1](() => 'Replacement project error')
     task.resolve(false)
     await whenSettled()
-    expect(test.bridge.state.savedGroups.pendingId).toBeNull()
+    expect(saved.updating(saved.list()[0]!)).toBe(false)
     expect(test.toast.add).not.toHaveBeenCalled()
   })
 
   it('does not publish stale reveal results or keep commands live after scope disposal', async () => {
     const test = fixture()
     await loaded(test)
+    const row = test.row('loose.json')
     const delayed = Promise.withResolvers<ReturnType<typeof file>[]>()
     test.list.mockImplementationOnce(() => delayed.promise)
     test.reveal[1](() => ({ serial: 1, path: 'BP/one.json' }))
@@ -673,15 +673,13 @@ describe('Explorer session bridge', () => {
     delayed.resolve([file('BP/one.json')])
     await whenSettled()
     await whenSettled()
-    expect(test.bridge.state.revealRequest).toBeNull()
+    expect(test.explorer.revealRequest()).toBeNull()
     test.scope.dispose()
-    test.bridge.commands.createExplorerEntry('file')
-    test.bridge.commands.openExplorerEntry('loose.json')
-    test.bridge.commands.openSavedExplorerGroup('animals')
-    test.bridge.commands.importExplorerFiles([new File(['x'], 'x.txt')], '')
+    test.explorer.create('file')
+    test.explorer.open(row)
+    test.explorer.importFiles([new File(['x'], 'x.txt')], '')
     expect(test.fs.createFile).not.toHaveBeenCalled()
     expect(test.openFile).not.toHaveBeenCalled()
-    expect(test.savedOpen).not.toHaveBeenCalled()
     expect(test.importFiles).not.toHaveBeenCalled()
   })
 })
@@ -689,34 +687,24 @@ describe('Explorer session bridge', () => {
 it('dispatches Open as Feature Group from a file menu and retires old menu callbacks', async () => {
   const test = fixture()
   await loaded(test)
-  const prepared = test.bridge.commands.prepareExplorerMenu('loose.json', ['loose.json'])
-  const id = menuId(prepared, 'Open as Feature Group…')
-  test.bridge.commands.runExplorerMenuItem(id)
+  const prepared = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
+  choose(prepared, 'Open as Feature Group…')
   expect(test.featureGroups.open).toHaveBeenCalledWith('loose.json')
-  test.bridge.commands.chooseExplorerFeatureGroup('feature:cow')
-  expect(test.featureGroups.choose).toHaveBeenCalledWith('feature:cow')
-  test.bridge.commands.closeExplorerFeatureGroup()
-  expect(test.featureGroups.close).toHaveBeenCalledOnce()
-  const old = test.bridge.commands.prepareExplorerMenu('loose.json', ['loose.json'])
+  const old = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
   test.replaceActivation()
-  test.bridge.commands.runExplorerMenuItem(menuId(old, 'Open as Feature Group…'))
+  choose(old, 'Open as Feature Group…')
   expect(test.featureGroups.open).toHaveBeenCalledOnce()
-  test.scope.dispose()
-  test.bridge.commands.closeExplorerFeatureGroup()
-  expect(test.featureGroups.close).toHaveBeenCalledOnce()
 })
 
 it.each(['loose', 'two'])('reveals the real pack directory while filtering for %s', async query => {
   const test = fixture()
   await loaded(test)
-  test.bridge.commands.setExplorerFilter(query)
-  await vi.waitFor(() => expect(test.bridge.state.filter.active).toBe(true))
-  test.bridge.commands.revealExplorerEntry('BP')
-  await vi.waitFor(() => expect(test.bridge.state.filter.query).toBe(''))
-  await vi.waitFor(() =>
-    expect(test.bridge.state.rows.map(row => row.key)).toContain('BP/one.json')
-  )
-  expect(test.bridge.state.revealRequest).toMatchObject({
+  test.explorer.filter.setQuery(query)
+  await vi.waitFor(() => expect(test.explorer.filter.active()).toBe(true))
+  test.explorer.revealPack('BP')
+  await vi.waitFor(() => expect(test.explorer.filter.query()).toBe(''))
+  await vi.waitFor(() => expect(test.explorer.rows().map(row => row.key)).toContain('BP/one.json'))
+  expect(test.explorer.revealRequest()).toMatchObject({
     key: 'BP',
     focus: true,
     align: 'start'
@@ -728,9 +716,9 @@ it('keeps the focus on a file that was asked for while the tree follows its tab'
   await loaded(test)
   test.activePath[1](() => 'loose.json')
   test.reveal[1]({ serial: 1, path: 'loose.json' })
-  await vi.waitFor(() => expect(test.bridge.state.decorations.activePath).toBe('loose.json'))
+  await vi.waitFor(() => expect({ ...test.explorer.activePaths }).toEqual({ 'loose.json': true }))
   await whenSettled()
-  expect(test.bridge.state.revealRequest).toMatchObject({ key: 'loose.json', focus: true })
+  expect(test.explorer.revealRequest()).toMatchObject({ key: 'loose.json', focus: true })
 })
 
 it('keeps the most recent reveal when a slow ancestor finishes loading', async () => {
@@ -741,13 +729,11 @@ it('keeps the most recent reveal when a slow ancestor finishes loading', async (
   test.reveal[1]({ serial: 1, path: 'BP/one.json' })
   await vi.waitFor(() => expect(test.list).toHaveBeenCalledWith('BP'))
   test.reveal[1]({ serial: 2, path: 'loose.json' })
-  await vi.waitFor(() => expect(test.bridge.state.revealRequest?.key).toBe('loose.json'))
+  await vi.waitFor(() => expect(test.explorer.revealRequest()?.key).toBe('loose.json'))
   delayed.resolve([file('BP/one.json')])
-  await vi.waitFor(() =>
-    expect(test.bridge.state.rows.map(row => row.key)).toContain('BP/one.json')
-  )
+  await vi.waitFor(() => expect(test.explorer.rows().map(row => row.key)).toContain('BP/one.json'))
   await whenSettled()
-  expect(test.bridge.state.revealRequest?.key).toBe('loose.json')
+  expect(test.explorer.revealRequest()?.key).toBe('loose.json')
 })
 
 it('does not refocus a pack after the user starts another search during expansion', async () => {
@@ -755,16 +741,16 @@ it('does not refocus a pack after the user starts another search during expansio
   await loaded(test)
   const delayed = Promise.withResolvers<ReturnType<typeof file>[]>()
   test.list.mockImplementationOnce(() => delayed.promise)
-  test.bridge.commands.revealExplorerEntry('BP')
+  test.explorer.revealPack('BP')
   await vi.waitFor(() => expect(test.list).toHaveBeenCalledWith('BP'))
   await whenSettled()
-  const before = test.bridge.state.revealRequest
-  test.bridge.commands.setExplorerFilter('two')
-  await vi.waitFor(() => expect(test.bridge.state.filter.active).toBe(true))
+  const before = test.explorer.revealRequest()
+  test.explorer.filter.setQuery('two')
+  await vi.waitFor(() => expect(test.explorer.filter.active()).toBe(true))
   delayed.resolve([file('BP/two.json')])
   await new Promise(resolve => setTimeout(resolve, 0))
   await whenSettled()
-  expect(test.bridge.state.revealRequest).toEqual(before)
+  expect(test.explorer.revealRequest()).toEqual(before)
   expect(before).toMatchObject({ key: 'BP', focus: true, align: 'start' })
 })
 
@@ -773,12 +759,36 @@ it('lists a pack only once across repeated clicks during loading', async () => {
   await loaded(test)
   const delayed = Promise.withResolvers<ReturnType<typeof file>[]>()
   test.list.mockImplementationOnce(() => delayed.promise)
-  test.bridge.commands.revealExplorerEntry('BP')
+  test.explorer.revealPack('BP')
   await whenSettled()
-  test.bridge.commands.revealExplorerEntry('BP')
+  test.explorer.revealPack('BP')
   delayed.resolve([file('BP/one.json')])
-  await vi.waitFor(() =>
-    expect(test.bridge.state.rows.map(row => row.key)).toContain('BP/one.json')
-  )
+  await vi.waitFor(() => expect(test.explorer.rows().map(row => row.key)).toContain('BP/one.json'))
   expect(test.list.mock.calls.filter(([path]) => path === 'BP')).toHaveLength(1)
+})
+
+it('remembers the filter of each project', async () => {
+  const test = fixture()
+  await loaded(test)
+  test.explorer.filter.setQuery('two')
+  await vi.waitFor(() => expect(test.explorer.filter.active()).toBe(true))
+  const first = test.project.currentProject()
+  test.project.select(() => ({ ...first, id: 'another' }))
+  await loaded(test)
+  expect(test.explorer.filter.query()).toBe('')
+  test.project.select(() => first)
+  await vi.waitFor(() =>
+    expect(test.explorer.rows().map(row => row.key)).toEqual(['BP', 'BP/two.json'])
+  )
+  expect(test.explorer.filter.query()).toBe('two')
+})
+
+it('names the packs by their root folders, whatever the filter shows', async () => {
+  const test = fixture()
+  await loaded(test)
+  const packs = test.explorer.packs()
+  expect(packs).toEqual([{ path: 'BP', name: 'BP', color: 'var(--salp-pack-behavior)' }])
+  test.explorer.filter.setQuery('loose')
+  await vi.waitFor(() => expect(test.explorer.filter.active()).toBe(true))
+  expect(test.explorer.packs()).toBe(packs)
 })

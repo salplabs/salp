@@ -11,7 +11,7 @@ import { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import { useColorMode } from '~/composables/useColorMode'
 import { useToast } from '~/composables/useToast'
 import { createCommandBar } from '../commandBar'
-import { useWorkbenchExplorer } from '../explorerBridge'
+import { createExplorer } from '../explorer'
 import { useWorkbenchWorkflows } from '../workflowBridge'
 import { createPanels } from '../panels'
 import { createOutput } from '../output'
@@ -58,7 +58,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
           ? dialogs.discard()
           : dialogs.cancel()
   })
-  const explorerBridge = useWorkbenchExplorer({
+  const explorer = createExplorer({
     host: sidebar.host,
     toast,
     clipboardStore: editor.documents.explorerClipboard,
@@ -125,7 +125,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     agent,
     notifications,
     commandBar,
-    explorerBridge,
+    explorer,
     workflows,
     colorMode,
     activeSidebarPane,

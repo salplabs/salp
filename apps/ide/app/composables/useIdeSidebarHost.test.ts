@@ -3,7 +3,7 @@ import { whenSettled as settled } from '~/runtime/settled'
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salpland/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { useWorkbenchExplorer } from '../../solid/runtime/explorerBridge'
+import { createExplorer } from '../../solid/runtime/explorer'
 import { createLifetime } from '~/runtime/owner'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeSidebarHost } from './useIdeSidebarHost'
@@ -52,7 +52,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
     { name: 'BP', path: 'BP', kind: 'directory' as const },
     { name: 'config.json', path: 'config.json', kind: 'file' as const }
   ])
-  const bridge = owner.run(() => {
+  const explorer = owner.run(() => {
     const { host } = useIdeSidebarHost({
       project: workspace.project,
       currentProject: workspace.currentProject,
@@ -68,7 +68,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
       listProjectFiles: () => ['config.json'],
       resolveFileIcon: () => ({ icon: 'i-lucide-file-json' })
     } as never)
-    return useWorkbenchExplorer({
+    return createExplorer({
       host,
       toast: { add: vi.fn() },
       ownerRevision: documents.activationRevision
@@ -76,7 +76,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
   })
   try {
     await settled()
-    expect(bridge.state.rows).toEqual([])
+    expect(explorer.rows()).toEqual([])
     const activation = documents.controller.revision
     workspace.select({
       id: 'new-project',
@@ -84,7 +84,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
       fs: { list }
     } as unknown as OpenedProject)
     await vi.waitFor(() =>
-      expect(bridge.state.rows.map(row => row.key)).toEqual(['BP', 'config.json'])
+      expect(explorer.rows().map(row => row.key)).toEqual(['BP', 'config.json'])
     )
     expect(list).toHaveBeenCalledOnce()
     expect(list).toHaveBeenCalledWith('')

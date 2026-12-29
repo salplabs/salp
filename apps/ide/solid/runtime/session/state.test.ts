@@ -124,7 +124,7 @@ function fixture(
       activeSidebarPane: () => null,
       safely: vi.fn(),
       commandBar: {},
-      explorerBridge: { state: null },
+      explorer: null,
       workflows: { requests: () => [] },
       panels: null,
       editorBridge: { state: editorSnapshot },

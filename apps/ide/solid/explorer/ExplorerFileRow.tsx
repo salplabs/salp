@@ -1,16 +1,11 @@
 import { createMemo, Show } from 'solid-js'
-import {
-  Icon,
-  TreeActionButton,
-  TreeActionSpacer,
-  SidebarInlineInput as ExplorerInlineInput,
-  TreeRow
-} from '@salpland/ui'
-import type { ExplorerEntryRow, ExplorerGitDecoration, ExplorerProblem } from './contracts'
-import type { SolidExplorerProps } from './types'
-import { showRowMenu } from './explorerMenus'
-
-import { lookupGitDecoration } from '../../app/utils/fileTree'
+import { Icon, TreeActionButton, TreeActionSpacer, TreeRow } from '@salpland/ui'
+import { lookupGitDecoration, type GitDecoration } from '../../app/utils/fileTree'
+import type { ProblemPathSummary } from '../../app/utils/problems'
+import { shallowEqual } from '../../app/utils/shallowEqual'
+import type { Explorer, ExplorerEntryRow } from '../runtime/explorer'
+import { NameInput } from './NameInput'
+import { showRowMenu } from './showRowMenu'
 import { gitDecorationColor } from '../sidebar/decorations'
 
 function explorerRowTitle(
@@ -34,26 +29,23 @@ function explorerRowTitle(
 }
 
 type Look = {
-  problem: ExplorerProblem | undefined
-  git: ExplorerGitDecoration | undefined
+  problem: ReturnType<ProblemPathSummary['get']>
+  git: GitDecoration | undefined
   agentChanged: boolean
   unused: string | undefined
-  active: boolean
   dirty: boolean
   cut: boolean
 }
 
-function readLook(row: ExplorerEntryRow, state: SolidExplorerProps['state']): Look {
-  const { path, kind } = row
-  const { decorations } = state
+function readLook({ path, kind }: ExplorerEntryRow, explorer: Explorer): Look {
+  const { problems, git, agentChanged, unused, dirty, cut } = explorer.decorations()
   return {
-    problem: decorations.problems.get(path),
-    git: lookupGitDecoration(decorations.git, path, kind) ?? undefined,
-    agentChanged: decorations.agentChangedPaths.has(path),
-    unused: kind === 'file' ? decorations.unusedFiles.get(path) : undefined,
-    active: decorations.activePath === path,
-    dirty: decorations.dirtyPaths.has(path),
-    cut: decorations.cutPaths.has(path)
+    problem: problems.get(path),
+    git: lookupGitDecoration(git, path, kind),
+    agentChanged: agentChanged.has(path),
+    unused: kind === 'file' ? unused?.get(path) : undefined,
+    dirty: dirty.has(path),
+    cut: !!cut?.has(path)
   }
 }
 
@@ -64,7 +56,6 @@ const sameLook = (a: Look, b: Look) =>
   a.git?.tone === b.git?.tone &&
   a.agentChanged === b.agentChanged &&
   a.unused === b.unused &&
-  a.active === b.active &&
   a.dirty === b.dirty &&
   a.cut === b.cut
 
@@ -79,32 +70,28 @@ function labelTone({ problem, git, unused }: Look, kind: ExplorerEntryRow['kind'
   return unused ? 'var(--salp-text-dimmed)' : undefined
 }
 
-export function ExplorerFileRow(
-  props: SolidExplorerProps & {
-    row: ExplorerEntryRow
-    selected: boolean
-    focused: boolean
-    dropTarget: boolean
-    /** Rows show before their hover actions mount. */
-    actionsReady: boolean
-  }
-) {
+export function ExplorerFileRow(props: {
+  explorer: Explorer
+  row: ExplorerEntryRow
+  selected: boolean
+  focused: boolean
+  dropTarget: boolean
+  /** Rows show before their hover actions mount. */
+  actionsReady: boolean
+}) {
   // It follows the file and where its pack is, which change far less than the decorations.
   const icon = createMemo(
-    () => props.state.resolveIcon(props.row.path, props.row.kind, props.row.expanded),
-    { equals: (a, b) => a.icon === b.icon && a.color === b.color }
+    () => props.explorer.resolveIcon(props.row.path, props.row.kind, props.row.expanded),
+    { equals: shallowEqual }
   )
   // One memo for everything around the name: publishing decorations changes few rows, and the
   // others end here.
-  const look = createMemo(() => readLook(props.row, props.state), { equals: sameLook })
+  const look = createMemo(() => readLook(props.row, props.explorer), { equals: sameLook })
   const marks = createMemo(() => {
     const { agentChanged, unused, problem, git, dirty } = look()
     return agentChanged || unused !== undefined || !!problem || !!git || dirty
   })
-  const edit = () =>
-    props.state.inlineEdit?.kind === 'rename' && props.state.inlineEdit.key === props.row.key
-      ? props.state.inlineEdit
-      : null
+  const renaming = createMemo(() => props.explorer.input.renaming() === props.row.path)
   return (
     <TreeRow
       label={props.row.name}
@@ -115,7 +102,7 @@ export function ExplorerFileRow(
       directory={props.row.kind === 'directory'}
       expanded={props.row.expanded}
       loading={props.row.loading}
-      active={look().active}
+      active={!!props.explorer.activePaths[props.row.path]}
       selected={props.selected}
       focused={props.focused}
       cut={look().cut}
@@ -124,7 +111,7 @@ export function ExplorerFileRow(
       highlights={props.row.highlights}
       dropTarget={props.dropTarget}
       actions={
-        <Show when={!edit()}>
+        <Show when={!renaming()}>
           <Show when={props.actionsReady} fallback={<TreeActionSpacer />}>
             <TreeActionButton
               icon="ellipsis"
@@ -187,20 +174,12 @@ export function ExplorerFileRow(
         </Show>
       }
     >
-      {edit() ? (
-        <ExplorerInlineInput
-          value={edit()!.value}
+      {renaming() ? (
+        <NameInput
+          input={props.explorer.input}
           label="Rename"
           selectStem
-          pending={edit()!.pending}
-          message={
-            edit()!.message
-              ? { text: edit()!.message!.message, severity: edit()!.message!.severity }
-              : null
-          }
-          onValueChange={value => props.commands.setExplorerInput(value)}
-          onCommit={() => props.commands.commitExplorerInput()}
-          onCancel={() => props.commands.cancelExplorerInput()}
+          pending={props.explorer.pending()}
         />
       ) : undefined}
     </TreeRow>

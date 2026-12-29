@@ -2,12 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flush } from 'solid-js'
 import { mountSolidShell } from '../shell/mountShell'
 import { createWorkbenchHost, type WorkbenchCommands } from './host'
-import type { ExplorerSnapshot } from '../explorer/contracts'
-import { explorerSnapshot } from '../../test/explorer'
-function explorerState(): ExplorerSnapshot {
-  return explorerSnapshot(
-    'Pack',
-    ['manifest.json', 'config.json'].map(name => ({
+import { testExplorer } from '../../test/explorer'
+const explorerState = () =>
+  testExplorer(() => ({
+    rows: ['manifest.json', 'config.json'].map(name => ({
       type: 'entry' as const,
       key: name,
       path: name,
@@ -17,8 +15,7 @@ function explorerState(): ExplorerSnapshot {
       expanded: false,
       loading: false
     }))
-  )
-}
+  }))
 
 const disposers: Array<() => void> = []
 afterEach(() => {
