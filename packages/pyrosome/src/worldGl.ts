@@ -297,7 +297,7 @@ export function glWorld(
       use(mode)
       gl.bindVertexArray(vao)
       bind(0, pages[page]!)
-      if (multiDraw) {
+      if (multiDraw && bucket.length>1) {
         multiDraw.multiDrawElementsWEBGL(
           gl.TRIANGLES,
           bucket.counts,
