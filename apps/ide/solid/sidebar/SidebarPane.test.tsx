@@ -4,7 +4,7 @@ import { ViewShown } from '@salpland/ui'
 import { expect, it } from 'vitest'
 import { SidebarPane } from './SidebarPane'
 
-it('moves a view only to another outlet, and tells it when it is parked', async () => {
+it('leaves a parked view in its last outlet, unseen, and tells it', async () => {
   const outlet = document.createElement('div')
   const parked = document.createElement('div')
   parked.hidden = true
@@ -29,12 +29,14 @@ it('moves a view only to another outlet, and tells it when it is parked', async 
   expect(moves.takeRecords()).toHaveLength(0)
   setPane('agent')
   flush()
-  expect(parked.contains(input)).toBe(true)
+  expect(outlet.contains(input)).toBe(true)
+  expect(input.closest('[data-parked]')).not.toBeNull()
   expect(shown()).toBe(false)
   setPane('search')
   flush()
-  expect(outlet.contains(input)).toBe(true)
+  expect(input.closest('[data-parked]')).toBeNull()
   expect(shown()).toBe(true)
+  expect(moves.takeRecords()).toHaveLength(0)
   moves.disconnect()
   view.unmount()
 })
