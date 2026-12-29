@@ -15,7 +15,25 @@ function hook(proto, key, count) {
     return original.apply(this, arguments)
   }
 }
+// Timing starts after packing. Only a successful reply proves that the
+// fixture used the real worker instead of the synchronous fallback.
+export let compilation
 export function install(backend) {
+  const post = Worker.prototype.postMessage
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (!message?.geometry) return post.call(this, message, ...rest)
+    const packed = message.boxes?.counts.reduce((sum, n) => sum + n, 0) ?? 0
+    const start = performance.now()
+    post.call(this, message, ...rest)
+    const dispatch = performance.now() - start
+    this.addEventListener(
+      'message',
+      ({ data }) => {
+        if (data.id === message.id && data.ok) compilation = { packed, dispatch }
+      },
+      { once: true }
+    )
+  }
   if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
   else if (window.GPUAdapter) {
     hook(GPUDevice.prototype, 'createBuffer', ([d]) => {

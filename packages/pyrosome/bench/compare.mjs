@@ -27,6 +27,12 @@ export function structuralFailures(report) {
     failures.push('sparse pose')
   if (spec === 'particles:50000' && (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000))
     failures.push('blend sort')
+  if (
+    kind.startsWith('studio') &&
+    Number(size) >= 2000 &&
+    report.opening.transfer?.packed !== Number(size)
+  )
+    failures.push('mirrored box transfer')
   if (kind === 'worker' && Number(size) <= 50000 && report.opening.post > 4)
     failures.push('worker dispatch')
   if (stats.controller?.[1] > 0.5) failures.push('controller evaluation')

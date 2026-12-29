@@ -2,7 +2,7 @@ import { Model } from '../../../model-viewer/lib/Model'
 import skin from '../../../../apps/site/content/guides/custom-mob/pack/RP/textures/entity/overbite.png'
 import { blocks } from './blocks'
 import { populate } from './mobs'
-import { install, meters, destroyDevice, geometryBytes } from './meters'
+import { install, meters, destroyDevice, geometryBytes, compilation } from './meters'
 import { Scene, PerspectiveCamera } from '../../../scene/src/index'
 import { compileBedrockGeometryAsync } from '../../../model-viewer/lib/core/compileAsync'
 import {
@@ -175,6 +175,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     doc = {}
   let editor, paint, restored, controller, columns, passes, post, compiled, constructed
   const baseBytes = geometryBytes()
+  const previous = compilation
   const start = performance.now()
   const renderer = terrainOnly
     ? null
@@ -320,6 +321,8 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       initial.cubes = mobs?.cubes ?? n
       initial.bufferBytes = geometryBytes() - baseBytes
     }
+    const transfer = compilation !== previous ? compilation : undefined
+    if ((studio || worker) && n >= 2000 && !transfer) throw Error('Missing geometry worker reply')
     const before = views.map(pixels)
     if (kind === 'voxel') {
       world.step(0, false)
@@ -365,7 +368,13 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     await timer.finish(rows)
     step(frames + 12, {})
     const after = views.map(pixels)
-    return { open, opening: { post, compiled, constructed, initial }, before, after, rows }
+    return {
+      open,
+      opening: { post, compiled, constructed, initial, transfer },
+      before,
+      after,
+      rows
+    }
   } finally {
     for (const v of views) v.remove()
     renderer?.dispose()
