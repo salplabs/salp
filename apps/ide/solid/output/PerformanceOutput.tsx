@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
-import { MinecraftCard } from './DebuggerConnection'
+import { MinecraftCard, RejoinWorld } from './DebuggerConnection'
 import type { Output } from '../runtime/output'
 import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
@@ -56,6 +56,16 @@ export function PerformanceOutput() {
     if (tick !== null || !held.length) return
     untrack(source).decode(held.splice(0))
   }
+  const [handover, setHandover] = createSignal<Diagnostics['handover']>(null)
+  // Repeated snapshots must not replace the focused button.
+  const step = createMemo(() => handover()?.type)
+  let rejoin: string | undefined
+  function accept() {
+    const current = handover()
+    if (current?.type !== 'rejoin') return
+    rejoin = current.offer
+    setHandover({ type: 'rejoining' })
+  }
   const [error, setError] = createSignal('')
   const views = createMemo(() => groups().get(selected()) ?? [])
   const missing = (view: ReturnType<typeof metric>) =>
@@ -98,6 +108,7 @@ export function PerformanceOutput() {
   function show(result: Diagnostics) {
     if (closed) return
     setError('')
+    if (!rejoin) setHandover(result.handover)
     let available = source()
     if (result.connection !== connection()) {
       available = diagnostics(result.schema)
@@ -131,16 +142,19 @@ export function PerformanceOutput() {
       let timer: ReturnType<typeof setTimeout>
       async function poll() {
         let connected = false
+        const consent = rejoin
+        rejoin = undefined
         try {
           const result = await send({
             type: 'diagnostics',
             sessionId,
             knownConnection: untrack(connection),
             collectors: untrack(collectors),
+            rejoin: consent,
             remote
           })
           connected = result.connection !== null
-          show(result)
+          if (!stopped) show(result)
         } catch (e) {
           if (!stopped) setError(String(e))
         }
@@ -149,6 +163,8 @@ export function PerformanceOutput() {
       void poll()
       return () => {
         stopped = true
+        rejoin = undefined
+        setHandover(null)
         clearTimeout(timer)
         void send({
           type: 'diagnostics',
@@ -261,7 +277,35 @@ export function PerformanceOutput() {
           fallback={
             <MinecraftCard
               class="m-auto w-full max-w-xl"
-              connected="Waiting for its first samples. If none arrive, close other Salp windows, salp dev and any second Minecraft."
+              connected="Waiting for the first samples from Minecraft."
+              handover={
+                step() && (
+                  <div class="flex flex-col items-start gap-2 leading-relaxed" role="status">
+                    <Show when={step() === 'busy'}>
+                      Another Salp window is debugging or showing Performance. Stop debugging or
+                      leave Performance there to free the connection.
+                    </Show>
+                    <Show when={step() === 'multiple'}>
+                      Several Minecraft worlds are connected. Leave only the world you want to
+                      measure open.
+                    </Show>
+                    <Show when={step() === 'rejoining'}>
+                      Return to Minecraft and wait for the world to reconnect.
+                    </Show>
+                    <Show when={step() === 'rejoin'}>
+                      <p>
+                        The world on this computer is connected to another Salp window or{' '}
+                        <code>salp dev</code>. To move the connection here, everyone in that world
+                        will leave and rejoin.
+                        {remote()
+                          ? ' Then connect from the other device.'
+                          : ' Chart history starts when the world reconnects.'}
+                      </p>
+                      <RejoinWorld onRejoin={accept} />
+                    </Show>
+                  </div>
+                )
+              }
             />
           }
         >

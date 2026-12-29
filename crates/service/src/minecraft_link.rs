@@ -1,6 +1,6 @@
 //! The one connection between this process and the Minecraft games on this
 //! computer, over the script debugger's protocol. Live reload runs its commands
-//! here and the debugger joins it, so a game attaches once and keeps both.
+//! here. The debugger and Performance join the same game.
 //!
 //! The port can't move: people save it in Minecraft's settings. When another
 //! Salp process holds it, builds here reload through that one; when something
@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use salp_protocol::{
-    DebuggerPlugin, ErrorCode, HostError, MinecraftLinkState, PackReload, ReloadPolicy,
+    DebuggerPlugin, ErrorCode, HostError, MinecraftHandover, MinecraftLinkState, PackReload,
+    ReloadPolicy,
 };
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
@@ -31,8 +32,8 @@ const RETRY: Duration = Duration::from_secs(2);
 const SETUP_LIMIT: Duration = Duration::from_secs(15);
 /// How long one join waits for Minecraft before it answers.
 const JOIN_WAIT: Duration = Duration::from_secs(1);
-/// A debugger that didn't ask for this long is gone, such as after its window
-/// was reloaded, and holds nothing back any more.
+/// A debugger or Performance viewer that hasn't asked for this long no
+/// longer reserves the port, for example after a window reload.
 const ABSENT: Duration = Duration::from_secs(10);
 /// How long a game that left to load its packs again counts as connected.
 const REJOIN_WAIT: Duration = Duration::from_secs(90);
@@ -132,8 +133,14 @@ impl Game {
 struct Snapshot {
     games: Vec<Game>,
     wrong_passcode: bool,
-    /// A debugger uses the connection, so it can't move to another process.
-    debugging: bool,
+    /// Kept under its original wire name so older debuggers also respect Performance.
+    #[serde(rename = "debugging")]
+    busy: bool,
+    /// Changes even when a replacement world has exactly the same packs.
+    #[serde(default)]
+    world: Option<String>,
+    #[serde(default)]
+    rejoining: bool,
 }
 
 /// What a process asks of the one that holds the port.
@@ -153,10 +160,12 @@ enum Ask {
         passcode: String,
     },
     Leave,
-    /// Give up the port, for a debugger there. `rejoin` sends connected games
+    /// Give up the port for debugging or Performance there. `rejoin` sends connected games
     /// into their worlds again, so they connect to the other process.
     Yield {
         rejoin: bool,
+        #[serde(default)]
+        world: Option<String>,
     },
 }
 
@@ -164,7 +173,7 @@ enum Ask {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Need {
     listen: bool,
-    /// A debugger waits for a game on another device.
+    /// The debugger or Performance waits for another device.
     remote: bool,
 }
 
@@ -201,13 +210,15 @@ struct State {
     followers: usize,
     port_in_use: bool,
     clients: Vec<Client>,
+    world: Option<String>,
     /// Games that left to load their packs again and connect again soon.
     rejoining: Vec<Rejoin>,
     debuggers: HashMap<String, Debugger>,
     /// Someone watches a game's performance; true for one on another device.
     watched: Option<bool>,
-    /// They stopped, but a game that is still connected may come back.
-    watch_ends: bool,
+    /// A vanished window relinquishes priority like a vanished debugger.
+    /// Background recording can keep listening without reserving the port.
+    watch_until: Option<Instant>,
     /// Script modules of the open project, to debug when no debugger chose.
     preferred: Vec<String>,
     /// Given for this run and never saved; `None` is this computer.
@@ -221,12 +232,24 @@ struct State {
     holder: Option<Holder>,
 }
 
+impl State {
+    fn watching(&self) -> Option<bool> {
+        self.watched
+            .filter(|_| self.watch_until.is_some_and(|until| until > Instant::now()))
+    }
+
+    fn busy(&self) -> bool {
+        self.watching().is_some() || self.debuggers.values().any(Debugger::present)
+    }
+}
+
 struct Holder {
     snapshot: Snapshot,
     ask: mpsc::UnboundedSender<Ask>,
-    /// It was asked to give up the port and to send its games here.
-    asked_yield: bool,
-    asked_games: bool,
+    /// One outstanding request per snapshot. True includes a world rejoin.
+    requested: Option<bool>,
+    /// Valid only for this holder, choice of device and set of games.
+    offer: Option<String>,
 }
 
 struct Client {
@@ -260,7 +283,7 @@ enum Origin {
     Game,
     /// The Dedicated Server this process runs, which reloads itself.
     Server,
-    /// Another device; it can only be debugged.
+    /// Another device. Local builds never reload it.
     Device,
 }
 
@@ -425,7 +448,33 @@ impl MinecraftLink {
         self.need
             .send_if_modified(|current| std::mem::replace(current, need) != need);
         if need.listen && !self.started.swap(true, Ordering::AcqRel) {
+            tokio::spawn(self.clone().expire_owners());
             tokio::spawn(self.clone().run());
+        }
+    }
+
+    /// Recompute the shared busy flag even if the last window disappeared
+    /// without detaching. Renewals move the deadline without spawning timers.
+    async fn expire_owners(self: Arc<Self>) {
+        let mut snapshots = self.snapshot.subscribe();
+        while snapshots.wait_for(|snapshot| snapshot.busy).await.is_ok() {
+            let deadline = {
+                let state = lock(&self.state);
+                state
+                    .debuggers
+                    .values()
+                    .filter(|debugger| debugger.present())
+                    .map(|debugger| debugger.seen + ABSENT)
+                    .chain(state.watch_until)
+                    .min()
+            };
+            if let Some(deadline) = deadline {
+                tokio::time::sleep_until(deadline).await;
+            }
+            self.end_watch();
+            if !lock(&self.state).busy() {
+                self.changed();
+            }
         }
     }
 
@@ -546,7 +595,12 @@ impl MinecraftLink {
             let own = Snapshot {
                 games: Self::own_games(&state),
                 wrong_passcode: state.wrong_passcode,
-                debugging: state.debuggers.values().any(Debugger::present),
+                busy: state.busy(),
+                world: state.world.clone(),
+                rejoining: state
+                    .rejoining
+                    .iter()
+                    .any(|game| game.until > Instant::now()),
             };
             let holder = state.holder.as_ref().map(|holder| holder.snapshot.clone());
             (own, holder, state.port_in_use)
@@ -582,7 +636,7 @@ impl MinecraftLink {
                 self.follow(holder, &mut need).await;
                 continue;
             }
-            // Other devices only while a debugger waits for one.
+            // Other devices only while explicitly selected.
             let address = if wanted.remote {
                 Ipv4Addr::UNSPECIFIED
             } else {
@@ -662,14 +716,21 @@ impl MinecraftLink {
             let mut state = lock(&self.state);
             state.port_in_use = false;
             match &mut state.holder {
-                Some(holder) => holder.snapshot = snapshot,
+                Some(holder) => holder.update(snapshot),
                 none => {
                     *none = Some(Holder {
                         snapshot,
                         ask: ask.clone(),
-                        asked_yield: false,
-                        asked_games: false,
+                        requested: None,
+                        offer: None,
                     });
+                }
+            }
+            // The first snapshot may arrive after the initial Diagnostics
+            // request. Take an idle port as soon as it becomes available.
+            if let Some(remote) = state.watching() {
+                if let Some(holder) = &mut state.holder {
+                    holder.performance(remote, None);
                 }
             }
             drop(state);
@@ -681,7 +742,10 @@ impl MinecraftLink {
         }
         let rejoining = {
             let mut state = lock(&self.state);
-            let left = state.holder.take().filter(|holder| holder.asked_games);
+            let left = state
+                .holder
+                .take()
+                .filter(|holder| holder.requested == Some(true));
             let rejoining = left.is_some();
             // The games sent into their worlds again connect here next.
             for game in left.into_iter().flat_map(|holder| holder.snapshot.games) {
@@ -739,6 +803,7 @@ impl MinecraftLink {
             let mut state = lock(&self.state);
             let mut confirmed = Vec::new();
             if origin == Origin::Game {
+                state.world = Some(uuid::Uuid::new_v4().to_string());
                 let now = Instant::now();
                 state.rejoining.retain(|rejoin| rejoin.until > now);
                 // Another world has other packs, and wasn't confirmed.
@@ -810,6 +875,9 @@ impl MinecraftLink {
         let rejoins = session.rejoins() && origin == Origin::Game;
         {
             let mut state = lock(&self.state);
+            if origin == Origin::Game {
+                state.world = Some(uuid::Uuid::new_v4().to_string());
+            }
             if origin == Origin::Game && session.configured() {
                 state.wrong_passcode = session.passcode_rejected();
             }
@@ -942,6 +1010,29 @@ impl MinecraftLink {
     pub(crate) fn watched_game(&self, remote: bool) -> Option<Arc<Session>> {
         self.only_client(if remote { Origin::Device } else { Origin::Game })
     }
+    /// Only a live subscription without its own game can request the port.
+    pub(crate) fn performance(
+        &self,
+        remote: bool,
+        consent: Option<&str>,
+    ) -> Option<MinecraftHandover> {
+        let mut state = lock(&self.state);
+        if state.watching() != Some(remote) {
+            return None;
+        }
+        if let Some(holder) = &mut state.holder {
+            return holder.performance(remote, consent);
+        }
+        if !remote
+            && state
+                .rejoining
+                .iter()
+                .any(|game| game.until > Instant::now())
+        {
+            return Some(MinecraftHandover::Rejoining);
+        }
+        None
+    }
     /// Keep the performance of games that connect from now on.
     pub(crate) fn record_performance(&self) {
         self.records.store(true, Ordering::Release);
@@ -955,8 +1046,15 @@ impl MinecraftLink {
     pub(crate) fn watch(self: &Arc<Self>, remote: Option<bool>) {
         let changed = {
             let mut state = lock(&self.state);
-            state.watch_ends = false;
-            std::mem::replace(&mut state.watched, remote) != remote
+            let changed = state.watching() != remote || state.watched != remote;
+            if changed {
+                if let Some(holder) = &mut state.holder {
+                    holder.offer = None;
+                }
+            }
+            state.watch_until = remote.map(|_| Instant::now() + ABSENT);
+            state.watched = remote;
+            changed
         };
         if changed {
             self.update_need();
@@ -966,16 +1064,23 @@ impl MinecraftLink {
     /// Nobody watches any more. Games on this computer can still connect again
     /// until the last one is gone, so that recording goes on after a reload.
     pub(crate) fn unwatch(self: &Arc<Self>) {
-        lock(&self.state).watch_ends = true;
-        self.end_watch();
+        if lock(&self.state).watch_until.take().is_some() {
+            self.end_watch();
+            self.changed();
+        }
     }
     fn end_watch(self: &Arc<Self>) {
-        let ends = {
-            let state = lock(&self.state);
-            state.watch_ends && (state.watched == Some(true) || Self::own_games(&state).is_empty())
-        };
-        if ends {
-            self.watch(None);
+        let mut state = lock(&self.state);
+        if state.watching().is_some() {
+            return;
+        }
+        state.watch_until = None;
+        if state.watched.is_some()
+            && (state.watched == Some(true) || Self::own_games(&state).is_empty())
+        {
+            state.watched = None;
+            drop(state);
+            self.update_need();
         }
     }
     fn only_client(&self, origin: Origin) -> Option<Arc<Session>> {
@@ -1025,11 +1130,16 @@ impl MinecraftLink {
                     tokio::spawn(async move { session.leave().await });
                 }
             }
-            Ask::Yield { rejoin } => {
+            Ask::Yield { rejoin, world } => {
                 {
                     let mut state = lock(&self.state);
-                    let used = state.debuggers.values().any(Debugger::present);
-                    if used || (!rejoin && !Self::own_games(&state).is_empty()) {
+                    if state.yielded
+                        || state.busy()
+                        || (world.is_some() && state.world != world)
+                        || (!rejoin && !Self::own_games(&state).is_empty())
+                    {
+                        drop(state);
+                        self.changed();
                         return;
                     }
                     for client in &state.clients {
@@ -1172,11 +1282,11 @@ impl MinecraftLink {
         let remote = debugger.remote;
         let joined =
             attach(&mut debugger, state, rejoin).map_err(|obstacle| match &mut state.holder {
-                Some(holder) if holder.snapshot.debugging => {
+                Some(holder) if holder.snapshot.busy => {
                     link = MinecraftLinkState::PortInUse;
                     obstacle
                 }
-                Some(holder) => holder.hand_over(modules, remote, rejoin),
+                Some(holder) => holder.hand_over(Some(modules), remote, rejoin),
                 None => obstacle,
             });
         state.debuggers.insert(id.to_owned(), debugger);
@@ -1256,34 +1366,75 @@ impl MinecraftLink {
 }
 
 impl Holder {
-    /// Debugging needs the port here, so ask the process that holds it. Its
-    /// games come along only by joining their worlds again, which takes `rejoin`.
-    /// A game on another device (`remote`) can't reach that process, whatever the
-    /// games there have loaded.
-    fn hand_over(&mut self, modules: &[String], remote: bool, rejoin: bool) -> Obstacle {
+    /// A refusal is final for this state. A new owner or world must be
+    /// considered afresh, including an idle port which can now be taken.
+    fn update(&mut self, snapshot: Snapshot) {
+        if self.snapshot.busy != snapshot.busy
+            || self.snapshot.world != snapshot.world
+            || self.snapshot.games.len() != snapshot.games.len()
+            || self.snapshot.rejoining != snapshot.rejoining
+            || (snapshot.world.is_none() && self.snapshot.games != snapshot.games)
+        {
+            self.requested = None;
+            self.offer = None;
+        }
+        self.snapshot = snapshot;
+    }
+
+    /// Performance accepts worlds without scripts. A local debugger requires
+    /// a matching pack. Both need the same listener, even for another device.
+    fn hand_over(&mut self, modules: Option<&[String]>, remote: bool, rejoin: bool) -> Obstacle {
         let games = &self.snapshot.games;
-        let loaded = !games.is_empty() && remote
-            || games.iter().any(|game| {
+        let open = !games.is_empty();
+        let matches = modules.is_none_or(|modules| {
+            games.iter().any(|game| {
                 game.modules
                     .iter()
                     .any(|module| modules.is_empty() || listed(modules, module))
-            });
-        if games.is_empty() {
-            if !std::mem::replace(&mut self.asked_yield, true) {
-                let _ = self.ask.send(Ask::Yield { rejoin: false });
-            }
-        } else if !loaded {
+            })
+        });
+        if open && !remote && !matches {
             return Obstacle {
                 loaded_packs: Some(games[0].plugins()),
                 ..Obstacle::default()
             };
-        } else if rejoin && !std::mem::replace(&mut self.asked_games, true) {
-            let _ = self.ask.send(Ask::Yield { rejoin: true });
+        }
+        if self.requested.is_none() && (!open || rejoin) {
+            let _ = self.ask.send(Ask::Yield {
+                rejoin: open,
+                world: self.snapshot.world.clone(),
+            });
+            self.requested = Some(open);
         }
         Obstacle {
-            needs_rejoin: loaded && !self.asked_games,
+            needs_rejoin: open && self.requested != Some(true),
             ..Obstacle::default()
         }
+    }
+
+    fn performance(&mut self, remote: bool, consent: Option<&str>) -> Option<MinecraftHandover> {
+        if self.snapshot.busy {
+            return Some(MinecraftHandover::Busy);
+        }
+        if self.snapshot.rejoining || self.requested == Some(true) {
+            return Some(MinecraftHandover::Rejoining);
+        }
+        if self.snapshot.games.len() > 1 {
+            return Some(MinecraftHandover::Multiple);
+        }
+        if self.snapshot.games.iter().any(|game| game.locked) {
+            return None;
+        }
+        let accepted = consent.is_some() && consent == self.offer.as_deref();
+        if self.hand_over(None, remote, accepted).needs_rejoin {
+            let offer = self
+                .offer
+                .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+            return Some(MinecraftHandover::Rejoin {
+                offer: offer.clone(),
+            });
+        }
+        accepted.then_some(MinecraftHandover::Rejoining)
     }
 }
 
@@ -1375,4 +1526,85 @@ async fn is_server(session: &Session) -> bool {
 #[cfg(not(feature = "bds"))]
 async fn is_server(_: &Session) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stale_or_busy_yields_are_refused_at_the_holder() {
+        let link = MinecraftLink::new(0, None);
+        let ask = || Ask::Yield {
+            rejoin: true,
+            world: Some("first".into()),
+        };
+        lock(&link.state).world = Some("replacement".into());
+        link.answer(ask()).await;
+        assert_eq!(*link.yields.borrow(), 0);
+        lock(&link.state).world = Some("first".into());
+        link.watch(Some(false));
+        link.answer(ask()).await;
+        assert_eq!(*link.yields.borrow(), 0);
+        link.enter("debug".into(), false);
+        link.unwatch();
+        link.answer(ask()).await;
+        assert_eq!(*link.yields.borrow(), 0);
+        link.leave("debug");
+        link.answer(ask()).await;
+        assert_eq!(*link.yields.borrow(), 1);
+    }
+
+    #[tokio::test]
+    async fn abandoned_performance_releases_priority_and_stops_listening() {
+        let link = MinecraftLink::new(0, None);
+        link.watch(Some(true));
+        let mut snapshots = link.snapshot.subscribe();
+        assert!(snapshots.borrow().busy);
+        lock(&link.state).watch_until = Some(Instant::now() + Duration::from_millis(50));
+        let _ = tokio::time::timeout(Duration::from_secs(2), snapshots.wait_for(|s| !s.busy))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!link.needed());
+    }
+
+    #[test]
+    fn only_one_request_for_an_idle_holder_until_ownership_changes() {
+        let (ask, mut requests) = mpsc::unbounded_channel();
+        let idle: Snapshot = serde_json::from_value(serde_json::json!({
+            "games": [], "debugging": false, "wrong_passcode": false
+        }))
+        .unwrap();
+        let mut holder = Holder {
+            ask,
+            snapshot: idle.clone(),
+            requested: None,
+            offer: None,
+        };
+        for _ in 0..3 {
+            assert!(holder.performance(false, None).is_none());
+            holder.update(idle.clone());
+        }
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Ask::Yield { rejoin: false, .. })
+        ));
+        assert!(requests.try_recv().is_err());
+        holder.update(Snapshot {
+            busy: true,
+            ..idle.clone()
+        });
+        assert!(matches!(
+            holder.performance(false, None),
+            Some(MinecraftHandover::Busy)
+        ));
+        assert!(requests.try_recv().is_err());
+        holder.update(idle);
+        holder.performance(false, None);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Ask::Yield { rejoin: false, .. })
+        ));
+    }
 }

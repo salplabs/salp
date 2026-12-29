@@ -1052,12 +1052,12 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     if (anyPack) return [draft.target]
     return draft.modules.flatMap(module => module.moduleUuids)
   }
-  const joinRequest = (sessionId: string | null): DebuggerRequest => ({
+  const joinRequest = (sessionId: string | null, rejoin = false): DebuggerRequest => ({
     type: 'join',
     sessionId,
     targetModuleUuids: targetUuids(),
     remote: draft.bindHost === '0.0.0.0',
-    rejoin: false
+    rejoin
   })
   /** Follow the same session once Minecraft connects again; breakpoints and watches stay. */
   function waitAgain() {
@@ -1095,7 +1095,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
   }
   async function waitForMinecraft(epoch: number) {
-    const request = { ...joinRequest(currentSessionId()), rejoin }
+    const request = joinRequest(currentSessionId(), rejoin)
     rejoin = false
     try {
       const response = (await send(request)) as Attached | Waiting

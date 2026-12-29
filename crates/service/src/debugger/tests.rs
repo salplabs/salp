@@ -1,7 +1,9 @@
 use super::connection::{read_frame, write_frame};
 use super::*;
 use crate::minecraft_link::Wanted;
-use salp_protocol::{DebuggerCommand, MinecraftLinkState, PackReload, ReloadPolicy};
+use salp_protocol::{
+    DebuggerCommand, MinecraftHandover, MinecraftLinkState, PackReload, ReloadPolicy,
+};
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::net::TcpListener;
@@ -1391,6 +1393,215 @@ async fn the_port_is_free_while_nothing_needs_it() {
     status_is(&link, MinecraftLinkState::Connected, 1).await;
 }
 
+async fn performance(
+    sessions: &DebuggerSessions,
+    remote: bool,
+    rejoin: Option<&str>,
+) -> Option<MinecraftHandover> {
+    let response = sessions
+        .handle_session(DebuggerRequest::Diagnostics {
+            session_id: None,
+            collectors: Some([("entities".into(), true)].into()),
+            known_connection: None,
+            remote,
+            rejoin: rejoin.map(str::to_owned),
+        })
+        .await
+        .unwrap();
+    let DebuggerResponse::Diagnostics { handover, .. } = response else {
+        panic!()
+    };
+    handover
+}
+
+#[tokio::test]
+async fn performance_takes_an_idle_port_and_the_cli_recovers_on_app_exit() {
+    let folder = tempfile::tempdir().unwrap();
+    let door = folder.path().join("connection.json");
+    let cli = MinecraftLink::new(0, Some(door.clone()));
+    let port = cli.test_port().await;
+    until(|| door.exists()).await;
+    let original = std::fs::read(&door).unwrap();
+    // Drop the app's entire runtime, including its listener and sharing tasks.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let app = MinecraftLink::new(port, Some(door.clone()));
+    let sessions = DebuggerSessions::new(app.clone());
+    runtime
+        .spawn(async move {
+            assert!(performance(&sessions, false, None).await.is_none());
+        })
+        .await
+        .unwrap();
+    until(|| std::fs::read(&door).is_ok_and(|new| new != original)).await;
+    let mut game = Game::with_packs(&cli, &["one"]).await;
+    game.starts().await;
+    until(|| app.only_game().is_some()).await;
+    status_is(&cli, MinecraftLinkState::Connected, 1).await;
+    assert!(cli.only_game().is_none());
+    let app_door = std::fs::read(&door).unwrap();
+    runtime.shutdown_background();
+    drop(game);
+    until(|| {
+        std::fs::read(&door).is_ok_and(|new| new != app_door)
+            && status(&cli) == Some((MinecraftLinkState::Waiting, 0))
+    })
+    .await;
+    let mut next = Game::with_packs(&cli, &["two"]).await;
+    next.starts().await;
+    until(|| cli.only_game().is_some()).await;
+}
+
+#[tokio::test]
+async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
+    let folder = tempfile::tempdir().unwrap();
+    let [cli, app] = neighbors(folder.path()).await;
+    let mut game = Game::with_packs(&cli, &[]).await;
+    game.connects().await;
+    status_is(&app, MinecraftLinkState::Connected, 1).await;
+    let sessions = DebuggerSessions::new(app.clone());
+    let Some(MinecraftHandover::Rejoin { offer }) = performance(&sessions, false, None).await
+    else {
+        panic!()
+    };
+    for _ in 0..3 {
+        assert!(matches!(performance(&sessions, false, None).await,
+            Some(MinecraftHandover::Rejoin { offer: same }) if same == offer));
+    }
+    game.quiet().await;
+    for _ in 0..2 {
+        assert!(matches!(
+            performance(&sessions, false, Some(&offer)).await,
+            Some(MinecraftHandover::Rejoining)
+        ));
+    }
+    game.loads_packs().await;
+    game.quiet().await;
+    drop(game);
+    let mut game = Game::with_packs(&app, &[]).await;
+    game.connects().await;
+    until(|| app.only_game().is_some()).await;
+    assert!(performance(&sessions, false, None).await.is_none());
+    assert_eq!(game.next().await["active"], true);
+    let session = app.only_game().unwrap();
+    session.follow();
+    game.event(json!({"type":"StatEvent2","tick":1,"stats":[]}))
+        .await;
+    game.event(json!({"type":"PrintEvent","message":"done"}))
+        .await;
+    session.poll(Duration::from_secs(2)).await;
+    let response = sessions
+        .handle_session(DebuggerRequest::Diagnostics {
+            session_id: None,
+            collectors: Some([("entities".into(), true)].into()),
+            known_connection: None,
+            remote: false,
+            rejoin: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(response, DebuggerResponse::Diagnostics {
+        connection: Some(_), handover: None, frames, ..
+    } if frames.len() == 1));
+    status_is(&cli, MinecraftLinkState::Connected, 1).await;
+    assert_eq!(built(&cli, SCRIPTS, ReloadPolicy::Smart), Some(SCRIPTS));
+    assert_eq!(game.command().await, "reload");
+}
+
+#[tokio::test]
+async fn performance_respects_an_active_owner_and_invalidates_old_offers() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut game = Game::with_packs(&holder, &["one"]).await;
+    game.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let sessions = DebuggerSessions::new(follower.clone());
+    let Some(MinecraftHandover::Rejoin { offer }) = performance(&sessions, false, None).await
+    else {
+        panic!()
+    };
+    // A different device, or a panel reopened after a release, needs fresh consent.
+    for remote in [true, false] {
+        assert!(matches!(performance(&sessions, remote, Some(&offer)).await,
+            Some(MinecraftHandover::Rejoin { offer: new }) if new != offer));
+    }
+    holder.watch(Some(false));
+    until(|| {
+        matches!(
+            follower.performance(false, None),
+            Some(MinecraftHandover::Busy)
+        )
+    })
+    .await;
+    for _ in 0..3 {
+        assert!(matches!(
+            performance(&sessions, false, Some(&offer)).await,
+            Some(MinecraftHandover::Busy)
+        ));
+    }
+    holder.enter("debug".into(), false);
+    holder.unwatch();
+    assert!(matches!(
+        performance(&sessions, false, None).await,
+        Some(MinecraftHandover::Busy)
+    ));
+    game.quiet().await;
+    holder.leave("debug");
+    until(|| {
+        matches!(
+            follower.performance(false, None),
+            Some(MinecraftHandover::Rejoin { .. })
+        )
+    })
+    .await;
+    let Some(MinecraftHandover::Rejoin { offer }) = performance(&sessions, false, None).await
+    else {
+        panic!()
+    };
+    sessions
+        .handle_session(DebuggerRequest::Diagnostics {
+            session_id: None,
+            collectors: None,
+            known_connection: None,
+            remote: false,
+            rejoin: Some(offer.clone()),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(performance(&sessions, false, Some(&offer)).await,
+        Some(MinecraftHandover::Rejoin { offer: new }) if new != offer));
+    game.quiet().await;
+}
+
+#[tokio::test]
+async fn performance_cannot_rejoin_a_replacement_with_the_same_packs() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut first = Game::with_packs(&holder, &["one"]).await;
+    first.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let sessions = DebuggerSessions::new(follower.clone());
+    let Some(MinecraftHandover::Rejoin { offer }) = performance(&sessions, false, None).await
+    else {
+        panic!()
+    };
+    let mut other = Game::with_packs(&holder, &["one"]).await;
+    other.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 2).await;
+    assert!(matches!(
+        performance(&sessions, false, Some(&offer)).await,
+        Some(MinecraftHandover::Multiple)
+    ));
+    drop(first);
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    assert!(matches!(performance(&sessions, false, Some(&offer)).await,
+        Some(MinecraftHandover::Rejoin { offer: new }) if new != offer));
+    other.quiet().await;
+}
+
 #[tokio::test]
 async fn performance_is_recorded_until_someone_looks() {
     let link = MinecraftLink::new(0, None);
@@ -1398,6 +1609,7 @@ async fn performance_is_recorded_until_someone_looks() {
     let sessions = DebuggerSessions::new(link.clone());
     let look = async |watching: bool, known_connection| {
         let request = DebuggerRequest::Diagnostics {
+            rejoin: None,
             session_id: None,
             collectors: watching
                 .then(|| [("entities".into(), true), ("areas".into(), true)].into()),
@@ -1452,6 +1664,7 @@ async fn watching_performance_lets_worlds_connect_until_it_ends() {
     let watch = async |watching: bool| {
         sessions
             .handle_session(DebuggerRequest::Diagnostics {
+                rejoin: None,
                 session_id: None,
                 collectors: watching.then(Default::default),
                 known_connection: None,
@@ -1501,6 +1714,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
     let link = MinecraftLink::new(0, None);
     let sessions = DebuggerSessions::new(link.clone());
     let request = |known_connection| DebuggerRequest::Diagnostics {
+        rejoin: None,
         session_id: None,
         known_connection,
         remote: false,
@@ -1525,6 +1739,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
             connection,
             schema,
             frames,
+            ..
         } = sessions.handle_session(request(previous)).await.unwrap()
         else {
             panic!()
@@ -1559,6 +1774,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
         assert_eq!(serde_json::to_value(&frames[0]).unwrap()["event"], event);
         sessions
             .handle_session(DebuggerRequest::Diagnostics {
+                rejoin: None,
                 session_id: None,
                 collectors: None,
                 known_connection: connection,

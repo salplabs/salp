@@ -442,6 +442,10 @@ export type DebuggerRequest = { "type": "diagnostics", sessionId: string | null,
  */
 knownConnection: number | null,
 /**
+ * One explicit acceptance of the current handover offer.
+ */
+rejoin?: string | null,
+/**
  * Without a session: Minecraft runs on another device, not this computer.
  */
 remote: boolean, } | { "type": "project", rootPath: string, mode: BuildMode,
@@ -463,7 +467,7 @@ remote: boolean,
  */
 rejoin: boolean, } | { "type": "attach", host: string, port: number, targetModuleUuid: string | null, passcode: string | null, } | { "type": "command", sessionId: string, command: DebuggerCommand, args: JsonDocument, } | { "type": "poll", sessionId: string, waitMs?: number | null, } | { "type": "runCommand", sessionId: string, command: string, } | { "type": "setPauseOnExceptions", sessionId: string, enabled: boolean, } | { "type": "detach", sessionId: string, };
 
-export type DebuggerResponse = { "type": "diagnostics", connection: number | null, schema: RawJson | null, frames: Array<RawJson>, } | { "type": "project", modules: Array<DebuggerModule>,
+export type DebuggerResponse = { "type": "diagnostics", handover?: MinecraftHandover | null, connection: number | null, schema: RawJson | null, frames: Array<RawJson>, } | { "type": "project", modules: Array<DebuggerModule>,
 /**
  * Where Minecraft on another device reaches this computer.
  */
@@ -1630,6 +1634,8 @@ scene: Uint8Array, };
 export type McStructureSize = { x: number, y: number, z: number, };
 
 export type MinecraftEdition = "stable" | "preview";
+
+export type MinecraftHandover = { "type": "busy" } | { "type": "multiple" } | { "type": "rejoin", offer: string, } | { "type": "rejoining" };
 
 export type MinecraftInstall = { edition: MinecraftEdition, launcher: MinecraftLauncher, comMojang: string, };
 

@@ -2,6 +2,7 @@ import { MINECRAFT_LINK_PORT, type MinecraftLinkState } from '@salpland/protocol
 import { createSignal, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import {
+  Button,
   Field,
   IconButton,
   Input,
@@ -14,6 +15,14 @@ import {
 } from '@salpland/ui'
 import { MinecraftConnection, type MinecraftState } from '../minecraft/MinecraftConnection'
 import { useOutput } from './OutputContext'
+
+export function RejoinWorld(props: { onRejoin(): void }) {
+  return (
+    <Button size="sm" tone="primary" onClick={() => props.onRejoin()}>
+      Rejoin world
+    </Button>
+  )
+}
 
 export function DebuggerConnection() {
   const { debugger: debug } = useOutput()
@@ -115,6 +124,8 @@ export function MinecraftCard(props: {
   connected: string
   /** Settings beside the choice. */
   settings?: JSX.Element
+  /** When another process holds the connection. */
+  handover?: JSX.Element
   class?: string
 }) {
   const { debugger: debug, minecraft, copy, run } = useOutput()
@@ -153,16 +164,18 @@ export function MinecraftCard(props: {
         <span class="flex-1" />
         {props.settings}
       </div>
-      <MinecraftConnection
-        minecraft={state}
-        connected={!remote() && minecraft.connected() ? props.connected : null}
-        remoteCommand={remote() ? debug.remoteCommand() : null}
-        onSetUp={() => run(minecraft.setUp)}
-        onUnlock={passcode => run(() => minecraft.unlock(passcode))}
-        onCopy={async text => {
-          if (!(await copy(text))) throw new Error('Not copied')
-        }}
-      />
+      {props.handover ?? (
+        <MinecraftConnection
+          minecraft={state}
+          connected={!remote() && minecraft.connected() ? props.connected : null}
+          remoteCommand={remote() ? debug.remoteCommand() : null}
+          onSetUp={() => run(minecraft.setUp)}
+          onUnlock={passcode => run(() => minecraft.unlock(passcode))}
+          onCopy={async text => {
+            if (!(await copy(text))) throw new Error('Not copied')
+          }}
+        />
+      )}
       <Show when={minecraft.error()}>
         {message => (
           <p role="alert" class="text-xs text-[var(--salp-danger)]">

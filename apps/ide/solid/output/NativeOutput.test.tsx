@@ -396,6 +396,48 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
   })
+  it('asks once before moving a world and never accepts on release', async () => {
+    const { state, commands } = fixture()
+    const send = commands.performance
+    const packet = { type: 'diagnostics' as const, connection: null, schema: null, frames: [] }
+    send.mockResolvedValue({ ...packet, handover: { type: 'rejoin', offer: 'world' } })
+    const view = mount(state, commands, 'performance')
+    const button = await view.findByRole('button', { name: 'Rejoin world' })
+    expect(view.getByText(/everyone in that world/).textContent).toContain('Chart history starts')
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(1), 2000)
+    expect(view.getByRole('button', { name: 'Rejoin world' })).toBe(button)
+    expect(send.mock.calls.every(([request]) => !request.rejoin)).toBe(true)
+    send.mockResolvedValue({ ...packet, handover: { type: 'busy' } })
+    fireEvent.click(button)
+    flush()
+    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
+    await view.findByText(/Another Salp window is debugging/, {}, { timeout: 2000 })
+    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
+    send.mockResolvedValue({ ...packet, connection: 1 })
+    await screen.findByText('Live', {}, { timeout: 2000 })
+    view.unmount()
+    view.actions.remove()
+    expect(
+      send.mock.calls.filter(([request]) => request.rejoin).map(([request]) => request.rejoin)
+    ).toEqual(['world'])
+    expect(send.mock.calls.at(-1)?.[0].collectors).toBeNull()
+  })
+  it('discards a pending rejoin when changing devices', async () => {
+    const { state, commands } = fixture()
+    const send = commands.performance
+    const packet = { type: 'diagnostics' as const, connection: null, schema: null, frames: [] }
+    send.mockResolvedValue({ ...packet, handover: { type: 'rejoin', offer: 'local' } })
+    const view = mount(state, commands, 'performance')
+    fireEvent.click(await view.findByRole('button', { name: 'Rejoin world' }))
+    send.mockResolvedValue({ ...packet, handover: { type: 'rejoin', offer: 'remote' } })
+    view.publish({ ...state, debugger: { ...state.debugger, bindHost: '0.0.0.0' } })
+    flush()
+    await view.findByText(/Then connect from the other device/)
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ remote: true }))
+    expect(send.mock.calls.every(([request]) => !request.rejoin)).toBe(true)
+    view.unmount()
+    view.actions.remove()
+  })
   it('shares the setup and the place of Minecraft between the debugger and Performance', async () => {
     const { state, commands } = fixture()
     commands.performance.mockResolvedValue({
