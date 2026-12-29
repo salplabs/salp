@@ -1,19 +1,26 @@
 import { expect, it } from 'vite-plus/test'
-import { compare } from './compare.mjs'
+import { compare, plan } from './compare.mjs'
 const row = (cpu, gpu = 3, after = 2) => ({
   stats: { cpu: [0, cpu], gpu: [0, gpu] },
   before: 1,
   after
 })
 const base = [row(5), row(6), row(5)]
-it('rejects repeated regressions but tolerates a single noisy run', () => {
-  expect(compare(base, [row(8), row(7), row(9)]).failures).toEqual(['cpu'])
-  expect(compare(base, [row(8), row(6), row(5)]).failures).toEqual([])
-  expect(compare(base, [row(4, 4), row(4, 4), row(4, 4)]).failures).toEqual(['gpu'])
+it('matches control order to alternating trial order', () => {
+  expect(plan(() => 0)).toEqual([0, 1, 2, 3, 1, 0, 3, 2, 0, 1, 2, 3])
+  expect(plan(() => 1)).toEqual([3, 2, 1, 0, 2, 3, 0, 1, 3, 2, 1, 0])
 })
-it('fails on a changed frame or a missing timer', () => {
-  expect(compare(base, [row(4, 3, 7), row(5), row(4, null)]).failures).toEqual([
+it('rejects repeated regressions but tolerates scheduling noise measured in the controls', () => {
+  const slower = [row(8), row(7), row(9)]
+  expect(compare(base, slower, base, base).failures).toEqual(['cpu'])
+  expect(compare(base, slower, base, slower).failures).toEqual([])
+  expect(compare(base, [row(8), row(6), row(5)], base, base).failures).toEqual([])
+  expect(compare(base, [row(4, 4), row(4, 4), row(4, 4)], base, base).failures).toEqual(['gpu'])
+})
+it('fails on a changed frame, a missing timer or an incomplete control', () => {
+  expect(compare(base, [row(4, 3, 7), row(5), row(4, null)], base, base).failures).toEqual([
     'missing gpu',
     'pixels'
   ])
+  expect(() => compare(base, base, base, [])).toThrow('complete pairs')
 })
