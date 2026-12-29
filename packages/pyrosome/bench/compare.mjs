@@ -23,10 +23,18 @@ export function structuralFailures(report) {
   const failures = []
   if ((spec === 'particles:50000' || spec === 'burst:50000') && stats.bytes[2] > 601000)
     failures.push('particle stream')
+  // Four direct batches including position columns, sorting scratch and
+  // image data. Even one extra 17-float staging stream exceeds this ceiling.
+  if (
+    spec === 'burst:50000' &&
+    report.live.backingStorageSize - report.base.backingStorageSize > 3000000
+  )
+    failures.push('burst storage')
   if (spec === 'model:50000' || (kind.startsWith('studio') && size === '50000')) {
     const studio = kind.startsWith('studio')
     if (!(report.opening.initial.bufferBytes <= (studio ? 6450000 : 6520000)))
       failures.push('box storage')
+    if (studio && !(report.opening.initial.edit <= 4)) failures.push('first edit')
     if (studio && stats.bytes[2] > 48400) failures.push('box edit')
   }
   if (spec === 'sparse:50000' && (stats.bytes[2] > 1024 || stats.cpu[1] > 1))

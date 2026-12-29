@@ -45,10 +45,13 @@ it('checks structural budgets independently of the paired CPU and GPU comparison
 })
 
 it('detects an expanded studio buffer or an oversized edit on either device', () => {
-  const opening = { initial: { bufferBytes: 6449144 }, transfer: { packed: 50000 } }
+  const opening = { initial: { bufferBytes: 6449144, edit: 2 }, transfer: { packed: 50000 } }
   const stats = { gpu: [1, 2], bytes: [0, 0, 48356] }
   const run = { spec: 'studio:50000', opening, stats }
   expect(structuralFailures(run)).toEqual([])
+  opening.initial.edit = 4.1
+  expect(structuralFailures(run)).toEqual(['first edit'])
+  opening.initial.edit = 2
   opening.initial.bufferBytes = 48049000
   stats.bytes[2] = 48996
   expect(structuralFailures(run)).toEqual(['box storage', 'box edit'])
@@ -57,8 +60,10 @@ it('detects an expanded studio buffer or an oversized edit on either device', ()
 it('applies the same upload and sort limits to the direct particle producer', () => {
   const report = {
     spec: 'burst:50000',
+    base: { backingStorageSize: 100 },
+    live: { backingStorageSize: 3100100 },
     stats: { bytes: [0, 0, 601001], sort: [2, 3.01] },
     sampledBytesPerFrame: 0
   }
-  expect(structuralFailures(report)).toEqual(['particle stream', 'blend sort'])
+  expect(structuralFailures(report)).toEqual(['particle stream', 'burst storage', 'blend sort'])
 })
