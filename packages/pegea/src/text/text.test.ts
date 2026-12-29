@@ -135,3 +135,26 @@ it('shares a live large snapshot only after checking all characters and the lexe
   expect(second.toString()).toBe(changed)
   expect(Text.of(changed)).not.toBe(second)
 })
+
+it('composes typed fragments without scanning the growing leaf again', () => {
+  let scanned = 0
+  const lexer = {
+    ...json,
+    scan(part: string) {
+      scanned += part.length
+      return json.scan!(part)
+    }
+  }
+  const suffix = 'x\n'.repeat(20000)
+  let doc = Text.of(suffix, lexer)
+  const source = '/*' + 'x'.repeat(500) + '*/\n/'
+  doc = doc.replace(0, 0, doc.create(source[0]!))
+  scanned = 0
+  for (let i = 1; i < source.length; i++) {
+    doc = doc.replace(i, i, doc.create(source[i]!))
+    expect(doc.stateAt(doc.length)).toBe(i < 503 ? jsonStateAfter('/*') : 0)
+  }
+  expect(scanned).toBe(source.length - 1)
+  expect(doc.toString()).toBe(source + suffix)
+  expect(doc.lines).toBe(20002)
+})

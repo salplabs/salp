@@ -88,12 +88,18 @@ export function breaksBefore(chunk: Chunk, offset: number): number {
   return low
 }
 
-function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer): Leaf {
+function cutLeaf(
+  chunk: Chunk,
+  from: number,
+  length: number,
+  lexer: Lexer,
+  flow = lexer.scan ? lexer.scan(chunk.text.slice(from, from + length)) : UNCHANGED
+): Leaf {
   return {
     height: 0,
     length,
     breaks: breaksBefore(chunk, from + length) - breaksBefore(chunk, from),
-    flow: lexer.scan ? lexer.scan(chunk.text.slice(from, from + length)) : UNCHANGED,
+    flow,
     chunk,
     from,
     entered: -1,
@@ -215,18 +221,30 @@ export function editLeaf(
   tree: Tree,
   from: number,
   to: number,
-  insert: string,
+  insert: MaybeTree,
   lexer: Lexer
 ): Tree | null {
   if (isLeaf(tree)) {
-    const length = tree.length - (to - from) + insert.length
+    const length = tree.length - (to - from) + (insert?.length ?? 0)
     if (tree.length > MERGE_SIZE || length > MERGE_SIZE || length === 0) return null
     const { text } = tree.chunk
     const edited =
       text.slice(tree.from, tree.from + from) +
-      insert +
+      (insert ? sliceTree(insert, 0, insert.length) : '') +
       text.slice(tree.from + to, tree.from + tree.length)
-    return cutLeaf(createChunk(edited), 0, length, lexer)
+    // Typing extends the small leaf just before the caret. Both flows are
+    // already known, and a pair of single-line fragments needs no break scan.
+    const chunk =
+      tree.breaks || insert?.breaks
+        ? createChunk(edited)
+        : { text: edited, breaks: none, index: undefined }
+    return cutLeaf(
+      chunk,
+      0,
+      length,
+      lexer,
+      from === tree.length && insert ? composeFlow(tree.flow, insert.flow) : undefined
+    )
   }
   const { left, right } = tree
   if (to <= left.length) {

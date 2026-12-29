@@ -89,8 +89,7 @@ export class Text {
     this.#checkRange(from, to)
     insert = insert.rescan(this.lexer)
     if (this.root && insert.length < MERGE_SIZE) {
-      const text = insert.root ? sliceTree(insert.root, 0, insert.length) : ''
-      const edited = editLeaf(this.root, from, to, text, this.lexer)
+      const edited = editLeaf(this.root, from, to, insert.root, this.lexer)
       if (edited) return new Text(edited, this.lexer, this.#empty)
     }
     const [before, rest] = split(this.root, from, this.lexer)
