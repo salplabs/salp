@@ -111,6 +111,10 @@ export class GpuSurface implements Surface, Canvas {
   readonly #colors = new Map<string, number>()
   #nextColor = MOST_COLORS
 
+  open() {
+    this.#layouts.length = 0
+  }
+
   sibling() {
     return new GpuSurface(this.programs)
   }
@@ -150,7 +154,7 @@ export class GpuSurface implements Surface, Canvas {
     this.#fitScreen()
     const { canvas } = this.screen
     // Widths and glyphs depend on the font.
-    this.#layouts.length = 0
+    this.open()
     this.#digitsRight = NaN
     this.#generation++
     const settings = new Float32Array(4 + colors.length)

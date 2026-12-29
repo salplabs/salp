@@ -296,6 +296,8 @@ export class EditorView {
     this.input.open()
     this.layout.open(model.text.lines)
     this.rows.open()
+    this.#surface?.open?.()
+    ANYTHING.test('')
     this.plan.clear()
     this.plan.firstVisible = 0
     this.plan.lastVisible = -1

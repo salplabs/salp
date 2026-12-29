@@ -66,6 +66,18 @@ await servePage(fileURLToPath(new URL('./browser', import.meta.url)), async url 
         if (t[60] > [0.6, 2, 0.5][i]) process.exitCode = 1
       }
       await evaluate('bench.close()')
+      const empty = await retained()
+      await evaluate('bench.generate(20971520);bench.open(' + gpu + ').then(bench.goToMiddle)')
+      const large = await retained()
+      await evaluate('bench.switchToSmall()')
+      const small = await retained()
+      console.log(
+        '20 MiB active / switched, heap and backing bytes',
+        large[0] - empty[0],
+        small[0] - empty[0]
+      )
+      if (small[0] - empty[0] > 1400000) throw Error('previous document retained by a reused view')
+      await evaluate('bench.close()')
     }
   } finally {
     await page.close()

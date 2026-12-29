@@ -222,6 +222,17 @@ const bench = {
     model.dispose()
     view = model = undefined!
   },
+  /** Same view and input, different document, as on a tab switch in the IDE. */
+  switchToSmall() {
+    view.input.element.blur()
+    const old = model
+    model = new EditorModel(new EditorDocument('small', language))
+    view.open(model)
+    view.flush()
+    old.dispose()
+    text = ''
+    if (view.rows.all[0]?.text !== 'small') throw Error('failed to switch documents')
+  },
   forgetText: () => void (text = ''),
   async goToMiddle(): Promise<void> {
     const line = model.text.lines >> 1

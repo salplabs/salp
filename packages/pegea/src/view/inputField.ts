@@ -50,12 +50,10 @@ export class InputField {
     element.tabIndex = 0
   }
 
-  /** Goes on with another document. The old text stays until the pause, unless an IME changes it. */
-  open(isComposing: boolean): void {
-    if (isComposing) {
-      this.element.value = this.text = ''
-      this.start = this.end = this.#from = this.to = 0
-    }
+  /** No pending input or text slice from the last document belongs to the new one. */
+  open(): void {
+    this.element.value = this.text = ''
+    this.start = this.end = this.#from = this.to = 0
     this.#source = undefined
     this.isStale = true
   }

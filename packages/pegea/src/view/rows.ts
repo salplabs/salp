@@ -78,7 +78,15 @@ export class Rows {
 
   /** Has the rows show another text, in the elements and buffers that they have. */
   open(): void {
-    for (const row of this.live) row.stale = true
+    // A single short slice in a spare row can keep the entire previous
+    // file alive. Keep the nodes and token buffers, release the strings.
+    for (const pool of [this.live, this.spare])
+      for (const row of pool) {
+        row.stale = true
+        row.setText('')
+        row.paintedText = ''
+        row.clearLabels()
+      }
     this.widestColumn = 0
     this.#widestLine = -1
     this.#isWidestStale = false
