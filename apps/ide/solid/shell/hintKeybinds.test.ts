@@ -21,7 +21,7 @@ describe('keybind-backed controls', () => {
   it('takes flow keys from the shared catalog so they cannot drift from the actions', () => {
     const api = createFooterHintApi()
     api.register(() => controlHints(flowControlGroups(), 'flow'))
-    const search = api.get().find(hint => hint.label === 'Search the library and graph')!
+    const search = api.get().find(hint => hint.label === 'Find a card')!
     expect(search.keybind).toEqual(FLOW_KEYBINDS.search)
     expect(search.keys!.length).toBeGreaterThan(0)
   })

@@ -169,6 +169,20 @@ pub enum LanguageQuery {
         #[serde(default)]
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         skip_validation: Option<bool>,
+        /// Shapes the client has kept from earlier answers. With this, the answer names the
+        /// shape of each model, and leaves out those the client has or that came before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        known: Option<Vec<String>>,
+    },
+    /// Every place below a pointer whose schema refers to a kind and key of
+    /// names, whether the document has it or not. For example all places in
+    /// the components of an entity that can trigger an event.
+    SchemaReferencePlaces {
+        uri: String,
+        pointer: String,
+        kind: String,
+        key: String,
     },
     /// The document's top-level transformer comment and the transformers the
     /// project knows, for visual editing of `@import(…)`-style statements.
@@ -826,6 +840,13 @@ pub enum LanguageQueryResult {
     /// One entry per requested pointer, in request order.
     JsonEditorModels {
         models: Vec<Option<std::sync::Arc<JsonEditorModel>>>,
+        /// Names of what the models are apart from their pointers, if `known` was sent.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "typescript", ts(as = "Option<_>", optional))]
+        shapes: Vec<Option<String>>,
+    },
+    SchemaReferencePlaces {
+        places: Vec<SchemaReferencePlace>,
     },
     JsonTransformers {
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]

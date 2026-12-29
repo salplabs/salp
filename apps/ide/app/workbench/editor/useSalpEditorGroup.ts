@@ -15,7 +15,12 @@ import {
 import { useToast } from '~/composables/useToast'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
 import type { EditorAction, EditorActionGroup } from './editorActions'
-import type { EditorPaneActionBridge, EditorPaneEvent, EditorPaneHandle } from './editorRegistry'
+import type {
+  EditorPaneActionBridge,
+  EditorPaneEvent,
+  EditorPaneHandle,
+  SourcePosition
+} from './editorRegistry'
 import { controlHints } from '../panels/controls'
 import { createFooterHintApi, type FooterHint, type FooterHintApi } from '../panels/footerHints'
 import { menuSectionsFromActions, type IdeMenuSections } from '~/utils/contextMenu'
@@ -100,7 +105,7 @@ export type SalpEditorGroupEmits = {
   'group-tab': [payload: { tabId: string; targetTabId: string }]
   'split-tab': [payload: { tabId: string; side: 'before' | 'after' }]
   'open-path': [payload: { path: string; preview?: boolean; targetGroupId?: string }]
-  'open-source': [path: string]
+  'open-source': [path: string, position?: SourcePosition]
   'open-with': [request: Omit<Extract<EditorPaneEvent, { type: 'open-with' }>, 'type'>]
   'reveal-path': [path: string]
   'footer-hints-change': [hints: FooterHint[]]
@@ -622,7 +627,7 @@ export function useSalpEditorGroup(
         emit('open-path', { path: event.path, preview: event.preview })
         return
       case 'open-source':
-        emit('open-source', event.path)
+        emit('open-source', event.path, event.position)
         return
       case 'open-with':
         emit('open-with', {

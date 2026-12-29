@@ -1,15 +1,12 @@
-import { createEffect, createMemo, onCleanup, onSettled, untrack } from 'solid-js'
-import { applyFormEditToValue, inferFormSchema, type FormEdit } from '@salpland/editor-json-form'
-import { pointerSegments } from '@salpland/json-source'
-import {
-  syncHeadlessLspDocument,
-  type HeadlessLspDocument
-} from '../../../app/workbench/lsp/headlessLspDocument'
-import { agentSchemaScratchPath } from '../../../app/workbench/lsp/scratchDocuments'
-import { SolidJsonForm } from '../json-form/SolidJsonForm'
-import { useJsonSchemas } from '../json-form/useJsonSchemas'
+import { createEffect, onCleanup, Show, untrack } from 'solid-js'
+import { jsonEqual } from '@salpland/editor-json-form'
+import { NONE } from '@salpland/json-source/tape'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import { JsonForm } from '../../../app/features/json-form/jsonForm'
+import { LocalText } from '../../../app/features/json-form/localText'
 import type { IdeLanguageClient } from '../../../app/workbench/lsp/ideLanguageClient'
+import { agentSchemaScratchPath } from '../../../app/workbench/lsp/scratchDocuments'
+import { JsonFormSurface } from '../json-form/JsonFormSurface'
 import type { TextureMaterialSnapshot } from './contracts'
 
 export type TextureSetFieldCommands = {
@@ -18,143 +15,126 @@ export type TextureSetFieldCommands = {
   updateLayer(name: string, value: unknown): Promise<boolean>
 }
 
-const ROOT = '/minecraft:texture_set'
-
-const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-
-/**
- * Texture-set fields through the shared JSON form and the catalog schema of
- * the actual texture-set document. Every change goes through the canonical
- * layer update, so JSONC, unknown fields, history and conflicts stay intact.
- */
-export function TextureSetFields(props: {
+type TextureSetFieldsProps = {
   material: TextureMaterialSnapshot
   readOnly: boolean
   commands: TextureSetFieldCommands
   onError(message: string | null): void
   onSaving(name: string | null): void
-}) {
-  const service = untrack(() => props.commands.languageService())
-  const value = createMemo(() =>
-    record(record(props.material.documentValue)['minecraft:texture_set'])
-  )
-  const location = createMemo(() => {
-    const path = props.material.documentPath
-    return service && path
-      ? { path, uri: service.connection.toFileUri(agentSchemaScratchPath(path)) }
-      : null
-  })
-  // The catalog resolves this scratch copy by its texture-set path, like the project file.
-  let document: HeadlessLspDocument | null = null
-  createEffect(
-    () => ({ location: location(), source: props.material.documentSource }),
-    next => {
-      document = syncHeadlessLspDocument(
-        document,
-        service?.client,
-        next.location?.uri,
-        next.location?.path ?? '',
-        next.source
-      )
-    }
-  )
-  onCleanup(() => {
-    document?.release()
-  })
-  const schemas = useJsonSchemas(() => ({
-    connection: service?.connection,
-    uri: location()?.uri,
-    source: props.material.documentSource,
-    value: props.material.documentValue,
-    pointers: [ROOT],
-    publishedDiagnostics: false
-  }))
-  // Maps are added and removed through texture setup, so the form only edits existing layers.
-  const schema = createMemo(() => {
-    const catalog = schemas.available() ? schemas.schemaAt(ROOT) : null
-    return { ...(catalog?.properties.length ? catalog : inferFormSchema(value())), readOnly: true }
-  })
+}
 
-  let generation = 0,
-    disposed = false
-  onSettled(() => () => {
-    disposed = true
+const ROOT = '/minecraft:texture_set'
+
+/**
+ * The maps of a texture set in the shared form. It works on a copy of the file, and every change
+ * goes through the canonical layer update, so JSONC, unknown fields, history and conflicts stay
+ * intact.
+ */
+export function TextureSetFields(props: TextureSetFieldsProps) {
+  return (
+    <Show when={props.material.documentPath ?? 'new'} keyed>
+      {_path => <Fields {...props} />}
+    </Show>
+  )
+}
+
+function Fields(props: TextureSetFieldsProps) {
+  const { documentPath, documentSource } = untrack(() => props.material)
+  const text = new LocalText(documentSource)
+  const json = new JsonForm(text.document, {
+    root: ROOT,
+    // Maps are added and removed through texture setup, so the form only edits existing ones.
+    isRootFixed: true,
+    identity: `texture-set:${documentPath}`,
+    filePath: documentPath ?? undefined
   })
+  const service = untrack(() => props.commands.languageService())
+  // The catalog knows this copy by its path, like the file of the project.
+  if (service && documentPath) {
+    const uri = service.connection.toFileUri(agentSchemaScratchPath(documentPath))
+    json.schemas.connect({ ...service, uri })
+  }
+  let generation = 0
+  let isDisposed = false
+  let isSaving = false
+  /** What every map is in the file, or will be as soon as it is saved. */
+  let known = new Map<string, unknown>()
+
+  const layerOf = (name: string) => untrack(() => props.material.document?.layers[name])
+  const isReference = (name: string) => layerOf(name)?.kind === 'reference'
+  const valueOf = (name: string): unknown => {
+    const { tape } = json.form
+    const root = tape.find(ROOT)
+    const entry = root === NONE ? NONE : tape.named(root, name)
+    const value = entry === NONE ? undefined : tape.value(entry)
+    return isReference(name) && typeof value === 'string' ? value.trim() : value
+  }
+  /** The maps that somebody has changed and that are not saved yet. */
+  const unsaved = () =>
+    [...known.keys()].filter(name => {
+      const value = valueOf(name)
+      return value !== undefined && !jsonEqual(value, known.get(name))
+    })
+  /** Takes over the file, except for what is still waiting to be saved. */
+  const read = () => {
+    const { document, documentSource } = untrack(() => props.material)
+    const waiting = unsaved().map(name => [name, valueOf(name)] as const)
+    known = new Map(
+      Object.entries(document?.layers ?? {}).map(([name, { value }]) => [name, value])
+    )
+    text.sync(documentSource)
+    for (const [name, value] of waiting)
+      if (valueOf(name) !== undefined)
+        json.form.edit({ kind: 'set', pointer: `${ROOT}/${name}`, value })
+  }
+  /** Saves one map after the other. */
+  const save = async () => {
+    if (isSaving) return
+    isSaving = true
+    let name: string | undefined
+    while (!isDisposed && (name = unsaved()[0]) !== undefined) await saveLayer(name)
+    isSaving = false
+  }
+  const saveLayer = async (name: string) => {
+    const value = valueOf(name)
+    known.set(name, value)
+    const id = generation
+    const isCurrent = () => !isDisposed && id === generation
+    const fail = (message: string) => {
+      if (!isCurrent()) return
+      props.onError(message)
+      read()
+    }
+    if (isReference(name) && !value) return fail('A linked map reference cannot be empty.')
+    props.onSaving(name)
+    props.onError(null)
+    try {
+      const isDone = await props.commands.updateLayer(name, value)
+      if (!isDone) fail('The texture-set field could not be updated.')
+    } catch (cause) {
+      fail(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (isCurrent()) props.onSaving(null)
+    }
+  }
   createEffect(
-    () => ({
-      path: props.material.documentPath,
-      revision: props.material.sourceRevision,
-      source: props.material.documentSource
-    }),
+    () => ({ revision: props.material.sourceRevision, source: props.material.documentSource }),
     () => {
       generation++
       props.onSaving(null)
       props.onError(null)
+      read()
     }
   )
-  const edit = async (change: FormEdit) => {
-    if (disposed || props.readOnly) return
-    const [name] = pointerSegments(change.pointer)
-    const layer = name ? props.material.document?.layers[name] : undefined
-    const topLevel = pointerSegments(change.pointer).length === 1
-    if (!name || !layer || change.kind === 'rename' || (topLevel && change.kind !== 'set')) {
-      props.onError('Add or remove maps through texture setup.')
-      return
-    }
-    const next = applyFormEditToValue(value(), change)
-    let layerValue = record(next)[name]
-    if (layer.kind === 'reference' && typeof layerValue === 'string') layerValue = layerValue.trim()
-    if (layer.kind === 'reference' && !layerValue) {
-      props.onError('A linked map reference cannot be empty.')
-      return
-    }
-    const id = ++generation
-    const documentPath = props.material.documentPath,
-      sourceRevision = props.material.sourceRevision,
-      documentSource = props.material.documentSource
-    const current = () =>
-      !disposed &&
-      id === generation &&
-      props.material.documentPath === documentPath &&
-      props.material.sourceRevision === sourceRevision &&
-      props.material.documentSource === documentSource
-    props.onSaving(name)
-    props.onError(null)
-    try {
-      const ok = await props.commands.updateLayer(name, layerValue)
-      if (!ok && current()) props.onError('The texture-set field could not be updated.')
-    } catch (cause) {
-      if (current()) props.onError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      if (current()) props.onSaving(null)
-    }
-  }
-  return (
-    <SolidJsonForm
-      class="-mx-2"
-      schema={schema()}
-      value={value()}
-      rootPointer={ROOT}
-      readOnly={props.readOnly}
-      defaultExpandDepth={3}
-      resolveSchema={schemas.resolve}
-      isLoading={schemas.isLoading}
-      onRows={schemas.observeRows}
-      loadOptions={schemas.loadOptions}
-      diagnostics={schemas.diagnostics()}
-      documentKey={location()?.uri}
-      filePath={props.material.documentPath ?? undefined}
-      onEdit={change => {
-        const relative = (pointer: string) => pointer.slice(ROOT.length)
-        void edit(
-          change.kind === 'reorder'
-            ? { ...change, pointer: relative(change.pointer), target: relative(change.target) }
-            : { ...change, pointer: relative(change.pointer) }
-        )
-      }}
-    />
+  createEffect(
+    () => props.readOnly,
+    isReadonly => json.setReadonly(isReadonly)
   )
+  text.watch(json.form, () => void save())
+  onCleanup(() => {
+    isDisposed = true
+    json.dispose()
+    text.dispose()
+  })
+  return <JsonFormSurface json={json} label="Texture set" isFitted class="max-h-96" />
 }

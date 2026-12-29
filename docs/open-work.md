@@ -13,8 +13,9 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 - Model Studio: paint the layer under the pointer, and support `blend_via_shortest_path`.
 - Particle Studio: try it with add-on makers and larger community packs.
 - Texture Studio: draw layers on the graphics card. Not needed until large textures feel slow.
+- Flow Studio: comments on the canvas, and points that bend a wire.
 - Server panel: show which server version a project is pinned to.
-- Add tests for autocomplete in Dialogue Studio, filters and drafts in Flow Studio, deleted and binary files in agent reviews, and setting up the debugger.
+- Add tests for autocomplete in Dialogue Studio, deleted and binary files in agent reviews, and setting up the debugger.
 
 **Agent**
 

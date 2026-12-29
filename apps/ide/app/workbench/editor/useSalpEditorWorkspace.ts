@@ -33,7 +33,7 @@ import { bindEditorDropTarget, installFileDropMonitor, type TabSplitDropHandlers
 import type { HistoryController } from './history'
 import type { TabHost } from './tabHost'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
-import type { EditorPaneEvent, EditorPaneHandle } from './editorRegistry'
+import type { EditorPaneEvent, EditorPaneHandle, SourcePosition } from './editorRegistry'
 import type { FooterHint } from '../panels/footerHints'
 import { flushResourceWork, hasPendingResourceWork } from '../resources/resourcePendingWork'
 import type { EditorTabCommand } from './tabCommands'
@@ -113,7 +113,7 @@ export type SalpEditorWorkspaceEmits = {
     }
   ]
   'reveal-path': [path: string]
-  'open-source': [path: string]
+  'open-source': [path: string, position?: SourcePosition]
   'open-with': [request: Omit<Extract<EditorPaneEvent, { type: 'open-with' }>, 'type'>]
   'footer-hints-change': [hints: FooterHint[]]
 }

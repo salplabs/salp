@@ -43,6 +43,7 @@
 - Regenerate `packages/protocol/src/generated/protocol.ts` from `crates/protocol`; do not edit it by hand. Import wire types from `@salpland/protocol`; `@salpland/ide-runtime/protocol` remains the presentation+wire barrel for IDE app code.
 - Keep IDE feature registration in `apps/ide/app/features`; reusable editor packages expose models/UI without registration wrappers.
 - Keep tooltips to 1–3 words naming the action (`Reset`, not `Reset shortcut for Import files`); put context in `label`/`aria-label`, keys in `shortcuts`, and explanations in visible text.
+- Solid 2 is neither Solid 1 nor React. Before your first edit to Solid code (`apps/ide`, `packages/ui`), use the `solid-2.0` skill and read `docs/solid-frontend.md`, which wins where they differ. For a `[CODE]` warning, use the `reactivity-diagnostics` skill and fix the cause. Both skills are links into the installed `solid-js`, so run `pnpm install` first.
 - For ui-sdk work (owned by `packages/ui`), use the `ui-sdk` skill; its docs are in `packages/ui/node_modules/@ui-sdk/solid/docs/`. Style parts with our Tailwind utilities; do not import `@ui-sdk/core/web.css`. Validation above overrides the skill where it wants tests for every task; do its agent-ready step only when the task is about agent access.
 - Keep `AGENTS.md` to about 60 lines; link reference docs instead of copying them.
 

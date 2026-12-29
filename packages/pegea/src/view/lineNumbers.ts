@@ -1,80 +1,85 @@
 import type { Row } from './row'
 
 /**
- * The line numbers in the DOM. They follow each other without being placed one by one, so
- * scrolling moves their container and takes the numbers that left the screen to the other end.
+ * The line numbers in the DOM. All that follow each other in steps of whole rows are one text, so
+ * the page has hardly anything to lay out. Only blocks between the lines start another one.
  */
 export class LineNumbers {
   private readonly container = document.createElement('div')
-  /** For each number its element, line and free space above it. */
-  private readonly elements: HTMLElement[] = []
-  private readonly lines: number[] = []
-  private readonly gaps: number[] = []
+  private readonly texts: HTMLElement[] = []
+  /** Lies above the number in the text, so that moving the caret does not rewrite that. */
+  private readonly active = document.createElement('div')
+  private first = -1
+  private last = -1
+  private version = -1
   private top = NaN
-  private active: HTMLElement | undefined
+  private activeLine = -1
+  private activeTop = NaN
 
   constructor(private readonly gutter: HTMLElement) {
     this.container.className = 'salp-code-line-numbers'
+    this.active.className = 'salp-code-line-number-active'
+    this.container.append(this.active)
   }
 
   clear(): void {
     this.container.remove()
   }
 
-  /** Shows the lines of some rows. */
+  /**
+   * Shows the lines of some rows and which one is `active`. The `version` of the layout tells
+   * whether the same lines are still in the same places.
+   */
   update(
     rows: readonly Row[],
     first: number,
     last: number,
     lineHeight: number,
-    activeLine: number
+    version: number,
+    active: Row | undefined
   ): void {
-    const { container, elements, lines, gaps } = this
+    const { container } = this
     if (!container.parentNode) this.gutter.append(container)
-    while (first <= last && rows[first]!.segment) first++
-    if (first <= last) this.rotate(rows[first]!.line)
-    let count = 0
-    let bottom = rows[first]?.top ?? 0
-    let active: HTMLElement | undefined
-    if (bottom !== this.top) container.style.top = `${(this.top = bottom)}px`
-    for (let index = first; index <= last; index++) {
-      const { line, segment, top } = rows[index]!
-      if (segment) continue
-      const element = (elements[count] ??= container.appendChild(document.createElement('div')))
-      if (lines[count] !== line) element.textContent = String((lines[count] = line) + 1)
-      const gap = top - bottom
-      if (gap !== (gaps[count] ?? 0)) element.style.marginTop = `${gap}px`
-      gaps[count++] = gap
-      bottom = top + lineHeight
-      if (line === activeLine) active = element
+    while (first < last && rows[first]!.segment) first++
+    if (first > last) return
+    const { line, top } = rows[first]!
+    const lastLine = rows[last]!.line
+    if (top !== this.top) container.style.top = `${(this.top = top)}px`
+    if (line !== this.first || lastLine !== this.last || version !== this.version) {
+      this.first = line
+      this.last = lastLine
+      this.version = version
+      this.write(rows, first, last, lineHeight)
     }
-    for (let index = count; index < elements.length; index++) elements[index]!.remove()
-    elements.length = lines.length = gaps.length = count
-    if (active === this.active) return
-    this.active?.classList.remove('salp-code-line-number-active')
-    active?.classList.add('salp-code-line-number-active')
-    this.active = active
+    const activeLine = active ? active.line : -1
+    const activeTop = active ? active.top - top : 0
+    if (activeLine === this.activeLine && activeTop === this.activeTop) return
+    this.activeLine = activeLine
+    this.activeTop = activeTop
+    this.active.textContent = active ? String(activeLine + 1) : ''
+    this.active.style.top = `${activeTop}px`
   }
 
-  /** Takes numbers to the other end, so that those that stay on the screen keep their elements. */
-  private rotate(first: number): void {
-    const { container, elements, lines, gaps } = this
-    const known = lines.indexOf(first)
-    for (let index = 0; index < known; index++) {
-      container.append(elements[0]!)
-      elements.push(elements.shift()!)
-      lines.push(lines.shift()!)
-      gaps.push(gaps.shift()!)
-    }
-    const above = lines[0]! - first
-    // Where lines are hidden, too many move, which is no harm.
-    if (above < lines.length)
-      for (let index = 0; index < above; index++) {
-        container.prepend(elements.at(-1)!)
-        elements.unshift(elements.pop()!)
-        gaps.unshift(gaps.pop()!)
-        lines.pop()
-        lines.unshift(-1)
+  private write(rows: readonly Row[], first: number, last: number, lineHeight: number): void {
+    const { container, texts } = this
+    let count = 0
+    while (first <= last) {
+      const { top, line } = rows[first]!
+      let text = String(line + 1)
+      let shown = 0
+      for (first++; first <= last; first++) {
+        const row = rows[first]!
+        if (row.segment) continue
+        const next = (row.top - top) / lineHeight
+        if (next % 1) break
+        for (; shown < next; shown++) text += '\n'
+        text += row.line + 1
       }
+      const element = (texts[count] ??= container.appendChild(document.createElement('div')))
+      element.textContent = text
+      element.style.top = `${top - this.top}px`
+      count++
+    }
+    while (texts.length > count) texts.pop()!.remove()
   }
 }
