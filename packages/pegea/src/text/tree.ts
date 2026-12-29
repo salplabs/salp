@@ -55,16 +55,22 @@ export type MaybeTree = Tree | null
 export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
 /** Collects the newlines of a chunk before they are copied to an array of their size. */
-const found = new Uint16Array(CHUNK_SIZE)
+const none = new Uint16Array(0)
+let found = none
 
 function createChunk(text: string): Chunk {
+  let at = text.indexOf('\n')
+  if (at < 0) return { text, breaks: none, index: undefined }
+  if (found.length < text.length) found = new Uint16Array(CHUNK_SIZE)
   let count = 0
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
+  for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
   return { text, breaks: found.slice(0, count), index: undefined }
 }
 
 /** Number of newlines in `chunk` before `offset`. */
 export function breaksBefore(chunk: Chunk, offset: number): number {
+  if (!offset) return 0
+  if (offset === chunk.text.length) return chunk.breaks.length
   let low = 0
   let high = chunk.breaks.length
   while (low < high) {
@@ -235,10 +241,26 @@ function buildTree(leaves: readonly Tree[], from: number, to: number): MaybeTree
 }
 
 export function treeOf(text: string, lexer: Lexer): MaybeTree {
+  if (text.length <= CHUNK_SIZE)
+    return text ? cutLeaf(createChunk(text), 0, text.length, lexer) : null
   const leaves: Leaf[] = []
-  for (let from = 0; from < text.length; from += CHUNK_SIZE) {
-    const chunk = createChunk(text.slice(from, from + CHUNK_SIZE))
-    leaves.push(cutLeaf(chunk, 0, chunk.text.length, lexer))
+  let previous: Leaf | undefined
+  for (let from = 0; from < text.length;) {
+    // Prefer a line boundary. This also aligns repeated records so they can
+    // share both indexes and the lexer transition. Never search an unbounded line.
+    let to = from + CHUNK_SIZE
+    if (to < text.length) {
+      const end = text.slice(to - 512, to).lastIndexOf('\n')
+      if (end >= 0) to += end - 511
+    }
+    const part = text.slice(from, to)
+    // Each occurrence needs its own bracket sums: it can enter in a different state.
+    previous =
+      previous?.chunk.text === part
+        ? { ...previous }
+        : cutLeaf(createChunk(part), 0, part.length, lexer)
+    leaves.push(previous)
+    from += part.length
   }
   return buildTree(leaves, 0, leaves.length)
 }

@@ -73,3 +73,25 @@ describe('Text', () => {
     expect(() => Text.of('ab').lineStart(1)).toThrow(RangeError)
   })
 })
+
+it('indexes repeated records once, with independent bracket sums on each side of an edit', () => {
+  const record = '{"a":1},\n'
+  const source = record.repeat(300000)
+  let scans = 0
+  const text = Text.of(source, {
+    ...json,
+    scan(part) {
+      scans++
+      return json.scan!(part)
+    }
+  })
+  expect(scans).toBeLessThanOrEqual(2)
+  const line = 123456
+  const at = text.lineStart(line)
+  expect(at).toBe(line * record.length)
+  const changed = text.replace(at, at, text.create('/*'))
+  expect(changed.depthAt(at + 3)).toBe(0)
+  expect(text.depthAt(at + 1)).toBe(1)
+  expect(changed.stateAt(changed.length)).toBe(jsonStateAfter('/*'))
+  expect(text.stateAt(text.length)).toBe(0)
+})
