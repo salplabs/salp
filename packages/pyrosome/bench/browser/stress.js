@@ -78,7 +78,7 @@ async function terrain(target, n) {
   atlas.table[4] = 1
   const page = new Uint32Array(4 * PAGE_WIDTH),
     edit = new Uint32Array(4),
-    origins = new Int32Array(4 * regions)
+    origins = new Int32Array(1024 * Math.ceil(regions / 256))
   const bucket = { firsts: new Int32Array(1), counts: new Int32Array([PAGE_WIDTH * 6]), length: 1 }
   for (let i = 0; i < 16; i += 5) f.data[i] = f.data[i + 16] = 1
   f.data[16] = f.data[21] = 1 / 512
@@ -189,7 +189,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     throw Error('Unexpected GL fallback')
   for (const v of views) document.body.append(v)
   const rect = { left: 0, top: 0, right: 1, bottom: 1 }
-  function step(i, row) {
+  function step(i, row, timer) {
     const t = i * 0.025
     camera.position.set(Math.sin(t) * 20, 0, 125)
     camera.lookAt(0, 0, 0)
@@ -206,6 +206,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     scene.updateMatrixWorld(true)
     const b = performance.now()
     renderer?.render(scene, camera, sprites)
+    timer?.next(i - 12)
     world?.step(i)
     row.hierarchy = b - a
     row.submit = performance.now() - b
@@ -244,7 +245,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
         row = rows[i]
       timer.begin(i)
       const a = performance.now()
-      step(i + 12, row)
+      step(i + 12, row, timer)
       row.cpu = performance.now() - a
       row.interval = now - prev
       prev = now

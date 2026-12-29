@@ -46,6 +46,16 @@ export function install(backend) {
       hook(GPURenderPassEncoder.prototype, key, () => draws++)
   }
   const gl = WebGL2RenderingContext.prototype
+  const get = gl.getExtension
+  const seen = new WeakSet()
+  gl.getExtension = function (name) {
+    const extension = get.call(this, name)
+    if (extension && name === 'WEBGL_multi_draw' && !seen.has(extension)) {
+      seen.add(extension)
+      hook(extension, 'multiDrawElementsWEBGL', () => draws++)
+    }
+    return extension
+  }
   hook(
     gl,
     'bufferSubData',
@@ -78,10 +88,23 @@ export function meters(frames, canvases, backend) {
   return {
     begin(i) {
       uploads = draws = 0
-      for (const { gl, ext, queries } of contexts) gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[i])
+      if (contexts.length) {
+        const { gl, ext, queries } = contexts[0]
+        gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[i])
+      }
+    },
+    next(i) {
+      if (contexts.length === 2) {
+        contexts[0].gl.endQuery(contexts[0].ext.TIME_ELAPSED_EXT)
+        const { gl, ext, queries } = contexts[1]
+        gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[i])
+      }
     },
     end(row) {
-      for (const { gl, ext } of contexts) gl.endQuery(ext.TIME_ELAPSED_EXT)
+      if (contexts.length) {
+        const { gl, ext } = contexts.at(-1)
+        gl.endQuery(ext.TIME_ELAPSED_EXT)
+      }
       ends.push(cursor)
       row.bytes = uploads
       row.draws = draws
