@@ -111,6 +111,22 @@ describe('LspDocuments', () => {
     })
   })
 
+  it('replays distant groups with different UTF-16 length changes as separate ranges', async () => {
+    const group = '😀x\n'.repeat(10)
+    const gap = '-'.repeat(4000)
+    const { server, document, documents, edit } = await open(group + gap + group)
+    const changes: [number, number, string][] = []
+    for (const base of [0, group.length + gap.length])
+      for (let i = 0; i < 10; i++) {
+        const from = base + i * 4 + 2
+        changes.push([from, from + 1, base ? '' : '🌱\n'])
+      }
+    edit(...changes)
+    documents.flush()
+    expect(server.last('textDocument/didChange').contentChanges).toHaveLength(2)
+    expect(server.texts.get('file:///a.json')).toBe(document.text.toString())
+  })
+
   it('keeps the server at the same text through random edits', async () => {
     const { server, document, edit } = await open('0123456789\n'.repeat(40))
     let seed = 7

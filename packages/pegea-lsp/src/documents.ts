@@ -133,44 +133,27 @@ export class OpenDocument {
     if (this.log.length > LONGEST_LOG) this.log.shift()
     if (!this.pending.length) this.owner.changed(this)
 
-    const first = changes[0]!
-    if (changes.length > 1) {
-      this.typedTo = -1
-      const many = changes.length > FEW_CHANGES
-      const last = changes.at(-1)!
-      let shift = after.length - before.length
-      if (many && last.to - first.from < changes.length * TEXT_PER_CHANGE) {
-        this.push(before, first.from, last.to, after.slice(first.from, last.to + shift))
-        return
-      }
-      // Send right to left in before coordinates. Subtract each edit's delta to
-      // find the corresponding boundaries in after.
-      for (let end = changes.length - 1; end >= 0;) {
-        const { to } = changes[end]!
-        const until = to + shift
-        let start = end
-        for (;;) {
-          const change = changes[start]!
-          shift += change.to - change.from - change.insert.length
-          if (!start || !many || change.from - changes[start - 1]!.to > MAX_GAP) break
-          start--
-        }
-        const { from, insert } = changes[start]!
-        this.push(
-          before,
-          from,
-          to,
-          start === end ? insert.toString() : after.slice(from + shift, until)
-        )
-        end = start - 1
-      }
-      return
+    const count = changes.length
+    const many = count > FEW_CHANGES
+    let end = count - 1
+    const last = changes[end]!.to
+    const dense = many && last - changes[0]!.from < count * TEXT_PER_CHANGE
+    let shift = after.length - before.length
+    // Send right to left in before coordinates. Subtract each edit's delta to
+    // find the corresponding boundaries in after.
+    let until = last + shift
+    for (let i = dense ? 0 : end; i >= 0; i--) {
+      const { from, to: stop, insert } = changes[i]!
+      shift = dense ? 0 : shift + stop - from - insert.length
+      if (many && i && from - changes[i - 1]!.to <= MAX_GAP) continue
+      const { to } = changes[end]!
+      const text = i === end ? insert.toString() : after.slice(from + shift, until)
+      if (count === 1 && from === to && from === this.typedTo) this.pending.at(-1)!.text += text
+      else this.push(before, from, to, text)
+      this.typedTo = count === 1 ? from + text.length : -1
+      end = i - 1
+      if (i) until = changes[end]!.to + shift
     }
-    const isTyped = first.from === first.to
-    if (isTyped && first.from === this.typedTo) {
-      this.pending.at(-1)!.text += first.insert.toString()
-    } else this.push(before, first.from, first.to, first.insert.toString())
-    this.typedTo = first.from + first.insert.length
   }
 
   private push(before: Text, from: number, to: number, text: string): void {
