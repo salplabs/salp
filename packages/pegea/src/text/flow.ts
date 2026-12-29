@@ -18,8 +18,11 @@ export function packFlow(ends: ArrayLike<number>): Flow {
   return flow
 }
 
+// A tree edit composes these digits at every level. Compute the divisors only once.
+const places = Array.from({ length: STATES }, (_, i) => STATES ** i)
+
 export function stateAfter(flow: Flow, state: number): number {
-  return Math.floor(flow / STATES ** state) % STATES
+  return ((flow / places[state]!) | 0) % STATES
 }
 
 export function composeFlow(first: Flow, second: Flow): Flow {
@@ -28,7 +31,7 @@ export function composeFlow(first: Flow, second: Flow): Flow {
   let flow = 0
   for (let place = 1; place < STATES ** STATES; place *= STATES) {
     flow += place * stateAfter(second, first % STATES)
-    first = Math.floor(first / STATES)
+    first = (first / STATES) | 0
   }
   return flow
 }
