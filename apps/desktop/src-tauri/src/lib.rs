@@ -63,7 +63,12 @@ pub(crate) fn ensure_main_window<R: tauri::Runtime>(
     }
     if cfg!(windows) {
         // WebView2 asks before a page reads the clipboard, unless the app allows it.
-        builder = builder.enable_clipboard_access();
+        // It also drops a pinch on a touchpad unless the app may be zoomed, which `pinch.js`
+        // prevents. Both have to be there before the first page loads.
+        builder = builder
+            .enable_clipboard_access()
+            .zoom_hotkeys_enabled(true)
+            .initialization_script(include_str!("pinch.js"));
     }
     builder.build()
 }

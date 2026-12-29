@@ -21,20 +21,23 @@ export function copySelection({ text, selection }: EditorModel): Copy | null {
   for (const range of selection.ranges) {
     let from = rangeFrom(range)
     let to = rangeTo(range)
-    if (isCaret(range)) {
-      const line = text.line(text.lineAt(range.head))
+    if (from === to) {
+      const line = text.line(text.lineAt(from))
       from = line.from
       to = Math.min(line.to + 1, text.length)
     }
     size += to - from
+    if (size > LARGEST_COPY) return null
     parts.push({ from, to })
   }
-  if (size > LARGEST_COPY) return null
   let copied = ''
   parts.forEach(({ from, to }, index) => {
-    if (copied && !copied.endsWith('\n')) copied += '\n'
-    copied += text.slice(from, to)
-    if (isCaret(selection.ranges[index]!) && !copied.endsWith('\n')) copied += '\n'
+    const part = text.slice(from, to)
+    // A previous part already supplied the newline for an empty last line.
+    if (copied && !part) return
+    copied += part
+    if ((parts[index + 1] || isCaret(selection.ranges[index]!)) && !part.endsWith('\n'))
+      copied += '\n'
   })
   // Joined and cut again it is a text of its own. A part of the file would keep all of it in memory.
   copiedLines = selection.ranges.every(isCaret) ? ` ${copied}`.slice(1) : undefined

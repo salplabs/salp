@@ -443,6 +443,22 @@ export class FormView {
     this.host.moved?.()
   }
 
+  /**
+   * Shows the group around the root as well, and leaves what is on the screen where it is. Returns the
+   * row that the old root has now.
+   */
+  widen(): number {
+    this.field.finish(true)
+    const { form, rowHeight } = this
+    const { root } = form
+    if (!form.widen()) return 0
+    // A row with several numbers has none for each of them.
+    const row = Math.max(0, form.rows.of(root))
+    this.scrollTo(this.top + row * rowHeight)
+    this.invalidate()
+    return row
+  }
+
   // Pages
 
   enter(entry: number): void {

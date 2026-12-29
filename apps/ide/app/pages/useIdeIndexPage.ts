@@ -2273,7 +2273,7 @@ export function useIdeIndexPage() {
       runCi: createLocalCi({
         capture: () => captureProjectOperation(workspace.currentProject, documents),
         request: async rootPath =>
-          (await import('@salpland/ide-runtime/browser')).runLocalCi(rootPath),
+          (await import('@salpland/ide-runtime/local-ci')).runLocalCi(rootPath),
         dirtyCount,
         toast,
         openFile: (path, line = 0, column = 0) => openProblem(path, line + 1, column + 1),

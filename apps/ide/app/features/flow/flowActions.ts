@@ -121,6 +121,14 @@ export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorA
     placement: 'end',
     actions: [
       {
+        id: 'flow.showKeys',
+        control: 'toggle',
+        pressed: () => target?.showsKeys() ?? false,
+        title: 'Show JSON keys instead of names',
+        icon: 'i-lucide-braces',
+        run: run('toggleKeys')
+      },
+      {
         id: 'flow.zoomIn',
         title: 'Zoom in',
         icon: 'i-lucide-plus',

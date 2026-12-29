@@ -1,3 +1,4 @@
+import { linePrefix } from '../text/indent'
 import { part } from '../view/element'
 import type { Text } from '../text/text'
 import { singleSelection } from '../model/selection'
@@ -186,8 +187,7 @@ export class StickyLines {
     const add = (header: number, end: number) => {
       if (header >= line || end < line || end - header + 1 < FEWEST_LINES) return
       if (count && headers[count - 1] === header) count--
-      const start = text.lineStart(header)
-      const content = text.slice(start, Math.min(text.lineEnd(header), start + LONGEST_LINE))
+      const content = linePrefix(text, header, LONGEST_LINE)
       if (SAYS_NOTHING.test(content)) return
       headers[count] = header
       ends[count++] = end
@@ -224,7 +224,7 @@ export class StickyLines {
         return blocks
       }
       const last = (blocks.soughtTo = nearest + LINES_AHEAD)
-      const to = last < text.lines ? text.lineEnd(last) : text.length
+      const to = text.lineEnd(last)
       while (opener >= 0 && count < DEEPEST) {
         const closer = from < 0 ? -1 : text.closerAfter(from, to)
         add(this.#headerOf(opener), closer < 0 ? text.lines : text.lineAt(closer))
@@ -268,7 +268,7 @@ export class StickyLines {
     if (row.line === line && isSameText) return
     const { text, language } = view.model
     const from = text.lineStart(line)
-    const content = text.slice(from, Math.min(text.lineEnd(line), from + LONGEST_LINE))
+    const content = linePrefix(text, line, LONGEST_LINE, from)
     const state = text.stateAt(from)
     const depth = view.colorsBrackets ? text.depthAt(from) : -1
     if (row.line !== line) row.number.textContent = String(line + 1)

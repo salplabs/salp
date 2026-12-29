@@ -1,3 +1,5 @@
+import { leftPin, rightPin } from '@salpland/catena/graph'
+import { FlowActions } from './actions'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { FlowDocument } from './flowDocument'
@@ -91,4 +93,27 @@ it('follows typing in a very large entity within a millisecond', () => {
   expect(value).toBeLessThan(1)
   expect(name).toBeLessThan(1)
   expect(open).toBeLessThan(30)
+})
+
+it('round trips a graph connection through the source and undo', () => {
+  const source = largeEntity(900)
+  const document = new EditorDocument(source)
+  const flow = new FlowDocument(document)
+  const actions = new FlowActions(flow)
+  const { graph } = flow
+  const from = flow.cardOf('demo:event_451', false)
+  const to = flow.cardOf('demo:group_452', true)
+  const before = graph.wireCount
+  const time = typicalTime(80, () => {
+    const changes = actions.connect(rightPin(graph.firstRow[from]!), leftPin(graph.firstRow[to]!))
+    if (!Array.isArray(changes)) throw new Error('Missing source edit')
+    document.edit({ changes })
+    if (graph.wireCount !== before + 1) throw new Error('Missing connection')
+    document.history.undo(document, null as never)
+    if (graph.wireCount !== before) throw new Error('Connection survived undo')
+  })
+  console.info(`connect and undo: ${time.toFixed(3)} ms`)
+  expect(document.text.toString()).toBe(source)
+  expect(time).toBeLessThan(8)
+  flow.dispose()
 })
