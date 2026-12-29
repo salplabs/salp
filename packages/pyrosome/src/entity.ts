@@ -1,3 +1,4 @@
+import { reportFallback } from './fallback'
 import type { BillboardSurface } from './billboards'
 export type EntityImage =
   | HTMLImageElement
@@ -61,8 +62,8 @@ export async function openEntity(
       const { gpuEntity } = await import('./entityGpu')
       const pass = await gpuEntity(canvas, transparent, lost, antialias, withSprites)
       if (pass) return pass
-    } catch {
-      // Unsupported shader features can still use the GL backend.
+    } catch (error) {
+      reportFallback(error)
     }
   }
   const { glEntity } = await import('./entityGl')

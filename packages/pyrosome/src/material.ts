@@ -1,3 +1,4 @@
+import { reportFallback } from './fallback'
 import { linkProgram } from './program'
 import { createTarget } from './target'
 import { acquireDevice } from './device'
@@ -190,5 +191,5 @@ export async function gpuMaterial(
   }
 }
 export async function openMaterial(canvas: HTMLCanvasElement, lost: () => void) {
-  return (await gpuMaterial(canvas, lost).catch(() => null)) ?? glMaterial(canvas, lost)
+  return (await gpuMaterial(canvas, lost).catch(reportFallback)) ?? glMaterial(canvas, lost)
 }

@@ -1,3 +1,4 @@
+import { reportFallback } from './fallback'
 import { acquireDevice } from './device'
 import { createTarget } from './target'
 import { linkProgram } from './program'
@@ -257,5 +258,5 @@ export async function gpuTiles(
   }
 }
 export async function openTiles(canvas: HTMLCanvasElement, lost: () => void, glOnly = false) {
-  return (!glOnly && (await gpuTiles(canvas, lost).catch(() => null))) || glTiles(canvas, lost)
+  return (!glOnly && (await gpuTiles(canvas, lost).catch(reportFallback))) || glTiles(canvas, lost)
 }

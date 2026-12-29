@@ -1,3 +1,4 @@
+import { reportFallback } from './fallback'
 import { glslFaceUv } from './blockUv'
 import type { Primitive, PrimitiveDraw } from './primitive'
 export const PAGE_WIDTH = 2048
@@ -55,7 +56,7 @@ export async function openWorld(
       const pass = await gpuWorld(canvas, glslFaceUv(true), lost)
       if (pass) return pass
     } catch (error) {
-      console.warn('WebGPU world initialization failed', error)
+      reportFallback(error)
     }
   }
   const { glWorld } = await import('./worldGl')

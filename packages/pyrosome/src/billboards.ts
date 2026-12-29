@@ -1,3 +1,4 @@
+import { reportFallback } from './fallback'
 import type { Primitive, PrimitiveDraw } from './primitive'
 /** Float offsets in the shared vertex stream. Keep HDR color, signed UVs and arbitrary rotations. */
 export const BILLBOARD_FIELDS = [
@@ -104,8 +105,8 @@ export async function openBillboardSurface(
       const gpu = await import('./gpu')
       const surface = await gpu.createBillboardSurface(width, height, onLost, background, canvas)
       if (surface) return surface
-    } catch {
-      /* An unsupported pipeline can still use GL. */
+    } catch (error) {
+      reportFallback(error)
     }
   }
   const gl = await import('./gl')
