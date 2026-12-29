@@ -158,3 +158,14 @@ Use CSS variables such as `--salp-code-keyword-weight: bold` and
 bold and 700. Types use bold and comments use italic by default. Call
 `view.measure()` when changing the editor theme directly. Styled glyphs share the
 regular atlas texture and baseline. Only rows with styled runs need DOM spans.
+
+### Document overview
+
+Use `view.use(overview())` from `@salpland/pegea/extensions/overview` for a clickable
+ruler. Git, matches and diagnostics have independent lanes. Pass the
+`@salpland/pegea/extensions/minimap` module to `overview` to add the draggable token
+map. The ruler tracks the whole document, the adjacent map tracks a window around
+the slider. Both follow folds, wrapping and block heights. Use a dedicated parent
+for the view. In the IDE, enable Minimap in Editor settings on a wide desktop.
+Narrow panes, touch and screen reader mode keep the space for code. Use Find,
+Go to Problem and Previous/Next Change without the map.

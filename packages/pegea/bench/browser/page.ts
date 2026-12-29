@@ -1,3 +1,5 @@
+import * as map from '../../src/extensions/minimap'
+import { overview } from '../../src/extensions/overview'
 import { guides } from '../../src/extensions/guides'
 import { EditorDocument, EditorModel, EditorView, singleSelection } from '../../src/index'
 import { manifestLanguage } from '../../src/lexer'
@@ -97,7 +99,7 @@ const bench = {
     text = `${lines.join('\n')}\n  "end": true\n}\n`
   },
   /** Milliseconds from having the text to having drawn it, and what they were spent on. */
-  async open(usesGpu: boolean): Promise<Record<string, number>> {
+  async open(usesGpu: boolean, mode = ''): Promise<Record<string, number>> {
     for (let index = 0; index < 5; index++) probe()
     const start = performance.now()
     model = new EditorModel(new EditorDocument(text, language))
@@ -106,6 +108,7 @@ const bench = {
     const connected = performance.now()
     view = new EditorView(document.getElementById('editor')!, model)
     view.use(guides)
+    if (mode === 'map' || mode === 'marks') view.use(overview(mode === 'map' ? map : undefined))
     if (usesGpu) drawWithGpu(view)
     view.flush()
     void view.content.offsetHeight

@@ -35,6 +35,8 @@ it('downloads little', async () => {
 
 /** Marginal cost. The host already imports the model, view and shared feature helpers. */
 const limits = {
+  minimap: 1300,
+  overview: 2700,
   guides: 1900,
   search: 4500,
   stickyLines: 3000,

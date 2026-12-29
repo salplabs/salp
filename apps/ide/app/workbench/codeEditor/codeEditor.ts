@@ -213,6 +213,15 @@ export class CodeEditor {
     try {
       this.updateSticky()
       this.updateDirectives()
+      if (!input.isField && !this.view.nativeSelection) {
+        const resize = new ResizeObserver(() => this.updateOverview())
+        resize.observe(parent)
+        this.cleanups.push(() => {
+          resize.disconnect()
+          this.overview?.()
+        })
+        this.updateOverview()
+      }
       if (options.texturePreview) this.cleanups.push(texturePreview(options.texturePreview)(this))
       this.startFeatures()
       // Its keys come before all others, because its popups are above everything else.
@@ -350,7 +359,42 @@ export class CodeEditor {
     }
   }
 
+  private overview?: () => void
+  private strip = ''
+  private updateOverview() {
+    const { editorScreenReader, editorMinimap, editorScrollbarMarks } = preferenceSnapshot()
+    const width = this.view.dom.parentElement?.clientWidth ?? 0
+    const strip =
+      editorScreenReader || width < 480
+        ? ''
+        : editorMinimap && width >= 720
+          ? 'map'
+          : editorScrollbarMarks
+            ? 'marks'
+            : ''
+    if (this.strip === strip) return
+    this.strip = strip
+    this.overview?.()
+    if (!strip) return
+    void Promise.all([
+      import('@salpland/pegea/extensions/overview'),
+      strip === 'map' ? import('@salpland/pegea/extensions/minimap') : undefined
+    ]).then(([{ overview }, map]) => {
+      if (!this.isDisposed && this.strip === strip && !this.view.nativeSelection) {
+        this.overview?.()
+        this.overview = this.view.use(overview(map))
+      }
+    })
+  }
   private preferenceChanged(changed: PreferenceId): void {
+    if (
+      !this.input.isField &&
+      !this.view.nativeSelection &&
+      (changed === 'editorMinimap' ||
+        changed === 'editorScrollbarMarks' ||
+        changed === 'editorScreenReader')
+    )
+      this.updateOverview()
     if (VIEW_PREFERENCES.has(changed)) this.view.setOptions(this.viewOptions())
     else if (changed === 'editorStickyScroll' || changed === 'editorStickyScrollLines')
       this.updateSticky()

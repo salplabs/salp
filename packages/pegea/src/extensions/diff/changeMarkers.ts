@@ -1,3 +1,4 @@
+import { gitChanges } from '../overviewSources'
 import { VisibleMarks } from '../../features/visibleMarks'
 import { MarkBuffer, MarkSet } from '../../marks/markSet'
 import { mainRange, singleSelection } from '../../model/selection'
@@ -48,6 +49,7 @@ export class ChangeMarkers {
     readonly changes: LineChanges
   ) {
     installDiffStyle()
+    gitChanges.set(view, changes)
     this.stripes = new VisibleMarks(view, (from, to, found) => this.collect(from, to, found))
     const onKey = (event: KeyboardEvent) => this.handleKey(event)
     view.keyHandlers.push(onKey)
@@ -69,6 +71,7 @@ export class ChangeMarkers {
 
   dispose(): void {
     this.show(-1)
+    gitChanges.delete(this.view)
     for (const cleanup of this.cleanups) cleanup()
   }
 

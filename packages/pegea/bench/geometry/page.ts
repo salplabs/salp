@@ -1,3 +1,6 @@
+import * as map from '../../src/extensions/minimap'
+import { overview } from '../../src/extensions/overview'
+import { Search } from '../../src/extensions/search'
 import {
   EditorDocument,
   EditorModel,
@@ -97,6 +100,52 @@ async function check(gpu: boolean) {
   } finally {
     styled.dispose()
     styledModel.dispose()
+  }
+  const host = document.getElementById('editor')!
+  const long = new EditorModel(new EditorDocument('true false 123\n'.repeat(12000), json))
+  const editor = new EditorView(host, long)
+  const search = new Search(editor)
+  try {
+    if (gpu) drawWithGpu(editor)
+    const stop = editor.use(overview(map))
+    editor.layout.fold(4, 100)
+    const block = document.createElement('div')
+    block.style.height = '40px'
+    editor.addBlock(2, true, block)
+    search.query = { text: '123' }
+    editor.flush()
+    await new Promise(resolve => setTimeout(resolve, 80))
+    const [mini, ruler] = host.querySelectorAll<HTMLCanvasElement>(
+      ':scope > [aria-hidden=true] > canvas'
+    )
+    const painted = (canvas: HTMLCanvasElement) =>
+      canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean)
+    if (!mini || !ruler || !painted(mini) || !painted(ruler)) errors.push('overview blank')
+    else {
+      let calls = 0
+      const tokenize = json.tokenize
+      long.document.language = {
+        ...json,
+        tokenize(...args) {
+          calls++
+          return tokenize(...args)
+        }
+      }
+      editor.flush()
+      calls = 0
+      editor.scrollToLine(1)
+      editor.flush()
+      if (calls > 100) errors.push('minimap redrew window on scroll ' + calls)
+      editor.scrollToLine(9000)
+      editor.flush()
+      if (!painted(mini)) errors.push('empty minimap after jump')
+    }
+    stop()
+    if (mini?.isConnected || editor.dom.style.width) errors.push('overview cleanup')
+  } finally {
+    search.dispose()
+    editor.dispose()
+    long.dispose()
   }
   return errors
 }

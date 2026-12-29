@@ -35,6 +35,8 @@ export type PreferenceValues = {
   editorCloseBrackets: boolean
   editorIndentGuides: boolean
   editorBracketPairColors: boolean
+  editorMinimap: boolean
+  editorScrollbarMarks: boolean
   editorScreenReader: boolean
   editorGpuRendering: boolean
   editorStickyScroll: boolean
@@ -212,6 +214,26 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     label: 'Bracket pair colors',
     description: 'Color matching brackets by nesting depth.',
     keywords: 'bracket pair colorization rainbow braces parentheses nesting',
+    kind: 'boolean',
+    default: true
+  },
+  editorMinimap: {
+    key: 'salp-ide-editor-minimap',
+    section: 'editor',
+    group: 'display',
+    label: 'Minimap',
+    description: 'Show a miniature view of the code on wide screens.',
+    keywords: 'map overview scroll marks',
+    kind: 'boolean',
+    default: false
+  },
+  editorScrollbarMarks: {
+    key: 'salp-ide-editor-scrollbar-marks',
+    section: 'editor',
+    group: 'display',
+    label: 'Scrollbar marks',
+    description: 'Show problems, matches and Git changes beside the scrollbar.',
+    keywords: 'map overview scroll marks',
     kind: 'boolean',
     default: true
   },

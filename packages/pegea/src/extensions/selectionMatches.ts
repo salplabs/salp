@@ -1,3 +1,4 @@
+import { selectedText } from './overviewSources'
 import type { MarkBuffer } from '../marks/markSet'
 import type { Update } from '../model/document'
 import { findText } from '../model/occurrences'
@@ -23,6 +24,7 @@ export class SelectionMatches {
 
   dispose(): void {
     this.unsubscribe()
+    selectedText.delete(this.view)
     this.shown.dispose()
   }
 
@@ -36,6 +38,7 @@ export class SelectionMatches {
     if (!wanted.trim() || wanted.includes('\n')) wanted = ''
     if (wanted === this.wanted && (!wanted || !changes.length)) return
     this.wanted = wanted
+    selectedText.set(this.view, wanted)
     this.shown.refresh()
   }
 
