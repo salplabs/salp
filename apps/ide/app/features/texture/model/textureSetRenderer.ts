@@ -1,4 +1,5 @@
 import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
+import { FrameLoop } from '@salpland/pyrosome/frames'
 import { orbit } from '@salpland/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
 export type TextureUniform =
@@ -127,15 +128,15 @@ export function createTextureSetRenderer(
   params[22] = options.heightScale ?? 0.16
   let pass: MaterialPass | undefined,
     disposed = false,
-    fitted = false,
-    frame = 0
+    fitted = false
   let slot = -1,
     uploadedSlot = -1
   let cssWidth = canvas.width,
     cssHeight = canvas.height
+  const frames = new FrameLoop(draw)
   const controls = orbit(canvas, invalidate)
   function invalidate() {
-    if (!frame && pass && fitted && !disposed) frame = requestAnimationFrame(render)
+    if (pass && fitted) frames.request()
   }
   function resize() {
     if (disposed) return
@@ -147,7 +148,7 @@ export function createTextureSetRenderer(
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w
       canvas.height = h
-      invalidate()
+      render()
     }
   }
   function update(input: TextureSetInput) {
@@ -194,9 +195,10 @@ export function createTextureSetRenderer(
     invalidate()
   }
   function render() {
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
-    if (disposed || !pass || !fitted) return
+    if (pass && fitted) frames.now()
+  }
+  function draw(seconds: number) {
+    if (!pass) return false
     for (let i = 0; i < 7; i++) {
       const image = layers[i]?.imageData ?? null,
         old = uploaded[i]
@@ -216,8 +218,9 @@ export function createTextureSetRenderer(
       uploaded[i] = image
     }
     uploadedSlot = slot
-    if (controls.write(params)) invalidate()
+    const moving = controls.write(params, seconds)
     pass.draw(params)
+    return moving
   }
   function setFrame(index: number) {
     if (index === slot || slot < 0 || disposed) return
@@ -231,7 +234,7 @@ export function createTextureSetRenderer(
   function dispose() {
     if (disposed) return
     disposed = true
-    if (frame) cancelAnimationFrame(frame)
+    frames.dispose()
     controls.dispose()
     pass?.dispose()
     pass = undefined

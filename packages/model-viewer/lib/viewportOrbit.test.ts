@@ -21,10 +21,32 @@ function setup(
   }
   return { orbit, canvas, camera, changed, start, pointer }
 }
+/** Draws until the camera rests and returns how many frames that took. */
+function settle(orbit: ViewportOrbit) {
+  let frames = 1
+  while (orbit.step(1 / 60)) if (++frames > 100) throw new Error('The camera never rests.')
+  return frames
+}
+it('comes to rest after a drag, and stops at once when a view is set', () => {
+  const { orbit, pointer, camera } = setup()
+  expect(orbit.step(1 / 60)).toBe(false)
+  pointer('pointerdown', 0, 0)
+  pointer('pointermove', 25, 10)
+  expect(settle(orbit)).toBeGreaterThan(5)
+  pointer('pointermove', 50, 10)
+  expect(orbit.step(1 / 60)).toBe(true)
+  orbit.update()
+  const { x } = camera.position
+  expect(orbit.step(1 / 60)).toBe(false)
+  expect(camera.position.x).toBe(x)
+  orbit.dispose()
+})
 it('orbits, pans and cancels input while a transform handle owns the pointer', () => {
   const { camera, orbit, pointer, changed, start, canvas } = setup()
   pointer('pointerdown', 0, 0)
   pointer('pointermove', 25, 0)
+  expect(camera.position.z).toBe(10)
+  settle(orbit)
   expect(camera.position.x).toBeCloseTo(-10)
   expect(camera.position.z).toBeCloseTo(0)
   expect(start).toHaveBeenCalledOnce()
@@ -51,6 +73,7 @@ it('pinches around the midpoint and resumes orbit after lifting one finger', () 
   expect(orbit.target.x).toBeCloseTo(-0.5)
   pointer('pointerup', 0, 0)
   pointer('pointermove', 45, 0, 2)
+  settle(orbit)
   expect(camera.position.x).toBeCloseTo(-5.5)
   orbit.dispose()
 })
@@ -69,7 +92,6 @@ it('integrates equal damping over one 60 Hz frame and two 120 Hz frames', () => 
   const a = setup(),
     b = setup()
   for (const { orbit } of [a, b]) {
-    orbit.enableDamping = true
     orbit.rotate(1, 0.25)
   }
   a.orbit.step(1 / 60)

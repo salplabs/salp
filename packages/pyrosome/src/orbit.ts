@@ -1,20 +1,44 @@
+/** What is left of a rotation. It runs out over time, equally fast on every screen. */
+export class Glide {
+  yaw = 0
+  pitch = 0
+  add(yaw: number, pitch: number) {
+    this.yaw += yaw
+    this.pitch += pitch
+  }
+  stop() {
+    this.yaw = this.pitch = 0
+  }
+  /** The part of it to turn in this frame. The first after a rest counts as one at 60 Hz. */
+  share(seconds: number) {
+    return 1 - Math.pow(0.72, (seconds || 1 / 60) * 60)
+  }
+  /** Takes that part away and says whether some is left for the next frame. */
+  spend(share: number) {
+    this.yaw *= 1 - share
+    this.pitch *= 1 - share
+    if (Math.abs(this.yaw) + Math.abs(this.pitch) > 1e-5) return true
+    this.stop()
+    return false
+  }
+}
+
 /** Camera axes and perspective projection parameters occupy four vec4 rows.
  * Pointer movement updates scalar goals. Only the next rendered frame integrates them. */
-export function orbit(canvas: HTMLCanvasElement, invalidate: () => void, fov = 32) {
+export function orbit(canvas: HTMLCanvasElement, request: () => void, fov = 32) {
   let yaw = 0,
     pitch = 0,
     radius = 2.8,
     x = 0,
     y = 0,
     z = 0
-  let dyaw = 0,
-    dpitch = 0
+  const glide = new Glide()
   let minimum = 0.06,
     maximum = 90
   const focal = 1 / Math.tan((fov * Math.PI) / 360)
   function zoom(factor: number) {
     radius = Math.max(minimum, Math.min(maximum, radius * factor))
-    invalidate()
+    request()
   }
   const input = bindOrbit(canvas, {
     enabled: true,
@@ -24,12 +48,11 @@ export function orbit(canvas: HTMLCanvasElement, invalidate: () => void, fov = 3
       x -= k * (dx * Math.cos(yaw) + dy * Math.sin(yaw) * Math.sin(pitch))
       y += k * dy * Math.cos(pitch)
       z += k * (dx * Math.sin(yaw) - dy * Math.cos(yaw) * Math.sin(pitch))
-      invalidate()
+      request()
     },
     rotate(dx, dy) {
-      dyaw += dx
-      dpitch += dy
-      invalidate()
+      glide.add(dx, dy)
+      request()
     }
   })
   return {
@@ -51,8 +74,8 @@ export function orbit(canvas: HTMLCanvasElement, invalidate: () => void, fov = 3
       yaw = input[3]!
       pitch = input[4]!
       radius = input[5]!
-      dyaw = dpitch = 0
-      invalidate()
+      glide.stop()
+      request()
     },
     frame(
       cx: number,
@@ -64,7 +87,7 @@ export function orbit(canvas: HTMLCanvasElement, invalidate: () => void, fov = 3
       x = cx
       y = cy
       z = cz
-      dyaw = dpitch = 0
+      glide.stop()
       radius = distance
       minimum = distance * 0.01
       maximum = distance * 32
@@ -74,11 +97,11 @@ export function orbit(canvas: HTMLCanvasElement, invalidate: () => void, fov = 3
     fit(aspect: number) {
       radius = Math.max(2.8, aspect * 0.85 + 1.6)
     },
-    write(out: Float32Array) {
-      yaw += dyaw * 0.28
-      pitch = Math.max(-1.57, Math.min(1.57, pitch + dpitch * 0.28))
-      dyaw *= 0.72
-      dpitch *= 0.72
+    /** Says whether the camera still moves in the next frame. */
+    write(out: Float32Array, seconds: number) {
+      const share = glide.share(seconds)
+      yaw += glide.yaw * share
+      pitch = Math.max(-1.57, Math.min(1.57, pitch + glide.pitch * share))
       const a = Math.sin(yaw),
         b = Math.cos(yaw),
         c = Math.sin(pitch),
@@ -97,7 +120,7 @@ export function orbit(canvas: HTMLCanvasElement, invalidate: () => void, fov = 3
       out[12] = x + radius * a * d
       out[13] = y + radius * c
       out[14] = z + radius * b * d
-      return Math.abs(dyaw) + Math.abs(dpitch) > 1e-5
+      return glide.spend(share)
     },
     dispose: input.dispose
   }
@@ -217,9 +240,9 @@ export class OrbitCamera {
   }
   readonly clip = new Float32Array(16)
 
-  update(controls: ReturnType<typeof orbit>, far: number, orthographic = false) {
+  update(controls: ReturnType<typeof orbit>, far: number, seconds: number, orthographic = false) {
     const m = this.matrixWorld.elements
-    const moving = controls.write(m)
+    const moving = controls.write(m, seconds)
     const scale = orthographic ? 1 / controls.distance : 1
     const x = m[3]! * scale,
       y = m[7]! * scale

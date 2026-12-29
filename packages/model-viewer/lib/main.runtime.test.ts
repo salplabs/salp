@@ -1,3 +1,4 @@
+import { FrameLoop } from '@salpland/pyrosome/frames'
 import { rgba } from './fixtures/rgba'
 import { EntityDrawList } from './scene/entityDrawList'
 import * as captureApi from './scene/entityCapture'
@@ -46,7 +47,7 @@ describe('ModelEditorViewport scheduling', () => {
       sound_effects: { '0': { effect: 'start' } }
     })
     const viewport = Object.create(ModelEditorViewport.prototype) as {
-      render(): void
+      render(seconds: number): boolean
       playAnimation(id: string): boolean
     }
     const onRender = vi.fn()
@@ -60,29 +61,30 @@ describe('ModelEditorViewport scheduling', () => {
         tick: (delta: number) => animator.tick(delta)
       },
       scene: new Scene(),
-      controls: { update: vi.fn() },
       renderer: { render: vi.fn() },
       updatePivotMarker: vi.fn(),
       stepCameraTween: vi.fn(),
       cameraTween: null,
-      scheduleRenderLoop: vi.fn(),
-      lastRenderTime: 0
+      frames: new FrameLoop(seconds => viewport.render(seconds), Infinity)
     })
-    const now = vi.spyOn(performance, 'now').mockReturnValue(100)
+    const pending: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => pending.push(frame))
+    vi.stubGlobal('cancelAnimationFrame', () => pending.pop())
+    const frames = (viewport as unknown as { frames: FrameLoop }).frames
     try {
-      viewport.render()
-      now.mockReturnValue(4300)
+      frames.request()
+      pending.pop()!(100)
+      expect(pending).toHaveLength(0)
       viewport.playAnimation('start')
-      now.mockReturnValue(4320)
-      viewport.render()
-      now.mockReturnValue(4328.33)
-      viewport.render()
-      expect((viewport as unknown as { lastRenderTime: number }).lastRenderTime).toBe(4328.33)
+      pending.pop()!(4320)
+      expect(animator.getAnimation('start')!.currentTime).toBe(0)
+      pending.pop()!(4328.33)
+      expect(animator.getAnimation('start')!.currentTime).toBeCloseTo(0.00833)
       expect(animator.consumeRecentEvents().sounds).toEqual(['start'])
       expect(animator.isClipPlaying('start')).toBe(true)
       expect(onRender).toHaveBeenCalledTimes(3)
     } finally {
-      now.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 

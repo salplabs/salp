@@ -33,7 +33,6 @@ vi.mock('@salpland/model-viewer/orbit', async () => {
   return {
     ViewportOrbit: class {
       target = new Vector3()
-      enableDamping = false
       constructor(public object: import('@salpland/scene').Camera) {
         counts.controls++
       }

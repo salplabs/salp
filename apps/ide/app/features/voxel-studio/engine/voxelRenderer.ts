@@ -1,4 +1,5 @@
 import { openWorld, type BlockShape, type BlockBatch } from '@salpland/pyrosome/world'
+import { FrameLoop } from '@salpland/pyrosome/frames'
 import { GuideList } from '@salpland/model-viewer/scene'
 import type * as Three from '@salpland/scene'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
@@ -139,10 +140,8 @@ export async function createVoxelRenderer(options: {
    */
   const faceMaterials = new Map<string, Int32Array>()
   let materialGeneration = 0
-  let frameRequested = false
-  let animationHandle: number | null = null
+  const frames = new FrameLoop(renderFrame)
   let atlasFlushTimer: ReturnType<typeof setTimeout> | null = null
-  let lastFrame = 0
   let disposed = false
   let width = 1
   let height = 1
@@ -457,10 +456,7 @@ export async function createVoxelRenderer(options: {
     if (disposed || recovering) return
     event?.preventDefault()
     recovering = true
-    if (animationHandle !== null) cancelAnimationFrame(animationHandle)
-    animationHandle = null
-    frameRequested = false
-    lastFrame = 0
+    frames.rest()
     for (const entry of regions.values()) {
       if (entry.models) releaseModels(entry.models)
       entry.models = undefined
@@ -559,8 +555,11 @@ export async function createVoxelRenderer(options: {
     const ratio = Math.min(window.devicePixelRatio || 1, 2)
     const w = Math.floor(width * ratio),
       h = Math.floor(height * ratio)
-    if (options.canvas.width !== w) options.canvas.width = w
-    if (options.canvas.height !== h) options.canvas.height = h
+    const resized = options.canvas.width !== w || options.canvas.height !== h
+    if (resized) {
+      options.canvas.width = w
+      options.canvas.height = h
+    }
     perspective.aspect = width / height
     perspective.updateProjectionMatrix()
     const halfHeight = (orthographic.top - orthographic.bottom) / 2 || 10
@@ -569,7 +568,9 @@ export async function createVoxelRenderer(options: {
     orthographic.top = halfHeight
     orthographic.bottom = -halfHeight
     orthographic.updateProjectionMatrix()
-    requestRender()
+    // Resizing clears the canvas, so draw before this frame is shown.
+    if (resized && !recovering) frames.now()
+    else requestRender()
   }
 
   const near = new three.Vector3(),
@@ -616,11 +617,7 @@ export async function createVoxelRenderer(options: {
     return best
   }
 
-  function renderFrame(now: number) {
-    animationHandle = null
-    if (disposed) return
-    const delta = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0
-    lastFrame = now
+  function renderFrame(delta: number, now: number) {
     const continuous = options.onFrame?.(delta) ?? false
     if (atlas.flush(now)) {
       if (!atlasFlushTimer) {
@@ -681,23 +678,19 @@ export async function createVoxelRenderer(options: {
         })
       }
     }
-    frameRequested = false
     // Fades advance per frame, so they keep frames coming until done.
-    if (active) requestRender()
-    else lastFrame = 0
+    return active
   }
 
   function requestRender() {
-    if (disposed || recovering || frameRequested) return
-    frameRequested = true
-    animationHandle = requestAnimationFrame(renderFrame)
+    if (!recovering) frames.request()
   }
 
   function dispose() {
     if (disposed) return
     disposed = true
     if (recovering) options.canvas.removeEventListener('webglcontextrestored', restore)
-    if (animationHandle !== null) cancelAnimationFrame(animationHandle)
+    frames.dispose()
     if (atlasFlushTimer !== null) clearTimeout(atlasFlushTimer)
     atlasFlushTimer = null
     clearRegions()

@@ -1,21 +1,20 @@
-import { bindOrbit } from '@salpland/pyrosome/orbit'
+import { bindOrbit, Glide } from '@salpland/pyrosome/orbit'
 import { Vector3, type PerspectiveCamera, type OrthographicCamera } from '@salpland/scene'
 type Projection = PerspectiveCamera | OrthographicCamera
 
 /** The camera and target remain authoritative when snapping or restoring a view.
+ * Input asks for a frame, whose `step` moves the camera.
  * Pointer gestures never allocate a temporary vector or dispatch an event object. */
 export class ViewportOrbit {
   readonly target = new Vector3()
   private readonly offset = new Vector3()
   private readonly input: ReturnType<typeof bindOrbit>
   private active = true
-  enableDamping = false
-  private yaw = 0
-  private pitch = 0
+  private readonly glide = new Glide()
   constructor(
     public object: Projection,
     canvas: HTMLCanvasElement,
-    private readonly change?: () => void,
+    private readonly request: () => void,
     readonly start?: () => void
   ) {
     this.input = bindOrbit(canvas, this)
@@ -28,14 +27,12 @@ export class ViewportOrbit {
     this.active = value
     if (!value) {
       this.input.cancel()
-      this.yaw = this.pitch = 0
+      this.glide.stop()
     }
   }
   rotate(yaw: number, pitch: number) {
-    this.yaw += yaw
-    this.pitch += pitch
-    if (!this.enableDamping) this.step()
-    this.change?.()
+    this.glide.add(yaw, pitch)
+    this.request()
   }
   pan(dx: number, dy: number) {
     const c = this.object
@@ -46,7 +43,7 @@ export class ViewportOrbit {
     const delta = this.offset.set(-dx * scale, dy * scale, 0).applyQuaternion(c.quaternion)
     this.target.add(delta)
     c.position.add(delta)
-    this.change?.()
+    this.request()
   }
   zoom(factor: number) {
     const c = this.object
@@ -59,24 +56,25 @@ export class ViewportOrbit {
       c.zoom = Math.max(0.0001, Math.min(1e6, c.zoom / factor))
       c.updateProjectionMatrix()
     }
-    this.change?.()
+    this.request()
   }
   update() {
-    this.yaw = this.pitch = 0
+    this.glide.stop()
     this.object.lookAt(this.target)
   }
-  /** Says whether damping still has movement left for the next frame. */
-  step(delta = 1 / 60): boolean {
-    const c = this.object
-    if (!this.yaw && !this.pitch) return false
+  /** Glides on and says whether the camera still moves in the next frame. */
+  step(seconds: number) {
+    const c = this.object,
+      glide = this.glide
+    if (!glide.yaw && !glide.pitch) return false
 
     const d = this.offset.copy(c.position).sub(this.target)
     const radius = d.length()
-    const step = this.enableDamping ? 1 - Math.pow(0.72, delta * 60) : 1
-    const yaw = Math.atan2(d.x, d.z) + step * this.yaw
+    const share = glide.share(seconds)
+    const yaw = Math.atan2(d.x, d.z) + share * glide.yaw
     const pitch = Math.max(
       -Math.PI / 2 + 0.00001,
-      Math.min(Math.PI / 2 - 0.00001, Math.atan2(d.y, Math.hypot(d.x, d.z)) + step * this.pitch)
+      Math.min(Math.PI / 2 - 0.00001, Math.atan2(d.y, Math.hypot(d.x, d.z)) + share * glide.pitch)
     )
     const h = radius * Math.cos(pitch)
     c.position.set(
@@ -85,11 +83,8 @@ export class ViewportOrbit {
       this.target.z + h * Math.cos(yaw)
     )
     c.up.set(0, 1, 0)
-    this.yaw *= 1 - step
-    this.pitch *= 1 - step
-    if (Math.abs(this.yaw) + Math.abs(this.pitch) < 1e-6) this.yaw = this.pitch = 0
     c.lookAt(this.target)
-    return this.yaw !== 0 || this.pitch !== 0
+    return glide.spend(share)
   }
   dispose() {
     this.input.dispose()

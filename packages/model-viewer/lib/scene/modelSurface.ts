@@ -1,6 +1,7 @@
 import { Box3, Vector3 } from '@salpland/scene'
 import { openEntity, type EntityPass } from '@salpland/pyrosome/entity'
 import { Quaternion } from '@salpland/pyrosome/spatial'
+import { FrameLoop } from '@salpland/pyrosome/frames'
 import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
 import type { ModelViewerCameraState, ModelViewerCameraView, ModelViewerProjection } from '../main'
 import type { Model } from '../Model'
@@ -31,8 +32,7 @@ export class ModelSurface {
   private pass?: EntityPass
   private projection: ModelViewerProjection = 'perspective'
   private radius = 1
-  private frame = 0
-  private last = 0
+  private readonly frames = new FrameLoop(seconds => this.draw(seconds))
   private disposed = false
   private dirty = true
   private movement = false
@@ -81,11 +81,12 @@ export class ModelSurface {
   resize(width: number, height: number, ratio: number) {
     const w = Math.max(1, Math.round(width * ratio)),
       h = Math.max(1, Math.round(height * ratio))
-    if (this.canvas.width !== w) this.canvas.width = w
-    if (this.canvas.height !== h) this.canvas.height = h
     this.aspect = w / h
+    if (this.canvas.width === w && this.canvas.height === h) return
+    this.canvas.width = w
+    this.canvas.height = h
     this.movement = true
-    this.invalidate()
+    if (this.pass) this.frames.now()
   }
   get reach() {
     return this.controls.distance
@@ -130,12 +131,13 @@ export class ModelSurface {
       CAMERA_VIEW_DIRECTIONS[view]
     )
     this.setProjection(view === 'perspective' ? 'perspective' : 'orthographic')
-    this.updateCamera()
+    this.updateCamera(0)
   }
-  private updateCamera() {
+  private updateCamera(seconds: number) {
     this.movement = this.camera.update(
       this.controls,
       Math.max(1000, this.reach * 12),
+      seconds,
       this.projection === 'orthographic'
     )
     if (this.notify && this.listeners.size) {
@@ -146,14 +148,12 @@ export class ModelSurface {
   }
   invalidate(pose = false) {
     if (pose) this.dirty = true
-    if (!this.frame && !this.disposed && this.pass) this.frame = requestAnimationFrame(this.draw)
+    if (this.pass) this.frames.request()
   }
-  private readonly draw = (now: number) => {
-    this.frame = 0
-    if (this.disposed) return
-    if (this.movement) this.updateCamera()
+  private draw(seconds: number) {
+    if (this.movement) this.updateCamera(seconds)
     if (this.model.shouldTick) {
-      this.model.tick(this.last ? Math.min(0.1, (now - this.last) / 1000) : 0)
+      this.model.tick(seconds)
       this.dirty = true
     }
     if (this.dirty) {
@@ -163,13 +163,12 @@ export class ModelSurface {
     }
     const clip = this.camera.clip
     this.pass!.draw(this.list.collect(this.root, clip), this.grid, clip)
-    this.last = this.model.shouldTick ? now : 0
-    if (this.movement || this.last) this.invalidate()
+    return this.movement || this.model.shouldTick
   }
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    if (this.frame) cancelAnimationFrame(this.frame)
+    this.frames.dispose()
     this.listeners.clear()
     this.controls.dispose()
     this.pass?.dispose()
