@@ -123,3 +123,27 @@ it.runIf(isEnabled)(
   },
   60000
 )
+
+it.runIf(isEnabled)('sparse and dense JSONC opens', () => {
+  const clean = ['{']
+  for (let i = 0, total = 0; total < 2 ** 20; i++) {
+    const line = `  "minecraft:thing_${i}": { "value": ${i}, "name": "entry ${i}", "on": true },`
+    clean.push(line)
+    total += line.length + 1
+  }
+  clean.push('  "end": true', '}', '')
+  const empty = Text.of('', json)
+  for (const period of [0, 350, 1]) {
+    const source = clean
+      .map((line, i) =>
+        period && (i + 175) % period === 0 ? line.replace('"entry ', '/*x*/" ') : line
+      )
+      .join('\n')
+    // create always constructs fresh chunks, even if the last open remains live.
+    measure(
+      `1 MiB JSONC: open with ${source.split('/*').length - 1} comments`,
+      () => empty.create(source),
+      1
+    )
+  }
+})

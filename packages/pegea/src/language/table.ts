@@ -22,8 +22,9 @@ export interface TableOptions {
    */
   readonly next: readonly (readonly number[])[]
   /**
-   * Only text with one of these can make a line start in another state than the line before it.
-   * Others are skipped, which makes large files open fast.
+   * One- or two-character delimiters. Every transition which changes the
+   * destination of the next newline must finish one of these. Newlines
+   * themselves leave line-start states unchanged.
    */
   readonly lineCrossing: readonly string[]
   /** States in which brackets count, and which ones. */
@@ -43,22 +44,25 @@ export function createTableLexer({
   characters.forEach((members, index) => {
     for (let at = 0; at < members.length; at++) classes[members.charCodeAt(at)] = index + 1
   })
-  const next = new Uint8Array(rows.length * STATES)
-  rows.forEach((row, kind) => next.set(row, kind * STATES))
-  /** For each state and code: the new state times `CODES`, to look up what follows with it. */
-  const bases = new Uint16Array(STATES * CODES)
-  /** For each state and code: 0 if nothing happens, 1 for a new state, or 2 and 3 for brackets. */
-  const events = new Uint8Array(STATES * CODES)
+
+  // Zero skips a character. Otherwise the upper bits encode the destination row,
+  // the low bits 1 for a transition alone, 2 for an opener or 3 for a closer.
+  const changes = new Uint16Array(CODES)
+  const events = new Uint8Array(stateCount * CODES)
   for (let state = 0; state < stateCount; state++) {
     const base = state * CODES
     for (let code = 0; code < CODES; code++) {
-      const after = next[classes[code]! * STATES + state]!
-      bases[base + code] = after * CODES
-      events[base + code] = +(after !== state)
+      const after = rows[classes[code]!]![state]!
+      if (after !== state) {
+        changes[code]! |= 1 << state
+        events[base + code] = after * 4 + 1
+      }
     }
     if (brackets?.states.includes(state))
-      for (let at = 0; at < brackets.pairs.length; at++)
-        events[base + brackets.pairs.charCodeAt(at)] = 2 + (at & 1)
+      for (let at = 0; at < brackets.pairs.length; at++) {
+        const code = brackets.pairs.charCodeAt(at)
+        events[base + code] = rows[classes[code]!]![state]! * 4 + 2 + (at & 1)
+      }
   }
 
   function findBrackets(
@@ -75,8 +79,8 @@ export function createTableLexer({
       const event = events[place]!
       // Most characters change nothing, so this branch is easy to predict.
       if (event === 0) continue
-      if (event > 1) found?.add(at - from, event & 1)
-      base = bases[place]!
+      if (event & 2) found?.add(at - from, event & 1)
+      base = (event >> 2) * CODES
     }
     return base / CODES
   }
@@ -90,9 +94,9 @@ export function createTableLexer({
       const place = base + bytes[at]!
       const event = events[place]!
       if (event === 0) continue
-      base = bases[place]!
-      if (event === 2) rise++
-      else if (event === 3 && --rise < lowest) lowest = rise
+      base = (event >> 2) * CODES
+      if ((event & 3) === 2) rise++
+      else if ((event & 3) === 3 && --rise < lowest) lowest = rise
     }
     setSum(rise, lowest)
     return base / CODES
@@ -100,53 +104,68 @@ export function createTableLexer({
 
   /** Where the lexer is now for each state it could have started in. Reused by every scan. */
   const ends = new Uint8Array(stateCount)
-  /** The distinct values of `ends`, and for each start state which of them it is at. */
-  const states = new Uint8Array(stateCount)
-  const origins = new Uint8Array(stateCount)
-
-  /** Finds the distinct states among `ends`. States that met are followed only once. */
-  function gatherStates(): number {
-    let count = 0
-    for (let start = 0; start < stateCount; start++) {
-      const state = ends[start]!
-      let index = 0
-      while (index < count && states[index] !== state) index++
-      if (index === count) states[count++] = state
-      origins[start] = index
-    }
-    return count
-  }
-
-  /** Runs the lexer over a part of the text, for every start state at once. */
+  const newline = rows[classes[10]!]!
+  const next = new Uint8Array(rows.length * STATES)
+  rows.forEach((row, i) => next.set(row, i * STATES))
+  const resets = newline.every(state => state === newline[0])
+  const positions = new Int32Array(lineCrossing.length)
+  // One bit per reachable state. A character can be skipped for every path
+  // together when none of those states has a transition on it.
   function run(text: string, from: number, to: number): void {
-    let count = gatherStates()
-    let previous = -1
+    let active = -1
     for (let at = from; at < to; at++) {
-      const char = text.charCodeAt(at)
-      const kind = classes[char < CODES ? char : OTHER]!
-      if (kind === 0 && previous === 0) continue
-      previous = kind
-      let meets = false
-      for (let index = 0; index < count; index++) {
-        const state = next[kind * STATES + states[index]!]!
-        states[index] = state
-        for (let other = 0; other < index; other++) if (states[other] === state) meets = true
+      const code = text.charCodeAt(at)
+      const c = code < CODES ? code : OTHER
+      if (!(active & changes[c]!)) continue
+      const row = classes[c]! * STATES
+      active = 0
+      for (let i = 0; i < stateCount; i++) {
+        const end = next[row + ends[i]!]!
+        ends[i] = end
+        active |= 1 << end
       }
-      if (meets) {
-        for (let start = 0; start < stateCount; start++) ends[start] = states[origins[start]!]!
-        count = gatherStates()
+      // Once all paths agree, the single-state event loop is enough.
+      if (!(active & (active - 1))) {
+        ends.fill(findBrackets(text, at + 1, to, ends[0]!))
+        return
       }
     }
-    for (let start = 0; start < stateCount; start++) ends[start] = states[origins[start]!]!
   }
 
   function scan(text: string): Flow {
-    for (let state = 0; state < stateCount; state++) ends[state] = state
-    const firstBreak = text.indexOf('\n')
-    if (firstBreak !== -1 && !lineCrossing.some(marker => text.includes(marker))) {
-      run(text, 0, firstBreak + 1)
-      run(text, text.lastIndexOf('\n') + 1, text.length)
-    } else run(text, 0, text.length)
+    const first = text.indexOf('\n') + 1
+    const last = first && text.lastIndexOf('\n') + 1
+    for (let i = 0; i < stateCount; i++) ends[i] = i
+    if (last && resets) ends.set(newline)
+    else if (last) {
+      let from = 0
+      positions.fill(-1)
+      while (from < last) {
+        // Keep the next occurrence of each marker, including absence, so that
+        // many starts with no terminator cannot cause quadratic searches.
+        let at = last
+        for (let i = 0; i < positions.length; i++) {
+          if (positions[i]! < from) {
+            const found = text.indexOf(lineCrossing[i]!, from)
+            positions[i] = found < 0 ? last : found
+          }
+          at = Math.min(at, positions[i]!)
+        }
+        // The first character can complete a delimiter from the previous chunk.
+        // On marker-free lines everything else preserves its newline destination.
+        if (!from && at >= first) {
+          run(text, 0, 1)
+          run(text, first - 1, first)
+        }
+        if (at === last) break
+        const start = text.lastIndexOf('\n', at) + 1
+        // Read dense clusters in one pass, always stopping at a line boundary.
+        from =
+          text.indexOf('\n', from && at - from < 128 ? Math.min(last - 1, at + BLOCK_SIZE) : at) + 1
+        run(text, start, from)
+      }
+    }
+    run(text, last, text.length)
     return packFlow(ends)
   }
 
