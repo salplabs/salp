@@ -8,7 +8,10 @@ export interface SelectionRange {
 }
 
 export interface Selection {
-  /** Sorted, without overlaps, and never empty. */
+  /**
+   * Sorted, without overlaps, and never empty. Pass external ranges through
+   * {@link createSelection} first. Edits map these ranges in document order.
+   */
   readonly ranges: readonly SelectionRange[]
   /** Index of the range that the view follows. */
   readonly main: number
