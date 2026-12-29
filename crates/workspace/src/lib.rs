@@ -11,6 +11,9 @@ pub use merge::unified_diff;
 mod sources;
 pub use sources::WorkspaceSources;
 
+mod source_map;
+pub use source_map::SourceMap;
+
 mod snapshot;
 pub use snapshot::{ProjectChange, SourceContent, SourceSnapshot};
 

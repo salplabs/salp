@@ -65,36 +65,35 @@ impl SourceCapture {
             ..Self::default()
         };
         let mut states = Vec::with_capacity(entries.size_hint().0);
-        let sources = entries
-            .map(|(path, source, state)| {
-                match &source {
-                    SourceContent::Text(text) => {
-                        capture.inputs.set_lanes(
-                            &mut capture.db,
-                            path.as_str(),
-                            Some(text.clone()),
-                            None,
-                        );
-                    }
-                    SourceContent::Binary(_) => {
-                        capture.others.insert(
-                            path.clone(),
-                            Lanes {
-                                disk: Some(source.clone()),
-                                overlay: None,
-                            },
-                        );
-                    }
+        let sources = entries.map(|(path, source, state)| {
+            match &source {
+                SourceContent::Text(text) => {
+                    capture.inputs.set_lanes(
+                        &mut capture.db,
+                        path.as_str(),
+                        Some(text.clone()),
+                        None,
+                    );
                 }
-                states.push((path.clone(), state));
-                (path, source)
-            })
-            .collect();
+                SourceContent::Binary(_) => {
+                    capture.others.insert(
+                        path.clone(),
+                        Lanes {
+                            disk: Some(source.clone()),
+                            overlay: None,
+                        },
+                    );
+                }
+            }
+            states.push((path.clone(), state));
+            (path, source)
+        });
+        let snapshot = SourceSnapshot::from_entries(revision, sources);
         capture.replace_file_states(states.into_iter().collect());
         if revision != 0 {
             capture.publish_inventory(true);
         }
-        (capture, SourceSnapshot::new(revision, sources))
+        (capture, snapshot)
     }
 
     /// The build session's revision: it advances with every applied batch of
@@ -297,9 +296,8 @@ impl SourceCapture {
         let sources = self
             .all_lanes()
             .into_iter()
-            .filter_map(|(path, lanes)| Some((path, lanes.effective()?.clone())))
-            .collect();
-        SourceSnapshot::new(self.revision, sources)
+            .filter_map(|(path, lanes)| Some((path, lanes.effective()?.clone())));
+        SourceSnapshot::from_entries(self.revision, sources)
     }
 
     /// [`Self::snapshot`] of only `paths`.
@@ -309,9 +307,8 @@ impl SourceCapture {
     ) -> SourceSnapshot {
         let sources = paths
             .into_iter()
-            .filter_map(|path| Some((path.clone(), self.effective_source(path)?)))
-            .collect();
-        SourceSnapshot::new(self.revision, sources)
+            .filter_map(|path| Some((path.clone(), self.effective_source(path)?)));
+        SourceSnapshot::from_entries(self.revision, sources)
     }
 
     /// Apply one batch of changes as one revision and return the changed

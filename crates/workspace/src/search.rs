@@ -171,14 +171,15 @@ impl SearchMatcher {
         {
             use rayon::prelude::*;
             let found = sources
-                .par_iter()
-                .with_min_len(16)
+                .par_chunks(64)
                 // Threads that share a regex wait for each other's scratch space.
                 .map_init(
                     || self.pattern.clone(),
-                    |pattern, (path, source)| {
+                    |pattern, chunk| {
                         let mut matches = Vec::new();
-                        self.find_in_source(pattern, path, source, &check, &mut matches)?;
+                        for &(path, source) in chunk {
+                            self.find_in_source(pattern, path, source, &check, &mut matches)?;
+                        }
                         Ok(matches)
                     },
                 )

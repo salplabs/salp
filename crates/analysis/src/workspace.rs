@@ -67,7 +67,7 @@ impl WorkspaceSnapshot {
         snapshot: &SourceSnapshot,
     ) -> Self {
         let mut files = Vec::with_capacity(snapshot.sources().len());
-        for (path, content) in snapshot.sources() {
+        for (path, content) in snapshot.sources().iter() {
             match classify_workspace_path(path) {
                 WorkspacePathKind::Text => files.push(WorkspaceFileEntry {
                     bytes: None,

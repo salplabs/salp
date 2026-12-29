@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::SourceMap;
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{PathKey, PathMapExt};
+use salp_fs::PathKey;
 
 /// Immutable authored contents shared by snapshot consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,21 +130,38 @@ impl ProjectChange {
 #[derive(Debug, Clone)]
 pub struct SourceSnapshot {
     pub revision: u64,
-    sources: Arc<BTreeMap<PathKey, SourceContent>>,
+    sources: Arc<SourceMap>,
 }
 
 impl SourceSnapshot {
     pub fn new(revision: u64, sources: BTreeMap<PathKey, SourceContent>) -> Self {
-        Self {
+        Self::from_shared(
             revision,
-            sources: Arc::new(sources),
-        }
+            Arc::new(SourceMap::frozen(sources.into_iter().collect())),
+        )
     }
 
-    pub(crate) fn from_shared(
+    /// Build a one-shot snapshot without constructing an intermediate tree.
+    /// Later entries win for a duplicate key, as for BTreeMap collection.
+    pub fn from_entries(
         revision: u64,
-        sources: Arc<BTreeMap<PathKey, SourceContent>>,
+        entries: impl Iterator<Item = (PathKey, SourceContent)>,
     ) -> Self {
+        let mut rows = entries.collect::<Vec<_>>();
+        if !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            rows.dedup_by(|later, earlier| {
+                if later.0 != earlier.0 {
+                    return false;
+                }
+                std::mem::swap(later, earlier);
+                true
+            });
+        }
+        Self::from_shared(revision, Arc::new(SourceMap::frozen(rows)))
+    }
+
+    pub(crate) fn from_shared(revision: u64, sources: Arc<SourceMap>) -> Self {
         Self { revision, sources }
     }
 
@@ -159,7 +177,7 @@ impl SourceSnapshot {
         self.sources.get_path(path).map(SourceContent::bytes)
     }
 
-    pub fn sources(&self) -> &BTreeMap<PathKey, SourceContent> {
+    pub fn sources(&self) -> &SourceMap {
         &self.sources
     }
 }

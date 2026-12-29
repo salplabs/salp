@@ -433,7 +433,6 @@ impl NativeWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_fs::PathMapExt;
     use serde_json::json;
 
     struct Fixture(std::path::PathBuf);
