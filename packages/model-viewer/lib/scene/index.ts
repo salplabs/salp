@@ -4,6 +4,7 @@ export type {
   BedrockMaterialBinding,
   BedrockMaterialResolver,
   BedrockModelHit,
+  GeometryPool,
   GeometryChange
 } from './BedrockModelInstance'
 

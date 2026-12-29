@@ -66,25 +66,6 @@ export class EntityDrawList {
     if (this.refreshPose) obj.updatePose()
     const pose = obj.rig.matrices
     const materials = obj.material
-    if (
-      obj.packed?.active &&
-      obj.packed.geometry === geometry &&
-      obj.packed.index === index &&
-      index.version === 0 &&
-      geometry.groups.length === 1 &&
-      geometry.groups[0]!.start === 0 &&
-      geometry.groups[0]!.count === index.count &&
-      Array.isArray(materials)
-    ) {
-      const material = materials[geometry.groups[0]!.materialIndex ?? 0]
-      if (material?.visible) {
-        const m = obj.packed.mesh
-        m.poseVersion = obj.rig.version
-        m.stateVersion = obj.rig.stateVersion
-        this.add(obj, m, material as EntityTextureMaterial, 0, 36)
-      }
-      return
-    }
     let entry = this.meshes.get(obj)
     if (
       !entry ||
@@ -93,14 +74,16 @@ export class EntityDrawList {
       entry.mesh.pose !== pose
     ) {
       const mesh: EntityMesh = {
-        edits: this.editable
-          ? ([
-              geometry.getAttribute('position'),
-              geometry.getAttribute('normal'),
-              geometry.getAttribute('uv'),
-              index
-            ] as import('@salpland/scene').BufferAttribute[])
-          : undefined,
+        shared: obj.shared && pose.length === obj.rig.boneCount * 12,
+        edits:
+          this.editable && !obj.shared
+            ? ([
+                geometry.getAttribute('position'),
+                geometry.getAttribute('normal'),
+                geometry.getAttribute('uv'),
+                index
+              ] as import('@salpland/scene').BufferAttribute[])
+            : undefined,
         positions: geometry.getAttribute('position').array as Float32Array,
         normals: geometry.getAttribute('normal').array as Float32Array,
         uvs: geometry.getAttribute('uv').array as Float32Array,
@@ -113,7 +96,7 @@ export class EntityDrawList {
     }
     // A dense edit can replace the compiler's columns while retaining the
     // attribute objects, the index layout and the GPU allocation.
-    if (this.editable) {
+    if (this.editable && !obj.shared) {
       const live = entry.mesh.edits as import('@salpland/scene').BufferAttribute[]
       entry.mesh.positions = live[0]!.array as Float32Array
       entry.mesh.normals = live[1]!.array as Float32Array

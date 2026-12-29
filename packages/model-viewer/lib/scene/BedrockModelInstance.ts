@@ -1,4 +1,3 @@
-import { compileRig, packRig } from './packedRig'
 import { Skeleton } from './skeleton'
 import {
   Bone,
@@ -128,6 +127,21 @@ function appendUpdateRange(attribute: BufferAttribute, start: number, count: num
   ranges.splice(first, stop - first, { start, count: end - start })
 }
 
+type SharedGeometry = {
+  geometry: BufferGeometry
+  ranges: MaterialRanges<Material>
+  material: Material | Material[]
+  rayIndex: RigidMesh['rayIndex']
+  resolver: BedrockMaterialResolver
+  directional: boolean
+  refs: number
+  release(): void
+}
+
+/** Pass one map per scene for immutable sources and stable material bindings.
+ * Edits through the instance detach. Direct attribute writes require private geometry. */
+export type GeometryPool = Map<IGeoSchema | CompiledBedrockGeometry, SharedGeometry>
+
 /**
  * Scene adapter for the renderer-independent compiler output.
  *
@@ -138,6 +152,7 @@ function appendUpdateRange(attribute: BufferAttribute, start: number, count: num
  * bone writes one texel instead of rebuilding meshes.
  */
 export class BedrockModelInstance {
+  private shared?: SharedGeometry
   readonly root: Group
   private compiled: CompiledBedrockGeometry
   private resolver: BedrockMaterialResolver
@@ -171,17 +186,65 @@ export class BedrockModelInstance {
     source: IGeoSchema | CompiledBedrockGeometry,
     resolver: BedrockMaterialResolver = defaultResolver,
     /** The resolver reads face directions, so faces of one instance may differ. */
-    private readonly bindByDirection = false
+    private readonly bindByDirection = false,
+    pool?: GeometryPool
   ) {
     this.resolver = resolver
-    this.compiled = isCompiledGeometry(source) ? source : compileRig(source)
+    const entry = pool?.get(source)
+    const template =
+      entry?.resolver === resolver && entry.directional === bindByDirection ? entry : undefined
+    this.compiled =
+      template?.ranges.compiled ??
+      (isCompiledGeometry(source) ? source : compileBedrockGeometry(source))
     this.hiddenBoneIndices = new Uint8Array(this.compiled.bones.length)
     this.root =
       this.compiled.bones.length >= 128 ? new Skeleton(this.compiled.bones.length) : new Group()
     this.root.name = isCompiledGeometry(source)
       ? 'bedrock-model'
       : (source.description?.identifier ?? 'bedrock-model')
-    this.rebuild(false, !isCompiledGeometry(source))
+    if (template) {
+      this.setupSkeleton()
+      this.geometry = template.geometry
+      this.ranges = template.ranges
+      this.mesh = new RigidMesh(template.geometry, template.material, this.rig!)
+      this.mesh.rayIndex = template.rayIndex
+      this.mesh.name = '#bedrock-model'
+      this.root.add(this.mesh)
+      this.shared = template
+      template.refs++
+    } else {
+      this.rebuild()
+      if (pool && !entry) {
+        const geometry = this.geometry!
+        const value: SharedGeometry = {
+          geometry,
+          ranges: this.ranges!,
+          material: this.mesh!.material,
+          rayIndex: this.mesh!.rayIndex,
+          resolver,
+          directional: bindByDirection,
+          refs: 1,
+          release() {
+            if (--value.refs === 0) {
+              pool.delete(source)
+              geometry.dispose()
+            }
+          }
+        }
+        pool.set(source, value)
+        this.shared = value
+      }
+    }
+    if (this.shared) this.mesh!.shared = true
+  }
+
+  private detach() {
+    if (!this.shared) return
+    this.compiled = structuredClone(this.compiled)
+    this.shared.release()
+    this.shared = undefined
+    this.mesh!.shared = false
+    this.buildMesh(this.mesh)
   }
 
   get data(): CompiledBedrockGeometry {
@@ -333,8 +396,9 @@ export class BedrockModelInstance {
   }
 
   setMaterialResolver(resolver: BedrockMaterialResolver) {
+    this.detach()
     this.resolver = resolver
-    this.rebuild(true, false)
+    this.rebuild(true)
   }
 
   /**
@@ -343,6 +407,7 @@ export class BedrockModelInstance {
    * ranges' materials are swapped.
    */
   refreshMaterials(changedElements?: readonly number[]) {
+    this.detach()
     const ranges = this.ranges
     if (!ranges) return
     let faces: number[] | undefined
@@ -392,6 +457,7 @@ export class BedrockModelInstance {
     locatorsOnly?: boolean
   } {
     if (this.disposed) return { rebuilt: false }
+    this.detach()
     if (
       _changes.length &&
       _changes.every(change => change.kind === 'locator') &&
@@ -796,12 +862,12 @@ export class BedrockModelInstance {
     this.rig.update()
   }
 
-  private rebuild(preserveMesh = false, owned = true) {
+  private rebuild(preserveMesh = false) {
     if (this.disposed) return
     const mesh = preserveMesh ? this.mesh : null
     this.clearRuntime()
     this.setupSkeleton()
-    this.buildMesh(mesh, owned)
+    this.buildMesh(mesh)
   }
 
   /** The element/face layout survives UV edits and material repartitions. */
@@ -819,28 +885,25 @@ export class BedrockModelInstance {
   }
 
   /** Build the one geometry and mesh, reusing `mesh` across topology rebuilds. */
-  private buildMesh(mesh: RigidMesh | null, owned: boolean) {
+  private buildMesh(mesh: RigidMesh | null) {
     const geometry = new BufferGeometry()
-    const packed = owned ? packRig(this.compiled, geometry, this.rig!) : undefined
-    if (!packed) {
-      geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
-      geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
-      geometry.setAttribute('uv', new BufferAttribute(normalizedUvs(this.compiled), 2))
-      geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
-    }
+    geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
+    geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
+    geometry.setAttribute('uv', new BufferAttribute(normalizedUvs(this.compiled), 2))
+    geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
     // Same-topology edits replace `compiled` without rebuilding the ranges;
     // the resolver must see the current one (its UVs decide translucency).
+    const resolve = this.resolver
     const ranges = new MaterialRanges<Material>(
       this.compiled,
-      face => this.resolver(this.materialInstance(face), face, this.compiled),
+      (face, data) =>
+        resolve(data.materialInstances[data.faces.material[face]!] ?? null, face, data),
       this.bindByDirection
     )
     geometry.setIndex(new BufferAttribute(ranges.indices, 1))
     this.geometry = geometry
     this.ranges = ranges
     this.mesh = mesh ?? new RigidMesh(geometry, [], this.rig!)
-    if (packed) packed.index = geometry.index
-    this.mesh.packed = packed
     this.mesh.geometry = geometry
     this.mesh.rig = this.rig!
     this.mesh.rayIndex = buildElementRayIndex(
@@ -857,7 +920,10 @@ export class BedrockModelInstance {
     this.geometryBounds = undefined
     this.localGeometryEligible = undefined
     this.mesh?.removeFromParent()
-    this.geometry?.dispose()
+    if (this.shared) {
+      this.shared.release()
+      this.shared = undefined
+    } else this.geometry?.dispose()
     this.mesh = null
     this.geometry = null
     this.ranges = null

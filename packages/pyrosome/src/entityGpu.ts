@@ -33,17 +33,19 @@ struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:ve
 @group(0) @binding(7) var layer2:texture_2d<f32>;
 @group(0) @binding(8) var layer3:texture_2d<f32>;
 fn flag(bit:u32)->bool{return (u32(u.options.x)&bit)!=0u;}
+fn matrix(i:u32)->mat4x4f{return mat4x4f(pose[i],pose[i+1],pose[i+2],pose[i+3]);}
 struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) shade:f32,@location(2) depth:f32}
 @vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) origin:vec3f,@location(3) offset:vec4f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
- let point=origin+offset.xyz;
- let bone=select((bones[id>>1u]>>((id&1u)*16u))&65535u,u32(-offset.w-1.),offset.w<0.);
+ var point=origin+offset.xyz;var clip=u.clip;var world=u.world;
+ var bone=select((bones[id>>1u]>>((id&1u)*16u))&65535u,u32(-offset.w-1.),offset.w<0.);
+ if(offset.w>0.){point=origin;bone+=u32(offset.w)-1u;clip=matrix(u32(offset.x));world=matrix(u32(offset.x)+4u);}
  let i=bone*3u;
  let a=pose[i];let b=pose[i+1u];let c=pose[i+2u];
  let basis=mat3x3f(a.xyz,b.xyz,c.xyz);
- let n=normalize((u.world*vec4f(basis*normal,0.)).xyz);
+ let n=normalize((world*vec4f(basis*normal,0.)).xyz);
  let shade=select(1.,0.75+n.y*0.25-0.15*n.x*n.x+0.05*n.z*n.z,flag(1u));
  let tex=vec2f(uv.x,1.-uv.y)*u.anim.zw+u.anim.xy;
- var p=u.clip*vec4f(basis*point+vec3f(a.w,b.w,c.w),1.);
+ var p=clip*vec4f(basis*point+vec3f(a.w,b.w,c.w),1.);
  p.z=(p.z+p.w)*0.5;
  if((visible[bone>>2u]&(255u<<((bone&3u)*8u)))==0u){p=vec4f(0.,0.,-2.,1.);}
  return Out(p,tex,shade,u.light.w-(basis*point+vec3f(a.w,b.w,c.w)).y);
@@ -354,7 +356,13 @@ export async function gpuEntity(
           pass.setVertexBuffer(3, b.offsets ?? zero)
           pass.setIndexBuffer(b.index, 'uint32')
         }
-        pass.drawIndexed(item.count, m.instances ? m.instances.length / 4 : 1, item.first)
+        pass.drawIndexed(
+          item.count,
+          item.instanceCount ?? (m.instances ? m.instances.length / 4 : 1),
+          item.first,
+          0,
+          item.startInstance ?? 0
+        )
       }
       if (ground && matrix) {
         grid ??= gpuGround(device, format, samples)

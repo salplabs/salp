@@ -1,3 +1,4 @@
+import { SharedRigs } from './sharedRigs'
 import type { EntityDraw, EntityMesh } from '@salpland/pyrosome/entity'
 
 // Keep the original rigid vertices. Only bone and vertex indices need rebasing.
@@ -13,15 +14,14 @@ function eligible(draw: EntityDraw) {
     draw.mesh.pose.length === 12 &&
     draw.mesh.visibility.length === 1 &&
     draw.mesh.bones.length <= 2048 &&
-    (!!draw.mesh.edits || !!draw.mesh.instances)
+    !!draw.mesh.edits &&
+    !draw.mesh.shared
   )
 }
 
 function compatible(a: EntityDraw, b: EntityDraw) {
   if (
     !eligible(b) ||
-    !!a.mesh.instances !== !!b.mesh.instances ||
-    (a.mesh.instances && a.mesh.positions !== b.mesh.positions) ||
     a.cull !== b.cull ||
     a.mirrored !== b.mirrored ||
     a.images.length !== b.images.length
@@ -37,17 +37,6 @@ function compatible(a: EntityDraw, b: EntityDraw) {
 // uploaded float32 translations reproduces every authored vertex exactly.
 function repeated(members: EntityMesh[], vertices: number) {
   const first = members[0]!
-  if (first.instances) {
-    const data = new Float32Array(members.reduce((n, m) => n + m.instances!.length, 0))
-    let start = 0
-    for (let i = 0; i < members.length; i++) {
-      const src = members[i]!.instances!
-      data.set(src, start)
-      for (let j = start + 3; j < start + src.length; j += 4) data[j] = -1 - i
-      start += src.length
-    }
-    return data
-  }
   if (vertices % 24 || first.bones.length < 24) return
   const offsets = new Float32Array(vertices / 6)
   let dst = 0
@@ -141,13 +130,16 @@ function matches(page: Page, list: readonly EntityDraw[], start: number, end: nu
 /** Preserve draw order, including coplanar faces. A different clip transform,
  * material, pipeline or translucent pass ends a run, even for identical meshes. */
 export class RigBatches {
+  private shared = new SharedRigs()
   private pages: Page[] = []
   private draws: EntityDraw[] = []
   collect(list: readonly EntityDraw[]) {
+    let pooled = false
     let used = 0,
       count = 0
     for (let i = 0; i < list.length;) {
       const first = list[i]!
+      if (first.mesh.shared) pooled = true
       let end = i + 1
       if (eligible(first))
         while (end < list.length && end - i < PAGE && compatible(first, list[end]!)) end++
@@ -181,6 +173,8 @@ export class RigBatches {
     }
     this.pages.length = used
     this.draws.length = count
+    if (pooled) return this.shared.collect(this.draws)
+    this.shared.clear()
     return this.draws
   }
 }

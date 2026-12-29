@@ -391,8 +391,7 @@ export function compileBedrockGeometry(
 export function compileTables(
   source: IGeoSchema,
   options: CompileGeometryOptions,
-  boxes?: BoxTransfer,
-  scratch?: Pick<CompiledBedrockGeometry, 'positions' | 'normals' | 'uvs' | 'boneIndices'>
+  boxes?: BoxTransfer
 ): CompiledBedrockGeometry {
   const diagnostics: CompilerDiagnostic[] = []
   const fallback = options.fallbackTextureSize ?? [16, 16]
@@ -444,13 +443,10 @@ export function compileTables(
   const vertexCapacity = cubeCount * 24 + polygonCount * 4
   const faceCapacity = cubeCount * 6 + polygonCount
   const elementCapacity = cubeCount + polyMeshCount
-  // A compacted rig can surrender its private staging columns to the next
-  // compile. Never reuse partial capacity or expose a tail from an older rig.
-  const reuse = scratch?.boneIndices.length === vertexCapacity ? scratch : undefined
-  const positions = reuse?.positions ?? new Float32Array(vertexCapacity * 3)
-  const normals = reuse?.normals ?? new Float32Array(vertexCapacity * 3)
-  const uvs = reuse?.uvs ?? new Float32Array(vertexCapacity * 2)
-  const boneIndices = reuse?.boneIndices ?? new Uint16Array(vertexCapacity)
+  const positions = new Float32Array(vertexCapacity * 3)
+  const normals = new Float32Array(vertexCapacity * 3)
+  const uvs = new Float32Array(vertexCapacity * 2)
+  const boneIndices = new Uint16Array(vertexCapacity)
   const indices = new Uint32Array(cubeCount * 36 + polygonCount * 6)
   const faces: CompiledFaces = {
     count: 0,

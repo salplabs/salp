@@ -24,17 +24,21 @@ out vec2 tex;
 out float shade;
 out float depth;
 ivec2 slot(int i){return ivec2(i&4095,i>>12);}
+vec4 row(int i){return texelFetch(pose,slot(i),0);}
+mat4 matrix(int i){return mat4(row(i),row(i+1),row(i+2),row(i+3));}
 void main(){
+ mat4 view=clip,model=world;
  vec3 point=origin+offset.xyz;
  uint bone=offset.w<0.?uint(-offset.w-1.):joint;
+ if(offset.w>0.){point=origin;bone+=uint(offset.w)-1u;view=matrix(int(offset.x));model=matrix(int(offset.x)+4);}
  int i=int(bone)*3;
- vec4 a=texelFetch(pose,slot(i),0),b=texelFetch(pose,slot(i+1),0),c=texelFetch(pose,slot(i+2),0);
+ vec4 a=row(i),b=row(i+1),c=row(i+2);
  mat3 basis=mat3(a.xyz,b.xyz,c.xyz);
- vec3 n=normalize(mat3(world)*basis*normal);
+ vec3 n=normalize(mat3(model)*basis*normal);
  shade=flag(1)?0.75+n.y*0.25-0.15*n.x*n.x+0.05*n.z*n.z:1.;
  tex=vec2(uv.x,1.-uv.y)*anim.zw+anim.xy;
  depth=light.w-(basis*point+vec3(a.w,b.w,c.w)).y;
- gl_Position=texelFetch(visible,slot(int(bone)),0).r>0.?clip*vec4(basis*point+vec3(a.w,b.w,c.w),1.):vec4(0.,0.,-2.,1.);
+ gl_Position=texelFetch(visible,slot(int(bone)),0).r>0.?view*vec4(basis*point+vec3(a.w,b.w,c.w),1.):vec4(0.,0.,-2.,1.);
 }`
 const fragment = `#version 300 es
 precision highp float;
@@ -293,13 +297,17 @@ export function glEntity(
         if (item.cull) gl.enable(gl.CULL_FACE)
         else gl.disable(gl.CULL_FACE)
         gl.frontFace(item.mirrored ? gl.CW : gl.CCW)
+        if (item.startInstance !== undefined) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, meshes.get(m)!.buffers[5]!)
+          gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, item.startInstance * 16)
+        }
         if (m.instances)
           gl.drawElementsInstanced(
             gl.TRIANGLES,
             item.count,
             gl.UNSIGNED_INT,
             item.first * 4,
-            m.instances.length / 4
+            item.instanceCount ?? m.instances.length / 4
           )
         else gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, item.first * 4)
       }
