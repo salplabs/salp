@@ -101,13 +101,15 @@ export async function createVoxelRenderer(options: {
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
 }) {
-  const [three, pass] = await Promise.all([
+  const [three, initial] = await Promise.all([
     import('~/shared/preview/scenePrimitives'),
-    openWorld(options.canvas)
+    openWorld(options.canvas, lost)
   ])
+  let pass = initial
+  let recovering = false
   const guides = new GuideList()
   const atlas: VoxelAtlas = createVoxelAtlas(three, pass.maxLayers)
-  const voxelTerrain = createVoxelTerrain(three, pass, atlas)
+  let voxelTerrain = createVoxelTerrain(three, pass, atlas)
   const perspective = new three.PerspectiveCamera(70, 1, 0.05, 6000)
   perspective.rotation.order = 'YXZ'
   const orthographic = new three.OrthographicCamera(-10, 10, 10, -10, -5000, 5000)
@@ -449,6 +451,42 @@ export async function createVoxelRenderer(options: {
     voxelTerrain.remove(entry.upload.key, { fade })
   }
 
+  // Region uploads and the decoded atlas are CPU-owned. While a replacement
+  // device opens, apply edits to this same map and upload only its latest state.
+  function lost(event?: Event) {
+    if (disposed || recovering) return
+    event?.preventDefault()
+    recovering = true
+    if (animationHandle !== null) cancelAnimationFrame(animationHandle)
+    animationHandle = null
+    frameRequested = false
+    lastFrame = 0
+    for (const entry of regions.values()) {
+      if (entry.models) releaseModels(entry.models)
+      entry.models = undefined
+    }
+    voxelTerrain.dispose()
+    guides.dispose()
+    pass.dispose()
+    if (event) options.canvas.addEventListener('webglcontextrestored', restore, { once: true })
+    else restore()
+  }
+  function restore() {
+    void openWorld(options.canvas, lost)
+      .then(next => {
+        if (disposed) {
+          next.dispose()
+          return
+        }
+        pass = next
+        voxelTerrain = createVoxelTerrain(three, pass, atlas)
+        recovering = false
+        for (const entry of regions.values()) buildRegion(entry.upload, entry)
+        requestRender()
+      })
+      .catch(error => console.error('Could not restore the world viewport', error))
+  }
+
   function clearModelCache() {
     runs.reset(0)
     compiledModels.clear()
@@ -464,6 +502,10 @@ export async function createVoxelRenderer(options: {
       if (previous) removeRegion(upload.key, { fade: upload.fade })
       return
     }
+    if (recovering) {
+      regions.set(upload.key, { upload })
+      return
+    }
     regions.set(upload.key, buildRegion(upload, previous))
     requestRender()
   }
@@ -472,7 +514,7 @@ export async function createVoxelRenderer(options: {
   function removeRegion(key: string, options: { fade?: boolean } = {}) {
     const entry = regions.get(key)
     if (!entry) return
-    disposeRegion(entry, options.fade === true)
+    if (!recovering) disposeRegion(entry, options.fade === true)
     regions.delete(key)
     requestRender()
   }
@@ -646,13 +688,15 @@ export async function createVoxelRenderer(options: {
   }
 
   function requestRender() {
-    if (disposed || frameRequested) return
+    if (disposed || recovering || frameRequested) return
     frameRequested = true
     animationHandle = requestAnimationFrame(renderFrame)
   }
 
   function dispose() {
+    if (disposed) return
     disposed = true
+    if (recovering) options.canvas.removeEventListener('webglcontextrestored', restore)
     if (animationHandle !== null) cancelAnimationFrame(animationHandle)
     if (atlasFlushTimer !== null) clearTimeout(atlasFlushTimer)
     atlasFlushTimer = null
@@ -665,10 +709,12 @@ export async function createVoxelRenderer(options: {
       for (const entry of Array.isArray(material) ? material : material ? [material] : [])
         entry.dispose()
     })
-    voxelTerrain.dispose()
+    if (!recovering) {
+      voxelTerrain.dispose()
+      guides.dispose()
+      pass.dispose()
+    }
     atlas.dispose()
-    guides.dispose()
-    pass.dispose()
   }
 
   return {

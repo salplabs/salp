@@ -199,7 +199,11 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
   }
 }
 const programs = new WeakMap<GPUDevice, ReturnType<typeof compile>>()
-export async function gpuWorld(canvas: HTMLCanvasElement, uv: string): Promise<WorldPass | null> {
+export async function gpuWorld(
+  canvas: HTMLCanvasElement,
+  uv: string,
+  lost?: () => void
+): Promise<WorldPass | null> {
   const connection = await acquireDevice()
   if (!connection) return null
   const { device, format } = connection
@@ -312,6 +316,7 @@ export async function gpuWorld(canvas: HTMLCanvasElement, uv: string): Promise<W
   function use(mode: number) {
     if (current !== mode) pass.setPipeline(pipelines[(current = mode)]!)
   }
+  if (lost) connection.listeners.add(lost)
   return {
     maxLayers: device.limits.maxTextureArrayLayers,
     primitive: input => gpuPrimitive(device, format, () => pass, input),
@@ -401,6 +406,7 @@ export async function gpuWorld(canvas: HTMLCanvasElement, uv: string): Promise<W
       target.end(pass)
     },
     dispose() {
+      if (lost) connection.listeners.delete(lost)
       target.dispose()
       for (const page of pages) page?.buffer.destroy()
       for (const b of [uniform, origins, colors, table]) b.destroy()

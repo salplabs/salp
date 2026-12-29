@@ -4,13 +4,17 @@ The goal is to make editing and movement feel immediate at 120 Hz, reduce reside
 
 ## Implementation checkpoint
 
-Pyrosome owns the native WebGPU and WebGL2 backends. Run `pnpm -C packages/pyrosome size` to enforce a strict limit below 42,000 gzip bytes. The test minifies every public entry together, preserves exports and sums independently compressed output files, including lazy chunks and fallback code. The current build is 79,031 bytes minified and 35,459 gzip bytes. This budget excludes host code, model compilation, animation, simulation and Three.js adapters. The standalone Actions report enforces 1,536 KiB raw and 460 KiB gzip for its complete script. With release WASM, `visuals.js` fell from 1,984,732 to 1,524,969 bytes and from 566,800 to 460,432 gzip bytes (18.8% smaller compressed). Both comparisons use Node's default `gzipSync` settings. Vite's printed gzip estimate uses different settings.
+Pyrosome owns the native WebGPU and WebGL2 backends. Run `pnpm -C packages/pyrosome size` to enforce a strict limit below 42,000 gzip bytes. The test minifies every public entry together, preserves exports and sums independently compressed output files, including lazy chunks and fallback code. The current build is 79,180 bytes minified and 35,523 gzip bytes. This budget excludes host code, model compilation, animation, simulation and Three.js adapters. The standalone Actions report enforces 1,536 KiB raw and 460 KiB gzip for its complete script. With release WASM, `visuals.js` fell from 1,984,732 to 1,524,969 bytes and from 566,800 to 460,432 gzip bytes (18.8% smaller compressed). Both comparisons use Node's default `gzipSync` settings. Vite's printed gzip estimate uses different settings.
 
 Pyrosome draws Model Studio, items, voxel worlds, particles, gallery cards, agent captures, variant thumbnails, feature model previews, texture sets, block model icons, landing page scenes and Actions previews. Gallery playback is capped at 30 Hz. Model Studio follows display refresh when active. Its variant grid shares an offscreen surface and copies each frame directly into a canvas.
 
 World rendering keeps the packed terrain records from the mesher. WebGPU reads them from storage buffers and dispatches mip generation once per level across all newly uploaded layers. WebGL2 uses integer textures and multi-draw where available. Repeated models share one 28-byte-per-vertex shape across regions. A dense draw list owns the active batches. Cell edits upload the changed range. Small runs share a single merged shape per region.
 
-Three.js still supplies host math, controls, scene hierarchies, materials and texture containers. The offline Pegea hero generator uses its renderer. Removing those dependencies, checking the result against Bedrock references and validating device loss recovery across surfaces remain open.
+At `b0ff143`, dynamic namespace imports retained the entire Three.js WebGL renderer. Restricting them to scene primitives and adding model viewport recovery in `7202ac5` reduced the sum of IDE JavaScript chunks from 9,442,402 to 8,870,331 bytes. Independently compressed chunks went from 3,048,175 to 2,908,821 bytes. These totals cover all emitted JavaScript, including lazy routes. The IDE build rejects the legacy renderer if it returns.
+
+Model and voxel viewports rebuild GPU resources after device loss. Forced loss in Chrome for Testing preserved the model center pixel with antialiasing on and off and the voxel fixture's visible pixel count on WebGPU and WebGL2. During recovery the world retains the most recent region uploads, including replacements and removals.
+
+Three.js still supplies host math, controls, scene hierarchies, materials and texture containers. The offline Pegea hero generator uses its renderer. Removing those dependencies and checking the result against Bedrock references remain open. The recovery fixtures do not cover every host.
 
 ### From text edit to preview
 

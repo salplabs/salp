@@ -43,14 +43,19 @@ const shape = vi.fn(() => ({
   })),
   dispose: vi.fn()
 }))
+let loseDevice: () => void
+const releasePass = vi.fn()
 vi.mock('@salpland/pyrosome/world', async importOriginal => ({
   ...(await importOriginal<typeof import('@salpland/pyrosome/world')>()),
-  openWorld: async () => ({
-    maxLayers: 4,
-    shape,
-    end() {},
-    dispose() {}
-  })
+  openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
+    loseDevice = lost
+    return {
+      maxLayers: 4,
+      shape,
+      end() {},
+      dispose: releasePass
+    }
+  }
 }))
 
 const stone = { name: 'minecraft:stone', states: {}, version: 1 }
@@ -145,6 +150,7 @@ describe('voxel renderer model batching', () => {
   afterEach(() => {
     renderer?.dispose()
     shape.mockClear()
+    releasePass.mockClear()
     renderer = undefined
     terrainCalls.sections.clear()
     terrainCalls.removed.length = 0
@@ -153,7 +159,7 @@ describe('voxel renderer model batching', () => {
 
   async function create() {
     renderer = await createVoxelRenderer({
-      canvas: {} as HTMLCanvasElement,
+      canvas: new EventTarget() as HTMLCanvasElement,
       textures: {
         load: async () => null,
         loadModel: async () => null
@@ -162,6 +168,31 @@ describe('voxel renderer model batching', () => {
     })
     return renderer
   }
+
+  it('restores only the latest uploads when edits arrive during device replacement', async () => {
+    const render = await create()
+    render.setRegion(upload('removed'))
+    render.setRegion(upload('changed'))
+    loseDevice()
+    render.removeRegion('removed')
+    render.setRegion(upload('changed', 17))
+    expect(shape).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(releasePass).toHaveBeenCalledOnce()
+    expect(shape).toHaveBeenCalledTimes(2)
+    expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledOnce()
+    expect(shape.mock.results[1]!.value.instances).toHaveBeenCalledWith(32, 64, -16, 17)
+    expect(render.regionKeys()).toEqual(['changed'])
+  })
+  it('releases the replacement pass if the viewport closes during recovery', async () => {
+    const render = await create()
+    render.setRegion(upload('closing'))
+    loseDevice()
+    render.dispose()
+    await Promise.resolve()
+    expect(shape).toHaveBeenCalledOnce()
+    expect(releasePass).toHaveBeenCalledTimes(2)
+  })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {
     const rect = vi.fn(() => ({ left: 10, top: 20, width: 200, height: 200 }))
@@ -187,7 +218,7 @@ describe('voxel renderer model batching', () => {
     const stats = vi.fn()
     let active = true
     renderer = await createVoxelRenderer({
-      canvas: {} as HTMLCanvasElement,
+      canvas: new EventTarget() as HTMLCanvasElement,
       textures: {} as BlockTextureStore,
       onFrame: () => active,
       onStats: stats

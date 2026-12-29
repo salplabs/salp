@@ -197,7 +197,11 @@ void main(){
  vec4 view=uView*vec4(vec3(uOrigin-uCameraBlock)-uCameraFraction+cell+point/16.,1.);
  vFogDepth=-view.z;gl_Position=uProjection*view;
 }`
-export function glWorld(canvas: HTMLCanvasElement, uv: string): WorldPass {
+export function glWorld(
+  canvas: HTMLCanvasElement,
+  uv: string,
+  lost?: (event: Event) => void
+): WorldPass {
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     antialias: true,
@@ -386,6 +390,7 @@ export function glWorld(canvas: HTMLCanvasElement, uv: string): WorldPass {
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+  if (lost) canvas.addEventListener('webglcontextlost', lost)
   return {
     maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
     primitive: helpers.create,
@@ -506,6 +511,7 @@ export function glWorld(canvas: HTMLCanvasElement, uv: string): WorldPass {
       gl.bindVertexArray(null)
     },
     dispose() {
+      if (lost) canvas.removeEventListener('webglcontextlost', lost)
       helpers.dispose()
       for (const p of programs) gl.deleteProgram(p.p)
       for (const t of [...pages, origin, atlas, table, colors]) gl.deleteTexture(t)
