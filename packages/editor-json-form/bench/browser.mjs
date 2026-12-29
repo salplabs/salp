@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { median, openBrowser, pause, servePage } from '../../pegea/bench/openBrowser.mjs'
+import { median, openBrowser, pause, servePage } from '../../pegea/bench/chromium.mjs'
 
 /**
  * Measures the form in a real browser without a window. Times are what the page's main thread works

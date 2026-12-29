@@ -74,8 +74,7 @@ describe('editor action adapters', () => {
         session: session({}, 'document', null),
         activeTab: { kind: 'json-form', path: 'test.json' } as never,
         pane: {
-          capabilities: { jsonForm: capabilities },
-          panels: { toggle: (id: string) => calls.push(`panel:${id}`) }
+          capabilities: { jsonForm: capabilities }
         } as never
       },
       jsonFormActionAdapter.getState({})
@@ -89,14 +88,9 @@ describe('editor action adapters', () => {
     const actions = flattenActionGroups(groups)
     const problems = actions.find(action => action.id === 'jsonForm.nextProblem')!
     expect(typeof problems.badge === 'function' ? problems.badge() : problems.badge).toBe(2)
-    for (const id of [
-      'jsonForm.nextProblem',
-      'jsonForm.showAllOptional',
-      'jsonForm.panel.outline',
-      'jsonForm.openSource'
-    ])
+    for (const id of ['jsonForm.nextProblem', 'jsonForm.showAllOptional', 'jsonForm.openSource'])
       actions.find(action => action.id === id)!.run?.()
-    expect(calls).toEqual(['problem', 'optional', 'panel:outline', 'code'])
+    expect(calls).toEqual(['problem', 'optional', 'code'])
   })
 
   it('round-trips the complete Flow pane state through the action adapter', () => {

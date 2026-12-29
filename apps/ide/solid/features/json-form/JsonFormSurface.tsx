@@ -1,0 +1,33 @@
+import { onSettled } from 'solid-js'
+import { ContextMenu } from '@salpland/ui'
+import type { JsonForm } from '../../../app/features/json-form/jsonForm'
+
+/** Puts a form on the page. It draws itself, and only its menu is a component. */
+export function JsonFormSurface(props: {
+  json: JsonForm
+  label?: string
+  /** As high as its rows, up to what there is room for. */
+  isFitted?: boolean
+  class?: string
+}) {
+  const { json } = props
+  let parent!: HTMLDivElement
+  onSettled(() => {
+    const { element } = json.view
+    if (props.label) element.setAttribute('aria-label', props.label)
+    element.classList.toggle('form-fitted', !!props.isFitted)
+    if (!element.parentElement) parent.append(element)
+    json.view.flush()
+  })
+  return (
+    <ContextMenu
+      groups={json.menuItems.value}
+      ariaLabel="Setting actions"
+      returnFocus={() => json.view.element}
+      triggerClass={`flex min-h-0 min-w-0 flex-col ${props.class ?? ''}`}
+      triggerTabIndex={-1}
+    >
+      <div ref={parent} class="flex min-h-0 min-w-0 flex-1 flex-col" />
+    </ContextMenu>
+  )
+}

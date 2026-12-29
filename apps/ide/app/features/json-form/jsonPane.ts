@@ -1,0 +1,302 @@
+import type { FormCommand } from '@salpland/editor-json-form/view'
+import { canRun, run } from '@salpland/editor-json-form/view'
+import type { FormIssue } from '@salpland/editor-json-form'
+import { NONE } from '@salpland/json-source/tape'
+import { Text } from '@salpland/pegea/document'
+import { Cell } from '~/utils/cell'
+import type { CodeEditorInput } from '~/workbench/codeEditor/types'
+import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import type { FormServer } from './formSchemas'
+import { JsonForm } from './jsonForm'
+import { jsonFormViewState, type JsonFormViewState } from './jsonFormViewState'
+import { TransformerFile } from './transformerFile'
+
+export interface JsonPaneOptions {
+  readonly identity: string
+  readonly filePath: string
+  readonly source: DocumentResource<unknown>
+  readonly viewState?: Record<string, unknown>
+  codeOptions?(): Partial<CodeEditorInput>
+  commandForKey?(event: KeyboardEvent): FormCommand | undefined
+  openSource?(position: SourcePosition): void
+  saveState?(state: JsonFormViewState): void
+}
+
+/** A page of a phone: the group that it shows, and whether there is one around it. */
+export interface JsonPage {
+  readonly title: string
+  readonly isAtTop: boolean
+}
+
+interface Shown {
+  readonly query: string
+  readonly showsAll: boolean
+  readonly showsKeys: boolean
+}
+
+/** Below this width, names and values have no room next to a tree. */
+const NARROW = 600
+
+/** One open Visual Editor: the form of a file, and what the bars around it show and do. */
+export class JsonPane {
+  readonly json: JsonForm
+  readonly transformers: TransformerFile
+  readonly page = new Cell<JsonPage>({ title: '', isAtTop: true })
+  readonly shown: Cell<Shown>
+  readonly isBroken = new Cell(false)
+  /** The line that cannot be read, counted from 1. */
+  readonly brokenLine = new Cell(0)
+  readonly isEmpty = new Cell(false)
+  readonly isReadonly = new Cell(false)
+  readonly isPhone = new Cell(false)
+  readonly isWaiting = new Cell(false)
+  readonly problems = new Cell<readonly FormIssue[]>([])
+  readonly canUndo = new Cell(false)
+  readonly canRedo = new Cell(false)
+
+  private readonly finger = window.matchMedia('(pointer: coarse)')
+  private readonly stops: (() => void)[] = []
+  private readonly size: ResizeObserver | undefined
+  private width = 0
+  private readonly scroll: number
+  private isDisposed = false
+
+  constructor(private readonly options: JsonPaneOptions) {
+    const { source, filePath, identity, codeOptions, commandForKey } = options
+    const state = jsonFormViewState(options.viewState)
+    this.json = new JsonForm(source.document, {
+      filePath,
+      identity,
+      codeOptions,
+      commandForKey,
+      open: state.open ?? undefined,
+      page: state.page,
+      showsAll: state.showAllOptional
+    })
+    const { form, view, schemas } = this.json
+    this.transformers = new TransformerFile(form)
+    this.shown = new Cell<Shown>({
+      query: state.query,
+      showsAll: state.showAllOptional,
+      showsKeys: state.showKeys
+    })
+    this.scroll = state.scroll
+    view.showsKeys = state.showKeys
+    if (state.query) form.setQuery(state.query)
+    if (state.active !== null) form.activate(form.rows.of(form.tape.find(state.active)))
+    view.element.setAttribute('aria-label', 'Settings')
+
+    this.json.onMoved = this.onMoved
+    schemas.onIssues = this.readProblems
+    schemas.onWaiting = isWaiting => this.isWaiting.set(isWaiting)
+    this.stops.push(form.subscribe(this.onForm))
+    this.finger.addEventListener('change', this.layOut)
+    if (typeof ResizeObserver !== 'undefined') {
+      this.size = new ResizeObserver(([entry]) => {
+        this.width = entry!.contentRect.width
+        this.layOut()
+      })
+      this.size.observe(view.element)
+    }
+    this.layOut()
+    this.onForm()
+  }
+
+  /** The form is on the page now, and goes back to where it was. */
+  restoreScroll(): void {
+    this.json.view.element.scrollTop = this.scroll
+  }
+
+  connect(server: FormServer): void {
+    this.json.schemas.connect(server)
+    this.transformers.connect(server.connection, server.uri)
+  }
+
+  setReadonly(isReadonly: boolean): void {
+    this.isReadonly.set(isReadonly)
+    this.json.setReadonly(isReadonly)
+  }
+
+  private readonly layOut = (): void => {
+    const isTouch = this.finger.matches
+    const isPhone = isTouch && this.width > 0 && this.width < NARROW
+    const { view, form } = this.json
+    if (view.isTouch === isTouch && form.isPaged === isPhone) return
+    view.setLayout(isTouch, isPhone)
+    this.isPhone.set(isPhone)
+    this.onMoved()
+  }
+
+  private readonly onForm = (): void => {
+    const { form } = this.json
+    const { document } = form
+    this.isBroken.set(form.isBroken)
+    this.isEmpty.set(!document.text.length)
+    if (form.isBroken) this.brokenLine.set(document.text.lineAt(form.tape.problem) + 1)
+    const { source } = this.options
+    this.canUndo.set(source.transactionEntries('undo').length > 0)
+    this.canRedo.set(source.transactionEntries('redo').length > 0)
+    this.readProblems()
+    this.onMoved()
+  }
+
+  private readonly onMoved = (): void => {
+    const { form } = this.json
+    const { isAtTop, root } = form
+    const { now } = this.page
+    let title = 'All settings'
+    if (!isAtTop && root > 0) title = form.labelAt(root)
+    if (title !== now.title || isAtTop !== now.isAtTop) this.page.set({ title, isAtTop })
+  }
+
+  private readonly readProblems = (): void => {
+    const { form, schemas } = this.json
+    const { transformerIssues } = schemas
+    const { now } = this.problems
+    const count = form.problems.length + transformerIssues.length
+    if (!count && !now.length) return
+    const next = [...form.problems, ...transformerIssues]
+    if (count === now.length && next.every((issue, index) => issue === now[index])) return
+    this.problems.set(next)
+  }
+
+  // Commands
+
+  run(command: FormCommand): void {
+    run(this.json.view, command)
+  }
+
+  setQuery(query: string): void {
+    if (query === this.shown.now.query) return
+    const { form, view } = this.json
+    view.field.finish(true)
+    form.setQuery(query)
+    this.shown.set({ ...this.shown.now, query })
+    if (!query) view.show(form.active, true)
+  }
+
+  toggleAll(): void {
+    const showsAll = !this.shown.now.showsAll
+    this.json.form.setShowsAll(showsAll)
+    this.shown.set({ ...this.shown.now, showsAll })
+    this.save()
+  }
+
+  toggleKeys(): void {
+    const showsKeys = !this.shown.now.showsKeys
+    this.json.view.setShowsKeys(showsKeys)
+    this.shown.set({ ...this.shown.now, showsKeys })
+    this.save()
+  }
+
+  transformerProblems() {
+    void this.problems.value
+    return this.json.schemas.transformerIssues
+  }
+
+  undo(): void {
+    this.json.view.field.finish(false)
+    void this.options.source.undo()
+  }
+
+  redo(): void {
+    this.json.view.field.finish(false)
+    void this.options.source.redo()
+  }
+
+  leave(): void {
+    if (this.shown.now.query) this.setQuery('')
+    else this.json.view.leave()
+  }
+
+  nextProblem(): void {
+    this.json.view.reveal(this.json.form.nextProblem())
+  }
+
+  revealProblem(index: number): void {
+    const entry = this.json.form.problemEntry(index)
+    if (entry !== NONE) this.json.view.reveal(entry)
+  }
+
+  /** The text editor opens where the user is, or where the text is broken. */
+  openSource(): void {
+    const { form } = this.json
+    this.json.view.field.finish(true)
+    const { tape, active, rows } = form
+    const { text } = form.document
+    let offset = 0
+    if (form.isBroken) offset = tape.problem
+    else if (active !== NONE) offset = tape.start(rows.entry[active]!)
+    const line = text.lineAt(offset)
+    this.options.openSource?.({ line, character: offset - text.lineStart(line) })
+  }
+
+  /** Something to start with in a file that has nothing. */
+  begin(): void {
+    const { document } = this.json.form
+    document.edit({ changes: [{ from: 0, to: document.text.length, insert: Text.of('{\n}\n') }] })
+  }
+
+  // The tab around it
+
+  private save(): void {
+    if (this.isDisposed) return
+    const { form, view } = this.json
+    const { query, showsAll, showsKeys } = this.shown.now
+    const { active, rows, tape } = form
+    this.options.saveState?.({
+      open: form.isBroken ? null : form.openPointers(),
+      page: form.pagePointer,
+      active: active === NONE ? null : tape.pointer(rows.entry[active]!),
+      scroll: view.element.scrollTop,
+      query,
+      showAllOptional: showsAll,
+      showKeys: showsKeys
+    })
+  }
+
+  readonly handle: EditorPaneHandle = {
+    focusEditor: () => this.json.view.focus(),
+    persistTransientState: () => {
+      this.json.view.field.finish(true)
+      this.save()
+    },
+    capabilities: {
+      jsonForm: {
+        runRowCommand: command => this.run(command),
+        canRunRowCommand: command => canRun(this.json.view, command),
+        query: () => this.shown.value.query,
+        setQuery: query => this.setQuery(query),
+        problemCount: () => this.problems.value.length,
+        problems: () =>
+          this.problems.value.map((issue, index) => ({
+            location:
+              'transformer' in issue
+                ? `@${String(issue.transformer)}`
+                : this.json.form.pathOf(this.json.form.problemEntry(index)),
+            message: issue.message,
+            severity: issue.severity
+          })),
+        revealProblem: index => this.revealProblem(index),
+        nextProblem: () => this.nextProblem(),
+        showAllOptional: () => this.shown.value.showsAll,
+        toggleShowAllOptional: () => this.toggleAll(),
+        showKeys: () => this.shown.value.showsKeys,
+        toggleShowKeys: () => this.toggleKeys(),
+        openSource: () => this.openSource()
+      }
+    }
+  }
+
+  dispose(): void {
+    this.json.view.field.finish(true)
+    this.save()
+    this.isDisposed = true
+    for (const stop of this.stops) stop()
+    this.finger.removeEventListener('change', this.layOut)
+    this.size?.disconnect()
+    this.transformers.dispose()
+    this.json.dispose()
+  }
+}

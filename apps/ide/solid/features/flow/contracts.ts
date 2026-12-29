@@ -1,7 +1,7 @@
-import type { SolidJsonFormProps } from '../json-form/types'
+import type { JsonFormOptions } from '../../../app/features/json-form/jsonForm'
 
 /** What the forms of an editor need from the application around it. */
 export type FlowServices = Pick<
-  SolidJsonFormProps,
-  'codeOptions' | 'commandForKey' | 'documentKey' | 'filePath'
+  JsonFormOptions,
+  'codeOptions' | 'commandForKey' | 'identity' | 'filePath'
 >

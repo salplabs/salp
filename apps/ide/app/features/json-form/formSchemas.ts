@@ -1,0 +1,285 @@
+import {
+  isJsonEditorBudgetError,
+  requestJsonEditorCompletionPage,
+  requestJsonEditorModels,
+  type JsonEditorModel,
+  type LanguageServerConnection
+} from '@salpland/ide-runtime/browser'
+import {
+  emptyFormSchema,
+  formIssuesByPointer,
+  formIssuesFromLsp,
+  formSchemaFromEditorModel,
+  type FormDocument,
+  type FormIssue,
+  type FormOption,
+  type FormSchema
+} from '@salpland/editor-json-form'
+import { ARRAY, NONE, OBJECT, STRING } from '@salpland/json-source/tape'
+import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+
+export interface FormServer {
+  readonly connection?: LanguageServerConnection | null
+  readonly client?: IdeLanguageClient | null
+  readonly uri?: string | null
+}
+
+/** Schemas can depend on values, but not while somebody is still typing or dragging. */
+const EDIT_PAUSE_MS = 60
+/** The server takes at most 64, and shares one budget between them. */
+const MOST_GROUPS = 32
+/** About 16 seconds for a server that has just started. */
+const FIRST_RETRIES = [80, 160, 320, 640, 1200, 2400, 4000, 7000]
+const RETRIES = [80, 160, 240]
+
+type Answer = JsonEditorModel | null
+
+/**
+ * Asks the language server what the visible groups of a form can have, and what is wrong in them.
+ * There is one question at a time, and it is always about what is on the screen right then.
+ */
+export class FormSchemas {
+  /** Problems of the comment at the top, which is not a part of the JSON. */
+  transformerIssues: readonly (FormIssue & { transformer: string })[] = []
+  onIssues: (() => void) | undefined
+  /** There is no answer yet, and there may be one. */
+  isWaiting = false
+  onWaiting: ((isWaiting: boolean) => void) | undefined
+
+  private server: FormServer = {}
+  private requests = new AbortController()
+  private stops: (() => void)[] = []
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private isAsking = false
+  private hasAnswer = false
+  private attempt = 0
+  private first = 0
+  private last = 0
+  private readonly stopForm: () => void
+
+  constructor(
+    private readonly form: FormDocument,
+    private readonly filePath: string
+  ) {
+    this.stopForm = form.document.subscribe(() => this.askIn(EDIT_PAUSE_MS))
+  }
+
+  /** With the same server as before, this does nothing. */
+  connect(server: FormServer): void {
+    const { connection, client, uri } = this.server
+    if (server.connection === connection && server.client === client && server.uri === uri) return
+    this.release()
+    this.server = server
+    this.hasAnswer = false
+    this.attempt = 0
+    this.form.outdate()
+    if (!server.connection || !server.uri) {
+      this.wait(false)
+      return
+    }
+    this.wait(true)
+    this.listen()
+    this.askIn(0)
+  }
+
+  private listen(): void {
+    const { client, connection, uri } = this.server
+    const { signal } = this.requests
+    if (client) {
+      this.stops.push(
+        client.open(uri!, client.languageIdForPath(this.filePath), this.form.document),
+        client.diagnostics.subscribe(changed => {
+          if (changed === uri) this.readProblems()
+        })
+      )
+      this.readProblems()
+    }
+    // The first answers come without the names of the project, which take longer to find.
+    void connection!.ready.then(
+      () => {
+        if (signal.aborted) return
+        this.form.outdate()
+        this.askIn(0)
+      },
+      () => {}
+    )
+  }
+
+  private readProblems(): void {
+    const { client, uri } = this.server
+    const { issues, transformers } = formIssuesFromLsp(client!.problemsOf(uri!), this.placeOf)
+    this.transformerIssues = transformers
+    this.form.setIssues(issues)
+    this.onIssues?.()
+  }
+
+  /**
+   * The server reports a member that a group must not have as a problem of the group, and marks the
+   * name in the text. The row of the member is the better place.
+   */
+  private readonly placeOf = (pointer: string, line: number, character: number): string => {
+    const { tape, document } = this.form
+    const { text } = document
+    const group = tape.find(pointer)
+    if (group === NONE || tape.kind(group) !== OBJECT || line >= text.lines) return pointer
+    const offset = text.lineStart(line) + character
+    const end = tape.after(group)
+    for (let at = group + 1; at < end; at = tape.after(at))
+      if (tape.memberStart(at) === offset) return tape.pointer(at)
+    return pointer
+  }
+
+  /** The form shows other rows. */
+  show(first: number, last: number): void {
+    this.first = first
+    this.last = last
+    if (!this.timer) this.askIn(0)
+  }
+
+  private askIn(delay: number): void {
+    if (!this.server.connection || !this.server.uri) return
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.ask()
+    }, delay)
+  }
+
+  private wait(isWaiting: boolean): void {
+    if (isWaiting === this.isWaiting) return
+    this.isWaiting = isWaiting
+    this.onWaiting?.(isWaiting)
+  }
+
+  private async ask(): Promise<void> {
+    const { form } = this
+    const { client } = this.server
+    const { signal } = this.requests
+    if (this.isAsking || signal.aborted) return
+    const { version } = form.document
+    const wanted = form.wanted(this.first, this.last)
+    const known: number[] = []
+    const ids: number[] = []
+    const pointers: string[] = []
+    for (const id of wanted) {
+      const entry = form.entryOf(id)
+      const pointer = form.tape.pointer(entry)
+      if (form.tape.kind(entry) !== ARRAY) pointers.push(pointer)
+      else if (form.schemaAt(entry)?.items) {
+        known.push(id)
+        continue
+      } else pointers.push(`${pointer}/${form.tape.childCount(entry)}`)
+      ids.push(id)
+      if (ids.length === MOST_GROUPS) break
+    }
+    // Lists whose items are described by the group around them need no answer of their own.
+    if (known.length)
+      form.setModels(
+        known,
+        known.map(() => null),
+        version
+      )
+    if (!ids.length) return
+    this.isAsking = true
+    client?.documents.flush()
+    let answers: Answer[] | null = null
+    try {
+      answers = await this.request(pointers, signal)
+    } catch {
+      // The connection is gone, or the server is not ready for questions.
+    }
+    this.isAsking = false
+    if (signal.aborted) return
+    if (!answers?.some(answer => answer)) {
+      const delays = this.hasAnswer ? RETRIES : FIRST_RETRIES
+      const delay = delays[this.attempt++]
+      if (delay !== undefined) {
+        this.askIn(delay)
+        return
+      }
+      answers ??= ids.map(() => null)
+      if (!this.hasAnswer) this.wait(false)
+    } else {
+      this.hasAnswer = true
+      this.wait(false)
+    }
+    this.attempt = 0
+    this.take(ids, answers, version)
+    // What has changed or come into view in the meantime is next.
+    if (!this.timer) this.askIn(version === form.document.version ? 0 : EDIT_PAUSE_MS)
+  }
+
+  private take(ids: readonly number[], answers: readonly Answer[], version: number): void {
+    const { form } = this
+    const models = answers.map((model, index): FormSchema | null => {
+      if (!model) return null
+      const schema = formSchemaFromEditorModel(model)
+      const entry = form.entryOf(ids[index]!)
+      return entry >= 0 && form.tape.kind(entry) === ARRAY ? listOf(schema) : schema
+    })
+    form.setModels(ids, models, version)
+    // Without a client, nobody publishes problems, so they come with the root.
+    const root = answers.find(answer => answer?.pointer === '')
+    if (!this.server.client && root) form.setIssues(formIssuesByPointer(root.diagnostics ?? []))
+  }
+
+  /** The server has one budget for a question, so what is too much together may work in halves. */
+  private async request(pointers: readonly string[], signal: AbortSignal): Promise<Answer[]> {
+    const { connection, uri, client } = this.server
+    try {
+      return await requestJsonEditorModels(connection!, uri!, pointers, signal, {
+        recursive: false,
+        skipValidation: !!client,
+        beforeIndexed: true
+      })
+    } catch (error) {
+      if (signal.aborted || !isJsonEditorBudgetError(error)) throw error
+      if (pointers.length === 1) return [null]
+      const middle = pointers.length >> 1
+      return [
+        ...(await this.request(pointers.slice(0, middle), signal)),
+        ...(await this.request(pointers.slice(middle), signal))
+      ]
+    }
+  }
+
+  /** What a value can be, as far as only the project knows. */
+  async options(entry: number): Promise<readonly FormOption[]> {
+    const { connection, client, uri } = this.server
+    if (!connection || !uri) return []
+    client?.documents.flush()
+    const { tape, document } = this.form
+    const { text } = document
+    const offset = tape.start(entry) + (tape.kind(entry) === STRING ? 1 : 0)
+    const line = text.lineAt(offset)
+    const position = { line, character: offset - text.lineStart(line) }
+    const page = await requestJsonEditorCompletionPage(connection, uri, position).catch(() => null)
+    return page?.items ?? []
+  }
+
+  private release(): void {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.isAsking = false
+    this.requests.abort()
+    this.requests = new AbortController()
+    for (const stop of this.stops.splice(0)) stop()
+  }
+
+  dispose(): void {
+    this.release()
+    this.stopForm()
+    this.requests.abort()
+    this.server = {}
+  }
+}
+
+/** The server describes the items of a list, and a form wants the list around them. */
+const lists = new WeakMap<FormSchema, FormSchema>()
+
+function listOf(items: FormSchema): FormSchema | null {
+  if (!items.properties.length && !items.dynamic) return null
+  let list = lists.get(items)
+  if (!list) lists.set(items, (list = emptyFormSchema({ types: ['array'], items })))
+  return list
+}

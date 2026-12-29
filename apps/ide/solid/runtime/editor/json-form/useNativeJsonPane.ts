@@ -1,161 +1,110 @@
-import { createEffect, createMemo, createSignal, getOwner, untrack } from 'solid-js'
-import { createLifetime } from '../../../../app/runtime/owner'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
-import { jsonRowCommandForKey } from './rowCommands'
-import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+import type { FormServer } from '../../../../app/features/json-form/formSchemas'
+import { JsonPane } from '../../../../app/features/json-form/jsonPane'
+import type {
+  EditorPaneHandle,
+  SourcePosition
+} from '../../../../app/workbench/editor/editorRegistry'
 import type { DocumentResource } from '../../../../app/workbench/resources/editorResources'
-import {
-  syncHeadlessLspDocument,
-  type HeadlessLspDocument
-} from '../../../../app/workbench/lsp/headlessLspDocument'
 import type { NativePane } from '../../../editor/nativePane'
-import { createJsonVisualModel } from '../../../features/json-form/createJsonVisualModel'
-import type { JsonDocumentSnapshot } from '../../../features/json-form/jsonModelPorts'
 import type { NativePaneAdapterInput } from '../nativePaneInput'
-/** Connect canonical document sessions to native JSON presentation state. */
+import { waitForText } from '../waitForText'
+import { codeOptionsOf } from './codeOptions'
+import { jsonRowCommandForKey } from './rowCommands'
+
+type JsonProps = {
+  documentKey?: string
+  filePath?: string
+  viewState?: Record<string, unknown>
+  sourceResource?: DocumentResource<unknown>
+  readonly?: boolean
+  lspConnection?: FormServer['connection']
+  lspClient?: FormServer['client']
+  lspUri?: string | null
+  onOpenSource?(position: SourcePosition): void
+  onStateChange?(state: unknown): void
+}
+
+/** One pane per open file. It works on the document of the session, and owns nothing of it. */
 export function useNativeJsonPane(input: NativePaneAdapterInput) {
   const [pane, setPane] = createSignal<NativePane | null>(null)
   const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null)
-  const owner = getOwner()
-  // Admit one coherent native snapshot. A synchronous legacy session event can
-  // precede its new definition props; capturing that older callback loses saves.
+  const [json, setJson] = createSignal<JsonPane | null>(null)
+  const props = () => input.props() as JsonProps
   const admission = createMemo(
     () => {
-      const key = input.key(),
-        session = input.session(),
-        context = input.context(),
-        props = input.props()
-      const kind = context?.tab.kind
-      const resource = session?.resources.find(resource => resource.kind === 'document') as
-        | DocumentResource<unknown>
-        | undefined
-      const document = resource?.read()
-      const matchingProps = kind !== 'json-form' || props.documentKey === session?.tab.id
-      const validated = !matchingProps
-        ? false
-        : document?.loading && document.parsed === null
-          ? false
-          : !document || document.revision > 0 || document.sourceError !== null
-            ? true
-            : (document.error ?? false)
-      return { key, session, kind, props, validated, ready: !!context }
+      const context = input.context()
+      const session = input.session()
+      const { documentKey, filePath, sourceResource: source } = props()
+      // The props of the last tab can still be there when the session is another one already.
+      const isReady =
+        context?.tab.kind === 'json-form' && !!session && documentKey === session.tab.id
+      const key = input.key()
+      if (!session || !isReady || !filePath || !source) return { key }
+      return { key, session, source, waiting: waitForText(source, key, input.retry) }
     },
     {
-      equals: (previous, next) =>
-        previous?.key === next.key &&
-        previous.session === next.session &&
-        previous.kind === next.kind &&
-        previous.ready === next.ready &&
-        previous.validated === next.validated
+      equals: (a, b) =>
+        a.key === b.key &&
+        a.session === b.session &&
+        a.source === b.source &&
+        a.waiting?.type === b.waiting?.type
     }
   )
-  createEffect(admission, ({ key, session, kind, props, validated, ready }) => {
-    setPane(null)
-    setHandle(null)
-    if (kind !== 'json-form' || !session || !ready) return
-    if (validated !== true) {
-      setPane(
-        typeof validated === 'string'
-          ? { type: 'error', key, message: validated, retry: input.retry }
-          : { type: 'loading', key, message: 'Loading Visual Editor…' }
-      )
-      return
+  createEffect(admission, ({ key, session, source, waiting }) => {
+    if (!session || !source) return
+    if (waiting) {
+      setPane(waiting)
+      return () => setPane(null)
     }
-    const scope = createLifetime(owner)
-    let disposed = false
-    const current = () => untrack(() => !disposed && input.isCurrent(session, key))
-    const documentKey = String(props.documentKey ?? ''),
-      filePath = String(props.filePath ?? '')
-    const onStateChange = props.onStateChange as ((state: unknown) => void) | undefined
-    const openSource = props.onOpenSource as (() => void) | undefined
-    const resource = session.resources.find(resource => resource.kind === 'document') as
-      | DocumentResource<unknown>
-      | undefined
-    const read = (): JsonDocumentSnapshot => {
-      const props = input.props()
-      const document = resource?.read()
-      const source = document?.source ?? String(props.modelValue ?? '')
-      let value = document?.parsed
-      if (!resource) {
-        try {
-          value = JSON.parse(source)
-        } catch {
-          value = undefined
-        }
-      }
-      return {
-        source,
-        value,
-        syntaxError:
-          document?.sourceError ??
-          (!resource && value === undefined ? 'The document is not valid JSON.' : null),
-        readOnly: !!props.readonly || !resource,
-        connection: props.lspConnection,
-        client: props.lspClient,
-        uri: props.lspUri as string | undefined
-      } as JsonDocumentSnapshot
-    }
-    let lspDocument: HeadlessLspDocument | null = null
-    const native = scope.run(() =>
-      createJsonVisualModel({
-        commandForKey: jsonRowCommandForKey,
-        panelCache: editorPanelCacheForSession(session),
-        documentKey,
-        filePath,
-        viewState: props.viewState as Record<string, unknown> | undefined,
-        initial: read(),
-        current,
-        transform: (update, options) =>
-          current() && resource ? resource.transform(update, options) : Promise.resolve(false),
-        persist: state => onStateChange?.(state),
-        openSource: () => {
-          if (current()) openSource?.()
-        },
-        codeOptions: language =>
-          untrack(() => {
-            const context = input.context()
-            return {
-              modelValue: '',
-              language,
-              lspClient: context?.lspClient,
-              lspUri: context?.lspUri,
-              filePath,
-              fontSize: context?.fontSize,
-              tabSize: context?.tabSize,
-              indentSpaces: context?.indentSpaces
-            }
-          })
-      })
-    )!
-    // Publish only canonical document and service changes into the native model.
-    scope.run(() =>
-      createEffect(read, snapshot => {
-        native.update(snapshot)
-        lspDocument = syncHeadlessLspDocument(
-          lspDocument,
-          snapshot.client,
-          snapshot.uri,
-          filePath,
-          snapshot.source
-        )
-      })
+    const isCurrent = () => input.isCurrent(session, key)
+    const { filePath, viewState } = untrack(props)
+    const current = untrack(
+      () =>
+        new JsonPane({
+          identity: key,
+          filePath: filePath!,
+          source,
+          viewState,
+          commandForKey: jsonRowCommandForKey,
+          codeOptions: () => codeOptionsOf(input),
+          openSource: position => {
+            if (isCurrent()) untrack(props).onOpenSource?.(position)
+          },
+          saveState: state => {
+            if (isCurrent()) untrack(props).onStateChange?.(state)
+          }
+        })
     )
-    session.panels = native.layout
-    setHandle(native.handle)
+    setJson(current)
+    setHandle(current.handle)
     setPane({
       type: 'feature',
       renderer: 'json-form',
       key,
       connectionId: Symbol('json-form-pane'),
-      model: native.model
+      model: { getSnapshot: () => current, subscribe: () => () => {}, commands: null }
     })
     return () => {
-      native.dispose()
-      disposed = true
-      scope.dispose()
-      lspDocument?.release()
-      if (session.panels === native.layout) delete session.panels
+      current.dispose()
+      setJson(null)
+      setHandle(null)
+      setPane(null)
     }
   })
+  createEffect(
+    () => {
+      const { readonly, lspConnection, lspClient, lspUri } = props()
+      return {
+        current: json(),
+        isReadonly: readonly === true,
+        server: { connection: lspConnection, client: lspClient, uri: lspUri }
+      }
+    },
+    ({ current, isReadonly, server }) => {
+      current?.setReadonly(isReadonly)
+      current?.connect(server)
+    }
+  )
   return { pane, handle }
 }

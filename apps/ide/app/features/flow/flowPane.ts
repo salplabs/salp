@@ -32,7 +32,6 @@ import {
   type Question,
   type RowValue
 } from '@salpland/editor-flow'
-import type { FormEdit } from '@salpland/editor-json-form'
 import { EditorDocument, type Changes } from '@salpland/pegea/document'
 import type { ResourceTransaction } from '@salpland/ide-core/workspace'
 import { writeClipboardText } from '@salpland/ui'
@@ -40,8 +39,8 @@ import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import { Cell } from './cell'
-import { FlowCatalogs, type CardForm, type FlowCatalog } from './flowCatalogs'
+import { Cell } from '~/utils/cell'
+import { FlowCatalogs, type FlowCatalog } from './flowCatalogs'
 import type { FlowEditorCapabilities } from './flowContracts'
 import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flowEditorState'
 import { flowMenu, type FlowMenuItem } from './flowMenu'
@@ -110,7 +109,6 @@ export interface FlowSelection {
 }
 
 const NOTHING: FlowSelection = { count: 0, node: NONE, row: NONE, wire: NONE, summary: '' }
-const FORM_PAUSE_MS = 250
 const NOTICE_MS = 5000
 
 /** Undo must not take back what was moved in another file, whose cards share the layout file. */
@@ -139,9 +137,6 @@ export class FlowPane implements Host {
   readonly layoutError = new Cell<string | null>(null)
   readonly stats = new Cell('')
   readonly zoom = new Cell(100)
-  /** Goes up with every edit while a form is open. */
-  readonly revision = new Cell(0)
-  readonly form = new Cell<CardForm | null>(null)
 
   private readonly layoutFile: FlowLayoutFile
   private readonly key: string
@@ -162,8 +157,6 @@ export class FlowPane implements Host {
   private isDisposed = false
   private readonly stops: (() => void)[] = []
   private noticeTimer: ReturnType<typeof setTimeout> | undefined
-  private formTimer: ReturnType<typeof setTimeout> | undefined
-  private formRequest = 0
   private slots: FlowCatalog['slots'] = null
   private overlayElement: HTMLElement | null = null
   private overlayWidth = 0
@@ -270,12 +263,6 @@ export class FlowPane implements Host {
       else {
         overlay.index = graph.indexOfRow(row)
         this.overlayMark = this.markRow(row)
-      }
-      if (isThere && overlay.kind === 'form') {
-        this.revision.set(this.revision.now + 1)
-        // Schemas can depend on values, for example those of a filter on its test.
-        clearTimeout(this.formTimer)
-        this.formTimer = setTimeout(() => void this.loadForm(overlay.pointer), FORM_PAUSE_MS)
       }
     }
     const { count, wire } = this.selection.now
@@ -959,9 +946,7 @@ export class FlowPane implements Host {
     const entry = flow.entryOfRow(row)
     if (entry === NONE || (kind === DEFAULTS && !index)) return
     const pointer = tape.pointer(entry)
-    this.form.set(null)
     this.openOverlay({ kind: 'form', node, index, pointer })
-    void this.loadForm(pointer)
   }
 
   /** Adds an event or a group that so far is only mentioned. */
@@ -1049,31 +1034,6 @@ export class FlowPane implements Host {
     return names.sort()
   }
 
-  private async loadForm(pointer: string): Promise<void> {
-    const request = ++this.formRequest
-    // The next text that can be read loads it again.
-    if (this.flow.isBroken) return
-    const form = await this.catalogs.form(pointer, this.valueAt(pointer))
-    if (request === this.formRequest && !this.isClosing) this.form.set(form)
-  }
-
-  valueAt(pointer: string): unknown {
-    const { tape } = this.flow
-    const entry = tape.find(pointer)
-    return entry === NONE ? undefined : tape.value(entry)
-  }
-
-  editForm(edit: FormEdit): void {
-    this.apply(this.actions.edit(edit))
-  }
-
-  async formOptions(pointer: string) {
-    const { tape } = this.flow
-    const entry = tape.find(pointer)
-    if (entry === NONE) return { items: [], isIncomplete: false }
-    return this.catalogs.options(tape.start(entry) + (tape.string(entry) === null ? 0 : 1))
-  }
-
   // Overlays
 
   openOverlay(overlay: FlowOverlay): void {
@@ -1087,8 +1047,6 @@ export class FlowPane implements Host {
   /** Closes what floats over the canvas, and gives the keyboard back to it. */
   close(hasFocus = true): boolean {
     if (!this.overlay.now) return false
-    clearTimeout(this.formTimer)
-    this.formRequest++
     this.overlay.set(null)
     if (hasFocus) this.view.element.focus({ preventScroll: true })
     return true
@@ -1422,7 +1380,6 @@ export class FlowPane implements Host {
     this.isClosing = this.isDisposed = true
     for (const stop of this.stops) stop()
     clearTimeout(this.noticeTimer)
-    clearTimeout(this.formTimer)
     this.overlaySize?.disconnect()
     this.catalogs.dispose()
     this.minimap.dispose()

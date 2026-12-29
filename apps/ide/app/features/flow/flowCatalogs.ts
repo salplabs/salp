@@ -15,15 +15,6 @@ import {
   type EventSlot,
   type FlowEventResponseCatalogEntry
 } from '@salpland/editor-flow'
-import {
-  formIssuesByPointer,
-  formSchemaFromEditorModel,
-  formSchemaFromEditorProperty,
-  inferFormSchema,
-  type FormIssue,
-  type FormSchema
-} from '@salpland/editor-json-form'
-import { lastPointerSegmentOf, parentPointerOf } from '@salpland/json-source'
 import type { EditorDocument } from '@salpland/pegea/document'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import {
@@ -31,7 +22,7 @@ import {
   type HeadlessLspDocument
 } from '~/workbench/lsp/headlessLspDocument'
 import { lspScratchUri } from '~/workbench/lsp/lspScratch'
-import { Cell } from './cell'
+import { Cell } from '~/utils/cell'
 
 const ENTITY = '/minecraft:entity'
 const PROBE = `${ENTITY}/events/salp:probe`
@@ -57,11 +48,6 @@ export interface FlowCatalog {
   readonly slots: ReadonlyMap<string, readonly EventSlot[]> | null
 }
 
-export interface CardForm {
-  readonly schema: FormSchema
-  readonly issues: ReadonlyMap<string, readonly FormIssue[]>
-}
-
 const EMPTY: FlowCatalog = { components: [], responses: [], filters: [], events: [], slots: null }
 
 /**
@@ -73,7 +59,7 @@ export class FlowCatalogs {
   readonly catalog = new Cell<FlowCatalog>(EMPTY)
   readonly isLoading = new Cell(false)
 
-  private server: FlowServer = {}
+  server: FlowServer = {}
   private entity: HeadlessLspDocument | null = null
   private scratch: HeadlessLspDocument | null = null
   private requests = new AbortController()
@@ -198,26 +184,6 @@ export class FlowCatalogs {
       await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)))
     }
     return {}
-  }
-
-  /** How a value of the entity is edited, whatever kind of value it is. */
-  async form(pointer: string, value: unknown): Promise<CardForm> {
-    const { client } = this.server
-    const { uri } = this.entity ?? {}
-    client?.documents.flush()
-    const isObject = !!value && typeof value === 'object' && !Array.isArray(value)
-    const model = uri ? await this.model(uri, pointer, true) : null
-    const issues = formIssuesByPointer(model?.diagnostics ?? [])
-    if (model && isObject && (model.properties.length || model.dynamicProperties))
-      return { schema: formSchemaFromEditorModel(model), issues }
-    // Lists and simple values are described by what they are in.
-    const name = lastPointerSegmentOf(pointer)
-    const parent = uri ? await this.model(uri, parentPointerOf(pointer), true) : null
-    const property = parent?.properties.find(member => member.name === name)
-    return {
-      schema: property ? formSchemaFromEditorProperty(property) : inferFormSchema(value),
-      issues
-    }
   }
 
   /** What a value of the entity can be. */

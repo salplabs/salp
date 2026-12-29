@@ -40,6 +40,7 @@ describe('requestDraftJsonEditorModels', () => {
         uri,
         pointers: [''],
         recursive: false,
+        known: [],
         ...options
       })
       expect(closed).toEqual({

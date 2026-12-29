@@ -21,7 +21,10 @@ it('tracks reconciled transformer offsets before copying the editable comment dr
     return (
       <JsonTransformers
         value={state.transformers}
-        source={state.source}
+        comment={state.source.slice(
+          state.transformers.comment!.start + 2,
+          state.transformers.comment!.end - 2
+        )}
         issues={[]}
         readOnly={false}
         defaultOpen

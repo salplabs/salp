@@ -10,7 +10,6 @@ type JsonFormActionTarget = NonNullable<EditorPaneCapabilities['jsonForm']>
 /** The Visual Editor's controls, shown in the shared editor action bar. */
 export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeActionGroup[] {
   const problems = () => target.problemCount?.() ?? 0
-  // Panel toggles (the outline) come from JSON_FORM_PANELS.
   const groups: IdeActionGroup[] = [
     createJsonFormRowActionGroup(target),
     {
@@ -35,7 +34,7 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
       actions: [
         {
           id: 'jsonForm.showAllOptional',
-          title: 'Show every optional setting inline',
+          title: 'Show every possible setting',
           icon: 'i-lucide-list-plus',
           control: 'toggle',
           pressed: () => target.showAllOptional?.() ?? false,
@@ -99,7 +98,7 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
                       ? 'i-lucide-triangle-alert'
                       : 'i-lucide-circle-x',
                   surfaces: { command: false },
-                  run: () => target.revealProblem?.(problem.pointer)
+                  run: () => target.revealProblem?.(index)
                 }))
             }
           ],

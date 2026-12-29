@@ -3,11 +3,10 @@ import type {
   EditorSessionFactoryContext,
   EditorSessionSetup
 } from '~/workbench/editor/editorDefinitions'
-import type { EditorPaneDefinition } from '~/workbench/editor/editorRegistry'
+import type { EditorPaneDefinition, SourcePosition } from '~/workbench/editor/editorRegistry'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import { createRuntimeLocalActionGroups } from '~/workbench/editor/localActionSources'
 import { createJsonFormActionGroups } from './jsonFormActions'
-import { JSON_FORM_PANELS } from './jsonFormPanels'
 import { documentResourceFor } from '~/workbench/editor/editorBindings'
 import {
   jsonFormViewState,
@@ -29,9 +28,8 @@ export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {
   writeState: (viewState, state) =>
     writeJsonFormViewState(viewState, jsonFormViewState({ jsonForm: state })),
   createSettingsGroups: () => createJsonFormActionGroups({}),
-  createGroups: (context, state) => [
+  createGroups: context => [
     ...createJsonFormActionGroups(context.pane?.capabilities?.jsonForm ?? {}),
-    JSON_FORM_PANELS.actionGroup(state.panels, context.pane),
     ...createRuntimeLocalActionGroups(context)
   ]
 }
@@ -55,14 +53,15 @@ export const jsonFormEditorDefinition: EditorPaneDefinition = {
     return {
       documentKey: tab?.id ?? '',
       viewState: context.viewState,
-      modelValue: documentResourceFor(context)?.source.value ?? '',
+      sourceResource: documentResourceFor(context),
       readonly: context.readonly,
       lspConnection: context.lspConnection,
       lspClient: context.lspClient,
       lspUri: context.lspUri,
       filePath: tab?.path ?? '',
       onOpenSource: tab?.path
-        ? () => context.actions.emit({ type: 'open-source', path: tab.path })
+        ? (position?: SourcePosition) =>
+            context.actions.emit({ type: 'open-source', path: tab.path, position })
         : undefined,
       onStateChange: (state: unknown) => context.actions.emit({ type: 'state-change', state })
     }
