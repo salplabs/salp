@@ -2304,7 +2304,7 @@ export class ParticleEffectInstance {
       const cameraPosition =
         this.camera && this.tempCameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
       if (cameraPosition) {
-        renderParticles = this.#renderOrder.sort(
+        renderParticles = this.renderOrder.sort(
           this.arena.activeParticles,
           this.arena.capacity,
           cameraPosition,
@@ -2410,7 +2410,8 @@ export class ParticleEffectInstance {
     }
   }
 
-  readonly #renderOrder = new ParticleRenderOrder()
+  // The full-frame sorting probe substitutes the reference comparator here.
+  private readonly renderOrder = new ParticleRenderOrder()
   readonly curveScratchValues: number[] = []
 
   /** UV rectangle (x, y, width, height) shared by all particles when `constantUv`. */
