@@ -74,16 +74,22 @@ impl Strings {
     }
 }
 
-pub(crate) fn script(path: &str, source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
+pub(crate) fn script<'a>(path: &str, source: &'a str) -> std::borrow::Cow<'a, str> {
+    let mut out = String::new();
     let mut copied = 0;
     script_edits(path, source, |range, text| {
+        if copied == 0 {
+            out.reserve(source.len());
+        }
         out.push_str(&source[copied..range.start]);
         out.push_str(text);
         copied = range.end;
     });
+    if copied == 0 {
+        return source.into();
+    }
     out.push_str(&source[copied..]);
-    out
+    out.into()
 }
 
 pub(crate) fn script_edits(
@@ -94,8 +100,12 @@ pub(crate) fn script_edits(
     let mut scratch = String::new();
     let mut molang = salp_molang::parser::ExpressionFormatter::default();
     let mut copied = 0;
+    let ignored = salp_typescript::ignored_script_ranges(path, source);
     script_format_literals(path, source, |language, value, range| {
-        if range.start <= copied || !rewrite(&mut molang, language, value, &mut scratch) {
+        if range.start <= copied
+            || ignored.iter().any(|span| span.contains(&range.start))
+            || !rewrite(&mut molang, language, value, &mut scratch)
+        {
             return;
         }
         let quote = source.as_bytes()[range.start - 1];
@@ -196,6 +206,52 @@ mod tests {
     }
 
     #[test]
+    fn scripts_format_the_host_and_embedded_literals_together() {
+        let source = r#"// Keep me
+function tick(){player.runCommand('tag  @s add demo');player.playAnimation('demo',{stopExpression:'q.life_time>2'})}"#;
+        for path in ["BP/scripts/demo.ts", "BP/scripts/demo.js"] {
+            let pretty = check(path, source);
+            assert!(
+                pretty.starts_with(
+                    "// Keep me\nfunction tick() {\n\tplayer.runCommand(\"tag @s add demo\");\n"
+                ),
+                "{pretty}"
+            );
+            assert!(
+                pretty.contains(r#"stopExpression: "q.life_time > 2""#),
+                "{pretty}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignore_markers_protect_only_the_targeted_script_nodes() {
+        let source = r#"// oxfmt-ignore
+function skip(){player.runCommand("tag  @s add skip")}
+/* prettier-ignore */
+player.playAnimation("test", {stopExpression:"q.life_time>2"});
+player.runCommand("tag  @s add change");
+"#;
+        let pretty = check("main.ts", source);
+        assert!(pretty.contains("tag  @s add skip"), "{pretty}");
+        assert!(pretty.contains("q.life_time>2"), "{pretty}");
+        assert!(pretty.contains("tag @s add change"), "{pretty}");
+        let mut edits = Vec::new();
+        super::script_edits("main.ts", source, |_, text| edits.push(text.to_owned()));
+        assert_eq!(edits, ["tag @s add change"]);
+    }
+
+    #[test]
+    fn escaped_tellraw_strings_round_trip_through_oxfmt() {
+        let source = r#"p.runCommand('tellraw   @a   {"rawtext":[{"text":"it\'s  fine"}]}')"#;
+        let pretty = check("main.js", source);
+        assert!(
+            pretty.contains(r#"tellraw @a {"rawtext":[{"text":"it\'s  fine"}]}"#),
+            "{pretty}"
+        );
+    }
+
+    #[test]
     fn script_edits_only_static_arguments() {
         let source = r#"const untouched = 'say  hi';
 const logger = { runCommand(s) { console.log(s); } }; logger.runCommand("keep  spaces");
@@ -210,7 +266,7 @@ player.playAnimation("demo", {stopExpression: "q.life_time> 2"});
 player.runCommand(prefix + "say  hi");
 other("v.x=1;");"#;
         for path in ["BP/scripts/demo.ts", "BP/scripts/demo.js"] {
-            let pretty = check(path, source);
+            let pretty = super::script(path, source);
             let expected = source
                 .replace("tag  @s   add  demo", "tag @s add demo")
                 .replace(r#"say  \"hello  world\"  "#, r#"say \"hello  world\""#);
