@@ -1,4 +1,8 @@
 // Instrument only the benchmark realm. Read all pass timestamps in one transfer after the trace.
+let geometry = 0
+export function geometryBytes() {
+  return geometry
+}
 let device,
   querySet,
   cursor,
@@ -14,6 +18,9 @@ function hook(proto, key, count) {
 export function install(backend) {
   if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
   else if (window.GPUAdapter) {
+    hook(GPUDevice.prototype, 'createBuffer', ([d]) => {
+      if (d.mappedAtCreation) geometry += d.size
+    })
     const request = GPUAdapter.prototype.requestDevice
     GPUAdapter.prototype.requestDevice = async function (options) {
       device = await request.call(
@@ -46,6 +53,9 @@ export function install(backend) {
       hook(GPURenderPassEncoder.prototype, key, () => draws++)
   }
   const gl = WebGL2RenderingContext.prototype
+  hook(gl, 'bufferData', a => {
+    if (a[2] === gl.STATIC_DRAW && a[1]?.byteLength) geometry += a[1].byteLength
+  })
   const get = gl.getExtension
   const seen = new WeakSet()
   gl.getExtension = function (name) {

@@ -1,4 +1,5 @@
-import { install, meters, destroyDevice } from './meters'
+import { populate } from './mobs'
+import { install, meters, destroyDevice, geometryBytes } from './meters'
 import { Scene, PerspectiveCamera } from '../../../scene/src/index'
 import { compileBedrockGeometryAsync } from '../../../model-viewer/lib/core/compileAsync'
 import {
@@ -155,6 +156,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   const read = createDraftReader(),
     doc = {}
   let restored, controller, columns, passes, post, compiled, constructed
+  const baseBytes = geometryBytes()
   const start = performance.now()
   const renderer =
     kind === 'world'
@@ -165,6 +167,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     combined || kind === 'world' ? await terrain(worldCanvas, combined ? 262144 : n) : null
   if (world) views.push(worldCanvas)
   const sprites = combined || kind === 'particles' ? particles(n) : undefined
+  const mobs = kind === 'mobs' ? await populate(scene, rigs, bones, n) : undefined
   if (model) {
     const per = crowd ? 16 : sparse ? 8 : 50
     for (let i = 0; i < n; i += per) {
@@ -267,6 +270,10 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const initial = {}
     step(0, initial)
     const open = performance.now() - start
+    if (mobs) {
+      initial.cubes = mobs.cubes
+      initial.bufferBytes = geometryBytes() - baseBytes
+    }
     const before = views.map(pixels)
     if (recover && renderer && !world) {
       const ready = new Promise(r => (restored = r))
@@ -314,6 +321,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     renderer?.dispose()
     world?.dispose()
     for (const rig of rigs) rig.dispose()
+    mobs?.dispose()
     material.dispose()
   }
 }
