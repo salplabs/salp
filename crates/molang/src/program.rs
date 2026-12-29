@@ -228,7 +228,7 @@ fn binary(operator: BinaryOp) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     #[test]
     fn preview_members_preserve_call_then_property_and_original_math_names() {
         let program: Value = serde_json::from_str(

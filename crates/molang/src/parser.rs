@@ -4,17 +4,17 @@ use miette::{Diagnostic, NamedSource, SourceSpan};
 use salp_text::LineIndex;
 use thiserror::Error;
 
-use crate::Span;
 use crate::ast::{BinaryOp, Kind, MolangDocument, NodeId, PostfixOp, UnaryOp};
 use crate::json_host::EmbeddedMolang;
 use crate::lexer::{self, SpannedToken, TokenKind};
 use crate::math_builtin::MathBuiltin;
-use crate::semantic_tokens::{SemanticSpan, SemanticSpans, semantic_spans_with_trivia};
+use crate::semantic_tokens::{semantic_spans_with_trivia, SemanticSpan, SemanticSpans};
+use crate::Span;
 
 mod variables;
 pub use variables::VariableExpression;
 
-pub use salp_molang_syntax::{MolangIssueKind, ParseDiagnostic, diagnostic_message};
+pub use salp_molang_syntax::{diagnostic_message, MolangIssueKind, ParseDiagnostic};
 
 /// Recovering parse result used by IDEs and host-document validation.
 #[derive(Debug, Clone)]
