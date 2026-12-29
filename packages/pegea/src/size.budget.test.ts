@@ -37,6 +37,7 @@ it('downloads little', async () => {
 const limits = {
   minimap: 1300,
   overview: 2700,
+  drag: 1900,
   guides: 1900,
   search: 4500,
   stickyLines: 3000,
@@ -107,9 +108,16 @@ it('fits the desktop editor and all extension entry points into their combined b
   const common = [
     ...editor,
     'commands',
-    ...['guides', 'stickyLines', 'selectionMatches', 'directives', 'search', 'git', 'overview'].map(
-      name => 'extensions/' + name
-    )
+    ...[
+      'drag',
+      'guides',
+      'stickyLines',
+      'selectionMatches',
+      'directives',
+      'search',
+      'git',
+      'overview'
+    ].map(name => 'extensions/' + name)
   ]
   const base = await bundle(editor)
   const normal = await bundle(common)

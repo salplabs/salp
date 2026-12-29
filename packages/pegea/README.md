@@ -182,3 +182,10 @@ in the editor menu. Rebind shortcuts in Settings.
 Paste at an indented blank prefix to rebase a multiline fragment. Whole lines
 copied without a selection still paste above the caret. In Replace, Preserve case
 adapts the replacement to upper, lower or initial capitals after expanding groups.
+
+Use the mouse or pen to drag selected text, including multiple selections.
+Hold Option on Mac or Control elsewhere to copy. Escape cancels. Dragging from
+a read-only pane always copies, and dropping inside the original selection does
+nothing. Moving within a file is one undo step. Between files each document
+owns its undo step. On touch, use the native selection handles and Cut, Copy
+or Paste. File drops continue to belong to the host.

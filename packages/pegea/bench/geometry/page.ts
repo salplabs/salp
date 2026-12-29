@@ -1,3 +1,4 @@
+import { drag } from '../../src/extensions/drag'
 import * as map from '../../src/extensions/minimap'
 import { overview } from '../../src/extensions/overview'
 import { Search } from '../../src/extensions/search'
@@ -158,3 +159,25 @@ async function check(gpu: boolean) {
   return errors
 }
 Object.assign(window, { check })
+
+function startDrag(gpu: boolean) {
+  const model = new EditorModel(new EditorDocument('one two'))
+  const view = new EditorView(document.getElementById('editor')!, model)
+  if (gpu) drawWithGpu(view)
+  view.use(drag)
+  view.focus()
+  model.select(singleSelection(0, 3))
+  view.flush()
+  const a = view.boxOf(1)!,
+    b = view.boxOf(7)!
+  Object.assign(window, {
+    endDrag() {
+      const s = model.text.toString()
+      view.dispose()
+      model.dispose()
+      return s
+    }
+  })
+  return { x: a.left, y: (a.top + a.bottom) / 2, to: b.left }
+}
+Object.assign(window, { startDrag })

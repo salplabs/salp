@@ -188,6 +188,14 @@ export class CodeEditor {
     if (!document.text.length && resource?.snapshot().loading) this.awaited = saved
 
     this.cleanups.push(this.view.use(guides), this.view.use(selectionMatches))
+    if (
+      !input.isField &&
+      (!this.view.nativeSelection || matchMedia('(any-pointer: fine)').matches)
+    ) {
+      void import('@salpland/pegea/extensions/drag').then(({ drag }) => {
+        if (!this.isDisposed) this.cleanups.push(this.view.use(drag))
+      })
+    }
     const { content } = this.view
     const focused = () => (lastFocused = new WeakRef(this))
     content.addEventListener('focusin', focused)
