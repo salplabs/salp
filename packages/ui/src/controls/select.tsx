@@ -6,7 +6,7 @@ import { Icon, Spinner } from '../primitives'
 import { OverlayMountContext } from '../overlay-mount'
 import { afterMenuClose } from '../overlays/menu-close'
 import { placementSide, usePopupContainer } from '../overlays/placement'
-import { placePopup } from '../overlays/place-popup'
+import { openPopup } from '../overlays/place-popup'
 import { createElementTypeahead, createTypeahead, typesText } from '../overlays/typeahead'
 import { controlStyles as c } from '../controls.styles'
 import { ControlMessages, describedBy, resolveControlSlots } from './shared'
@@ -213,15 +213,11 @@ function SelectLayer(props: Parameters<typeof SelectPopup>[0]) {
     else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom
   }
   onSettled(() => {
-    popup.showPopover()
-    const place = () =>
-      untrack(() =>
-        placePopup(popup, props.anchor(), {
-          ...placementSide(select.placement ?? 'bottom-start'),
-          offset: 4
-        })
-      )
-    place()
+    const close = openPopup(
+      popup,
+      () => props.anchor(),
+      () => untrack(() => ({ ...placementSide(select.placement ?? 'bottom-start'), offset: 4 }))
+    )
     const release = bindLayer(popup, {
       modal: true,
       contains: target => props.anchor().contains(target),
@@ -233,19 +229,9 @@ function SelectLayer(props: Parameters<typeof SelectPopup>[0]) {
         (untrack(() => props.start) === 'last' ? items.at(-1) : items[0])
     )
     if (!items.length) list.focus({ preventScroll: true })
-    // The list grows when its options arrive while it is open.
-    const observer = new ResizeObserver(place)
-    observer.observe(list)
-    window.addEventListener('resize', place)
-    const scrolled = (event: Event) => {
-      if (!(event.target instanceof Node) || !popup.contains(event.target)) place()
-    }
-    document.addEventListener('scroll', scrolled, { capture: true, passive: true })
     return () => {
       release()
-      observer.disconnect()
-      window.removeEventListener('resize', place)
-      document.removeEventListener('scroll', scrolled, { capture: true })
+      close()
     }
   })
   const find = createElementTypeahead()

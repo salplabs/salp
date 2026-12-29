@@ -1,16 +1,21 @@
-import { createSignal, createUniqueId, Show, untrack } from 'solid-js'
-import type { JSX } from '@solidjs/web'
-import type { VirtualAnchor } from '@ui-sdk/core'
 import {
-  Popover as UiPopover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger
-} from '@ui-sdk/solid/popover'
+  children,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  onSettled,
+  Show,
+  untrack
+} from 'solid-js'
+import { Portal, type JSX } from '@solidjs/web'
+import { bindLayer } from '../layer'
+import { createExitPresence } from '../motion'
 import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
-import { ButtonFrame, type Size } from '../primitives'
+import { Button, type Size } from '../primitives'
+import { classes } from '../classes'
+import { firstTabStop, keepTabInside, onTabOut } from './focus'
+import { openPopup, type PopupAnchor } from './place-popup'
 import { placementSide, usePopupContainer } from './placement'
 import type { OverlayPlacement, OverlayTrigger } from './types'
 
@@ -40,117 +45,180 @@ export type PopoverProps = {
   returnFocus?: () => HTMLElement | undefined
   onAfterClose?: () => void
   /**
-   * Opens beside this element, like a point on a canvas, instead of beside a trigger.
-   * A rectangle is read again on every check, so it can follow something that moves.
+   * Opens beside this, like a point on a canvas, instead of beside a trigger. A rectangle is read
+   * again when someone moves or scrolls, so it can follow something that moves.
    */
-  anchor?: HTMLElement | VirtualAnchor
+  anchor?: PopupAnchor
 }
 
-/** ui-sdk's popover: top-layer content beside its trigger, with focus and dismissal handled. */
+/** Content beside its trigger, in the browser's top layer. It exists only while it is open. */
 export function Popover(props: PopoverProps) {
+  const id = `salp-popover-${createUniqueId()}`
+  let trigger: HTMLElement | undefined
+  const fading = createExitPresence(() => props.open)
+  // A bare popover's content brings its own exit and closes when that is over.
+  const present = () => (props.variant === 'bare' ? props.open : fading())
+  createEffect(present, shown => {
+    // Runs once the content is gone, so the action sees the page without it.
+    if (shown) return () => queueMicrotask(() => props.onAfterClose?.())
+  })
+  const attributes: JSX.ButtonHTMLAttributes<HTMLButtonElement> = {
+    ref: element => {
+      trigger = element
+    },
+    id: `${id}-trigger`,
+    'aria-haspopup': 'dialog',
+    get 'aria-expanded'() {
+      return props.open ? 'true' : 'false'
+    },
+    get 'aria-controls'() {
+      return present() ? id : undefined
+    },
+    get disabled() {
+      return props.disabled
+    },
+    onClick: event =>
+      untrack(() => {
+        if (!event.defaultPrevented && !props.disabled) props.onOpenChange(!props.open)
+      })
+  }
+  const container = usePopupContainer()
+  const layer = () => <PopoverLayer popover={props} id={id} trigger={() => trigger} />
+  return (
+    <>
+      <Show when={!props.anchor}>
+        {untrack(() => props.renderTrigger) ? (
+          untrack(() => props.renderTrigger!)(attributes)
+        ) : (
+          <Button
+            {...attributes}
+            variant="ghost"
+            size="md"
+            class={o.popoverTrigger}
+            aria-label={props.ariaLabel}
+          >
+            {props.trigger}
+          </Button>
+        )}
+      </Show>
+      <Show when={present()}>
+        <Show when={untrack(container)} fallback={layer()}>
+          {mount => <Portal mount={mount()}>{layer()}</Portal>}
+        </Show>
+      </Show>
+    </>
+  )
+}
+
+function PopoverLayer(own: {
+  popover: PopoverProps
+  id: string
+  trigger: () => HTMLElement | undefined
+}) {
+  const { popover: props, id, trigger } = untrack(() => ({ ...own }))
   // Popups opened inside render in place, and portaled surfaces mount here, within the popover.
-  const [contentElement, setContentElement] = createSignal<HTMLElement | undefined>(undefined, {
+  const [content, setContent] = createSignal<HTMLElement | undefined>(undefined, {
     ownedWrite: true
   })
-  const position = () => placementSide(props.placement ?? 'bottom-start')
-  const container = usePopupContainer()
-  // Without a title ui-sdk names the popover after its trigger; an explicit label wins.
-  const labelId = `salp-popover-${createUniqueId()}-label`
+  // Reading a slot makes its elements, so each is read once.
+  const title = children(() => props.title)
+  const description = children(() => props.description)
+  let element!: HTMLDivElement
+  const returnFocus = () => {
+    // Focus that moved on since then stays where it is.
+    const active = document.activeElement
+    if (active && active !== document.body && !element.contains(active)) return
+    ;(props.returnFocus?.() ?? trigger())?.focus({ preventScroll: true })
+  }
+  onSettled(() => {
+    const close = openPopup(
+      element,
+      () => untrack(() => props.anchor ?? trigger()),
+      () => untrack(() => ({ ...placementSide(props.placement ?? 'bottom-start'), offset: 6 }))
+    )
+    const release = bindLayer(element, {
+      modal: untrack(() => !!props.modal),
+      contains: target => !!trigger()?.contains(target),
+      onDismiss: reason => {
+        if (!props.open) return
+        if (reason === 'outside-press' ? props.preventOutsideClose : props.preventEscapeClose)
+          return
+        props.onOpenChange(false)
+      }
+    })
+    const focus = untrack(() => props.initialFocus)
+    if (focus !== 'none' && !element.contains(document.activeElement))
+      (focus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
+    return () => {
+      release()
+      close()
+      returnFocus()
+    }
+  })
+  createEffect(
+    () => props.open,
+    open => {
+      if (!open) returnFocus()
+    },
+    { defer: true }
+  )
   return (
-    <UiPopover
-      container={container()}
-      open={props.open}
-      modal={props.modal}
-      onOpenChange={(open, details) => {
-        if (
-          !open &&
-          ((details.reason === 'outside-press' && props.preventOutsideClose) ||
-            (details.reason === 'escape-key' && props.preventEscapeClose))
-        )
-          return details.cancel()
-        if (open && props.disabled) return details.cancel()
-        props.onOpenChange(open)
-      }}
-      onOpenChangeComplete={open => {
-        if (open) return
-        // Callers close it through `open`; return focus before their after-close action runs.
-        const content = contentElement()
-        if (content?.contains(document.activeElement)) {
-          const target =
-            props.returnFocus?.() ??
-            document.querySelector<HTMLElement>(`[aria-controls="${content.id}"]`)
-          target?.focus({ preventScroll: true })
-        }
-        // After ui-sdk unmounts the content, so the action sees the page without it.
-        queueMicrotask(() => props.onAfterClose?.())
-      }}
-    >
-      <Show when={!props.anchor}>
-        <PopoverTrigger
-          disabled={props.disabled}
-          render={attributes =>
-            props.renderTrigger ? (
-              props.renderTrigger(attributes as JSX.ButtonHTMLAttributes<HTMLButtonElement>)
-            ) : (
-              <ButtonFrame
-                {...(attributes as JSX.ButtonHTMLAttributes<HTMLButtonElement>)}
-                variant="ghost"
-                size="md"
-                class={o.popoverTrigger}
-                aria-label={props.ariaLabel}
-              >
-                {props.trigger}
-              </ButtonFrame>
-            )
-          }
-        />
-      </Show>
-      <OverlayMountContext value={contentElement}>
-        <PopoverContent
-          ref={setContentElement}
-          anchor={props.anchor}
-          side={position().side}
-          align={position().align}
-          sideOffset={6}
-          collisionPadding={8}
-          class={`${props.variant === 'bare' ? o.popoverBare : o.popover} ${props.class ?? ''}`}
-          data-size={props.size ?? 'md'}
-          data-drop-through={props.dropThrough ? '' : undefined}
-          aria-labelledby={props.ariaLabel && !props.title ? labelId : undefined}
-          initialFocus={untrack(() => {
-            const focus = props.initialFocus
-            return focus === 'none' ? 'none' : focus ? () => focus() : 'auto'
-          })}
-          finalFocus={untrack(() => props.returnFocus) ? () => props.returnFocus?.() : undefined}
-        >
-          <Show when={props.ariaLabel && !props.title}>
-            <span id={labelId} class="sr-only">
-              {props.ariaLabel}
-            </span>
+    <OverlayMountContext value={content}>
+      <div
+        ref={node => {
+          element = node
+          setContent(node)
+        }}
+        popover="manual"
+        role="dialog"
+        id={id}
+        tabindex="-1"
+        aria-modal={props.modal ? 'true' : undefined}
+        aria-label={title() ? undefined : props.ariaLabel}
+        aria-labelledby={title() ? `${id}-title` : props.ariaLabel ? undefined : `${id}-trigger`}
+        aria-describedby={description() ? `${id}-description` : undefined}
+        class={classes(
+          'fixed inset-auto m-0',
+          props.variant === 'bare' ? o.popoverBare : o.popover,
+          props.class
+        )}
+        data-slot="popover-content"
+        data-size={props.size ?? 'md'}
+        data-closed={props.open ? undefined : ''}
+        data-drop-through={props.dropThrough ? '' : undefined}
+        onKeyDown={event => {
+          if (props.modal) keepTabInside(event)
+          // Tab goes on from where the popover was opened.
+          else
+            onTabOut(event, () => {
+              const from = trigger()
+              if (!from) return
+              from.focus({ preventScroll: true })
+              if (event.shiftKey) event.preventDefault()
+              props.onOpenChange(false)
+            })
+        }}
+      >
+        <div class={o.popoverHeader}>
+          <Show when={title()}>
+            <h2 id={`${id}-title`} class={o.popoverTitle}>
+              {title()}
+            </h2>
           </Show>
-          <div class={o.popoverHeader}>
-            <Show when={props.title}>
-              {title => <PopoverTitle class={o.popoverTitle}>{title()}</PopoverTitle>}
-            </Show>
-            <Show when={props.description}>
-              {description => (
-                <PopoverDescription class={o.popoverDescription}>
-                  {description()}
-                </PopoverDescription>
-              )}
-            </Show>
-          </div>
-          <div
-            class={
-              props.variant === 'bare'
-                ? 'salp-popover-body min-h-0 overflow-visible'
-                : o.popoverBody
-            }
-          >
-            {props.children}
-          </div>
-        </PopoverContent>
-      </OverlayMountContext>
-    </UiPopover>
+          <Show when={description()}>
+            <p id={`${id}-description`} class={o.popoverDescription}>
+              {description()}
+            </p>
+          </Show>
+        </div>
+        <div
+          class={
+            props.variant === 'bare' ? 'salp-popover-body min-h-0 overflow-visible' : o.popoverBody
+          }
+        >
+          {props.children}
+        </div>
+      </div>
+    </OverlayMountContext>
   )
 }

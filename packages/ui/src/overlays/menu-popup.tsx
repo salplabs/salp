@@ -6,7 +6,7 @@ import { overlayStyles as o } from '../overlays.styles'
 import type { Size } from '../primitives'
 import { classes } from '../classes'
 import type { MenuDensity, MenuItem } from './menu-types'
-import { placePopup, type PopupAnchor, type PopupPlacement } from './place-popup'
+import { openPopup, type PopupAnchor, type PopupPlacement } from './place-popup'
 import { usePopupContainer } from './placement'
 import { createElementTypeahead, typesText } from './typeahead'
 
@@ -131,9 +131,11 @@ function MenuLayer(props: MenuPopupProps) {
 
   onSettled(() => {
     props.elementRef?.(menu)
-    menu.showPopover()
-    const place = () => untrack(() => placePopup(menu, props.anchor(), props.placement))
-    place()
+    const close = openPopup(
+      menu,
+      () => untrack(() => props.anchor()),
+      () => untrack(() => props.placement)
+    )
     const release = bindLayer(menu, {
       modal: true,
       contains: target => !!props.owner?.(target),
@@ -142,17 +144,10 @@ function MenuLayer(props: MenuPopupProps) {
     const start = untrack(() => props.focus)
     const items = start === 'menu' ? [] : itemsOf(menu)
     focus((start === 'last' ? items.at(-1) : items[0]) ?? menu)
-    window.addEventListener('resize', place)
-    // Scrolling moves the anchor, unless it is this menu that scrolls.
-    const scrolled = (event: Event) => {
-      if (!(event.target instanceof Node) || !menu.contains(event.target)) place()
-    }
-    document.addEventListener('scroll', scrolled, { capture: true, passive: true })
     return () => {
       clearTimeout(timer)
       release()
-      window.removeEventListener('resize', place)
-      document.removeEventListener('scroll', scrolled, { capture: true })
+      close()
       props.elementRef?.(undefined)
     }
   })

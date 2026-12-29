@@ -14,7 +14,7 @@ import { classes } from '../classes'
 import { bindLayer } from '../layer'
 import { overlayStyles as o } from '../overlays.styles'
 import { Kbd } from '../primitives'
-import { placePopup } from './place-popup'
+import { openPopup } from './place-popup'
 import { placementSide } from './placement'
 import type { OverlayPlacement } from './types'
 
@@ -216,28 +216,18 @@ function HintPopup() {
 
 function HintBox() {
   let element!: HTMLDivElement
-  const place = () => {
-    const { side, align } = placementSide(current?.props.placement ?? 'bottom')
-    if (current) placePopup(element, current.element, { side, align, offset: 6 })
-  }
-  createEffect(
-    () => [shown(), shown()?.props.content, shown()?.props.shortcuts],
-    () => {
-      element.showPopover()
-      place()
-    }
-  )
-  onSettled(() => {
-    // Escape closes a hint before what is around it, but in a menu it closes both.
-    const release = element.closest('[role="menu"]')
-      ? undefined
-      : bindLayer(element, { onDismiss: hide })
-    document.addEventListener('scroll', place, { capture: true, passive: true })
-    return () => {
-      release?.()
-      document.removeEventListener('scroll', place, { capture: true })
-    }
+  createEffect(shown, hint => {
+    if (!hint) return
+    return openPopup(
+      element,
+      () => hint.element,
+      () => untrack(() => ({ ...placementSide(hint.props.placement ?? 'bottom'), offset: 6 }))
+    )
   })
+  // Escape closes a hint before what is around it, but in a menu it closes both.
+  onSettled(() =>
+    element.closest('[role="menu"]') ? undefined : bindLayer(element, { onDismiss: hide })
+  )
   return (
     <div
       ref={node => {

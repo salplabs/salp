@@ -6,6 +6,7 @@ import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Icon } from '../primitives'
 import { Divider } from '../layout'
+import { firstTabStop, keepTabInside } from './focus'
 import { classes } from '../classes'
 
 export type DialogProps = {
@@ -46,13 +47,6 @@ export type DialogProps = {
   /** Lets a non-modal dialog be moved by its header. */
   onHeaderPointerDown?: (event: PointerEvent) => void
 }
-
-const FOCUSABLE =
-  'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable="true"]'
-const tabStops = (root: HTMLElement) =>
-  [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    element => element.tabIndex >= 0 && !element.matches(':disabled') && element.checkVisibility()
-  )
 
 /**
  * A window over the app, in the browser's top layer. The app beneath stays as it is: the backdrop
@@ -103,12 +97,8 @@ function DialogLayer(props: DialogProps) {
     layer.showPopover()
     // Not earlier: until the element is on the page, it belongs to the document of its template.
     const release = bindLayer(element, { modal, onDismiss: dismiss })
-    const target =
-      props.initialFocus?.() ??
-      element.querySelector<HTMLElement>('[autofocus]') ??
-      tabStops(element)[0] ??
-      element
-    if (!element.contains(document.activeElement)) target.focus({ preventScroll: true })
+    if (!element.contains(document.activeElement))
+      (props.initialFocus?.() ?? firstTabStop(element)).focus({ preventScroll: true })
     return () => {
       release()
       returnFocus(element)
@@ -121,17 +111,6 @@ function DialogLayer(props: DialogProps) {
     },
     { defer: true }
   )
-  const keepTabInside = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
-    if (!modal || event.key !== 'Tab' || event.defaultPrevented) return
-    const stops = tabStops(event.currentTarget)
-    const edge = event.shiftKey ? stops[0] : stops.at(-1)
-    const active = document.activeElement
-    if (stops.length && active !== edge && active !== event.currentTarget) return
-    if (stops.length && active === event.currentTarget && !event.shiftKey) return
-    event.preventDefault()
-    ;(event.shiftKey ? stops.at(-1) : stops[0])?.focus()
-  }
-
   return (
     <div
       ref={element => {
@@ -165,7 +144,7 @@ function DialogLayer(props: DialogProps) {
           style={props.style}
           onKeyDown={event => {
             props.onKeyDown?.(event)
-            keepTabInside(event)
+            if (modal) keepTabInside(event)
           }}
         >
           <div

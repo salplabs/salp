@@ -1,6 +1,10 @@
 import type { placementSide } from './placement'
 
-export type PopupAnchor = Element | { x: number; y: number }
+/** What a popup is beside: an element, a point, or what something draws, which may move. */
+export type PopupAnchor =
+  | Element
+  | { x: number; y: number }
+  | { getBoundingClientRect(): { x: number; y: number; width: number; height: number } }
 export type PopupPlacement = ReturnType<typeof placementSide> & { offset: number }
 
 const EDGE = 8
@@ -11,10 +15,18 @@ const OPPOSITE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' } 
  * within the window. Reads the layout once, so call it when the popup is complete.
  */
 export function placePopup(popup: HTMLElement, anchor: PopupAnchor, placement: PopupPlacement) {
-  const from =
-    anchor instanceof Element
-      ? anchor.getBoundingClientRect()
-      : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y, width: 0, height: 0 }
+  // At a point there is no side to keep clear, so the popup slides instead.
+  const point = !('getBoundingClientRect' in anchor)
+  const box = point
+    ? { x: anchor.x, y: anchor.y, width: 0, height: 0 }
+    : anchor.getBoundingClientRect()
+  const from = {
+    left: box.x,
+    right: box.x + box.width,
+    top: box.y,
+    bottom: box.y + box.height,
+    width: box.width
+  }
   const view = { width: window.innerWidth, height: window.innerHeight }
   const rtl = getComputedStyle(popup).direction === 'rtl'
   const vertical = placement.side === 'top' || placement.side === 'bottom'
@@ -31,8 +43,6 @@ export function placePopup(popup: HTMLElement, anchor: PopupAnchor, placement: P
   let side = placement.side
   if (!vertical && rtl) side = OPPOSITE[side]
   const needed = vertical ? height : width
-  // At a point there is no side to keep clear, so the popup slides instead.
-  const point = !(anchor instanceof Element)
   if (!point && room[side] < needed && room[OPPOSITE[side]] > room[side]) side = OPPOSITE[side]
   const available = Math.max(0, vertical && !point ? room[side] : view.height - 2 * EDGE)
   const shown = Math.min(height, available)
@@ -67,4 +77,44 @@ export function placePopup(popup: HTMLElement, anchor: PopupAnchor, placement: P
     '--transform-origin',
     `${Math.round((from.left + from.right) / 2 - x)}px ${Math.round((from.top + from.bottom) / 2 - y)}px`
   )
+}
+
+/** Shows a popup in the top layer and keeps it beside its anchor. Returns what ends that. */
+export function openPopup(
+  popup: HTMLElement,
+  anchor: () => PopupAnchor | undefined,
+  placement: () => PopupPlacement
+) {
+  popup.showPopover()
+  const place = () => {
+    const beside = anchor()
+    if (beside && popup.isConnected) placePopup(popup, beside, placement())
+  }
+  place()
+  let frame = 0
+  // What moves the anchor also moves the page in the same frame.
+  const follow = (event: Event) => {
+    if (event.target instanceof Node && popup.contains(event.target)) return
+    frame ||= requestAnimationFrame(() => {
+      frame = 0
+      place()
+    })
+  }
+  const events = ['resize', 'scroll']
+  const beside = anchor()
+  // Something drawn, like a key on a timeline, moves without a scroll event.
+  if (beside && !(beside instanceof Element)) events.push('pointermove', 'wheel', 'keydown')
+  for (const type of events) window.addEventListener(type, follow, { capture: true, passive: true })
+  // Contents that arrive later can need the other side.
+  let first = true
+  const observer = new ResizeObserver(() => {
+    if (first) first = false
+    else place()
+  })
+  observer.observe(popup)
+  return () => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+    for (const type of events) window.removeEventListener(type, follow, { capture: true })
+  }
 }
