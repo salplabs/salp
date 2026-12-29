@@ -71,8 +71,9 @@ export async function compileBedrockGeometryAsync(
   const id = ++nextId
   try {
     return await new Promise<CompiledBedrockGeometry>((resolve, reject) => {
-      pending.set(id, { resolve, reject })
+      // A synchronous structured-clone error has no reply to release the request.
       active.postMessage({ id, geometry })
+      pending.set(id, { resolve, reject })
     })
   } catch {
     return compileBedrockGeometry(geometry)
