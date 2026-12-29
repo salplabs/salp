@@ -6,7 +6,14 @@ import { openBrowser, servePage, pause } from '@salpland/pegea/bench'
 
 function instrument() {
   const orig = GPUAdapter.prototype.requestDevice
-  const state = (window.measure = { bytes: 0, vertices: 0, buffer: 0, texture: 0, errors: [] })
+  const state = (window.measure = {
+    bytes: 0,
+    vertices: 0,
+    buffer: 0,
+    texture: 0,
+    transient: 0,
+    errors: []
+  })
   GPUAdapter.prototype.requestDevice = async function (desc) {
     const timestamps = this.features.has('timestamp-query')
     state.timestamps = timestamps
@@ -51,8 +58,14 @@ function instrument() {
         const v = f(desc),
           size = v.size ?? v.width * v.height * (v.format === 'r8unorm' ? 1 : 4),
           destroy = v.destroy.bind(v)
+        // This is a usage hint. It cannot tell us whether the driver allocates memory.
+        const transient = key === 'texture' && v.usage & GPUTextureUsage.TRANSIENT_ATTACHMENT
+        if (transient) state.transient += size
+        if (v.format === 'depth32float' && GPUTextureUsage.TRANSIENT_ATTACHMENT && !transient)
+          state.errors.push('Depth attachment must be transient when supported')
         state[key] += size
         v.destroy = () => {
+          if (transient) state.transient -= size
           state[key] -= size
           destroy()
         }
@@ -110,7 +123,8 @@ await servePage(root, async url => {
       const frames = 42
       await run(frames)
       const times = await evaluate('getTiming()')
-      const { vertices, bytes, buffer, texture, errors, timestamps } = await evaluate('measure')
+      const { vertices, bytes, buffer, texture, transient, errors, timestamps } =
+        await evaluate('measure')
       if (errors.length) throw new Error(errors.join('\n'))
       times.sort((a, b) => a - b)
       const ms = timestamps
@@ -121,11 +135,17 @@ await servePage(root, async url => {
         vertices: vertices / frames,
         bytes: bytes / frames,
         buffer,
-        texture
+        texture,
+        transient
       })
-      if (action !== 'overview' && vertices / frames > 120000)
+      if (action !== 'overview' && vertices / frames > 60000)
         throw new Error('Too many offscreen vertices')
-      if ((action === 'rename' || action === 'connect') && bytes / frames > 8192)
+      if (buffer > (action === 'overview' ? 680000 : 500000))
+        throw new Error('Too much GPU buffer storage')
+      if (
+        (action === 'rename' && bytes / frames > 512) ||
+        (action === 'connect' && bytes / frames > 1200)
+      )
         throw new Error('Too many bytes per edit')
       if (timestamps && times.length < frames) throw new Error('Missing GPU passes')
     }

@@ -16,7 +16,7 @@
     "large: drag 500": 0.5,
     "large: pan, all visible": 0.5,
     "large: zoom, all visible": 0.5,
-    "stress: memory (MB)": 2.3,
+    "stress: memory (MB)": 2.0,
     "stress: open, first time": 22,
     "stress: memory after closing (MB)": 0.5,
     "stress: open again": 16,
@@ -55,7 +55,7 @@
     "large: drag 500": 1.6,
     "large: pan, all visible": 6.7,
     "large: zoom, all visible": 1,
-    "stress: memory (MB)": 2.1,
+    "stress: memory (MB)": 1.8,
     "stress: open, first time": 13,
     "stress: memory after closing (MB)": 0.5,
     "stress: open again": 24,
@@ -75,6 +75,6 @@
     "large: drag all": 2,
     "stress: drag all": 2,
     "large: overview with minimap": 4,
-    "stress: overview with minimap": 26
+    "stress: overview with minimap": 7.5
   }
 }
