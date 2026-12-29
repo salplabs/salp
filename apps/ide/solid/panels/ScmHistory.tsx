@@ -31,7 +31,8 @@ function CopyCommitId(props: { hash: string }) {
 }
 
 function CommitRow(props: { entry: GitHistoryEntry; selected: boolean; focused: boolean }) {
-  const [open, setOpen] = createSignal(false)
+  // The list reuses the row for other commits, which start closed.
+  const [open, setOpen] = createSignal(() => (props.entry.hash, false))
   return (
     <TreeRow
       flat

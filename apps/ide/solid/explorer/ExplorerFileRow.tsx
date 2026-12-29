@@ -1,4 +1,4 @@
-import { createMemo, onSettled, Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import {
   Icon,
   TreeActionButton,
@@ -6,12 +6,7 @@ import {
   SidebarInlineInput as ExplorerInlineInput,
   TreeRow
 } from '@salpland/ui'
-import type {
-  ExplorerEntryRow,
-  ExplorerGitDecoration,
-  ExplorerIcon,
-  ExplorerProblem
-} from './contracts'
+import type { ExplorerEntryRow, ExplorerGitDecoration, ExplorerProblem } from './contracts'
 import type { SolidExplorerProps } from './types'
 import { showRowMenu } from './explorerMenus'
 
@@ -20,10 +15,7 @@ import { gitDecorationColor } from '../sidebar/decorations'
 
 function explorerRowTitle(
   row: Pick<ExplorerEntryRow, 'path' | 'kind'>,
-  problem: ExplorerProblem | undefined,
-  git: ExplorerGitDecoration | undefined,
-  agentChanged: boolean,
-  unused: string | undefined
+  { problem, git, agentChanged, unused }: Look
 ): string {
   if (!problem && !git && !unused && !agentChanged) return row.path
   let title = row.path
@@ -41,6 +33,59 @@ function explorerRowTitle(
   return title
 }
 
+type Look = {
+  icon: string
+  iconColor: string | null | undefined
+  problem: ExplorerProblem | undefined
+  git: ExplorerGitDecoration | undefined
+  agentChanged: boolean
+  unused: string | undefined
+  active: boolean
+  dirty: boolean
+  cut: boolean
+}
+
+function readLook(row: ExplorerEntryRow, state: SolidExplorerProps['state']): Look {
+  const { path, kind } = row
+  const { decorations } = state
+  const { icon, color } = state.resolveIcon(path, kind, row.expanded)
+  return {
+    icon,
+    iconColor: color,
+    problem: decorations.problems.get(path),
+    git: lookupGitDecoration(decorations.git, path, kind) ?? undefined,
+    agentChanged: decorations.agentChangedPaths.has(path),
+    unused: kind === 'file' ? decorations.unusedFiles.get(path) : undefined,
+    active: decorations.activePath === path,
+    dirty: decorations.dirtyPaths.has(path),
+    cut: decorations.cutPaths.has(path)
+  }
+}
+
+const sameLook = (a: Look, b: Look) =>
+  a.icon === b.icon &&
+  a.iconColor === b.iconColor &&
+  a.problem?.count === b.problem?.count &&
+  a.problem?.severity === b.problem?.severity &&
+  a.git?.tooltip === b.git?.tooltip &&
+  a.git?.tone === b.git?.tone &&
+  a.agentChanged === b.agentChanged &&
+  a.unused === b.unused &&
+  a.active === b.active &&
+  a.dirty === b.dirty &&
+  a.cut === b.cut
+
+function labelTone({ problem, git, unused }: Look, kind: ExplorerEntryRow['kind']) {
+  // Folders only carry the problem dot; tinting every ancestor name makes a
+  // single bad file read as a broken project.
+  if (problem && kind !== 'directory')
+    return problem.severity === 1 ? 'var(--salp-danger)' : 'var(--salp-warning)'
+  // Agent changes are flagged by the sparkles icon only: the orange accent
+  // tint sat between danger and warning and read as an error.
+  if (git) return gitDecorationColor(git.tone)
+  return unused ? 'var(--salp-text-dimmed)' : undefined
+}
+
 export function ExplorerFileRow(
   props: SolidExplorerProps & {
     row: ExplorerEntryRow
@@ -51,54 +96,13 @@ export function ExplorerFileRow(
     actionsReady: boolean
   }
 ) {
-  onSettled(() => {
-    if (props.row.kind === 'file') props.commands.requestExplorerFileIcon(props.row.path)
+  // One memo for everything around the name: publishing decorations changes few rows, and the
+  // others end here.
+  const look = createMemo(() => readLook(props.row, props.state), { equals: sameLook })
+  const marks = createMemo(() => {
+    const { agentChanged, unused, problem, git, dirty } = look()
+    return agentChanged || unused !== undefined || !!problem || !!git || dirty
   })
-  const appearance = createMemo(
-    (): ExplorerIcon =>
-      props.row.icon ??
-      props.state.icons[props.row.path] ?? {
-        icon:
-          props.row.kind === 'directory' ? (props.row.expanded ? 'folder-open' : 'folder') : 'file'
-      },
-    { equals: (previous, next) => previous.icon === next.icon && previous.color === next.color }
-  )
-  // Decorations change for few rows at a time. As memos, the others end here instead of
-  // collecting and comparing all attributes of a row.
-  const problem = createMemo(() => props.state.decorations.problems.get(props.row.path), {
-    equals: (previous, next) =>
-      previous?.count === next?.count && previous?.severity === next?.severity
-  })
-  const git = createMemo(
-    () => lookupGitDecoration(props.state.decorations.git, props.row.path, props.row.kind),
-    {
-      equals: (previous, next) =>
-        previous?.tooltip === next?.tooltip && previous?.tone === next?.tone
-    }
-  )
-  const agentChanged = createMemo(() =>
-    props.state.decorations.agentChangedPaths.has(props.row.path)
-  )
-  const unused = createMemo(() =>
-    props.row.kind === 'file' ? props.state.decorations.unusedFiles.get(props.row.path) : undefined
-  )
-  const active = createMemo(() => props.state.decorations.activePath === props.row.path)
-  const dirty = createMemo(() => props.state.decorations.dirtyPaths.has(props.row.path))
-  const cut = createMemo(() => props.state.decorations.cutPaths.has(props.row.path))
-  const title = () => explorerRowTitle(props.row, problem(), git(), agentChanged(), unused())
-  // Folders only carry the problem dot; tinting every ancestor name makes a
-  // single bad file read as a broken project.
-  const labelTone = () => {
-    const rowProblem = problem()
-    if (rowProblem && props.row.kind !== 'directory')
-      return rowProblem.severity === 1 ? 'var(--salp-danger)' : 'var(--salp-warning)'
-    // Agent changes are flagged by the sparkles icon only: the orange accent
-    // tint sat between danger and warning and read as an error.
-    const rowGit = git()
-    if (rowGit) return gitDecorationColor(rowGit.tone)
-    if (unused()) return 'var(--salp-text-dimmed)'
-    return undefined
-  }
   const edit = () =>
     props.state.inlineEdit?.kind === 'rename' && props.state.inlineEdit.key === props.row.key
       ? props.state.inlineEdit
@@ -106,19 +110,19 @@ export function ExplorerFileRow(
   return (
     <TreeRow
       label={props.row.name}
-      aria-description={title()}
+      aria-description={explorerRowTitle(props.row, look())}
       depth={props.row.depth}
-      icon={appearance().icon}
-      iconColor={appearance().color}
+      icon={look().icon}
+      iconColor={look().iconColor}
       directory={props.row.kind === 'directory'}
       expanded={props.row.expanded}
       loading={props.row.loading}
-      active={active()}
+      active={look().active}
       selected={props.selected}
       focused={props.focused}
-      cut={cut()}
-      deleted={git()?.tone === 'deleted'}
-      labelTone={labelTone()}
+      cut={look().cut}
+      deleted={look().git?.tone === 'deleted'}
+      labelTone={labelTone(look(), props.row.kind)}
       highlights={props.row.highlights}
       dropTarget={props.dropTarget}
       actions={
@@ -135,8 +139,8 @@ export function ExplorerFileRow(
         </Show>
       }
       decorations={
-        <>
-          <Show when={agentChanged()}>
+        <Show when={marks()}>
+          <Show when={look().agentChanged}>
             <Icon
               name="sparkles"
               size={11}
@@ -144,7 +148,7 @@ export function ExplorerFileRow(
               class="text-[var(--salp-info)]"
             />
           </Show>
-          <Show when={unused()}>
+          <Show when={look().unused}>
             <Icon
               name="circle-dashed"
               size={11}
@@ -153,7 +157,7 @@ export function ExplorerFileRow(
               class="text-[var(--salp-text-dimmed)]"
             />
           </Show>
-          <Show when={problem()}>
+          <Show when={look().problem}>
             {entry => (
               <span
                 style={{
@@ -165,7 +169,7 @@ export function ExplorerFileRow(
               </span>
             )}
           </Show>
-          <Show when={git()}>
+          <Show when={look().git}>
             {entry => (
               <span
                 class="w-3 text-center font-mono"
@@ -176,13 +180,13 @@ export function ExplorerFileRow(
               </span>
             )}
           </Show>
-          <Show when={dirty()}>
+          <Show when={look().dirty}>
             <span
               aria-label="Unsaved changes"
               class="size-1.5 rounded-full bg-[var(--salp-text-highlighted)]"
             />
           </Show>
-        </>
+        </Show>
       }
     >
       {edit() ? (

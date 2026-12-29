@@ -50,11 +50,7 @@ it('resolves custom composition under its row context once and updates inherited
             <>
               <TreeIndent depth={1} />
               <CustomIcon />
-              <TreeIcon
-                name="file-code"
-                class="text-[var(--salp-info)]"
-                data-testid="custom-class-icon"
-              />
+              <TreeIcon name="file-code" class="custom-class-icon" />
             </>
           }
           actions={<CustomAction />}
@@ -68,16 +64,18 @@ it('resolves custom composition under its row context once and updates inherited
     const label = view.getByText('Custom file')
     const action = view.getByRole('button', { name: 'More file actions' })
     expect(icon.style.color).toBe('rgb(18, 52, 86)')
-    expect(icon.hasAttribute('data-selected')).toBe(false)
+    const row = view.container.querySelector('[data-slot="row"]')!
+    expect(row.hasAttribute('data-selected')).toBe(false)
     select(true)
     focus(true)
     flush()
     expect(view.container.querySelector('.salp-tree-icon')).toBe(icon)
     expect(icon.style.color).toBe('rgb(18, 52, 86)')
-    expect((view.getByTestId('custom-class-icon') as HTMLElement).style.color).toBe('')
-    expect(icon.hasAttribute('data-selected')).toBe(true)
-    expect(label.hasAttribute('data-selected')).toBe(true)
-    expect(label.hasAttribute('data-focused')).toBe(true)
+    expect(view.container.querySelector<HTMLElement>('.custom-class-icon')!.style.color).toBe('')
+    // The parts take their colors from the row's own attributes.
+    expect(row.hasAttribute('data-selected')).toBe(true)
+    expect(row.hasAttribute('data-focused')).toBe(true)
+    expect(view.getByText('Custom file')).toBe(label)
     expect(view.getByRole('button', { name: 'More file actions' })).toBe(action)
     select(false)
     flush()
@@ -273,4 +271,59 @@ it('keeps an explicitly sized tree action stable while size and availability cha
   fireEvent.click(button)
   expect(run).toHaveBeenCalledOnce()
   expect(button.getAttribute('aria-disabled')).toBe('true')
+})
+
+it('scrolls without creating rows, and an arrow key only touches the two rows it moves between', async () => {
+  const items = Array.from({ length: 5000 }, (_, index) => `file ${index}`)
+  const mounted = vi.fn()
+  const view = render(() => {
+    const [selection, setSelection] = createSignal<readonly string[]>([items[0]!])
+    return (
+      <Tree
+        items={items}
+        itemKey={item => item}
+        label="Files"
+        selection={selection()}
+        onSelectionChange={setSelection}
+        renderRow={context => {
+          mounted()
+          return (
+            <TreeRow
+              label={context.item}
+              icon="file"
+              selected={context.selected}
+              focused={context.focused}
+            />
+          )
+        }}
+      />
+    )
+  })
+  await settled()
+  const tree = view.getByRole('tree', { name: 'Files' })
+  const rows = new Set(tree.querySelectorAll('[role=treeitem]'))
+  expect(mounted).toHaveBeenCalledTimes(rows.size)
+  for (const top of [500, 60_000, 0]) {
+    tree.scrollTop = top
+    fireEvent.scroll(tree)
+    await settled()
+    expect(view.getByText(`file ${Math.floor(top / 24) + 2}`)).toBeDefined()
+  }
+  expect(mounted).toHaveBeenCalledTimes(rows.size)
+  expect(new Set(tree.querySelectorAll('[role=treeitem]'))).toEqual(rows)
+
+  const rowOf = (index: number) => view.getByRole('treeitem', { name: `file ${index}` })
+  rowOf(0).focus()
+  await settled()
+  const touched = new Set<Element | null>()
+  const observer = new MutationObserver(records => {
+    for (const { target } of records) touched.add((target as Element).closest('[role=treeitem]'))
+  })
+  observer.observe(tree, { attributes: true, childList: true, characterData: true, subtree: true })
+  fireEvent.keyDown(rowOf(0), { key: 'ArrowDown' })
+  await settled()
+  observer.disconnect()
+  expect(document.activeElement).toBe(rowOf(1))
+  expect(touched).toEqual(new Set([rowOf(0), rowOf(1)]))
+  view.unmount()
 })

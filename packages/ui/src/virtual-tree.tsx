@@ -1,16 +1,22 @@
-import { panelWindow } from './panel-window'
-import { createEffect, createMemo, createSignal, For, onSettled, untrack } from 'solid-js'
-import type { JSX } from '@solidjs/web'
+import { createTypeahead, isTypeaheadKey } from '@ui-sdk/core'
+import { createParts } from '@ui-sdk/solid/primitive'
 import {
-  createTreeController,
-  Tree as UiTree,
-  TreeItem as UiTreeItem,
-  TreeItemLabel as UiTreeItemLabel,
-  type TreeItemData
-} from '@ui-sdk/solid/tree'
+  createEffect,
+  createMemo,
+  createProjection,
+  createSignal,
+  For,
+  onSettled,
+  untrack
+} from 'solid-js'
+import { spread, type JSX } from '@solidjs/web'
 import { Tooltip } from './overlays/tooltip'
 import { keyboardPlatform, type KeyboardPlatform } from './keyboard-key'
+import { createRowPool } from './row-pool'
+import { virtualTree, type TreeAgentItem } from './virtual-tree.primitive'
 import { classes } from './classes'
+
+const { Root } = createParts(virtualTree, { root: 'div' })
 
 /**
  * The key that renames a tree row: Enter on Apple platforms, like Finder, and F2 elsewhere, where
@@ -91,52 +97,61 @@ const interactive = (target: EventTarget | null, root?: HTMLElement) =>
     'input,textarea,select,button,a[href],[contenteditable=""],[contenteditable="true"],[data-tree-action]'
   )
 
-type ItemHandlers = {
-  onKeyDown?: (event: KeyboardEvent) => void
-  onClick?: (event: MouseEvent) => void
+/** Where each row stands in the hierarchy, by row. Rows only name their level. */
+type Hierarchy = {
+  levels: Uint16Array
+  /** The row that contains this one, or -1. */
+  parents: Int32Array
+  /** From 1, among the rows with the same parent. */
+  positions: Int32Array
+  /** How many rows a parent has; those without one count at 0, those of row `n` at `n + 1`. */
+  counts: Int32Array
 }
 
-function sameStrings(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false
-  for (let index = 0; index < a.length; index++) {
-    if (a[index] !== b[index]) return false
+function readHierarchy<T>(items: readonly T[], levelOf?: (item: T) => number | undefined) {
+  const count = items.length
+  const hierarchy: Hierarchy = {
+    levels: new Uint16Array(count),
+    parents: new Int32Array(count),
+    positions: new Int32Array(count),
+    counts: new Int32Array(count + 1)
   }
-  return true
+  const path: number[] = []
+  for (let row = 0; row < count; row++) {
+    const level = Math.min(path.length + 1, Math.max(1, levelOf?.(items[row]!) ?? 1))
+    const parent = level > 1 ? path[level - 2]! : -1
+    path.length = level - 1
+    path.push(row)
+    hierarchy.levels[row] = level
+    hierarchy.parents[row] = parent
+    hierarchy.positions[row] = ++hierarchy.counts[parent + 1]!
+  }
+  return hierarchy
 }
 
-function sameTreeData(a: readonly TreeItemData[], b: readonly TreeItemData[]): boolean {
-  if (a.length !== b.length) return false
-  for (let index = 0; index < a.length; index++) {
-    const left = a[index]!
-    const right = b[index]!
-    if (
-      left.value !== right.value ||
-      left.label !== right.label ||
-      left.disabled !== right.disabled
-    ) {
-      return false
-    }
-    if (left.children === undefined || right.children === undefined) {
-      if (left.children !== right.children) return false
-    } else if (!sameTreeData(left.children, right.children)) {
-      return false
-    }
-  }
-  return true
-}
+/** How a row looks now, in bits. */
+const SELECTED = 1
+const FOCUSED = 2
+const EXPANDED = 4
+/** These states came with another row, so they must not fade in or out like a change of the same row. */
+const MOVED = 8
+/** Tab enters the tree here. */
+const TAB_STOP = 16
 
 /**
- * A windowed flat tree on ui-sdk's Tree: ui-sdk owns focus, arrow keys, typeahead and the ARIA
- * hierarchy; callers own rows, expansion and the file-explorer selection model.
+ * A windowed flat tree with the selection model of a file explorer. Callers own rows and expansion.
+ * It reuses a fixed set of row elements, so what `renderRow` returns has to follow its context:
+ * the same row content shows other items as the tree scrolls.
  */
 export function VirtualTree<T>(props: VirtualTreeProps<T>) {
-  const controller = createTreeController()
   let element: HTMLDivElement | undefined
   let anchor: string | null = null
   const [localFocused, setLocalFocused] = createSignal<string | null>(null)
   const [localSelection, setLocalSelection] = createSignal<readonly string[]>([])
   const [scrollTop, setScrollTop] = createSignal(0)
   const [viewportHeight, setViewportHeight] = createSignal(400)
+  /** The row that holds the page's focus, itself or in one of its controls. It keeps its element. */
+  const [held, setHeld] = createSignal<string | null>(null)
   const height = () => Math.max(1, props.rowHeight ?? 24)
   const focused = () => (props.focused === undefined ? localFocused() : props.focused)
   const selection = () => props.selection ?? localSelection()
@@ -147,34 +162,21 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   const focusedIndex = () => (focused() == null ? -1 : (indexByKey().get(focused()!) ?? -1))
   const selectable = (item: T | undefined): item is T =>
     item !== undefined && !props.rowDisabled?.(item) && (props.isSelectable?.(item) ?? true)
-  // ui-sdk learns the whole visible hierarchy from data, so unrendered rows keep their place.
-  // A collapsed branch has no known children yet; an expanded one lists the rows beneath it.
-  const data = createMemo(
-    () => {
-      const roots: TreeItemData[] = []
-      const parents: TreeItemData[] = []
-      for (const item of props.items) {
-        const level = Math.min(parents.length + 1, Math.max(1, props.rowLevel?.(item) ?? 1))
-        const node: TreeItemData = {
-          value: props.itemKey(item),
-          label: props.typeAheadLabel?.(item) ?? '',
-          disabled: props.rowDisabled?.(item) || undefined,
-          children: props.rowExpanded?.(item) === undefined ? undefined : []
-        }
-        parents.length = level - 1
-        const parent = parents[level - 2]
-        if (parent) (parent.children ??= []).push(node)
-        else roots.push(node)
-        parents[level - 1] = node
-      }
-      return roots
-    },
-    { equals: sameTreeData }
-  )
-  const expanded = createMemo(
-    () => props.items.filter(item => props.rowExpanded?.(item) === true).map(props.itemKey),
-    { equals: sameStrings }
-  )
+  const hierarchy = createMemo(() => readHierarchy(props.items, props.rowLevel))
+  const enabled = (row: number) => row >= 0 && !props.rowDisabled?.(props.items[row]!)
+  const nextEnabled = (from: number, step: 1 | -1) => {
+    for (let row = from; row >= 0 && row < props.items.length; row += step)
+      if (enabled(row)) return row
+    return -1
+  }
+  /** Where Tab enters the tree. */
+  const tabStop = createMemo(() => {
+    for (const key of [held(), focused(), selection()[0]]) {
+      const row = key == null ? undefined : indexByKey().get(key)
+      if (row !== undefined && enabled(row)) return row
+    }
+    return nextEnabled(0, 1)
+  })
   const changeFocus = (key: string | null) => {
     setLocalFocused(key)
     props.onFocusedChange?.(key)
@@ -188,52 +190,67 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       const index = indexByKey().get(key)
       return index === undefined ? [] : [props.items[index]!]
     })
-  // Rows that stay in view keep their DOM order: moving the focused row's node would blur it.
-  let order: string[] = []
-  // A row that shows the same item in the same place stays the same object, so nothing in it reruns.
-  let shown = new Map<string, { item: T; key: string; index: number }>()
-  const rows = createMemo(() => {
-    const overscan = Math.max(0, props.overscan ?? 8)
-    const { start, end } = panelWindow(
-      props.items.length,
-      height(),
-      scrollTop(),
-      viewportHeight(),
-      overscan
-    )
-    const keys = new Set<string>()
-    for (let index = start; index < end; index++) keys.add(props.itemKey(props.items[index]!))
-    // The focused row keeps DOM focus and the tab stop, so it stays mounted after manual scrolling.
-    const active = focusedIndex()
-    if (active >= 0) keys.add(props.itemKey(props.items[active]!))
-    const kept = order.filter(key => keys.delete(key))
-    order = [...kept, ...keys]
-    const before = shown
-    shown = new Map()
-    return order.map(key => {
-      const index = indexByKey().get(key)!
-      const item = props.items[index]!
-      const previous = before.get(key)
-      const row =
-        previous?.item === item && previous.index === index ? previous : { item, key, index }
-      shown.set(key, row)
-      return row
-    })
+  const pool = createRowPool({
+    count: () => props.items.length,
+    rowHeight: height,
+    scrollTop,
+    viewportHeight,
+    overscan: () => Math.max(0, props.overscan ?? 8),
+    // Giving the element of the focused row to another one would move the focus.
+    pinned: () => indexByKey().get(held() ?? '') ?? -1,
+    keys: {
+      keyOf: row => props.itemKey(props.items[row]!),
+      rowOf: key => indexByKey().get(key)
+    }
   })
-  function syncViewport() {
-    if (!element) return
-    setViewportHeight(element.clientHeight || 400)
-    setScrollTop(element.scrollTop)
-  }
+  /** The key that each slot had when `looks` last ran. */
+  const lookKeys: (string | undefined)[] = []
+  /**
+   * How each row element looks, by slot. One pass works it out for all of them and tells only
+   * those that changed, so moving the cursor updates the row it leaves and the row it enters.
+   */
+  const looks = createProjection<number[]>(draft => {
+    const rows = pool.shown()
+    const items = props.items
+    const chosen = selected()
+    const cursor = focused()
+    const stop = tabStop()
+    for (let slot = 0; slot < rows.length; slot++) {
+      const row = rows[slot]!
+      const item = row < 0 ? undefined : items[row]
+      let look = 0
+      let key: string | undefined
+      if (item !== undefined) {
+        key = props.itemKey(item)
+        if (chosen.has(key)) look |= SELECTED
+        if (key === cursor) look |= FOCUSED
+        if (props.rowExpanded?.(item)) look |= EXPANDED
+      }
+      const before = draft[slot]
+      const states = SELECTED | FOCUSED | EXPANDED
+      if (before !== undefined) {
+        const changed = (before & states) !== look
+        if (key === lookKeys[slot] ? !changed && before & MOVED : changed) look |= MOVED
+      }
+      if (row >= 0 && row === stop) look |= TAB_STOP
+      lookKeys[slot] = key
+      if (look !== before) draft[slot] = look
+    }
+  }, [])
   function scrollToIndex(index: number, align: 'auto' | 'center' | 'start' = 'auto') {
     if (!element || index < 0 || index >= props.items.length) return
-    const viewport = element.clientHeight || viewportHeight()
+    const viewport = viewportHeight()
     const top = index * height() + 4
     const bottom = top + height()
-    if (align === 'center') element.scrollTop = Math.max(0, top - (viewport - height()) / 2)
-    else if (align === 'start') element.scrollTop = Math.max(0, top - 4)
-    else if (top < element.scrollTop) element.scrollTop = top
-    else if (bottom > element.scrollTop + viewport) element.scrollTop = bottom - viewport
+    let to = scrollTop()
+    if (align === 'center') to = top - (viewport - height()) / 2
+    else if (align === 'start') to = top - 4
+    else if (top < to) to = top
+    else if (bottom > to + viewport) to = bottom - viewport
+    to = Math.max(0, to)
+    // Reading the position back makes the browser lay out the page, so leave it alone if it fits.
+    if (to === scrollTop()) return
+    element.scrollTop = to
     setScrollTop(element.scrollTop)
   }
   function scrollToKey(key: string, align: 'auto' | 'center' | 'start' = 'auto') {
@@ -243,25 +260,50 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   function rowElement(key: string) {
     return element?.querySelector<HTMLElement>(`[data-tree-key="${CSS.escape(key)}"]`) ?? null
   }
-  // A row focused before it mounts takes focus once it renders.
+  // A row outside the window first gets an element, then focus.
   let pendingFocus: string | null = null
-  const focusRow = (key: string | null) => {
-    const row = key === null ? null : rowElement(key)
+  const focusRow = (key: string) => {
+    const row = rowElement(key)
+    pendingFocus = row ? null : key
     if (row) row.focus({ preventScroll: true })
-    else pendingFocus = key
+    else setHeld(key)
   }
   const focus = () => {
-    const key = untrack(focused)
-    if (key !== null && indexByKey().has(key)) focusRow(key)
-    else element?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus()
+    const row = focusedIndex() < 0 ? tabStop() : focusedIndex()
+    if (row >= 0) focusRow(props.itemKey(props.items[row]!))
   }
-  createEffect(rows, () => {
+  createEffect(pool.shown, () => {
     if (pendingFocus === null) return
     const row = rowElement(pendingFocus)
     if (!row) return
     pendingFocus = null
     row.focus({ preventScroll: true })
   })
+  // When the row with the focus disappears, its neighbor takes the focus.
+  let heldRow = -1
+  createEffect(
+    () => {
+      const key = held()
+      return key === null ? null : { key, row: indexByKey().get(key) ?? -1 }
+    },
+    place => {
+      if (place === null || place.row >= 0) {
+        heldRow = place?.row ?? -1
+        return
+      }
+      if (heldRow < 0) return
+      const before = heldRow
+      heldRow = -1
+      untrack(() => {
+        setHeld(null)
+        const lost = document.activeElement
+        if (lost !== document.body && !element?.contains(lost)) return
+        const row = Math.min(before, props.items.length - 1)
+        const next = focusedIndex() >= 0 ? focusedIndex() : nextEnabled(row, -1)
+        if (next >= 0) focusRow(props.itemKey(props.items[next]!))
+      })
+    }
+  )
   function reveal(key: string, options: VirtualTreeRevealOptions = {}) {
     const index = indexByKey().get(key)
     if (index === undefined) return false
@@ -362,9 +404,59 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     props.onContextMenu?.(mouse, item, selectedItems(keys))
   }
   const renamesOnEnter = () => !!props.onRename && treeRenameKey() === 'Enter'
+  /** Moves the cursor to a row, and with it the selection unless a modifier keeps that in place. */
+  function moveTo(row: number, event: KeyboardEvent) {
+    event.preventDefault()
+    const item = props.items[row]!
+    const key = props.itemKey(item)
+    changeFocus(key)
+    scrollToIndex(row)
+    if (selectable(item) && (!(event.ctrlKey || event.metaKey) || event.shiftKey))
+      select(key, event)
+    focusRow(key)
+  }
+  const typeahead = createTypeahead()
+  /** Arrows, Home, End and typeahead start at the row with the focus. */
+  function navigate(event: KeyboardEvent, from: number) {
+    if (event.altKey) return
+    let to = -1
+    switch (event.key) {
+      case 'ArrowDown':
+        to = nextEnabled(from + 1, 1)
+        break
+      case 'ArrowUp':
+        to = nextEnabled(from - 1, -1)
+        break
+      case 'Home':
+        to = nextEnabled(0, 1)
+        break
+      case 'End':
+        to = nextEnabled(props.items.length - 1, -1)
+        break
+      case 'ArrowRight': {
+        const child = nextEnabled(from + 1, 1)
+        if (props.rowExpanded?.(props.items[from]!) && hierarchy().parents[child] === from)
+          to = child
+        break
+      }
+      case 'ArrowLeft':
+        to = hierarchy().parents[from]!
+        break
+      default:
+        if (isTypeaheadKey(event))
+          to = typeahead(
+            event.key,
+            props.items.map((item, row) =>
+              enabled(row) ? (props.typeAheadLabel?.(item) ?? '') : ''
+            ),
+            from
+          )
+    }
+    if (to >= 0) moveTo(to, event)
+  }
   /**
-   * Keys ui-sdk leaves to the explorer model; arrows, Home, End and typeahead stay with ui-sdk.
-   * They act on the tree's cursor, which a host may clear while a row keeps DOM focus.
+   * The explorer's own keys. They act on the tree's cursor, which a host may clear while a row
+   * keeps DOM focus.
    */
   function keyDown(event: KeyboardEvent) {
     const index = focusedIndex()
@@ -450,8 +542,8 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         return
       case 'ArrowRight':
       case 'ArrowLeft': {
-        // Expansion is the caller's. Past an expand or collapse, ui-sdk still moves into the
-        // first child or out to the parent.
+        // Expansion is the caller's. A key that changes nothing there moves into the first child
+        // or out to the parent.
         if (!item) return
         const forward = event.key === 'ArrowRight'
         if (props.rowExpanded?.(item) === !forward) event.preventDefault()
@@ -465,41 +557,77 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       changeSelection(props.items.filter(selectable).map(props.itemKey))
     }
   }
+  // The browser moves a list that got shorter one frame late, which would show an empty tree.
   createEffect(
-    () => ({ total: props.items.length * height(), viewport: viewportHeight() }),
-    ({ total, viewport }) => {
-      if (element && element.scrollTop > Math.max(0, total + 8 - viewport)) {
-        element.scrollTop = Math.max(0, total + 8 - viewport)
-        syncViewport()
-      }
+    () => Math.max(0, props.items.length * height() + 8 - viewportHeight()),
+    limit => {
+      if (!element || untrack(scrollTop) <= limit) return
+      element.scrollTop = limit
+      setScrollTop(limit)
     }
   )
+  const rowOf = (event: Event) =>
+    (event.target as Element).closest?.<HTMLElement>('[data-tree-key]') ?? null
+  function focusIn(event: FocusEvent) {
+    const key = rowOf(event)?.dataset.treeKey
+    if (key === undefined) {
+      // The closing overlay that sent focus here may still hold the rows inert this turn.
+      queueMicrotask(() => {
+        if (document.activeElement === element) untrack(focus)
+      })
+      return
+    }
+    setHeld(key)
+    // Tab can enter at any row; that one becomes the cursor.
+    if (rowOf(event) === event.target && key !== focused()) changeFocus(key)
+  }
+  function focusOut() {
+    // A window that loses focus keeps the focused element for its return.
+    queueMicrotask(() => {
+      if (!element?.contains(document.activeElement)) setHeld(null)
+    })
+  }
+  function rootKeyDown(event: KeyboardEvent) {
+    const row = rowOf(event)
+    // Inline controls own their keys.
+    if (row ? interactive(event.target, row) : event.target !== element) return
+    keyDown(event)
+    const from = row ? indexByKey().get(row.dataset.treeKey!) : undefined
+    if (!event.defaultPrevented && from !== undefined) navigate(event, from)
+  }
+  /** `inert` only stops people. Scripts and agents that click an action of a disabled row stop here. */
+  function blockInert(event: Event) {
+    if (!(event.target as Element).closest('[data-tree-action][inert]')) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  function click(event: MouseEvent) {
+    const row = rowOf(event)
+    if (!row || event.defaultPrevented || interactive(event.target, row)) return
+    if (!row.contains(document.activeElement)) row.focus({ preventScroll: true })
+    const item = itemFromEvent(event)
+    if (
+      !selectable(item ?? undefined) ||
+      event.button !== 0 ||
+      event.shiftKey ||
+      (props.multiselect && (event.ctrlKey || event.metaKey))
+    )
+      return
+    props.onOpen?.(item!, {
+      pinned: event.detail >= 2,
+      side: event.altKey,
+      repeat: event.detail >= 2
+    })
+  }
   onSettled(() => {
-    syncViewport()
     const observer =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(syncViewport)
-    // The closing overlay that sent focus here may still hold the rows inert this turn.
-    const forward = (event: FocusEvent) => {
-      if (event.target === element)
-        queueMicrotask(() => {
-          if (document.activeElement === element) focus()
-        })
-    }
-    // Tab can enter at ui-sdk's tab stop; that row becomes the cursor.
-    const enter = (event: FocusEvent) => {
-      const key = (event.target as HTMLElement).dataset?.treeKey
-      if (key !== undefined && key !== untrack(focused)) changeFocus(key)
-    }
-    // An empty tree, or one whose rows haven't mounted, still hears its keys.
-    const rootKeyDown = (event: KeyboardEvent) => {
-      if (event.target === element) untrack(() => keyDown(event))
-    }
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(([entry]) => setViewportHeight(entry!.contentRect.height || 400))
     if (element) {
       observer?.observe(element)
       element.addEventListener('contextmenu', contextMenu, true)
-      element.addEventListener('focus', forward)
-      element.addEventListener('focusin', enter)
-      element.addEventListener('keydown', rootKeyDown)
+      element.addEventListener('click', blockInert, true)
     }
     // Imperative commands intentionally read the current view. Their callers may
     // be effect apply callbacks; those reads must not become reactive dependencies.
@@ -518,15 +646,102 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     return () => {
       observer?.disconnect()
       element?.removeEventListener('contextmenu', contextMenu, true)
-      element?.removeEventListener('focus', forward)
-      element?.removeEventListener('focusin', enter)
-      element?.removeEventListener('keydown', rootKeyDown)
+      element?.removeEventListener('click', blockInert, true)
     }
   })
 
+  function agentRows(): TreeAgentItem[] {
+    const { parents } = hierarchy()
+    const nodes = props.items.map((item): TreeAgentItem => {
+      const expanded = props.rowExpanded?.(item)
+      return {
+        value: props.itemKey(item),
+        label: props.typeAheadLabel?.(item) ?? '',
+        disabled: props.rowDisabled?.(item) || undefined,
+        expanded,
+        children: expanded === undefined ? undefined : []
+      }
+    })
+    return nodes.filter((node, row) => {
+      const parent = nodes[parents[row]!]
+      if (parent) (parent.children ??= []).push(node)
+      return !parent
+    })
+  }
+
+  function Row(row: { slot: number; tooltip?: JSX.HTMLAttributes<HTMLDivElement> }) {
+    const index = createMemo(() => pool.rowAt(row.slot))
+    const shown = () => index() >= 0
+    // A hidden row keeps what it showed last.
+    const item = createMemo<T>(before => (shown() ? props.items[index()]! : before!))
+    const key = createMemo<string | undefined>(() => (shown() ? props.itemKey(item()) : undefined))
+    const expanded = createMemo(() => props.rowExpanded?.(item()))
+    const look = () => looks[row.slot] ?? 0
+    const isTabStop = createMemo(() => (look() & TAB_STOP) !== 0)
+    const isSelected = createMemo(() => (look() & SELECTED) !== 0)
+    const isFocused = createMemo(() => (look() & FOCUSED) !== 0)
+    const node = (
+      <div
+        role="treeitem"
+        hidden={!shown()}
+        tabindex={isTabStop() ? 0 : -1}
+        aria-level={hierarchy().levels[index()]}
+        aria-posinset={hierarchy().positions[index()]}
+        aria-setsize={shown() ? hierarchy().counts[hierarchy().parents[index()]! + 1] : undefined}
+        aria-expanded={expanded() === undefined ? undefined : expanded() ? 'true' : 'false'}
+        aria-selected={selectable(item()) ? (isSelected() ? 'true' : 'false') : undefined}
+        aria-disabled={props.rowDisabled?.(item()) ? 'true' : undefined}
+        data-tree-key={key()}
+        data-index={index()}
+        data-sidebar-row=""
+        data-selected={isSelected() ? '' : undefined}
+        data-focused={isFocused() ? '' : undefined}
+        data-moved={look() & MOVED ? '' : undefined}
+        class={classes(
+          'salp-virtual-tree-row group/tree-item absolute inset-x-0 min-w-0 outline-none [contain:layout_style] [&[hidden]]:hidden',
+          props.rowClass
+        )}
+        style={{ top: `${index() * height() + 4}px`, height: `${height()}px` }}
+      >
+        {props.renderRow({
+          get item() {
+            return item()
+          },
+          get index() {
+            return index()
+          },
+          get selected() {
+            return isSelected()
+          },
+          get focused() {
+            return isFocused()
+          }
+        })}
+      </div>
+    )
+    // A spread in the template would apply every attribute again whenever one changes.
+    if (row.tooltip) spread(node as HTMLDivElement, row.tooltip, true)
+    return node
+  }
+
+  function HintedRow(row: { slot: number }) {
+    const hint = createMemo(() => {
+      const item = props.items[pool.rowAt(row.slot)]
+      return item === undefined ? undefined : props.rowTooltip!(item)
+    })
+    return (
+      <Tooltip
+        content={hint()}
+        disabled={hint() == null || hint() === ''}
+        trigger={attributes => (
+          <Row slot={row.slot} tooltip={attributes as JSX.HTMLAttributes<HTMLDivElement>} />
+        )}
+      />
+    )
+  }
+
   return (
-    <UiTree
-      controller={controller}
+    <Root
       ref={(node: HTMLDivElement) => {
         element = node
       }}
@@ -537,145 +752,42 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       id={props.id}
       aria-label={props.label}
       aria-busy={props.busy ? 'true' : undefined}
-      // Focus sent to the tree itself, like a menu handing focus back, goes on to its row.
-      tabindex={-1}
-      items={data()}
-      mode={props.multiselect ? 'multiple' : 'single'}
-      focusableWhenDisabled={false}
-      activation="manual"
-      value={props.multiselect ? [...selection()] : (selection()[0] ?? null)}
-      // Selection follows the explorer model below; ui-sdk's toggling presses don't apply.
-      // A controller or agent sets it directly.
-      onValueChange={(
-        value: string | string[] | null,
-        details: { reason: string; cancel(): void }
-      ) => {
+      // Focus sent to the tree itself goes on to its row. Tab only stops here while no element shows
+      // the row it would enter at.
+      tabindex={tabStop() >= 0 && !pool.shown().includes(tabStop()) ? 0 : -1}
+      multiple={props.multiselect ?? false}
+      value={selection()}
+      // Only agents ask here; the tree's own presses and keys follow the explorer's model.
+      onValueChange={(value: string | readonly string[] | null, details: { cancel(): void }) => {
         details.cancel()
-        if (details.reason !== 'imperative') return
-        const keys = (Array.isArray(value) ? value : value === null ? [] : [value]).filter(key =>
+        const keys = (typeof value === 'string' ? [value] : (value ?? [])).filter(key =>
           selectable(props.items[indexByKey().get(key) ?? -1])
         )
         changeSelection(keys, keys.at(-1) ?? null)
       }}
-      expanded={expanded()}
-      // Expansion is the caller's: a controller or agent asks it through onExpand and onCollapse.
-      onExpandedChange={(next: string[], details: { reason: string; cancel(): void }) => {
-        details.cancel()
-        if (details.reason !== 'imperative') return
-        const open = new Set(next)
-        for (const item of props.items) {
-          const state = props.rowExpanded?.(item)
-          if (state === undefined) continue
-          const wanted = open.has(props.itemKey(item))
-          if (wanted && !state) props.onExpand?.(item)
-          else if (!wanted && state) props.onCollapse?.(item)
-        }
+      onToggle={(key: string, open: boolean) => {
+        const item = props.items[indexByKey().get(key) ?? -1]
+        if (item === undefined || props.rowExpanded?.(item) !== !open) return
+        if (open) props.onExpand?.(item)
+        else props.onCollapse?.(item)
       }}
-      expandOnPress={false}
-      onHighlight={(key: string, details: { index: number; event?: Event }) => {
-        const index = indexByKey().get(key)
-        if (index === undefined) return
-        const event = details.event
-        changeFocus(key)
-        scrollToIndex(index)
-        if (event instanceof KeyboardEvent && selectable(props.items[index])) {
-          if (!(event.ctrlKey || event.metaKey) || event.shiftKey) select(key, event)
-        }
-      }}
-      onAction={(key: string, details: { event?: Event }) => {
-        const index = indexByKey().get(key)
-        const item = index === undefined ? undefined : props.items[index]
-        const event = details.event
-        if (!(event instanceof MouseEvent) || !selectable(item)) return
-        if (
-          event.button !== 0 ||
-          event.shiftKey ||
-          (props.multiselect && (event.ctrlKey || event.metaKey))
-        )
-          return
-        props.onOpen?.(item, {
-          pinned: event.detail >= 2,
-          side: event.altKey,
-          repeat: event.detail >= 2
-        })
-      }}
-      onScroll={syncViewport}
+      rows={() => untrack(agentRows)}
+      onScroll={() => setScrollTop(element!.scrollTop)}
       onMouseDown={mouseDown}
+      onClick={click}
+      onKeyDown={rootKeyDown}
+      onFocusIn={focusIn}
+      onFocusOut={focusOut}
     >
       <div
         role="presentation"
         class="relative min-w-full"
         style={{ height: `${props.items.length * height() + 8}px` }}
       >
-        <For each={rows()} keyed={row => row.key}>
-          {row => {
-            const treeItem = (attributes?: JSX.HTMLAttributes<HTMLDivElement>) => (
-              <UiTreeItem
-                {...attributes}
-                value={row().key}
-                disabled={props.rowDisabled?.(row().item)}
-                render={(part: JSX.HTMLAttributes<HTMLDivElement> & ItemHandlers) => (
-                  <div
-                    {...part}
-                    // Inline controls own their keys and presses; the row's own keys go to the explorer model first.
-                    onKeyDown={(event: KeyboardEvent) => {
-                      if (interactive(event.target, event.currentTarget as HTMLElement)) return
-                      keyDown(event)
-                      if (!event.defaultPrevented) part.onKeyDown?.(event)
-                    }}
-                    onClick={(event: MouseEvent) => {
-                      if (interactive(event.target, event.currentTarget as HTMLElement)) return
-                      part.onClick?.(event)
-                    }}
-                    aria-selected={selectable(row().item) ? part['aria-selected'] : undefined}
-                  />
-                )}
-                data-tree-key={row().key}
-                data-index={row().index}
-                data-sidebar-row=""
-                data-selected={selected().has(row().key) ? '' : undefined}
-                data-focused={focused() === row().key ? '' : undefined}
-                class={classes(
-                  'salp-virtual-tree-row group/tree-item absolute inset-x-0 min-w-0 outline-none',
-                  props.rowClass
-                )}
-                style={{ top: `${row().index * height() + 4}px`, height: `${height()}px` }}
-              >
-                <UiTreeItemLabel
-                  render={(part: JSX.HTMLAttributes<HTMLDivElement>) => (
-                    <div {...part} class="contents" />
-                  )}
-                >
-                  {props.renderRow({
-                    get item() {
-                      return row().item
-                    },
-                    get index() {
-                      return row().index
-                    },
-                    get selected() {
-                      return selected().has(row().key)
-                    },
-                    get focused() {
-                      return focused() === row().key
-                    }
-                  })}
-                </UiTreeItemLabel>
-              </UiTreeItem>
-            )
-            const hint = () => props.rowTooltip?.(row().item)
-            return props.rowTooltip ? (
-              <Tooltip
-                content={hint()}
-                disabled={hint() == null || hint() === ''}
-                trigger={attributes => treeItem(attributes as JSX.HTMLAttributes<HTMLDivElement>)}
-              />
-            ) : (
-              treeItem()
-            )
-          }}
+        <For each={pool.slots()}>
+          {slot => (props.rowTooltip ? <HintedRow slot={slot} /> : <Row slot={slot} />)}
         </For>
       </div>
-    </UiTree>
+    </Root>
   )
 }

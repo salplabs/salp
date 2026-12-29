@@ -17,11 +17,13 @@ export function SolidExplorer(props: SolidExplorerProps & { project?: WorkbenchP
   let lastPacks: readonly { key: string; name: string; color: string }[] = []
   const packs = createMemo(() => {
     if (props.state.filter.active) return lastPacks
-    lastPacks = props.state.rows.flatMap(row =>
-      row.type === 'entry' && row.depth === 0 && row.kind === 'directory' && row.icon?.color
-        ? [{ key: row.key, name: row.name, color: row.icon.color }]
-        : []
-    )
+    const found: { key: string; name: string; color: string }[] = []
+    for (const row of props.state.rows) {
+      if (row.type !== 'entry' || row.depth || row.kind !== 'directory') continue
+      const { color } = props.state.resolveIcon(row.path, row.kind)
+      if (color) found.push({ key: row.key, name: row.name, color })
+    }
+    lastPacks = found
     return lastPacks
   })
   return (

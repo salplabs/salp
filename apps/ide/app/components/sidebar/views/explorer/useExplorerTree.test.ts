@@ -24,7 +24,7 @@ function fixture(initial: Record<string, Listing>) {
   )
   const visible = () => {
     flush()
-    return tree.rows().map(row => (row.type === 'entry' ? row.entry.path : row.key))
+    return tree.rows().map(row => (row.type === 'entry' ? row.path : row.key))
   }
   return { listings, tree, visible }
 }

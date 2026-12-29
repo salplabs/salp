@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { useSidebarSections, type MenuItem, type TreeHandle } from '@salpland/ui'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { isUiInputTarget } from '../../app/utils/keyboard'
+import { findRow } from '../../app/utils/fileTree'
 import { salpDrag } from '../../app/workbench/drag'
 import type { ExplorerEntryRow, ExplorerRow } from './contracts'
 import { EMPTY_KEYS, type SolidExplorerProps } from './types'
@@ -73,7 +74,7 @@ export function useExplorerFiles(props: SolidExplorerProps) {
     }
   )
   const targetDirectory = () => {
-    const row = rows().find(item => item.key === focused())
+    const row = findRow(rows(), focused())
     return row?.type === 'entry' ? (row.kind === 'directory' ? row.path : parentPath(row.path)) : ''
   }
   createEffect(targetDirectory, directory => props.commands.setExplorerCreateTarget(directory))

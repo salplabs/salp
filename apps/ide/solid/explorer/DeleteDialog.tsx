@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Button, Checkbox, Collapsible, Dialog, Icon, Input, TreeIcon } from '@salpland/ui'
 import type { ExplorerEntry } from './contracts'
 import type { SolidExplorerProps } from './types'
@@ -6,17 +6,14 @@ import type { SolidExplorerProps } from './types'
 const PAGE_SIZE = 8
 
 function DeleteItemLabel(props: SolidExplorerProps & { entry: ExplorerEntry }) {
-  const appearance = () => props.state.icons[props.entry.path]
+  const appearance = createMemo(() => props.state.resolveIcon(props.entry.path, props.entry.kind))
   const folders = createMemo(() => props.entry.path.split('/').slice(0, -1))
-  onSettled(() => {
-    if (props.entry.kind === 'file') props.commands.requestExplorerFileIcon(props.entry.path)
-  })
   return (
     <span class="flex min-w-0 items-start gap-2.5">
       <TreeIcon
         class="mt-0.5 shrink-0 text-[var(--salp-text-muted)]"
-        name={props.entry.kind === 'directory' ? 'folder' : (appearance()?.icon ?? 'file')}
-        color={appearance()?.color}
+        name={appearance().icon}
+        color={appearance().color}
       />
       <span class="block min-w-0 wrap-anywhere sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-3">
         <span class="block text-sm font-medium text-[var(--salp-text-highlighted)]">

@@ -159,7 +159,6 @@ export function JsonOutline(props: {
           focused={context.focused}
           icon={context.item.id === 'document' ? 'file-json-2' : 'folder'}
           expanded={context.item.children ? context.item.expanded : undefined}
-          onToggle={() => expand(context.item, !context.item.expanded)}
           decorations={
             context.item.problems ? (
               <Badge label={context.item.problems} size="xs" tone="danger" />

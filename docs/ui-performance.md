@@ -106,17 +106,17 @@ Still open: the same measurements in WebKit and in the desktop app, with the gra
 - Menus and the palette share one list of actions, which reads the clipboard, focus and selection only if an action asks for them.
 - `animate.ts` runs animations with the browser's own API and replaces the `motion` library. Bundled icons only store their shape. The image codec for TGA and the agent's tool descriptions load when something needs them.
 
-### 2. Lists and trees
+### 2. Lists and trees — done
 
 One change in `packages/ui` for the explorer, search, source control, problems, outlines and settings.
 
-- `VirtualTree` keeps a fixed set of rows and gives them new data. The focused row stays out of that set, because reusing it would lose the focus.
-- Selection, focus and decorations become lookups by key.
-- `TreeRow` becomes one flat template. Rename fields and other rare parts mount only when needed.
-- The tree owns one tooltip and one actions button, which move to the row under the pointer or with focus.
-- Rows get `contain`, and the tree stops building a full copy of its hierarchy for each change.
+- `VirtualTree` gives a fixed set of row elements new data. A row keeps its element while it is in view, and the one with the focus keeps it wherever the tree scrolls.
+- One pass works out which row is selected, focused, expanded or the tab stop, packs that into one number per element and tells only the rows whose number changed.
+- The hierarchy that screen readers get is four typed arrays instead of a tree of objects. Agents still get that tree when they ask for it.
+- `TreeRow` is one flat template. Colors come from the row through CSS, so its parts don't have to know its state.
+- Explorer rows stay the same objects until something about them changes, and opening a folder only makes rows for its files. An icon is resolved by the row that shows it, instead of being published in a list.
 
-**Done when** scrolling creates no rows, an arrow key updates two rows, and keyboard, screen reader, drag, rename and agent tests still pass.
+A row still has its own actions button and tooltip. Both move to the shared ones of step 3.
 
 ### 3. Buttons, tooltips and menus
 
@@ -193,6 +193,6 @@ Steps 2 and 3 change the same components, so do them one after the other.
 
 ## Risks
 
-- **Focus and screen readers** in reused rows. Test with a keyboard and VoiceOver before merging step 2.
+- **Focus and screen readers** in reused rows. Rows tell their position, but their order in the page differs from what you see once the tree has scrolled. Test with VoiceOver before a release.
 - **Stale actions.** Snapshots also protect against acting on a closed project. Every moved command needs its test for that.
 - **Chromium misleads.** Typing in a large file once cost far more in WebKit than Chromium suggested. Check each step in the Mac app.

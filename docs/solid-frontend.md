@@ -13,6 +13,7 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 - **After an `await`, check that the project and file are still the same**, or use `CapturedOperation`. An answer for a closed file must never show up in the next one.
 - **Use `createOptimistic` only for state you can undo.** Never show a file as saved before it is.
 - Solid freezes objects in stores. Wrap class instances and other data you don't want tracked in `markRaw`.
+- **Publish long lists raw** (`markRaw`), and keep each item the same object until it changes. A store creates a signal for every field that someone reads.
 - Never hide a Solid warning. It points to a bug.
 
 ## Loading
@@ -31,6 +32,7 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 - A dialog or menu gives focus back when it closes. Open the next one in `onAfterClose`.
 - Use `FilePicker` instead of a hidden `<input type="file">`.
 - Scroll lists with their own `scrollToItem`. The browser's `scrollIntoView` can scroll the whole page.
+- A `Tree` reuses its rows while it scrolls. What `renderRow` returns has to follow its context, and local state such as an open popover has to reset when the row shows another item.
 - A `Tree` needs `rowDisabled` as well as `disabled` on its `TreeRow`.
 - A tab or list must not call `onValueChange` because its items changed, only when the user picks one.
 - To stop an image from being dragged, write `draggable="false"`. The boolean `false` does nothing.

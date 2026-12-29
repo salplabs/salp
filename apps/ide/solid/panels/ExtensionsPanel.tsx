@@ -192,7 +192,8 @@ export function ExtensionsPanel(props: {
 }
 
 function ExtensionErrors(props: { errors: string[] }) {
-  const [open, setOpen] = createSignal(false)
+  // The list reuses the row for other extensions, which start closed.
+  const [open, setOpen] = createSignal(() => (props.errors, false))
   return (
     <Popover
       open={open()}

@@ -28,13 +28,15 @@ import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import type { ExplorerClipboardStore } from '../../app/utils/explorerClipboard'
 import type { IdeMenuSections } from '../../app/utils/contextMenu'
 import type { NotificationSink } from '../../app/utils/notifications'
-import { indexGitDecorations, parentPath, type FileTreeEntry } from '../../app/utils/fileTree'
-import { createFileIcons } from './fileIcons'
+import {
+  findRow,
+  indexGitDecorations,
+  parentPath,
+  type FileTreeEntry
+} from '../../app/utils/fileTree'
 import type {
   ExplorerCommands,
   ExplorerDecorations,
-  ExplorerEntryRow,
-  ExplorerIcon,
   ExplorerMenuGroups,
   ExplorerMenuItem,
   ExplorerOpenEditorRow,
@@ -196,25 +198,11 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
   const dirtyPaths = createMemo(
     () => new Set(host.openEditors.filter(editor => editor.dirty).map(editor => editor.path))
   )
-  const rows = createMemo<ExplorerSnapshot['rows']>(() =>
-    tree.rows().map(row => {
-      if (row.type === 'input') return { ...row }
-      const { entry } = row
-      const projected: ExplorerEntryRow = {
-        type: 'entry',
-        key: row.key,
-        ...entry,
-        depth: row.depth,
-        expanded: row.expanded,
-        loading: row.loading,
-        highlights: row.highlights,
-        ...(entry.kind === 'directory'
-          ? { icon: { ...resolveDirectoryIcon(entry.path, row.expanded, host.packRoots) } }
-          : {})
-      }
-      return projected
-    })
-  )
+  /** Reactive, so a row follows the icon it shows and no list of icons has to be published. */
+  const resolveIcon: ExplorerSnapshot['resolveIcon'] = (path, kind, expanded = false) =>
+    kind === 'directory'
+      ? resolveDirectoryIcon(path, expanded, host.packRoots)
+      : host.resolveFileIcon(path)
   const decorations = createMemo<ExplorerDecorations>(() => ({
     activePath: host.activePath ?? null,
     dirtyPaths: dirtyPaths(),
@@ -243,20 +231,6 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
     }
     return out
   })
-  const deleteTargets = createMemo(() => actions.deleteDialog().targets)
-  const connectedDeleteFiles = createMemo(() => actions.deleteDialog().connected)
-  const knownIconPaths = createMemo(() => {
-    const known = new Set(host.openEditors.map(editor => editor.path))
-    for (const row of tree.rows())
-      if (row.type === 'entry' && row.entry.kind === 'file') known.add(row.entry.path)
-    for (const entry of deleteTargets()) if (entry.kind === 'file') known.add(entry.path)
-    for (const entry of connectedDeleteFiles()) known.add(entry.path)
-    return known
-  })
-  const fileIcons = createFileIcons<ExplorerIcon>(
-    path => ({ ...host.resolveFileIcon(path) }),
-    path => knownIconPaths().has(path)
-  )
   const inlineEdit = createMemo<ExplorerSnapshot['inlineEdit']>(() => {
     const create = tree.pendingCreate[0]()
     const rename = tree.renamingPath[0]()
@@ -279,7 +253,7 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       projectKey: host.projectKey ?? null,
       projectName: host.projectName ?? 'File Explorer',
       hasProject: !!host.fs,
-      rows: rows(),
+      rows: tree.rows(),
       loading: tree.loading[0](),
       pending: actions.pending[0](),
       error: error[0](),
@@ -302,7 +276,7 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
         pending: actions.pending[0](),
         retentionDays: preferenceSnapshot().trashRetentionDays
       },
-      icons: fileIcons.icons(),
+      resolveIcon,
       decorations: decorations(),
       revealRequest: revealRequest[0](),
       openEditors: {
@@ -329,15 +303,19 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
   })
 
   function entry(key: string | null): FileTreeEntry | null {
-    if (!key) return null
-    const row = tree.rows().find(item => item.key === key)
-    return row?.type === 'entry' ? row.entry : null
+    const row = findRow(tree.rows(), key)
+    return row?.type === 'entry' ? row : null
   }
   function entries(keys: readonly string[]): FileTreeEntry[] {
+    const found: FileTreeEntry[] = []
+    if (!keys.length) return found
     const selected = new Set(keys)
-    return tree
-      .rows()
-      .flatMap(row => (row.type === 'entry' && selected.has(row.key) ? [row.entry] : []))
+    const rows = tree.rows()
+    for (let index = 0; index < rows.length && found.length < selected.size; index++) {
+      const row = rows[index]!
+      if (row.type === 'entry' && selected.has(row.key)) found.push(row)
+    }
+    return found
   }
   function editorKey(editor: SidebarOpenEditor) {
     return `${editor.groupId}:${editor.tabId}`
@@ -516,8 +494,8 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       safely(() => {
         const index = tree.rows().findIndex(row => row.key === key)
         const row = tree.rows()[index]
-        if (row?.type !== 'entry' || row.entry.kind !== 'directory') return
-        if (!row.expanded) return tree.toggle(row.entry.path)
+        if (row?.type !== 'entry' || row.kind !== 'directory') return
+        if (!row.expanded) return tree.toggle(row.path)
         const child = tree.rows()[index + 1]
         if (child?.type === 'entry' && child.depth > row.depth) reveal(child.key)
       }),
@@ -537,9 +515,9 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       safely(() => {
         const row = tree.rows().find(item => item.key === key)
         if (row?.type !== 'entry') return
-        if (row.entry.kind === 'directory' && row.expanded) tree.toggle(row.entry.path)
+        if (row.kind === 'directory' && row.expanded) tree.toggle(row.path)
         else {
-          const parent = parentPath(row.entry.path)
+          const parent = parentPath(row.path)
           if (parent) reveal(parent)
         }
       }),
@@ -648,9 +626,6 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       return prepareMenu(sections)
     },
     runExplorerMenuItem: id => safely(() => menuActions.get(id)?.()),
-    requestExplorerFileIcon: path => {
-      if (!disposed() && knownIconPaths().has(path)) fileIcons.request(path)
-    },
     beginExplorerDrag: (key, selected) => {
       const target = entry(key)
       const owner = host.captureProjectOperation()
@@ -820,7 +795,6 @@ export function useWorkbenchExplorer(options: WorkbenchExplorerOptions) {
       revision[1](++acceptedRevision)
       error[1](null)
       revealRequest[1](null)
-      fileIcons.clear()
       menuActions.clear()
       actions.cancelInput()
       actions.setDeleteOpen(false)
