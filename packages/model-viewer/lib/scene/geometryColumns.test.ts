@@ -61,3 +61,26 @@ it('respects a replacement index even at revision zero', () => {
   mesh.geometry.setIndex(new BufferAttribute(indices, 1))
   expect(new EntityDrawList().collect(mesh, new Float32Array(16))[0]!.mesh.indices).toBe(indices)
 })
+
+it('borrows ordered quad indices until a material split, without rewriting the source', () => {
+  let split = false
+  const instance = new BedrockModelInstance(boxes(0), (_, face) => ({
+    material,
+    key: split && face < 6 ? 'b' : 'a'
+  }))
+  const index = instance.renderMeshes[0]!.geometry.index!
+  const original = instance.data.indices
+  const snapshot = original.slice()
+  expect(index.array).toBe(original)
+  split = true
+  instance.refreshMaterials([0])
+  expect(index.array).not.toBe(original)
+  expect(index.array[0]).toBe(original[36])
+  expect(original).toEqual(snapshot)
+  expect(
+    instance.pick({
+      object: instance.renderMeshes[0]!,
+      faceIndex: 0
+    } as import('@salpland/scene').Intersection)?.cube
+  ).toBe(1)
+})

@@ -71,7 +71,7 @@ export class EntityDrawList {
     if (
       !entry ||
       (!this.editable && entry.version !== index.version) ||
-      entry.mesh.indices !== index.array ||
+      (this.editable ? entry.mesh.edits![3] !== index : entry.mesh.indices !== index.array) ||
       entry.mesh.pose !== pose
     ) {
       const mesh: EntityMesh = {
@@ -97,6 +97,7 @@ export class EntityDrawList {
     // attribute objects, the index layout and the GPU allocation.
     if (this.editable) {
       const live = entry.mesh.edits as import('@salpland/scene').BufferAttribute[]
+      entry.mesh.indices = index.array as Uint32Array
       entry.mesh.positions = live[0]!.array as Float32Array
       entry.mesh.normals = live[1]!.array as Float32Array
       entry.mesh.bones = geometry.getAttribute('rigBone').array as Uint16Array

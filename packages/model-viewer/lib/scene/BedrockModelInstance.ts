@@ -358,6 +358,7 @@ export class BedrockModelInstance {
     if (result === 'layout') {
       const index = this.geometry?.getIndex()
       if (index) {
+        index.array = ranges.indices
         index.clearUpdateRanges()
         index.needsUpdate = true
       }
@@ -442,6 +443,7 @@ export class BedrockModelInstance {
       const uvAttribute = sharedGeometry.getAttribute('uv') as BufferAttribute
       // Stable attribute identities keep GPU allocations. The compiler owns the only
       // CPU copy, including after a same-topology replacement.
+      if (sharedGeometry.index && this.ranges) sharedGeometry.index.array = this.ranges.indices
       position.array = compiled.positions
       normal.array = compiled.normals
       ;(sharedGeometry.getAttribute('rigBone') as BufferAttribute).array = compiled.boneIndices
@@ -605,7 +607,7 @@ export class BedrockModelInstance {
     const mesh = intersection.object
     if (!(mesh instanceof RigidMesh) || intersection.faceIndex == null) return null
     if (mesh !== this.mesh) return null
-    const face = this.ranges?.triangleFaces[intersection.faceIndex]
+    const face = this.ranges?.faceOf(intersection.faceIndex)
     return face === undefined ? null : this.faceHit(face)
   }
 

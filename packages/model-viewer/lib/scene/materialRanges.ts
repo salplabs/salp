@@ -38,9 +38,17 @@ type MaterialRange<Material> = {
 
 export class MaterialRanges<Material> {
   /** Draw-ordered indices of every face. */
-  readonly indices: Uint32Array
+  private reordered?: Uint32Array
+  get indices() {
+    return this.reordered ?? this.compiled.indices
+  }
   /** The face of each triangle of {@link indices}. */
-  readonly triangleFaces: Uint32Array
+  private triangleFaces?: Uint32Array
+  faceOf(triangle: number) {
+    if (this.triangleFaces) return this.triangleFaces[triangle]
+    if (!Number.isInteger(triangle) || triangle < 0 || triangle >= this.indices.length / 3) return
+    return triangle >>> 1
+  }
   /** Each face's first triangle in {@link indices}; follows the draw order. */
   readonly faceTriangleStart: Uint32Array
   private readonly faceBucket: Int32Array
@@ -62,8 +70,6 @@ export class MaterialRanges<Material> {
     /** The host binds by face direction too (block face materials). */
     private readonly byDirection = false
   ) {
-    this.indices = new Uint32Array(compiled.indices.length)
-    this.triangleFaces = new Uint32Array(compiled.indices.length / 3)
     this.faceTriangleStart = new Uint32Array(compiled.faces.count)
     this.faceBucket = new Int32Array(compiled.faces.count).fill(-1)
     this.faceBinding = new Array(compiled.faces.count)
@@ -170,6 +176,17 @@ export class MaterialRanges<Material> {
   /** Order the non-empty buckets and write their faces' indices in that order. */
   private layout() {
     const { faces, indices } = this.compiled
+    // A single material already has compiler order. Avoid a second index
+    // buffer and reverse triangle table until the first material split.
+    if (!this.reordered && this.buckets.length === 1 && indices.length === faces.count * 6) {
+      const bucket = this.buckets[0]!
+      bucket.firstFace = bucket.order = 0
+      bucket.binding = this.faceBinding[0]!
+      this.order = [bucket]
+      this.starts = new Uint32Array([0, indices.length])
+      for (let face = 0; face < faces.count; face++) this.faceTriangleStart[face] = face * 2
+      return
+    }
     for (const bucket of this.buckets) bucket.firstFace = -1
     for (let face = 0; face < faces.count; face++) {
       const bucket = this.buckets[this.faceBucket[face]!]!
@@ -191,8 +208,8 @@ export class MaterialRanges<Material> {
       starts[this.buckets[this.faceBucket[face]!]!.order + 1]! += faces.indexCount[face]!
     for (let order = 1; order <= live.length; order++) starts[order]! += starts[order - 1]!
     const cursors = starts.slice(0, live.length)
-    const target = this.indices
-    const triangleFaces = this.triangleFaces
+    const target = (this.reordered ??= new Uint32Array(indices.length))
+    const triangleFaces = (this.triangleFaces ??= new Uint32Array(indices.length / 3))
     const faceTriangleStart = this.faceTriangleStart
     for (let face = 0; face < faces.count; face++) {
       const order = this.buckets[this.faceBucket[face]!]!.order
