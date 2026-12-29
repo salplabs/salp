@@ -16,7 +16,7 @@
     "large: drag 500": 0.5,
     "large: pan, all visible": 0.5,
     "large: zoom, all visible": 0.5,
-    "stress: memory (MB)": 3.2,
+    "stress: memory (MB)": 2.0,
     "stress: open, first time": 22,
     "stress: memory after closing (MB)": 0.5,
     "stress: open again": 16,
@@ -32,7 +32,11 @@
     "stress: drag 500": 0.5,
     "stress: pan, all visible": 0.5,
     "stress: zoom, all visible": 0.5,
-    "left behind per graph (KB)": 10
+    "left behind per graph (KB)": 10,
+    "large: drag all": 0.6,
+    "stress: drag all": 1,
+    "large: overview with minimap": 0.6,
+    "stress: overview with minimap": 0.6
   },
   "dom": {
     "large: memory (MB)": 0.7,
@@ -51,7 +55,7 @@
     "large: drag 500": 1.6,
     "large: pan, all visible": 6.7,
     "large: zoom, all visible": 1,
-    "stress: memory (MB)": 2.9,
+    "stress: memory (MB)": 1.8,
     "stress: open, first time": 13,
     "stress: memory after closing (MB)": 0.5,
     "stress: open again": 24,
@@ -67,6 +71,10 @@
     "stress: drag 500": 1.2,
     "stress: pan, all visible": 2.8,
     "stress: zoom, all visible": 1.1,
-    "left behind per graph (KB)": 10
+    "left behind per graph (KB)": 10,
+    "large: drag all": 2,
+    "stress: drag all": 2,
+    "large: overview with minimap": 4,
+    "stress: overview with minimap": 7.5
   }
 }

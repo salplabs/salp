@@ -54,24 +54,36 @@ export type MaybeTree = Tree | null
 
 export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
-/** Collects the newlines of a chunk before they are copied to an array of their size. */
 const none = new Uint16Array(0)
-const found = new Uint16Array(CHUNK_SIZE)
+// Small edits always fit. A weak reference lets neighbouring chunks and repeated opens
+// share the large scratch within a job without keeping it alive across collections.
+const small = new Uint16Array(MERGE_SIZE)
+let large: WeakRef<Uint16Array> | undefined
 
 function createChunk(text: string, previous: Uint16Array = none): Chunk {
+  return { text, breaks: newlineOffsets(text, previous), index: undefined }
+}
+
+function newlineOffsets(text: string, previous: Uint16Array): Uint16Array {
   let at = text.indexOf('\n')
-  if (at < 0) return { text, breaks: none, index: undefined }
+  if (at < 0) return none
   // Check neighbouring line-aligned chunks as we scan. With fixed-width
   // records the entire break table often matches, even when the text differs.
   let count = 0
-  while (at !== -1 && at === previous[count]) {
+  while (at === previous[count]) {
     count++
     at = text.indexOf('\n', at + 1)
   }
-  if (at === -1 && count === previous.length) return { text, breaks: previous, index: undefined }
+  if (at < 0) return count === previous.length ? previous : previous.slice(0, count)
+  // Even if every remaining character is a newline, a short tail fits in the small buffer.
+  let found = count + text.length - at <= MERGE_SIZE ? small : large?.deref()
+  if (!found) {
+    found = new Uint16Array(CHUNK_SIZE)
+    large = new WeakRef(found)
+  }
   if (count) found.set(previous.subarray(0, count))
   for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
-  return { text, breaks: found.slice(0, count), index: undefined }
+  return found.slice(0, count)
 }
 
 /** Number of newlines in `chunk` before `offset`. */
