@@ -153,6 +153,7 @@ export class FlowDocument {
   private rowDetails = new Int32Array(64)
   private rowKinds = new Int32Array(64)
   private rowEntries = new Int32Array(64)
+  private rowStart = 0
   private rows = 0
 
   constructor(
@@ -253,8 +254,15 @@ export class FlowDocument {
       this.projectAll()
       return
     }
-    let section = entity + 1
-    while (tape.after(section) <= container) section = tape.after(section)
+    // Walk the edited path, independent of how many groups precede it.
+    let section = container
+    let item = NONE
+    let component = NONE
+    while (tape.parent(section) !== entity) {
+      component = item
+      item = section
+      section = tape.parent(section)
+    }
     if (tape.kind(section) !== OBJECT) return
     if (container === section) {
       for (let at = first; at < end; at = tape.after(at)) this.projectItem(section, at)
@@ -262,8 +270,14 @@ export class FlowDocument {
       if (tape.keyText(section) === 'components') this.unstack(tape.node(section))
       return
     }
-    let item = section + 1
-    while (tape.after(item) <= container) item = tape.after(item)
+    if (component !== NONE && tape.keyText(section) === 'component_groups') {
+      const frame = tape.node(item)
+      if (frame !== NONE && tape.kind(item) === OBJECT) {
+        this.projectComponent(frame, component)
+        this.sweep(component, tape.after(component))
+        return
+      }
+    }
     this.projectItem(section, item)
     this.sweep(item, tape.after(item))
   }
@@ -481,7 +495,13 @@ export class FlowDocument {
           at
         )
         // Builds another card, so what this one has so far is kept.
-        const steps = this.nested(() => this.projectSteps(at, node))
+        // Nested lists borrow the unused tail of the same four columns.
+        const start = this.rowStart
+        const rows = this.rows
+        this.rowStart += rows
+        const steps = this.projectSteps(at, node)
+        this.rowStart = start
+        this.rows = rows
         const reference = this.addReference(node, row, NONE, CONTINUES, at)
         this.references[reference * REFERENCE + WIRE] = steps
       } else if (name !== 'weight') this.row(this.labelOf(at), this.summary(at), 0, at)
@@ -516,17 +536,6 @@ export class FlowDocument {
 
   ownerOf(node: number): number {
     return this.owners.get(node) ?? NONE
-  }
-
-  private nested(build: () => number): number {
-    const { rowLabels, rowDetails, rowKinds, rowEntries, rows } = this
-    this.rowLabels = new Int32Array(64)
-    this.rowDetails = new Int32Array(64)
-    this.rowKinds = new Int32Array(64)
-    this.rowEntries = new Int32Array(64)
-    const node = build()
-    Object.assign(this, { rowLabels, rowDetails, rowKinds, rowEntries, rows })
-    return node
   }
 
   /** `sequence`, `randomize`, `first_valid` and whatever else is a list of objects. */
@@ -668,7 +677,7 @@ export class FlowDocument {
 
   private row(label: string | number, detail: string, bits: number, entry: number): number {
     const { strings } = this.graph
-    const at = this.rows++
+    const at = this.rowStart + this.rows++
     if (at === this.rowLabels.length)
       for (const name of ['rowLabels', 'rowDetails', 'rowKinds', 'rowEntries'] as const) {
         const column = new Int32Array(at * 2)
@@ -679,7 +688,7 @@ export class FlowDocument {
     this.rowDetails[at] = strings.id(detail)
     this.rowKinds[at] = bits
     this.rowEntries[at] = entry
-    return at
+    return at - this.rowStart
   }
 
   /** Puts the rows on a card, and wires them. */
@@ -689,8 +698,14 @@ export class FlowDocument {
     const first = graph.firstRow[node]!
     const own = graph.tag[node]!
     for (let at = 0; at < rows; at++) {
-      graph.setRow(first + at, this.rowLabels[at]!, this.rowDetails[at]!, this.rowKinds[at]!)
-      graph.rowTag[first + at] = this.rowEntries[at]! - own
+      const source = this.rowStart + at
+      graph.setRow(
+        first + at,
+        this.rowLabels[source]!,
+        this.rowDetails[source]!,
+        this.rowKinds[source]!
+      )
+      graph.rowTag[first + at] = this.rowEntries[source]! - own
     }
     if (!graph.hasFlag(node, FRAME)) {
       const before = graph.box[node * 4 + 3]!
@@ -1046,7 +1061,12 @@ export class FlowDocument {
   /** Gives every new card a place: the one it had, the one that was asked for, or a free one. */
   private place(): void {
     const { graph, unplaced } = this
-    const isFirst = unplaced.length === graph.nodeCount - this.componentCount()
+    const total = this.pointers.size + this.mentioned.length
+    if (!this.remembered.size && unplaced.length === total) {
+      unplaced.length = 0
+      this.arrange()
+      return
+    }
     const rest: number[] = []
     for (const node of unplaced) {
       if (!graph.isLive(node)) continue
@@ -1058,7 +1078,7 @@ export class FlowDocument {
     }
     unplaced.length = 0
     const { nextPlace } = this
-    if (isFirst && rest.length === this.pointers.size + this.mentioned.length) {
+    if (rest.length === total) {
       this.arrange()
       return
     }
@@ -1071,14 +1091,6 @@ export class FlowDocument {
       else this.putNear(node, ...this.startOf(node))
     }
     if (rest.length) this.nextPlace = null
-  }
-
-  private componentCount(): number {
-    const { graph } = this
-    let count = 0
-    for (let at = 0; at < graph.nodeCount; at++)
-      if (kindOf(graph.look[graph.order[at]! * 2]!) === COMPONENT) count++
-    return count
   }
 
   /** The column where cards of a kind are. */
@@ -1202,10 +1214,12 @@ export class FlowDocument {
       }
       return count ? sum / count : Infinity
     }
+    const sources = new Float64Array(graph.nodeEnd)
     const sort = (nodes: number[], isPlaced: (from: number) => boolean): void => {
-      const sources = new Map(nodes.map(node => [node, sourceOf(node, isPlaced)]))
+      for (const node of nodes) sources[node] = sourceOf(node, isPlaced)
       nodes.sort((a, b) => {
-        const [first, second] = [sources.get(a)!, sources.get(b)!]
+        const first = sources[a]!
+        const second = sources[b]!
         return first === second ? graph.tag[a]! - graph.tag[b]! : first - second
       })
     }
