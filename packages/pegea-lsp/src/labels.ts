@@ -42,7 +42,8 @@ export class ServerLabels {
           const visible = view.visibleRange
           const dense = (answer?.length ?? 0) > 512
           for (let pass = 0; pass <= (dense ? 1 : 0); pass++)
-            for (const hint of answer ?? []) {
+            for (let i = 0; i < Math.min(4096, answer?.length ?? 0); i++) {
+              const hint = answer![i]!
               if (labels.length >= 512 || left <= 1) break
               const position = offsetOf(text, hint.position)
               if (
@@ -55,7 +56,8 @@ export class ServerLabels {
               let value = ' '
               if (typeof label === 'string') value += label.slice(0, left - 1)
               else
-                for (const part of label) {
+                for (let j = 0; j < Math.min(label.length, 128); j++) {
+                  const part = label[j]!
                   value += part.value.slice(0, left - value.length)
                   if (value.length >= left) break
                 }

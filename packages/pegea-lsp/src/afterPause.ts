@@ -1,6 +1,10 @@
 import type { EditorView, Text, Update } from '@salpland/pegea'
-import type { Call } from './connection'
 import type { OpenDocument } from './documents'
+
+interface Pending<T> {
+  cancel(): void
+  orUndefined(): Promise<T | undefined>
+}
 
 const MARGIN = 60
 const MAX_LINES = 170
@@ -9,7 +13,7 @@ const MAX_LENGTH = 65536
 /** One request per feature. An edit leaves the previous decorations mapped until its answer. */
 export class AfterPause<T> {
   private timer: ReturnType<typeof setTimeout> | undefined
-  private call?: Call<any>
+  private call?: Pending<T>
   private from = 0
   private to = -1
   private failed = false
@@ -19,10 +23,10 @@ export class AfterPause<T> {
   constructor(
     private readonly file: OpenDocument,
     private readonly delay: number,
-    private readonly request: (text: Text, from: number, to: number) => Call<any>,
+    private readonly request: (text: Text, from: number, to: number) => Pending<T>,
     private readonly show: (
       text: Text,
-      answer: T,
+      answer: T | null,
       from: number,
       to: number,
       first: boolean,
@@ -62,10 +66,14 @@ export class AfterPause<T> {
   }
 
   private readonly ask = async (): Promise<void> => {
-    this.timer = undefined
     const { view, file } = this
+    view?.flush()
+    this.timer = undefined
     const { text, version } = file.document
-    if (text.length > this.limit) return
+    if (text.length > this.limit) {
+      this.show(text, null, 0, 0, true, true)
+      return
+    }
     const windows: number[] = []
     if (view) {
       this.layout = view.layout.version
