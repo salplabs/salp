@@ -23,6 +23,12 @@ export function structuralFailures(report) {
   const failures = []
   if ((spec === 'particles:50000' || spec === 'burst:50000') && stats.bytes[2] > 601000)
     failures.push('particle stream')
+  // CDP misses the page-rounded Wasm allocation. Check the actual producer
+  // buffers for standalone particles and for the same producers under load.
+  if (size === '50000' && ['particles', 'burst', 'combined', 'combinedBurst'].includes(kind)) {
+    const limit = kind === 'particles' || kind === 'combined' ? 4194304 : 600224
+    if (!(report.opening.initial.streamBuffers <= limit)) failures.push('producer storage')
+  }
   // Four direct batches including position columns, sorting scratch and
   // image data. Even one extra 17-float staging stream exceeds this ceiling.
   if (

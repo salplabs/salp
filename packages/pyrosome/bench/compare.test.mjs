@@ -27,6 +27,7 @@ it('fails on a changed frame, a missing timer or an incomplete control', () => {
 it('checks structural budgets independently of the paired CPU and GPU comparisons', () => {
   const report = {
     spec: 'particles:50000',
+    opening: { initial: { streamBuffers: 4194304 } },
     backend: 'gpu',
     stats: { cpu: [5, 9], gpu: [3, 7], bytes: [0, 0, 600480], sort: [1, 2] },
     sampledBytesPerFrame: 90000
@@ -60,10 +61,24 @@ it('detects an expanded studio buffer or an oversized edit on either device', ()
 it('applies the same upload and sort limits to the direct particle producer', () => {
   const report = {
     spec: 'burst:50000',
+    opening: { initial: { streamBuffers: 600224 } },
     base: { backingStorageSize: 100 },
     live: { backingStorageSize: 3100100 },
     stats: { gpu: [1, 2], bytes: [0, 0, 601001], sort: [2, 3.01] },
     sampledBytesPerFrame: 0
   }
   expect(structuralFailures(report)).toEqual(['particle stream', 'burst storage', 'blend sort'])
+})
+
+it('counts whole producer buffers even when CDP excludes linear memory', () => {
+  for (const [spec, streamBuffers] of [
+    ['combined:50000', 4194304],
+    ['combinedBurst:50000', 600224]
+  ]) {
+    const opening = { initial: { streamBuffers } }
+    const report = { spec, opening, stats: { gpu: [1, 2] } }
+    expect(structuralFailures(report)).toEqual([])
+    opening.initial.streamBuffers++
+    expect(structuralFailures(report)).toEqual(['producer storage'])
+  }
 })
