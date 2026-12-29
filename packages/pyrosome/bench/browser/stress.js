@@ -492,6 +492,14 @@ window.checkConsumers = async function (backend, aa) {
     const cutout = draw(0)
     if (cutout === solid || cutout !== draw(1) || cutout !== draw(2))
       throw Error('Stale cutout coverage')
+    // Request writable UVs after every view has cached the box stream.
+    // The next draw must expand, retire old buffers and keep the same pixels.
+    if (
+      !rig.renderMeshes[0].geometry.getAttribute('uv').array.length ||
+      draw(0) !== cutout ||
+      draw(1) !== cutout
+    )
+      throw Error('Expanded UVs differ')
     if (warnings !== +fail) throw Error('Unexpected fallback reports ' + warnings)
     return [first, painted, clipped, solid, cutout]
   } finally {

@@ -28,15 +28,28 @@ it('checks structural budgets independently of the paired CPU and GPU comparison
   const report = {
     spec: 'particles:50000',
     backend: 'gpu',
-    stats: { cpu: [5, 9], gpu: [3, 7], bytes: [0, 0, 1800384], sort: [1, 2] },
+    stats: { cpu: [5, 9], gpu: [3, 7], bytes: [0, 0, 600480], sort: [1, 2] },
     sampledBytesPerFrame: 90000
   }
   expect(structuralFailures(report)).toEqual([])
-  report.stats.bytes[2] = 3400000
+  report.stats.bytes[2] = 1800384
   expect(structuralFailures(report)).toEqual(['particle stream'])
   report.backend = 'gl'
+  report.stats.bytes[2] = 3400000
+  expect(structuralFailures(report)).toEqual(['particle stream'])
+  report.stats.bytes[2] = 600224
   expect(structuralFailures(report)).toEqual([])
   expect(structuralFailures({ ...report, spec: 'worker:50000', opening: { post: 5 } })).toEqual([
     'worker dispatch'
   ])
+})
+
+it('detects an expanded studio buffer or an oversized edit on either device', () => {
+  const opening = { initial: { bufferBytes: 6449144 }, transfer: { packed: 50000 } }
+  const stats = { gpu: [1, 2], bytes: [0, 0, 48356] }
+  const run = { spec: 'studio:50000', opening, stats }
+  expect(structuralFailures(run)).toEqual([])
+  opening.initial.bufferBytes = 48049000
+  stats.bytes[2] = 48996
+  expect(structuralFailures(run)).toEqual(['box storage', 'box edit'])
 })
