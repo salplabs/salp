@@ -121,8 +121,7 @@ const actions: Record<string, (frame: number) => void> = {
 const bench = {
   isReady: true,
   nextFrame,
-  async open(count: number, usesGpu: boolean): Promise<number> {
-    const start = performance.now()
+  async open(count: number, usesGpu: boolean): Promise<void> {
     graph = new Graph()
     cards = []
     const columns = Math.ceil(Math.sqrt(count / 2))
@@ -170,7 +169,6 @@ const bench = {
     element.append(view.element)
     if (usesGpu && !(await view.useGpu())) throw new Error('This browser has no WebGPU')
     view.measure()
-    return performance.now() - start
   },
   look(scale: number, x: number, y: number): void {
     view.lookAt(x, y, scale)
@@ -211,7 +209,13 @@ const bench = {
     elements: document.querySelectorAll('*').length,
     isGpu: view.isGpu
   }),
-  close: () => view.dispose()
+  close(): void {
+    view.dispose()
+    cards = []
+    // Whatever is still in memory now is a leak.
+    graph = undefined as unknown as Graph
+    view = undefined as unknown as GraphView
+  }
 }
 
 declare global {

@@ -9,9 +9,11 @@ const NEAR = 512
 /** With more changed places than this, one large upload is cheaper than many small ones. */
 const MOST_UPLOADS = 64
 
+type TextGlyphs = Pick<Glyphs, 'layout' | 'width' | 'advances'>
+
 /**
- * The letters of all texts, ready for the GPU. Every node has a range, and what no node uses is
- * empty, since one call to draw reaches across such gaps.
+ * The letters of all texts that were visible so far, ready for the GPU. Every node has a range, and
+ * what no node uses is empty, since one call to draw reaches across such gaps.
  */
 export class Letters {
   data = new Int32Array(GLYPH * 1024)
@@ -21,25 +23,46 @@ export class Letters {
   readonly changed: number[] = []
 
   private room = new Int32Array(64)
+  private isStale = new Uint8Array(64)
+  private staleCount = 0
   private readonly ranges = new Ranges()
   private readonly line = new Int32Array(256)
   private written = 0
 
   constructor(private readonly graph: Graph) {}
 
-  layout(nodes: SlotSet, glyphs: Pick<Glyphs, 'layout' | 'width' | 'advances'>): void {
-    const { list, count } = nodes
-    for (let at = 0; at < count; at++) this.layoutNode(list[at]!, glyphs)
+  /** Notes which nodes have other texts than before. */
+  change({ list, count }: Pick<SlotSet, 'list' | 'count'>): void {
+    for (let at = 0; at < count; at++) {
+      const node = list[at]!
+      if (node >= this.first.length) {
+        this.first = grown(this.first, node + 1)
+        this.count = grown(this.count, node + 1)
+        this.room = grown(this.room, node + 1)
+        this.isStale = grown(this.isStale, node + 1)
+      }
+      const isLive = this.graph.isLive(node)
+      if (!isLive) this.move(node, 0)
+      this.staleCount += Number(isLive) - this.isStale[node]!
+      this.isStale[node] = Number(isLive)
+    }
   }
 
-  private layoutNode(node: number, glyphs: Pick<Glyphs, 'layout' | 'width' | 'advances'>): void {
-    const { graph } = this
-    if (node >= this.first.length) {
-      this.first = grown(this.first, node + 1)
-      this.count = grown(this.count, node + 1)
-      this.room = grown(this.room, node + 1)
+  /** Lays out the texts of nodes that are visible, unless that was done before. */
+  layout(nodes: Int32Array, count: number, glyphs: TextGlyphs): void {
+    if (!this.staleCount) return
+    for (let at = 0; at < count; at++) {
+      const node = nodes[at]!
+      if (!this.isStale[node]) continue
+      this.isStale[node] = 0
+      this.staleCount--
+      this.layoutNode(node, glyphs)
     }
-    const rows = graph.isLive(node) ? graph.rowCount[node]! : 0
+  }
+
+  private layoutNode(node: number, glyphs: TextGlyphs): void {
+    const { graph } = this
+    const rows = graph.rowCount[node]!
     const firstRow = graph.firstRow[node]!
     let needed = 0
     for (let row = firstRow; row < firstRow + rows; row++)
@@ -47,7 +70,7 @@ export class Letters {
         graph.strings.text(graph.label[row]!).length +
         graph.strings.text(graph.detail[row]!).length +
         2
-    if (needed > this.room[node]! || !rows) this.move(node, needed)
+    if (needed > this.room[node]!) this.move(node, needed)
 
     const first = this.first[node]!
     this.written = first

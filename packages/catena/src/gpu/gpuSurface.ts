@@ -1,4 +1,11 @@
-import { connectGpu, returnScreen, takeScreen, type Gpu, type Screen } from '@salpland/gpu'
+import {
+  connected,
+  connectGpu,
+  returnScreen,
+  takeScreen,
+  type Gpu,
+  type Screen
+} from '@salpland/gpu'
 import { type Changes, FRAME, type Graph, NONE } from '../graph'
 import { nodesIn } from '../geometry'
 import { FONT_SIZE, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
@@ -45,6 +52,8 @@ interface Programs {
   readonly letters: GPURenderPipeline
   readonly marquee: GPURenderPipeline
   readonly sampler: GPUSampler
+  /** All that draw with it, which hear of it when the connection is lost. */
+  readonly surfaces: Set<GpuSurface>
 }
 
 const programs = new WeakMap<GPUDevice, Promise<Programs>>()
@@ -55,7 +64,8 @@ export async function createGpuSurface(graph: Graph): Promise<GpuSurface | null>
   if (!gpu) return null
   let ready = programs.get(gpu.device)
   if (!ready) programs.set(gpu.device, (ready = compile(gpu)))
-  return new GpuSurface(gpu, await ready, graph)
+  const compiled = await ready
+  return connected === gpu ? new GpuSurface(gpu, compiled, graph) : null
 }
 
 async function compile({ device, format }: Gpu): Promise<Programs> {
@@ -128,6 +138,11 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
     create('marquee', 'marquee', 'ignore')
   ])
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const surfaces = new Set<GpuSurface>()
+  // Only once, because the connection would hold on to every graph that listens to it by itself.
+  void device.lost.then(() => {
+    for (const surface of surfaces) surface.onLost?.()
+  })
   return {
     module,
     sceneLayout,
@@ -139,7 +154,8 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
     loose,
     letters,
     marquee,
-    sampler
+    sampler,
+    surfaces
   }
 }
 
@@ -206,8 +222,8 @@ class Mirror {
 
 export class GpuSurface implements Surface {
   readonly element = document.createElement('div')
-  /** Resolves once the GPU is no longer there. */
-  readonly lost: Promise<unknown>
+  /** Called once the GPU is no longer there. */
+  onLost: (() => void) | undefined
 
   private readonly device: GPUDevice
   private readonly changes: Changes
@@ -267,7 +283,7 @@ export class GpuSurface implements Surface {
   ) {
     const { device } = gpu
     this.device = device
-    this.lost = device.lost
+    programs.surfaces.add(this)
     this.changes = graph.watch()
     this.element.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
     const { STORAGE, VERTEX, UNIFORM } = GPUBufferUsage
@@ -343,11 +359,12 @@ export class GpuSurface implements Surface {
   draw(scene: Scene): boolean {
     const { screen, glyphs, device, programs, graph } = this
     if (!screen || !glyphs) return false
-    this.texts.layout(this.changes.contents, glyphs)
+    const count = this.cull(scene)
+    this.texts.change(this.changes.contents)
+    this.texts.layout(this.shown, this.lettersEnd(count, scene.scale), glyphs)
     this.upload()
     const isSharp = this.pickAtlas(scene, glyphs)
     this.writeSettings(scene, isSharp)
-    const count = this.cull(scene)
 
     const encoder = device.createCommandEncoder()
     const texture = screen.nextTexture()
@@ -399,6 +416,7 @@ export class GpuSurface implements Surface {
   }
 
   dispose(): void {
+    this.programs.surfaces.delete(this)
     this.graph.unwatch(this.changes)
     if (this.screen) returnScreen(this.gpu, this.screen)
     this.lastScreen?.dispose()
@@ -555,11 +573,16 @@ export class GpuSurface implements Surface {
     this.device.queue.writeBuffer(this.uniform, 0, this.settings)
   }
 
+  /** From far away, only the names of frames are shown, and frames come first. */
+  private lettersEnd(count: number, scale: number): number {
+    return scale < HEADERS_SCALE ? this.shownFrames : count
+  }
+
   /** One call to draw for all visible nodes whose glyphs are close to each other in memory. */
   private drawLetters(pass: GPURenderPassEncoder, count: number, scale: number): void {
     const { shown } = this
     const { first: firstLetter, count: letterCount } = this.texts
-    const end = scale < HEADERS_SCALE ? this.shownFrames : count
+    const end = this.lettersEnd(count, scale)
     // Nodes that were added together are next to each other, so sorting is not worth it.
     let start = 0
     let stop = 0

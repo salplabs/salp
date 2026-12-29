@@ -36,7 +36,8 @@ it('keeps the text of other nodes when a node goes away', () => {
   const changes = graph.watch()
   const letters = new Letters(graph)
   const update = () => {
-    letters.layout(changes.contents, glyphs)
+    letters.change(changes.contents)
+    letters.layout(graph.order, graph.nodeCount, glyphs)
     changes.clear()
   }
   const title = graph.addNode(1)
@@ -57,13 +58,15 @@ it('leaves nothing behind when a text needs more room, and uploads only what cha
   const letters = new Letters(graph)
   const nodes = Array.from({ length: 200 }, () => graph.addNode(1))
   for (const node of nodes) write(graph, node, 'a short name')
-  letters.layout(changes.contents, glyphs)
+  letters.change(changes.contents)
+  letters.layout(graph.order, graph.nodeCount, glyphs)
   changes.clear()
   letters.changed.length = 0
 
   const long = 'a name that is much longer than before'
   write(graph, nodes[0]!, long)
-  letters.layout(changes.contents, glyphs)
+  letters.change(changes.contents)
+  letters.layout(graph.order, graph.nodeCount, glyphs)
   const texts = shown(letters)
   expect(texts[nodes[0]!]).toBe(long)
   expect(Object.keys(texts)).toHaveLength(nodes.length)
@@ -71,4 +74,23 @@ it('leaves nothing behind when a text needs more room, and uploads only what cha
   for (let at = 0; at < letters.changed.length; at += 2)
     uploaded += letters.changed[at + 1]! - letters.changed[at]!
   expect(uploaded).toBe('a short name'.length + long.length)
+})
+
+it('lays out a text when it becomes visible, and again after it changed', () => {
+  const graph = new Graph()
+  const changes = graph.watch()
+  const letters = new Letters(graph)
+  const [near, far] = [graph.addNode(1), graph.addNode(1)]
+  write(graph, near, 'near')
+  write(graph, far, 'far')
+  letters.change(changes.contents)
+  changes.clear()
+  letters.layout(Int32Array.of(near), 1, glyphs)
+  expect(shown(letters)).toEqual({ [near]: 'near' })
+  letters.layout(Int32Array.of(near, far), 2, glyphs)
+  expect(shown(letters)).toEqual({ [near]: 'near', [far]: 'far' })
+  write(graph, far, 'gone')
+  letters.change(changes.contents)
+  letters.layout(Int32Array.of(far), 1, glyphs)
+  expect(shown(letters)).toEqual({ [near]: 'near', [far]: 'gone' })
 })

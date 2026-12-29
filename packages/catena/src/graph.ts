@@ -1,4 +1,6 @@
 import { grown, Ranges, SlotSet } from './slots'
+
+export { grown, SlotSet }
 import { Strings } from './strings'
 
 export { Strings }

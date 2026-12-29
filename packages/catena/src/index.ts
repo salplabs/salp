@@ -1,6 +1,5 @@
 export * from './graph'
 export { nodeAt, nodesIn, pinAt, rowAt, wireAt } from './geometry'
 export { Scene, type Surface, type Theme } from './scene'
-export { SlotSet } from './slots'
 export { GRID_STEP, GraphView, type Host } from './view'
 export { Minimap } from './minimap'

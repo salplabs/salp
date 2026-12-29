@@ -192,11 +192,10 @@ export class GraphView {
       return false
     }
     const startedAt = performance.now()
-    void surface.lost.then(() => {
-      if (this.surface !== surface || this.isDisposed) return
+    surface.onLost = () => {
       this.setSurface(new DomSurface(this.graph))
       if (performance.now() - startedAt > SHORTEST_LIFE_MS) void this.useGpu()
-    })
+    }
     return true
   }
 

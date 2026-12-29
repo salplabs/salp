@@ -19,15 +19,14 @@ afterEach(() => {
 
 /** A GPU that can be taken away. */
 function offerGpu(resize = () => {}) {
-  let lose = () => {}
   const surface = {
     element: document.createElement('div'),
-    lost: new Promise<void>(resolve => (lose = resolve)),
+    onLost: undefined as (() => void) | undefined,
     resize,
     dispose: vi.fn()
   }
   vi.mocked(createGpuSurface).mockResolvedValueOnce(surface as unknown as GpuSurface)
-  return { surface, lose: () => lose() }
+  return { surface, lose: () => surface.onLost?.() }
 }
 
 it('gives the graph back to the DOM when the user turns the GPU off', async () => {
