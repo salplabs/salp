@@ -147,3 +147,25 @@ it.runIf(isEnabled)('sparse and dense JSONC opens', () => {
     )
   }
 })
+
+it.runIf(isEnabled)('overlapping delimiters and replacement snapshots', () => {
+  const block = '/*/\n'.repeat(8192)
+  measure(
+    '1 MiB JSONC: overlapping markers',
+    () => {
+      for (let i = 0; i < 32; i++) json.scan!(block)
+    },
+    1
+  )
+  const source = Array.from({ length: 240000 }, (_, i) => '{"entry":' + i + '}\n').join('')
+  const replacement = source.slice(0, -1) + ' '
+  let alternate = false
+  measure(
+    '240,000 lines: reload with one changed unit',
+    () => {
+      alternate = !alternate
+      Text.of(alternate ? replacement : source, json)
+    },
+    1
+  )
+})

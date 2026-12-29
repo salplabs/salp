@@ -124,12 +124,25 @@ export function createTableLexer({
         ends[i] = end
         active |= 1 << end
       }
-      // Once all paths agree, the single-state event loop is enough.
       if (!(active & (active - 1))) {
         ends.fill(findBrackets(text, at + 1, to, ends[0]!))
         return
       }
     }
+  }
+
+  // If every path returns to its starting state, exact repetitions of
+  // this span have the same effect as an empty span. The equality checks
+  // are bounded by the size of the span just read, including on a miss.
+  function span(text: string, start: number, end: number, limit: number): number {
+    const width = end - start
+    const before = width >= BLOCK_SIZE && end + width <= limit ? packFlow(ends) : -1
+    run(text, start, end)
+    if (before >= 0 && before === packFlow(ends)) {
+      const part = text.slice(start, end)
+      while (end + width <= limit && text.slice(end, end + width) === part) end += width
+    }
+    return end
   }
 
   function scan(text: string): Flow {
@@ -161,11 +174,25 @@ export function createTableLexer({
         const start = text.lastIndexOf('\n', at) + 1
         // Read dense clusters in one pass, always stopping at a line boundary.
         from =
-          text.indexOf('\n', from && at - from < 128 ? Math.min(last - 1, at + BLOCK_SIZE) : at) + 1
-        run(text, start, from)
+          text.indexOf(
+            '\n',
+            from && at - from < 128 ? Math.min(last - 1, at + BLOCK_SIZE - 1) : at
+          ) + 1
+        from = span(text, start, from, last)
       }
     }
-    run(text, last, text.length)
+    let tail = last
+    if (text.length - last >= BLOCK_SIZE * 3) {
+      // After the first period, transient states have often converged.
+      const period = text
+        .slice(last, last + BLOCK_SIZE * 2)
+        .indexOf(text.slice(last, last + 32), BLOCK_SIZE)
+      if (period > 0) {
+        run(text, last, last + period)
+        tail = span(text, last + period, Math.min(last + period * 2, text.length), text.length)
+      }
+    }
+    run(text, tail, text.length)
     return packFlow(ends)
   }
 

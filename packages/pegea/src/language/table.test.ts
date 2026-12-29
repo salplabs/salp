@@ -73,3 +73,30 @@ it('visits only the boundary and marker lines in a sparse chunk', () => {
   expect(json.scan!(text as unknown as string)).toBe(json.scan!('x\n/*\n*/\ny'))
   expect(reads).toBeLessThan(64)
 })
+
+it('skips repeated complete spans only after all entry states return', () => {
+  const block = '/*/\n'.repeat(128)
+  const source = block.repeat(48) + '*/\n' + block.repeat(12) + '/*/\n'
+  let reads = 0
+  const counted = Object.assign(new String(source), {
+    charCodeAt(at: number) {
+      reads++
+      return source.charCodeAt(at)
+    }
+  })
+  const flow = json.scan!(counted as unknown as string)
+  for (let i = 0; i < 7; i++)
+    expect(stateAfter(flow, i)).toBe(json.advance(source, 0, source.length, i))
+  expect(reads).toBeLessThan(4096)
+})
+
+it('resumes at the first mismatch on a long unterminated line', () => {
+  for (const language of [multiline, jsonSpec, molangSpec]) {
+    const part = '/*/🪸"\\'.repeat(100)
+    for (const text of [part.repeat(12) + '*/"', part.repeat(7) + '!' + part.repeat(3)]) {
+      const flow = language.scan!(text)
+      for (let state = 0; state < language.stateCount!; state++)
+        expect(stateAfter(flow, state)).toBe(language.advance(text, 0, text.length, state))
+    }
+  }
+})

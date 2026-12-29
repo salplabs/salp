@@ -1,3 +1,4 @@
+import { grow } from '../buffers'
 import type { Lexer } from './lexer'
 import type { Leaf } from './tree'
 
@@ -26,11 +27,7 @@ export class BracketList {
 
   /** `at` is relative to where the search started. */
   add(at: number, closes: number): void {
-    if (this.count === this.data.length) {
-      const { data } = this
-      this.data = new Int32Array(data.length * 2)
-      this.data.set(data)
-    }
+    if (this.count === this.data.length) this.data = grow(this.data)
     this.data[this.count++] = (at << 1) | closes
   }
 }

@@ -1,3 +1,4 @@
+import { empty, grow } from '../buffers'
 /** What a run of characters is. `plain` has the color of punctuation. */
 export const TOKEN_ROLES = [
   'plain',
@@ -50,7 +51,7 @@ export const AFTER_LABEL = 128
  * has to compare numbers.
  */
 export class TokenRuns {
-  data = new Int32Array(24)
+  data = empty
   length = 0
   #end = 0
 
@@ -70,11 +71,7 @@ export class TokenRuns {
   }
 
   push(end: number, role: number): void {
-    if (this.length === this.data.length) {
-      const larger = new Int32Array(this.length * 2)
-      larger.set(this.data)
-      this.data = larger
-    }
+    if (this.length === this.data.length) this.data = grow(this.data)
     this.data[this.length++] = (end << ROLE_BITS) | role
     this.#end = end
   }

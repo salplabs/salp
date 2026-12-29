@@ -38,6 +38,9 @@ let recent: WeakRef<Text> | undefined
  */
 export class Text {
   readonly #empty: Text
+  // Only the original snapshot owns this reference. Neither edits nor the
+  // shared empty text keep the full input alive through it.
+  #source?: string
 
   private constructor(
     private readonly root: MaybeTree,
@@ -49,18 +52,22 @@ export class Text {
 
   static of(text: string, lexer: Lexer = noLexer): Text {
     const large = text.length > CHUNK_SIZE
-    if (large) {
-      const known = recent?.deref()
-      if (
-        known?.lexer === lexer &&
-        known.length === text.length &&
-        known.common(0, text, 0, text.length) === text.length
-      )
-        return known
-    }
+    const known = large ? recent?.deref() : undefined
+    const same = known?.lexer === lexer && known.length === text.length
+    if (same && known.#source === text) return known
     const empty = new Text(null, lexer)
-    const result = text ? new Text(treeOf(text, lexer), lexer, empty) : empty
-    if (large) recent = new WeakRef(result)
+    if (!text) return empty
+    // Unrelated loads also have equal sizes. Prefer fresh line-aligned
+    // chunks (including deduplication) if neither edge looks familiar.
+    const reuse =
+      same &&
+      (text.startsWith(known.#source!.slice(0, 512)) || text.endsWith(known.#source!.slice(-512)))
+    const root = reuse ? rescanTree(known.root!, lexer, text) : treeOf(text, lexer)
+    const result = new Text(root, lexer, empty)
+    if (large) {
+      result.#source = text
+      recent = new WeakRef(result)
+    }
     return result
   }
 
@@ -116,6 +123,7 @@ export class Text {
 
   slice(from: number, to: number): string {
     this.#checkRange(from, to)
+    if (this.#source !== undefined) return this.#source.slice(from, to)
     return this.root && from < to ? sliceTree(this.root, from, to) : ''
   }
 
