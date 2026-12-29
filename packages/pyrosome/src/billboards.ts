@@ -90,6 +90,10 @@ export class SpriteStream {
   data = new Float32Array(0)
   pack(src: Float32Array, count: number) {
     if (count < 32) return false
+    // Reject rotating and flipbook batches before reserving staging memory.
+    const last = (count - 1) * 17
+    for (let k = 0; k < 4; k++)
+      if (src[last + 3 + k] !== src[3 + k] || src[last + 13 + k] !== src[13 + k]) return false
     if (this.data.length < 9 * count + 8) this.data = new Float32Array(9 * (src.length / 17) + 8)
     const out = this.data
     for (let k = 0; k < 4; k++) {
@@ -97,12 +101,26 @@ export class SpriteStream {
       out[k + 4] = src[k + 13]!
     }
     for (let i = 0, j = 8; i < count * 17; i += 17, j += 9) {
-      for (let k = 0; k < 4; k++)
-        if (src[i + 3 + k] !== out[k] || src[i + 13 + k] !== out[k + 4]) return false
+      if (
+        src[i + 3] !== out[0] ||
+        src[i + 4] !== out[1] ||
+        src[i + 5] !== out[2] ||
+        src[i + 6] !== out[3] ||
+        src[i + 13] !== out[4] ||
+        src[i + 14] !== out[5] ||
+        src[i + 15] !== out[6] ||
+        src[i + 16] !== out[7]
+      )
+        return false
       out[j] = src[i]!
       out[j + 1] = src[i + 1]!
       out[j + 2] = src[i + 2]!
-      for (let k = 3; k < 9; k++) out[j + k] = src[i + k + 4]!
+      out[j + 3] = src[i + 7]!
+      out[j + 4] = src[i + 8]!
+      out[j + 5] = src[i + 9]!
+      out[j + 6] = src[i + 10]!
+      out[j + 7] = src[i + 11]!
+      out[j + 8] = src[i + 12]!
     }
     return true
   }

@@ -28,3 +28,14 @@ it('retains all variable lanes and falls back on a single different UV or rotati
     data[offset] = data[offset]! - 1
   }
 })
+
+it('rejects differing end frames before allocating a compact upload', () => {
+  const stream = new SpriteStream()
+  const data = new Float32Array(17 * 64)
+  data[63 * 17 + 13] = 0.5
+  expect(stream.pack(data, 64)).toBe(false)
+  expect(stream.data.length).toBe(0)
+  data[63 * 17 + 13] = 0
+  data[31 * 17 + 4] = 1
+  expect(stream.pack(data, 64)).toBe(false)
+})
