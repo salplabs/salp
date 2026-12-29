@@ -56,7 +56,21 @@ impl Analysis {
         text: String,
         defer: bool,
     ) {
-        self.install_document(uri, language_id, version, text.into(), None, defer);
+        // A second view can reopen the same bytes. Share only immutable
+        // indexes. A fresh source identity invalidates pending changes even
+        // when the client reuses the version.
+        let indexes = self
+            .documents
+            .get(&uri)
+            .filter(|old| old.text.as_ref() == text)
+            .map(|old| {
+                let snapshot = &old.snapshot;
+                IncrementalSnapshotState {
+                    line_index: snapshot.line_index.clone(),
+                    json_index: snapshot.json_index().cloned(),
+                }
+            });
+        self.install_document(uri, language_id, version, text.into(), indexes, defer);
     }
     /// Apply ordered edits. Stale versions and invalid byte boundaries leave the document intact.
     pub fn prepare_document_change(
@@ -222,6 +236,33 @@ mod tests {
             range: None,
             text: text.into(),
         }]
+    }
+
+    #[test]
+    fn identical_open_shares_tokens_but_rejects_pending_changes() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///document.json";
+        let open = |analysis: &mut Analysis, source: &str| {
+            analysis.open_document(uri.into(), "json".into(), 1, source.into(), true);
+        };
+        let source = r#"{"note":"😀"}"#;
+        open(&mut analysis, source);
+        let before = analysis.document(uri).unwrap().snapshot.clone();
+        let stale = analysis
+            .prepare_document_change(uri, 2, replacement("null"))
+            .unwrap();
+        open(&mut analysis, source);
+        let reopened = &analysis.document(uri).unwrap().snapshot;
+        assert!(std::ptr::eq(
+            before.json_tokens().unwrap(),
+            reopened.json_tokens().unwrap()
+        ));
+        assert!(!analysis.apply_document_change(stale, true));
+        open(&mut analysis, "[1,2]");
+        assert_ne!(
+            before.json_tokens(),
+            analysis.document(uri).unwrap().snapshot.json_tokens()
+        );
     }
 
     #[test]

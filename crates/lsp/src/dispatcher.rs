@@ -787,7 +787,18 @@ impl Dispatcher {
             // Hosts feed captured changes through apply_workspace_file_change.
             "workspace/didChangeWatchedFiles" => Vec::new(),
             "textDocument/didClose" => outbound(notify(params, |p| self.did_close(p))),
-            "textDocument/completion" => reply(id, params, encoding, |p| self.completion(p)),
+            "textDocument/completion" => match decode(params) {
+                Ok(params) => {
+                    let result = self.completion(params);
+                    crate::rpc::encoded_response_sized(
+                        id,
+                        &result,
+                        encoding,
+                        result.wire_capacity(),
+                    )
+                }
+                Err(_) => outbound(invalid_params(id)),
+            },
             "completionItem/resolve" => {
                 reply(id, params, encoding, |p| self.completion_item_resolve(p))
             }

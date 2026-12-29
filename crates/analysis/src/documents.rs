@@ -822,7 +822,7 @@ pub(crate) struct JsonCompletionCacheKey {
 #[derive(Debug, Clone)]
 pub(crate) struct JsonCompletionCacheEntry {
     key: JsonCompletionCacheKey,
-    pub(crate) items: Arc<[CompletionItem]>,
+    pub(crate) items: Arc<Vec<CompletionItem>>,
     pub(crate) is_incomplete: bool,
 }
 
@@ -1396,7 +1396,7 @@ impl DocumentSnapshot {
         key: JsonCompletionCacheKey,
         item_limit: Option<usize>,
         build: F,
-    ) -> (Arc<[CompletionItem]>, bool)
+    ) -> (Arc<Vec<CompletionItem>>, bool)
     where
         F: FnOnce() -> JsonCompletionResult,
     {
@@ -1411,12 +1411,16 @@ impl DocumentSnapshot {
         let mut result = build();
         let is_incomplete =
             result.is_incomplete || item_limit.is_some_and(|limit| result.items.len() > limit);
-        if let Some(limit) = item_limit {
+        if let Some(limit) = item_limit.filter(|&limit| result.items.len() > limit) {
             result.items.truncate(limit);
+            // Do not retain capacity for a discarded tail in the snapshot.
+            result.items.shrink_to_fit();
         }
         // A resolve normally follows the last list. Older origins can
         // regenerate it; never retain 32 lists of owned protocol items.
-        let items: Arc<[CompletionItem]> = result.items.into();
+        // Keep the backing buffer. Moving hundreds of large protocol records
+        // into a new Arc slice would copy the whole menu on every key.
+        let items = Arc::new(result.items);
         if let Ok(mut cache) = json.cache.completion.lock() {
             *cache = Some(JsonCompletionCacheEntry {
                 key,

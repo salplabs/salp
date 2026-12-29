@@ -10,6 +10,14 @@ pages plus inserted rows. Moving later pages changes the directory, without
 walking all their rows. Keeping old snapshots alive retains their source and
 any replaced pages. A batch applies edits in order before publishing a revision.
 
+Like Pegea's chunked text tree, the index shares relative line ends across
+adjacent chunks with matching layouts. Different line contents can share
+the same break table. A single-line edit with unchanged Unicode runs adjusts
+only the affected suffix of that table and later page bases. Reopening an
+already installed document with byte-identical text shares its indexes while
+a fresh source identity invalidates pending work. A close releases the
+document, so a later open starts cold.
+
 JSON sibling lookup uses sorted object token IDs, group offsets and a flat
 column of key ordinals. The high bit selects decoded escaped text. Plain keys
 borrow from the current revision, so changing a preceding scalar's width
@@ -17,6 +25,12 @@ cannot leave stale slices. Logical paths still require interning during
 construction. Schema completion rejects impossible sibling matches using a
 last-byte and length mask, then checks exact equality by binary search.
 The catalog must return name order even when it appends dynamic names.
+
+An encoded completion reply borrows the original result vector. Truncated
+menus release discarded capacity. JSON output reserves 320 bytes per item
+for up to 512 items based on the observed entity menu. This bounds the
+initial reservation to 160 KiB. Larger responses grow normally and small
+items can leave spare capacity until the transport releases the response.
 
 Workspace installation merges sorted disk rows with sparse open overlays.
 A single pass updates text and binary membership. Directory deletion seeks

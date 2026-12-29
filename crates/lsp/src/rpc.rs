@@ -34,6 +34,15 @@ pub(crate) fn encoded_response<T: serde::Serialize>(
     result: &T,
     encoding: crate::outbound::Encoding,
 ) -> Vec<crate::Outbound> {
+    encoded_response_sized(id, result, encoding, 0)
+}
+
+pub(crate) fn encoded_response_sized<T: serde::Serialize>(
+    id: Option<Value>,
+    result: &T,
+    encoding: crate::outbound::Encoding,
+    capacity: usize,
+) -> Vec<crate::Outbound> {
     let Some(id) = id else {
         return Vec::new();
     };
@@ -48,7 +57,7 @@ pub(crate) fn encoded_response<T: serde::Serialize>(
         id: &id,
         result,
     };
-    match encoding.try_encode(&response) {
+    match encoding.try_encode(&response, capacity) {
         Ok(message) => vec![message],
         Err(error) => error_response(
             Some(id),

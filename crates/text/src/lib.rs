@@ -226,10 +226,15 @@ fn pages(
     let mut ends = Vec::new();
     let mut unicode = Vec::new();
     let mut len = 0;
-    let page = |line, byte, ends: &[usize], unicode: &[UnicodeRow]| Page {
+    let page = |line, byte, ends: &[usize], unicode: &[UnicodeRow], previous: Option<&Page>| Page {
         line,
         byte,
-        ends: Arc::from(ends),
+        // As in Pegea, neighbouring chunks with the same line layout can
+        // share break offsets, even if none of their text is the same.
+        ends: match previous {
+            Some(prev) if prev.ends.as_ref() == ends => Arc::clone(&prev.ends),
+            _ => Arc::from(ends),
+        },
         unicode: if unicode.is_empty() {
             Arc::default()
         } else {
@@ -243,7 +248,7 @@ fn pages(
         len += width + cr + 1;
         ends.push((len << 1) | cr);
         if ends.len() == page_size {
-            pages.push(page(line, byte, &ends, &unicode));
+            pages.push(page(line, byte, &ends, &unicode, pages.last()));
             line += ends.len();
             byte += len;
             ends.clear();
@@ -252,7 +257,7 @@ fn pages(
         }
     }
     if !ends.is_empty() {
-        pages.push(page(line, byte, &ends, &unicode));
+        pages.push(page(line, byte, &ends, &unicode, pages.last()));
     }
     pages
 }
@@ -297,12 +302,27 @@ impl LineIndex {
         let changed_count = memchr::memchr_iter(b'\n', segment.as_bytes()).count()
             + usize::from(right > source.len());
         let mut changed = scan(segment).take(changed_count).peekable();
-        if a == b
-            && to == from + 1
-            && changed_count == 1
-            && first.rows(from..to).next().as_ref() == changed.peek()
-        {
-            return;
+        if a == b && to == from + 1 && changed_count == 1 {
+            let old = first.rows(from..to).next().unwrap();
+            let new = changed.peek().unwrap();
+            if old.2 == new.2 {
+                if old.0 == new.0 && old.1 == new.1 {
+                    return;
+                }
+                // The row count and sparse Unicode column are unchanged.
+                // Shift packed ends directly, preserving the other CRLF bits.
+                let delta = inserted_len.wrapping_sub(end - start);
+                let directory = Arc::make_mut(&mut self.pages);
+                let ends = Arc::make_mut(&mut directory[a].ends);
+                for packed in &mut ends[from..] {
+                    *packed = packed.wrapping_add(delta << 1);
+                }
+                ends[from] ^= old.1 ^ new.1;
+                for page in &mut directory[a + 1..] {
+                    page.byte = page.byte.wrapping_add(delta);
+                }
+                return;
+            }
         }
         // Split a growing page evenly. Repeated newline inserts at the
         // same position must not leave one tiny page per keystroke.
@@ -608,6 +628,21 @@ mod line_index_tests {
             }
             // Editor and background snapshots may continue reading the old index.
             check_positions(original, &initial);
+        }
+    }
+
+    #[test]
+    fn repeated_layout_shares_offsets_and_edits_detach_only_the_changed_page() {
+        let mut text = "x\n".repeat(PAGE) + "y\n".repeat(PAGE).as_str();
+        let mut index = LineIndex::new(&text);
+        assert!(Arc::ptr_eq(&index.pages[0].ends, &index.pages[1].ends));
+        let before = index.clone();
+        for insert in ["\r", "abc"] {
+            text.insert_str(1, insert);
+            index.update_after_replace(&text, 1, 1, insert.len());
+            check_positions(&text, &index);
+            assert!(!Arc::ptr_eq(&before.pages[0].ends, &index.pages[0].ends));
+            assert!(Arc::ptr_eq(&before.pages[1].ends, &index.pages[1].ends));
         }
     }
 

@@ -60,12 +60,14 @@ fn main() {
     sample("cold", 1, |_| s = Some(Dispatcher::try_new().unwrap()));
     let mut s = s.unwrap();
     let text = "    texture_10000: { textures: textures/texture_10000 },\n".repeat(100_000);
+    let before = CALLS.load(Relaxed);
     let opened = sample("open", 5, |_| {
         s.handle_deferred(json!({
             "method": "textDocument/didOpen",
             "params": {"textDocument": {"uri": uri, "languageId": "plaintext", "version": 1, "text": text}}
         }));
     });
+    let open_calls = (CALLS.load(Relaxed) - before) / 5;
     let bytes = sample("edit", 100, |i| {
         s.handle_deferred(json!({
             "method": "textDocument/didChange",
@@ -146,6 +148,30 @@ fn main() {
     assert!(
         installed < 10_000_000,
         "snapshot allocated {installed} bytes"
+    );
+    // Change the revision on every request. Measure a full schema menu,
+    // never a lookup of a result retained from the last call.
+    let uri = "file:///workspace/BP/entities/00000.json";
+    let source = r#"{"format_version":"1.21.0","minecraft:entity":{"components":{"minecraft:"#;
+    server.handle_deferred(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":source}}}));
+    let mut menu = |i: usize| {
+        let text = format!("{source}{}", if i.is_multiple_of(2) { "b" } else { "" });
+        let column = text.len();
+        server.handle_deferred(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":i+2},"contentChanges":[{"text":text}]}}));
+        let result=server.handle_deferred_encoded(json!({"id":i,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":column}}}));
+        assert!(result
+            .into_iter()
+            .any(|message| message.into_json().contains("minecraft:")));
+    };
+    menu(0);
+    let menu_bytes = sample("menu", 20, |i| menu(i + 1));
+    assert!(
+        open_calls < 50,
+        "repeated open averaged {open_calls} allocations"
+    );
+    assert!(
+        menu_bytes < 480_000,
+        "edit and completion allocated {menu_bytes} bytes"
     );
     // Requested bytes, including JSON-RPC envelopes. A single splice can
     // afford one final source and a page directory, never a second source.
