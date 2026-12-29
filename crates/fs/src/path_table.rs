@@ -73,36 +73,46 @@ impl PathTable {
     }
 
     /// Table of `paths` with ids in the order given. Canonical, strictly
-    /// increasing input (a sorted discovery list) is taken as the sorted
-    /// order directly; anything else is interned path by path.
+    /// monotone input builds the ordered run in linear time. Only the ID
+    /// run is reversed for descending input, never the caller's IDs.
     pub fn from_paths<I>(paths: I) -> (Self, Vec<FileId>)
     where
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
         let mut table = Self::default();
-        let paths = paths.into_iter();
+        let mut paths = paths.into_iter();
         let count = paths.size_hint().0;
         table.spans.reserve_exact(count);
         table.sorted.reserve_exact(count);
         let mut ids = Vec::with_capacity(count);
-        let mut ordered = true;
-        for path in paths {
+        let mut direction = Ordering::Equal;
+        while let Some(path) = paths.next() {
             let path = path.as_ref();
-            if ordered {
-                let follows = is_canonical(path)
-                    && table.sorted.last().is_none_or(|&last| {
-                        PathStr::new_unchecked(table.str(last)) < PathStr::new_unchecked(path)
-                    });
-                if follows {
-                    let id = table.push_text(path);
-                    table.sorted.push(id);
-                    ids.push(id);
-                    continue;
+            let follows = is_canonical(path)
+                && table.sorted.last().is_none_or(|&last| {
+                    let order = table.cmp_to(last, PathStr::new_unchecked(path));
+                    if direction == Ordering::Equal {
+                        direction = order;
+                    }
+                    order != Ordering::Equal && order == direction
+                });
+            if !follows {
+                // A duplicate, alias or change of direction needs normal
+                // lookup against the prefix already assigned IDs.
+                if direction == Ordering::Greater {
+                    table.sorted.reverse();
                 }
-                ordered = false;
+                ids.push(table.intern(path));
+                ids.extend(paths.map(|path| table.intern(path)));
+                return (table, ids);
             }
-            ids.push(table.intern(path));
+            let id = table.push_text(path);
+            table.sorted.push(id);
+            ids.push(id);
+        }
+        if direction == Ordering::Greater {
+            table.sorted.reverse();
         }
         (table, ids)
     }
@@ -387,6 +397,20 @@ mod tests {
         assert_eq!(ids, [FileId(0), FileId(1), FileId(2), FileId(0)]);
         assert_eq!(table.get("a/c"), Some(FileId(2)));
         assert_eq!(table.get("b"), Some(FileId(0)));
+    }
+
+    #[test]
+    fn descending_discovery_keeps_input_ids_even_when_the_order_breaks() {
+        let (table, ids) = PathTable::from_paths(["b", "a-b", "a/b", "a"]);
+        assert_eq!(ids, [FileId(0), FileId(1), FileId(2), FileId(3)]);
+        assert_eq!(table.sorted, [ids[3], ids[2], ids[1], ids[0]]);
+        assert!(table.recent.is_empty());
+        for tail in ["a/b", "a/./b", "c"] {
+            let (table, ids) = PathTable::from_paths(["b", "a-b", "a/b", tail, "b"]);
+            assert_eq!(ids[3], if tail == "c" { FileId(3) } else { ids[2] });
+            assert_eq!(table.get("b"), Some(ids[0]));
+            assert_eq!(ids[4], ids[0]);
+        }
     }
 
     #[test]
