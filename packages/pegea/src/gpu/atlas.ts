@@ -47,17 +47,17 @@ export class GlyphAtlas {
   /** Set when a glyph did not fit the largest texture, which means that the frame has to be drawn again. */
   overflowed = false
 
-  private readonly variants: GlyphFace[] = []
+  readonly #variants: GlyphFace[] = []
   /** All faces share the texture, advances and baseline. */
   face(style: number): GlyphFace {
-    return (this.variants[style] ??= new GlyphFace(this, style))
+    return (this.#variants[style] ??= new GlyphFace(this, style))
   }
-  private readonly advances = new Map<string, number>()
-  private nextLeft = 0
-  private nextLine = 0
+  readonly #advances = new Map<string, number>()
+  #nextLeft = 0
+  #nextLine = 0
   /** Glyphs of the current line that start before this are in the texture already. */
-  private sentLeft = 0
-  private baseline = 0
+  #sentLeft = 0
+  #baseline = 0
   /** The line of the texture that is being filled. */
   private readonly context: Context
 
@@ -94,7 +94,7 @@ export class GlyphAtlas {
     this.reset()
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
       context.measureText('0')
-    this.baseline = Math.round((height - ascent - descent) / 2 + ascent)
+    this.#baseline = Math.round((height - ascent - descent) / 2 + ascent)
   }
 
   #createTexture(height: number): GPUTexture {
@@ -117,11 +117,11 @@ export class GlyphAtlas {
   }
 
   reset(): void {
-    this.nextLeft = this.nextLine = this.sentLeft = 0
+    this.#nextLeft = this.#nextLine = this.#sentLeft = 0
     this.overflowed = false
     this.generation++
-    this.advances.clear()
-    this.variants.length = 0
+    this.#advances.clear()
+    this.#variants.length = 0
   }
 
   /** Draws what nearly every text consists of, so that the first frame does not have to. */
@@ -134,26 +134,27 @@ export class GlyphAtlas {
 
   /** Width of a cluster in CSS pixels. */
   advance(cluster: string): number {
-    let advance = this.advances.get(cluster)
+    let advance = this.#advances.get(cluster)
     if (advance === undefined) {
       advance = this.context.measureText(cluster).width / this.scale
-      this.advances.set(cluster, advance)
+      this.#advances.set(cluster, advance)
     }
     return advance
   }
 
   /** Sends new glyphs to the GPU, all at once because reading the canvas back is slow. */
   flush(): void {
-    const { sentLeft: left, height } = this
-    const width = this.nextLeft - left
+    const left = this.#sentLeft,
+      height = this.height
+    const width = this.#nextLeft - left
     if (!width) return
     this.device.queue.writeTexture(
-      { texture: this.texture, origin: [left, this.nextLine * height] },
+      { texture: this.texture, origin: [left, this.#nextLine * height] },
       this.context.getImageData(left, 0, width, height).data,
       { bytesPerRow: width * 4 },
       [width, height]
     )
-    this.sentLeft = this.nextLeft
+    this.#sentLeft = this.#nextLeft
   }
 
   rasterize(cluster: string, shift: number, style: number): number {
@@ -163,22 +164,22 @@ export class GlyphAtlas {
       WIDEST_GLYPH,
       Math.ceil(this.advance(cluster) * this.scale + shift) + (style ? STYLED_PADDING : PADDING) * 2
     )
-    if (this.nextLeft + width > WIDTH) {
+    if (this.#nextLeft + width > WIDTH) {
       this.flush()
-      this.nextLeft = this.sentLeft = 0
-      this.nextLine++
+      this.#nextLeft = this.#sentLeft = 0
+      this.#nextLine++
     }
     while (
-      (this.nextLine + 1) * height > this.texture.height &&
+      (this.#nextLine + 1) * height > this.texture.height &&
       this.texture.height < LARGEST_HEIGHT
     )
       this.#enlarge()
-    if (this.nextLine >= MOST_LINES || (this.nextLine + 1) * height > this.texture.height) {
+    if (this.#nextLine >= MOST_LINES || (this.#nextLine + 1) * height > this.texture.height) {
       this.overflowed = true
       return NO_GLYPH
     }
-    const left = this.nextLeft
-    this.nextLeft += width
+    const left = this.#nextLeft
+    this.#nextLeft += width
     // Also cuts off what the glyph before drew beyond its own place.
     context.clearRect(left, 0, width, height)
     if (style) {
@@ -186,14 +187,14 @@ export class GlyphAtlas {
       context.fillText(
         cluster,
         left + STYLED_PADDING + shift,
-        this.baseline,
+        this.#baseline,
         width - 2 * STYLED_PADDING
       )
       context.font = this.font
-    } else context.fillText(cluster, left + PADDING + shift, this.baseline)
+    } else context.fillText(cluster, left + PADDING + shift, this.#baseline)
     const hasColors =
       PICTOGRAPH.test(cluster) && isColored(context.getImageData(left, 0, width, height).data)
-    return packGlyph(left, this.nextLine, width) | (hasColors ? OWN_COLOR : 0)
+    return packGlyph(left, this.#nextLine, width) | (hasColors ? OWN_COLOR : 0)
   }
 }
 
@@ -213,24 +214,24 @@ function isColored(pixels: Uint8ClampedArray): boolean {
 export const STYLED_OFFSET = -STYLED_PADDING
 
 class GlyphFace {
-  private readonly ascii = new Int32Array(ASCII * SUBPIXELS)
-  private readonly clusters = new Map<string, number>()
+  readonly #ascii = new Int32Array(ASCII * SUBPIXELS)
+  readonly #clusters = new Map<string, number>()
   constructor(
     private readonly atlas: GlyphAtlas,
     private readonly style: number
   ) {}
   character(code: number, position: number) {
     const at = code * SUBPIXELS + position
-    return (this.ascii[at] ||= this.atlas.rasterize(
+    return (this.#ascii[at] ||= this.atlas.rasterize(
       String.fromCharCode(code),
       position / SUBPIXELS,
       this.style
     ))
   }
   cluster(text: string) {
-    let glyph = this.clusters.get(text)
+    let glyph = this.#clusters.get(text)
     if (glyph === undefined)
-      this.clusters.set(text, (glyph = this.atlas.rasterize(text, 0, this.style)))
+      this.#clusters.set(text, (glyph = this.atlas.rasterize(text, 0, this.style)))
     return glyph
   }
 }

@@ -48,6 +48,25 @@ export async function checkTransfer(errors: string[]) {
     if (!bytes || bytes > 2300 || !instances || instances > rows * 76 || calls > 3)
       errors.push('one-line transfer ' + [bytes, instances, calls, rows])
     view.scrollToLine(0)
+    // Incremental advances must match a fresh segmentation, including a
+    // combining mark after a fast append and a joined emoji split across edits.
+    model.edit({
+      changes: [{ from: 0, to: model.text.lineEnd(0), insert: model.text.create('世界 a') }]
+    })
+    view.flush()
+    for (const tail of ['x', 'y', '\u0301', '👩', '\u200d', '💻', ' ', 'a', 'b']) {
+      const from = model.text.lineEnd(0)
+      model.edit({ changes: [{ from, to: from, insert: model.text.create(tail) }] })
+      view.flush()
+      const row = view.rows.get(0)!
+      const positions = () =>
+        Array.from({ length: row.text.length + 1 }, (_, i) => view.renderer!.xOf(row, i))
+      const incremental = positions()
+      view.measure()
+      view.flush()
+      if (positions().some((x, i) => x !== incremental[i]))
+        errors.push('incremental shaping ' + tail)
+    }
     // Exercise growth in both directions and then clear the previous tails.
     for (const content of [
       Array.from({ length: 400 }, (_, i) => String.fromCharCode(0x4e00 + i)).join(''),
