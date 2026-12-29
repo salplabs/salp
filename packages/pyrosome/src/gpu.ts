@@ -1,4 +1,7 @@
 import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
   bindings,
   writable,
   bind,
@@ -24,23 +27,17 @@ import {
 
 const body = spriteShader(true)
 const shader = /* wgsl */ `
-struct Vertex {
-  @builtin(position) clip: vec4f,
-  @location(0) uv: vec2f,
-  @location(1) tint: vec4f
-}
+${varyings('uv:vec2f', 'tint:vec4f')}
 ${bindings('<uniform> transform: mat4x4f', ' sprite: texture_2d<f32>', ' pixels: sampler')}
-@vertex fn vertex(@builtin(vertex_index) i:u32, @location(0) center:vec3f,
-  @location(1) q:vec4f, @location(2) extent:vec2f, @location(3) tint:vec4f,
-  @location(4) rect:vec4f) -> Vertex {
+${vertexEntry('@builtin(vertex_index) i:u32', 'center:vec3f', 'q:vec4f', 'extent:vec2f', 'tint:vec4f', 'rect:vec4f')}
   let uv=vec2f(f32(i&1u),f32(i>>1u));
   ${body.vertex}
   p.z=(p.z+p.w)*0.5;
-  return Vertex(p,rect.xy+uv*rect.zw,tint);
+  return Out(p,rect.xy+uv*rect.zw,tint);
 }
 override mode:u32;
-@fragment fn fragment(input:Vertex)->@location(0) vec4f {
-  let uv=input.uv;let tint=input.tint;
+${fragmentEntry}
+  let uv=in.uv;let tint=in.tint;
   ${body.fragment}
 }`
 

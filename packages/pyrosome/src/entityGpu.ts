@@ -1,4 +1,7 @@
 import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
   bindings,
   writable,
   bind,
@@ -36,8 +39,8 @@ const shader = (solid = false) => `
 struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:vec4f,overlay:vec4f,options:vec4f}
 ${bindings('<uniform> u:Draw', '<storage,read> bones:array<u32>', '<storage,read> pose:array<vec4f>', '<storage,read> visible:array<u32>', ' pixels:sampler', ' base:texture_2d<f32>', ' layer1:texture_2d<f32>', ' layer2:texture_2d<f32>', ' layer3:texture_2d<f32>')}
 fn flag(bit:u32)->bool{return (u32(u.options.x)&bit)!=0u;}
-struct Out{@builtin(position) clip:vec4f,@location(0) tex:vec2f,@location(1) shade:f32,@location(2) depth:f32}
-@vertex fn vertex(@builtin(vertex_index) id:u32,@location(0) origin:vec3f,@location(1) normal:vec3f,@location(2) uv:vec2f)->Out{
+${varyings('tex:vec2f', 'shade:f32', 'depth:f32')}
+${vertexEntry('@builtin(vertex_index) id:u32', 'origin:vec3f', 'normal:vec3f', 'uv:vec2f')}
  let bone=(bones[id>>1u]>>((id&1u)*16u))&65535u;
  return project(bone,origin,normal,uv);
 }
@@ -67,7 +70,7 @@ fn project(bone:u32,origin:vec3f,normal:vec3f,uv:vec2f)->Out{
  return Out(p,tex,shade,u.light.w-(basis*origin+vec3f(a.w,b.w,c.w)).y);
 }
 fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));}
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  let tex=in.tex;
  let shade=in.shade;let depth=in.depth;
  ${entityFragment(true, solid)}

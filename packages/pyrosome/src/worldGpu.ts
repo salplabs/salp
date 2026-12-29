@@ -1,4 +1,6 @@
 import {
+  varyings,
+  fragmentEntry,
   bindings,
   writable,
   bind,
@@ -29,15 +31,7 @@ struct Frame {view:mat4x4f,proj:mat4x4f,block:vec4i,fraction:vec4f,fog:vec4f,tin
 ${bindings('<uniform> u:Frame', ' atlas:texture_2d_array<f32>', ' pixels:sampler', '<storage,read> table:array<u32>', '<storage,read> colors:array<u32>', '<storage,read> origins:array<vec4i>')}
 @group(1) @binding(0) var<storage,read> data:array<u32>;
 override mode:u32=0u;
-struct Out{
- @builtin(position) pos:vec4f,
- @location(0) uv:vec2f,
- @location(1) @interpolate(flat) id:u32,
- @location(2) light:f32,
- @location(3) depth:f32,
- @location(4) @interpolate(flat) flags:u32,
- @location(5) fallback:vec3f
-}
+${varyings('uv:vec2f', '@interpolate(flat) id:u32', 'light:f32', 'depth:f32', '@interpolate(flat) flags:u32', 'fallback:vec3f')}
 ${faceUv}
 fn low(a:u32)->i32{return i32(a<<16u)>>16u;}
 fn project(origin:vec3i,point:vec3f,uv:vec2f,id:u32,shade:f32,flags:u32,color:vec3f)->Out{
@@ -65,7 +59,7 @@ fn cell(i:u32)->f32{
  let shade=array<f32,4>(1.,.5,.82,.66)[flags>>16u]*(.42+.58*color.a);
  return project(origin,p,uv/16.,flags&65535u,shade,0u,color.rgb);
 }
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  let blend=mode==2u||mode==4u;
  let block=mode>=3u;
  let f=in.flags;
@@ -76,7 +70,7 @@ fn cell(i:u32)->f32{
  let dy=dpdy(in.uv)*vec2f(1.,-1.);
  if(mode!=0u&&(f&2u)!=0u){
    let elapsed=(u32(u.block.w)-(f>>3u))&${CLOCK_MASK}u;
-   let noise=fract(52.9829189*fract(dot(in.pos.xy,vec2f(.06711056,.00583715))));
+   let noise=fract(52.9829189*fract(dot(in.clip.xy,vec2f(.06711056,.00583715))));
    if(((f&4u)!=0u)==(noise<f32(elapsed)/${FADE_MS}.)){discard;}
  }
  let base=select(unpack4x8unorm(colors[in.id]).rgb,in.fallback,block);

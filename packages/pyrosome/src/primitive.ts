@@ -1,4 +1,12 @@
-import { bindings, writable, bind, surfacePipeline } from './pipeline'
+import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
+  bindings,
+  writable,
+  bind,
+  surfacePipeline
+} from './pipeline'
 import { instanceColumns, linkProgram } from './program'
 
 /** Editor helpers: XYZ, signed dash coordinate and RGBA8. A negative
@@ -94,13 +102,13 @@ export function glPrimitives(gl: WebGL2RenderingContext) {
 }
 const shader = (instanced: boolean) => `
 ${bindings('<uniform> clip:mat4x4f')}
-struct Out{@builtin(position) pos:vec4f,@location(0) dash:f32,@location(1) tint:vec4f}
-@vertex fn vertex(@location(0) point:vec4f,@location(1) color:vec4f${instanced ? ',@location(2) a:vec4f,@location(3) b:vec4f,@location(4) c:vec4f,@location(5) d:vec4f' : ''})->Out{
+${varyings('dash:f32', 'tint:vec4f')}
+${vertexEntry('', 'point:vec4f', 'color:vec4f', ...(instanced ? ['a:vec4f', 'b:vec4f', 'c:vec4f', 'd:vec4f'] : []))}
  var p=clip*vec4f(${instanced ? '(mat4x4f(a,b,c,d)*vec4f(point.xyz,1.)).xyz' : 'point.xyz'},1.);
  p.z=(p.z+p.w)*0.5;
  return Out(p,point.w,${instanced ? 'select(color,color*vec4f(a.w,b.w,c.w,-d.w-1.),d.w<0.)' : 'color'});
 }
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  if(in.dash>=0.&&fract(in.dash)>0.6){discard;}
  return vec4f(in.tint.rgb*in.tint.a,in.tint.a);
 }`
