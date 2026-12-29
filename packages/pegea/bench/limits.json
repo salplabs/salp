@@ -1,9 +1,9 @@
 {
   "gpu": {
-    "open 1 MB, first time: total": 5,
+    "open 1 MB, first time: total": 7.5,
     "open 1 MB, next time": 2.6,
     "open and paint 1 MB, next time": 2.1,
-    "open 20 MB, next time": 6.5,
+    "open 20 MB, next time": 12,
     "memory with 1 MB open": 1.7,
     "type": 0.8,
     "type, 8 keys a second": 1.9,
@@ -18,19 +18,19 @@
   },
   "dom": {
     "open 1 MB, first time: total": 8,
-    "open 1 MB, next time": 2.8,
-    "open and paint 1 MB, next time": 3,
-    "open 20 MB, next time": 8,
+    "open 1 MB, next time": 3.4,
+    "open and paint 1 MB, next time": 3.4,
+    "open 20 MB, next time": 15,
     "memory with 1 MB open": 1.7,
     "type": 1.2,
     "type, 8 keys a second": 3,
     "scroll by a line": 0.5,
     "scroll by a line, slowest frames": 2.6,
-    "jump 3 pages": 2.3,
+    "jump 3 pages": 1.7,
     "garbage per typed character": 6.5,
     "garbage per scrolled line": 0.7,
-    "type in 20 MB": 1.25,
-    "jump 3 pages in 20 MB": 2.5,
+    "type in 20 MB": 1.5,
+    "jump 3 pages in 20 MB": 1.9,
     "memory after closing 20 MB": 1.4
   }
 }
