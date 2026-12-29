@@ -17,7 +17,8 @@ export class AfterPause<T> {
   private from = 0
   private to = -1
   private failed = false
-  private layout = 0
+  /** Hidden lines are left out, so they are missing once they come back. */
+  private unfolded = 0
   private readonly cleanups: (() => void)[]
 
   constructor(
@@ -54,7 +55,7 @@ export class AfterPause<T> {
   private readonly rendered = (): void => {
     if (this.timer !== undefined || this.file.document.text.length > this.limit) return
     const { from, to } = this.view!.visibleRange
-    if (from < this.from || to > this.to || this.layout !== this.view!.layout.version)
+    if (from < this.from || to > this.to || this.unfolded !== this.view!.layout.unfolded)
       this.schedule(40)
   }
 
@@ -76,7 +77,7 @@ export class AfterPause<T> {
     }
     const windows: number[] = []
     if (view) {
-      this.layout = view.layout.version
+      this.unfolded = view.layout.unfolded
       const { from, to } = view.visibleRange
       const { plan, rows } = view
       let start = from,

@@ -670,3 +670,37 @@ it('drops mapped labels once a file grows past the server limit', async () => {
   view.dispose()
   model.dispose()
 })
+
+it('does not ask again for lines that only wrap while they scroll into view', async () => {
+  const { server, view } = await open('word '.repeat(60).concat('\n').repeat(400), { caret: 0 })
+  view.setOptions({ wraps: true })
+  view.flush()
+  const asked = () => server.methods().filter(m => m === 'textDocument/inlayHint').length
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer('textDocument/inlayHint', [])
+  await vi.advanceTimersByTimeAsync(20)
+  const before = asked()
+  for (let line = 5; line <= 30; line += 5) {
+    view.scrollToLine(line)
+    view.flush()
+    await vi.advanceTimersByTimeAsync(60)
+  }
+  expect(asked()).toBe(before)
+})
+
+it('asks for lines that come back when they are unfolded', async () => {
+  const { server, view } = await open('a\n'.repeat(5000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  view.fold(0, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer(method, [])
+  await vi.advanceTimersByTimeAsync(5)
+  server.answer(method, [])
+  await vi.advanceTimersByTimeAsync(20)
+  view.unfoldAll()
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.start.line).toBe(0)
+  expect(server.last(method).range.end.line).toBeGreaterThan(20)
+})
