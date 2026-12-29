@@ -196,10 +196,21 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 10
                   },
                   {
+                    // Pure entry modules can disappear before chunking. Match the
+                    // implementations shared by the workbench and lazy editors.
+                    name: 'pegeaText',
+                    test: /\/packages\/pegea\/src\/(document|model\/(document|selection))\.ts$/,
+                    priority: 3
+                  },
+                  {
+                    name: 'pegeaView',
+                    test: /\/packages\/pegea\/src\/(view\/editorView|model\/editorModel|index|commands)\.ts$/,
+                    priority: 1,
+                    includeDependenciesRecursively: true
+                  },
+                  {
                     name: 'workbench',
-                    // Keep the native editor in the local bundle even when startup
-                    // only imports the document entry.
-                    test: /\/(solid\/loadWorkbench\.static|packages\/pegea\/src\/index)\.ts$/
+                    test: /\/solid\/loadWorkbench\.static\.ts$/
                   }
                 ]
               : [
