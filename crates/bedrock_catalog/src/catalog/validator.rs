@@ -3378,8 +3378,13 @@ impl Failure<'_, '_> {
             ),
             Kind::Type(types) => {
                 let names = types.names().collect::<Vec<_>>();
-                let fixes = names
+                // An object or nothing replaces the value, and every other type keeps its meaning.
+                let (keeping, replacing): (Vec<_>, Vec<_>) = names
                     .iter()
+                    .partition(|name| !matches!(**name, "object" | "null"));
+                let fixes = keeping
+                    .into_iter()
+                    .chain(replacing)
                     .filter_map(|name| super::convert_value(self.node, name))
                     .take(MAX_SCHEMA_FIXES)
                     .map(|value| super::set_fix(&pointer, value, existing_target))
@@ -3449,7 +3454,7 @@ impl Failure<'_, '_> {
             ),
             Kind::Required(name) => (
                 "required",
-                format!("missing required property `{name}`."),
+                format!("Missing required property `{name}`."),
                 vec![BedrockSchemaFix {
                     title: format!("Add `{name}`"),
                     pointer: format!("{pointer}/{}", salp_json::escape_pointer_segment(name)),
@@ -4995,6 +5000,13 @@ mod tests {
             )
             .unwrap();
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn a_fix_that_keeps_the_value_comes_before_one_that_replaces_it() {
+        let found = findings(json!({"type": ["object", "integer"]}), json!("20"));
+        let values = found[0].fixes.iter().map(|fix| fix.value.clone().unwrap());
+        assert_eq!(values.collect::<Vec<_>>(), [json!(20), json!({})]);
     }
 
     #[test]
