@@ -555,3 +555,17 @@ it('inserts one indented line per distinct caret line in one undo step', () => {
   expect(runCommand(view, editorCommands.insertLineAbove)).toBe(false)
   view.dispose()
 })
+
+it('keeps the last line reachable above a keyboard and clicks below it at EOF', () => {
+  const { view, model } = create('line\n'.repeat(100) + 'end', { scrollBeyondLastLine: true })
+  view.scrollToLine(100)
+  view.flush()
+  expect(view.scrollPosition).toEqual({ line: 100, offset: 0 })
+  expect(view.positionAt(30, 80)).toBe(model.text.length)
+  stubPage(390, 100)
+  view.measure()
+  view.flush()
+  expect(view.scrollPosition.line).toBe(100)
+  stubPage()
+  view.dispose()
+})
