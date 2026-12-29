@@ -1,10 +1,4 @@
-import {
-  IDENTITY_MAT4,
-  multiplyMat4,
-  rotationMat4,
-  transformPoint,
-  translationMat4
-} from './math'
+import { IDENTITY_MAT4, multiplyMat4, rotationMat4, transformPoint, translationMat4 } from './math'
 import type { CompiledBounds, Mat4, Vec3 } from './types'
 
 export const ITEM_DISPLAY_CONTEXTS = [
