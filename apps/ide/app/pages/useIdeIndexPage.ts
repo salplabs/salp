@@ -2097,6 +2097,7 @@ export function useIdeIndexPage() {
     projectNamespace: projectNamespace[0],
     openExplorerFile: path => openExplorerFile(path),
     openExplorerFileFromEditor,
+    showEditor: () => panels.showPanel('editor'),
     toast,
     projectFeatureGroup: requestFeatureGroupFor,
     projectFeatureCatalog: kind => previewServices.requestFeatureCatalog(kind),

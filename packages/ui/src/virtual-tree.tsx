@@ -205,8 +205,9 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       rowOf: key => indexByKey().get(key)
     }
   })
-  /** The key that each slot had when `looks` last ran. */
+  /** The key and look of each slot when `looks` last ran. Reading them from the store costs more. */
   const lookKeys: (string | undefined)[] = []
+  const lastLooks: number[] = []
   /**
    * How each row element looks, by slot. One pass works it out for all of them and tells only
    * those that changed, so moving the cursor updates the row it leaves and the row it enters.
@@ -228,7 +229,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         if (key === cursor) look |= FOCUSED
         if (props.rowExpanded?.(item)) look |= EXPANDED
       }
-      const before = draft[slot]
+      const before = lastLooks[slot]
       const states = SELECTED | FOCUSED | EXPANDED
       if (before !== undefined) {
         const changed = (before & states) !== look
@@ -236,7 +237,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       }
       if (row >= 0 && row === stop) look |= TAB_STOP
       lookKeys[slot] = key
-      if (look !== before) draft[slot] = look
+      if (look !== before) draft[slot] = lastLooks[slot] = look
     }
   }, [])
   function scrollToIndex(index: number, align: 'auto' | 'center' | 'start' = 'auto') {

@@ -283,9 +283,11 @@ export function createExplorer(options: {
   const clipboardTarget = createMemo(
     () => {
       if (!ownsEdit()) return null
+      const row = focusedRow()
       return {
-        canCopy: clipboardSubjects().length > 0,
-        canPaste: actions.canPasteInto(focusedRow()),
+        // Every arrow key runs this: collecting the selection reads all rows, so only without a row.
+        canCopy: row !== null || selectedRows().length > 0,
+        canPaste: actions.canPasteInto(row),
         copy: safe(() => actions.setClipboard(clipboardSubjects(), 'copy')),
         cut: safe(() => actions.setClipboard(clipboardSubjects(), 'cut')),
         paste: safe(() => actions.paste(focusedRow()))
@@ -449,14 +451,13 @@ export function createExplorer(options: {
       return tree.refresh()
     }),
     collapseAll: tree.collapseAll,
-    keydown: safe(
-      (event: KeyboardEvent, row: ExplorerRow | null, selected: readonly ExplorerRow[]) =>
-        actions.onKeydown(
-          event,
-          row?.type === 'entry' ? row : null,
-          selected.filter(row => row.type === 'entry')
-        )
-    ),
+    /** Not `safe`: every arrow key comes here, and the commands look after their own project. */
+    keydown: (event: KeyboardEvent, row: ExplorerRow | null, selected: readonly ExplorerRow[]) =>
+      actions.onKeydown(
+        event,
+        row?.type === 'entry' ? row : null,
+        selected.filter(row => row.type === 'entry')
+      ),
     menu: fileMenu,
     /** Starts moving an entry, with the selection when it holds it; null when it can't move. */
     startDrag(row: ExplorerEntryRow) {

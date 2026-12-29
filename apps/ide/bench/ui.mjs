@@ -220,6 +220,9 @@ async function measure(browser, url) {
     () => click(menu),
     () => press('Escape', 27)
   )
+  // An open menu would take the next click and the keys after it.
+  await press('Escape', 27)
+  await wait(`!${visible('[role=menu]')}.length`, 'the menu close')
   await run('scroll the explorer', 90, 16, index =>
     mouse('mouseWheel', row, { deltaX: 0, deltaY: index % 60 < 30 ? 90 : -90 })
   )
@@ -227,6 +230,7 @@ async function measure(browser, url) {
     mouse('mouseMoved', rows[2 + (index % (rows.length - 6))])
   )
   await click(row)
+  await wait('document.activeElement?.role === "treeitem"', 'the focused row')
   await pause(800)
   await run('arrow key in the explorer', 20, 150, arrow)
   await mouse('mouseWheel', row, { deltaX: 0, deltaY: -100_000 })
