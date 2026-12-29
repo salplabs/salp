@@ -35,7 +35,7 @@ A 120 Hz screen gives an editor 8.3 ms for a frame. **Pegea types a letter in 0.
 | Open another 1 MB file        |            **2** |     **2** |            36 |         30 |           11 |
 | Open a 19 MB file             |            **7** |     **7** |            79 |         74 |           18 |
 
-And there's hardly anything to download: **44 KB** with WebGPU and 37 KB without. CodeMirror takes 112 KB, and Monaco 812 KB with all of its languages.
+And there's hardly anything to download: **45 KB** with WebGPU and 38 KB without. CodeMirror takes 112 KB, and Monaco 812 KB with all of its languages.
 
 We measured this on an M1 Mac in Edge. Monaco's WebGPU mode is experimental: far down in the large file, it showed line numbers but no text. Scrolling is too close to CodeMirror to call, as its slow frames are just as rare, though they take much longer. [All the numbers](docs/speed.md) have the details.
 

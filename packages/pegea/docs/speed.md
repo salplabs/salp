@@ -16,7 +16,7 @@
 | Open 19 MB                             |          7.0 |       6.9 |          79.3 |       74.4 |         17.8 |
 | Memory with 19 MB open, in MB          |           21 |        21 |            54 |         53 |           30 |
 | Garbage per typed character, in KB     |            5 |         5 |           913 |        517 |        5,011 |
-| Code to download, in KB (brotli)       |           44 |        37 |           812 |        813 |          112 |
+| Code to download, in KB (brotli)       |           45 |        38 |           812 |        813 |          112 |
 
 Each number comes from seven fresh browsers, with the editors taking turns: headless Edge at 2x on an M1. It counts everything that the main thread does, including the browser's own work, at the full speed of the processor. Opening shows the fastest of the seven, everything else the median.
 
