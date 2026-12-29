@@ -14,71 +14,105 @@ export class ServerLabels {
   private readonly hints = new LabelSet()
   private readonly swatches = new LabelSet()
   private colors: readonly lsp.ColorInformation[] = []
-  private readonly refresher: AfterPause
-  private readonly cleanups: (() => void)[]
+  private readonly cleanups: (() => void)[] = []
 
   constructor(
     private readonly view: EditorView,
     private readonly file: OpenDocument,
     private readonly connection: LspConnection
   ) {
-    this.cleanups = [view.showLabels(this.hints), view.showLabels(this.swatches)]
-    this.refresher = new AfterPause(file, DELAY, () => {
-      if (file.document.text.length > LONGEST_EXAMINED) return
-      void this.askForHints()
-      void this.askForColors()
-    })
+    const textDocument = { uri: file.uri }
+    if (connection.capabilities?.inlayHintProvider) {
+      const labels: { position: number; label: Label }[] = []
+      let left = 0
+      let isCut = false
+      const hints = new AfterPause<lsp.InlayHint[] | null>(
+        file,
+        DELAY,
+        (text, from, to) =>
+          connection.request('textDocument/inlayHint', {
+            textDocument,
+            range: rangeOf(text, from, to)
+          }),
+        (text, answer, from, to, first, last) => {
+          if (first) {
+            labels.length = 0
+            left = 65536
+            isCut = false
+          }
+          // Prefer text on screen when the leading margin alone would exhaust the budget.
+          const visible = view.visibleRange
+          const dense = (answer?.length ?? 0) > 512
+          if ((answer?.length ?? 0) > 4096) isCut = true
+          for (let pass = 0; pass <= (dense ? 1 : 0); pass++)
+            for (let i = 0; i < Math.min(4096, answer?.length ?? 0); i++) {
+              const hint = answer![i]!
+              if (labels.length >= 512 || left <= 1) {
+                isCut = true
+                break
+              }
+              const position = offsetOf(text, hint.position)
+              if (
+                position < from ||
+                position > to ||
+                (dense && Number(position < visible.from || position > visible.to) !== pass)
+              )
+                continue
+              const { label, tooltip } = hint
+              let value = ' '
+              if (typeof label === 'string') value += label.slice(0, left - 1)
+              else
+                for (let j = 0; j < Math.min(label.length, 128); j++) {
+                  const part = label[j]!
+                  value += part.value.slice(0, left - value.length)
+                  if (value.length >= left) break
+                }
+              left -= value.length
+              const title = (typeof tooltip === 'string' ? tooltip : tooltip?.value)?.slice(0, left)
+              left -= title?.length ?? 0
+              labels.push({ position, label: { text: value, title } })
+            }
+          if (last && (labels.length || this.hints.length)) {
+            setLabels(this.hints, labels)
+            labels.length = 0
+          }
+          return last && isCut
+        },
+        view,
+        LONGEST_EXAMINED
+      )
+      this.cleanups.push(view.showLabels(this.hints), () => hints.dispose())
+    }
+    if (connection.capabilities?.colorProvider) {
+      const colors = new AfterPause<lsp.ColorInformation[] | null>(
+        file,
+        DELAY,
+        () => connection.request('textDocument/documentColor', { textDocument }),
+        (text, colors) => {
+          if (!colors?.length && !this.swatches.length) return
+          this.colors = colors ?? []
+          setLabels(
+            this.swatches,
+            this.colors.map((information, index) => ({
+              position: offsetOf(text, information.range.start),
+              label: {
+                text: '  ',
+                swatch: `#${hexOf(information.color)}`,
+                title: 'Pick a color',
+                onClick: position => this.pick(index, position)
+              }
+            }))
+          )
+        },
+        undefined,
+        LONGEST_EXAMINED
+      )
+      this.cleanups.push(view.showLabels(this.swatches), () => colors.dispose())
+    }
   }
 
   dispose(): void {
-    this.refresher.dispose()
     for (const cleanup of this.cleanups) cleanup()
-  }
-
-  private async askForHints(): Promise<void> {
-    const { connection, file } = this
-    if (!connection.capabilities?.inlayHintProvider) return
-    const { text } = file.document
-    const call = connection.request('textDocument/inlayHint', {
-      textDocument: { uri: file.uri },
-      range: rangeOf(text, 0, text.length)
-    })
-    const hints = await this.refresher.latest(call)
-    if (hints === undefined || (!hints?.length && !this.hints.length)) return
-    setLabels(
-      this.hints,
-      (hints ?? []).map(({ position, label, tooltip }) => ({
-        position: offsetOf(text, position),
-        label: {
-          text: ` ${typeof label === 'string' ? label : label.map(part => part.value).join('')}`,
-          title: typeof tooltip === 'string' ? tooltip : tooltip?.value
-        }
-      }))
-    )
-  }
-
-  private async askForColors(): Promise<void> {
-    const { connection, file } = this
-    if (!connection.capabilities?.colorProvider) return
-    const { text } = file.document
-    const call = connection.request('textDocument/documentColor', {
-      textDocument: { uri: file.uri }
-    })
-    const colors = await this.refresher.latest(call)
-    if (colors === undefined || (!colors?.length && !this.swatches.length)) return
-    this.colors = colors ?? []
-    setLabels(
-      this.swatches,
-      this.colors.map((information, index) => ({
-        position: offsetOf(text, information.range.start),
-        label: {
-          text: '  ',
-          swatch: `#${hexOf(information.color)}`,
-          title: 'Pick a color',
-          onClick: position => this.pick(index, position)
-        }
-      }))
-    )
   }
 
   private pick(index: number, position: number): void {

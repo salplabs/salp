@@ -1,3 +1,4 @@
+import { setEditorLanguages } from '../extensions/languages'
 import {
   Accessor,
   Signal,
@@ -523,6 +524,7 @@ export function useIdeExtensions(options?: {
   }
   singleton = host
   onCleanup(() => {
+    setEditorLanguages([])
     disposed = true
     if (singleton === host) singleton = null
     if (themeDocument) {
@@ -531,7 +533,17 @@ export function useIdeExtensions(options?: {
     }
   })
   // Initial discovery scans global extensions; subsequent project transitions reuse cached global records.
+  createEffect(snapshot[0], value => {
+    setEditorLanguages(
+      value.effective.flatMap(record =>
+        record.enabled
+          ? (record.manifest?.contributes?.languages ?? []).filter(language => language.lexer)
+          : []
+      )
+    )
+  })
   createEffect(project, current => {
+    setEditorLanguages([])
     acceptedWorkspaceThemes = current
       ? readThemeSelections(themeKey('workspace', current.id))
       : emptyThemeSelections()

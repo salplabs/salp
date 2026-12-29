@@ -257,6 +257,10 @@ export function useIdeIndexPage() {
   ) => Promise<unknown> = async () => undefined
   const languageService = useLanguageService({
     project: workspace.project,
+    flowFor: path =>
+      fileOpeners.fileEditorChoices(path).some(choice => choice.id === 'flow')
+        ? () => void fileOpeners.openWith('flow', path)
+        : undefined,
     openLocation: (path, position) => openDocumentationLocation(path, position),
     currentProject: workspace.currentProject,
     subscribeProjectChange: workspace.subscribeProjectChange,
@@ -366,6 +370,20 @@ export function useIdeIndexPage() {
                   if (owner.isCurrent()) throw cause
                   return false
                 }
+              },
+              async editSource(path: string) {
+                // Pin the real file so closing the comparison cannot drop an unsaved edit.
+                const source = documents.getByPath(path) ? undefined : await owner.readText(path)
+                owner.assertCurrent()
+                const existing = documents.getByPath(path)
+                if (existing) documents.pin(existing.id)
+                else if (source !== undefined)
+                  documents.open({ path, content: source, activate: false, preview: false })
+                else return
+                const resource = documents.getResource(path)
+                await resource?.flush()
+                owner.assertCurrent()
+                return resource?.document.canEdit() ? resource : undefined
               },
               openSource: (path: string) =>
                 owner.run(() => openExplorerFileAsText(path, { preview: false }))

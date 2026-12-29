@@ -4,6 +4,11 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { fileParts } from './languageCommands'
 
+const speak = vi.hoisted(() => vi.fn())
+vi.mock('@salpland/ui', async original => ({
+  ...(await original<typeof import('@salpland/ui')>()),
+  announce: speak
+}))
 afterEach(closeEditors)
 
 const range = (line: number, from: number, to: number): lsp.Range => ({
@@ -215,9 +220,12 @@ describe('problems', () => {
         diagnostics: items.map(([from, to, message]) => ({ range: range(0, from, to), message }))
       })
     expect(commands.goToProblem(1)).toBe(false)
+    speak.mockClear()
     publish([0, 3, 'First'], [4, 7, 'Second'])
     shown.select(1)
+    expect(speak).not.toHaveBeenCalled()
     commands.goToProblem(1)
+    expect(speak).toHaveBeenCalledWith('Line 1, column 5, error. Second')
     expect(shown.selection()).toEqual([[4, 7]])
     commands.goToProblem(1)
     expect(shown.selection()).toEqual([[0, 3]])

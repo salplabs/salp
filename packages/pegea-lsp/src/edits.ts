@@ -1,10 +1,8 @@
 import {
-  changesTo,
   mainRange,
   rangeFrom,
   rangeTo,
   wordAt,
-  type Change,
   type Changes,
   type EditorView,
   type Text
@@ -54,61 +52,10 @@ export async function requestFormat(
   if (!answer?.length || file.document.version !== about.version) return null
   const changes = changesFrom(file, about, answer)
   const isLarge = changes?.some(({ from, to, insert }) => to > from && insert.length > 1)
-  return isLarge ? changes!.flatMap(change => whitespaceChanges(about.text, change)) : changes
-}
-
-/**
- * Formatters usually answer with all of the text. Only the white space between words is different,
- * and changing no more than that keeps carets, folds and problems where they are.
- */
-export function whitespaceChanges(text: Text, change: Change): Change[] {
-  const { from, to } = change
-  const before = text.slice(from, to)
-  const after = change.insert.toString()
-  const changes: Change[] = []
-  let beforeEnd = 0
-  let afterEnd = 0
-  for (;;) {
-    const beforeStart = skipWhitespace(before, beforeEnd)
-    const afterStart = skipWhitespace(after, afterEnd)
-    const isDone = beforeStart === before.length
-    if (
-      isDone !== (afterStart === after.length) ||
-      (!isDone && before.charCodeAt(beforeStart) !== after.charCodeAt(afterStart))
-    )
-      // Characters changed as well, so this replaces everything between what stays the same.
-      return [...changesTo(text, text.slice(0, from) + after + text.slice(to, text.length))]
-    if (!isSameSpan(before, beforeEnd, beforeStart, after, afterEnd, afterStart))
-      changes.push({
-        from: from + beforeEnd,
-        to: from + beforeStart,
-        insert: text.create(after.slice(afterEnd, afterStart))
-      })
-    if (isDone) return changes
-    beforeEnd = beforeStart + 1
-    afterEnd = afterStart + 1
-  }
-}
-
-function skipWhitespace(text: string, offset: number): number {
-  for (; offset < text.length; offset++) {
-    const code = text.charCodeAt(offset)
-    if (code !== 32 && !(code >= 9 && code <= 13)) break
-  }
-  return offset
-}
-
-function isSameSpan(
-  a: string,
-  from: number,
-  to: number,
-  b: string,
-  fromInB: number,
-  toInB: number
-): boolean {
-  if (to - from !== toInB - fromInB) return false
-  while (from < to) if (a.charCodeAt(from++) !== b.charCodeAt(fromInB++)) return false
-  return true
+  if (!isLarge) return changes
+  const { whitespaceChanges } = await import('./details')
+  if (file.document.version !== about.version) return null
+  return changes!.flatMap(change => whitespaceChanges(about.text, change))
 }
 
 export interface Rename {

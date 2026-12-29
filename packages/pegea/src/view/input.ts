@@ -387,7 +387,7 @@ export function attachInput(view: EditorView): InputHandler {
     },
     open() {
       model = view.model
-      field?.open(composing)
+      field?.open()
       composing = false
       composed = undefined
       if (focused) field?.invalidate()
@@ -436,7 +436,7 @@ interface Corner {
 }
 
 /** Selects the same columns in neighbouring lines. */
-function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): Selection {
+export function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): Selection {
   const { text } = model
   const ranges: SelectionRange[] = []
   const step = start.line < end.line ? 1 : -1

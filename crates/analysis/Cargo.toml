@@ -38,6 +38,7 @@ futures-util = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+miette.workspace = true
 web-time = { workspace = true }
 xxhash-rust = { workspace = true }
 

@@ -65,9 +65,11 @@ export async function engines(hosted) {
       counts.push(commands.length)
       return submit.call(this, commands)
     }
-    let lists = 0
+    let lists = 0,
+      tables = 0
     GPUQueue.prototype.writeBuffer = function (buffer, ...args) {
       if (buffer.usage & GPUBufferUsage.VERTEX) lists++
+      if (buffer.usage & GPUBufferUsage.STORAGE) tables++
       return write.call(this, buffer, ...args)
     }
     flow.invalidate()
@@ -76,7 +78,12 @@ export async function engines(hosted) {
     graph.moveNode(node, 5, 5)
     flow.invalidate()
     await next()
-    if (!lists) throw Error('Changed graph did not refresh visibility')
+    if (lists || !tables) throw Error('Small move must update the table and reuse visibility')
+    const extra = graph.addNode(10, 10, NONE)
+    graph.sizeNode(extra, 120, 80)
+    flow.invalidate()
+    await next()
+    if (!lists) throw Error('New graph node did not refresh visibility')
     counts.length = 0
     editor.requestRender()
     flow.invalidate()

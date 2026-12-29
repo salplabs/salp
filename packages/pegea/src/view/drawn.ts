@@ -9,7 +9,7 @@ import type { Canvas, DrawnBoxes } from './surface'
 
 /** Collects boxes for a surface. */
 export class BoxList implements DrawnBoxes {
-  private values = new Float64Array(64 * BOX_FIELDS)
+  private readonly values: number[] = []
   private readonly texts: (string | undefined)[] = []
   private count = 0
 
@@ -26,11 +26,6 @@ export class BoxList implements DrawnBoxes {
     text?: string
   ): void {
     const at = this.count * BOX_FIELDS
-    if (at === this.values.length) {
-      const larger = new Float64Array(at * 2)
-      larger.set(this.values)
-      this.values = larger
-    }
     const { values } = this
     this.texts[this.count++] = text
     values[at] = paint
@@ -40,7 +35,9 @@ export class BoxList implements DrawnBoxes {
     values[at + 4] = height
   }
 
-  finish(): void {}
+  finish(): void {
+    this.texts.length = this.count
+  }
 
   draw(canvas: Canvas, left: number, top: number, showsCarets = true): void {
     const { values, texts, count } = this
@@ -106,7 +103,7 @@ export class SurfacePainter implements Painter {
   constructor(private readonly dom: Painter) {}
 
   paint(row: Row, runs: TokenRuns): void {
-    if (row.isJoined !== row.isDomDrawn) this.setPageDrawn(row, row.isJoined)
+    if (row.isJoined !== row.isDomDrawn) this.#setPageDrawn(row, row.isJoined)
     if (row.isJoined) return this.dom.paint(row, runs)
     // Marks are often set again as they were, which leaves the glyphs on the GPU as they are.
     if (row.painted.equals(runs)) return
@@ -115,12 +112,12 @@ export class SurfacePainter implements Painter {
   }
 
   clear(row: Row): void {
-    if (row.isDomDrawn) this.setPageDrawn(row, false)
+    if (row.isDomDrawn) this.#setPageDrawn(row, false)
     row.painted.reset()
     row.prepared = 0
   }
 
-  private setPageDrawn(row: Row, isDomDrawn: boolean): void {
+  #setPageDrawn(row: Row, isDomDrawn: boolean): void {
     if (row.isDomDrawn) this.dom.clear(row)
     row.painted.reset()
     row.isDomDrawn = isDomDrawn

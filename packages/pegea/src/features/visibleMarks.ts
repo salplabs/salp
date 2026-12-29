@@ -1,6 +1,7 @@
 import { MarkBuffer, MarkSet } from '../marks/markSet'
 import type { EditorView } from '../view/editorView'
 
+export const viewportOnly = new WeakSet<MarkSet>()
 const found = new MarkBuffer()
 
 /**
@@ -18,6 +19,7 @@ export class VisibleMarks {
     private readonly view: EditorView,
     private readonly find: (from: number, to: number, found: MarkBuffer) => void
   ) {
+    viewportOnly.add(this.marks)
     this.cleanups = [view.showMarks(this.marks), view.onRendered(() => this.cover(false))]
   }
 
@@ -43,6 +45,6 @@ export class VisibleMarks {
     found.clear()
     this.find(this.from, Math.min(this.to, text.length), found)
     if (!found.length && !this.marks.length) return
-    this.marks.replace(0, Infinity, found)
+    this.marks.set(found.from, found.to, found.value, found.length)
   }
 }

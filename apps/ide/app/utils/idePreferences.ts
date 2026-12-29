@@ -35,6 +35,11 @@ export type PreferenceValues = {
   editorCloseBrackets: boolean
   editorIndentGuides: boolean
   editorBracketPairColors: boolean
+  editorCodeLens: boolean
+  editorLinkedEditing: boolean
+  editorMinimap: boolean
+  editorScrollbarMarks: boolean
+  editorScreenReader: boolean
   editorGpuRendering: boolean
   editorStickyScroll: boolean
   editorStickyScrollLines: number
@@ -214,13 +219,63 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     kind: 'boolean',
     default: true
   },
+  editorCodeLens: {
+    key: 'salp-ide-editor-code-lens',
+    section: 'editor',
+    group: 'display',
+    label: 'CodeLens',
+    description: 'Show known usages above definitions and open behavior entities in Flow Studio.',
+    keywords: 'references usage count calls',
+    kind: 'boolean',
+    default: false
+  },
+  editorLinkedEditing: {
+    key: 'salp-ide-editor-linked-editing',
+    section: 'editor',
+    group: 'display',
+    label: 'Linked editing',
+    description: 'Edit matching temporary names together in the same Molang expression.',
+    keywords: 'linked rename temp variable',
+    kind: 'boolean',
+    default: true
+  },
+  editorMinimap: {
+    key: 'salp-ide-editor-minimap',
+    section: 'editor',
+    group: 'display',
+    label: 'Minimap',
+    description: 'Show a miniature view of the code on wide screens.',
+    keywords: 'map overview scroll marks',
+    kind: 'boolean',
+    default: false
+  },
+  editorScrollbarMarks: {
+    key: 'salp-ide-editor-scrollbar-marks',
+    section: 'editor',
+    group: 'display',
+    label: 'Scrollbar marks',
+    description: 'Show problems, matches and Git changes beside the scrollbar.',
+    keywords: 'map overview scroll marks',
+    kind: 'boolean',
+    default: true
+  },
+  editorScreenReader: {
+    key: 'salp-ide-editor-screen-reader',
+    section: 'editor',
+    group: 'display',
+    label: 'Screen reader mode',
+    description: 'Keep visible code in the page for reading, even when GPU rendering is enabled.',
+    keywords: 'accessibility voiceover talkback text dom',
+    kind: 'boolean',
+    default: false
+  },
   editorGpuRendering: {
     key: 'salp-ide-editor-gpu-rendering',
     section: 'editor',
     group: 'display',
     label: 'GPU rendering',
     description:
-      'Draw code with the graphics card where the system supports it. Turn this off if you use a screen reader.',
+      'Draw code with the graphics card where the system supports it. Screen reader mode takes priority.',
     keywords: 'webgpu graphics hardware acceleration performance accessibility screen reader',
     kind: 'boolean',
     default: true
@@ -888,8 +943,13 @@ export function subscribePreferences(
 
 /** Tells whether the GPU may draw, now and whenever the user changes that. */
 export function watchGpuPreference(update: (isWanted: boolean) => void): () => void {
-  update(preferenceSnapshot().editorGpuRendering)
+  update(useEditorGpu())
   return subscribePreferences((_, changed) => {
-    if (changed === 'editorGpuRendering') update(preferenceSnapshot().editorGpuRendering)
+    if (changed === 'editorGpuRendering' || changed === 'editorScreenReader') update(useEditorGpu())
   })
+}
+
+export function useEditorGpu(): boolean {
+  const prefs = preferenceSnapshot()
+  return prefs.editorGpuRendering && !prefs.editorScreenReader
 }

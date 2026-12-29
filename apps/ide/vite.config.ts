@@ -89,12 +89,20 @@ export default defineConfig(({ mode, command }) => ({
     tailwindcss(),
     vueFreeIdeGraph(),
     {
-      name: 'salp-exclude-legacy-renderer',
+      name: 'salp-check-production-chunks',
       apply: 'build',
       generateBundle(_, bundle) {
+        const shared = new Set<string>()
         for (const chunk of Object.values(bundle)) {
           if (chunk.type !== 'chunk') continue
           for (const id of chunk.moduleIds) {
+            if (
+              !desktopBuild &&
+              /\/packages\/pegea\/src\/(text|view|extensions\/diff)\//.test(id)
+            ) {
+              if (shared.has(id)) this.error('Duplicate Pegea module in web build: ' + id)
+              shared.add(id)
+            }
             if (id.includes('/node_modules/three/'))
               this.error(
                 'Three.js entered the IDE bundle. Use Pyrosome and model-viewer primitives.'
@@ -113,6 +121,8 @@ export default defineConfig(({ mode, command }) => ({
         if (error) return
         const target = desktopBuild ? 'desktop' : 'web'
         for (const id of this.getModuleIds()) {
+          if (/pegea\/src\/extensions\/(peek|suggestions)\.ts/.test(id))
+            this.error('Demo-only code in the IDE: ' + id)
           const host = id
             .replaceAll('\\', '/')
             .match(/\/solid\/host\/(desktop|web|development)\//)?.[1]
@@ -183,7 +193,18 @@ export default defineConfig(({ mode, command }) => ({
                     test: /\/solid\/loadWorkbench\.static\.ts$/
                   }
                 ]
-              : []),
+              : [
+                  // Keep one copy of the editor across startup, recovery, panels
+                  // and the lazy code editor. Share diff internals only between
+                  // Git and split diff. Keep their UI and the language helpers separate.
+                  { name: 'pegea', test: /\/packages\/pegea\/src\/index\.ts$/, priority: 2 },
+                  {
+                    name: 'lineChanges',
+                    test: /\/packages\/pegea\/src\/extensions\/diff\/(?!index\.|diffView\.)[^/]+\.ts$/,
+                    includeDependenciesRecursively: false,
+                    priority: 1
+                  }
+                ]),
             // Collapse dozens of tiny icon modules into one chunk.
             { name: 'salp-icons', test: /virtual:salp-solid-glyph\// },
             { name: 'markdown', test: /\/node_modules\/marked\// }

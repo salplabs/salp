@@ -55,36 +55,12 @@ export function mapPosition(position: number, changes: Changes, side: -1 | 1): n
   return position + shift
 }
 
-/**
- * The change that turns a text into a string: everything between what both start and end with.
- * Whole chunks are compared at once, and only the two that differ character by character.
- */
+/** The one edit between a text and a string. */
 export function changesTo(text: Text, next: string): Changes {
-  const chunks = [...text.chunks()]
   const shorter = Math.min(text.length, next.length)
-  let start = 0
-  let index = 0
-  while (index < chunks.length && next.startsWith(chunks[index]!, start))
-    start += chunks[index++]!.length
+  let start = text.common(0, next, 0, shorter)
   if (start === text.length && start === next.length) return []
-  const first = chunks[index]
-  for (let at = 0; first && start < shorter && next[start] === first[at]; at++) start++
-
-  let end = 0
-  index = chunks.length - 1
-  while (
-    index >= 0 &&
-    chunks[index]!.length <= shorter - start - end &&
-    next.endsWith(chunks[index]!, next.length - end)
-  )
-    end += chunks[index--]!.length
-  const last = chunks[index]
-  for (
-    let at = 1;
-    last && end < shorter - start && next[next.length - 1 - end] === last.at(-at);
-    at++
-  )
-    end++
+  let end = text.common(text.length, next, next.length, shorter - start, true)
   // Characters that take two units are only replaced as a whole.
   if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
   if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--

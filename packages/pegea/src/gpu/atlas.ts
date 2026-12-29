@@ -2,11 +2,12 @@ import { batch, isWebKit } from '@salpland/gpu'
 import { MOST_LINES, OWN_COLOR, packGlyph, WIDEST_GLYPH } from './shader'
 
 const WIDTH = 2048
-/** Height at first, for some thousand glyphs, and at most. Chinese text needs the most. */
-const HEIGHT = 1024
+/** Start with room for four subpixel positions of printable ASCII at 2×. */
+const HEIGHT = 192
 const LARGEST_HEIGHT = 4096
 /** Glyphs may reach a little beyond their advance, for example in italics. */
 const PADDING = 2
+const STYLED_PADDING = 6
 /** Text is not aligned to whole pixels, so ASCII glyphs exist at this many positions in a pixel. */
 export const SUBPIXELS = 4
 const ASCII = 128
@@ -46,14 +47,17 @@ export class GlyphAtlas {
   /** Set when a glyph did not fit the largest texture, which means that the frame has to be drawn again. */
   overflowed = false
 
-  private readonly ascii = new Int32Array(ASCII * SUBPIXELS)
-  private readonly clusters = new Map<string, number>()
-  private readonly advances = new Map<string, number>()
-  private nextLeft = 0
-  private nextLine = 0
+  readonly #variants: GlyphFace[] = []
+  /** All faces share the texture, advances and baseline. */
+  face(style: number): GlyphFace {
+    return (this.#variants[style] ??= new GlyphFace(this, style))
+  }
+  readonly #advances = new Map<string, number>()
+  #nextLeft = 0
+  #nextLine = 0
   /** Glyphs of the current line that start before this are in the texture already. */
-  private sentLeft = 0
-  private baseline = 0
+  #sentLeft = 0
+  #baseline = 0
   /** The line of the texture that is being filled. */
   private readonly context: Context
 
@@ -65,7 +69,7 @@ export class GlyphAtlas {
     private readonly scale: number,
     private readonly smoothing: string
   ) {
-    this.texture = this.createTexture(HEIGHT)
+    this.texture = this.#createTexture(HEIGHT)
     this.context = createContext(height)
     this.readFont()
   }
@@ -87,14 +91,13 @@ export class GlyphAtlas {
     }
     context.fontKerning = 'none'
     context.fillStyle = '#fff'
-    this.advances.clear()
     this.reset()
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
       context.measureText('0')
-    this.baseline = Math.round((height - ascent - descent) / 2 + ascent)
+    this.#baseline = Math.round((height - ascent - descent) / 2 + ascent)
   }
 
-  private createTexture(height: number): GPUTexture {
+  #createTexture(height: number): GPUTexture {
     const { TEXTURE_BINDING, COPY_DST, COPY_SRC } = GPUTextureUsage
     return this.device.createTexture({
       size: [WIDTH, height],
@@ -104,10 +107,10 @@ export class GlyphAtlas {
   }
 
   /** Continues in a larger texture, where all glyphs keep their places. */
-  private enlarge(): void {
+  #enlarge(): void {
     batch?.flush()
     const { device, texture } = this
-    this.texture = this.createTexture(texture.height * 2)
+    this.texture = this.#createTexture(Math.min(LARGEST_HEIGHT, texture.height * 2))
     const encoder = device.createCommandEncoder()
     encoder.copyTextureToTexture({ texture }, { texture: this.texture }, [WIDTH, texture.height])
     device.queue.submit([encoder.finish()])
@@ -116,86 +119,84 @@ export class GlyphAtlas {
 
   reset(): void {
     batch?.flush()
-    this.nextLeft = this.nextLine = this.sentLeft = 0
+    this.#nextLeft = this.#nextLine = this.#sentLeft = 0
     this.overflowed = false
     this.generation++
-    this.ascii.fill(NO_GLYPH)
-    this.clusters.clear()
+    this.#advances.clear()
+    this.#variants.length = 0
   }
 
   /** Draws what nearly every text consists of, so that the first frame does not have to. */
   prepare(): void {
+    const regular = this.face(0)
     for (let slot = 33 * SUBPIXELS; slot < 127 * SUBPIXELS; slot++)
-      this.character(Math.floor(slot / SUBPIXELS), slot % SUBPIXELS)
+      regular.character(Math.floor(slot / SUBPIXELS), slot % SUBPIXELS)
     this.flush()
-  }
-
-  /** `position` counts from 0 to {@link SUBPIXELS} within a pixel. */
-  character(code: number, position: number): number {
-    const slot = code * SUBPIXELS + position
-    return (
-      this.ascii[slot]! ||
-      (this.ascii[slot] = this.rasterize(String.fromCharCode(code), position / SUBPIXELS))
-    )
-  }
-
-  /** The glyph of a character that can consist of several code points. */
-  cluster(cluster: string): number {
-    let glyph = this.clusters.get(cluster)
-    if (glyph === undefined) this.clusters.set(cluster, (glyph = this.rasterize(cluster, 0)))
-    return glyph
   }
 
   /** Width of a cluster in CSS pixels. */
   advance(cluster: string): number {
-    let advance = this.advances.get(cluster)
+    let advance = this.#advances.get(cluster)
     if (advance === undefined) {
       advance = this.context.measureText(cluster).width / this.scale
-      this.advances.set(cluster, advance)
+      this.#advances.set(cluster, advance)
     }
     return advance
   }
 
   /** Sends new glyphs to the GPU, all at once because reading the canvas back is slow. */
   flush(): void {
-    const { sentLeft: left, height } = this
-    const width = this.nextLeft - left
+    const left = this.#sentLeft,
+      height = this.height
+    const width = this.#nextLeft - left
     if (!width) return
     this.device.queue.writeTexture(
-      { texture: this.texture, origin: [left, this.nextLine * height] },
+      { texture: this.texture, origin: [left, this.#nextLine * height] },
       this.context.getImageData(left, 0, width, height).data,
       { bytesPerRow: width * 4 },
       [width, height]
     )
-    this.sentLeft = this.nextLeft
+    this.#sentLeft = this.#nextLeft
   }
 
-  private rasterize(cluster: string, shift: number): number {
+  rasterize(cluster: string, shift: number, style: number): number {
     const { context, height } = this
     const width = Math.min(
       height * 4,
       WIDEST_GLYPH,
-      Math.ceil(this.advance(cluster) * this.scale + shift) + PADDING * 2
+      Math.ceil(this.advance(cluster) * this.scale + shift) + (style ? STYLED_PADDING : PADDING) * 2
     )
-    if (this.nextLeft + width > WIDTH) {
+    if (this.#nextLeft + width > WIDTH) {
       this.flush()
-      this.nextLeft = this.sentLeft = 0
-      this.nextLine++
+      this.#nextLeft = this.#sentLeft = 0
+      this.#nextLine++
     }
-    if ((this.nextLine + 1) * height > this.texture.height && this.texture.height < LARGEST_HEIGHT)
-      this.enlarge()
-    if (this.nextLine >= MOST_LINES || (this.nextLine + 1) * height > this.texture.height) {
+    while (
+      (this.#nextLine + 1) * height > this.texture.height &&
+      this.texture.height < LARGEST_HEIGHT
+    )
+      this.#enlarge()
+    if (this.#nextLine >= MOST_LINES || (this.#nextLine + 1) * height > this.texture.height) {
       this.overflowed = true
       return NO_GLYPH
     }
-    const left = this.nextLeft
-    this.nextLeft += width
+    const left = this.#nextLeft
+    this.#nextLeft += width
     // Also cuts off what the glyph before drew beyond its own place.
     context.clearRect(left, 0, width, height)
-    context.fillText(cluster, left + PADDING + shift, this.baseline)
+    if (style) {
+      context.font = (style & 2 ? 'italic ' : '') + (style & 1 ? 'bold ' : '') + this.font
+      context.fillText(
+        cluster,
+        left + STYLED_PADDING + shift,
+        this.#baseline,
+        width - 2 * STYLED_PADDING
+      )
+      context.font = this.font
+    } else context.fillText(cluster, left + PADDING + shift, this.#baseline)
     const hasColors =
       PICTOGRAPH.test(cluster) && isColored(context.getImageData(left, 0, width, height).data)
-    return packGlyph(left, this.nextLine, width) | (hasColors ? OWN_COLOR : 0)
+    return packGlyph(left, this.#nextLine, width) | (hasColors ? OWN_COLOR : 0)
   }
 }
 
@@ -210,4 +211,31 @@ function isColored(pixels: Uint8ClampedArray): boolean {
     )
       return true
   return false
+}
+
+export const STYLED_OFFSET = -STYLED_PADDING
+
+class GlyphFace {
+  readonly #ascii = new Int32Array(ASCII * SUBPIXELS)
+  readonly #clusters = new Map<string, number>()
+  constructor(
+    private readonly atlas: GlyphAtlas,
+    private readonly style: number
+  ) {}
+  character(code: number, position: number) {
+    const at = code * SUBPIXELS + position
+    return (this.#ascii[at] ||= this.atlas.rasterize(
+      String.fromCharCode(code),
+      position / SUBPIXELS,
+      this.style
+    ))
+  }
+  cluster(text: string) {
+    if (text.length === 1 && text.charCodeAt(0) < ASCII)
+      return this.character(text.charCodeAt(0), 0)
+    let glyph = this.#clusters.get(text)
+    if (glyph === undefined)
+      this.#clusters.set(text, (glyph = this.atlas.rasterize(text, 0, this.style)))
+    return glyph
+  }
 }

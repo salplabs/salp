@@ -25,6 +25,7 @@ export interface LanguageClientOptions extends WorkspaceFiles {
     position: lsp.Position
   ): Promise<readonly { path: string; range: lsp.Range }[]>
   /** Shows a file in whichever editor fits it. */
+  flowFor?: (path: string) => (() => void) | undefined
   openLocation(path: string, position?: lsp.Position): unknown
   onServerLog?(level: 'info' | 'warning' | 'error', message: string): void
   /** Gets the problems of every file, also of those that are not open. */
