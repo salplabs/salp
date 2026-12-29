@@ -9,6 +9,7 @@ use serde::Serialize;
 #[derive(Debug)]
 pub(crate) struct TokenRevision {
     id: String,
+    version: i32,
     data: Box<[u32]>,
 }
 
@@ -50,10 +51,21 @@ impl Dispatcher {
             replies,
         } = done;
         let mut responses = Vec::with_capacity(replies.len());
-        let result_id = range.is_none().then(|| format!("{uri}\0{version}"));
         let history = self.semantic_token_results.get(&uri);
+        // Saves and reopens can change the text without advancing the version.
+        // Repeated reads of one revision must not evict other views' baselines.
+        let repeated = history
+            .and_then(|rows| rows.last())
+            .filter(|row| range.is_none() && row.version == version && row.data == tokens);
+        let issued = (range.is_none() && repeated.is_none()).then(|| {
+            self.next_token_result += 1;
+            format!("{uri}\0{}", self.next_token_result)
+        });
+        let result_id = issued
+            .as_deref()
+            .or_else(|| repeated.map(|row| row.id.as_str()));
         let full = Full {
-            result_id: result_id.as_deref(),
+            result_id,
             data: &tokens,
         };
         // For simultaneous full requests, encode the payload once. The
@@ -68,8 +80,12 @@ impl Dispatcher {
             let previous = previous_result_id
                 .as_deref()
                 .and_then(|id| history?.iter().find(|r| r.id == id));
-            if let (Some(result_id), Some(old)) = (&result_id, previous) {
-                let edit = diff_semantic_token_data(&old.data, &tokens);
+            if let (Some(result_id), Some(old)) = (result_id, previous) {
+                let edit = if old.id == result_id {
+                    None
+                } else {
+                    diff_semantic_token_data(&old.data, &tokens)
+                };
                 responses.extend(encoded_response(
                     Some(id),
                     &Delta {
@@ -87,16 +103,16 @@ impl Dispatcher {
                 responses.extend(encoded_response(Some(id), &full, encoding));
             }
         }
-        if let Some(id) = result_id {
+        if let Some(id) = issued {
             let history = self.semantic_token_results.entry(uri).or_default();
-            if let Some(existing) = history.iter_mut().find(|r| r.id == id) {
-                existing.data = tokens;
-            } else {
-                if history.len() == 4 {
-                    history.remove(0);
-                }
-                history.push(TokenRevision { id, data: tokens });
+            if history.len() == 4 {
+                history.remove(0);
             }
+            history.push(TokenRevision {
+                id,
+                version,
+                data: tokens,
+            });
         }
         responses
     }

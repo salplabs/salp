@@ -50,8 +50,24 @@ snapshot preparation, before walking tokens. Queued database readers can
 still delay an edit when a query needs the database.
 Cancellation detaches a waiter and stops work when none remain.
 The worker handle distinguishes a late result from a reused request ID.
-Each waiter still selects its own delta baseline. Full responses can share
-the serialized token array, though each transport response needs its envelope.
+A cancelled database read terminates the job without publishing empty data.
+Each waiter selects its own delta baseline. Result IDs use a session counter
+because saves and reopens can reuse versions. Only the latest result with
+the same version and identical tokens can reuse its ID. Full responses can
+share the serialized array, though each response needs its own envelope.
+
+Five alternating local runs of the optimized dev build of `revision_cost`
+compared 790ea41 with 5261853. For four simultaneous full requests on
+4,000 JSON rows, median run p50/p95 moved from 0.906/0.927 ms to
+0.901/0.930 ms. The worst sample rose from 1.86 to 2.61 ms. Requested
+bytes per batch fell from 3,421,469 to 3,421,391 and calls from 124 to 122.
+The four history entries cost 32 additional live bytes in this probe.
+
+When URI aliases have different text, Molang and language files use the
+requested buffer's parse. In 10,000 warm reads of `return 1` and `demo=😀`,
+the matching project input took 375 and 291 ns at p50. With another buffer
+overriding the input, the local path took 416 and 458 ns respectively.
+These small inputs measure dispatch and token generation without transport.
 
 ## Cache inventory
 
