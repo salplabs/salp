@@ -148,8 +148,8 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
       get tabs() {
         return api.tabs()
       },
-      get documentsById() {
-        return api.documentsById()
+      get documentIds() {
+        return api.documentIds()
       },
       get focused() {
         return api.focusedGroupId() === id

@@ -4,13 +4,16 @@ import { useAgent } from './AgentContext'
 import { crispWhenSmall } from './AgentOutcome'
 import { THREAD_TONES } from './threadTone'
 import type { AgentThreadView } from '../runtime/agent/agentView'
-import type { AgentReviewFile } from './contracts'
 
 /** What a take made, by kind: its model, its texture and so on. */
 function kinds(take: AgentThreadView): { concept: string; paths: string[] }[] {
   const paths = new Map<string, string[]>()
-  const files: AgentReviewFile[] = take.review?.groups.flatMap(group => group.files) ?? []
-  for (const file of files) paths.set(file.concept, [...(paths.get(file.concept) ?? []), file.path])
+  for (const group of take.review?.groups ?? [])
+    for (const { concept, path } of group.files) {
+      const known = paths.get(concept)
+      if (known) known.push(path)
+      else paths.set(concept, [path])
+    }
   return [...paths].map(([concept, paths]) => ({ concept, paths }))
 }
 
@@ -50,7 +53,8 @@ export function AgentTakes(props: { jobId: string }) {
               const letter = () => take().take!.letter
               const picked = (paths: string[]) =>
                 paths.length > 0 && paths.every(path => take().take!.picked.includes(path))
-              const all = () => kinds(take()).flatMap(kind => kind.paths)
+              const made = createMemo(() => kinds(take()))
+              const all = createMemo(() => made().flatMap(kind => kind.paths))
               const use = (paths?: string[]) => ui.run(() => ui.agent.useTake(take().id, paths))
               return (
                 <article
@@ -119,8 +123,8 @@ export function AgentTakes(props: { jobId: string }) {
                           {ui.agent.testing() === take().id ? 'Test again' : 'Test'}
                         </Button>
                       </Show>
-                      <Show when={kinds(take()).length > 1}>
-                        <For each={kinds(take())} keyed={kind => kind.concept}>
+                      <Show when={made().length > 1}>
+                        <For each={made()} keyed={kind => kind.concept}>
                           {kind => (
                             <Button
                               size="xs"

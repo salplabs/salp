@@ -29,7 +29,10 @@ export function AgentDeskThreads() {
     const parts = new Map<string, AgentThreadView[]>()
     for (const thread of live()) {
       const job = thread.over?.id
-      if (job) parts.set(job, [...(parts.get(job) ?? []), thread])
+      if (!job) continue
+      const siblings = parts.get(job)
+      if (siblings) siblings.push(thread)
+      else parts.set(job, [thread])
     }
     return parts
   })

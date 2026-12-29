@@ -29,7 +29,8 @@ import {
 } from '~/utils/actions'
 import { createHistoryController, type HistoryController } from './history'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
-import type { EditorDocument, EditorGroup } from './ideGroups'
+import type { EditorGroup } from './ideGroups'
+import type { SerializedTabGroup } from './tabGroups'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { isEditableTab, type TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -60,7 +61,8 @@ export type SalpEditorGroupInput = {
   isFocusedGroup?: () => boolean
   /** The tab activating now was opened without taking keyboard focus. */
   preservesFocus?: () => boolean
-  documentsById: Map<string, EditorDocument>
+  /** Open documents by path. */
+  documentIds: ReadonlyMap<string, string>
   focused: boolean
   isCurrentTab?: (tab: IdeTab, host: TabHost) => boolean
   readonly: boolean
@@ -345,31 +347,24 @@ export function useSalpEditorGroup(
     }
     return [...retained, ...projectFiles]
   })
-  const groupTabs = createMemo(() => {
-    const groups = featureNavigation.state?.()
-    groups?.read()
-    return (
-      groups?.visibleTabs(props.group.id) ??
-      props.group.tabIds.flatMap(id => props.tabs.find(tab => tab.id === id) ?? [])
-    )
-  })
   const tabSections = createMemo(() => {
     const groups = featureNavigation.state?.()
     groups?.read()
     return (
       groups?.renderSections(props.group.id) ??
-      groupTabs().map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
+      props.group.tabIds
+        .flatMap(id => props.tabs.find(tab => tab.id === id) ?? [])
+        .map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
     )
   })
-
-  function tabGroup(tab: IdeTab) {
-    return (
-      featureNavigation
-        .state?.()
-        .read()
-        .groups.find(group => group.tabIds.includes(tab.id)) ?? null
-    )
-  }
+  const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
+  const groupsByTab = createMemo(() => {
+    const byTab = new Map<string, SerializedTabGroup>()
+    for (const group of featureNavigation.state?.().read().groups ?? [])
+      for (const id of group.tabIds) byTab.set(id, group)
+    return byTab
+  })
+  const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
 
   function toggleTabGroup(tab: IdeTab) {
     const state = featureNavigation.state?.()
@@ -502,10 +497,8 @@ export function useSalpEditorGroup(
   }
 
   function tabDocumentId(tab: IdeTab): string {
-    const document = [...props.documentsById.values()].find(entry =>
-      entry.isSameDocument(tabPath(tab))
-    )
-    if (document) return document.id
+    const document = props.documentIds.get(normalizeDocumentPath(tabPath(tab)))
+    if (document) return document
     return isSourceDocumentTab(tab) ? tab.documentId : ''
   }
 

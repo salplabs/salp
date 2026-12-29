@@ -6,11 +6,12 @@ import {
   mapArray,
   onCleanup
 } from '@solidjs/signals'
-import type { AgentStatusTone, MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salpland/ui'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup
 } from '../../../app/workbench/editor/useSalpEditorGroup'
+import type { TabGroupSection } from '../../../app/workbench/editor/tabGroups'
 import type { CodeEditorSnapshot } from '../../../app/workbench/codeEditor/types'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
@@ -56,23 +57,9 @@ export function createEditorGroup(
     }
 
   const agent = getContext(AgentControllerKey)
-  /** Status of the threads open here. A running thread changes all the time, its status rarely. */
-  const threadStatuses = createMemo(
-    () => {
-      const open = props.tabs.flatMap(entry => (entry.kind === 'agent' ? [entry.threadId] : []))
-      const statuses = agent && open.length ? agent.read().statuses : {}
-      return new Map(open.map(id => [id, statuses[id] ?? null]))
-    },
-    {
-      equals: (before, next) =>
-        before?.size === next.size &&
-        [...next].every(([id, status]) => before.get(id)?.kind === status?.kind)
-    }
-  )
   /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
-  const createTab = (entry: () => Tab, id: string) => {
+  const createTab = (entry: () => Tab, id: string, record: () => TabGroupSection['group']) => {
     const icon = createMemo(() => api.tabIcon(entry()))
-    const record = createMemo(() => api.tabGroup(entry()))
     return {
       id,
       label: () => api.tabLabel(entry()),
@@ -86,20 +73,17 @@ export function createEditorGroup(
       dirty: () => api.tabDirty(entry()),
       saving: () => props.isSaving(api.tabDocumentId(entry())),
       /** What an agent thread needs. */
-      status: createMemo<{ label: string; tone: AgentStatusTone; busy: boolean } | null>(
-        () => {
-          const tab = entry()
-          const status = tab.kind === 'agent' && threadStatuses().get(tab.threadId)
-          return status
-            ? {
-                label: status.label,
-                tone: THREAD_TONES[status.kind],
-                busy: status.kind === 'working'
-              }
-            : null
-        },
-        { equals: (before, next) => before?.label === next?.label && before?.tone === next?.tone }
-      ),
+      status: createMemo(() => {
+        const tab = entry()
+        const status = tab.kind === 'agent' && agent?.state.statuses[tab.threadId]
+        return status
+          ? {
+              label: status.label,
+              tone: THREAD_TONES[status.kind],
+              busy: status.kind === 'working'
+            }
+          : null
+      }),
       selected: () => props.group.activeTabId === id,
       menu: () => api.featureNavigation.available(entry()) || !!record(),
       collapsed: () => record()?.expanded === false,
@@ -111,7 +95,7 @@ export function createEditorGroup(
     section => {
       const tabs = mapArray(
         () => section().tabs,
-        entry => createTab(entry, entry().id),
+        entry => createTab(entry, entry().id, () => section().group),
         { keyed: tab => tab.id }
       )
       const grouped = createMemo(() => !!section().group)
