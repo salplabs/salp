@@ -1164,7 +1164,8 @@ export function useModelPreviewPanel(
       materialContext,
       onRender,
       onLost: () => {
-        if (runtimeSession.isCurrent(generation))
+        // Geometry switches advance the generation but keep the same viewer.
+        if (viewerSnapshot() === instance || runtimeSession.isCurrent(generation))
           error[1]('The graphics card stopped responding. Close and reopen this file to see it.')
       }
     }) as unknown as ViewerHandle

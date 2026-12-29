@@ -5,21 +5,22 @@ import { connectGpu } from '@salpland/gpu'
 // per device so disposed previews don't stay attached to its pending promise.
 // A lost device has no entry.
 const subscribers = new WeakMap<GPUDevice, Set<() => void>>()
-async function acquireDevice() {
-  const connection = await connectGpu()
-  if (!connection) return null
-  const { device, format } = connection
-  let listeners = subscribers.get(device)
-  if (!listeners) {
-    const active = new Set<() => void>()
-    subscribers.set(device, (listeners = active))
-    void device.lost.then(() => {
-      subscribers.delete(device)
-      for (const listener of active) listener()
-      active.clear()
-    })
-  }
-  return { device, format }
+function observe(device: GPUDevice) {
+  if (subscribers.has(device)) return
+  const active = new Set<() => void>()
+  subscribers.set(device, active)
+  void device.lost.then(() => {
+    subscribers.delete(device)
+    // A broken view must not prevent the others from recovering.
+    for (const listener of active) {
+      try {
+        listener()
+      } catch (error) {
+        console.error(error)
+      }
+    }
+    active.clear()
+  })
 }
 
 /** Compiles what all canvases on one device share once, for every variant they ask for. */
@@ -28,14 +29,15 @@ export function perDevice<T, V>(
 ) {
   const devices = new WeakMap<GPUDevice, Map<V, Promise<T>>>()
   return async (variant: V) => {
-    const connection = await acquireDevice()
+    const connection = await connectGpu()
     if (!connection) return null
     const { device, format } = connection
+    observe(device)
     let programs = devices.get(device)
     if (!programs) devices.set(device, (programs = new Map()))
     let pending = programs.get(variant)
     if (!pending) programs.set(variant, (pending = compile(device, format, variant)))
-    return { ...connection, programs: await pending }
+    return { device, format, programs: await pending }
   }
 }
 

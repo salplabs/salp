@@ -104,12 +104,22 @@ export async function createVoxelRenderer(options: {
   /** The view stays empty, because its GPU went away and did not come back. */
   onLost?: () => void
 }) {
+  // openWorld can signal loss while the scene module is still loading. Do not
+  // touch terrain or frame state until a live pass has been installed.
+  let disposed = false
+  let recovering = true
+  let interrupted = false
   const [three, initial] = await Promise.all([
     import('~/shared/preview/scenePrimitives'),
     openWorld(options.canvas, lost)
   ])
   let pass = initial
-  let recovering = false
+  if (interrupted) {
+    initial.dispose()
+    // The renderer is not exposed yet, so opening cannot be cancelled.
+    pass = (await reopen(openReplacement, () => false))!
+  }
+  recovering = false
   const guides = new GuideList()
   const atlas: VoxelAtlas = createVoxelAtlas(three, pass.maxLayers)
   let voxelTerrain = createVoxelTerrain(three, pass, atlas)
@@ -144,7 +154,6 @@ export async function createVoxelRenderer(options: {
   let materialGeneration = 0
   const frames = frameLoop(renderFrame)
   let atlasFlushTimer: ReturnType<typeof setTimeout> | null = null
-  let disposed = false
   let width = 1
   let height = 1
   const size = { width, height }
@@ -455,8 +464,12 @@ export async function createVoxelRenderer(options: {
   // Region uploads and the decoded atlas are CPU-owned. While a replacement
   // device opens, apply edits to this same map and upload only its latest state.
   function lost(event?: Event) {
-    if (disposed || recovering) return
+    if (disposed) return
     event?.preventDefault()
+    if (recovering) {
+      interrupted = true
+      return
+    }
     recovering = true
     frames.rest()
     for (const entry of regions.values()) {
@@ -469,11 +482,15 @@ export async function createVoxelRenderer(options: {
     if (event) options.canvas.addEventListener('webglcontextrestored', restore, { once: true })
     else restore()
   }
+  async function openReplacement() {
+    interrupted = false
+    const next = await openWorld(options.canvas, lost)
+    if (!interrupted) return next
+    next.dispose()
+    throw new Error('World graphics device lost while opening.')
+  }
   function restore() {
-    void reopen(
-      () => openWorld(options.canvas, lost),
-      () => disposed
-    )
+    void reopen(openReplacement, () => disposed)
       .then(next => {
         if (!next) return
         if (disposed) {

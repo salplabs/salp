@@ -44,11 +44,13 @@ const shape = vi.fn(() => ({
   dispose: vi.fn()
 }))
 let loseDevice: () => void
+const duringOpen = vi.fn<() => void>()
 const releasePass = vi.fn()
 vi.mock('@salpland/pyrosome/world', async importOriginal => ({
   ...(await importOriginal<typeof import('@salpland/pyrosome/world')>()),
   openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
     loseDevice = lost
+    duringOpen()
     return {
       maxLayers: 4,
       shape,
@@ -168,6 +170,16 @@ describe('voxel renderer model batching', () => {
     })
     return renderer
   }
+
+  it('replaces a device lost before the world finishes opening', async () => {
+    duringOpen.mockImplementationOnce(() => loseDevice())
+    const render = await create()
+    expect(releasePass).toHaveBeenCalledOnce()
+    render.setRegion(upload('first'))
+    expect(shape).toHaveBeenCalledOnce()
+    render.dispose()
+    expect(releasePass).toHaveBeenCalledTimes(2)
+  })
 
   it('restores only the latest uploads when edits arrive during device replacement', async () => {
     const render = await create()

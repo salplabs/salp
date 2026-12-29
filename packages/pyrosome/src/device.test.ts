@@ -40,6 +40,24 @@ it('tells every open canvas once, but none that closed', async () => {
   expect(open).toHaveBeenCalledOnce()
   expect(closed).not.toHaveBeenCalled()
 })
+it('continues notifying other views when one loss handler throws', async () => {
+  const { device, lose } = connect()
+  await perDevice(async () => {})(0)
+  const failure = new Error('one view failed')
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const recover = vi.fn()
+  try {
+    onLoss(device, () => {
+      throw failure
+    })
+    onLoss(device, recover)
+    await lose()
+    expect(report).toHaveBeenCalledWith(failure)
+    expect(recover).toHaveBeenCalledOnce()
+  } finally {
+    report.mockRestore()
+  }
+})
 it('leaves the canvas to WebGL2 when the device went away while it compiled', async () => {
   const { device, lose } = connect()
   const { promise, resolve } = later()
