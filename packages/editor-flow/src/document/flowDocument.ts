@@ -13,6 +13,7 @@ import {
   ROW,
   rowBits,
   SELECTED,
+  SlotSet,
   Strings,
   WARNING
 } from '@salpland/catena/graph'
@@ -48,6 +49,7 @@ export const CARD_WIDTH = 260
 export const FRAME_WIDTH = 300
 /** Rows of a component for its properties. Those that trigger events come on top of that. */
 const MOST_PROPERTIES = 8
+const SECTIONS = ['components', 'component_groups', 'events']
 /** Frames get another column of components when they would be a lot higher than this. */
 const COLUMN_HEIGHT = 700
 const INSET = 20
@@ -115,9 +117,11 @@ export class FlowDocument {
   private freeReferences: number[] = []
   /** Cards for names that nothing in the file has. */
   private mentioned: number[] = []
+  /** Names that something mentions and that nothing had so far. */
+  private readonly missing: number[] = []
 
   /** Frames whose components have to be stacked again, and cards that have no place yet. */
-  private unstacked: number[] = []
+  private readonly unstacked = new SlotSet()
   private unplaced: number[] = []
   private readonly room: Room
   /** The components that can trigger events. All might, until somebody knows. */
@@ -126,6 +130,9 @@ export class FlowDocument {
   private readonly remembered = new Map<string, readonly [number, number]>()
   private readonly collapsed = new Set<string>()
   private readonly pointers = new Map<number, string>()
+
+  /** The readable names of keys by their number, or 0 for those that did not come up yet. */
+  private labels = new Int32Array(256)
 
   // The rows of the card that is being built.
   private rowLabels = new Int32Array(64)
@@ -193,12 +200,14 @@ export class FlowDocument {
 
   // From the file to cards
 
-  /** The object with the components and events: usually `minecraft:entity`, or the whole file. */
+  /** The object with the components and events: usually `minecraft:entity`, or the whole file if that has them. */
   private findEntity(): number {
     const { tape } = this
     if (!tape.count || tape.kind(0) !== OBJECT) return NONE
     const inner = tape.named(0, 'minecraft:entity')
-    return inner === NONE ? 0 : inner
+    if (inner !== NONE) return inner
+    // Any other file must not get components at its top.
+    return SECTIONS.some(name => tape.named(0, name) !== NONE) ? 0 : NONE
   }
 
   private projectAll(): void {
@@ -336,7 +345,7 @@ export class FlowDocument {
       if (shown === MOST_PROPERTIES) hidden++
       else {
         shown++
-        this.row(readableName(tape.keyText(at)), this.summary(at) || '…', 0, at)
+        this.row(this.labelOf(at), this.summary(at) || '…', 0, at)
       }
     }
     if (hidden) this.row(`${hidden} more`, '…', 0, component)
@@ -358,13 +367,13 @@ export class FlowDocument {
     if (event === NONE || tape.kind(event) !== STRING) return false
     let owner = entry
     while (owner !== component && tape.key(owner) < 0) owner = tape.parent(owner)
-    const label = owner === component ? 'Triggers' : readableName(tape.keyText(owner))
+    const label = owner === component ? 'Triggers' : this.labelOf(owner)
     this.linkRow(node, label, entry, event)
     return true
   }
 
   /** A row that is wired to an event. `definition` can say that another entity gets the event. */
-  private linkRow(node: number, label: string, definition: number, event: number): void {
+  private linkRow(node: number, label: string | number, definition: number, event: number): void {
     const { tape, graph } = this
     const name = tape.string(event)!
     const target = tape.string(tape.named(definition, 'target'))
@@ -422,7 +431,7 @@ export class FlowDocument {
       else if (this.isStepList(at)) {
         const count = tape.childCount(at)
         const row = this.row(
-          readableName(name),
+          this.labelOf(at),
           `${count} ${count === 1 ? 'step' : 'steps'}`,
           rowBits(0, STEPS_LINK),
           at
@@ -431,7 +440,7 @@ export class FlowDocument {
         const steps = this.nested(() => this.projectSteps(at, node))
         const reference = this.addReference(node, row, NONE, CONTINUES, at)
         this.references[reference * REFERENCE + WIRE] = steps
-      } else if (name !== 'weight') this.row(readableName(name), this.summary(at), 0, at)
+      } else if (name !== 'weight') this.row(this.labelOf(at), this.summary(at), 0, at)
     }
   }
 
@@ -442,7 +451,7 @@ export class FlowDocument {
     this.owners.set(node, owner)
     this.release(node)
     this.begin()
-    this.row(readableName(tape.keyText(list)), '', rowBits(STEPS_IN, 0), list)
+    this.row(this.labelOf(list), '', rowBits(STEPS_IN, 0), list)
     let index = 1
     for (let at = list + 1; at < tape.after(list); at = tape.after(at)) {
       const weight = tape.named(at, 'weight')
@@ -579,10 +588,8 @@ export class FlowDocument {
 
   /** Removes a card for good. Another one can have its number right after. */
   private drop(node: number): void {
-    for (const queue of [this.unstacked, this.unplaced]) {
-      const at = queue.indexOf(node)
-      if (at >= 0) queue.splice(at, 1)
-    }
+    const at = this.unplaced.indexOf(node)
+    if (at >= 0) this.unplaced.splice(at, 1)
     this.graph.removeNode(node)
   }
 
@@ -590,7 +597,15 @@ export class FlowDocument {
     this.rows = 0
   }
 
-  private row(label: string, detail: string, bits: number, entry: number): number {
+  /** The number of the readable name of a key. The same few keys come up all the time. */
+  private labelOf(entry: number): number {
+    const key = this.tape.key(entry)
+    if (key >= this.labels.length) this.labels = grown(this.labels, key + 1, 0)
+    const { strings } = this.graph
+    return (this.labels[key] ||= strings.id(readableName(strings.text(key))))
+  }
+
+  private row(label: string | number, detail: string, bits: number, entry: number): number {
     const { strings } = this.graph
     const at = this.rows++
     if (at === this.rowLabels.length)
@@ -599,7 +614,7 @@ export class FlowDocument {
         column.set(this[name])
         this[name] = column
       }
-    this.rowLabels[at] = strings.id(label)
+    this.rowLabels[at] = typeof label === 'string' ? strings.id(label) : label
     this.rowDetails[at] = strings.id(detail)
     this.rowKinds[at] = bits
     this.rowEntries[at] = entry
@@ -763,7 +778,7 @@ export class FlowDocument {
     } else {
       to = this.target[name]!
       if (to === NONE) {
-        this.mentionCard(name, references[at + NODE]!)
+        this.missing.push(name)
         return
       }
     }
@@ -826,12 +841,18 @@ export class FlowDocument {
   // Places
 
   private unstack(frame: number): void {
-    if (frame !== NONE && this.graph.hasFlag(frame, FRAME) && !this.unstacked.includes(frame))
-      this.unstacked.push(frame)
+    if (frame !== NONE && this.graph.hasFlag(frame, FRAME)) this.unstacked.add(frame)
   }
 
   private finish(): void {
     const { graph } = this
+    // Only now, because what a name stands for can come later in the file.
+    for (const name of this.missing) {
+      const mention = this.firstMention[name]!
+      if (this.target[name] === NONE && mention !== NONE)
+        this.mentionCard(name, this.references[mention * REFERENCE + NODE]!)
+    }
+    this.missing.length = 0
     // A real card may have taken the place of a mention, or nothing mentions the name any more.
     for (let at = this.mentioned.length - 1; at >= 0; at--) {
       const node = this.mentioned[at]!
@@ -841,8 +862,10 @@ export class FlowDocument {
       this.owners.delete(node)
       this.drop(node)
     }
-    for (const frame of this.unstacked) this.stackAnew(frame)
-    this.unstacked.length = 0
+    const { list, count } = this.unstacked
+    for (let at = 0; at < count; at++)
+      if (graph.hasFlag(list[at]!, FRAME)) this.stackAnew(list[at]!)
+    this.unstacked.clear()
     if (this.unplaced.length) this.place()
     this.room.settle()
   }

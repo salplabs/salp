@@ -158,6 +158,13 @@ it('is the same as reading the text again after thousands of random edits', () =
     }
     wasRead++
     expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings())))
+    // In any order, because the tape remembers where it was asked last.
+    for (let count = 0; count < 4 && tape.count; count++) {
+      const entry = random(tape.count)
+      let parent = entry - 1
+      while (parent >= 0 && tape.after(parent) <= entry) parent--
+      expect(tape.parent(entry), message).toBe(parent)
+    }
   }
   expect(wasRead).toBeGreaterThan(3000)
 })

@@ -1,4 +1,4 @@
-import type { Strings } from '@salpland/catena/graph'
+import { grown, type Strings } from '@salpland/catena/graph'
 import type { Text } from '@salpland/pegea/document'
 
 /**
@@ -19,6 +19,12 @@ export const LITERAL = 4
 export const NONE = -1
 /** Deeper files are as broken as those with a missing bracket. */
 const MOST_LEVELS = 500
+
+/** Numbers per level of a trail. */
+const STEP = 3
+
+const escaped = (name: string) =>
+  /[~/]/.test(name) ? name.replaceAll('~', '~0').replaceAll('/', '~1') : name
 
 class Columns {
   kind = new Uint8Array(64)
@@ -128,6 +134,8 @@ export class Tape {
   /** What owned the entries that disappeared with the last update. */
   lost = new Int32Array(16)
   lostCount = 0
+  /** For every level: the container, the member that {@link trace} went to, and its index. */
+  private trail = new Int32Array(STEP * 8).fill(NONE)
   readonly damage: Damage = { container: NONE, first: 0, end: 0 }
 
   constructor(
@@ -209,6 +217,40 @@ export class Tape {
 
   /** The smallest container around an entry, or {@link NONE} for the outermost value. */
   parent(entry: number): number {
+    const levels = this.trace(entry)
+    return levels ? this.trail[(levels - 1) * STEP]! : NONE
+  }
+
+  /**
+   * Goes down to an entry and writes the containers on the way to {@link trail}. It continues where
+   * the last one went, so asking for one entry after the other hardly looks at any other.
+   */
+  private trace(entry: number): number {
+    const { size } = this.entries
+    let container = 0
+    let level = 0
+    while (container !== entry) {
+      const at = level * STEP
+      if (at === this.trail.length) this.trail = grown(this.trail, at + STEP, NONE)
+      const { trail } = this
+      const isKnown = trail[at] === container && trail[at + 1]! <= entry
+      let member = isKnown ? trail[at + 1]! : container + 1
+      let index = isKnown ? trail[at + 2]! : 0
+      while (member + size[member]! <= entry) {
+        member += size[member]!
+        index++
+      }
+      trail[at] = container
+      trail[at + 1] = member
+      trail[at + 2] = index
+      container = member
+      level++
+    }
+    return level
+  }
+
+  /** The same as {@link parent} while an update changes the sizes of the containers. */
+  private outer(entry: number): number {
     const { size, kind } = this.entries
     for (let at = entry - 1; at >= 0; at--)
       if (kind[at]! <= ARRAY && at + size[at]! > entry) return at
@@ -256,19 +298,13 @@ export class Tape {
 
   /** The JSON pointer of an entry. */
   pointer(entry: number): string {
+    const levels = this.trace(entry)
+    const { trail } = this
     let pointer = ''
-    for (
-      let at = entry, parent = this.parent(at);
-      parent !== NONE;
-      at = parent, parent = this.parent(at)
-    ) {
-      let name = this.keyText(at)
-      if (this.kind(parent) === ARRAY) {
-        let index = 0
-        for (let item = parent + 1; item < at; item = this.after(item)) index++
-        name = String(index)
-      }
-      pointer = `/${name.replaceAll('~', '~0').replaceAll('/', '~1')}${pointer}`
+    for (let at = 0; at < levels * STEP; at += STEP) {
+      const isItem = this.kind(trail[at]!) === ARRAY
+      const name = isItem ? String(trail[at + 2]) : this.keyText(trail[at + 1]!)
+      pointer += `/${escaped(name)}`
     }
     return pointer
   }
@@ -316,6 +352,7 @@ export class Tape {
   update(text: Text, from: number, to: number, added: number): boolean {
     const delta = added - (to - from)
     this.text = text
+    this.trail.fill(NONE)
     this.lostCount = 0
     if (this.isBroken) {
       // Everything since the last text that could be read is new.
@@ -335,7 +372,7 @@ export class Tape {
         // Its brackets do not match any more, so whatever is around it has to be read.
         first = Math.min(first, this.start(container))
         last = Math.max(last, this.end(container))
-        container = this.parent(container)
+        container = this.outer(container)
       }
     }
     if (this.readAll()) return true
@@ -402,7 +439,7 @@ export class Tape {
     for (let at = first; at < next; at++) this.lose(entries.node[at]!)
     // The start of everything behind the change moves, and all containers around it grow.
     const grown = fresh.count - (next - first)
-    for (let at = container; at !== NONE; at = this.parent(at)) {
+    for (let at = container; at !== NONE; at = this.outer(at)) {
       entries.length[at]! += delta
       entries.size[at]! += grown
     }

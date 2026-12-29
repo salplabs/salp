@@ -90,5 +90,5 @@ it('follows typing in a very large entity within a millisecond', () => {
   )
   expect(value).toBeLessThan(1)
   expect(name).toBeLessThan(1)
-  expect(open).toBeLessThan(80)
+  expect(open).toBeLessThan(30)
 })
