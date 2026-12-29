@@ -97,7 +97,9 @@ for (const grouped of [false, true])
           }
           const bytes = Buffer.from(file.type === 'chunk' ? file.code : file.source)
           raw += bytes.length
-          gzip += gzipSync(bytes).length
+          const compressed = gzipSync(bytes).length
+          if (!grouped) console.info(file.name ?? file.fileName, compressed)
+          gzip += compressed
         }
       }
       expect(names).toEqual(new Set([...Object.keys(entries), 'scene']))
@@ -108,7 +110,7 @@ for (const grouped of [false, true])
       console.info(
         `Pyrosome + scene ${grouped ? 'legacy' : 'ungrouped'} distribution ${raw} bytes, ${gzip} bytes gzip`
       )
-      expect(gzip).toBeLessThan(grouped ? MAX_GZIP_BYTES : 46632)
+      expect(gzip).toBeLessThan(grouped ? MAX_GZIP_BYTES : 45800)
     },
     60000
   )
