@@ -41,8 +41,9 @@ export function dropText(source: EditorView, target: EditorView, at: number, cop
   const pos = same ? mapPosition(at, deletions, -1) : at
   const selection = singleSelection(pos, pos + insert.length)
   const addition = { from: at, to: at, insert }
-  if (!into.edit({ changes: same ? [...deletions, addition] : [addition], selection })) return false
-  if (!same && move && model.text === before) model.edit({ changes: deletions })
+  if (!into.edit({ exact: true, changes: same ? [...deletions, addition] : [addition], selection }))
+    return false
+  if (!same && move && model.text === before) model.edit({ exact: true, changes: deletions })
   target.focus()
   target.reveal()
   return true

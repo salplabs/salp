@@ -2,8 +2,10 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NONE } from '@salpland/catena/graph'
+import { singleSelection } from '@salpland/pegea/document'
 import type { FlowPane } from '../../../app/features/flow/flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../../../app/features/flow/flowPaneFixture'
+import { jsonRowCommandForKey } from '../../runtime/editor/json-form/rowCommands'
 import type { FlowServices } from './contracts'
 import { FlowEditor } from './FlowEditor'
 
@@ -21,7 +23,7 @@ async function show(source?: string, layout?: string) {
   const services = {
     documentKey: 'flow',
     filePath: 'entities/cow.json',
-    commandForKey: () => null,
+    commandForKey: jsonRowCommandForKey,
     codeOptions: () => ({})
   } as unknown as FlowServices
   const view = render(() => (
@@ -86,6 +88,72 @@ describe('a value on its card', () => {
     type(next, '40')
     press(next, 'Enter')
     expect(json().components['minecraft:health']).toEqual({ value: 10, max: 40 })
+  })
+})
+
+describe('a form next to its card', () => {
+  const open = async () => {
+    const shown = await show()
+    edit(shown.pane, shown.header('health'))
+    const dialog = await shown.findByRole('dialog')
+    const tree = await vi.waitFor(() => {
+      const element = dialog.querySelector<HTMLElement>('[role=tree]')!
+      expect(element).not.toBeNull()
+      return element
+    })
+    const heading = () => dialog.querySelector('span')!.textContent
+    return { ...shown, dialog, tree, heading }
+  }
+
+  it('goes on to the groups around the component', async () => {
+    const { tree, heading, queryByRole, json, entity } = await open()
+    press(tree, 'ArrowLeft')
+    expect(heading()).toBe('Components')
+    // The component is a row like any other now, so it can go away without the form.
+    press(tree, 'ArrowDown')
+    while (!tree.querySelector('[aria-selected=true]')?.textContent?.includes('Health'))
+      press(tree, 'ArrowDown')
+    press(tree, 'Delete')
+    expect(json().components).not.toHaveProperty('minecraft:health')
+    expect(queryByRole('dialog')).not.toBeNull()
+    entity.document.history.undo(entity.document, singleSelection(0))
+    flush()
+    expect(json().components).toHaveProperty('minecraft:health')
+    expect(queryByRole('dialog')).not.toBeNull()
+  })
+
+  it('has a button that does the same, up to the entity', async () => {
+    const { getByRole, heading } = await open()
+    const button = getByRole('button', { name: 'Show the group around it' })
+    fireEvent.click(button)
+    flush()
+    expect(heading()).toBe('Components')
+    fireEvent.click(button)
+    flush()
+    expect(heading()).toBe('Entity')
+    expect(button.ariaDisabled).toBe('true')
+  })
+
+  it('is called the same as its card, also by the key', async () => {
+    const { pane, heading, tree } = await open()
+    expect(heading()).toBe('Health')
+    pane.toggleKeys()
+    flush()
+    expect(heading()).toBe('health')
+    press(tree, 'ArrowLeft')
+    expect(heading()).toBe('components')
+  })
+
+  it('closes with its component as long as it shows nothing else', async () => {
+    const { pane, entity, queryByRole } = await open()
+    const form = entity.document.text.toString()
+    const from = form.indexOf('"minecraft:health"')
+    entity.document.edit({
+      changes: [{ from, to: from + 18, insert: entity.document.text.create('"minecraft:other"') }]
+    })
+    flush()
+    expect(pane.overlay.now).toBeNull()
+    expect(queryByRole('dialog')).toBeNull()
   })
 })
 

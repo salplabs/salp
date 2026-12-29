@@ -63,7 +63,7 @@ it('leaves nothing behind when a text needs more room, and uploads only what cha
   changes.clear()
   letters.changed.length = 0
 
-  const long = 'a name that is much longer than before'
+  const long = 'a name that is much longer than before'.repeat(4)
   write(graph, nodes[0]!, long)
   letters.change(changes.contents)
   letters.layout(graph.order, graph.nodeCount, glyphs)
@@ -93,4 +93,41 @@ it('lays out a text when it becomes visible, and again after it changed', () => 
   letters.change(changes.contents)
   letters.layout(Int32Array.of(far), 1, glyphs)
   expect(shown(letters)).toEqual({ [near]: 'near', [far]: 'gone' })
+})
+
+it('reserves only the glyphs returned by layout and keeps the slot on clipped edits', () => {
+  const graph = new Graph()
+  const changes = graph.watch()
+  const letters = new Letters(graph)
+  const clipped = {
+    ...glyphs,
+    layout(text: string, weight: number, width: number, into: Int32Array) {
+      return glyphs.layout.call(this, text.slice(0, 8), weight, width, into)
+    }
+  }
+  for (let i = 0; i < 128; i++) write(graph, graph.addNode(1), 'a'.repeat(250))
+  const initial = letters.data
+  letters.change(changes.contents)
+  letters.layout(graph.order, graph.nodeCount, clipped)
+  expect(letters.data).toBe(initial)
+  changes.clear()
+  letters.changed.length = 0
+
+  const node = graph.order[1]!
+  const first = letters.first[node]!
+  write(graph, node, 'b'.repeat(500))
+  letters.change(changes.contents)
+  letters.layout(graph.order, graph.nodeCount, clipped)
+  expect(letters.first[node]).toBe(first)
+  expect(letters.changed).toEqual([first, first + 8])
+  expect(shown(letters)[node]).toBe('bbbbbbbb')
+  changes.clear()
+  letters.changed.length = 0
+
+  write(graph, node, '')
+  letters.change(changes.contents)
+  letters.layout(graph.order, graph.nodeCount, clipped)
+  expect(letters.changed).toEqual([first, first + 8])
+  expect(shown(letters)[node]).toBeUndefined()
+  expect(shown(letters)[graph.order[2]!]).toBe('aaaaaaaa')
 })

@@ -37,6 +37,10 @@ export interface FlowServer {
 export interface ComponentEntry {
   readonly name: string
   readonly value: unknown
+  /** What it is called, if anybody knows. */
+  readonly title?: string | null
+  /** What it is called and what it does, in lower case, to find it by. */
+  readonly words?: string
 }
 
 export interface FlowCatalog {
@@ -148,7 +152,9 @@ export class FlowCatalogs {
       components: names.map(name => {
         const property = known.get(name)
         const value = property ? propertyStarter(property) : dynamicEntryStarter(dynamicProperties)
-        return { name, value: value ?? {} }
+        const { title, description, markdown_description: markdown } = property ?? {}
+        const words = `${title ?? ''} ${description || markdown || ''}`.trim().toLowerCase()
+        return { name, value: value ?? {}, title, words }
       })
     }
   }

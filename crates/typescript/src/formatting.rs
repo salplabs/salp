@@ -1,0 +1,144 @@
+use miette::{LabeledSpan, NamedSource};
+use oxc::{
+    allocator::Allocator,
+    ast::AstKind,
+    ast_visit::Visit,
+    span::{GetSpan, Span},
+};
+use oxc_formatter::{JsFormatOptions, Source};
+use oxc_formatter_core::{IndentStyle, IndentWidth};
+
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("{message}")]
+#[diagnostic(code(salp::script::format))]
+pub struct ScriptFormatError {
+    message: String,
+    #[source_code]
+    src: NamedSource<String>,
+    #[label(collection)]
+    labels: Vec<LabeledSpan>,
+    #[help]
+    help: Option<String>,
+}
+
+/// Format one script without loading a TypeScript project or resolving imports.
+pub fn format_script(
+    path: &str,
+    text: &str,
+    tab_size: usize,
+    insert_spaces: bool,
+) -> Result<String, Box<ScriptFormatError>> {
+    let arena = Allocator::default();
+    let source = Source::from_str(text, crate::sources::script_type(path), &arena);
+    let options = JsFormatOptions {
+        indent_style: if insert_spaces {
+            IndentStyle::Space
+        } else {
+            IndentStyle::Tab
+        },
+        indent_width: IndentWidth::try_from(tab_size.clamp(1, usize::from(IndentWidth::MAX)) as u8)
+            .expect("width is in range"),
+        ..Default::default()
+    };
+    let formatted = oxc_formatter::format(source, options);
+    let failure = |message, labels, help| {
+        Box::new(ScriptFormatError {
+            message,
+            src: NamedSource::new(path, text.to_owned()),
+            labels,
+            help,
+        })
+    };
+    let document = formatted.result.map_err(|error| {
+        let message = match error.labels.first() {
+            Some(label) => {
+                let prefix = text.bytes().take(label.offset() as usize);
+                let line = prefix.filter(|b| *b == b'\n').count() + 1;
+                format!("line {line}: {error}")
+            }
+            None => error.to_string(),
+        };
+        let labels = error
+            .labels
+            .iter()
+            .map(|label| {
+                let span = (label.offset() as usize, label.len() as usize);
+                let name = label.label().map(str::to_owned);
+                if label.primary() {
+                    LabeledSpan::new_primary_with_span(name, span)
+                } else {
+                    LabeledSpan::new_with_span(name, span)
+                }
+            })
+            .collect();
+        failure(message, labels, error.help.as_deref().map(str::to_owned))
+    })?;
+    document
+        .print()
+        .map(|printed| printed.into_code())
+        .map_err(|error| failure(error.to_string(), Vec::new(), None))
+}
+
+/// Protect the whole node targeted by an ignore comment, including nested
+/// calls. The embedded pass runs before Oxfmt can print it verbatim.
+pub fn ignored_script_ranges(path: &str, text: &str) -> Vec<std::ops::Range<usize>> {
+    if !text.contains("oxfmt-ignore") && !text.contains("prettier-ignore") {
+        return Vec::new();
+    }
+    let arena = Allocator::default();
+    let source = Source::from_str(text, crate::sources::script_type(path), &arena);
+    let parsed = oxc_formatter::parse_for_format(source);
+    let program = &parsed.program;
+    let mut ignored = Ignored::default();
+    for comment in &program.comments {
+        if oxc_formatter_core::spec::is_suppression_marker(
+            comment.content_span().source_text(program.source_text),
+        ) {
+            if comment.is_leading() {
+                ignored.starts.push(comment.attached_to);
+            } else {
+                ignored.ends.push(comment.attached_to);
+            }
+        }
+    }
+    if !ignored.starts.is_empty() || !ignored.ends.is_empty() {
+        ignored.visit_program(program);
+    }
+    ignored.ranges
+}
+
+#[derive(Default)]
+struct Ignored {
+    starts: Vec<u32>,
+    ends: Vec<u32>,
+    ranges: Vec<std::ops::Range<usize>>,
+}
+
+impl<'a> Visit<'a> for Ignored {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        if matches!(kind, AstKind::Program(_)) {
+            return;
+        }
+        let Span { start, end, .. } = kind.span();
+        if self.starts.binary_search(&start).is_ok() || self.ends.binary_search(&end).is_ok() {
+            self.ranges.push(start as usize..end as usize);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamps_editor_indent_and_formats_declarations() {
+        let text = "declare interface Demo{count:number}";
+        for (requested, width) in [(0, 1), (32, 24), (usize::MAX, 24)] {
+            let pretty = format_script("demo.d.ts", text, requested, true).unwrap();
+            assert_eq!(
+                pretty.lines().nth(1).unwrap(),
+                format!("{}count: number;", " ".repeat(width))
+            );
+        }
+    }
+}

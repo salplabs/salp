@@ -36,8 +36,17 @@ export function indentStep(text: Text, tabSize: number): number {
   return best
 }
 
+/** Read only the leading part even when a line is several megabytes long. */
+export function linePrefix(
+  text: Text,
+  line: number,
+  limit = 256,
+  from = text.lineStart(line)
+): string {
+  return text.slice(from, Math.min(text.lineEnd(line), from + limit))
+}
+
 /** Characters in front of the first one that is not a space, or -1 without any. */
 export function indentOf(text: Text, line: number): number {
-  const from = text.lineStart(line)
-  return text.slice(from, Math.min(text.lineEnd(line), from + 256)).search(/\S/)
+  return linePrefix(text, line).search(/\S/)
 }

@@ -12,6 +12,7 @@ salp_protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+miette.workspace = true
 lsp-types.workspace = true
 salp_json.workspace = true
 salp_fs.workspace = true
@@ -24,7 +25,9 @@ flate2.workspace = true
 sha2.workspace = true
 semver = "1.0.28"
 tar = "0.4.47"
-oxc = { version = "0.164.0", default-features = false, features = ["ast_visit"] }
+oxc = { workspace = true, features = ["ast_visit"] }
+oxc_formatter.workspace = true
+oxc_formatter_core.workspace = true
 tsrs_ast = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_binder = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_core = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
