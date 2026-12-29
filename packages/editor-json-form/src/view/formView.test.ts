@@ -428,7 +428,167 @@ describe('choosing', () => {
   })
 })
 
+describe('choosing without typing', () => {
+  const KINDS = {
+    kind: { types: ['string' as const], options: [{ value: 'cow' }, { value: 'pig' }] }
+  }
+
+  it('leaves a value alone that is not in the list', () => {
+    open({ kind: 'my:own' }, { shape: KINDS })
+    view.go(0)
+    press('Enter')
+    press('Enter')
+    expect(value()).toEqual({ kind: 'my:own' })
+    expect(view.field.isOpen).toBe(false)
+    press('Enter')
+    type('')
+    press('Enter')
+    expect(value()).toEqual({ kind: '' })
+  })
+
+  it('keeps what somebody has chosen when more arrives', async () => {
+    const options = () => Promise.resolve([{ value: 'salp:bee' }])
+    open({ kind: 'my:own' }, { shape: KINDS, host: { options } })
+    view.go(0)
+    press('Enter')
+    press('ArrowDown')
+    await Promise.resolve()
+    press('Enter')
+    expect(value()).toEqual({ kind: 'cow' })
+  })
+
+  it('takes the input into the sheet of a phone, and gives it back', () => {
+    open({ kind: 'cow' }, { shape: KINDS })
+    view.setLayout(true, true)
+    view.go(0)
+    press('Enter')
+    expect(view.field.input.closest('.form-sheet')).not.toBeNull()
+    expect(document.activeElement).toBe(view.field.input)
+    type('pig')
+    press('Enter')
+    expect(value()).toEqual({ kind: 'pig' })
+    expect(view.field.input.parentElement).toBe(view.rowsElement)
+  })
+})
+
+describe('edits while something else happens', () => {
+  it('drags the number that a finger is on, also if a new setting comes before it', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    const shape = { g: { types: ['object' as const] } }
+    open({ g: {}, n: 500, w: 30 }, { shape, open: ['/g'] })
+    const inner = emptyFormSchema({
+      types: ['object'],
+      properties: [{ name: 'must', required: true, schema: emptyFormSchema({ types: ['string'] }) }]
+    })
+    const handle = view.form.placeAt(row('g')).handle
+    view.form.setModels([handle], [inner], document_.version)
+    view.flush()
+    view.go(row('g') + 1)
+    press('Enter')
+    type('new')
+    const target = line('w').children[1]!
+    const touch = { pointerType: 'touch' }
+    pointer(target, 'pointerdown', 100, 10, touch)
+    pointer(target, 'pointermove', 108, 10, touch)
+    pointer(target, 'pointerup', 108, 10, touch)
+    expect(value()).toEqual({ g: { must: 'new' }, n: 500, w: 32 })
+    vi.useRealTimers()
+  })
+
+  it('clicks what the pointer went down on', () => {
+    open({ a: 5, b5: false, c5: false })
+    view.form.setQuery('5')
+    view.go(0)
+    press('Enter')
+    type('6')
+    const target = line('b5').children[1]!
+    pointer(target, 'pointerdown', 100, 10)
+    view.field.finish(true)
+    view.flush()
+    click(target)
+    expect(value()).toEqual({ a: 6, b5: true, c5: false })
+  })
+
+  it('leaves the ends of lines alone', () => {
+    open({ text: 'a\r\nb' })
+    view.go(0)
+    press('Enter')
+    press('Enter')
+    expect(document_.version).toBe(0)
+    press('Enter')
+    type('a\nc')
+    press('Enter')
+    expect(value()).toEqual({ text: 'a\r\nc' })
+  })
+
+  it('goes on with a value that the search found by its old number', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    open({ a: 5, b: 1 })
+    view.form.setQuery('5')
+    view.go(0)
+    press('Enter')
+    press('ArrowUp')
+    press('ArrowUp')
+    expect(isTyping()).toBe(true)
+    press('Enter')
+    expect(value().a).toBe(7)
+    view.form.setQuery('7')
+    const target = line('a').children[1]!
+    pointer(target, 'pointerdown', 100, 10)
+    for (const x of [120, 140]) {
+      pointer(target, 'pointermove', x, 10)
+      vi.advanceTimersToNextFrame()
+    }
+    pointer(target, 'pointerup', 140, 10)
+    expect(value().a).toBe(17)
+    vi.useRealTimers()
+  })
+
+  it('gives the focus back, and no row the next key, if the value is gone', () => {
+    open()
+    view.go(row('health'))
+    press('Enter')
+    view.form.remove([view.form.tape.find('/health')])
+    expect(document.activeElement).toBe(view.element)
+    expect(view.form.active).toBe(NONE)
+  })
+
+  it('tells screen readers only about an element that shows the active row', () => {
+    open(Object.fromEntries(Array.from({ length: 500 }, (_, at) => [`key_${at}`, at])))
+    view.go(3)
+    view.flush()
+    expect(view.element.hasAttribute('aria-activedescendant')).toBe(true)
+    view.element.scrollTop = 6000
+    view.element.dispatchEvent(new Event('scroll'))
+    expect(view.element.hasAttribute('aria-activedescendant')).toBe(false)
+  })
+
+  it('offers fixes only where they can do something', () => {
+    open({ a: 1 })
+    const fixes = [{ title: 'Remove', edit: { kind: 'remove' as const, pointer: '/a' } }]
+    view.form.setIssues(new Map([['/a', [{ message: 'Bad', severity: 'error', fixes }]]]))
+    view.go(1)
+    expect(menuOf(view).flat()).toHaveLength(1)
+    view.form.isReadonly = true
+    view.refresh()
+    expect(menuOf(view)).toEqual([])
+    expect(view.rowsElement.textContent).not.toContain('Remove')
+  })
+})
+
 describe('a phone', () => {
+  it('goes back with a swipe on an empty page', () => {
+    open({ empty: {} })
+    view.setLayout(true, true)
+    view.enter(view.form.tape.find('/empty'))
+    Object.defineProperty(view.element, 'clientWidth', { value: 300 })
+    const touch = { pointerType: 'touch' }
+    pointer(view.element, 'pointerdown', 50, 10, touch)
+    pointer(view.element, 'pointermove', 250, 12, touch)
+    pointer(view.element, 'pointerup', 250, 12, touch)
+    expect(view.form.isAtTop).toBe(true)
+  })
+
   it('shows one group at a time', () => {
     open()
     view.setLayout(true, true)

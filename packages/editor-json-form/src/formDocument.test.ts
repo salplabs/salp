@@ -3,6 +3,7 @@ import { EditorDocument, singleSelection } from '@salpland/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { FormDocument, type FormOptions } from './formDocument'
 import { emptyFormSchema, type FormSchema } from './formSchema'
+import type { FormIssue } from './formValidation'
 import { ABSENT, PROBLEM } from './rows'
 
 const SOURCE = `{
@@ -576,5 +577,88 @@ describe('any order of edits', () => {
       }
       expect(view.selectedCount).toBe(selected)
     }
+  })
+})
+
+describe('a second look', () => {
+  const read = (document: EditorDocument) => JSON.parse(document.text.toString())
+  const select = (form: FormDocument, ...pointers: string[]) => {
+    for (const pointer of pointers) form.setSelected(form.tape.find(pointer), true)
+  }
+
+  it('edits a value although the group around it is selected too', () => {
+    const { document, form: it } = form({ g: { a: 1, b: 2, o: {} }, c: 3, p: {} })
+    select(it, '/g', '/g/a', '/g/b', '/c')
+    it.commit(row(it, '/g/a'), 9)
+    expect(read(document)).toEqual({ g: { a: 9, b: 9, o: {} }, c: 9, p: {} })
+    it.clearSelection()
+    select(it, '/g', '/g/o', '/p')
+    it.commit(row(it, '/g/o'), '')
+    expect(read(document)).toEqual({ g: { a: 9, b: 9, o: '' }, c: 9, p: '' })
+  })
+
+  it('writes a part only into lists of the same kind', () => {
+    const { document, form: it } = form({ a: [1, 2, 3], b: [4, 5, 6], c: ['x', 'y', 'z'] })
+    select(it, '/a', '/b', '/c')
+    it.commitPart(row(it, '/a'), 0, 9)
+    expect(read(document)).toEqual({ a: [9, 2, 3], b: [9, 5, 6], c: ['x', 'y', 'z'] })
+  })
+
+  it('stays with its root', () => {
+    const { document, form: it } = form({ l: [{ a: 1 }, { a: 2 }] }, { root: '/l/1' })
+    const at = document.text.toString().indexOf('{', 1)
+    document.edit({ changes: [{ from: at, to: at, insert: document.text.create('{"a":0},') }] })
+    it.commit(0, 99)
+    expect(read(document)).toEqual({ l: [{ a: 0 }, { a: 1 }, { a: 99 }] })
+    const whole = new FormDocument(document)
+    whole.remove([whole.tape.find('/l/2')])
+    whole.edit({ kind: 'append', pointer: '/l', value: { a: 5 } })
+    expect(it.rows.count).toBe(0)
+  })
+
+  it('selects alike only inside of its root', () => {
+    const groups = { g1: { hp: { value: 1 } }, g2: { hp: { value: 2 } } }
+    const { document, form: it } = form(groups, { root: '/g1' })
+    const entry = it.tape.find('/g1/hp/value')
+    it.reveal(entry)
+    it.selectAlike(entry)
+    it.commit(row(it, '/g1/hp/value'), 9)
+    expect(read(document)).toEqual({ g1: { hp: { value: 9 } }, g2: { hp: { value: 2 } } })
+  })
+
+  it('comes back to its page, and keeps the search when it becomes a tree', () => {
+    const { form: it } = form({ g: { a: { b: 5 } } }, { page: '/g/a', open: [] })
+    it.setPaged(true)
+    expect(it.pagePointer).toBe('/g/a')
+    it.setQuery('5')
+    it.setPaged(false)
+    expect(it.query).toBe('5')
+    it.setPaged(true)
+    it.setQuery('')
+    it.setPaged(false)
+    expect(lines(it)).toEqual(['G', ' A', '  B'])
+  })
+
+  it('fixes the value that has the problem, wherever it went', () => {
+    const { document, form: it } = form({ list: ['bad', 'worse', 'good', 'other'] })
+    const issue = (pointer: string): [string, FormIssue[]] => {
+      const fixes = [{ title: 'Remove', edit: { kind: 'remove' as const, pointer } }]
+      return [pointer, [{ message: pointer, severity: 'error', fixes }]]
+    }
+    it.setIssues(new Map([issue('/list/0'), issue('/list/1')]))
+    it.moveTo(it.tape.find('/list/0'), 2)
+    expect(it.problems.map(({ message }) => message)).toEqual(['/list/1', '/list/0'])
+    const problem = row(it, '/list/2') + 1
+    it.fix(problem, it.fixesOf(problem)[0]!)
+    expect(read(document).list).toEqual(['worse', 'good', 'other'])
+    expect(it.problems).toHaveLength(1)
+  })
+
+  it('pastes a simple value into a missing setting', () => {
+    const { document, form: it } = form({})
+    setModel(it, '', schema({ name: { types: ['string'], required: true } }))
+    it.activate(0)
+    expect(it.paste('Cow')).toBe(true)
+    expect(read(document)).toEqual({ name: 'Cow' })
   })
 })

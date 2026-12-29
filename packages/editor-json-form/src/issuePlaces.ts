@@ -1,13 +1,19 @@
 import { ARRAY, type Tape } from '@salpland/json-source/tape'
 import type { FormIssue } from './formValidation'
 
+/** A problem, and the pointer that it was reported for. */
+export interface FoundIssue {
+  readonly issue: FormIssue
+  readonly pointer: string
+}
+
 /** Problems by the names that lead to them. */
 interface Place {
-  readonly issues: FormIssue[]
+  readonly issues: FoundIssue[]
   readonly members: Map<string, Place>
 }
 
-type Found = (entry: number, issue: FormIssue) => void
+type Found = (entry: number, found: FoundIssue) => void
 
 const place = (): Place => ({ issues: [], members: new Map() })
 
@@ -29,7 +35,7 @@ export function findIssues(
       if (!inner) at.members.set(name, (inner = place()))
       at = inner
     }
-    at.issues.push(...own)
+    for (const issue of own) at.issues.push({ issue, pointer })
   }
   visit(tape, root, 0, found)
 }

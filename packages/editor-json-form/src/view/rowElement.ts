@@ -108,7 +108,7 @@ export class RowElement {
     if (kind === PROBLEM) {
       const issue = form.problems[rows.detail[row]!]!
       label = issue.message.replaceAll('`', '')
-      text = issue.fixes?.[0]?.title.replaceAll('`', '') ?? ''
+      text = form.fixesOf(row)[0]?.title.replaceAll('`', '') ?? ''
       classes += issue.severity === 'error' ? ' form-problem' : ' form-problem form-warning'
       if (!text) classes += ' form-alone'
     } else {

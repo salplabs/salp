@@ -13,7 +13,7 @@ export interface PickerQuestion {
   /** Where the list goes. A sheet at the bottom of a phone doesn't need it. */
   readonly anchor: DOMRect
   readonly isSheet: boolean
-  /** The field that somebody types into. Without one, the picker brings its own. */
+  /** The field that somebody types into. A sheet takes it in, and without one, there is another. */
   readonly field?: HTMLTextAreaElement
   /** Says why a text that is none of the items can't be used, or null if it can. */
   checkOther?(text: string): string | null
@@ -51,6 +51,8 @@ export class Picker {
   private matches: number[] = []
   private index = -1
   private query = ''
+  private isTyped = false
+  private isMoved = false
   private rowHeight = 28
 
   constructor(parent: HTMLElement) {
@@ -100,10 +102,18 @@ export class Picker {
   open(question: PickerQuestion, items: readonly PickerItem[], query = ''): void {
     this.question = question
     this.isOpen = true
+    this.isTyped = !!query
+    this.isMoved = false
     const { element, input } = this
     element.classList.toggle('form-sheet', question.isSheet)
     this.rowHeight = question.isSheet ? 46 : 28
     input.hidden = !!question.field
+    if (question.isSheet && question.field) {
+      // The sheet covers its row.
+      element.dataset.label = question.label
+      question.field.hidden = false
+      element.prepend(question.field)
+    } else delete element.dataset.label
     input.value = ''
     input.placeholder = question.label
     input.setAttribute('aria-label', question.label)
@@ -120,10 +130,16 @@ export class Picker {
     this.items = items
     this.labels = items.map(({ label }) => label.toLowerCase())
     this.details = items.map(({ detail }) => detail?.toLowerCase() ?? '')
-    this.search(query, chosen)
+    this.find(query, chosen)
   }
 
-  search(text: string, chosen?: PickerItem): void {
+  /** Somebody has typed something. */
+  search(text: string): void {
+    this.isTyped = true
+    this.find(text)
+  }
+
+  private find(text: string, chosen?: PickerItem): void {
     this.query = text
     const query = text.trim().toLowerCase()
     const { labels, details } = this
@@ -149,8 +165,9 @@ export class Picker {
     this.place()
   }
 
-  /** Points at an item without a search, such as the current value. */
+  /** Points at the current value, as long as nobody has looked for another. */
   point(value: unknown): void {
+    if (this.isTyped || this.isMoved) return
     this.index = this.matches.findIndex(at => this.items[at]!.value === value)
     this.show()
   }
@@ -182,6 +199,7 @@ export class Picker {
       default:
         return false
     }
+    this.isMoved = true
     this.show()
     return true
   }
@@ -192,6 +210,7 @@ export class Picker {
     const item = this.items[this.matches[this.index]!] ?? null
     const text = this.query.trim()
     if (!item) {
+      if (!this.isTyped) return this.cancel()
       const problem = question.checkOther ? question.checkOther(text) : 'Choose one of the list.'
       if (problem !== null) {
         this.note.textContent = problem

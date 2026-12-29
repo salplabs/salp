@@ -3,7 +3,7 @@ import { NONE } from '@salpland/json-source/tape'
 import { CHOICE, CODE, fitted, LIST, NOTHING, NUMBER, rangeOf, TOGGLE, VECTOR } from '../control'
 import type { Place } from '../formDocument'
 import type { FormOption } from '../formSchema'
-import { jsonEqual, starterValue } from '../formValues'
+import { starterValue } from '../formValues'
 import { ABSENT, FIELD } from '../rows'
 import type { FormView } from './formView'
 import type { PickerItem } from './picker'
@@ -16,6 +16,8 @@ export interface CodeField {
 }
 
 const wordOf = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value))
+
+const withoutReturns = (text: string) => text.replace(/\r\n?/g, '\n')
 
 /** The only input of a form. It moves to the value that somebody edits. */
 export class Field {
@@ -35,6 +37,8 @@ export class Field {
   private readonly color: HTMLInputElement
   private group = Symbol()
   private before = ''
+  /** Its lines end the way they do on Windows, which no input keeps. */
+  private hasReturns = false
   private request = 0
 
   constructor(private readonly view: FormView) {
@@ -60,7 +64,7 @@ export class Field {
     })
     this.input.addEventListener('blur', () => this.finish(true))
     this.input.addEventListener('keydown', event => {
-      this.onKey(event)
+      if (this.isOpen) this.onKey(event)
       event.stopPropagation()
     })
     this.codeSlot.addEventListener('focusout', event => {
@@ -103,7 +107,9 @@ export class Field {
       : control === VECTOR
         ? tape.value(rows.entry[row]! + 1 + part)
         : form.value(row)
-    this.before = value === undefined || value === null ? '' : wordOf(value)
+    const word = value === undefined || value === null ? '' : wordOf(value)
+    this.before = withoutReturns(word)
+    this.hasReturns = word !== this.before
     if (control === CODE && view.host.openCode && text === undefined) {
       this.codeSlot.hidden = false
       this.place()
@@ -124,8 +130,9 @@ export class Field {
     input.enterKeyHint = 'done'
     input.placeholder = isAbsent && schema?.default !== undefined ? wordOf(schema.default) : ''
     input.setAttribute('aria-label', form.label(row))
-    this.reveal(text ?? this.before, text === undefined)
+    // A sheet takes the input in, so it has to be open before there is something to type into.
     if (control === CHOICE) this.choose(row, text)
+    this.reveal(text ?? this.before, text === undefined)
     return true
   }
 
@@ -143,6 +150,8 @@ export class Field {
     color.style.transform = `translateY(${row * view.rowHeight}px)`
     const group = Symbol()
     const at = form.placeAt(row)
+    form.held = at.handle
+    color.onchange = () => (form.held = NONE)
     color.oninput = () => {
       const row = form.rowAt(at)
       if (row !== NONE) form.commit(row, `#${opacity}${color.value.slice(1)}`, group)
@@ -169,6 +178,7 @@ export class Field {
     view.show(row)
     this.row = row
     this.at = view.form.placeAt(row)
+    view.form.held = this.at.name === null ? this.at.handle : NONE
     this.isName = isName
     this.group = Symbol()
     this.written = NONE
@@ -211,8 +221,15 @@ export class Field {
     const isKnown = row !== NONE && (this.isName || form.control(row) > TOGGLE)
     const isPart = !this.isName && this.control === VECTOR
     if (!isKnown || (isPart && form.control(row) !== VECTOR)) {
+      const { activeElement } = this.input.ownerDocument
+      const hasFocus = activeElement === this.input || this.codeSlot.contains(activeElement)
       this.close()
       this.endSteps()
+      // The next key must not do something to the row that has taken its place.
+      if (hasFocus) {
+        this.view.activate(NONE)
+        this.view.focus()
+      }
     } else {
       this.row = row
       this.place()
@@ -247,7 +264,7 @@ export class Field {
           if (item) {
             const { row } = this
             this.close()
-            if (!jsonEqual(item.value, now)) form.commit(row, item.value, this.group)
+            form.commit(row, item.value, this.group)
           } else {
             this.input.value = typed
             this.finish(true)
@@ -262,7 +279,7 @@ export class Field {
       items,
       text ?? ''
     )
-    if (text === undefined) picker.point(now)
+    picker.point(now)
     if (form.rows.kind[row] === ABSENT || !host.options) return
     void host.options(form.rows.entry[row]!).then(options => {
       if (request !== this.request || !picker.isOpen) return
@@ -270,7 +287,7 @@ export class Field {
       for (const option of options) isNew = add(option) || isNew
       if (!isNew) return
       picker.setItems([...items])
-      if (this.input.value === this.before) picker.point(now)
+      picker.point(now)
     })
   }
 
@@ -319,7 +336,7 @@ export class Field {
   }
 
   private get text(): string {
-    return this.code ? this.code.text : this.input.value
+    return withoutReturns(this.code ? this.code.text : this.input.value)
   }
 
   /** What the text means, or undefined if it means nothing. */
@@ -335,7 +352,7 @@ export class Field {
       if (option) return option.value
       if (form.typeOf(row) === 'number') return evaluateNumberExpression(text) ?? undefined
     }
-    return text
+    return this.hasReturns ? text.replaceAll('\n', '\r\n') : text
   }
 
   private check(): boolean {
@@ -398,8 +415,10 @@ export class Field {
     this.request++
     this.row = NONE
     this.at = null
+    this.view.form.held = NONE
     this.view.picker.close()
     this.input.hidden = true
+    if (this.input.parentElement !== this.view.rowsElement) this.view.rowsElement.append(this.input)
     this.code?.dispose()
     this.code = null
     this.codeSlot.hidden = true

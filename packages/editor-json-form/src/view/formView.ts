@@ -83,6 +83,8 @@ export class FormView {
   private last = -1
   private listed = -1
   private toolsRow = NONE
+  /** The element that screen readers are told about. */
+  private described = NONE
   /** Where a selection with the shift key starts. */
   private anchor = NONE
 
@@ -247,10 +249,12 @@ export class FormView {
     }
     for (const line of pool) if (line.row < first || line.row > last) line.hide()
     this.drawPins(isFresh)
-    if (isFresh || stale.length) {
-      const active = form.active >= first && form.active <= last ? form.active : NONE
-      if (active === NONE) element.removeAttribute('aria-activedescendant')
-      else element.setAttribute('aria-activedescendant', `${id}-${active % pool.length}`)
+    const { active } = form
+    const described = active >= first && active <= last ? active % pool.length : NONE
+    if (described !== this.described) {
+      this.described = described
+      if (described === NONE) element.removeAttribute('aria-activedescendant')
+      else element.setAttribute('aria-activedescendant', `${id}-${described}`)
     }
     if (isFresh || first !== this.first || last !== this.last) {
       this.first = first
@@ -353,12 +357,6 @@ export class FormView {
     if (line?.row !== row) return
     const init = { bubbles: true, cancelable: true, button: 2, clientX, clientY }
     line.element.dispatchEvent(new PointerEvent('contextmenu', init))
-  }
-
-  /** The row at a height on the screen, for gestures that go beyond where they started. */
-  rowAt(y: number): number {
-    const top = this.rowsElement.getBoundingClientRect().top
-    return Math.floor((y - top) / this.rowHeight)
   }
 
   /** Scrolls as little as possible, and never leaves a row below the groups at the top. */
@@ -699,11 +697,10 @@ export class FormView {
     this.host.moved?.()
   }
 
-  /** What a click does, which is the same for a finger. */
-  click(event: MouseEvent): void {
+  /** What a click on a row does, which is the same for a finger. */
+  click(event: MouseEvent, row: number): void {
     const { form } = this
     const { target } = event
-    const row = this.rowOf(target)
     if (row === NONE) return
     if (this.isPin(target)) {
       this.activate(row)

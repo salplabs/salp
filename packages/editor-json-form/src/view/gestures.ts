@@ -32,6 +32,8 @@ export class Gestures {
   private frame = 0
   private latest: PointerEvent | null = null
   private hasDragged = false
+  /** The row that a click is for, and the element that it was on. */
+  private pressed: { readonly at: Place; readonly element: Element } | null = null
   private readonly drop: HTMLElement
   private readonly divider: HTMLElement
 
@@ -51,13 +53,22 @@ export class Gestures {
     element.addEventListener('click', event => {
       if (view.isField(event.target)) return
       if (this.hasDragged) this.hasDragged = false
-      else view.click(event)
+      else this.click(event)
     })
   }
 
   dispose(): void {
     clearTimeout(this.hold)
     cancelAnimationFrame(this.frame)
+  }
+
+  /** What the pointer went down on counts, even if an edit has moved it since then. */
+  private click(event: MouseEvent): void {
+    const { view, pressed } = this
+    this.pressed = null
+    const element = rowElementOf(event)
+    const isSame = !!pressed && pressed.element === element
+    view.click(event, isSame ? view.form.rowAt(pressed.at) : view.rowOf(element))
   }
 
   private readonly onDown = (event: PointerEvent): void => {
@@ -76,6 +87,7 @@ export class Gestures {
     }
     const row = view.isPin(target) ? NONE : view.rowOf(target)
     this.at = row === NONE ? null : view.form.placeAt(row)
+    this.pressed = this.at && { at: this.at, element: rowElementOf(event)! }
     this.isValue = !!target.closest('.form-value')
     this.isPrecise = event.pointerType !== 'touch'
     this.part = Number(target.closest<HTMLElement>('[data-part]')?.dataset.part ?? 0)
@@ -126,28 +138,35 @@ export class Gestures {
   private begin(event: PointerEvent, isSideways: boolean): Drag | null {
     const { view, row, isValue } = this
     const { form } = view
-    const { rows } = form
-    if (row === NONE || rows.kind[row] !== FIELD) return null
-    const entry = rows.entry[row]!
-    const control = form.control(row)
-    const isNumber = control === NUMBER || control === VECTOR
-    if (isSideways && isValue && isNumber && form.isEditable(row)) {
+    const isField = row !== NONE && form.rows.kind[row] === FIELD
+    if (isSideways && isValue && isField && isNumber(form.control(row)) && form.isEditable(row)) {
       view.field.finish(true)
+      // What was typed can have moved it.
+      const { row } = this
+      if (row === NONE) return null
       view.activate(row, true)
+      form.held = this.at!.handle
+      const entry = form.rows.entry[row]!
+      const control = form.control(row)
       const start = Number(form.tape.value(control === VECTOR ? entry + 1 + this.part : entry))
       const { part } = this
       view.host.gesture?.('start')
       return { kind: 'number', part, start, group: Symbol(), last: start }
     }
     if (!this.isPrecise) {
-      const element = (event.target as HTMLElement).closest<HTMLElement>('.form-row')
-      const canSwipe = isSideways && element && (form.isRemovable(entry) || !form.isAtTop)
-      return canSwipe ? { kind: 'swipe', element, by: 0 } : null
+      if (!isSideways || !(this.canRemove(row) || !form.isAtTop)) return null
+      return { kind: 'swipe', element: rowElementOf(event) ?? view.rowsElement, by: 0 }
     }
-    if (isSideways || isValue || form.query || !form.isRemovable(entry)) return null
+    if (isSideways || isValue || form.query || !this.canRemove(row)) return null
     view.field.finish(true)
     view.activate(row)
     return { kind: 'move', to: NONE }
+  }
+
+  private canRemove(row: number): boolean {
+    const { form } = this.view
+    const { kind, entry } = form.rows
+    return row !== NONE && kind[row] === FIELD && form.isRemovable(entry[row]!)
   }
 
   private follow(): void {
@@ -161,11 +180,10 @@ export class Gestures {
       return
     }
     const { row } = this
-    const isNumber = row !== NONE && [NUMBER, VECTOR].includes(form.control(row))
     // It was removed, or its element shows something else.
     const isGone =
-      row === NONE ||
-      (drag.kind === 'number' && !isNumber) ||
+      (row === NONE && !!this.at) ||
+      (drag.kind === 'number' && !isNumber(form.control(row))) ||
       (drag.kind === 'swipe' && view.rowOf(drag.element) !== row)
     if (isGone) {
       this.reset()
@@ -189,9 +207,8 @@ export class Gestures {
         break
       }
       case 'swipe': {
-        const { rows } = form
         const by = latest.clientX - this.x
-        const isAllowed = by < 0 ? form.isRemovable(rows.entry[row]!) : !form.isAtTop
+        const isAllowed = by < 0 ? this.canRemove(row) : !form.isAtTop
         drag.by = isAllowed ? by : by / 8
         const { style } = drag.element
         style.translate = `${drag.by}px 0`
@@ -233,7 +250,7 @@ export class Gestures {
       place++
     }
     // Its own place becomes free, so everything behind it moves up.
-    if (drag.to > form.placeOf(rows.entry[dragged]!)) drag.to--
+    if (drag.to > tape.indexOf(rows.entry[dragged]!)) drag.to--
     this.drop.hidden = line === NONE
     this.drop.style.transform = `translateY(${line * rowHeight}px)`
   }
@@ -253,7 +270,7 @@ export class Gestures {
     else if (drag?.kind === 'swipe') {
       if (Math.abs(drag.by) < view.element.clientWidth * SWIPE) return
       if (drag.by > 0) view.leave()
-      else form.remove([form.rows.entry[row]!])
+      else if (this.canRemove(row)) form.remove([form.rows.entry[row]!])
     }
   }
 
@@ -264,7 +281,10 @@ export class Gestures {
 
   private reset(): void {
     const { drag } = this
-    if (drag?.kind === 'number') this.view.host.gesture?.('end')
+    if (drag?.kind === 'number') {
+      this.view.form.held = NONE
+      this.view.host.gesture?.('end')
+    }
     if (drag?.kind === 'swipe') drag.element.style.translate = drag.element.style.opacity = ''
     clearTimeout(this.hold)
     cancelAnimationFrame(this.frame)
@@ -274,6 +294,10 @@ export class Gestures {
     this.drop.hidden = true
   }
 }
+
+const isNumber = (control: number) => control === NUMBER || control === VECTOR
+const rowElementOf = ({ target }: Event) =>
+  (target as HTMLElement).closest<HTMLElement>('.form-row')
 
 const snapped = (value: number, step: number) => Math.round(value / step) * step
 

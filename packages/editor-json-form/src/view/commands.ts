@@ -140,8 +140,8 @@ export function use(view: FormView, row: number, part = 0, isSwatch = false): vo
   const { form } = view
   const { rows } = form
   if (rows.kind[row] === PROBLEM) {
-    const fix = form.problems[rows.detail[row]!]?.fixes?.[0]
-    if (fix) form.edit(fix.edit)
+    const [fix] = form.fixesOf(row)
+    if (fix) form.fix(row, fix)
     return
   }
   const control = form.control(row)
@@ -193,15 +193,22 @@ export function menuOf(view: FormView): FormMenuItem[][] {
     canRun(view, id)
       ? [{ id, label, icon, command: id, isDanger, run: () => void run(view, id) }]
       : []
-  if (rows.kind[active] === PROBLEM)
-    return [
-      (form.problems[rows.detail[active]!]?.fixes ?? []).map((fix, index) => ({
-        id: `fix-${index}`,
-        label: fix.title.replaceAll('`', ''),
-        icon: 'wand-sparkles',
-        run: () => void form.edit(fix.edit)
-      }))
-    ]
+  // The menu can stay open while somebody else edits the file.
+  const place = form.placeAt(active)
+  const here = () => form.entryOf(place.handle)
+  if (rows.kind[active] === PROBLEM) {
+    const fixes = form.fixesOf(active).map(({ title }, index) => ({
+      id: `fix-${index}`,
+      label: title.replaceAll('`', ''),
+      icon: 'wand-sparkles',
+      run: () => {
+        const row = form.rowAt(place)
+        const fix = form.fixesOf(row).find(fix => fix.title === title)
+        if (fix) form.fix(row, fix)
+      }
+    }))
+    return fixes.length ? [fixes] : []
+  }
   const entry = rows.entry[active]!
   const isField = rows.kind[active] === FIELD
   const isGroup = isField && tape.kind(entry) <= ARRAY
@@ -228,7 +235,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
                     id: 'copyName',
                     label: 'Copy key',
                     icon: 'key-round',
-                    run: () => view.host.copy?.(tape.keyText(entry))
+                    run: () => view.host.copy?.(form.nameOf(form.active))
                   }
                 ]
               : [])
@@ -242,13 +249,13 @@ export function menuOf(view: FormView): FormMenuItem[][] {
             id: 'openAll',
             label: 'Open everything inside',
             icon: 'unfold-vertical',
-            run: () => form.setOpen(entry, true, true)
+            run: () => form.setOpen(here(), true, true)
           },
           {
             id: 'closeAll',
             label: 'Close everything inside',
             icon: 'fold-vertical',
-            run: () => form.setOpen(entry, false, true)
+            run: () => form.setOpen(here(), false, true)
           }
         ]
       : [],

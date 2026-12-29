@@ -4,7 +4,7 @@ const STYLE = `
  overscroll-behavior:contain;overflow-anchor:none;font-size:12px;color:var(--salp-text);
  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 .form-fitted{background:none;height:auto;max-height:100%;flex:0 1 auto}
-.form-touch{--form-row:52px;font-size:15px}
+.form-touch{--form-row:52px;font-size:15px;touch-action:pan-y}
 .form-rows{position:relative;contain:layout style;touch-action:pan-y}
 .form-pins{position:sticky;top:0;height:0;z-index:2}
 .form-row{position:absolute;top:0;left:0;right:0;height:var(--form-row);line-height:var(--form-row);
@@ -114,6 +114,8 @@ const STYLE = `
 .form-picker>p:empty{display:none}
 .form-sheet{--picker-row:46px;left:0;right:0;width:100%;max-width:none;font-size:16px;border-radius:14px 14px 0 0;border-width:1px 0 0;padding:10px}
 .form-sheet>input{height:44px;font-size:16px}
+.form-sheet[data-label]::before{content:attr(data-label);display:block;padding:0 8px 8px;font-size:14px;font-weight:500}
+.form .form-sheet>.form-field{position:static;width:100%;transform:none!important;margin-bottom:6px}
 `
 
 const styled = new WeakSet<Document>()
