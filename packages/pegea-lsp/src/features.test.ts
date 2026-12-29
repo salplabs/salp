@@ -21,6 +21,7 @@ import cases from '../../../crates/json/src/fuzzy_cases.json'
 import { LanguageClient, type AttachOptions, type LanguageHost } from '.'
 import { matchOffsets, matchScore } from './matching'
 import { Popup } from './popup'
+import { SignatureHelp } from './signature'
 import { TestServer } from './testServer'
 
 beforeAll(() => {
@@ -537,6 +538,110 @@ it('puts what the application knows around what the server says', async () => {
   ])
   expect(popup.querySelector('h3')!.nextElementSibling).toBe(media)
   expect(popup.textContent).not.toContain('Not needed')
+})
+
+it('mounts only the current hover and releases every part on hide and disposal', async () => {
+  const cleanup = vi.fn()
+  const mount = vi.fn(() => cleanup)
+  const { features, server } = await open('x', {
+    capabilities: { hoverProvider: false },
+    sections: () => [
+      { from: 0, to: 1, mount },
+      { from: 0, to: 1, mount }
+    ]
+  })
+  const pending = features.hover.showAt(0)
+  features.hover.hide()
+  await pending
+  expect(mount).not.toHaveBeenCalled()
+
+  await features.hover.showAt(0)
+  expect(mount).toHaveBeenCalledTimes(2)
+  features.hover.hide()
+  features.hover.hide()
+  expect(cleanup).toHaveBeenCalledTimes(2)
+  await features.hover.showAt(0)
+  features.dispose()
+  expect(cleanup).toHaveBeenCalledTimes(4)
+  expect(document.querySelector('.salp-hover')).toBeNull()
+  expect(server.methods().at(-1)).toBe('textDocument/didClose')
+})
+
+it('shows plain signatures and switches between parameter and signature documentation', async () => {
+  const { features, server, press } = await open('call(')
+  features.signature.open()
+  server.answer('textDocument/signatureHelp', {
+    signatures: [
+      {
+        label: 'call(a, b)',
+        parameters: [{ label: 'a' }, { label: [8, 9], documentation: 'Second' }],
+        documentation: 'Both'
+      },
+      {
+        label: 'call(name)',
+        activeParameter: 0,
+        parameters: [{ label: 'name' }],
+        documentation: 'By name'
+      }
+    ],
+    activeParameter: 1
+  })
+  await vi.waitFor(() => expect(document.querySelector('.salp-signature')).not.toBeNull())
+  const popup = document.querySelector<HTMLElement>('.salp-signature')!
+  expect(popup.firstElementChild!.textContent).toBe('1/2 call(a, b)')
+  expect(popup.querySelector('strong')!.textContent).toBe('b')
+  expect(popup.querySelector('.salp-doc')!.textContent?.trim()).toBe('Second')
+  expect(press('ArrowDown', { altKey: true })).toBe(true)
+  await vi.waitFor(() => expect(popup.firstElementChild!.textContent).toBe('2/2 call(name)'))
+  expect(popup.querySelector('strong')!.textContent).toBe('name')
+  expect(popup.querySelector('.salp-doc')!.textContent?.trim()).toBe('By name')
+  expect(press('Escape')).toBe(true)
+  expect(popup.hidden).toBe(true)
+  features.dispose()
+})
+
+it('ignores a signature for the old caret while waiting to ask again', async () => {
+  const { features, server, model } = await open('call(')
+  features.signature.open()
+  model.select(singleSelection(1))
+  server.answer('textDocument/signatureHelp', { signatures: [{ label: 'old()' }] })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(document.querySelector('.salp-signature')).toBeNull()
+  await vi.advanceTimersByTimeAsync(30)
+  expect(server.last('textDocument/signatureHelp').position.character).toBe(1)
+  server.answer('textDocument/signatureHelp', { signatures: [{ label: 'new()' }] })
+  await vi.waitFor(() =>
+    expect(document.querySelector('.salp-signature')?.textContent).toBe('new()')
+  )
+  features.dispose()
+})
+
+it('disposes replaced signatures and never mounts late documentation after cycling or closing', async () => {
+  const { features, server, view, client } = await open('call(')
+  let finish!: (element: HTMLElement) => void
+  const pending = new Promise<HTMLElement>(resolve => {
+    finish = resolve
+  })
+  const cleanup = vi.fn()
+  const mount = vi.fn(() => cleanup)
+  const signature = new SignatureHelp(view, features.file, client.connection, () => pending, mount)
+  signature.open()
+  server.answer('textDocument/signatureHelp', {
+    signatures: [{ label: 'call(a)' }, { label: 'call(b)', documentation: 'Slow' }]
+  })
+  await vi.waitFor(() => expect(mount).toHaveBeenCalledOnce())
+  const next = () =>
+    signature.onKey(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true }))
+  next()
+  next()
+  await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2))
+  expect(cleanup).toHaveBeenCalledOnce()
+  next()
+  signature.dispose()
+  finish(document.createElement('p'))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(mount).toHaveBeenCalledTimes(2)
+  expect(cleanup).toHaveBeenCalledTimes(2)
 })
 
 it('stays at the pointer if the server names another place', async () => {

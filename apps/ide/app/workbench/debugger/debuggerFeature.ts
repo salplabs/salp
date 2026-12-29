@@ -10,6 +10,7 @@ import {
   paintOf
 } from '@salpland/pegea'
 import type { HoverSection } from '@salpland/pegea-lsp'
+import { renderPausedValue } from '../../../solid/editor/EditorPopups'
 import type { EditorFeature } from '../codeEditor/types'
 import type { ScriptDebugger } from './scriptDebugger'
 
@@ -18,10 +19,7 @@ const CSS_TEXT = `
   --salp-code-breakpoint:#e5484d;--salp-code-breakpoint-inactive:#8b8d98;
   --salp-code-breakpoint-hint:rgb(229 72 77/.35);--salp-code-paused:#f5b83d;--salp-code-paused-line:rgb(245 184 61/.16)
 }
-.salp-debugger-value{display:flex;align-items:baseline;gap:6px;font-family:var(--font-mono,ui-monospace,monospace);max-width:480px}
-.salp-debugger-value span:nth-child(1){opacity:.7}
-.salp-debugger-value span:nth-child(2){white-space:pre-wrap;word-break:break-word;color:var(--salp-info)}
-.salp-debugger-value span:nth-child(3){opacity:.5;font-size:11px}`
+`
 
 const PAUSED = defineColor('paused')
 const HINT = paintOf(defineColor('breakpoint-hint'))
@@ -201,24 +199,33 @@ export const debuggerFeature =
       )
     }
 
+    let dismissValue: (() => void) | undefined
     const explain = async (position: number): Promise<HoverSection | null> => {
       if (!isPausedHere()) return null
       const { text } = document
       const { from, to } = text.line(text.lineAt(position))
       const target = expressionAt(text.slice(from, to), position - from)
       if (!target) return null
+      const inspection = session.inspectionVersion()
+      const current = () =>
+        !isStopped && isPausedHere() && session.inspectionVersion() === inspection
       const frame = session.selectedFrame()?.id
       const result = await session.evaluate(target.expression, frame, 'hover').catch(() => null)
-      if (!result || !isPausedHere()) return null
-      const element = window.document.createElement('div')
-      element.className = 'salp-debugger-value'
-      for (const part of [target.expression, result.value, result.type]) {
-        if (part === undefined) continue
-        const span = window.document.createElement('span')
-        span.textContent = part
-        element.append(span)
+      if (!result || !current()) return null
+      return {
+        from: from + target.from,
+        to: from + target.to,
+        mount(element, hide) {
+          // A server explanation may have taken longer than the evaluation.
+          if (!current()) return null
+          const dispose = renderPausedValue(element, target.expression, result.value, result.type)
+          dismissValue = hide
+          return () => {
+            dismissValue = undefined
+            dispose()
+          }
+        }
       }
-      return { from: from + target.from, to: from + target.to, element }
     }
 
     const { gutterHint } = view
@@ -247,6 +254,10 @@ export const debuggerFeature =
           ],
           () => untrack(show)
         )
+        createEffect(
+          () => isPausedHere() && session.inspectionVersion(),
+          () => dismissValue?.()
+        )
         createEffect(pausedLine, line => {
           const { text } = document
           if (line && line <= text.lines) view.reveal(text.lineStart(line - 1))
@@ -256,6 +267,7 @@ export const debuggerFeature =
     ]
     return () => {
       isStopped = true
+      dismissValue?.()
       for (const cleanup of cleanups) cleanup()
       hovers.delete(explain)
       view.canvas.removeEventListener('pointermove', onPointer)

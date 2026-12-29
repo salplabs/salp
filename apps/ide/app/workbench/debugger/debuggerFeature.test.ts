@@ -32,6 +32,7 @@ function openScript(debug: ReturnType<typeof createScriptDebugger>, path: string
     }))
   }
   return {
+    view,
     edited,
     has: (text: string, color: string) =>
       boxes().some(box => box.text === text && box.color.includes(`-${color})`))
@@ -170,6 +171,58 @@ describe('debugger gutter', () => {
 })
 
 describe('hover expressions', () => {
+  it('shows a paused value without a server and drops values from a previous frame', async () => {
+    const mc = fakeMinecraft()
+    const path = 'BP/scripts/main.js'
+    const debug = createScriptDebugger(mc.send, vi.fn().mockResolvedValue(path), context)
+    const { view } = openScript(debug, path, 'world.name')
+    await startRunning(debug)
+    mc.push({ type: 'StoppedEvent', reason: 'breakpoint', thread: 1 })
+    await vi.advanceTimersByTimeAsync(1600)
+    const select = async (id: number) => {
+      debug.applyState({
+        sourcePath: path,
+        selectedFrame: { id, name: 'main', filename: path, line: 1, column: 1 }
+      })
+      await whenSettled()
+    }
+    await select(1)
+    const evaluate = vi
+      .spyOn(debug, 'evaluate')
+      .mockResolvedValue({ value: '<img>\nplain', type: 'string', reference: undefined })
+    vi.spyOn(view, 'positionAt').mockReturnValue(8)
+    vi.spyOn(view, 'gutterPartAt').mockReturnValue(undefined)
+    const hover = async () => {
+      const move = new MouseEvent('pointermove')
+      Object.defineProperty(move, 'timeStamp', { value: performance.now() })
+      view.canvas.dispatchEvent(move)
+      await vi.advanceTimersByTimeAsync(350)
+    }
+    await hover()
+    expect(evaluate).toHaveBeenCalledWith('world.name', 1, 'hover')
+    const popup = document.querySelector<HTMLElement>('.salp-hover')!
+    expect(popup.textContent).toContain('world.name')
+    expect(popup.textContent).toContain('<img>\nplain')
+    expect(popup.querySelector('img')).toBeNull()
+    expect(popup.querySelector('.salp-badge')!.textContent).toBe('string')
+    await select(2)
+    expect(popup.hidden).toBe(true)
+    expect(popup.childElementCount).toBe(0)
+    let finish!: () => void
+    evaluate.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ value: 'late', type: undefined, reference: undefined })
+        })
+    )
+    await hover()
+    await select(3)
+    finish()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(popup.childElementCount).toBe(0)
+    await debug.dispose()
+  })
+
   it('finds identifiers and member chains but not keywords or numbers', () => {
     const text = 'const total = world.players.length + 12'
     expect(expressionAt(text, text.indexOf('players') + 2)?.expression).toBe('world.players')

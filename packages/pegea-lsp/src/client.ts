@@ -12,11 +12,12 @@ import type { Local } from './local'
 import { attachLinks } from './links'
 import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
+import type { PopupRenderers } from './details'
 import { Snippets } from './snippet'
 
 /** What the application does for the features. */
 export interface LanguageHost
-  extends DocumentationHost, Omit<CompletionOptions, 'renderMarkup' | 'extra'> {
+  extends DocumentationHost, PopupRenderers, Omit<CompletionOptions, 'renderMarkup' | 'extra'> {
   openLink(target: string): void
 }
 
@@ -155,13 +156,14 @@ export class LanguageFeatures {
       renderIcon: host.renderIcon,
       renderMarkup
     })
-    this.signature = new SignatureHelp(view, file, connection, renderMarkup)
+    this.signature = new SignatureHelp(view, file, connection, renderMarkup, host.renderSignature)
     const explanations = new ServerHover(
       file,
       connection,
       problems,
       {
         renderMarkup,
+        renderProblem: host.renderProblem,
         sections: options.sections,
         quickFix: options.quickFix,
         confirmed: (from, to) => {

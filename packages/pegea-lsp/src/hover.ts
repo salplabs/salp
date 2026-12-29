@@ -3,7 +3,8 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument } from './documents'
-import { Popup } from './popup'
+import { Popup, type PopupMount, type PopupPart } from './popup'
+import type { PopupRenderers } from './details'
 import { offsetOf, positionOf } from './positions'
 
 /** How long the pointer has to rest. */
@@ -18,13 +19,15 @@ export interface HoverSection {
   readonly to: number
   /** Shown on its own, above everything else. */
   readonly element?: HTMLElement
+  /** In place of an element, mount a view for the lifetime of the popup. */
+  readonly mount?: PopupMount
   /** Used if the server says nothing. */
   readonly markdown?: string
   /** Shown in the explanation, below its heading. */
   readonly media?: HTMLElement
 }
 
-export interface HoverHost {
+export interface HoverHost extends Pick<PopupRenderers, 'renderProblem'> {
   renderMarkup(content: lsp.Hover['contents']): Promise<HTMLElement>
   sections?(position: number): Promise<readonly HoverSection[]> | readonly HoverSection[]
   /** Offers to fix a problem. */
@@ -38,7 +41,7 @@ export interface HoverHost {
 export interface Explanation {
   readonly from: number
   readonly to: number
-  readonly parts: readonly HTMLElement[]
+  readonly parts: readonly PopupPart[]
 }
 
 /** Knows something about positions in the text. */
@@ -203,12 +206,10 @@ export class Hover {
     const question = ++this.question
     const found = await this.source.ask(position)
     if (!found?.parts.length || question !== this.question) return
-    for (const part of found.parts) part.classList.add('salp-popup-text')
     this.from = found.from
     this.to = found.to
-    this.popup.element.replaceChildren(...found.parts)
     this.distance = Infinity
-    this.popup.show(this.from, true)
+    this.popup.showParts(this.from, found.parts)
   }
 }
 
@@ -250,8 +251,8 @@ export class ServerHover implements HoverSource {
     // What the application adds on top is about this moment. Problems come before the rest.
     const parts = own.elements
     if (problems.length) {
-      const { renderProblem } = await import('./details')
-      for (const problem of problems) parts.push(renderProblem(this.host, this.hide, problem))
+      const { problemPart } = await import('./details')
+      for (const problem of problems) parts.push(problemPart(this.host, this.hide, problem))
     }
     if (own.explanation) parts.push(own.explanation)
     const range = answer?.range
@@ -289,8 +290,8 @@ async function explainSections(
   sections: readonly HoverSection[],
   answer: lsp.Hover['contents'] | undefined,
   renderMarkup: HoverHost['renderMarkup']
-): Promise<{ elements: HTMLElement[]; explanation: HTMLElement | undefined }> {
-  const elements = sections.flatMap(({ element }) => element ?? [])
+): Promise<{ elements: PopupPart[]; explanation: HTMLElement | undefined }> {
+  const elements = sections.flatMap<PopupPart>(({ element, mount }) => mount ?? element ?? [])
   const contents = answer ?? sections.find(({ markdown }) => markdown)?.markdown
   let explanation = contents ? await renderMarkup(contents) : undefined
   for (const { media } of sections) {
