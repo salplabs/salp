@@ -138,3 +138,19 @@ it('equals replacing marks in a list, along with edits', () => {
     if (round % 20 === 0) expect(find(set, 0, length + 99)).toEqual(expected)
   }
 })
+
+it('gives empty and sparse overlays storage proportional to their contents', () => {
+  const buffer = new MarkBuffer()
+  expect(buffer.value.byteLength + buffer.from.byteLength + buffer.to.byteLength).toBe(0)
+  const marks = new MarkSet()
+  buffer.push(12, 14, 7)
+  marks.replace(0, 20, buffer)
+  expect(marks.marks.byteLength).toBe(12)
+  expect(find(marks, 0, 20)).toEqual([[12, 14, 7]])
+  const positions = Int32Array.from({ length: 600 }, (_, i) => i * 2)
+  marks.set(positions, positions, undefined, 511)
+  expect(find(marks, 1018, 1200)).toEqual([
+    [1018, 1018, 509],
+    [1020, 1020, 510]
+  ])
+})

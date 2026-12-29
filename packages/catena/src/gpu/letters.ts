@@ -1,6 +1,7 @@
 import { FRAME, FRAME_HEADER, type Graph, HEADER, ROW, SLOT_BITS } from '../graph'
 import { FONT_SIZE, TEXT_INSET } from '../scene'
-import { grown, Ranges, type SlotSet } from '../slots'
+import { grown } from '@salpland/columns'
+import { Ranges, type SlotSet } from '../slots'
 import { BOLD, type Glyphs } from '../text'
 import { GLYPH, MUTED, PARTS, SMALL, TEXT } from './shader'
 
@@ -26,6 +27,8 @@ export class Letters {
   #room = new Int32Array(64)
   readonly #ranges = new Ranges()
   readonly #line = new Int32Array(256)
+  /** Stage one node so its range only needs to fit the glyphs left after clipping. */
+  #staged = new Int32Array(GLYPH * 128)
   #written = 0
 
   constructor(private readonly graph: Graph) {}
@@ -60,15 +63,7 @@ export class Letters {
     const { graph } = this
     const rows = graph.rowCount[node]!
     const firstRow = graph.firstRow[node]!
-    let needed = 0
-    for (let row = firstRow; row < firstRow + rows; row++)
-      needed +=
-        Math.min(this.#line.length, graph.strings.text(graph.label[row]!).length + 1) +
-        Math.min(this.#line.length, graph.strings.text(graph.detail[row]!).length + 1)
-    if (needed > this.#room[node]!) this.#move(node, needed)
-
-    const first = this.first[node]!
-    this.#written = first
+    this.#written = 0
     const width = graph.box[node * 4 + 2]!
     const isFrame = graph.hasFlag(node, FRAME)
     const header = isFrame ? FRAME_HEADER : HEADER
@@ -93,10 +88,14 @@ export class Letters {
       const name = isFrame && !index ? Math.ceil(glyphs.width) << 16 : 0
       this.#write(node, count, TEXT_INSET, top, paint, glyphs.advances, name)
     }
-    const end = this.#written
+    const needed = Math.max(8, this.#written)
+    if (needed > this.#room[node]!) this.#move(node, needed)
+    const first = this.first[node]!
+    this.data.set(this.#staged.subarray(0, this.#written * GLYPH), first * GLYPH)
+    const end = first + this.#written
     const last = Math.max(end, first + this.count[node]!)
     this.data.fill(0, end * GLYPH, last * GLYPH)
-    this.count[node] = end - first
+    this.count[node] = this.#written
     this.#touch(first, last)
   }
 
@@ -110,7 +109,7 @@ export class Letters {
       this.#touch(first, last)
       this.#ranges.release(first, room)
     }
-    const next = needed ? Math.max(8, Ranges.sizeFor(needed)) : 0
+    const next = Ranges.sizeFor(needed)
     this.first[node] = next ? this.#ranges.take(next) : 0
     this.count[node] = 0
     this.#room[node] = next
@@ -138,10 +137,13 @@ export class Letters {
     advances: ArrayLike<number>,
     name = 0
   ): void {
-    const { data } = this
+    let at = this.#written * GLYPH
+    this.#written += count
+    if (this.#written * GLYPH > this.#staged.length)
+      this.#staged = grown(this.#staged, this.#written * GLYPH)
+    const data = this.#staged
     const line = this.#line
     const top = Math.round((middle + FONT_SIZE * 0.36) * PARTS) << 16
-    let at = this.#written * GLYPH
     for (let index = 0; index < count; index++) {
       const glyph = line[index]!
       data[at++] = node | (paint << SLOT_BITS)
@@ -149,6 +151,5 @@ export class Letters {
       data[at++] = glyph | name
       left += advances[glyph]!
     }
-    this.#written += count
   }
 }

@@ -1,3 +1,9 @@
+import { type FrameLoop, frameLoop } from '@salpland/pyrosome/orbit'
+import { rgba } from './fixtures/rgba'
+import { EntityDrawList } from './scene/entityDrawList'
+import * as captureApi from './scene/entityCapture'
+import type { Camera, Object3D } from '@salpland/scene'
+import { EditorMarkers } from './scene/editorMarkers'
 import {
   Group,
   LineBasicMaterial,
@@ -6,11 +12,10 @@ import {
   OrthographicCamera,
   Raycaster,
   Vector3,
-  DataTexture,
   type Mesh
-} from 'three'
+} from '@salpland/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import { Animator } from './Animations/Animator'
 import type { Mat4 } from './core/types'
 import { ModelEditorViewport } from './main'
@@ -42,10 +47,12 @@ describe('ModelEditorViewport scheduling', () => {
       sound_effects: { '0': { effect: 'start' } }
     })
     const viewport = Object.create(ModelEditorViewport.prototype) as {
-      render(): void
+      render(seconds: number): boolean
       playAnimation(id: string): boolean
     }
+    const onRender = vi.fn()
     Object.assign(viewport, {
+      options: { onRender },
       model: {
         animator,
         get shouldTick() {
@@ -54,34 +61,58 @@ describe('ModelEditorViewport scheduling', () => {
         tick: (delta: number) => animator.tick(delta)
       },
       scene: new Scene(),
-      controls: { update: vi.fn() },
       renderer: { render: vi.fn() },
       updatePivotMarker: vi.fn(),
       stepCameraTween: vi.fn(),
       cameraTween: null,
-      scheduleRenderLoop: vi.fn(),
-      targetFrameMs: 16,
-      lastRenderTime: 0
+      frames: frameLoop(seconds => viewport.render(seconds), Infinity)
     })
-    const now = vi.spyOn(performance, 'now').mockReturnValue(100)
+    const pending: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => pending.push(frame))
+    vi.stubGlobal('cancelAnimationFrame', () => pending.pop())
+    const frames = (viewport as unknown as { frames: FrameLoop }).frames
     try {
-      viewport.render()
-      now.mockReturnValue(4300)
+      frames.request()
+      pending.pop()!(100)
+      expect(pending).toHaveLength(0)
       viewport.playAnimation('start')
-      now.mockReturnValue(4320)
-      viewport.render()
+      pending.pop()!(4320)
+      expect(animator.getAnimation('start')!.currentTime).toBe(0)
+      pending.pop()!(4328.33)
+      expect(animator.getAnimation('start')!.currentTime).toBeCloseTo(0.00833)
       expect(animator.consumeRecentEvents().sounds).toEqual(['start'])
       expect(animator.isClipPlaying('start')).toBe(true)
+      expect(onRender).toHaveBeenCalledTimes(3)
     } finally {
-      now.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 
   class PreviewModel extends Model {
     protected override async loadTexture() {
-      return new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
+      return rgba(16, 16, new Uint8Array(16 * 16 * 4).fill(255))
     }
   }
+
+  it('borrows replacement compiler columns without replacing the GPU mesh on dense edits', async () => {
+    const source = (x: number): IGeoSchema => ({
+      bones: [{ name: 'a', cubes: [{ origin: [x, 0, 0], size: [8, 8, 8], uv: [0, 0] }] }]
+    })
+    const model = new PreviewModel(source(0), 'skin.png')
+    await model.create()
+    const list = new EntityDrawList(true),
+      camera = new OrthographicCamera()
+    const before = list.collect(model.getGroup(), camera)[0]!.mesh
+    const positions = before.positions
+    model.updateGeometry(source(100), [{ kind: 'cube-geometry', bone: 'a', cube: 0 }])
+    const after = list.collect(model.getGroup(), camera)[0]!.mesh
+    expect(after).toBe(before)
+    expect(after.positions).not.toBe(positions)
+    expect(after.positions).toBe(model.getCompiledGeometry()!.positions)
+    expect(after.normals).toBe(model.getCompiledGeometry()!.normals)
+    expect(after.edits![0]!.version).toBeGreaterThan(0)
+    model.dispose()
+  })
 
   it('rebuilds the wireframe when a UV hint adds a face but keeps it for a local UV move', async () => {
     const source = (south: boolean, u: number): IGeoSchema => ({
@@ -128,37 +159,36 @@ describe('ModelEditorViewport scheduling', () => {
     model.dispose()
   })
 
-  it('captures an undistorted square with an orthographic camera and restores the viewport', () => {
+  it('captures an undistorted square with an orthographic camera and restores the viewport', async () => {
     const camera = new OrthographicCamera(-2, 2, 1, -1)
     camera.zoom = 2
     camera.updateProjectionMatrix()
     const before = camera.projectionMatrix.clone()
     const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
-    let ratio = 0
-    Object.assign(viewport, {
-      camera,
-      scene: new Scene(),
-      transformControls: { getHelper: () => null },
-      renderer: {
-        gl: {
-          getClearAlpha: () => 1,
-          setClearAlpha: vi.fn(),
-          render: (_scene: Scene, active: OrthographicCamera) => {
-            const elements = active.projectionMatrix.elements
-            ratio = elements[0]! / elements[5]!
-          },
-          setRenderTarget: vi.fn(),
-          readRenderTargetPixels: vi.fn()
-        }
-      }
-    })
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) })
+    const scene = new Scene()
+    Object.assign(viewport, { camera, model: { getGroup: () => scene } })
+    const drawImage = vi.fn()
+    const element = { getContext: () => ({ drawImage }) } as unknown as HTMLCanvasElement
+    const draw = vi.fn((_root: Object3D, _camera: Camera) => element),
+      dispose = vi.fn()
+    const open = vi
+      .spyOn(captureApi, 'openEntityCapture')
+      .mockResolvedValue({ lost: false, draw, dispose })
+    vi.stubGlobal('document', { createElement: () => element })
     try {
-      viewport.captureFrame(160, 160)
-      expect(ratio).toBeCloseTo(1)
+      const session = await viewport.openFrameCapture(160, 160)
+      expect(session?.frame()).toBe(element)
+      session?.frame()
+      session?.dispose()
+      expect(open).toHaveBeenCalledOnce()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(drawImage).toHaveBeenCalledTimes(2)
+      const projection = draw.mock.calls[0]![1].projectionMatrix.elements
+      expect(projection[0]! / projection[5]!).toBeCloseTo(1)
       expect(camera.projectionMatrix).toEqual(before)
       expect(camera.zoom).toBe(2)
     } finally {
+      open.mockRestore()
       vi.unstubAllGlobals()
     }
   })
@@ -176,9 +206,10 @@ describe('ModelEditorViewport scheduling', () => {
       pointerFace: () => null,
       raycaster: new Raycaster(new Vector3(0, 4, 3), new Vector3(0, 0, -1))
     })
-    model.setEditHelpersVisible(false)
+    const editMarkers = new EditorMarkers()
+    Object.assign(viewport, { editMarkers })
     expect(viewport.pick(0, 0)).toBeNull()
-    model.setEditHelpersVisible(true)
+    editMarkers.locators(model.getLocatorTargets(), true)
     expect(viewport.pick(0, 0)).toEqual({ bone: 'body', cube: null, locator: 'hand' })
     model.dispose()
   })
@@ -335,7 +366,7 @@ describe('ModelEditorViewport scheduling', () => {
   })
 })
 
-it('detaches a particle render root after failed disposal without touching sibling or replacement roots', () => {
+it('clears a failed particle runtime without touching its replacement', () => {
   const animator = new Animator({} as ConstructorParameters<typeof Animator>[0])
   const viewport = Object.create(ModelEditorViewport.prototype) as {
     disposed: boolean
@@ -353,10 +384,8 @@ it('detaches a particle render root after failed disposal without touching sibli
   viewport.scene = new Scene()
   viewport.requestRendering = () => {}
   const runtime = new ParticleRuntime(),
-    sibling = new ParticleRuntime(),
     replacement = new ParticleRuntime()
   viewport.setEffectLayer('editor', { runtime })
-  viewport.scene.add(sibling.renderRoot)
   const release = runtime.dispose.bind(runtime)
   const failure = new Error('Particle unsubscribe failed')
   const dispose = vi.spyOn(runtime, 'dispose').mockImplementation(() => {
@@ -365,17 +394,13 @@ it('detaches a particle render root after failed disposal without touching sibli
   })
   expect(() => viewport.clearEffectLayer('editor', { runtime })).toThrow(failure)
   expect(animator.particleRuntime).toBeUndefined()
-  expect(runtime.renderRoot.parent).toBeNull()
-  expect(sibling.renderRoot.parent).toBe(viewport.scene)
   expect(viewport.clearEffectLayer('editor', { runtime }).runtime).toBe(false)
   expect(dispose).toHaveBeenCalledOnce()
   viewport.setEffectLayer('editor', { runtime: replacement })
   expect(viewport.clearEffectLayer('editor', { runtime }).runtime).toBe(false)
   expect(animator.particleRuntime).toBe(replacement)
-  expect(replacement.renderRoot.parent).toBe(viewport.scene)
   expect(viewport.clearEffectLayer('editor', { runtime: replacement }).runtime).toBe(true)
-  expect(replacement.renderRoot.parent).toBeNull()
-  sibling.dispose()
+  expect(animator.particleRuntime).toBeUndefined()
 })
 
 it('shows the model as an item and returns to the camera it left', () => {
@@ -391,6 +416,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     disposed: false,
     colorMode: 'light',
     scene: new Scene(),
+    canvasElement: { style: {} },
     modelStage: new Group(),
     groundGrid: new Group(),
     displayOptions: { grid: true, wireframe: false },
@@ -404,7 +430,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     setHoverHit: () => undefined,
     requestRendering: () => undefined
   })
-  const moved = new Group().matrix.makeTranslation(1, 2, 3).toArray() as unknown as Mat4
+  const moved = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1] as unknown as Mat4
   viewport.setItemDisplay({ key: 'gui', matrix: moved, view: 'back' })
   expect(viewport.modelStage.matrix.toArray()).toEqual(moved)
   expect(viewport.groundGrid.visible).toBe(false)

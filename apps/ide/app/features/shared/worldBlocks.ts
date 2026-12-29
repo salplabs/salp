@@ -6,7 +6,7 @@ import type {
 } from '@salpland/ide-runtime/protocol'
 import { requestWorldBlocks, vanillaQueries, type WorldBlocks } from '@salpland/ide-runtime/browser'
 import { previewRelease } from '~/shared/preview/layeredFiles'
-import { textureFrame } from './blockUv'
+import { textureFrame } from '@salpland/pyrosome/blockUv'
 
 export { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
 export type { WorldBlocks } from '@salpland/ide-runtime/browser'

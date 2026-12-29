@@ -1,5 +1,5 @@
 import { EditorDocument } from '@salpland/pegea/document'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { FlowLayoutFile } from './layoutFile'
 
 type Places = [string, [number, number]][]
@@ -43,6 +43,46 @@ describe('the layout file', () => {
     })
   })
 
+  it('reads and moves a card without slicing the whole edited file', () => {
+    const { document, file, write } = open('')
+    write('a', layout([['/x', [0, 0]]]))
+    write('b', layout([['/y', [1, 1]]]))
+    const slice = vi.spyOn(document.text, 'slice')
+    expect(file.error).toBeNull()
+    expect(file.read('a')?.places.get('/x')).toEqual([0, 0])
+    expect(file.sourceOf('a')).toContain('"/x"')
+    expect(file.move('a', new Map([['/x', [1, 2]]]))).toHaveLength(2)
+    expect(slice).not.toHaveBeenCalledWith(0, document.text.length)
+    slice.mockRestore()
+  })
+
+  it.each([' \t\n', '\uFEFF', '\u00A0'])(
+    'treats whitespace after a valid file as empty: %j',
+    source => {
+      const { document, file, write } = open('{"version":3,"layouts":{"a":{}}}')
+      const { text } = document
+      document.apply([{ from: 0, to: text.length, insert: text.create(source) }])
+      expect(file.error).toBeNull()
+      expect(file.read('a')).toBeNull()
+      expect(file.sourceOf('a')).toBe('')
+      expect(file.move('a', new Map())).toBeNull()
+      expect(file.write('a', null)).toEqual([])
+      write('b', layout([['/b', [2, 3]]]))
+      expect(file.read('b')?.places.get('/b')).toEqual([2, 3])
+      expect(file.read('a')).toBeNull()
+    }
+  )
+
+  it('protects invalid text after a valid file', () => {
+    const { document, file, write } = open('{"version":3,"layouts":{"a":{}}}')
+    document.apply([{ from: 0, to: 1, insert: document.text.create('!') }])
+    expect(file.error).toBe('The Flow layout file is not valid JSON.')
+    expect(file.read('a')).toBeNull()
+    expect(file.sourceOf('a')).toBe('')
+    expect(file.move('a', new Map())).toBeNull()
+    expect(write('b', layout([]))).toEqual([])
+  })
+
   it('changes only the numbers of a card that moved, and nothing if none did', () => {
     const { write, text } = open('')
     const places: Places = [
@@ -55,7 +95,7 @@ describe('the layout file', () => {
     const before = text()
     const [change, ...others] = write('a', layout([places[0]!, ['/b', [2, 1]]]))
     expect(others).toEqual([])
-    expect(change!.insert.toString()).toBe('[2, 1]')
+    expect(change!.insert.toString()).toBe('2')
     expect(text()).toBe(before.replace('[1, 1]', '[2, 1]'))
     write('a', layout([...places, ['/c', [3, 3]]]))
     write('a', layout([['/c', [3, 3]]]))
@@ -96,15 +136,18 @@ describe('the layout file', () => {
     expect(layouts.b.drafts).toEqual([draft])
   })
 
-  it.each(['{"version": 3, "layouts": {', '[]', '{"version": 4, "layouts": {}}'])(
-    'never writes to a file it cannot read: %s',
-    source => {
-      const { file, write, text } = open(source)
-      expect(file.error).toBeTruthy()
-      expect(write('a', layout([['/x', [0, 0]]]))).toHaveLength(0)
-      expect(text()).toBe(source)
-    }
-  )
+  it.each([
+    '// comment',
+    '/* comment */',
+    '{"version": 3, "layouts": {',
+    '[]',
+    '{"version": 4, "layouts": {}}'
+  ])('never writes to a file it cannot read: %s', source => {
+    const { file, write, text } = open(source)
+    expect(file.error).toBeTruthy()
+    expect(write('a', layout([['/x', [0, 0]]]))).toHaveLength(0)
+    expect(text()).toBe(source)
+  })
 })
 
 it('removes an entry', () => {

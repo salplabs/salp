@@ -23,41 +23,37 @@ const playback = vi.hoisted(() => ({
   texturePath: null as string | null,
   seek: null as ((time: number) => Promise<void>) | null
 }))
-vi.mock('three', async original => {
-  const three = await original<typeof import('three')>()
+vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
-  return {
-    ...three,
-    WebGLRenderer: mockParticleRenderer(counts, 'rendererDispose')
-  }
+  const Renderer = mockParticleRenderer(counts, 'rendererDispose')
+  return { openParticleViewport: async () => new Renderer() }
 })
-vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
-  const { Vector3 } = await import('three')
+vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
+  const { ViewportOrbit } = await importOriginal<typeof import('@salpland/model-viewer/orbit')>()
   return {
-    OrbitControls: class {
-      target = new Vector3()
-      enableDamping = false
-      constructor(public object: import('three').Camera) {
+    ViewportOrbit: class extends ViewportOrbit {
+      constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
+        super(...args)
         counts.controls++
       }
-      update() {
+      override update(redraw = true) {
+        super.update(redraw)
         playback.direction = this.object.position.clone().sub(this.target).normalize().toArray()
       }
-      dispose() {
+      override dispose() {
+        super.dispose()
         counts.controlsDispose++
       }
     }
   }
 })
-vi.mock('@salpland/particle-renderer/three', async () => {
-  const { Group } = await import('three')
+vi.mock('@salpland/particle-renderer', async () => {
   return {
     ParticleRuntime: class {
-      renderRoot = new Group()
       diagnostics = []
       effect = {
         definition: { rateMode: playback.rateMode },
-        particles: [],
+        activeParticleCount: 0,
         timeSeconds: 0,
         textureStatus: { state: 'ready', resolvedPath: playback.texturePath ?? undefined },
         emit() {
@@ -78,6 +74,7 @@ vi.mock('@salpland/particle-renderer/three', async () => {
       }
       async play() {}
       pause() {}
+      advance() {}
       setCamera() {}
       dispose() {}
     }
@@ -164,6 +161,59 @@ describe('particle viewport lifecycle', () => {
     expect(counts.rendererDispose).toBe(1)
     expect(counts.controlsDispose).toBe(1)
   })
+  it('draws while it plays, and only when something changed while it is paused', async () => {
+    let frame: ((now: number) => void) | null = null
+    let now = 0
+    vi.stubGlobal('requestAnimationFrame', (run: (now: number) => void) => {
+      frame = run
+      return 1
+    })
+    /** Runs frames until nobody asks for one, 20 at most. */
+    const draw = async () => {
+      let drawn = 0
+      while (frame && drawn < 20) {
+        const run: (now: number) => void = frame
+        frame = null
+        run((now += 16))
+        drawn++
+        await flushPromises()
+      }
+      return drawn
+    }
+    const [settings, setSettings] = createStore({ ...DEFAULT_PARTICLE_PREVIEW_SETTINGS })
+    const { api, wrapper } = mountPanel('quiet-preview', {
+      path: 'test.json',
+      previewSettings: settings
+    })
+    await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
+    expect(await draw()).toBe(20)
+    await api.exposed.pauseParticlePlayback()
+    await flushPromises()
+    await draw()
+    expect(await draw()).toBe(0)
+    for (const view of ['front', 'right', 'top'] as const) {
+      api.setCameraView(view)
+      expect(await draw()).toBe(1)
+    }
+    await api.exposed.seekParticle(1)
+    await flushPromises()
+    expect(await draw()).toBe(1)
+    for (const action of ['stopParticlePlayback', 'resetParticlePlayback'] as const) {
+      await api.exposed[action]()
+      await flushPromises()
+      expect(await draw()).toBe(1)
+    }
+    setSettings(draft => {
+      draft.showGrid = !draft.showGrid
+    })
+    await flushPromises()
+    expect(await draw()).toBe(1)
+    await api.exposed.resumeParticlePlayback()
+    await flushPromises()
+    expect(await draw()).toBe(20)
+    wrapper.unmount()
+  })
+
   it('publishes the decoded texture path before the language index can resolve the link', async () => {
     playback.texturePath = 'RP/textures/entity/crystal_guardian.png'
     const { api, resource, wrapper } = mountPanel('unindexed-preview', {

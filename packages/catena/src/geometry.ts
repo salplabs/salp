@@ -72,6 +72,12 @@ function hit(graph: Graph, x: number, y: number, visible?: Visible, pinReach?: n
   return NONE
 }
 
+/** Both ends disappear into the same collapsed frame. */
+function hiddenWire(graph: Graph, from: number, to: number): boolean {
+  const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
+  return graph.hasFlag(start, COLLAPSED) && start === graph.visibleNode(graph.nodeOfRow(to >> 1))
+}
+
 /** The wire within `reach` of a point that is drawn as a whole, or {@link NONE}. */
 export function wireAt(scene: Scene, x: number, y: number, reach: number): number {
   const { graph } = scene
@@ -94,7 +100,8 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
     const x1 = graph.pinX(to)
     const bend = wireReach(x1 - x0, y1 - y0)
     if (x < Math.min(x0, x1) - bend - reach || x > Math.max(x0, x1) + bend + reach) continue
-    if (graph.isBusy(wire) && !scene.isActive(wire)) continue
+    if ((!clipped && hiddenWire(graph, from, to)) || (graph.isBusy(wire) && !scene.isActive(wire)))
+      continue
     let px = x0
     let py = y0
     for (let step = 1; step <= 24; step++) {
@@ -290,6 +297,7 @@ export class Visible {
       if ((y < top && graph.pinY(to) < top) || (y > bottom && graph.pinY(to) > bottom)) continue
       const x = graph.pinX(from)
       if ((x < left && graph.pinX(to) < left) || (x > right && graph.pinX(to) > right)) continue
+      if (hiddenWire(graph, from, to)) continue
       if (end + 3 > data.length) data = grown(data, end + 3)
       data[end++] = graph.wire[wire * 2]!
       data[end++] = to

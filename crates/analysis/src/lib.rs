@@ -62,14 +62,14 @@ pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorMode
 pub use findings::{
     FileFindings, Finding, FindingContext, FindingEdit, FindingFix, FindingRelated, Severity,
 };
-pub use formatting::format_source;
+pub use formatting::{format_source, FormatError};
 pub use handlers::navigation::{ProvenanceReferences, ReferenceKind};
 pub use handlers::queries::{
     SourceTransformerComment, SourceTransformerStatement, TranslationFile, TranslationMatch,
 };
 pub use handlers::quick_fixes::plain_snippet;
 pub use handlers::usages::{
-    unused_file_reason, FileReferenceLink, FileReferenceReport, FileReferenceSite,
+    unused_file_reason, FileReferenceLink, FileReferenceReport, FileReferenceSite, LensRequest,
     FILE_REFERENCE_COVERAGE,
 };
 pub use jobs::{

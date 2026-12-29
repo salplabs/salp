@@ -58,12 +58,14 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
           ? dialogs.discard()
           : dialogs.cancel()
   })
+  const visiblePanes = () => [sidebar.desktopPane, sidebar.secondaryPane, sidebar.mobilePane]
   const explorer = createExplorer({
     host: sidebar.host,
     toast,
     clipboardStore: editor.documents.explorerClipboard,
     savedGroups: sidebar.savedGroups,
     touchedPaths: () => shell.agent.touchedPaths(),
+    shown: () => visiblePanes().includes('explorer'),
     ownerRevision: () => editor.documents.activationRevision()
   })
   const activeSidebarPane = createMemo(() =>
@@ -92,7 +94,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     toast,
     agent: shell.agent,
     ownerRevision: () => editor.documents.activationRevision(),
-    visible: () => [sidebar.desktopPane, sidebar.secondaryPane, sidebar.mobilePane]
+    visible: visiblePanes
   })
   const [editorWorkspace, showEditor] = createSignal<EditorWorkspace | null>(null)
   const { liveReload } = page

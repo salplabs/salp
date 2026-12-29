@@ -9,7 +9,7 @@ import {
   type Text,
   type Update
 } from '@salpland/pegea'
-import { escapeForSearch, Search, type SearchQuery } from '@salpland/pegea/features'
+import { escapeForSearch, Search, type SearchQuery } from '@salpland/pegea/extensions/search'
 
 export type EditorPanelAction = {
   title: string
@@ -90,6 +90,7 @@ export type EditorMessage = {
 }
 
 export type EditorSearchModel = {
+  hasSelection: boolean
   query: SearchQuery
   focus: 'search' | 'replace'
   /** Goes up with every request to focus a field. */
@@ -123,7 +124,10 @@ let lastId = 0
 
 /** The search, dialogs and messages of one editor. The IDE renders them. */
 export class EditorPanels {
+  private stopSearch?: () => void
   private search: Search | null = null
+  /** Replaces in the background without a panel. */
+  private replacing: Search | null = null
   /** The last query stays for the keys that go on searching without a panel. */
   private query: SearchQuery = { text: '' }
   private searchFocus: Pick<EditorSearchModel, 'focus' | 'request'> = {
@@ -156,7 +160,9 @@ export class EditorPanels {
     this.unsubscribe()
     cancelAnimationFrame(this.frame)
     for (const timer of this.timers) clearTimeout(timer)
-    this.search?.dispose()
+    this.stopSearch?.()
+    this.replacing?.dispose()
+    this.replacing = null
     settle(this.dialog)
     this.publish(null)
   }
@@ -223,6 +229,7 @@ export class EditorPanels {
     }
     return {
       ...this.searchFocus,
+      hasSelection: search.hasSelection,
       query,
       readonly: !!this.view.options.readOnly,
       status,
@@ -248,7 +255,8 @@ export class EditorPanels {
     }
     if (search) search.query = this.query
     else {
-      this.search = new Search(view)
+      const search = (this.search = new Search(view))
+      this.stopSearch = view.use(() => () => search.dispose())
       this.search.query = this.query
       this.search.onChange = this.refresh
     }
@@ -264,15 +272,17 @@ export class EditorPanels {
 
   closeSearch(): boolean {
     if (!this.search) return false
-    this.search.dispose()
+    this.stopSearch?.()
+    this.stopSearch = undefined
     this.search = null
+    this.query = { ...this.query, inSelection: false }
     this.show()
     this.view.focus()
     return true
   }
 
   /** Does something with the matches. Without a query, the user can enter one first. */
-  withSearch(run: (search: Search) => void): void {
+  withSearch(run: (search: Search) => unknown): void {
     const { search, query, view } = this
     if (!query.text || search?.error) return this.openSearch()
     if (search) {
@@ -282,8 +292,15 @@ export class EditorPanels {
     }
     const once = new Search(view)
     once.query = query
-    if (!once.error) run(once)
-    once.dispose()
+    const result = once.error ? undefined : run(once)
+    if (!(result instanceof Promise)) return once.dispose()
+    this.replacing?.dispose()
+    this.replacing = once
+    void result.finally(() => {
+      if (this.replacing !== once) return
+      once.dispose()
+      this.replacing = null
+    })
   }
 
   // Dialogs

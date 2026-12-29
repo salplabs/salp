@@ -1,7 +1,8 @@
 import { createEffect, createSignal, Errored, For, Show, untrack } from 'solid-js'
-import { Dynamic, Portal } from '@solidjs/web'
+import { Dynamic } from '@solidjs/web'
 import { Button, ConfirmationDialog, Empty, Window } from '@salpland/ui'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
+import { SidebarPane } from '../sidebar/SidebarPane'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
 
 /** Every contributed view is owned by its registration, while docking moves its portal. */
@@ -32,7 +33,7 @@ export function ExtensionSurfaces(props: {
     <>
       <For each={state().sidebars} keyed={sidebar => sidebar.id}>
         {sidebar => (
-          <Portal mount={props.mount(sidebar().id)}>
+          <SidebarPane mount={props.mount(sidebar().id)}>
             <Show when={!props.mounted || props.mounted(sidebar().id)}>
               <ExtensionSidebar id={sidebar().id}>
                 <Errored fallback={() => failure(sidebar().extensionId)}>
@@ -47,7 +48,7 @@ export function ExtensionSurfaces(props: {
                 </Errored>
               </ExtensionSidebar>
             </Show>
-          </Portal>
+          </SidebarPane>
         )}
       </For>
       <ConfirmationDialog

@@ -1,5 +1,5 @@
 import { createSignal, flush } from '@solidjs/signals'
-import { traceParticleEffect } from '@salpland/particle-renderer/three'
+import { traceParticleEffect } from '@salpland/particle-renderer'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { createLifetime } from '~/runtime/owner'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'

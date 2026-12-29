@@ -208,8 +208,7 @@ struct Dot {
 
 /**
  * The steps of a curve are closer to each other at its ends, where a long wire turns. A wire with
- * `ends` above 0 is that long, and only its ends are drawn. One with both ends in the same collapsed
- * frame is left out.
+ * `ends` above 0 is that long, and only its ends are drawn.
  */
 const CURVES = `
 struct Curve {
@@ -237,7 +236,7 @@ fn curve(i: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, dashed: u32
   let extent = width * s.density / 2;
   let across = (f32(i & 1) * 2 - 1) * (extent + 1);
   return Curve(clip(at + vec2f(-way.y, way.x) * across, 0), across,
-    t * (length(d - a) + length(delta) * s.scale * 0.1), color, extent, dashed, 0);
+    t * length(d - a) * 1.1, color, extent, dashed, 0);
 }
 @vertex fn wireVertex(
   @builtin(vertex_index) i: u32, @location(0) ends: vec3i
@@ -247,7 +246,6 @@ fn curve(i: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, dashed: u32
   let source = u32(ends.x) & ${PIN_MASK};
   let start = pinAt(source);
   let end = pinAt(u32(ends.y));
-  if (start.node == end.node && has(looks[start.node].x, ${COLLAPSED})) { return Curve(); }
   let style = u32(ends.x) >> 21;
   let busy = (rows[u32(ends.y) >> 1].y & ${BUSY}) != 0;
   let hot = wire == s.hotWire || wire == s.wire

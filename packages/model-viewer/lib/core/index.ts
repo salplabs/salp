@@ -24,6 +24,8 @@ export {
   bedrockToViewerCubeOrigin,
   bedrockToViewerPosition,
   bedrockToViewerRotation,
+  rotationMat4,
+  transformPoint,
   locatorScaleCompensation
 } from './math'
 export {
@@ -86,4 +88,5 @@ export { MaterialCatalog, NAMED_MATERIALS } from '../materials'
 export type { MaterialBlend, MaterialFacts, MaterialTraits } from '../materials'
 export type { RenderFrame, RenderPass, Rgba } from '../Animations/renderControllers'
 export { patternMatcher as bonePatternMatcher } from '../Animations/renderControllers'
-export { compileBedrockGeometryAsync, compiledTransfers } from './compileAsync'
+export { compileBedrockGeometryAsync } from '#geometry-compiler'
+export { compiledTransfers } from './compiledTransfers'

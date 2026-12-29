@@ -1,12 +1,11 @@
 import { createSignal, type Accessor } from '@solidjs/signals'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
-import type { ParticleEffectInstance, ParticlePath } from '@salpland/particle-renderer/three'
-import type { Line, Vector3 } from 'three'
+import type { ParticleEffectInstance, ParticlePath } from '@salpland/particle-renderer'
+import type { Line, Matrix4 } from '@salpland/scene'
 import type { ThreeModule } from './particlePreviewContracts'
 
 type Scene = InstanceType<ThreeModule['Scene']>
 type Camera = InstanceType<ThreeModule['Camera']>
-type Particle = ParticleEffectInstance['particles'][number]
 
 /** How close, in pixels, a press has to be to the center of a particle smaller than this. */
 const PICK_DISTANCE = 18
@@ -39,52 +38,60 @@ export function createParticlePicking(bindings: {
   let shown: ParticleMarker | null = null
   let line: Line | null = null
   let drawn: ParticlePath | null = null
-  let scratch: Vector3 | null = null
+  let clip: Matrix4 | undefined
+  let halfWidth = 0,
+    halfHeight = 0,
+    scale = 0
+  let px = 0,
+    py = 0,
+    extent = 0
+  let pointerX = 0,
+    pointerY = 0,
+    best: number | null = null,
+    nearest = Infinity
 
-  const particles = () => bindings.effect()?.particles ?? []
-
-  function project(position: Vector3) {
-    const three = bindings.three()
-    const camera = bindings.camera()
-    const host = bindings.host()
-    if (!three || !camera || !host) return null
-    scratch ??= new three.Vector3()
-    scratch.copy(position).project(camera)
-    if (scratch.z < -1 || scratch.z > 1) return null
-    return {
-      x: ((scratch.x + 1) / 2) * host.clientWidth,
-      y: ((1 - scratch.y) / 2) * host.clientHeight
-    }
+  function prepare(host: HTMLElement) {
+    const three = bindings.three(),
+      camera = bindings.camera()
+    if (!three || !camera) return false
+    clip ??= new three.Matrix4()
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    halfWidth = host.clientWidth * 0.5
+    halfHeight = host.clientHeight * 0.5
+    scale = Math.abs(camera.projectionMatrix.elements[0] * halfWidth)
+    return true
   }
-
-  /** How far, in pixels, a particle drawn at `at` reaches: its size to every side of its center. */
-  function extentAt(particle: Particle, at: { x: number; y: number }) {
-    const three = bindings.three()
-    const camera = bindings.camera()
-    if (!three || !camera) return 0
-    const edge = project(
-      new three.Vector3(1, 0, 0)
-        .applyQuaternion(camera.quaternion)
-        .multiplyScalar(Math.max(particle.size.x, particle.size.y))
-        .add(particle.worldPosition)
-    )
-    return edge ? Math.hypot(edge.x - at.x, edge.y - at.y) : 0
+  // The right vector in camera space changes clip X only. Its projected
+  // length shares the center's W, so a second projection is unnecessary.
+  function project(x: number, y: number, z: number, radius: number) {
+    const m = clip!.elements
+    const w = m[3] * x + m[7] * y + m[11] * z + m[15]
+    if (w <= 0 || Math.abs(m[2] * x + m[6] * y + m[10] * z + m[14]) > w) return false
+    const inv = 1 / w
+    px = (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) * inv) * halfWidth
+    py = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) * inv) * halfHeight
+    extent = radius * scale * inv
+    return true
   }
-
-  /** The id of the particle under a press, nearest center first, or `null`. */
+  function consider(id: number, x: number, y: number, z: number, radius: number) {
+    if (!project(x, y, z, radius)) return
+    const dx = px - pointerX,
+      dy = py - pointerY
+    const d = dx * dx + dy * dy
+    if (d > nearest || d > Math.max(PICK_DISTANCE * PICK_DISTANCE, extent * extent)) return
+    nearest = d
+    best = id
+  }
   function pickAt(event: PointerEvent): number | null {
-    const rect = bindings.host()?.getBoundingClientRect()
-    if (!rect) return null
-    let best: number | null = null
-    let distance = Infinity
-    for (const particle of particles()) {
-      const at = project(particle.worldPosition)
-      if (!at) continue
-      const away = Math.hypot(at.x - (event.clientX - rect.left), at.y - (event.clientY - rect.top))
-      if (away > distance || away > Math.max(PICK_DISTANCE, extentAt(particle, at))) continue
-      distance = away
-      best = particle.id
-    }
+    const host = bindings.host(),
+      effect = bindings.effect()
+    if (!host || !effect || !prepare(host)) return null
+    const rect = host.getBoundingClientRect()
+    pointerX = event.clientX - rect.left
+    pointerY = event.clientY - rect.top
+    best = null
+    nearest = Infinity
+    effect.visitParticleBounds(consider)
     return best
   }
 
@@ -99,10 +106,10 @@ export function createParticlePicking(bindings: {
     const three = bindings.three()
     const scene = bindings.scene()
     if (!path || path.points.length < 2 || !three || !scene) return
+    const coords = new Float32Array(path.points.length * 3)
+    for (let i = 0; i < path.points.length; i++) coords.set(path.points[i]!.position, i * 3)
     line = new three.Line(
-      new three.BufferGeometry().setFromPoints(
-        path.points.map(point => new three.Vector3().fromArray(point.position))
-      ),
+      new three.BufferGeometry().setAttribute('position', new three.BufferAttribute(coords, 3)),
       new three.LineBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -135,12 +142,15 @@ export function createParticlePicking(bindings: {
     syncPath()
     const id = bindings.picked()
     if (id === null) return publish(null)
-    const particle = particles().find(entry => entry.id === id)
-    const at = particle && project(particle.worldPosition)
-    if (!particle || !at) return publish(null)
+    const particle = bindings.effect()?.inspectParticle(id)
+    const host = bindings.host()
+    if (!particle || !host || !prepare(host)) return publish(null)
+    const { x, y, z } = particle.worldPosition
+    if (!project(x, y, z, Math.max(particle.size.x, particle.size.y))) return publish(null)
     publish({
-      ...at,
-      extent: Math.max(6, extentAt(particle, at)),
+      x: px,
+      y: py,
+      extent: Math.max(6, extent),
       age: particle.age,
       lifetime: particle.lifetime,
       speed: particle.worldVelocity.length() / BEDROCK_MODEL_UNITS_PER_BLOCK,

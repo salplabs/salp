@@ -5,12 +5,10 @@ import {
   keyframeTimesFromClip,
   previewToModelPositionDelta,
   previewToModelRotationDelta,
-  setPoseKeyframes,
   setPoseKeyframesWithResult,
   type AnimationDocument,
   type AnimationTransformChannel
 } from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import type { BoneRestPose } from '@salpland/model-viewer/editor'
 import type { ModelAnimationPreviewViewer } from '../modelAnimationBindingTypes'
 import type { ModelEditTool } from './useModelSelectionState'
@@ -213,40 +211,23 @@ export function createAnimationPoseCommands(bindings: Context) {
       bindings.animateStatus[1]('No editable bones are available for this animation keyframe.')
       return
     }
-    let nextClip: import('@salpland/editor-model').AnimationClip = {
-      ...clip,
-      animation_length: length
-    }
-    if (poses && Object.keys(poses).length > 0) {
-      const write = setPoseKeyframesWithResult(nextClip, time, poses, {
-        channels: [channel],
-        materializeStart: true
-      })
-      nextClip = write.clip
-      if (write.blockedReason) bindings.animateStatus[1](write.blockedReason)
-      if (!write.changed && write.blockedReason) return
-    } else if (boneFilter?.[0]) {
-      // Rest-pose stamp so the marker is visible even without a live viewer pose.
-      nextClip = setPoseKeyframes(
-        nextClip,
-        time,
-        {
-          [boneFilter[0]]: {
-            position: [0, 0, 0],
-            rotation: [0, 0, 0],
-            scale: [1, 1, 1]
-          }
-        },
-        {
-          channels: [channel],
-          materializeStart: true
-        }
-      )
-    }
-    if (jsonEquals(nextClip, clip)) {
-      bindings.animateStatus[1]('No editable animation channel changed.')
+    const rest = boneFilter?.[0]
+    const write = setPoseKeyframesWithResult(
+      { ...clip, animation_length: length },
+      time,
+      poses && Object.keys(poses).length
+        ? poses
+        : rest
+          ? { [rest]: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } }
+          : {},
+      { channels: [channel], materializeStart: true }
+    )
+    if (write.blockedReason) bindings.animateStatus[1](write.blockedReason)
+    if (!write.changed && (write.blockedReason || length === clip.animation_length)) {
+      if (!write.blockedReason) bindings.animateStatus[1]('No editable animation channel changed.')
       return
     }
+    const nextClip = write.clip
     bindings.applyAnimationDocument({
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }

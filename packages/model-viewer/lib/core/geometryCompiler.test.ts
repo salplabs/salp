@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { getBedrockBoxUvFaceRect } from './cubeUv'
-import { compileBedrockGeometry } from './geometryCompiler'
+import type { IGeoSchema } from '../Schema/Model'
+import { compileBedrockGeometry, patchCubeUvs } from './geometryCompiler'
 import { compiledElements, compiledFaces } from './compiledRecords'
 import {
   bedrockToViewerCubeOrigin,
@@ -560,4 +561,39 @@ describe('Blockbench axis parity', () => {
     expect(pivotRotationMat4(pivot, rotation)).toEqual(referencePivot(pivot, rotation))
     expect(rotationMat4(rotation)).toEqual(referencePivotRotationMat4(rotation))
   })
+})
+
+it('patches mixed mirrored box and rotated face UVs atomically, matching a full compile', () => {
+  const source: IGeoSchema = {
+    bones: [
+      {
+        name: 'root',
+        mirror: true,
+        cubes: [
+          { size: [-3, 4, 2.5], uv: [1, 2] },
+          {
+            size: [2, 4, 6],
+            uv: { up: { uv: [0, 0] }, north: { uv: [1, 1], material_instance: 'glass' } }
+          }
+        ]
+      }
+    ]
+  }
+  const data = compileBedrockGeometry(source)
+  const cubes = source.bones![0]!.cubes!
+  const original = data.uvs.slice()
+  cubes[0]!.uv = [10, 4]
+  cubes[1]!.uv = { up: { uv: [3, 4], uv_rotation: 90 } }
+  expect(patchCubeUvs(source, data, [0, 1])).toBe(false)
+  expect(data.uvs).toEqual(original)
+  cubes[1]!.uv.north = {
+    uv: [5, 6],
+    uv_size: [-1, 2],
+    uv_rotation: -90,
+    material_instance: 'glass'
+  }
+  expect(patchCubeUvs(source, data, [0, 1])).toBe(true)
+  const reference = compileBedrockGeometry(source)
+  expect(data.uvs).toEqual(reference.uvs)
+  expect(data.faces.uvRotation).toEqual(reference.faces.uvRotation)
 })

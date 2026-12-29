@@ -1,5 +1,4 @@
 import { afterAll, describe, test } from 'vitest'
-import { BufferAttribute, BufferGeometry, InstancedMesh, Matrix4, MeshBasicMaterial } from 'three'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
 import {
   packModelInstances,
@@ -11,7 +10,9 @@ import { resolveVanillaBlockModel } from './vanillaBlockModels'
 import {
   bakeVoxelModel,
   mergeBakedVoxelModels,
-  modelPlacements,
+  ModelRuns,
+  regionModel,
+  MODEL_INSTANCE_THRESHOLD,
   terrainQuads,
   voxelModelGeometry
 } from './voxelModelGeometry'
@@ -19,8 +20,8 @@ import type { StudioBlock } from './studioTypes'
 import { loadVanillaModelFixture } from '~/features/shared/vanillaModelFixture'
 
 // Times preparing the geometry of 6,144 lanterns or stone blocks. Compile, bake and
-// fixture allocation are outside timing; WebGL upload, rendering and bounds
-// calculation are excluded. InstancedMesh allocation and matrix writes are timed.
+// fixture allocation are outside timing. The packed path includes grouping,
+// translation bounds and cell writes. GPU upload and draw time are excluded.
 const TERRAIN_QUADS = 6144
 const options = { time: 250, warmupTime: 100, iterations: 20 }
 const block: StudioBlock = { name: 'minecraft:lantern', states: {}, version: 1 }
@@ -30,20 +31,19 @@ const definition = resolveVanillaBlockModel(block)
 if (!definition) throw new Error('The voxel benchmark needs the bundled lantern model.')
 const compiled = { definition, geometry: compileBedrockGeometry(definition.geometry) }
 const template = bakeVoxelModel(compiled, block, () => 2)
-const baked = new Map([[0, template]])
+const baked = [regionModel(template)]
 const models = new Map([[0, compiled]])
-const sharedGeometry = new BufferGeometry()
-sharedGeometry.setAttribute('position', new BufferAttribute(template.positions, 3))
-sharedGeometry.setAttribute(
-  'normal',
-  new BufferAttribute(template.normals, 3, template.normalsNormalized)
-)
-sharedGeometry.setAttribute('uv', new BufferAttribute(template.uvs, 2))
-sharedGeometry.setAttribute('color', new BufferAttribute(template.colors, 4, true))
-sharedGeometry.setAttribute('textureSlot', new BufferAttribute(template.slots, 1))
-sharedGeometry.setAttribute('modelUv', new BufferAttribute(template.modelUvs, 1))
-sharedGeometry.setIndex(new BufferAttribute(template.indices, 1))
-const material = new MeshBasicMaterial()
+const runs = new ModelRuns()
+function group(mesh: VoxelGpuMesh, models: typeof baked) {
+  const data = mesh.modelInstances!.runs
+  runs.reset(data.length / 2)
+  for (let i = 0, start = 0; i < data.length; i += 2) {
+    const id = data[i]!,
+      count = data[i + 1]!
+    runs.add(models[id]!, id, start, count)
+    start += count * 3
+  }
+}
 let consumed = 0
 
 function createMesh(count: number, variantCount = 1): VoxelGpuMesh {
@@ -97,7 +97,6 @@ function createMesh(count: number, variantCount = 1): VoxelGpuMesh {
 
 for (const count of [0, 1, 256, 4096]) {
   const mesh = createMesh(count)
-  const replaced = new Set(count ? [0] : [])
   const resolved = count ? models : new Map()
   describe(`24,576 terrain vertices + ${count} lantern${count === 1 ? '' : 's'}`, () => {
     // The existing assembler remains the reference for expanded geometry;
@@ -116,28 +115,22 @@ for (const count of [0, 1, 256, 4096]) {
 
     const name = !count
       ? 'terrain quads'
-      : count < 8
+      : count < MODEL_INSTANCE_THRESHOLD
         ? 'terrain quads + sparse model merge'
         : 'terrain quads + cached instancing'
     test(name, async ({ bench }) => {
       await bench(name, () => {
-        const terrain = terrainQuads(mesh, replaced, () => 1)
+        group(mesh, baked)
+        const terrain = terrainQuads(mesh, runs, () => 1)
         consumed = terrain.quads.length
         if (!count) return
-        if (count < 8) {
-          consumed += mergeBakedVoxelModels(modelPlacements(mesh.modelInstances), baked).indices
-            .length
+        if (count < MODEL_INSTANCE_THRESHOLD) {
+          consumed += mergeBakedVoxelModels(runs, mesh.modelInstances!.cells).indices.length
           return
         }
-        const instanceMesh = new InstancedMesh(sharedGeometry, material, count)
-        const matrix = new Matrix4()
-        const { cells } = mesh.modelInstances!
-        for (let index = 0; index < count; index++) {
-          const [x, y, z] = [cells[index * 3]!, cells[index * 3 + 1]!, cells[index * 3 + 2]!]
-          matrix.makeTranslation(x * 16, y * 16, z * 16)
-          instanceMesh.setMatrixAt(index, matrix)
-        }
-        consumed += instanceMesh.instanceMatrix.array.length
+        const output = new Int16Array(count * 3)
+        runs.writeCells(baked[0]!, mesh.modelInstances!.cells, output)
+        consumed += output.length + runs.maxX + runs.lastChanged
       }).run(options)
     })
   })
@@ -149,10 +142,9 @@ const variants = Array.from({ length: 64 }, (_, variant): StudioBlock => ({
 }))
 const sparseMesh = createMesh(256, variants.length)
 const sparseModels = new Map(variants.map((_variant, index) => [index, compiled]))
-const sparseBaked = new Map(
-  variants.map((variant, index) => [index, bakeVoxelModel(compiled, variant, () => index + 2)])
+const sparseBaked = variants.map((variant, index) =>
+  regionModel(bakeVoxelModel(compiled, variant, () => index + 2))
 )
-const sparseReplaced = new Set(sparseModels.keys())
 describe('64 sparse model variants × 4 placements', () => {
   test('expanded geometry reference', async ({ bench }) => {
     await bench('expanded geometry reference', () => {
@@ -167,17 +159,15 @@ describe('64 sparse model variants × 4 placements', () => {
   })
   test('terrain quads + one sparse model merge', async ({ bench }) => {
     await bench('terrain quads + one sparse model merge', () => {
+      group(sparseMesh, sparseBaked)
       consumed =
-        terrainQuads(sparseMesh, sparseReplaced, () => 1).quads.length +
-        mergeBakedVoxelModels(modelPlacements(sparseMesh.modelInstances), sparseBaked).indices
-          .length
+        terrainQuads(sparseMesh, runs, () => 1).quads.length +
+        mergeBakedVoxelModels(runs, sparseMesh.modelInstances!.cells).indices.length
     }).run(options)
   })
 })
 
 afterAll(() => {
-  sharedGeometry.dispose()
-  material.dispose()
   // Keep the generated results observable without retaining every allocation.
   if (!Number.isFinite(consumed)) throw new Error('Invalid voxel benchmark result.')
 })

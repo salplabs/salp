@@ -2119,3 +2119,23 @@ fn bone_rename_rejects_merging_render_selectors_or_creating_patterns() {
             .is_err());
     }
 }
+
+#[test]
+fn local_temporary_names_map_back_into_the_script() {
+    let source = client("t.speed=1;v.speed=temp.speed;");
+    let uri = format!("{ROOT}/RP/entity/demo.json");
+    let mut a = analysis(vec![("RP/entity/demo.json", source.clone())]);
+    a.open_document(uri.clone(), "json".into(), 1, source.clone(), false);
+    let offset = source.find("t.speed").unwrap() + 2;
+    let found = a
+        .linked_ranges(lsp_types::TextDocumentPositionParams::new(
+            lsp_types::TextDocumentIdentifier::new(uri.parse().unwrap()),
+            lsp_types::Position::new(0, offset as u32),
+        ))
+        .unwrap();
+    assert_eq!(found.ranges.len(), 2);
+    assert_eq!(
+        found.ranges[1].start.character as usize,
+        source.rfind("speed").unwrap()
+    );
+}

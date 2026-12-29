@@ -17,7 +17,7 @@ it('drives the entity from the queries it reads and presets', async () => {
     version: 1,
     scenarios: { 'demo:pig': [{ name: 'Walking', values: { is_moving: 1 } }] }
   }
-  let condition = 1
+  const [condition, setCondition] = createSignal(1)
   const exposed = {
     entity: () => ({
       definition: {
@@ -70,7 +70,7 @@ it('drives the entity from the queries it reads and presets', async () => {
     setWearerShown: vi.fn(),
     controllerStates: () => ({ 'controller.animation.pig.move': 'walking' }),
     controllerTransitions: () => [
-      { target: 'default', condition: 'query.modified_move_speed < 0.1', value: condition }
+      { target: 'default', condition: 'query.modified_move_speed < 0.1', value: condition() }
     ],
     entityTrace: () => []
   }
@@ -93,7 +93,7 @@ it('drives the entity from the queries it reads and presets', async () => {
   expect(transitions.textContent).toContain('true')
   const trigger = screen.getByRole('img', { name: 'query.modified_move_speed < 0.1' })
   trigger.focus()
-  condition = 0
+  setCondition(0)
   await waitFor(() =>
     expect(screen.getByRole('list', { name: 'Transitions out of walking' }).textContent).toContain(
       'false'

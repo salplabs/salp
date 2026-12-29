@@ -1,4 +1,4 @@
-import { Strings } from '@salpland/catena/strings'
+import { Strings } from '@salpland/columns'
 import { EditorDocument } from '@salpland/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { Edits } from './edits'
@@ -55,6 +55,21 @@ it('writes a value behind another one', () => {
   )
 })
 
+it('adds one after the other to the same container', () => {
+  const add = (source: string) =>
+    run(source, (_, edits) => {
+      edits.append(0, 'x', 1)
+      edits.append(0, 'y', { z: 2 })
+    })
+  expect(add('{}')).toBe('{\n  "x": 1,\n  "y": {\n    "z": 2\n  }\n}')
+  expect(add('{\n  "a": 0 // zero\n}')).toBe(
+    '{\n  "a": 0, // zero\n  "x": 1,\n  "y": {\n    "z": 2\n  }\n}'
+  )
+  expect(add('{ "a": 0, "b": 1 }')).toBe(
+    '{\n  "a": 0,\n  "b": 1,\n  "x": 1,\n  "y": {\n    "z": 2\n  }\n}'
+  )
+})
+
 describe('edits by pointer', () => {
   const edit = (source: string, edit: JsonEdit) => {
     const document = new EditorDocument(source)
@@ -75,7 +90,7 @@ describe('edits by pointer', () => {
   it('knows a comma from one in a comment', () => {
     const source = '{\n  "a": 1 /* x, y */,\n  "b": 2 // one, two\n}'
     expect(edit(source, { kind: 'set', pointer: '/c', value: 3 })).toBe(
-      '{\n  "a": 1 /* x, y */,\n  "b": 2,\n  "c": 3 // one, two\n}'
+      '{\n  "a": 1 /* x, y */,\n  "b": 2, // one, two\n  "c": 3\n}'
     )
     expect(edit(source, { kind: 'remove', pointer: '/a' })).toBe('{\n  "b": 2 // one, two\n}')
     expect(edit(source, { kind: 'remove', pointer: '/b' })).toBe(
@@ -113,4 +128,44 @@ it('tells whether an edit only changed values', () => {
   expect(replace(6, 8, '"x"')).toBe(false)
   expect(replace(2, 3, 'c')).toBe(false)
   expect(tape.find('/a')).toBe(NONE)
+})
+
+it('inserts items before an existing value without reprinting it', () => {
+  expect(run('[1.00, 3e0]', (tape, edits) => edits.insertBefore(tape.find('/1'), [2, 2.5]))).toBe(
+    '[1.00, 2, 2.5, 3e0]'
+  )
+  expect(
+    run('[\n  1.0,\n  3e0,\n]', (tape, edits) => edits.insertBefore(tape.find('/1'), [2]))
+  ).toBe('[\n  1.0,\n  2,\n  3e0,\n]')
+})
+
+it('keeps final block comments on their list items and leaves a prefix alone', () => {
+  const source = '[0, 1, 2 /* A */, 3 /* B */]'
+  const moved = move(source, 3, 2)!
+  expect(moved).toBe('[0, 1, 3 /* B */, 2 /* A */]')
+  expect(run(moved, (tape, edits) => edits.remove(tape.find('/3')))).toBe('[0, 1, 3 /* B */]')
+  expect(run(source, (tape, edits) => edits.insertBefore(tape.find('/3'), [4]))).toBe(
+    '[0, 1, 2 /* A */, 4, 3 /* B */]'
+  )
+})
+
+it('carries edited strings with their comments during a move', () => {
+  expect(
+    run('[0, "a" /* A */, "b"]', (_, edits) =>
+      edits.move(0, 1, 2, { replacements: new Map([[1, 'new']]) })
+    )
+  ).toBe('[0, "b", "new" /* A */]')
+})
+
+it('protects comments when inserting beside an item and optionally breaks a line for moves', () => {
+  expect(run('[1 /* keep */, 2]', (_, edits) => edits.insertAfter(1, null, 3))).toBe(
+    '[1 /* keep */, 3, 2]'
+  )
+  expect(run('[1 /* keep */]', (_, edits) => edits.append(0, null, 2))).toBe('[1 /* keep */, 2]')
+  expect(run('[1, // keep\n 2]', (_, edits) => edits.insertAfter(1, null, 3))).toBe(
+    '[1, // keep\n3,\n 2]'
+  )
+  expect(
+    run('[1, // one\n 2, 3]', (_, edits) => edits.move(0, 0, 1, { separateLines: true }))
+  ).toBe('[2,\n 1, // one\n  3]')
 })

@@ -2,7 +2,7 @@
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
 import type { MolangValue } from '@salpland/molang'
 import { cloneVariables } from '../particleEvaluation'
-import type { ParticleState } from '../arena'
+import { identityMatrix, type ParticleState } from '../arena'
 import type { SeededRandom } from '../prng'
 import type { Vec3 } from '../types'
 import { killPlaneValue } from './update'
@@ -24,10 +24,9 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
   if (amount <= 0) return
   const spawnStart = host.options.onProfile ? profileNow() : 0
   const molangPhaseStart = host.options.onProfile ? profileNow() : 0
-  // The emitter transform is constant for this spawn batch. Besides avoiding
-  // repeated scene-graph updates, this prevents instant emitters from doing
-  // hundreds of Matrix4 allocations before their first frame is rendered.
-  const spawnMatrix = host.currentAttachmentMatrix().clone()
+  // Unattached emitters share the identity for every birth. Only a
+  // world-space parametric trajectory reads its birth transform later.
+  const spawnMatrix = host.currentAttachmentMatrix()
   const spawnRotation = host.tempEmitterQuaternion.setFromRotationMatrix(spawnMatrix)
   const matrixElements = spawnMatrix.elements
   const spawnMatrixIdentity =
@@ -43,6 +42,10 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     matrixElements[12] === 0 &&
     matrixElements[13] === 0 &&
     matrixElements[14] === 0
+  const birthMatrix =
+    !spawnMatrixIdentity && host.parametricMotionEnabled && !host.config.emitterLocalSpace.position
+      ? spawnMatrix.clone()
+      : identityMatrix
   const spawnRotationIdentity =
     spawnRotation.x === 0 && spawnRotation.y === 0 && spawnRotation.z === 0 && spawnRotation.w === 1
   host.tempSpawnInverseRotation.copy(spawnRotation).invert()
@@ -59,22 +62,26 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     const {
       localPosition,
       worldPosition,
-      previousWorldPosition,
       localVelocity,
       worldVelocity,
-      inheritedVelocity
+      inheritedVelocity,
+      inheritedLocalVelocity,
+      randomValues
     } = host.arena.columns
     if (host.options.onProfile) host.profileSpawnParticles++
     particle.id = host.particleSerial++
     particle.bornAt = host.elapsedTimeSeconds
     const random = particle.random.reset(Math.floor(host.random.next() * 0xffffffff))
-    particle.inheritedLocalVelocity.set(0, 0, 0)
+    const slot = particle.slot
+    inheritedLocalVelocity[slot * 3] = 0
+    inheritedLocalVelocity[slot * 3 + 1] = 0
+    inheritedLocalVelocity[slot * 3 + 2] = 0
     particle.age = 0
     particle.lifetime = 1
-    particle.randomValues[0] = random.next()
-    particle.randomValues[1] = random.next()
-    particle.randomValues[2] = random.next()
-    particle.randomValues[3] = random.next()
+    randomValues[slot * 4 + 0] = random.next()
+    randomValues[slot * 4 + 1] = random.next()
+    randomValues[slot * 4 + 2] = random.next()
+    randomValues[slot * 4 + 3] = random.next()
     if (sharedParticleVariables) {
       particle.variables = Object.create(sharedParticleVariables) as Record<string, MolangValue>
     } else if (host.needsEmitterSnapshot || host.config.particleCreationEvents.length > 0) {
@@ -84,7 +91,7 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     }
     particle.variablesShared = sharedParticleVariables !== undefined
     particle.variablesEpoch = -1
-    particle.spawnMatrix = spawnMatrix
+    particle.spawnMatrix = birthMatrix
     // Keep the authored emitter rotation per particle. `spawnRotation` is
     // backed by a reusable scratch quaternion and orientation updates may
     // compose additional plane rotations onto that scratch value.
@@ -97,12 +104,7 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     particle.uvHeight = 1
     particle.uvReady = false
     particle.uvFrame = -1
-    particle.particlePositionVariable[0] = 0
-    particle.particlePositionVariable[1] = 0
-    particle.particlePositionVariable[2] = 0
-    particle.particleDirectionVariable[0] = 0
-    particle.particleDirectionVariable[1] = 0
-    particle.particleDirectionVariable[2] = 0
+    // Motion variables are written in full on entry to the particle context.
     if (
       host.needsParticlePosition ||
       host.config.particleCreationExpressions.length > 0 ||
@@ -222,9 +224,6 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       worldPosition[offset] = wx
       worldPosition[offset + 1] = wy
       worldPosition[offset + 2] = wz
-      previousWorldPosition[offset] = wx
-      previousWorldPosition[offset + 1] = wy
-      previousWorldPosition[offset + 2] = wz
       localVelocity[offset] = vx
       localVelocity[offset + 1] = vy
       localVelocity[offset + 2] = vz

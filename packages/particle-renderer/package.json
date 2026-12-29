@@ -6,8 +6,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./core": "./src/core.ts",
-    "./three": "./src/three.ts"
+    "./core": "./src/core.ts"
   },
   "scripts": {
     "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
@@ -17,11 +16,11 @@
   "dependencies": {
     "@salpland/asset-source": "workspace:*",
     "@salpland/molang": "workspace:*",
-    "@salpland/task-queue": "workspace:*",
-    "three": "0.188.0"
+    "@salpland/pyrosome": "workspace:*",
+    "@salpland/task-queue": "workspace:*"
   },
   "devDependencies": {
-    "@types/three": "^0.188.0",
+    "@salpland/scene": "workspace:*",
     "@typescript/native": "npm:typescript@7.1.2",
     "vite-plus": "catalog:vite-plus"
   }

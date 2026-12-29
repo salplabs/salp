@@ -10,7 +10,6 @@ import {
   type AnimationKeyframeSide,
   type AnimationTransformChannel
 } from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import { adjacentStudioTime } from '~/utils/studioInteractions'
 import type { ModelAnimationPreviewViewer } from '../modelAnimationBindingTypes'
 
@@ -225,7 +224,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
     const nextClip = setBoneKeyframeChannelValue(clip, bone, time, channel, value, {
       materializeStart: true
     })
-    if (jsonEquals(nextClip, clip)) return
+    if (nextClip === clip) return
     bindings.applyAnimationDocument({
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }
@@ -253,7 +252,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
     const clip = doc.animations[id]
     if (!clip) return
     const nextClip = removeAnimationBoneData(clip, bone)
-    if (jsonEquals(nextClip, clip)) {
+    if (nextClip === clip) {
       bindings.animateStatus[1](`${bone} has unsupported animation data and was left unchanged.`)
       return
     }
@@ -358,7 +357,7 @@ export function createAnimationTimelineSelection(bindings: Context) {
     const nextClip = setBoneKeyframeChannelValue(clip, bone, time, channel, value, {
       materializeStart: true
     })
-    if (jsonEquals(nextClip, clip)) {
+    if (nextClip === clip) {
       bindings.emitState()
       return
     }

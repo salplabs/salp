@@ -1,7 +1,7 @@
+import { boxCursor, type BoxTransfer } from './boxTransfer'
 import type { IGeoSchema, IUVConfig, IUVObj } from '../Schema/Model'
 import {
   FACE_UV_AXES,
-  faceUvSize,
   UV_FACES,
   uvQuarterTurns,
   writeBoxFaceUvCorners,
@@ -247,9 +247,151 @@ function resolveBones(source: IGeoSchema, diagnostics: CompilerDiagnostic[]) {
   return { rawBones, geometryMatrices, jointMatrices, parentIndexes, pivots, rotations }
 }
 
+function writeConfiguredFace(
+  config: IUVConfig,
+  face: BedrockFace,
+  size: Vec3,
+  rotation: number,
+  out: Float32Array,
+  offset: number
+) {
+  const axes = FACE_UV_AXES[face]
+  writeUvRectCorners(
+    finiteNum(config.uv?.[0], 0),
+    finiteNum(config.uv?.[1], 0),
+    finiteNum(config.uv_size?.[0], Math.abs(size[axes.width])),
+    finiteNum(config.uv_size?.[1], Math.abs(size[axes.height])),
+    axes.invert,
+    rotation,
+    out,
+    offset
+  )
+}
+
+/** Validate every affected face before writing any live data. The compiler emits
+ * consecutive quads in direction order, so a dirty cube needs only one upload. */
+export function patchCubeUvs(
+  source: IGeoSchema,
+  data: CompiledBedrockGeometry,
+  dirty: readonly number[]
+) {
+  const { elements, faces, uvs, textureSize } = data
+  const w = finiteNum(source.description?.texture_width, 16)
+  const h = finiteNum(source.description?.texture_height, 16)
+  if ((w > 0 ? w : 16) !== textureSize[0] || (h > 0 ? h : 16) !== textureSize[1]) return false
+  for (const element of dirty) {
+    const index = elements.bone[element]!
+    const bone = source.bones?.[index]
+    const cube = bone?.cubes?.[elements.cube[element]!]
+    const size = cube?.size
+    if (
+      !cube ||
+      bone?.name !== data.bones[index]?.name ||
+      !Array.isArray(size) ||
+      size.length < 3 ||
+      !Number.isFinite(size[0]) ||
+      !Number.isFinite(size[1]) ||
+      !Number.isFinite(size[2])
+    )
+      return false
+    const uv = cube.uv
+    const first = elements.firstFace[element]!
+    const end = first + elements.faceCount[element]!
+    let at = first
+    const box = Array.isArray(uv) || uv == null
+    for (let direction = 0; direction < 6; direction++) {
+      let material: string | null = null
+      if (!box) {
+        const config = uv[FACE_DEFINITIONS[direction]!.name]
+        if (!config || typeof config !== 'object') continue
+        if (typeof config.material_instance === 'string') material = config.material_instance
+        if (uvQuarterTurns(config.uv_rotation) === null) return false
+      }
+      if (
+        at >= end ||
+        faces.direction[at] !== direction ||
+        faces.vertexCount[at] !== 4 ||
+        faces.vertexStart[at] !== faces.vertexStart[first]! + (at - first) * 4 ||
+        data.materialInstances[faces.material[at]!] !== material
+      )
+        return false
+      at++
+    }
+    if (at !== end) return false
+  }
+  for (const element of dirty) {
+    const bone = source.bones![elements.bone[element]!]!
+    const cube = bone.cubes![elements.cube[element]!]!
+    const size = cube.size!
+    const uv = cube.uv
+    const first = elements.firstFace[element]!
+    const end = first + elements.faceCount[element]!
+    if (Array.isArray(uv) || uv == null) {
+      writeBoxFaceUvCorners(
+        finiteNum(uv?.[0], 0),
+        finiteNum(uv?.[1], 0),
+        size[0],
+        size[1],
+        size[2],
+        cube.mirror ?? bone.mirror ?? false,
+        uvs,
+        faces.vertexStart[first]! * 2
+      )
+      faces.uvRotation.fill(0, first, end)
+    } else {
+      for (let face = first; face < end; face++) {
+        const name = FACE_DEFINITIONS[faces.direction[face]!]!.name
+        const config = uv[name]!
+        const rotation = uvQuarterTurns(config.uv_rotation)!
+        faces.uvRotation[face] = rotation
+        writeConfiguredFace(config, name, size, rotation, uvs, faces.vertexStart[face]! * 2)
+      }
+    }
+  }
+  return true
+}
+
+/** A locator edit only needs the existing bind pose, never cube vertices. */
+export function compileLocators(source: IGeoSchema, bones: CompiledBedrockGeometry['bones']) {
+  const locators: CompiledBedrockGeometry['locators'] = []
+  const raw = source.bones
+  if (!raw) return locators
+  for (let boneIndex = 0; boneIndex < raw.length; boneIndex++) {
+    const entries = raw[boneIndex]!.locators
+    if (!entries) continue
+    const jointMatrix = bones[boneIndex]!.restMatrix
+    for (const [name, raw] of Object.entries(entries)) {
+      const offset = bedrockToViewerPosition(finiteVec3(Array.isArray(raw) ? raw : raw.offset))
+      const rotation = bedrockToViewerRotation(
+        finiteVec3(Array.isArray(raw) ? undefined : raw.rotation)
+      )
+      const local = multiplyMat4(translationMat4(offset), rotationMat4(rotation))
+      locators.push({
+        name,
+        boneIndex,
+        offset,
+        rotation,
+        ignoreInheritedScale: Array.isArray(raw) ? false : (raw.ignore_inherited_scale ?? false),
+        // Locators are bone-local (relative to the joint / pivot), matching
+        // Blockbench and bridge-core's pivot-group attachment.
+        bindMatrix: multiplyMat4(jointMatrix, local)
+      })
+    }
+  }
+  return locators
+}
+
 export function compileBedrockGeometry(
   source: IGeoSchema,
   options: CompileGeometryOptions = {}
+): CompiledBedrockGeometry {
+  return compileTables(source, options)
+}
+
+export function compileTables(
+  source: IGeoSchema,
+  options: CompileGeometryOptions,
+  boxes?: BoxTransfer
 ): CompiledBedrockGeometry {
   const diagnostics: CompilerDiagnostic[] = []
   const fallback = options.fallbackTextureSize ?? [16, 16]
@@ -288,11 +430,13 @@ export function compileBedrockGeometry(
   }))
 
   // Size every table for the most the geometry can draw, then trim once.
+  const nextBox = boxes && boxCursor(boxes)
   let cubeCount = 0
   let polygonCount = 0
   let polyMeshCount = 0
-  for (const bone of rawBones) {
-    cubeCount += bone.cubes?.length ?? 0
+  for (let i = 0; i < rawBones.length; i++) {
+    const bone = rawBones[i]!
+    cubeCount += bone.cubes?.length ?? boxes?.counts[i] ?? 0
     if (bone.poly_mesh) polyMeshCount++
     if (Array.isArray(bone.poly_mesh?.polys)) polygonCount += bone.poly_mesh.polys.length
   }
@@ -337,7 +481,6 @@ export function compileBedrockGeometry(
     }
     return slot
   }
-  const locators: CompiledBedrockGeometry['locators'] = []
   let bMinX = Infinity
   let bMinY = Infinity
   let bMinZ = Infinity
@@ -457,7 +600,6 @@ export function compileBedrockGeometry(
     const bone = rawBones[boneIndex]!
     const boneName = bone.name ?? `bone_${boneIndex}`
     const boneMatrix = geometryMatrices[boneIndex]!
-    const jointMatrix = jointMatrices[boneIndex]!
     if ((bone.texture_meshes?.length ?? 0) > 0) {
       diagnostics.push({
         code: 'unsupported-texture-mesh',
@@ -466,12 +608,13 @@ export function compileBedrockGeometry(
       })
     }
     const rawCubes = bone.cubes
-    if (rawCubes && rawCubes.length > 0) {
+    const length = rawCubes?.length ?? boxes?.counts[boneIndex] ?? 0
+    if (length > 0) {
       computeAxes(boneMatrix, boneAxes)
       const boneMirror = bone.mirror ?? false
       const boneInflate = bone.inflate
-      for (let cubeIndex = 0; cubeIndex < rawCubes.length; cubeIndex++) {
-        const cube = rawCubes[cubeIndex]!
+      for (let cubeIndex = 0; cubeIndex < length; cubeIndex++) {
+        const cube = rawCubes ? rawCubes[cubeIndex]! : nextBox!()
         const element = startElement(ELEMENT_CUBE, boneIndex, cubeIndex)
         const rawSize = cube.size
         const sx = Array.isArray(rawSize) && rawSize.length >= 3 ? finiteNum(rawSize[0], 0) : 0
@@ -673,27 +816,13 @@ export function compileBedrockGeometry(
             const config = uvObj[faceName] as IUVConfig | null | undefined
             if (!config || typeof config !== 'object') continue
             const rotation = uvQuarterTurns(config.uv_rotation) ?? 0
-            const fallbackUv = faceUvSize(tempSizeVec, faceName)
-            const u = finiteNum(config.uv?.[0], 0)
-            const v = finiteNum(config.uv?.[1], 0)
-            const uw = finiteNum(config.uv_size?.[0], fallbackUv[0])
-            const uh = finiteNum(config.uv_size?.[1], fallbackUv[1])
             const material =
               typeof config.material_instance === 'string'
                 ? materialSlot(config.material_instance)
                 : 0
             const vertexStart = vertexCount
             const indexStart = indexCount
-            writeUvRectCorners(
-              u,
-              v,
-              uw,
-              uh,
-              FACE_UV_AXES[faceName].invert,
-              rotation,
-              uvs,
-              vertexStart * 2
-            )
+            writeConfiguredFace(config, faceName, tempSizeVec, rotation, uvs, vertexStart * 2)
             const axisOff = FACE_NORMAL_AXIS[direction]! * 3
             const sign = FACE_NORMAL_SIGN[direction]!
             const nx = axes[axisOff]! * sign + 0
@@ -837,24 +966,6 @@ export function compileBedrockGeometry(
         }
       }
     }
-
-    for (const [name, raw] of Object.entries(bone.locators ?? {})) {
-      const offset = bedrockToViewerPosition(finiteVec3(Array.isArray(raw) ? raw : raw.offset))
-      const rotation = bedrockToViewerRotation(
-        finiteVec3(Array.isArray(raw) ? undefined : raw.rotation)
-      )
-      const local = multiplyMat4(translationMat4(offset), rotationMat4(rotation))
-      locators.push({
-        name,
-        boneIndex,
-        offset,
-        rotation,
-        ignoreInheritedScale: Array.isArray(raw) ? false : (raw.ignore_inherited_scale ?? false),
-        // Locators are bone-local (relative to the joint / pivot), matching
-        // Blockbench and bridge-core's pivot-group attachment.
-        bindMatrix: multiplyMat4(jointMatrix, local)
-      })
-    }
   }
 
   return {
@@ -868,7 +979,7 @@ export function compileBedrockGeometry(
     faces: trimmedFaces(faces),
     elements: trimmedElements(elements),
     materialInstances,
-    locators,
+    locators: compileLocators(source, bones),
     bounds: Number.isFinite(bMinX)
       ? { min: [bMinX, bMinY, bMinZ], max: [bMaxX, bMaxY, bMaxZ] }
       : { min: [0, 0, 0], max: [0, 0, 0] },

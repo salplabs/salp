@@ -15,7 +15,7 @@ const label = (query: string, value: number) =>
     ? `${value ? '' : 'not '}${query.slice(3).replace(/_/g, ' ')}`
     : `${query} ${value}`
 
-type Variant = { key: string; values: Record<string, number>; image: string | null }
+type Variant = { key: string; values: Record<string, number>; image: HTMLCanvasElement | null }
 
 const describe = (values: Record<string, number>) =>
   Object.entries(values)
@@ -42,7 +42,7 @@ export function ModelVariantsGrid(props: {
       let alive = true
       setVariants(null)
       void exposed()
-        .captureVariants(cells, 192)
+        .captureVariants(cells, 192, () => alive)
         .then(images => {
           if (!alive) return
           setVariants(
@@ -62,7 +62,7 @@ export function ModelVariantsGrid(props: {
     <div
       role="dialog"
       aria-label="Variants"
-      class="absolute inset-2 z-30 flex flex-col overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)]/95 shadow-lg backdrop-blur-md"
+      class="absolute inset-2 z-30 flex flex-col overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)]/97 shadow-lg"
     >
       <PanelHeading
         icon="layout-grid"
@@ -102,7 +102,19 @@ export function ModelVariantsGrid(props: {
             >
               {variant => (
                 <MediaCard
-                  media={<MediaThumb src={variant.image} icon="rabbit" pixelated={false} />}
+                  media={
+                    variant.image ? (
+                      <div
+                        data-slot="media"
+                        aria-hidden="true"
+                        class="size-full overflow-hidden rounded-md bg-[var(--salp-surface-muted)] [&>canvas]:size-full"
+                      >
+                        {variant.image}
+                      </div>
+                    ) : (
+                      <MediaThumb icon="rabbit" />
+                    )
+                  }
                   title={describe(variant.values) || 'Default'}
                 />
               )}

@@ -5,6 +5,7 @@ import {
   FRAME,
   FRAME_HEADER,
   Graph,
+  grown,
   heightOf,
   HIDDEN,
   kindOf,
@@ -18,7 +19,7 @@ import {
   WARNING
 } from '@salpland/catena/graph'
 import type { EventSlot } from './actions'
-import type { EditorDocument, Update } from '@salpland/pegea/document'
+import type { EditorDocument, Update, Text } from '@salpland/pegea/document'
 import { readableName } from '@salpland/json-source'
 import {
   ADD_LINK,
@@ -63,14 +64,16 @@ const EVENTS = 0
 const GROUPS = 1
 
 /**
- * Numbers per reference: its node and row, the name times two plus what it is, how it looks, the
+ * Numbers per reference: its node, row with style in the low two bits, name with kind, previous mention,
  * entry relative to that of the node, the wire, and the next ones of the same node and name.
  */
 const REFERENCE = 8
 const NODE = 0
-const ROW_INDEX = 1
+const ROW_STYLE = 1
+/** A larger style would overwrite the row index. */
+type ReferenceStyle = 0 | 1 | 2 | 3
 const NAME = 2
-const STYLE = 3
+const PREVIOUS_OF_NAME = 3
 const ENTRY = 4
 const WIRE = 5
 const NEXT_OF_NODE = 6
@@ -107,7 +110,7 @@ const NAMES: FlowNames = {
  */
 export class FlowDocument {
   readonly graph: Graph
-  readonly tape: Tape
+  readonly tape: Tape<Text>
   /** The last edit after which every card was still right. */
   private seen = new Int32Array(64)
   private round = 1
@@ -137,8 +140,8 @@ export class FlowDocument {
   private unplaced: number[] = []
   private readonly room: Room
   /** The components that can trigger events. All might, until somebody knows. */
-  private triggers: ReadonlyMap<string, readonly EventSlot[]> | null = null
-  private readonly scalarSlots = new Map<string, EventSlot[]>()
+  private triggers: { has(name: string): boolean } | null = null
+  private scalarSlots = new Map<string, EventSlot[]>()
   /** The places of cards that disappeared, in case they come back with an undo. */
   private readonly remembered = new Map<string, readonly [number, number]>()
   private readonly collapsed = new Set<string>()
@@ -352,24 +355,31 @@ export class FlowDocument {
     this.unstack(frame)
   }
 
-  /** Refresh header pins and project scalar event references when the schema arrives. */
-  setTriggers(triggers: ReadonlyMap<string, readonly EventSlot[]>): void {
+  /** Membership alone enables header pins. Schema maps also identify scalar event references. */
+  setTriggers(
+    triggers: ReadonlyMap<string, readonly EventSlot[]> | { has(name: string): boolean }
+  ): void {
     const { graph, tape } = this
     let reprojected = false
-    const previous = this.triggers
+    const previous = this.scalarSlots
     this.triggers = triggers
-    this.scalarSlots.clear()
-    for (const [name, slots] of triggers) {
-      // Object definitions and bare "event" members are already found without a schema.
-      const scalar = slots.filter(slot => !slot.isDefinition && slot.path.at(-1) !== 'event')
-      if (scalar.length) this.scalarSlots.set(name, scalar)
+    this.scalarSlots = new Map()
+    if ('get' in triggers && Symbol.iterator in triggers) {
+      for (const [name, slots] of triggers) {
+        // Object definitions and bare "event" members are already found without a schema.
+        if (!Array.isArray(slots)) continue
+        const scalar = slots.filter(
+          slot => Array.isArray(slot?.path) && !slot.isDefinition && slot.path.at(-1) !== 'event'
+        )
+        if (scalar.length) this.scalarSlots.set(name, scalar)
+      }
     }
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
       if (kindOf(graph.look[node * 2]!) !== COMPONENT) continue
       const entry = graph.tag[node]!
       const name = tape.keyText(entry)
-      if (this.scalarSlots.has(name) || previous?.get(name)?.some(slot => !slot.isDefinition)) {
+      if (this.scalarSlots.has(name) || previous.has(name)) {
         reprojected = true
         this.projectComponent(graph.parent[node]!, entry)
         continue
@@ -420,10 +430,12 @@ export class FlowDocument {
   /** Simple values are shown as they are, and anything that triggers events with its pins. */
   private projectProperties(node: number, component: number): void {
     const { tape } = this
-    const slots = this.scalarSlots.get(tape.keyText(component))
+    const path: (string | null)[] | undefined = this.scalarSlots.has(tape.keyText(component))
+      ? []
+      : undefined
     const isTrigger = this.link(node, component, component)
     if (tape.kind(component) !== OBJECT) {
-      this.findTriggers(node, component, component, slots)
+      this.findTriggers(node, component, component, path)
       return
     }
     let shown = 0
@@ -431,7 +443,7 @@ export class FlowDocument {
     for (let at = component + 1; at < tape.after(component); at = tape.after(at)) {
       if (isTrigger && isPartOfTrigger(tape.keyText(at))) continue
       const before = this.rows
-      this.findTriggers(node, component, at, slots)
+      this.findTriggers(node, component, at, path)
       if (this.rows > before) continue
       if (shown === MOST_PROPERTIES) hidden++
       else {
@@ -442,16 +454,32 @@ export class FlowDocument {
     if (hidden) this.row(`${hidden} more`, '…', 0, component)
   }
 
-  /** Match from a leaf up. A wildcard also accepts the single-object form of a list. */
-  private matches(component: number, entry: number, path: readonly string[]): boolean {
-    const { tape } = this
-    for (let i = path.length - 1; i >= 0; i--) {
-      if (path[i] === '*') {
-        if (entry === component || tape.key(entry) >= 0) continue
-      } else if (entry === component || tape.keyText(entry) !== path[i]) return false
-      entry = tape.parent(entry)
-    }
-    return entry === component
+  /** A null step denotes a list item. A wildcard also accepts the single-object form. */
+  isScalarSlot(component: string, path: readonly (string | null)[]): boolean {
+    const slots = this.scalarSlots.get(component)
+    if (!slots) return false
+    return slots.some(slot => {
+      let at = 0
+      for (const key of slot.path) {
+        if (key === '*') {
+          if (path[at] === null) at++
+        } else if (path[at++] !== key) return false
+      }
+      return at === path.length
+    })
+  }
+
+  /** Resolve a spawn event's sibling on the tape or in a clipboard/starter object. */
+  scalarOwner(component: string, key: string, parent: number | object): string | null {
+    if (key !== 'spawn_event') return null
+    const field = component === 'minecraft:addrider' ? 'entity_type' : 'spawn_entity'
+    const owner =
+      typeof parent === 'number'
+        ? this.tape.string(this.tape.named(parent, field))
+        : (parent as Record<string, unknown>)[field]
+    return typeof owner === 'string' && owner && owner !== 'self' && owner !== this.entityName()
+      ? owner
+      : null
   }
 
   /** Object triggers are recognizable without the catalog. Scalar picks require a schema path. */
@@ -459,34 +487,29 @@ export class FlowDocument {
     node: number,
     component: number,
     entry: number,
-    slots?: readonly EventSlot[]
+    path?: (string | null)[]
   ): void {
     const { tape } = this
-    if (tape.kind(entry) > ARRAY) {
-      if (slots && tape.kind(entry) === STRING)
-        for (const slot of slots) {
-          if (!this.matches(component, entry, slot.path)) continue
-          let owner: string | null = null
-          if (tape.keyText(entry) === 'spawn_event') {
-            const key =
-              tape.keyText(component) === 'minecraft:addrider' ? 'entity_type' : 'spawn_entity'
-            owner = tape.string(tape.named(tape.parent(entry), key))
-          }
-          this.linkRow(
-            node,
-            this.propertyLabel(this.propertyOf(component, entry)),
-            entry,
-            entry,
-            owner && owner !== this.entityName() ? owner : null
-          )
-          break
-        }
-      return
+    if (path && entry !== component) path.push(tape.key(entry) < 0 ? null : tape.keyText(entry))
+    if (tape.kind(entry) <= ARRAY) {
+      if (entry !== component) this.link(node, component, entry)
+      const end = tape.after(entry)
+      for (let at = entry + 1; at < end; at = tape.after(at))
+        this.findTriggers(node, component, at, path)
+    } else if (
+      path &&
+      tape.kind(entry) === STRING &&
+      this.isScalarSlot(tape.keyText(component), path)
+    ) {
+      this.linkRow(
+        node,
+        this.propertyLabel(this.propertyOf(component, entry)),
+        entry,
+        entry,
+        this.scalarOwner(tape.keyText(component), tape.keyText(entry), tape.parent(entry))
+      )
     }
-    if (entry !== component) this.link(node, component, entry)
-    const end = tape.after(entry)
-    for (let at = entry + 1; at < end; at = tape.after(at))
-      this.findTriggers(node, component, at, slots)
+    if (path && entry !== component) path.pop()
   }
 
   /** A row for something that triggers an event. Returns whether it does. */
@@ -628,7 +651,7 @@ export class FlowDocument {
     return list === NONE ? entry : list
   }
 
-  private mentionGroup(node: number, row: number, entry: number, style: number): void {
+  private mentionGroup(node: number, row: number, entry: number, style: ReferenceStyle): void {
     const name = this.tape.string(entry)
     if (name !== null)
       this.mention(node, row, this.graph.strings.id(name) * 2 + GROUPS, style, entry)
@@ -819,7 +842,7 @@ export class FlowDocument {
   // References by name
 
   private define(node: number, name: number): void {
-    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1)
+    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1, NONE)
     const before = this.nameOf[node]!
     if (before === name && (name === NONE || this.target[name] === node)) return
     this.nameOf[node] = name
@@ -848,8 +871,8 @@ export class FlowDocument {
 
   private fitName(name: number): void {
     if (name < this.target.length) return
-    this.target = grown(this.target, name + 1)
-    this.firstMention = grown(this.firstMention, name + 1)
+    this.target = grown(this.target, name + 1, NONE)
+    this.firstMention = grown(this.firstMention, name + 1, NONE)
   }
 
   private wireAll(name: number): void {
@@ -866,7 +889,7 @@ export class FlowDocument {
 
   private referenceOf(node: number): number {
     if (node >= this.firstReference.length)
-      this.firstReference = grown(this.firstReference, node + 1)
+      this.firstReference = grown(this.firstReference, node + 1, NONE)
     return this.firstReference[node]!
   }
 
@@ -874,7 +897,7 @@ export class FlowDocument {
     node: number,
     row: number,
     name: number,
-    style: number,
+    style: ReferenceStyle,
     entry: number
   ): number {
     const reference = this.freeReferences.pop() ?? this.referenceEnd++
@@ -883,9 +906,8 @@ export class FlowDocument {
       this.references = grown(this.references, at + REFERENCE, 0)
     const { references } = this
     references[at + NODE] = node
-    references[at + ROW_INDEX] = row
+    references[at + ROW_STYLE] = (row << 2) | style
     references[at + NAME] = name
-    references[at + STYLE] = style
     references[at + ENTRY] = entry - this.graph.tag[node]!
     references[at + WIRE] = PENDING
     references[at + NEXT_OF_NODE] = this.referenceOf(node)
@@ -893,10 +915,18 @@ export class FlowDocument {
     return reference
   }
 
-  private mention(node: number, row: number, name: number, style: number, entry: number): void {
+  private mention(
+    node: number,
+    row: number,
+    name: number,
+    style: ReferenceStyle,
+    entry: number
+  ): void {
     const reference = this.addReference(node, row, name, style, entry)
     this.fitName(name)
-    this.references[reference * REFERENCE + NEXT_OF_NAME] = this.firstMention[name]!
+    const head = this.firstMention[name]!
+    this.references[reference * REFERENCE + NEXT_OF_NAME] = head
+    if (head !== NONE) this.references[head * REFERENCE + PREVIOUS_OF_NAME] = reference
     this.firstMention[name] = reference
   }
 
@@ -908,13 +938,12 @@ export class FlowDocument {
       this.unwire(reference)
       const name = references[at + NAME]!
       if (name !== NONE) {
-        if (this.firstMention[name] === reference)
-          this.firstMention[name] = references[at + NEXT_OF_NAME]!
+        const next = references[at + NEXT_OF_NAME]!
+        if (this.firstMention[name] === reference) this.firstMention[name] = next
         else {
-          let other = this.firstMention[name]!
-          while (references[other * REFERENCE + NEXT_OF_NAME] !== reference)
-            other = references[other * REFERENCE + NEXT_OF_NAME]!
-          references[other * REFERENCE + NEXT_OF_NAME] = references[at + NEXT_OF_NAME]!
+          const previous = references[at + PREVIOUS_OF_NAME]!
+          references[previous * REFERENCE + NEXT_OF_NAME] = next
+          if (next !== NONE) references[next * REFERENCE + PREVIOUS_OF_NAME] = previous
         }
       }
       this.freeReferences.push(reference)
@@ -926,13 +955,15 @@ export class FlowDocument {
   private wire(reference: number): void {
     const { references, graph } = this
     const at = reference * REFERENCE
-    const from = rightPin(graph.firstRow[references[at + NODE]!]! + references[at + ROW_INDEX]!)
+    const rowStyle = references[at + ROW_STYLE]!
+    const from = rightPin(graph.firstRow[references[at + NODE]!]! + (rowStyle >>> 2))
+    const style = rowStyle & 3
     const name = references[at + NAME]!
     let to: number
     if (name === NONE) {
       // Until it is wired, a reference to steps has their card in the place of the wire.
       to = references[at + WIRE]!
-      if (references[at + STYLE] !== CONTINUES) return
+      if (style !== CONTINUES) return
     } else {
       to = this.target[name]!
       if (to === NONE) {
@@ -940,7 +971,7 @@ export class FlowDocument {
         return
       }
     }
-    const wire = graph.connect(from, leftPin(graph.firstRow[to]!), references[at + STYLE]!)
+    const wire = graph.connect(from, leftPin(graph.firstRow[to]!), style)
     graph.wireTag[wire] = reference
     references[at + WIRE] = wire
   }
@@ -1158,13 +1189,36 @@ export class FlowDocument {
       this.arrange()
       return
     }
+    // Include cards still waiting for a place: startOf and putNear see them too.
+    const { box } = graph
+    let lowest = 0
+    if (rest.length > 1 && !nextPlace) {
+      for (let at = 0; at < graph.nodeCount; at++) {
+        const node = graph.order[at]!
+        if (graph.parent[node] === NONE)
+          lowest = Math.max(lowest, box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP)
+      }
+    }
+    let last = NONE
     for (const node of rest) {
       const owner = this.ownerOf(node)
       if (owner !== NONE && graph.isLive(owner)) {
         const at = owner * 4
         this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
       } else if (nextPlace) this.putNear(node, nextPlace.x, nextPlace.y)
-      else this.putNear(node, ...this.startOf(node))
+      else {
+        // A unique lowest card of this kind wins startOf and leaves no obstacles below.
+        if (
+          last !== NONE &&
+          last !== node &&
+          kindOf(graph.look[last * 2]!) === kindOf(graph.look[node * 2]!)
+        )
+          this.putNear(node, box[last * 4]!, lowest, true)
+        else this.putNear(node, ...this.startOf(node))
+      }
+      const bottom = box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP
+      last = bottom > lowest && this.pointers.has(node) ? node : NONE
+      lowest = Math.max(lowest, bottom)
     }
     if (rest.length) this.nextPlace = null
   }
@@ -1190,13 +1244,13 @@ export class FlowDocument {
   }
 
   /** Moves a card down until it covers nothing. */
-  private putNear(node: number, x: number, y: number): void {
+  private putNear(node: number, x: number, y: number, isFree = false): void {
     const { graph } = this
     const { box, order } = graph
     const width = box[node * 4 + 2]!
     const height = Math.max(box[node * 4 + 3]!, FRAME_HEADER)
     x = Math.round(x / 20) * 20
-    for (let isFree = false; !isFree;) {
+    while (!isFree) {
       isFree = true
       for (let at = 0; at < graph.nodeCount; at++) {
         const other = order[at]! * 4
@@ -1355,13 +1409,3 @@ const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 
 
 /** What an event definition consists of, next to what it is for. */
 const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'
-
-function grown(
-  column: Int32Array<ArrayBuffer>,
-  size: number,
-  fill = NONE
-): Int32Array<ArrayBuffer> {
-  const next = new Int32Array(Math.max(size, column.length * 2)).fill(fill)
-  next.set(column)
-  return next
-}

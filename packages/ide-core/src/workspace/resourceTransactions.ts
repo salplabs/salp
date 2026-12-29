@@ -12,6 +12,8 @@ export type ResourceTransaction = {
   readonly members: Set<TransactionResource>
   /** Members whose whole text the app wrote out again, so its layout is not the author's. */
   readonly rewrites: Set<TransactionResource>
+  /** Synchronize a projection after all members move and before observers run. */
+  onStage?: (direction: HistoryDirection) => void
   readonly restore: Set<(direction: HistoryDirection) => void | Promise<void>>
 }
 
@@ -123,6 +125,7 @@ export class ResourceTransactions {
       await Promise.all(reservations.map(reservation => reservation.ready))
       if (!isCurrent() || !this.canMove(transaction, direction)) return false
       for (const resource of members) resource.stageTransaction(transaction, direction)
+      transaction.onStage?.(direction)
       // Capture every publication while the complete batch is still reserved.
       publications = members.map(resource => resource.publishSource())
     } finally {

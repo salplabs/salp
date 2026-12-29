@@ -15,7 +15,7 @@ import {
 } from '@salpland/particle-renderer/core'
 import { isVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
-import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer'
 import { whenSettled } from '~/runtime/settled'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
@@ -330,7 +330,7 @@ export function createParticleStudio(
           section: 'events',
           event: event.name
         })
-    for (const [index, entry] of transport.diagnostics[0]().entries()) {
+    for (const [index, entry] of transport.diagnostics().entries()) {
       // The other effects' problems show on their parts.
       if (entry.path && !assetPathsMatch(entry.path, partPath())) continue
       list.push({
@@ -431,9 +431,9 @@ export function createParticleStudio(
   /** Whether a part has something wrong, wherever its recipe is. */
   const partProblem = (path: string | null) =>
     path === null ||
-    transport.diagnostics[0]().some(
-      entry => entry.severity !== 'info' && !!entry.path && assetPathsMatch(entry.path, path)
-    )
+    transport
+      .diagnostics()
+      .some(entry => entry.severity !== 'info' && !!entry.path && assetPathsMatch(entry.path, path))
   createEffect(
     () => parts.linked(),
     now => {
@@ -474,7 +474,7 @@ export function createParticleStudio(
         cameraView: transport.cameraView[0](),
         projection: transport.projection[0](),
         playing: transport.playing[0](),
-        ready: transport.ready[0](),
+        ready: transport.ready(),
         time: transport.time[0](),
         previewSettings: settingsSnapshot(),
         previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION
@@ -488,12 +488,12 @@ export function createParticleStudio(
       view: view[0](),
       panels: layout.snapshot(),
       playing: transport.playing[0](),
-      ready: transport.ready[0](),
+      ready: transport.ready(),
       time: transport.time[0](),
       cameraView: transport.cameraView[0](),
       projection: transport.projection[0](),
       texturePath: transport.texturePath[0](),
-      diagnostics: transport.diagnostics[0](),
+      diagnostics: transport.diagnostics(),
       previewSettings: settingsSnapshot(),
       ...patch
     })
@@ -560,7 +560,8 @@ export function createParticleStudio(
       const requested = session?.view
       view[1](isParticleView(requested) ? requested : empty ? 'start' : 'recipe')
       picked[1](null)
-      transport.cameraView[1](session?.cameraView ?? actionState()?.cameraView ?? 'perspective')
+      const cameraView = session?.cameraView ?? actionState()?.cameraView ?? 'perspective'
+      transport.cameraView[1](cameraView)
       const settings =
         (session?.previewSettingsVersion === PARTICLE_PREVIEW_SETTINGS_VERSION
           ? session.previewSettings
@@ -580,11 +581,10 @@ export function createParticleStudio(
       await assets.refreshTexturePath()
       await whenSettled()
       const preview = transport.preview[0]()
-      preview?.setCameraView?.(transport.cameraView[0]())
+      preview?.setCameraView?.(cameraView)
       if (session?.projection) preview?.setProjection?.(session.projection)
       if (session && restorePlayback)
         await preview?.restoreParticlePlayback?.(session.time ?? 0, session.playing === true)
-      transport.sync()
     } catch (error) {
       document.setEditError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -619,7 +619,7 @@ export function createParticleStudio(
   createEffect(
     () =>
       [
-        transport.ready[0](),
+        transport.ready(),
         rootTraces.effect(),
         previewSettings.movement,
         entity.shown(),
@@ -637,7 +637,6 @@ export function createParticleStudio(
   async function reload() {
     await transport.preview[0]()?.reload?.()
     await assets.refreshTexturePath()
-    transport.sync()
     emitState()
   }
 
@@ -702,13 +701,10 @@ export function createParticleStudio(
     () => [props.context, props.context?.revision?.()] as const,
     () => void untrack(assets.refreshMaterials)
   )
-  let timer: ReturnType<typeof setInterval> | null = null
   onSettled(() => {
     void untrack(load)
-    timer = setInterval(transport.sync, 100)
   })
   onCleanup(() => {
-    if (timer) clearInterval(timer)
     if (pendingFrame !== null) cancelAnimationFrame(pendingFrame)
     document.dispose()
     saveSession()
@@ -731,7 +727,6 @@ export function createParticleStudio(
       viewport: {
         setCameraView: (view: ParticleEditorActionState['cameraView']) => {
           transport.preview[0]()?.setCameraView(view)
-          transport.sync()
           emitState()
         },
         toggleProjection: () => transport.preview[0]()?.toggleProjection(),
@@ -800,7 +795,6 @@ export function createParticleStudio(
     openSource,
     openTexture,
     reload,
-    syncPlayback: transport.sync,
     exposed
   }
 }

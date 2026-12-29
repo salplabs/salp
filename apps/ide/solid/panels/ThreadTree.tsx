@@ -8,7 +8,8 @@ import {
   TreeIcon,
   TreeIndent,
   TreeRow,
-  classes
+  classes,
+  whileShown
 } from '@salpland/ui'
 import { formatRelativeTime } from '~/utils/relativeTime'
 import type { AgentThread } from '~/workbench/agent/threads'
@@ -77,14 +78,16 @@ function ThreadRow(props: {
   const agent = () => props.threads.agent
   const thread = createMemo(() => props.node.thread)
   const id = createMemo(() => thread().id)
-  const status = createMemo(() => state().statuses[id()] ?? null)
-  const run = createMemo(() => state().runs[id()])
+  const status = whileShown(() => state().statuses[id()] ?? null)
+  const run = whileShown(() => state().runs[id()])
   const running = createMemo(() => !!run())
   const active = createMemo(() => state().activeId === id())
   const renaming = createMemo(() => state().renamingId === id())
   const busy = createMemo(() => state().reviewLoading || state().reviewing.includes(id()))
   // Read once per row: the summary makes the memos that this row follows.
-  const { changes, review, aside, detail } = untrack(() => props.threads).summary(thread)
+  const summary = untrack(() => props.threads).summary(thread)
+  const { changes, review, aside } = summary
+  const detail = whileShown(summary.detail)
   /** One glyph says what a thread needs; quiet ones only say what they are. */
   const glyph = () => {
     const now = status()?.kind

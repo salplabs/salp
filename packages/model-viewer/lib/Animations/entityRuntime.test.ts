@@ -5,6 +5,38 @@ const weights = (requests: readonly ClipRequest[]) =>
   Object.fromEntries(requests.map(request => [request.id, Number(request.weight.toFixed(3))]))
 
 describe('EntityRuntime', () => {
+  it('reuses clip slots and clears stale weights when a shared clip returns', () => {
+    const runtime = new EntityRuntime(
+      {
+        description: {
+          animations: { a: 'clip', b: 'clip' },
+          scripts: { animate: [{ a: 'q.is_moving' }, { b: 'q.is_moving' }] }
+        },
+        controllers: {}
+      },
+      { is_moving: 1 }
+    )
+    const slot = runtime.clipSlot('clip')
+    const first = runtime.tick(0.1)[0]
+    expect(first?.weight).toBe(2)
+    runtime.setScenario({ is_moving: 0 })
+    expect(runtime.tick(0.1)).toHaveLength(0)
+    expect(runtime.activeRequest(slot)).toBeUndefined()
+    runtime.setScenario({ is_moving: 1 })
+    expect(runtime.tick(0.1)[0]).toBe(first)
+    expect(runtime.activeRequest(slot)?.weight).toBe(2)
+    expect(runtime.trace[1]?.clips).toEqual({})
+  })
+
+  it('advances playback without retaining debugger snapshots', () => {
+    const runtime = new EntityRuntime({ description: {}, controllers: {} }, {}, undefined, false)
+    runtime.tick(0.05)
+    runtime.tick(0.05)
+    expect(runtime.time).toBeCloseTo(0.1)
+    expect(runtime.trace).toHaveLength(0)
+    expect(runtime.latestTrace).toBeUndefined()
+  })
+
   it('reports each controller state it enters, with the effects that state fires', () => {
     const runtime = new EntityRuntime(
       {

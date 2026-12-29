@@ -12,12 +12,12 @@ import {
   jsoncNodeValue,
   removeJsoncNode,
   renameJsoncProperty,
-  replaceJsoncValue
+  replaceJsoncValue,
+  moveJsoncItem
 } from '@salpland/json-source'
 import {
   fieldText,
   isJsonObject as isObject,
-  moveJsoncItem,
   objectBoneRules,
   putJsoncValue,
   type BoneRule,

@@ -1,4 +1,5 @@
-import { Texture } from 'three'
+import type { PixelRect } from '@salpland/pyrosome/entity'
+import type { ModelTexture as Texture } from './scene/imageCache'
 import { ELEMENT_CUBE, type CompiledBedrockGeometry } from './core/types'
 
 /** Mid-alpha band treated as translucent for blend-material assignment. */
@@ -28,7 +29,7 @@ export type TexturePixels = {
 } | null
 
 /** Pixels from (`left`, `top`) up to, not including, (`right`, `bottom`). */
-export type PixelRect = { left: number; top: number; right: number; bottom: number }
+export type { PixelRect } from '@salpland/pyrosome/entity'
 
 function isMidAlpha(alpha: number): boolean {
   return alpha >= TRANSLUCENT_ALPHA_MIN && alpha <= TRANSLUCENT_ALPHA_MAX

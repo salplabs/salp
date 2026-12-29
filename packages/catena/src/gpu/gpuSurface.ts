@@ -10,7 +10,7 @@ import { type Changes, FRAME, type Graph, NONE } from '../graph'
 import { FONT_SIZE, HEADERS_SCALE, type Scene, type Surface, type Theme } from '../scene'
 import type { SlotSet } from '../slots'
 import { Glyphs } from '../text'
-import { Atlas } from './atlas'
+import { Atlas, readback } from './atlas'
 import { Letters } from './letters'
 import {
   CARD,
@@ -229,8 +229,7 @@ export class GpuSurface implements Surface {
   readonly #attachment: GPURenderPassColorAttachment = {
     view: undefined as unknown as GPUTextureView,
     loadOp: 'clear',
-    storeOp: 'store',
-    clearValue: [0, 0, 0, 0]
+    storeOp: 'store'
   }
   readonly #depthAttachment: GPURenderPassDepthStencilAttachment = {
     view: undefined as unknown as GPUTextureView,
@@ -581,10 +580,7 @@ export class GpuSurface implements Surface {
 /** Any CSS colors, multiplied with their opacity as the GPU blends them. */
 function readColors(colors: readonly string[]): Float32Array {
   // One pixel each, because reading them back takes longer than drawing them.
-  const canvas = document.createElement('canvas')
-  canvas.width = colors.length
-  canvas.height = 1
-  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  const context = readback(colors.length, 1)
   colors.forEach((color, index) => {
     context.fillStyle = color
     context.fillRect(index, 0, 1, 1)

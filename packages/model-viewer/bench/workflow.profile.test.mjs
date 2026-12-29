@@ -1,16 +1,13 @@
 import { Session } from 'node:inspector'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
-import { DataTexture } from 'three'
 import { Model } from '../lib/Model'
 
 class PreviewModel extends Model {
   async loadTexture() {
     const pixels = new Uint8Array(64 * 64 * 4).fill(255)
     for (let index = 0; index < pixels.length; index += 32) pixels[index + 3] = 128
-    const texture = new DataTexture(pixels, 64, 64)
-    texture.needsUpdate = true
-    return texture
+    return { image: { data: pixels, width: 64, height: 64 }, version: 0 }
   }
 }
 function fixture(count) {
