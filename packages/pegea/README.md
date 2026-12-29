@@ -189,3 +189,71 @@ a read-only pane always copies, and dropping inside the original selection does
 nothing. Moving within a file is one undo step. Between files each document
 owns its undo step. On touch, use the native selection handles and Cut, Copy
 or Paste. File drops continue to belong to the host.
+
+### Language features
+
+With the Salp language server, Alt+Shift+Right expands the selection and
+Alt+Shift+Left restores the previous one. The editor menu has both commands.
+The folding gutter combines local folds with ranges from the server. Resting
+the caret highlights nearby occurrences. The star in the gutter and the Quick
+fix button in the hover appear after a positive response. Mod+. asks for
+actions at any time.
+
+Linked editing mirrors a temporary Molang name within one expression. Wait
+for the matching names to highlight before typing. Escape exits, as do
+composition, a second cursor or an unrelated edit. Turn off Linked editing
+in Editor settings to always edit one occurrence. Names with different
+capitalization, redirects and ambiguous expressions stay independent.
+Snippet choices use a list or Alt+Up/Down. Filename variables come from the
+document URI.
+
+CodeLens is off by default. Enable it in Editor settings to see function call
+counts and indexed JSON usages above definitions. Select a count or use
+**Show CodeLens for This Line** in the editor menu to open the results.
+Supported behavior entities also offer **Open in Flow Studio**. Counts cover
+the current project. They can miss names assembled at runtime, plain text
+references, other packs and Molang. A zero count cannot prove a file is unused.
+
+### Comparing versions
+
+The comparison constructor accepts strings for read-only review. Pass a live
+`EditorDocument` as the new version to edit it with its own history. Calling
+`update` on a shared comparison never writes the supplied snapshot into it.
+Use `sideBySide(true)` to compare in two synchronized panes. The original is
+always read-only. The IDE switches back to unified below 760 CSS pixels.
+
+In a Git working tree comparison choose **Edit working tree**. This pins the
+source document so edits survive closing the comparison. Save the file from
+the comparison or the source tab. Patch selection uses the Git patch on disk,
+so save before selecting new edits. Staged snapshots, conflicts and agent
+reviews retain their review workflows.
+
+### Demo extensions
+
+The demo's **Suggest** button supplies a sample string. Tab accepts the rest,
+Alt+Right accepts a word, Escape dismisses it. Touch clients can call the same
+actions. The host can announce the current suggestion through its accessible
+status area and must report completion or snippet activity through `blocked`.
+No provider runs in the IDE.
+
+**Peek at line** opens a bounded, colored preview. Click or press Enter to edit,
+Escape to return. Editing follows the parent renderer, with separate drawing
+targets and a shared GPU device and glyph atlas. A host must provide an
+abortable acquisition function that returns null for read-only previews or a
+lease on the canonical document. Use the same resource for every view and
+keep its language-server subscription alive. Implement `retainUnsaved` by
+pinning the source in the workspace before releasing the peek's reference.
+The host owns saving and the close guard. Always close the peek when removing
+its containing block or switching documents. Never copy a preview back to disk.
+
+Run `node bench/extensions.mjs` to check a seven-line preview with its 1 MiB
+file already open. It times preview, activation and editing with both views
+drawing, checks renderer inheritance and scroll position, then checks live
+nodes, listeners and heap after closing. Run `node bench/geometry.mjs` for the
+two-way split scroll, minimap repaint and exact-fit regressions.
+
+Use `node bench/browser.mjs --mode=many` for 10,000 synthetic CodeLens rows,
+or `--mode=lens` for 80. Other modes are `marks`, `map`, `sticky`, `search`,
+`git` and `full`. Full combines all drawing modes with 80 lenses, drag, selection
+matches and directives. The baseline uses the editor with guides. Each mode
+uses the same limits and checks that typing actually inserts every character.

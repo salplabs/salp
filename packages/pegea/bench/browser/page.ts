@@ -1,3 +1,7 @@
+import { stickyLines } from '../../src/extensions/stickyLines'
+import { showDirectives } from '../../src/extensions/directives'
+import { Search } from '../../src/extensions/search'
+import { ChangeMarkers, LineChanges } from '../../src/extensions/git'
 import { peek } from '../../src/extensions/peek'
 import { insertText } from '../../src/model/commands'
 import { codeLens } from '../../src/extensions/codeLens'
@@ -120,6 +124,7 @@ const bench = {
     return [b - a, c - b, d - c]
   },
   length: () => model.text.length,
+  lensRows: () => view.layout.height / view.lineHeight - model.text.lines,
   generate(size: number, kind = 'json', compiled = false): void {
     language = kind === 'molang' ? (compiled ? molangSpec : molang) : compiled ? jsonSpec : json
     if (kind === 'molang') {
@@ -144,15 +149,39 @@ const bench = {
     if (usesGpu && !(await connectGpu())) throw new Error('This browser has no WebGPU')
     const connected = performance.now()
     const host = document.getElementById('editor')!
-    const lenses = mode === 'many' || mode === 'lens' || mode === 'all'
-    if (mode === 'all') mode = 'map'
+    const full = mode === 'full'
+    const lenses = mode === 'many' || mode === 'lens' || full
+    const git = full || mode === 'git',
+      search = full || mode === 'search',
+      sticky = full || mode === 'sticky'
+    if (full) mode = 'map'
     reserveOverview(host, '')
     if (mode === 'map' || mode === 'marks') reserveOverview(host, mode)
     view = new EditorView(host, model)
     view.use(guides)
-    if (lenses) {
+    if (sticky) view.use(stickyLines(4))
+    if (git)
+      view.use(v => {
+        const changes = new LineChanges(model.document)
+        changes.base = model.text
+        const markers = new ChangeMarkers(v, changes)
+        return () => {
+          markers.dispose()
+          changes.dispose()
+        }
+      })
+    if (search)
+      view.use(v => {
+        const search = new Search(v)
+        search.query = { text: 'thing_1234' }
+        return () => search.dispose()
+      })
+    if (full) {
+      view.use(showDirectives)
       view.use(drag)
       view.use(selectionMatches)
+    }
+    if (lenses) {
       view.use(v => {
         const count = mode === 'many' ? 10000 : 80
         const l = codeLens(v, {
