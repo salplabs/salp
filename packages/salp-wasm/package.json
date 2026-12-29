@@ -12,7 +12,6 @@
     "generated/workspace",
     "generated/world",
     "generated/data",
-    "deferred.js",
     "generated/frame.js",
     "wasm-urls.js",
     "wasm-urls.d.ts"

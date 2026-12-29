@@ -37,7 +37,14 @@ test('artifacts export one protocol version and dispatch through typed envelopes
     const binary = await readFile(
       new URL(`../generated/${kind}/salp_wasm_${kind}_bg.wasm`, import.meta.url)
     )
-    await artifact.default({ module_or_path: binary })
+    // Every call must be possible with just the compiled module and bindgen.
+    // In particular, no table of placeholders may trigger a blocking request.
+    const module = await WebAssembly.compile(binary)
+    assert.deepEqual(
+      [...new Set(WebAssembly.Module.imports(module).map(entry => entry.module))],
+      [`./salp_wasm_${kind}_bg.js`]
+    )
+    await artifact.default({ module_or_path: module })
     assert.equal(
       typeof artifact.initializeBedrockData,
       'function',

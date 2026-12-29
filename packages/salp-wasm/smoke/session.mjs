@@ -1,22 +1,13 @@
-/**
- * Run an ordinary editing and build session on an instrumented engine and write
- * the functions it used: `node record.mjs <engine directory> <name> <profile> <copies>`.
- * `copies` repeats some project files, because trees and sorts take other paths
- * once a project outgrows their smallest form.
- *
- * Whatever this session leaves out loads later, on first use. Extend it when a
- * common action starts needing the deferred module.
- */
-import { readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+/** Exercise editing, diagnostics and builds together on the actual release.
+ * Run in its own process because the language server owns background timers. */
+import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 import minecraft from '../../../crates/bedrock/bedrock_data/minecraftVersions.json' with { type: 'json' }
 import dataUrl from '../generated/data/bedrock-data.js'
-import { decodeFrame, encodeFrame, lspMessage, lspValue } from '../smoke/support/frames.mjs'
-import { memoryProject } from '../smoke/support/memoryProject.mjs'
+import { decodeFrame, encodeFrame, lspMessage, lspValue } from './support/frames.mjs'
+import { memoryProject } from './support/memoryProject.mjs'
 
-const [directory, name, output, copies] = process.argv.slice(2)
+const copies = Number(process.argv[2])
 const J = JSON.stringify
 const files = {
   'config.json': J({
@@ -237,7 +228,7 @@ globalThis.FileSystemFileHandle.prototype.getFile = async function () {
 }
 const encoder = new TextEncoder()
 const variants = {}
-for (let index = 0; index < Number(copies); index++) {
+for (let index = 0; index < copies; index++) {
   const variant = source => source.replaceAll('demo:a', `demo:v${index}`)
   variants[`BP/entities/v${index}.json`] = variant(files['BP/entities/a.json'])
   variants[`RP/entity/v${index}.entity.json`] = variant(files['RP/entity/a.entity.json'])
@@ -246,9 +237,11 @@ for (let index = 0; index < Number(copies); index++) {
 for (const [path, source] of Object.entries({ ...files, ...variants }))
   (await file(path, true)).bytes = encoder.encode(source)
 
-const engine = await import(pathToFileURL(resolve(directory, `${name}.js`)).href)
-const wasm = await engine.default({
-  module_or_path: await readFile(join(directory, `${name}_bg.wasm`))
+const engine = await import('../generated/workspace/salp_wasm_workspace.js')
+await engine.default({
+  module_or_path: await readFile(
+    new URL('../generated/workspace/salp_wasm_workspace_bg.wasm', import.meta.url)
+  )
 })
 // The IDE's workers use this entry point, not the synchronous one.
 await engine.initializeBedrockDataAsync(await readFile(new URL(dataUrl)))
@@ -484,11 +477,5 @@ await call('language', { type: 'disposeSession', sessionId })
 await listening
 engine.unregisterProjectRoot('recording')
 
-const at = wasm.memory.buffer.byteLength
-const pages = 64
-wasm.memory.grow(pages)
-const size = wasm.__write_profile(at, pages * 65536)
-if (size > pages * 65536) throw new Error(`The profile needs ${size} bytes`)
-await writeFile(output, new Uint8Array(wasm.memory.buffer, at, size))
-// Timers of the language session would keep the process alive.
+console.log(`Workspace editing and build session passed with ${copies} extra file sets.`)
 process.exit(0)
