@@ -10,6 +10,7 @@ import {
   TabsRoot,
   TabTrigger,
   Terminal,
+  type SidebarAction,
   type TerminalController
 } from '@salpland/ui'
 import type { TerminalSessionTab } from '~/composables/useTerminalSessions'
@@ -22,16 +23,13 @@ import { OutputSubbar, outputColumn } from './OutputParts'
 const RESET_TERMINAL = '\u001bc'
 
 export function TerminalOutput() {
-  const { state, current, active } = useOutput()
-  const terminal = () => state().terminal
+  const { host, active } = useOutput()
+  const { terminal } = host
   const session = createMemo(
-    () => terminal().sessions.find(session => session.id === terminal().activeSessionId) ?? null
+    () => terminal.sessions.find(session => session.id === terminal.activeSessionId) ?? null
   )
   const canType = () => session()?.state === 'running'
-  const [renaming, setRenaming] = createSignal<{
-    id: string
-    ticket: number
-  } | null>(null)
+  const [renaming, setRenaming] = createSignal<string | null>(null)
   const [name, setName] = createSignal('')
   const lines = new Map<string, ReturnType<typeof createTerminalLine>>()
   const lineFor = (id: string) => {
@@ -49,7 +47,6 @@ export function TerminalOutput() {
     retainedStart = 0
   // The last output ended mid-line, so `writeAboveLine` already moved past its line break.
   let brokeLine = false
-  const revision = createMemo(() => state().revision)
 
   // Interrupts are echoed only in xterm, so the shell's output cursor never counts them.
   const [hasInterrupt, setHasInterrupt] = createSignal(false)
@@ -105,7 +102,7 @@ export function TerminalOutput() {
 
   const clear = (selected: TerminalSessionTab) => {
     if (!selected.output) clearScreen()
-    current()?.terminal.clear(state().revision, selected.id)
+    terminal.clear(selected.id)
   }
 
   const onTerminalData = (data: string) => {
@@ -116,11 +113,11 @@ export function TerminalOutput() {
       if (event.kind === 'submit') {
         // Native session writes the command, probes cwd, and streams stdout/stderr back into output.
         controller?.write(line.erase)
-        current()?.terminal.send(state().revision, selected.id, event.text)
+        terminal.send(event.text)
       } else if (event.kind === 'interrupt') {
         setHasInterrupt(true)
         controller?.write('^C\r\n')
-        current()?.terminal.interrupt(state().revision, selected.id)
+        terminal.interrupt()
       } else {
         clear(selected)
       }
@@ -128,14 +125,8 @@ export function TerminalOutput() {
     paintLine(selected)
   }
 
-  createEffect(revision, () => {
-    setRenaming(null)
-    lines.clear()
-    reset()
-  })
-
   createEffect(
-    () => new Set(terminal().sessions.map(session => session.id)),
+    () => new Set(terminal.sessions.map(session => session.id)),
     ids => {
       for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id)
     }
@@ -143,62 +134,67 @@ export function TerminalOutput() {
 
   // The session may be updated in place, so the effect reads the fields it mirrors.
   createEffect(() => {
-    revision()
     const selected = session()
     return selected ? { ...selected } : null
   }, syncOutput)
 
   const startRename = (id: string, label: string) => {
     setName(label)
-    setRenaming({ id, ticket: state().revision })
+    setRenaming(id)
   }
   const commitRename = () => {
-    const target = renaming()
-    if (target) current()?.terminal.rename(target.ticket, target.id, name())
+    const id = renaming()
+    if (id) terminal.rename(id, name())
     setRenaming(null)
   }
 
+  const actions: SidebarAction[] = [
+    {
+      id: 'new',
+      label: 'New Terminal',
+      icon: 'plus',
+      get loading() {
+        return terminal.creating
+      },
+      get disabled() {
+        return !terminal.available
+      },
+      run: () => terminal.create()
+    },
+    {
+      id: 'clear',
+      label: 'Clear Terminal',
+      icon: 'eraser',
+      kbds: ['Ctrl', 'L'],
+      get disabled() {
+        return !session()?.output && !hasInterrupt()
+      },
+      run: () => {
+        const selected = session()
+        if (!selected) return
+        clear(selected)
+        paintLine(selected)
+      }
+    },
+    {
+      id: 'kill',
+      label: 'Kill Terminal',
+      icon: 'trash-2',
+      color: 'error',
+      get disabled() {
+        return !session()
+      },
+      run: () => {
+        const selected = session()
+        if (selected) terminal.close(selected.id)
+      }
+    }
+  ]
   return (
     <div class={outputColumn}>
-      <OutputToolbar
-        id="terminal"
-        actions={[
-          {
-            id: 'new',
-            label: 'New Terminal',
-            icon: 'plus',
-            loading: terminal().creating,
-            disabled: !terminal().available,
-            run: () => current()?.terminal.create(state().revision)
-          },
-          {
-            id: 'clear',
-            label: 'Clear Terminal',
-            icon: 'eraser',
-            kbds: ['Ctrl', 'L'],
-            disabled: !session()?.output && !hasInterrupt(),
-            run: () => {
-              const selected = session()
-              if (!selected) return
-              clear(selected)
-              paintLine(selected)
-            }
-          },
-          {
-            id: 'kill',
-            label: 'Kill Terminal',
-            icon: 'trash-2',
-            color: 'error',
-            disabled: !session(),
-            run: () => {
-              const selected = session()
-              if (selected) current()?.terminal.close(state().revision, selected.id)
-            }
-          }
-        ]}
-      />
+      <OutputToolbar id="terminal" actions={actions} />
       <Show
-        when={terminal().available}
+        when={terminal.available}
         fallback={
           <Empty
             variant="sidebar"
@@ -212,11 +208,11 @@ export function TerminalOutput() {
         <OutputSubbar>
           <TabsRoot
             class="min-w-0 flex-1"
-            value={terminal().activeSessionId ?? ''}
-            onValueChange={id => current()?.terminal.select(state().revision, id)}
+            value={terminal.activeSessionId ?? ''}
+            onValueChange={id => terminal.select(id)}
           >
             <TabList ariaLabel="Terminal sessions" variant="panel" size="sm">
-              <For each={terminal().sessions} keyed={session => session.id}>
+              <For each={terminal.sessions} keyed={session => session.id}>
                 {entry => (
                   <TabTrigger
                     as="div"
@@ -247,7 +243,7 @@ export function TerminalOutput() {
                       }
                     />
                     <Show
-                      when={renaming()?.id === entry().id}
+                      when={renaming() === entry().id}
                       fallback={<span class="max-w-40 truncate">{entry().label}</span>}
                     >
                       <SidebarInlineInput
@@ -264,7 +260,7 @@ export function TerminalOutput() {
                       icon="x"
                       label={`Kill ${entry().label}`}
                       tooltip="Kill"
-                      onClick={() => current()?.terminal.close(state().revision, entry().id)}
+                      onClick={() => terminal.close(entry().id)}
                     />
                   </TabTrigger>
                 )}
@@ -272,11 +268,11 @@ export function TerminalOutput() {
             </TabList>
           </TabsRoot>
         </OutputSubbar>
-        <Show when={terminal().error || session()?.error}>
-          <SidebarNotice tone="danger">{terminal().error ?? session()?.error}</SidebarNotice>
+        <Show when={terminal.error || session()?.error}>
+          <SidebarNotice tone="danger">{terminal.error ?? session()?.error}</SidebarNotice>
         </Show>
         <Show
-          when={terminal().sessions.length}
+          when={terminal.sessions.length}
           fallback={
             <Empty
               variant="sidebar"
@@ -288,8 +284,8 @@ export function TerminalOutput() {
                 <Button
                   size="sm"
                   icon="plus"
-                  loading={terminal().creating}
-                  onClick={() => current()?.terminal.create(state().revision)}
+                  loading={terminal.creating}
+                  onClick={() => terminal.create()}
                 >
                   New Terminal
                 </Button>

@@ -1,6 +1,6 @@
 import type { MinecraftEdition, BdsSettings, ReloadPolicy } from '@salpland/ide-runtime/protocol'
 import type { LiveModel } from '../editor/nativePane'
-import type { ServerOutputSnapshot } from '../output/contracts'
+import type { PanelHost } from '../../app/components/panel/panelHost'
 
 /** Presentation models contain values only; commands retain the canonical session owner. */
 export type WindowModel<S, C> = LiveModel<S, C>
@@ -136,11 +136,18 @@ export type SettingsSnapshot = {
   /** Why the reload policy couldn't be saved or live reload couldn't start. */
   reloadError?: string | null
   /** Dedicated server state; null when this host cannot run one. */
-  server: ServerOutputSnapshot | null
+  server: ServerSettingsState | null
   /** Vanilla pack version and download cache; absent when this host has none. */
   vanilla?: VanillaSettingsSnapshot
   /** Desktop updater status; absent in the browser. */
   updates?: UpdateSettingsSnapshot
+}
+export type ServerSettingsState = Pick<
+  PanelHost['server'],
+  'status' | 'settings' | 'versions' | 'pending' | 'error'
+> & {
+  /** The current build profile's `server` section, which overrides these settings at start. */
+  pin?: { profile: string; edition?: MinecraftEdition; version?: string } | null
 }
 export type SettingsCommands = {
   close(): void

@@ -13,7 +13,6 @@ export function attachSessionCommands(context: SessionContext) {
     activeSidebarPane,
     panels,
     editorBridge,
-    outputBridge,
     safely
   } = context
   const { shell, library, sidebar, editor, status, output, command } = page
@@ -95,8 +94,7 @@ export function attachSessionCommands(context: SessionContext) {
       agent: context.agent,
       windows: context.windows,
       panels: panels.commands,
-      editor: editorBridge.services,
-      output: outputBridge.commands
+      editor: editorBridge.services
     }
   )
 }

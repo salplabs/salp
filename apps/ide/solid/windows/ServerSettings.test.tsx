@@ -2,7 +2,7 @@ import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import type { BdsSettings } from '@salpland/ide-runtime/protocol'
-import type { ServerOutputSnapshot } from '../output/contracts'
+import type { ServerSettingsState } from './contracts'
 import { ServerSettings } from './ServerSettings'
 
 const settings: BdsSettings = {
@@ -17,9 +17,8 @@ const settings: BdsSettings = {
   vmCpus: 2,
   world: 'Salp Test World'
 }
-function snapshot(): ServerOutputSnapshot {
+function snapshot(): ServerSettingsState {
   return {
-    available: true,
     status: {
       state: 'running',
       runtime: 'virtual-machine',
@@ -32,7 +31,6 @@ function snapshot(): ServerOutputSnapshot {
     },
     settings: { ...settings },
     versions: { edition: 'stable', latest: '1.26.61.1', installed: ['1.26.61.1'] },
-    log: [],
     pending: null,
     error: null
   }
@@ -49,7 +47,7 @@ function commands() {
 describe('dedicated server settings', () => {
   it('saves an edition change immediately and keeps it across status refreshes', async () => {
     const server = commands()
-    let publish!: (value: ServerOutputSnapshot) => void
+    let publish!: (value: ServerSettingsState) => void
     const view = render(() => {
       const [state, setState] = createSignal(snapshot())
       publish = setState

@@ -47,11 +47,11 @@ import { minecraftInstall } from '~/composables/useMinecraftSync'
 import type { useColorMode } from '~/composables/useColorMode'
 import type {
   KeybindDraft,
+  ServerSettingsState,
   SettingsCommands,
   SettingsField,
   SettingsSnapshot
 } from '../../windows/contracts'
-import type { ServerOutputSnapshot } from '../../output/contracts'
 import { windowModel } from './model'
 import {
   BUILT_IN_PROFILES,
@@ -181,12 +181,10 @@ export function useNativeSettings(
     if (server.available) result = insertAfter(result, 'worlds', SERVER_SECTION)
     return result
   }
-  const serverState: ServerOutputSnapshot = live({
-    available: true,
+  const serverState: ServerSettingsState = live({
     status: () => server.status,
     settings: () => server.settings,
     versions: () => server.versions,
-    log: [],
     pending: () => server.pending,
     error: () => server.error,
     pin: () => {

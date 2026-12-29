@@ -12,6 +12,7 @@ import {
   TreeActionButton,
   TreeIndicator,
   TreeRow,
+  type SidebarAction,
   type TreeHandle,
   TooltipArea
 } from '@salpland/ui'
@@ -28,7 +29,7 @@ import { useOutput } from './OutputContext'
 import { OutputSubbar, OutputFileIcon, LocationLabel, outputColumn } from './OutputParts'
 import { OutputToolbar } from './OutputToolbar'
 import { OutputTree } from './OutputTree'
-import { problemMenu } from './problemMenus'
+import { openProblem, problemMenu } from './problemMenus'
 
 /** Content logs Minecraft writes, as text. */
 const LOG_TYPES = ['.txt', '.log']
@@ -37,7 +38,9 @@ const LOG_TYPES = ['.txt', '.log']
 const WIDE = 720
 
 export function ProblemsOutput() {
-  const { state, current } = useOutput()
+  const { host, copy: copyText, run } = useOutput()
+  const { diagnostics, language } = host
+  const log = diagnostics.contentLog
   const [filter, setFilter] = createSignal('')
   const [hidden, setHidden] = createSignal<ReadonlySet<number>>(new Set())
   const [sources, setSources] = createSignal<ReadonlySet<ProblemProvider>>(
@@ -50,26 +53,28 @@ export function ProblemsOutput() {
   const [narrow, setNarrow] = createSignal(false)
   onSettled(() => {
     if (!root || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry!.contentRect.width < WIDE))
+    const observer = new ResizeObserver(([entry]) => {
+      const { width } = entry!.contentRect
+      // A hidden panel has no width and keeps its layout.
+      if (width) setNarrow(width < WIDE)
+    })
     observer.observe(root)
     return () => observer.disconnect()
   })
-  const problems = createMemo(() => new Map(state().problems.entries))
   const groups = createMemo(() =>
-    groupProblems(problems(), { text: filter(), hidden: hidden(), sources: sources() })
+    groupProblems(diagnostics.problems, { text: filter(), hidden: hidden(), sources: sources() })
   )
   const rows = createMemo(() => problemRows(groups(), collapsed()))
   const counts = createMemo(() => {
     const severity = [0, 0, 0, 0]
     const providers = { language: 0, lint: 0, build: 0, minecraft: 0 }
-    for (const diagnostics of problems().values())
-      for (const item of diagnostics) {
+    for (const items of diagnostics.problems.values())
+      for (const item of items) {
         severity[Math.min(item.severity ?? 1, 3)]!++
         providers[item.provider ?? 'language']++
       }
     return { severity, providers }
   })
-  const log = () => state().problems.contentLog
   const toggle = <T,>(
     setter: (update: (previous: ReadonlySet<T>) => ReadonlySet<T>) => unknown,
     value: T
@@ -80,12 +85,11 @@ export function ProblemsOutput() {
       else next.add(value)
       return next
     })
-  const copy = async (text: string, ticket = state().revision) => {
-    const success = await current()?.copy(ticket, text)
-    if (ticket === state().revision)
-      setFeedback(success ? 'Copied to clipboard.' : 'Could not copy to clipboard.')
-  }
-  const importLog = (file: File) => current()?.problems.importLog(state().revision, file)
+  const copy = async (text: string) =>
+    void setFeedback(
+      (await copyText(text)) ? 'Copied to clipboard.' : 'Could not copy to clipboard.'
+    )
+  const importLog = (file: File) => run(() => log.importLog(file))
   const pickLog = async () => {
     const file = await pickBrowserFile(LOG_TYPES.join(','))
     if (file) importLog(file)
@@ -93,8 +97,64 @@ export function ProblemsOutput() {
   const open = (row: ProblemRow, repeat: boolean) => {
     if (row.kind === 'group') {
       if (!repeat) toggle(setCollapsed, row.group.path)
-    } else current()?.problems.open(state().revision, row.group.path, row.item)
+    } else void openProblem(host, row.group.path, row.item)
   }
+  const actions: SidebarAction[] = [
+    {
+      id: 'copy',
+      label: 'Copy Loaded Log',
+      icon: 'copy',
+      get disabled() {
+        return !log.rawText
+      },
+      run: () => copy(log.rawText)
+    },
+    {
+      id: 'import',
+      label: 'Import Content Log…',
+      icon: 'file-up',
+      run: () => void pickLog()
+    },
+    {
+      id: 'follow',
+      get label() {
+        return log.following ? 'Pause Content Log' : 'Follow Content Log'
+      },
+      get icon() {
+        return log.following ? 'pause' : 'play'
+      },
+      get hidden() {
+        return !log.native
+      },
+      run: () => log.toggleFollowing()
+    },
+    {
+      id: 'clear',
+      label: 'Clear Minecraft Problems',
+      icon: 'eraser',
+      get disabled() {
+        return !counts().providers.minecraft
+      },
+      run: () => log.clear()
+    },
+    {
+      id: 'collapse',
+      get label() {
+        return collapsed().size ? 'Expand All' : 'Collapse All'
+      },
+      get icon() {
+        return collapsed().size ? 'chevrons-up-down' : 'chevrons-down-up'
+      },
+      get disabled() {
+        return !groups().length
+      },
+      run: () => {
+        setCollapsed(
+          collapsed().size ? new Set<string>() : new Set(groups().map(group => group.path))
+        )
+      }
+    }
+  ]
   return (
     <div
       ref={element => {
@@ -102,49 +162,7 @@ export function ProblemsOutput() {
       }}
       class={outputColumn}
     >
-      <OutputToolbar
-        id="problems"
-        actions={[
-          {
-            id: 'copy',
-            label: 'Copy Loaded Log',
-            icon: 'copy',
-            disabled: !log().rawText,
-            run: () => copy(log().rawText)
-          },
-          {
-            id: 'import',
-            label: 'Import Content Log…',
-            icon: 'file-up',
-            run: () => void pickLog()
-          },
-          {
-            id: 'follow',
-            label: log().following ? 'Pause Content Log' : 'Follow Content Log',
-            icon: log().following ? 'pause' : 'play',
-            hidden: !log().native,
-            run: () => current()?.problems.toggleFollowing(state().revision)
-          },
-          {
-            id: 'clear',
-            label: 'Clear Minecraft Problems',
-            icon: 'eraser',
-            disabled: !counts().providers.minecraft,
-            run: () => current()?.problems.clearLog(state().revision)
-          },
-          {
-            id: 'collapse',
-            label: collapsed().size ? 'Expand All' : 'Collapse All',
-            icon: collapsed().size ? 'chevrons-up-down' : 'chevrons-down-up',
-            disabled: !groups().length,
-            run: () => {
-              setCollapsed(
-                collapsed().size ? new Set<string>() : new Set(groups().map(group => group.path))
-              )
-            }
-          }
-        ]}
-      />
+      <OutputToolbar id="problems" actions={actions} />
       <OutputSubbar>
         <div class="w-56 max-w-full">
           <SidebarFilterInput
@@ -192,10 +210,10 @@ export function ProblemsOutput() {
             )}
           </For>
         </ToggleGroup>
-        <Show when={state().language.indexing}>
+        <Show when={language.indexing}>
           <span>
-            {state().language.indexing?.label ??
-              `Indexing${state().language.indexing?.percentage == null ? '…' : ` ${state().language.indexing?.percentage}%`}`}
+            {language.indexing?.label ??
+              `Indexing${language.indexing?.percentage == null ? '…' : ` ${language.indexing?.percentage}%`}`}
           </span>
         </Show>
         <Show when={filter() || hidden().size || sources().size < PROBLEM_SOURCES.length}>
@@ -211,53 +229,45 @@ export function ProblemsOutput() {
       </OutputSubbar>
       {/* Without a log there is nothing to describe; the empty state carries the import hint instead. */}
       <Show
-        when={
-          sources().has('minecraft') &&
-          (log().native || log().path || log().error || log().truncated)
-        }
+        when={sources().has('minecraft') && (log.native || log.path || log.error || log.truncated)}
       >
         <OutputSubbar>
-          <Show when={log().native}>
+          <Show when={log.native}>
             <Select
               size="xs"
               ariaLabel="Minecraft content log"
               class="max-w-72"
-              value={log().selectedPath ?? 'latest'}
+              value={log.selectedPath ?? 'latest'}
               options={[
                 { label: 'Follow latest content log', value: 'latest' },
-                ...log().paths.map(path => ({
+                ...log.paths.map(path => ({
                   label: path.split(/[\\/]/).pop() ?? path,
                   value: path
                 }))
               ]}
-              onValueChange={value =>
-                current()?.problems.selectLog(
-                  state().revision,
-                  value === 'latest' ? null : String(value)
-                )
-              }
+              onValueChange={value => log.select(value === 'latest' ? null : String(value))}
             />
           </Show>
           <Show
-            when={log().error}
+            when={log.error}
             fallback={
-              <TooltipArea content={log().path ?? undefined}>
-                {log().path
-                  ? `${log().path?.split(/[\\/]/).pop()} · ${log().following ? 'Live' : 'Paused / imported'} · May include other packs; reflects loaded content.`
-                  : log().native
+              <TooltipArea content={log.path ?? undefined}>
+                {log.path
+                  ? `${log.path?.split(/[\\/]/).pop()} · ${log.following ? 'Live' : 'Paused / imported'} · May include other packs; reflects loaded content.`
+                  : log.native
                     ? 'No content log found. Enable Content Log File in Minecraft → Settings → Creator, or import a log.'
                     : 'Import a Minecraft content log using the panel toolbar.'}
               </TooltipArea>
             }
           >
-            <span class="text-[var(--salp-warning)]">{log().error}</span>
+            <span class="text-[var(--salp-warning)]">{log.error}</span>
           </Show>
-          <Show when={log().truncated}>
+          <Show when={log.truncated}>
             <span>Showing the latest 512 KiB; earlier records are not loaded.</span>
           </Show>
         </OutputSubbar>
       </Show>
-      <Show when={state().language.status === 'error'}>
+      <Show when={language.status === 'error'}>
         <SidebarNotice tone="warning">
           Language server is not running. Other problem sources remain available.
         </SidebarNotice>
@@ -267,15 +277,17 @@ export function ProblemsOutput() {
         fallback={
           <Empty
             variant="panel"
-            icon={problems().size ? 'filter-x' : 'circle-check'}
-            title={problems().size ? 'No problems match the filter' : 'No problems detected'}
+            icon={diagnostics.problems.size ? 'filter-x' : 'circle-check'}
+            title={
+              diagnostics.problems.size ? 'No problems match the filter' : 'No problems detected'
+            }
             description={
-              !problems().size
-                ? `Language, build, and Minecraft findings appear here.${log().native ? '' : ' Import a Minecraft content log to include it.'}`
+              !diagnostics.problems.size
+                ? `Language, build, and Minecraft findings appear here.${log.native ? '' : ' Import a Minecraft content log to include it.'}`
                 : undefined
             }
             actions={
-              <Show when={!problems().size && !log().native}>
+              <Show when={!diagnostics.problems.size && !log.native}>
                 <FilePicker
                   label="Import log…"
                   aria-label="Import Minecraft content log"
@@ -297,7 +309,6 @@ export function ProblemsOutput() {
           itemKey={row => row.key}
           label="Problems"
           rowHeight={narrow() ? 36 : undefined}
-          revision={state().revision}
           api={value => {
             tree = value
           }}
@@ -312,12 +323,7 @@ export function ProblemsOutput() {
             if (row.kind === 'group' && !row.collapsed) toggle(setCollapsed, row.group.path)
             else if (row.kind === 'item') tree?.reveal(`group:${row.group.path}`)
           }}
-          menu={row => {
-            const ticket = state().revision
-            return problemMenu(row, ticket, current, text => {
-              void copy(text, ticket)
-            })
-          }}
+          menu={row => problemMenu(row, host, text => void copy(text))}
           renderRow={row => (
             <ProblemResult
               row={row.item}
@@ -337,7 +343,7 @@ function ProblemResult(props: {
   focused: boolean
   wrap: boolean
 }) {
-  const { state, current } = useOutput()
+  const { host } = useOutput()
   const group = createMemo(() => (props.row.kind === 'group' ? props.row : null))
   const item = createMemo(() => (props.row.kind === 'item' ? props.row.item : null))
   const fix = () => item()?.lint?.fixes?.[0]
@@ -390,14 +396,7 @@ function ProblemResult(props: {
                 <TreeActionButton
                   icon={entry().safe ? 'wand-sparkles' : 'lightbulb'}
                   label={`${entry().safe ? 'Fix' : 'Suggested fix'}: ${entry().title}`}
-                  onClick={() =>
-                    current()?.problems.fix(
-                      state().revision,
-                      props.row.group.path,
-                      item()!,
-                      entry().title
-                    )
-                  }
+                  onClick={() => host.diagnostics.applyLintFix(item()!.lint!, entry().title)}
                 />
               )}
             </Show>

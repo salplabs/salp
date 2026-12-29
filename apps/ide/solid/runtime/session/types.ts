@@ -1,4 +1,4 @@
-import { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor } from '@solidjs/signals'
 import type { NotificationServices } from '../../notifications/contracts'
 import type { AgentServices } from '../../agent/contracts'
 import type { useWorkbenchNotices } from '../noticeBridge'
@@ -11,7 +11,7 @@ import type { useWorkbenchExplorer } from '../explorerBridge'
 import type { useWorkbenchSidebar } from '../sidebarBridge'
 import type { useWorkbenchWorkflows } from '../workflowBridge'
 import type { useWorkbenchPanels } from '../panels'
-import type { useWorkbenchOutput } from '../output'
+import type { Output } from '../output'
 import type { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { WorkbenchHostController } from '../host'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
@@ -29,10 +29,9 @@ export type SessionContext = {
   sidebarBridge: ReturnType<typeof useWorkbenchSidebar>
   workflows: ReturnType<typeof useWorkbenchWorkflows>
   panels: ReturnType<typeof useWorkbenchPanels>
-  outputBridge: ReturnType<typeof useWorkbenchOutput>
+  outputContent: Output
   editorBridge: ReturnType<typeof useWorkbenchEditorWorkspace>
   colorMode: ReturnType<typeof useColorMode>
   activeSidebarPane: Accessor<SidebarPaneId | null>
-  buildTick: Signal<number>
   safely: (operation: () => unknown) => void
 }

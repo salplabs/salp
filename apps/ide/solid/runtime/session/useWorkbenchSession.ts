@@ -1,6 +1,6 @@
 import { live } from '../live'
 import { windowModel } from '../windows/model'
-import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { createMemo, onCleanup } from '@solidjs/signals'
 import { useNativeNotifications } from '../notificationBridge'
 import { useNativeAgent } from '../agent/useNativeAgent'
 import { useWorkbenchNotices } from '../noticeBridge'
@@ -21,7 +21,7 @@ import { useWorkbenchExplorer } from '../explorerBridge'
 import { useWorkbenchSidebar } from '../sidebarBridge'
 import { useWorkbenchWorkflows } from '../workflowBridge'
 import { useWorkbenchPanels } from '../panels'
-import { useWorkbenchOutput } from '../output'
+import { createOutput } from '../output'
 import { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { WorkbenchHostController } from '../host'
 import { attachSessionCommands } from './commands'
@@ -74,16 +74,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     touchedPaths: () => shell.agent.touchedPaths(),
     ownerRevision: () => editor.documents.activationRevision()
   })
-  const buildTick = createSignal(Date.now())
-  createEffect(
-    () => ['saving', 'building'].includes(output.build.state[0]().phase),
-    busy => {
-      if (!busy) return
-      buildTick[1](Date.now())
-      const timer = setInterval(() => buildTick[1](Date.now()), 100)
-      return () => clearInterval(timer)
-    }
-  )
   const activeSidebarPane = createMemo(() =>
     shell.mobileViewport ? (sidebar.mobilePane ?? sidebar.desktopPane) : sidebar.desktopPane
   )
@@ -113,25 +103,23 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     activePanes: () => [sidebar.desktopPane, sidebar.secondaryPane, sidebar.mobilePane]
   })
   const editorBridge = useWorkbenchEditorWorkspace()
-  const outputBridge = useWorkbenchOutput({
-    minecraft: {
-      state: () => ({
-        link: page.liveReload.status()?.link ?? null,
-        setup: page.liveReload.setup(),
-        games: page.shell.minecraftSync.games(),
-        connected: page.liveReload.connected(),
-        reloadWaits: page.liveReload.status()?.reloadWaits ?? false,
-        error: page.liveReload.error()
-      }),
-      setUp: () => page.liveReload.setUp(),
-      unlock: passcode => page.liveReload.unlock(passcode)
-    },
+  const { liveReload } = page
+  const outputContent = createOutput({
     host: output.host,
     debugger: output.debugger,
-    owner: page.library.workspace.project,
-    currentOwner: page.library.workspace.currentProject,
-    reportError,
-    tick: () => buildTick[0]()
+    minecraft: {
+      link: () => liveReload.status()?.link ?? null,
+      setup: liveReload.setup,
+      games: page.shell.minecraftSync.games,
+      connected: liveReload.connected,
+      reloadWaits: () => liveReload.status()?.reloadWaits ?? false,
+      error: liveReload.error,
+      setUp: () => liveReload.setUp(),
+      unlock: liveReload.unlock
+    },
+    project: page.library.workspace.project,
+    currentProject: page.library.workspace.currentProject,
+    reportError
   })
   const windows = {
     about: windowModel(
@@ -152,7 +140,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     exporting: useNativeExport(page),
     device: useNativeDeviceLink(page),
     liveReload: useNativeLiveReload(page),
-    tours: useSessionGuidedTours({ page, outputBridge, host })
+    tours: useSessionGuidedTours({ page, host })
   }
   const context = {
     page,
@@ -168,10 +156,9 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     activeSidebarPane,
     panels,
     editorBridge,
-    outputBridge,
+    outputContent,
     windows,
-    safely,
-    buildTick
+    safely
   }
   host.show(createSessionState(context))
   onCleanup(attachSessionCommands(context))
