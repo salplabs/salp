@@ -2346,8 +2346,8 @@ export class ParticleEffectInstance {
       for (; i < count; i++) {
         const slot = active[i]!.slot
         if (
-          sizes[slot * 2] !== sizes[first * 2] ||
-          sizes[slot * 2 + 1] !== sizes[first * 2 + 1] ||
+          !sameLane(sizes[slot * 2]!, sizes[first * 2]!) ||
+          !sameLane(sizes[slot * 2 + 1]!, sizes[first * 2 + 1]!) ||
           !same4(colors, slot, first) ||
           !same4(worldQuaternions, slot, first)
         )
@@ -2578,14 +2578,19 @@ export class ParticleEffectInstance {
   }
 }
 
+// Keep distinct zero signs and leave NaN payloads in the individual records.
+function sameLane(a: number, b: number) {
+  return a === b && Object.is(a, b)
+}
+
 function same4(column: ArrayLike<number>, a: number, b: number) {
   a *= 4
   b *= 4
   return (
-    column[a] === column[b] &&
-    column[a + 1] === column[b + 1] &&
-    column[a + 2] === column[b + 2] &&
-    column[a + 3] === column[b + 3]
+    sameLane(column[a]!, column[b]!) &&
+    sameLane(column[a + 1]!, column[b + 1]!) &&
+    sameLane(column[a + 2]!, column[b + 2]!) &&
+    sameLane(column[a + 3]!, column[b + 3]!)
   )
 }
 
