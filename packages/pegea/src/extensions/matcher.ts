@@ -37,35 +37,33 @@ export class Matcher {
   /** Whether an edit in one line can change matches in others. */
   readonly spansLines: boolean
   readonly error: string | undefined
-  private readonly pattern: RegExp | undefined
+  readonly #pattern: RegExp | undefined
   /** Length of every match, or -1 if they differ. */
-  private readonly length: number = -1
-  private readonly preserve: boolean
-  private readonly replacement: string
-  private readonly wholeWord: boolean
-  private readonly isRegex: boolean
+  readonly #length: number = -1
+  readonly #preserve: boolean
+  readonly #replacement: string
+  readonly #wholeWord: boolean
 
   constructor(
     query: SearchQuery,
     private readonly scopes?: readonly { from: number; to: number }[]
   ) {
     const { text, replacement = '', matchesCase, wholeWord = false, isRegex = false } = query
-    this.preserve = !!query.preserveCase
-    this.wholeWord = wholeWord
-    this.isRegex = isRegex
-    this.replacement = unescape(replacement)
+    this.#preserve = !!query.preserveCase
+    this.#wholeWord = wholeWord
+    this.#replacement = unescape(replacement)
     const literal = unescape(text)
     this.spansLines = isRegex ? /\\[nsWDSx]|\[\^|\\u|\\p/i.test(text) : literal.includes('\n')
     if (!text) return
-    if (!isRegex) this.length = literal.length
+    if (!isRegex) this.#length = literal.length
     const source = isRegex ? text : literal.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
     const flags = matchesCase ? 'gm' : 'gim'
     try {
-      this.pattern = new RegExp(source, `${flags}u`)
+      this.#pattern = new RegExp(source, `${flags}u`)
     } catch {
       try {
         // Needless escapes like \" are only allowed without `u`.
-        this.pattern = new RegExp(source, flags)
+        this.#pattern = new RegExp(source, flags)
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error)
       }
@@ -73,7 +71,7 @@ export class Matcher {
   }
 
   get isEmpty(): boolean {
-    return !this.pattern
+    return !this.#pattern
   }
 
   /**
@@ -83,7 +81,7 @@ export class Matcher {
    */
   find(text: Text, from: number, to: number, found: MarkBuffer, inserts?: string[]): number {
     const { scopes } = this
-    if (!scopes) return this.scan(text, from, to, found, inserts, text.length)
+    if (!scopes) return this.#scan(text, from, to, found, inserts, text.length)
     let low = 0,
       high = scopes.length
     while (low < high) {
@@ -97,7 +95,7 @@ export class Matcher {
       if (scope.from >= to) return scope.from
       // An empty match on a common boundary belongs to the range on its right.
       const end = scope.to + Number(scopes[low + 1]?.from !== scope.to)
-      next = this.scan(
+      next = this.#scan(
         text,
         Math.max(next, scope.from),
         Math.min(end, to),
@@ -110,7 +108,7 @@ export class Matcher {
     return Math.max(to, next, text.length + 1)
   }
 
-  private scan(
+  #scan(
     text: Text,
     from: number,
     to: number,
@@ -118,7 +116,8 @@ export class Matcher {
     inserts: string[] | undefined,
     limit: number
   ): number {
-    const { pattern, length } = this
+    const pattern = this.#pattern,
+      length = this.#length
     if (!pattern) return to
     let at = from
     while (at < to && at <= text.length) {
@@ -151,14 +150,14 @@ export class Matcher {
         if (start + matchFrom >= stop) break
         if (matchTo === matchFrom)
           pattern.lastIndex = matchTo + (part.codePointAt(matchTo)! > 0xffff ? 2 : 1)
-        if (this.wholeWord && (isInsideWord(part, matchFrom) || isInsideWord(part, matchTo)))
+        if (this.#wholeWord && (isInsideWord(part, matchFrom) || isInsideWord(part, matchTo)))
           continue
         if (start + matchTo > limit) continue
         found.push(start + matchFrom, start + matchTo, 0)
         if (inserts) {
-          const replacement = match && this.isRegex ? this.expand(match) : this.replacement
+          const replacement = match ? this.#expand(match) : this.#replacement
           inserts.push(
-            this.preserve ? preserve(part.slice(matchFrom, matchTo), replacement) : replacement
+            this.#preserve ? preserve(part.slice(matchFrom, matchTo), replacement) : replacement
           )
         }
         if (start + matchTo > at) at = start + matchTo
@@ -168,8 +167,8 @@ export class Matcher {
     return at
   }
 
-  private expand(match: RegExpExecArray): string {
-    return this.replacement.replace(
+  #expand(match: RegExpExecArray): string {
+    return this.#replacement.replace(
       /\$(?:([$&])|(\d\d?)|<([^>]+)>)/g,
       (all, sign?: string, group?: string, name?: string) => {
         if (sign) return sign === '$' ? '$' : match[0]

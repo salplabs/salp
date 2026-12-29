@@ -12,6 +12,7 @@ Open twelve million lines, jump to the middle and start typing. It feels like an
 [**Try it**](#try-it) ·
 [How fast](#faster-than-the-editors-you-know) ·
 [How it works](docs/how-it-works.md) ·
+[Performance measurements](docs/performance.md) ·
 [Salp](https://github.com/salpland/salp)
 
 > [!NOTE]

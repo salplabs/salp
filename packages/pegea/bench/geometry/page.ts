@@ -1,3 +1,4 @@
+import { checkTransfer } from './transfer'
 import { DiffView } from '../../src/extensions/diff'
 import { peek } from '../../src/extensions/peek'
 import { reserveOverview } from '../../src/features/afterPaint'
@@ -18,6 +19,7 @@ import { connectGpu, drawWithGpu } from '../../src/gpu'
 async function check(gpu: boolean) {
   const errors: string[] = []
   if (gpu && !(await connectGpu())) throw new Error('WebGPU unavailable')
+  if (gpu) await checkTransfer(errors)
   {
     const model = new EditorModel(new EditorDocument('hello\nworld'))
     const outer = new EditorView(document.getElementById('editor')!, model)

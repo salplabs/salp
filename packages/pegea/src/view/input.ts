@@ -387,7 +387,7 @@ export function attachInput(view: EditorView): InputHandler {
     },
     open() {
       model = view.model
-      field?.open(composing)
+      field?.open()
       composing = false
       composed = undefined
       if (focused) field?.invalidate()

@@ -201,3 +201,16 @@ it('continues comments, escapes and operators at a distant clipped edge', () => 
     0
   )
 })
+
+it('resolves length-mask collisions before assigning a keyword role', () => {
+  const a = 'a'.repeat(32)
+  const b = 'b'.repeat(64)
+  const c = 'c'.repeat(32)
+  verifyLanguage(defineLanguage({ name: 'Wide', keywords: a + ' ' + b }), [
+    {
+      source: [a, b, c].join(' '),
+      tokens: ['keyword ' + a, 'keyword ' + b, 'name ' + c],
+      brackets: ''
+    }
+  ])
+})

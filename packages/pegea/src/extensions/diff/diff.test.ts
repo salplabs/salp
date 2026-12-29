@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { Text } from '../../text/text'
 import { compareLines, diffLines } from './lines'
-import { FIELDS, Hunks } from './sequences'
+import { FIELDS, Hunks, SequenceDiff } from './sequences'
 import { diffWords } from './words'
 
 const listed = ({ data, length }: Hunks) =>
@@ -104,4 +104,19 @@ it('finds the words that changed', () => {
   expect(listed(diffWords('"value": 10,', '"value": 25,'))).toEqual([[9, 11, 9, 11]])
   expect(listed(diffWords('one two', 'one more two'))).toEqual([[4, 4, 4, 9]])
   expect(listed(diffWords('a.b', 'c.d'))).toEqual([[0, 3, 0, 3]])
+})
+
+it('keeps one index per distinct line and distinguishes equal hashes and empty lines', () => {
+  const ids = Int32Array.of(0, 1, 1, 2)
+  const diff = new SequenceDiff(ids, ids, 3, new Hunks())
+  const bytes = Object.values(diff).reduce<number>(
+    (n, v) => n + (ArrayBuffer.isView(v) && v !== ids ? v.byteLength : 0),
+    0
+  )
+  expect(bytes).toBeLessThanOrEqual(3 * 4)
+  // Aa and BB collide in the line hash, as do an empty line and a NUL.
+  expect(lines('Aa\n\nsame\nend', 'BB\n\0\nsame\n!')).toEqual([
+    [0, 2, 0, 2],
+    [3, 4, 3, 4]
+  ])
 })

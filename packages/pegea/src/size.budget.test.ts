@@ -7,7 +7,7 @@ import { expect, it } from 'vite-plus/test'
  * A feature that does not fit has to become smaller, or load on demand from outside the core.
  * Raising the limit is a decision of its own, never part of a feature.
  */
-const LARGEST_CORE_KB = 41
+const LARGEST_CORE_KB = 39.7
 
 it('downloads little', async () => {
   const output = await build({
@@ -145,8 +145,8 @@ it('fits the desktop editor and all extension entry points into their combined b
     all.bytes - base.bytes
   )
   expect(normal.ids.join()).not.toMatch(/extensions\/(peek|suggestions)\.ts/)
-  expect.soft(base.bytes).toBeLessThanOrEqual(51200)
-  expect.soft(all.bytes - base.bytes).toBeLessThanOrEqual(30720)
-  expect.soft(normal.bytes).toBeLessThanOrEqual(81920)
-  expect.soft(all.bytes).toBeLessThan(102400)
+  expect.soft(base.bytes).toBeLessThanOrEqual(50140)
+  expect.soft(all.bytes - base.bytes).toBeLessThanOrEqual(29660)
+  expect.soft(normal.bytes).toBeLessThanOrEqual(76000)
+  expect.soft(all.bytes).toBeLessThan(79760)
 }, 60000)

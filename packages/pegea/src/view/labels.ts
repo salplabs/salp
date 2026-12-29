@@ -16,11 +16,7 @@ export class LabelSet extends MarkSet {
 
   setLabels(positions: ArrayLike<number>, labels: readonly Label[]): void {
     this.labels = labels
-    this.set(
-      positions,
-      positions,
-      Int32Array.from(labels, (_, index) => index)
-    )
+    this.set(positions, positions)
   }
 }
 

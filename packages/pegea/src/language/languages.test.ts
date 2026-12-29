@@ -212,3 +212,14 @@ it.each([
   for (let at = 0; at < source.length; at++)
     expect(roles(at, at + 1)).toEqual(all.slice(at, at + 1))
 })
+
+it('copies the current line without inheriting a previous long line’s capacity', () => {
+  const scratch = new TokenRuns()
+  for (let i = 1; i <= 8192; i++) scratch.push(i, i % 2)
+  scratch.reset()
+  for (let i = 1; i <= 25; i++) scratch.push(i, i % 2)
+  const row = new TokenRuns()
+  row.copy(scratch)
+  expect(row.equals(scratch)).toBe(true)
+  expect(row.data.length).toBeLessThanOrEqual(50)
+})

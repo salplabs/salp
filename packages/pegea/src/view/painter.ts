@@ -1,11 +1,4 @@
-import {
-  AFTER_LABEL,
-  PLAIN,
-  runEnd,
-  runRole,
-  TOKEN_ROLES,
-  type TokenRuns
-} from '../language/tokens'
+import { AFTER_LABEL, PLAIN, runEnd, runRole, TOKEN_ROLES, TokenRuns } from '../language/tokens'
 import { colorVariable } from './palette'
 import type { Row } from './row'
 
@@ -104,6 +97,11 @@ export class SpanPainter implements Painter {
   }
 }
 
+// Adjacent rows often differ only in the characters. Share the latest
+// gradient declaration without retaining a row, its text or resolved colors.
+const pattern = new TokenRuns()
+let gradient = ''
+
 function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs: TokenRuns): void {
   if (!painted.length) {
     element.textContent = text
@@ -116,10 +114,17 @@ function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs
   let isSame = painted.length === length && runRole(painted.data[last]!) === runRole(data[last]!)
   for (let index = 0; isSame && index < last; index++) isSame = painted.data[index] === data[index]
   if (isSame) return
-  let image = 'linear-gradient(90deg,'
-  for (let index = 0; index < last; index++)
-    image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
-  image += `${color} 0,${color} 0)`
+  let image = gradient
+  if (!pattern.equals(runs)) {
+    image = 'linear-gradient(90deg,'
+    for (let index = 0; index < last; index++)
+      image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
+    image += `${color} 0,${color} 0)`
+    if (length <= 64) {
+      gradient = image
+      pattern.copy(runs)
+    }
+  }
   // Identical inline declarations can share the browser's parsed style on new rows.
   if (!element.hasAttribute('style'))
     element.setAttribute('style', `margin: 0px; background-image: ${image};`)

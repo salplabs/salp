@@ -22,6 +22,8 @@ export interface DrawnBoxes extends Boxes {
 export interface Surface {
   /** Independent target on the same renderer and device. */
   sibling?(): Surface
+  /** Release text held by offscreen rows when switching documents. */
+  open?(): void
   readonly element: HTMLElement
   /** Device pixels per CSS pixel that the surface was configured for. */
   readonly scale: number
