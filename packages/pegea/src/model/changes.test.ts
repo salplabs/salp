@@ -1,9 +1,10 @@
 import { expect, it } from 'vite-plus/test'
+import { javascript } from '../language/javascript'
 import { json } from '../language/json'
-import { Text } from '../text/text'
-import { applyChanges, invertChanges } from './changes'
-import { insertText, replaceSelections } from './commands'
-import { EditorDocument } from './document'
+import { CHUNK_SIZE, Text } from '../text/text'
+import { applyChanges, invertChanges, type Change } from './changes'
+import { deleteBackward, insertText, replaceSelections, typeText } from './commands'
+import { EditorDocument, type Update } from './document'
 import { EditorModel } from './editorModel'
 import { singleSelection } from './selection'
 
@@ -96,5 +97,114 @@ it('distinguishes equal-length replacements and discards redo on the next edit',
   insertText(model, 'z')
   expect(model.redo()).toBe(false)
   expect(model.text.toString()).toBe('z z z')
+  model.dispose()
+})
+
+// Replay the exact edits a document observer receives using the original,
+// unbatched algorithm. This also checks the coordinates sent on undo and redo.
+function replay({ before, changes }: Update) {
+  return changes.reduceRight((text, { from, to, insert }) => text.replace(from, to, insert), before)
+}
+
+it.each([-1, 0, 1])('preserves same-offset insert order at one chunk plus %i units', delta => {
+  const document = new EditorDocument('[]', json)
+  const model = new EditorModel(document)
+  const updates: Update[] = []
+  document.subscribe(update => updates.push(update))
+  // The tail after the first insertion has CHUNK_SIZE + delta UTF-16 units.
+  const parts = ['/*', 'x'.repeat(63 + delta)]
+  for (let i = 1; i < CHUNK_SIZE / 64; i++) parts.push(String(i).padStart(64, ' '))
+  parts.push('*')
+  const changes = parts.map(part => ({ from: 1, to: 1, insert: Text.of(part) }))
+  const expected = '[' + parts.join('') + ']'
+  model.edit({ changes })
+  model.undo()
+  model.redo()
+  expect(updates.map(update => update.after.toString())).toEqual([expected, '[]', expected])
+  for (const update of updates) {
+    expect(update.changes.length).toBe(parts.length)
+    expect(replay(update).toString()).toBe(update.after.toString())
+  }
+  expect(updates[0]!.changes.map(change => change.insert.toString())).toEqual(parts)
+  model.dispose()
+})
+
+it.each([json, javascript])(
+  'matches individual edits across seeded batches with $name',
+  language => {
+    let seed = 129
+    const next = (limit: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return (seed >>> 8) % limit
+    }
+    const pieces = ['', '/*', '*/', '//\n', '\\', '"', '🙂', '`', '${', '}', '[]']
+    const lengths = [0, 0, 1, 2, 63, 64, 65]
+    const nextLength = () => lengths[next(lengths.length)]!
+    const document = new EditorDocument('{"a": [1, "🙂"]} /*x*/\n'.repeat(4000), language)
+    const model = new EditorModel(document)
+    const updates: Update[] = []
+    document.subscribe(update => updates.push(update))
+    const snapshots = [model.text.toString()]
+    for (let round = 0; round < 8; round++) {
+      const changes: Change[] = []
+      let end = CHUNK_SIZE - 128
+      for (let i = 0; i < 80; i++) {
+        const from = end + nextLength()
+        end = from + (i === 40 && round % 2 ? CHUNK_SIZE + 1 : nextLength())
+        const piece = pieces[next(pieces.length)]!
+        const source =
+          i === 40 && !(round % 2) ? '/*🙂*/\n'.repeat(5000) : piece.padEnd(nextLength(), ' ')
+        const insert = Text.of(source, i % 2 ? javascript : json)
+        changes.push({ from, to: end, insert })
+      }
+      model.edit({ changes })
+      snapshots.push(model.text.toString())
+    }
+    for (const snapshot of snapshots.slice(0, -1).reverse()) {
+      expect(model.undo()).toBe(true)
+      expect(model.text.toString()).toBe(snapshot)
+    }
+    for (const snapshot of snapshots.slice(1)) {
+      expect(model.redo()).toBe(true)
+      expect(model.text.toString()).toBe(snapshot)
+    }
+    expect(updates).toHaveLength(24)
+    for (const update of updates) {
+      expect(update.changes).toHaveLength(80)
+      const { after } = update
+      const reference = replay(update)
+      const source = reference.toString()
+      expect(after.toString()).toBe(source)
+      expect(after.lines).toBe(reference.lines)
+      for (const at of [
+        CHUNK_SIZE - 1,
+        CHUNK_SIZE,
+        CHUNK_SIZE + 1,
+        next(source.length),
+        source.length
+      ]) {
+        expect(after.lineAt(at)).toBe(reference.lineAt(at))
+        expect(after.stateAt(at)).toBe(language.advance(source, 0, at, 0))
+        expect(after.depthAt(at)).toBe(reference.depthAt(at))
+      }
+    }
+    model.dispose()
+  }
+)
+
+it('restores a single caret inside a JSON brace pair after deleting and undoing', () => {
+  const model = new EditorModel(new EditorDocument('🙂 ', json))
+  model.select(singleSelection(3))
+  typeText(model, '{')
+  expect(model.text.toString()).toBe('🙂 {}')
+  expect(model.selection).toEqual(singleSelection(4))
+  deleteBackward(model)
+  expect(model.text.toString()).toBe('🙂 ')
+  model.undo()
+  expect(model.text.toString()).toBe('🙂 {}')
+  expect(model.selection).toEqual(singleSelection(4))
+  typeText(model, '}')
+  expect(model.text.toString()).toBe('🙂 {}')
+  expect(model.selection).toEqual(singleSelection(5))
   model.dispose()
 })
