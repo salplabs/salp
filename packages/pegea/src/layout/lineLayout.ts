@@ -8,21 +8,21 @@ export interface Block {
 }
 
 /** Numbers per entry: its line, where the line starts, and what makes it different. */
-const FIELDS = 8
+const FIELDS = 7
 const LINE = 0
 const TOP = 1
 /** Rows that the line wraps to. */
 const ROWS = 2
-/** Lines that are hidden below it, and the key of what they contain. */
-const HIDDEN = 3
-const FOLD = 4
+/** Key of the hidden lines. Their count lives with their contents. */
+const FOLD = 3
 /** Height of the blocks above and below it. */
-const ABOVE = 5
-const BELOW = 6
-const FIXED = 7
+const ABOVE = 4
+const BELOW = 5
+const FIXED = 6
 
 /** What a folded line hides: entries that are relative to it, and their height. */
 interface Hidden {
+  readonly hidden: number
   readonly entries: Int32Array
   readonly height: number
 }
@@ -72,20 +72,19 @@ export class LineLayout {
     const pairs = new Int32Array(this.folds.size * 2)
     if (!pairs.length) return pairs
     const keys: number[] = []
-    const add = (line: number, count: number, key: number) => {
+    const add = (line: number, key: number) => {
+      if (!key) return
       pairs[keys.length * 2] = line
-      pairs[keys.length * 2 + 1] = count
+      pairs[keys.length * 2 + 1] = this.folds.get(key)!.hidden
       keys.push(key)
     }
     for (let i = 0; i < this.count; i++) {
-      const count = this.get(i, HIDDEN)
-      if (count) add(this.get(i, LINE), count, this.get(i, FOLD))
+      add(this.get(i, LINE), this.get(i, FOLD))
     }
     for (let i = 0; i < keys.length; i++) {
       const { entries } = this.folds.get(keys[i]!)!
       for (let j = 0; j < entries.length; j += FIELDS) {
-        if (entries[j + HIDDEN])
-          add(pairs[i * 2]! + entries[j]!, entries[j + HIDDEN]!, entries[j + FOLD]!)
+        add(pairs[i * 2]! + entries[j]!, entries[j + FOLD]!)
       }
     }
     return pairs
@@ -122,9 +121,9 @@ export class LineLayout {
       // Initial placement in one pass, no binary searches or interim gap moves.
       if (this.data.length < lines.length * FIELDS)
         this.data = new Int32Array((lines.length + 16) * FIELDS)
+      else this.data.fill(0, 0, lines.length * FIELDS)
       for (let k = 0; k < lines.length; k++) {
         const at = k * FIELDS
-        this.data.fill(0, at, at + FIELDS)
         this.data[at] = lines[k]!
         this.data[at + TOP] = lines[k]! * this.lineHeight + k * height
         this.data[at + ROWS] = 1
@@ -197,19 +196,19 @@ export class LineLayout {
     const last = this.indexOf(next)
     const top = this.outerTopOf(line + 1)
     const height = this.outerTopOf(next) - top
-    const entries = new Int32Array((last - first) * FIELDS)
-    for (let index = first, at = 0; index < last; index++, at += FIELDS) {
-      const from = this.offsetOf(index)
-      entries.set(this.data.subarray(from, from + FIELDS), at)
-      entries[at + LINE] = this.get(index, LINE) - line
-      entries[at + TOP] = this.get(index, TOP) - top
+    // Put the entire interval on the absolute side of the gap. A single
+    // slice owns the hidden rows, even when the interval crossed the gap.
+    this.moveGap(last)
+    const entries = this.data.slice(first * FIELDS, last * FIELDS)
+    for (let at = 0; at < entries.length; at += FIELDS) {
+      entries[at + LINE]! -= line
+      entries[at + TOP]! -= top
     }
-    this.moveGap(first)
+    this.gap = first
     this.count -= last - first
     this.height -= height
-    this.set(line, HIDDEN, hidden)
     this.set(line, FOLD, ++this.lastFold)
-    this.folds.set(this.lastFold, { entries, height })
+    this.folds.set(this.lastFold, { entries, height, hidden })
   }
 
   /** Shows the lines again that a line hides. */
@@ -221,7 +220,6 @@ export class LineLayout {
     this.folds.delete(key)
     this.unfolded++
     this.set(line, FOLD, 0)
-    this.set(line, HIDDEN, 0)
     const top = this.outerTopOf(line + 1)
     const index = this.indexOf(line + 1)
     const added = entries.length / FIELDS
@@ -244,7 +242,7 @@ export class LineLayout {
 
   /** How many lines are hidden below a line that is folded itself. */
   hiddenBelow(line: number): number {
-    return this.valueOf(line, HIDDEN)
+    return this.folds.size ? (this.folds.get(this.valueOf(line, FOLD))?.hidden ?? 0) : 0
   }
 
   /** Shows a line by opening every fold that hides it. */
@@ -258,7 +256,7 @@ export class LineLayout {
 
   unfoldAll(): void {
     for (let index = 0; index < this.count; index++)
-      if (this.get(index, HIDDEN)) this.unfold(this.get(index--, LINE))
+      if (this.get(index, FOLD)) this.unfold(this.get(index--, LINE))
   }
 
   /** Moves everything along with the lines of the text. */
@@ -355,7 +353,7 @@ export class LineLayout {
     for (let index = this.indexOf(first + 1); index < this.count; index++) {
       const line = this.get(index, LINE)
       if (line > last) return
-      if (this.get(index, HIDDEN)) {
+      if (this.get(index, FOLD)) {
         this.unfold(line)
         // Without its fold, the line may no longer need an entry.
         index--
@@ -401,13 +399,7 @@ export class LineLayout {
     const isDefault =
       data === this.data &&
       data[at + ROWS] === 1 &&
-      !(
-        data[at + HIDDEN]! |
-        data[at + FOLD]! |
-        data[at + ABOVE]! |
-        data[at + BELOW]! |
-        data[at + FIXED]!
-      )
+      !(data[at + FOLD]! | data[at + ABOVE]! | data[at + BELOW]! | data[at + FIXED]!)
     if (isDefault) {
       this.gap--
       this.count--
@@ -426,7 +418,11 @@ export class LineLayout {
 
   /** The next visible line below that of an entry, and where its space starts. */
   private lineBelow(index: number): number {
-    return this.get(index, LINE) + this.get(index, HIDDEN) + 1
+    return (
+      this.get(index, LINE) +
+      1 +
+      (this.folds.size ? (this.folds.get(this.get(index, FOLD))?.hidden ?? 0) : 0)
+    )
   }
 
   private bottomOf(index: number): number {
