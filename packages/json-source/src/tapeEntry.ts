@@ -10,5 +10,5 @@ export {
   type Names,
   type Source
 } from './tape'
-export { Copy, Edits } from './edits'
+export { commaAfter, Copy, Edits } from './edits'
 export { changesFor, type JsonEdit } from './jsonEdit'

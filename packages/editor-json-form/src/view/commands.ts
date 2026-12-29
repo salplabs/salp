@@ -1,5 +1,6 @@
 import { ARRAY, NONE } from '@salpland/json-source/tape'
 import { CODE, COLOR, GROUP, LIST, TOGGLE } from '../control'
+import { toggleProperty } from './propertyComment'
 import { starterValue } from '../formValues'
 import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
@@ -18,6 +19,7 @@ export type FormCommand =
   | 'moveDown'
   | 'moveUp'
   | 'duplicate'
+  | 'toggleComment'
   | 'delete'
   | 'deleteBackward'
 
@@ -35,6 +37,7 @@ const KEYS: Readonly<Record<string, FormCommand>> = {
   'Alt+ArrowDown': 'moveDown',
   'Alt+ArrowUp': 'moveUp',
   'Mod+Enter': 'add',
+  'Mod+/': 'toggleComment',
   'Mod+d': 'duplicate',
   'Mod+l': 'selectAlike'
 }
@@ -61,6 +64,15 @@ export function canRun({ form }: FormView, command: FormCommand): boolean {
       return active !== NONE
     case 'add':
       return form.canAdd(addOwner(form.active, form))
+    case 'toggleComment':
+      return (
+        !!form.tape.comments &&
+        active !== NONE &&
+        form.selectedCount <= 1 &&
+        form.isEditable(active) &&
+        (rows.kind[active] === COMMENT ||
+          (isField && !form.isItem(active) && form.isRemovable(rows.entry[active]!)))
+      )
     case 'rename':
       return isField && !form.isItem(active) && form.isRemovable(rows.entry[active]!)
     case 'selectAlike':
@@ -131,6 +143,9 @@ export function run(view: FormView, command: FormCommand): boolean {
       break
     case 'duplicate':
       form.duplicate()
+      break
+    case 'toggleComment':
+      toggleProperty(view)
       break
     case 'delete':
     case 'deleteBackward':
@@ -217,7 +232,10 @@ export function menuOf(view: FormView): FormMenuItem[][] {
             }
           }
         ]
-  if (rows.kind[active] === COMMENT) return editComment.length ? [editComment] : []
+  if (rows.kind[active] === COMMENT)
+    return editComment.length
+      ? [[...editComment, ...command('toggleComment', 'Uncomment', 'message-square')]]
+      : []
   if (rows.kind[active] === PROBLEM) {
     const fixes = form.fixesOf(active).map(({ title }, index) => ({
       id: `fix-${index}`,
@@ -239,6 +257,7 @@ export function menuOf(view: FormView): FormMenuItem[][] {
     [
       ...command('add', form.hasMembers(active) ? 'Add inside' : 'Add next to it', 'plus'),
       ...editComment,
+      ...command('toggleComment', 'Comment out', 'message-square'),
       ...command('rename', 'Rename', 'pencil'),
       ...command('duplicate', 'Duplicate', 'copy-plus')
     ],

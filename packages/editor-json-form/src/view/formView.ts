@@ -27,6 +27,7 @@ export interface FormHost {
   paintCode?(text: string, schema: FormSchema): Node
   /** The menu for the active row is about to open, with the `contextmenu` event that comes next. */
   menu?(): void
+  commentError?(message: string): void
   copy?(text: string): void
   /** A value changes step by step, which is a single change in the end. */
   gesture?(phase: 'start' | 'end'): void
@@ -730,7 +731,8 @@ export class FormView {
       (target as HTMLElement).classList.contains('form-annotation')
     ) {
       this.activate(row)
-      this.field.comment(row)
+      if ((target as HTMLElement).closest('.form-restore > .form-value')) run(this, 'toggleComment')
+      else this.field.comment(row)
       return
     }
     const isValue = !!(target as HTMLElement).closest('.form-value')

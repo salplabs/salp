@@ -45,11 +45,14 @@ Pass `{ comments: true }` to a standalone form. The parser records sorted, disjo
 
 The row builder merges ranges in source order and skips closed subtrees. Each block line uses a fixed-height row. Desktop trailing line comments reuse a named field's detail slot. The view reads at most 512 characters per visible line and opens the complete body in the shared editor on click. Setting filters omit comments. Embedded forms do not request the index.
 
+Use **Comment out** or Ctrl/Cmd+/ on one authored object property. **Restore** validates a single property on demand. A quoted line comment also gets its own row after another member. The command wraps the original key, value and following comma, leaving a legal JSONC trailing comma when disabling the last member. Embedded block terminators split the wrapper into adjacent comments. Restore joins these fragments and checks the current neighbours and schema before committing one edit. Use Source for ambiguous groups of properties.
+
 ## Cache audit
 
 - **Worth revisiting** — `FormDocument.searched` holds a lowercased copy of the file during search. Each new text version can require flattening and lowercasing the entire document. `Shape.matching` avoids repeating a scan per group but still filters suggested properties on every query. `pointers` hides a sort and path reconstruction after changes to open groups.
 - **Lookup cost addressed here** — `Shape.places` used to mask a linear property search after a successful name lookup. The shared name index now stores positions directly. The sparse numeric map avoids allocating a document-sized key table per schema, especially with dynamic identifiers.
 - **Shared schema work** — `propertyLists`, `propertyCache`, `modelSchemas`, `itemSchemas`, the IDE's list wrappers and `Shapes` preserve schema identity. `Shape.members`, the last shape, labels and lowercase labels avoid repeated lazy conversion or formatting. The validation pattern map avoids recompiling regular expressions but retains distinct patterns for the module lifetime.
+- **Shared text** — Pegea’s weak reference to the most recent large text helps reopen similar files. It can hide full tree construction on cold loads.
 - **View state** — pooled rows retain the last drawn values to skip DOM writes. Scroll offsets, selection, schema versions and the comment ranges are live document or view state. No comment text is cached outside the visible row pool.
 
 ## Check the speed

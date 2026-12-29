@@ -1,4 +1,4 @@
-import { NONE } from '@salpland/json-source/tape'
+import { NONE, OBJECT } from '@salpland/json-source/tape'
 import {
   CHOICE,
   CODE,
@@ -119,7 +119,16 @@ export class RowElement {
     } else if (this.annotation) this.annotation.hidden = true
     if (kind === COMMENT) {
       label = form.commentLine(row)
-      classes += ' form-comment form-alone'
+      classes += ' form-comment'
+      if (
+        rows.detail[row]! >= 0 &&
+        /^\/[*/]\s*"/.test(label) &&
+        form.tape.kind(rows.entry[row]!) === OBJECT &&
+        form.isEditable(row)
+      ) {
+        text = 'Restore'
+        classes += ' form-restore'
+      } else classes += ' form-alone'
     } else if (kind === PROBLEM) {
       const issue = form.problems[rows.detail[row]!]!
       label = issue.message.replaceAll('`', '')

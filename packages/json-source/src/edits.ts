@@ -399,10 +399,24 @@ export function keyLength(tape: Tape<Source>, entry: number): number {
 }
 
 /** Where the comma behind an entry of a container is, or -1. Those in comments do not count. */
-function commaAfter(tape: Tape<Source>, container: number, entry: number): number {
+export function commaAfter(tape: Tape<Source>, container: number, entry: number): number {
   const start = tape.end(entry)
   const next = tape.after(entry)
   const end = next < tape.after(container) ? tape.memberStart(next) : tape.end(container) - 1
+  if (start === end) return NONE
+  const { text, comments } = tape
+  // Skip whole disabled subtrees. Only inspect the gaps between indexed comments.
+  if (comments && !tape.isBroken) {
+    let at = start
+    for (let i = comments.lowerBound(start); at < end; i++) {
+      const stop = i < comments.count ? Math.min(end, comments.start(i)) : end
+      const comma = text.slice(at, stop).indexOf(',')
+      if (comma >= 0) return at + comma
+      if (stop === end) break
+      at = comments.end(i)
+    }
+    return NONE
+  }
   for (const { 0: part, index } of tape.text
     .slice(start, end)
     .matchAll(/\/\/[^\n]*|\/\*[^]*?\*\/|,/g))

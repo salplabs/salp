@@ -287,3 +287,17 @@ describe('the Visual Editor of a file', () => {
     }
   })
 })
+
+it('toggles a property through the shared document history', async () => {
+  const f = await open()
+  f.show()
+  const { form, view } = f.model().getSnapshot().json
+  view.go(form.rows.of(form.tape.find('/name')))
+  fireEvent.keyDown(view.element, { key: '/', code: 'Slash', ctrlKey: true })
+  const disabled = SOURCE.replace('"name":"Bee",', '/*"name":"Bee",*/')
+  expect(f.resource.document.text.toString()).toBe(disabled)
+  await f.resource.undo()
+  expect(f.resource.document.text.toString()).toBe(SOURCE)
+  await f.resource.redo()
+  expect(f.resource.document.text.toString()).toBe(disabled)
+})

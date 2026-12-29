@@ -747,3 +747,78 @@ it('keeps comments outside a relisted group aligned and limits the DOM to the vi
   expect(form.rows.count).toBeGreaterThan(10000)
   expect(view.rowsElement.querySelectorAll('.form-row').length).toBeLessThan(60)
 })
+
+it.each([
+  '{"x":1,"b":2}',
+  '{"a":1, "x" : [1,{"c":3}], "b":2}',
+  '{"a":1 /* keep */, // lead\r\n "x":true // end\r\n}',
+  '{"x": {"inner": [/* kept */ "*/", "a*/b", 1.0e2]},}',
+  '{"x":null}',
+  '{"a":1,"x":2 /* after */, "b":3}'
+])('round trips the authored property in %s', source => {
+  const form = openComments(source)
+  view.go(row('x'))
+  expect(
+    menuOf(view)
+      .flat()
+      .some(item => item.label === 'Comment out')
+  ).toBe(true)
+  for (let n = 0; n < 2; n++) {
+    press('/', { ctrlKey: true })
+    expect(form.isBroken).toBe(false)
+    expect(form.tape.find('/x')).toBe(NONE)
+    view.flush()
+    const restore = view.rowsElement.querySelector('.form-restore > .form-value')
+    expect(restore?.textContent).toBe('Restore')
+    if (n) click(restore!)
+    else press('/', { metaKey: true })
+    expect(document_.text.toString()).toBe(source)
+  }
+  form.undo()
+  expect(form.tape.find('/x')).toBe(NONE)
+  form.undo()
+  expect(document_.text.toString()).toBe(source)
+})
+
+it('restores a hand-written nested line comment, repairing missing commas', () => {
+  const form = openComments('{"a":[{"b":1\n// "x":2\r\n}]}')
+  view.flush()
+  click(view.rowsElement.querySelector('.form-restore > .form-value')!)
+  expect(document_.text.toString()).toBe('{"a":[{"b":1,\n"x":2\r\n}]}')
+  expect(form.isBroken).toBe(false)
+})
+
+it.each(['{/*"x":1,"y":2*/}', '{"x":1,/*"x":2*/}', '{/*"x":1// note*/}', '{/*ordinary*/}'])(
+  'explains unsafe restores in %s',
+  source => {
+    openComments(source)
+    const error = vi.fn()
+    view.host.commentError = error
+    view.go(source.startsWith('{"') ? 1 : 0)
+    press('/', { ctrlKey: true })
+    expect(error).toHaveBeenCalled()
+    expect(document_.text.toString()).toBe(source)
+  }
+)
+
+it('leaves read-only and malformed documents alone', () => {
+  open({ x: 1 }, { comments: true, shape: { x: { readOnly: true } } })
+  view.go(row('x'))
+  press('/', { ctrlKey: true })
+  expect(value()).toEqual({ x: 1 })
+  insert('!')
+  expect(view.form.isBroken).toBe(true)
+  expect(
+    menuOf(view)
+      .flat()
+      .some(item => item.id === 'toggleComment')
+  ).toBe(false)
+})
+
+it('restores a trailing line property without mistaking commas in comments for separators', () => {
+  const form = openComments('{"a":1 // "x":2,\n/* , */ , "b":3}')
+  view.go(1)
+  press('/', { ctrlKey: true })
+  expect(document_.text.toString()).toBe('{"a":1, "x":2\n/* , */ , "b":3}')
+  expect(form.active).toBe(row('x'))
+})

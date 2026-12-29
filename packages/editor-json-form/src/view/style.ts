@@ -55,8 +55,10 @@ const STYLE = `
 .form-problem{color:var(--salp-danger);font-size:.92em}
 .form-problem>.form-name{right:0;width:auto}
 .form-warning{color:var(--salp-warning)}
-.form-problem>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
+.form-restore>.form-value,.form-problem>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
 .form-comment>.form-name{width:auto;right:8px;white-space:pre}
+.form-restore>.form-name{right:120px}
+.form-restore>.form-value{right:56px}
 .form-annotation,.form-comment>.form-name{font-style:italic;color:var(--salp-text-muted)}
 .form-edits .form-annotation,.form-edits .form-comment{cursor:text}
 .form-annotated>.form-value{right:32%}

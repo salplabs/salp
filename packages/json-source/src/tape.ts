@@ -877,7 +877,12 @@ export class Tape<T extends Source = Text> {
             (reader.at(at - 1) === 32 || reader.at(at - 1) === 9 || reader.at(at - 1) === 44)
           )
             at--
-          if (at === previous) tag = TRAILING
+          if (at === previous) {
+            // A disabled property gets its own row even after another member.
+            at = start + 2
+            while (reader.at(at) === 32 || reader.at(at) === 9) at++
+            if (reader.at(at) !== 34) tag = TRAILING
+          }
         }
         position += 2
         while ((code = reader.at(position)) !== 10 && code !== -1) position++
