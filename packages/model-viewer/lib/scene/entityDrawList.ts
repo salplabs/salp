@@ -1,4 +1,4 @@
-import type { EntityTextureMaterial } from '../entityTextureMaterial'
+import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
 import { DoubleSide, Matrix4, type Camera, type Object3D, type Texture } from 'three'
 import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/entity'
 import { RigidMesh } from './rig'
@@ -9,7 +9,6 @@ type Draw = EntityDraw & {
   order: number
   depth: number
 }
-const layers = ['map', 'layer1', 'layer2', 'layer3']
 const compare = (a: Draw, b: Draw) =>
   Number(a.blend) - Number(b.blend) ||
   a.order - b.order ||
@@ -98,7 +97,6 @@ export class EntityDrawList {
     first: number,
     count: number
   ) {
-    const u = material.uniforms
     const blend = material.transparent,
       mirrored = obj.matrixWorld.determinant() < 0
     const both = blend && material.side === DoubleSide && !material.forceSinglePass
@@ -128,33 +126,20 @@ export class EntityDrawList {
       const p = draw.params
       this.clip.toArray(p, 0)
       obj.matrixWorld.toArray(p, 16)
-      u.UVANIM!.value.toArray(p, 32)
-      u.LIGHTCOLOR!.value.toArray(p, 36)
-      u.TINTCOLOR!.value.toArray(p, 40)
-      u.ENTITYCOLOR!.value.toArray(p, 44)
-      u.ENTITYOVERLAY!.value.toArray(p, 48)
-      p[52] =
-        (u.SHADE!.value ? 1 : 0) |
-        (u.UVANIMATED!.value ? 2 : 0) |
-        (u.COLORMASK!.value ? 4 : 0) |
-        (u.EMISSIVE!.value ? 8 : 0) |
-        (u.TINTCOLORABLE!.value ? 16 : 0) |
-        (u.TINTNORMAL!.value ? 32 : 0) |
-        (u.GLINT!.value ? 64 : 0) |
-        (u.ALPHABLEND!.value ? 128 : 0)
+      p.set(material.params, 32)
       if (this.waterline !== undefined) {
         p[52] = p[52]! | 512
         p[39] = this.waterline
       }
       if (this.paintedTexels !== undefined) {
         p[52] = p[52]! | 256
-        p[55] = this.paintedTexels
       }
-      p[53] = u.LAYERCOUNT!.value
-      p[54] = u.TIME!.value
-      draw.images.length = 1 + p[53]!
+      p[54] = entityTime
+      p[55] = this.paintedTexels ?? 0
+      draw.images.length = material.textures.length
+      if (this.editable) draw.textures.length = draw.images.length
       for (let i = 0; i < draw.images.length; i++) {
-        const texture = u[layers[i]!]!.value as Texture
+        const texture = material.textures[i]!
         if (this.editable) draw.textures[i] = texture
         draw.images[i] = texture.image as EntityImage
       }

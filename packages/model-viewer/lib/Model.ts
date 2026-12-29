@@ -183,6 +183,7 @@ export class Model {
   protected selectionProxy?: CubeSelectionProxy
   protected material?: EntityTextureMaterial
   protected blendMaterial?: EntityTextureMaterial
+  private readonly bodyMaterials: EntityTextureMaterial[] = []
   protected materialInstanceMaterials = new Map<string, EntityTextureMaterial>()
   protected materialInstanceTextures = new Map<string, Texture>()
   private textureGeneration = 0
@@ -212,6 +213,7 @@ export class Model {
     this.texture = texture
     this.material = createEntityTextureMaterial(texture, 'cutout')
     this.blendMaterial = createEntityTextureMaterial(texture, 'blend')
+    this.bodyMaterials.push(this.material, this.blendMaterial)
     // Material-instance textures and geometry compilation are independent once
     // the base texture is loaded; run them concurrently.
     const [, compiled] = await Promise.all([
@@ -358,6 +360,7 @@ export class Model {
       })
       setEntityTextureTint(material, this.materialContext.tints?.[name] ?? null)
       this.materialInstanceMaterials.set(name, material)
+      this.bodyMaterials.push(material)
     }
   }
 
@@ -1252,7 +1255,7 @@ export class Model {
       this.entityBoneBlend = blend
       this.runtime.refreshMaterials()
     }
-    for (const material of this.entityMaterials()) {
+    for (const material of this.bodyMaterials) {
       setEntityTextureTints(material, frame.color, frame.overlay)
       setEntityTextureUvAnim(material, frame.uvAnim)
       setEntityTextureLighting(material, frame.lighting)
@@ -1279,7 +1282,7 @@ export class Model {
       this.entityBlendMode = undefined
       this.runtime?.refreshMaterials()
     }
-    for (const material of this.entityMaterials()) {
+    for (const material of this.bodyMaterials) {
       setEntityTextureTints(material, null, null)
       setEntityTextureUvAnim(material, null)
       setEntityTextureLighting(material, null)
@@ -1288,12 +1291,6 @@ export class Model {
     this.entityFrame = undefined
     void this.setTextureLayers([])
     void this.setGeometryPasses([])
-  }
-
-  private entityMaterials(): EntityTextureMaterial[] {
-    return [this.material, this.blendMaterial, ...this.materialInstanceMaterials.values()].filter(
-      (material): material is EntityTextureMaterial => !!material
-    )
   }
 
   private syncBoneVisibility(bone: string) {
@@ -1306,10 +1303,8 @@ export class Model {
 
   /** A glint sweeps or UVs scroll over something drawn, so frames keep coming. */
   private materialsMove(): boolean {
-    const moving = (material: EntityTextureMaterial) =>
-      material.uniforms.GLINT!.value === true || material.uniforms.UVANIMATED!.value === true
-    for (const material of this.entityMaterials()) if (moving(material)) return true
-    for (const pass of this.passes.values()) if (moving(pass.material)) return true
+    for (const material of this.bodyMaterials) if (material.moving) return true
+    for (const pass of this.passes.values()) if (pass.material.moving) return true
     return false
   }
 
@@ -1377,9 +1372,8 @@ export class Model {
     this.disposeHelpers()
     this.runtime?.dispose()
     this.runtime = undefined
-    this.material?.dispose()
-    this.blendMaterial?.dispose()
-    for (const material of this.materialInstanceMaterials.values()) material.dispose()
+    for (const material of this.bodyMaterials) material.dispose()
+    this.bodyMaterials.length = 0
     const textures = new Set(this.materialInstanceTextures.values())
     if (this.texture) textures.add(this.texture)
     for (const texture of textures) texture.dispose()

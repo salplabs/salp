@@ -493,15 +493,15 @@ describe('Bedrock model transform semantics', () => {
 
     const material = (
       model as unknown as {
-        material?: { uniforms: Record<string, { value: unknown }> }
+        material: { params: Float32Array }
       }
     ).material
-    expect(material?.uniforms.TINTNORMAL?.value).toBe(false)
-    expect(material?.uniforms.TINTCOLORABLE?.value).toBe(true)
+    expect(Boolean(material.params[20]! & 32)).toBe(false)
+    expect(Boolean(material.params[20]! & 16)).toBe(true)
 
     model.setTintColor([0.5, 0.5, 0.5], 'water', { normal: true, colorable: true })
-    expect(material?.uniforms.TINTNORMAL?.value).toBe(false)
-    expect(material?.uniforms.TINTCOLORABLE?.value).toBe(false)
+    expect(Boolean(material.params[20]! & 32)).toBe(false)
+    expect(Boolean(material.params[20]! & 16)).toBe(false)
     model.dispose()
   })
 

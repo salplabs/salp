@@ -1,4 +1,4 @@
-import { Color, DoubleSide, FrontSide, type IUniform, Material, Texture, Vector4 } from 'three'
+import { DoubleSide, FrontSide, Material, type Texture } from 'three'
 export type EntityTextureBlendMode = 'cutout' | 'blend'
 
 export type EntityTextureTintLayers = {
@@ -19,141 +19,121 @@ export type EntityTextureMaterialOptions = {
 }
 
 /** Seconds every glint sweeps by; one clock so enchanted parts move together. */
-const ENTITY_TIME = { value: 0 }
-
-/** Advance the clock glint and other animated material effects read. */
+export let entityTime = 0
 export function advanceEntityMaterialTime(deltaSeconds: number) {
-  ENTITY_TIME.value = (ENTITY_TIME.value + deltaSeconds) % 3600
+  entityTime = (entityTime + deltaSeconds) % 3600
 }
 
-export type EntityTextureMaterial = Material & {
-  uniforms: Record<string, IUniform>
-  map: Texture | null
-  userData: { entityBlendMode: EntityTextureBlendMode; entityEmissive?: boolean }
+// Exact shader layout at words 32..53. Time, paint coverage and the water
+// plane belong to the view and are filled in when the draw is submitted.
+export const enum Trait {
+  Shade = 1,
+  UvAnimated = 2,
+  ColorMask = 4,
+  Emissive = 8,
+  TintColorable = 16,
+  TintNormal = 32,
+  Glint = 64,
+  AlphaBlend = 128
 }
-
+const defaults = new Float32Array([
+  0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0
+])
+export class EntityTextureMaterial extends Material {
+  readonly params = defaults.slice()
+  readonly textures: Texture[]
+  get map() {
+    return this.textures[0]!
+  }
+  get moving() {
+    return !!(this.params[20]! & (Trait.UvAnimated | Trait.Glint))
+  }
+  constructor(
+    texture: Texture,
+    mode: EntityTextureBlendMode,
+    options: EntityTextureMaterialOptions
+  ) {
+    super()
+    this.textures = [texture]
+    this.transparent = mode === 'blend'
+    this.depthWrite = !this.transparent
+    this.userData.entityBlendMode = mode
+    this.userData.unshaded = options.unshaded === true
+    this.params[20] =
+      (options.unshaded ? 0 : Trait.Shade) | (this.transparent ? Trait.AlphaBlend : 0)
+    setEntityTextureTraits(this, options)
+  }
+}
 export function createEntityTextureMaterial(
   texture: Texture,
   mode: EntityTextureBlendMode = 'cutout',
   options: EntityTextureMaterialOptions = {}
-): EntityTextureMaterial {
-  const blend = mode === 'blend'
-  const material = new Material() as EntityTextureMaterial
-  material.uniforms = {
-    map: { value: texture },
-    layer1: { value: texture },
-    layer2: { value: texture },
-    layer3: { value: texture },
-    LAYERCOUNT: { value: 0 },
-    SHADE: { value: options.unshaded !== true },
-    LIGHTCOLOR: { value: new Color(1, 1, 1) },
-    TINTCOLOR: { value: new Color(1, 1, 1) },
-    TINTNORMAL: { value: false },
-    TINTCOLORABLE: { value: false },
-    ENTITYCOLOR: { value: new Vector4(1, 1, 1, 1) },
-    ENTITYOVERLAY: { value: new Vector4(0, 0, 0, 0) },
-    EMISSIVE: { value: options.emissive === true },
-    ALPHABLEND: { value: blend },
-    COLORMASK: { value: options.colorMask === true },
-    GLINT: { value: options.glint === true },
-    UVANIM: { value: new Vector4(0, 0, 1, 1) },
-    UVANIMATED: { value: false },
-    TIME: ENTITY_TIME
-  }
-  material.side = options.doubleSided === false ? FrontSide : DoubleSide
-  material.transparent = blend
-  material.depthWrite = !blend
-  material.map = texture
-  material.userData.entityBlendMode = mode
-  material.userData.entityEmissive = options.emissive === true
-  material.userData.unshaded = options.unshaded === true
-  return material
-}
-
-/** Scroll and scale the texture as `uv_anim` does (`[offsetU, offsetV, scaleU, scaleV]`); null resets. */
-export function setEntityTextureUvAnim(
-  material: EntityTextureMaterial,
-  anim: readonly [number, number, number, number] | null
 ) {
-  ;(material.uniforms.UVANIM!.value as Vector4).set(...(anim ?? [0, 0, 1, 1]))
-  material.uniforms.UVANIMATED!.value = anim !== null
+  return new EntityTextureMaterial(texture, mode, options)
 }
-
-/** Draw `material` with an entity material's traits (none resets them). */
+type Quad = readonly [number, number, number, number]
+function write4(p: Float32Array, i: number, v: Quad | null) {
+  if (v) p.set(v, i)
+  else for (let j = i; j < i + 4; j++) p[j] = defaults[j]!
+}
+export function setEntityTextureUvAnim(material: EntityTextureMaterial, anim: Quad | null) {
+  const p = material.params
+  write4(p, 0, anim)
+  p[20] = anim ? p[20]! | Trait.UvAnimated : p[20]! & ~Trait.UvAnimated
+}
 export function setEntityTextureTraits(
   material: EntityTextureMaterial,
   options: EntityTextureMaterialOptions = {}
 ) {
-  material.uniforms.EMISSIVE!.value = options.emissive === true
-  material.uniforms.COLORMASK!.value = options.colorMask === true
-  material.uniforms.GLINT!.value = options.glint === true
+  const p = material.params
+  p[20] =
+    (p[20]! & ~(Trait.Emissive | Trait.ColorMask | Trait.Glint)) |
+    (options.emissive ? Trait.Emissive : 0) |
+    (options.colorMask ? Trait.ColorMask : 0) |
+    (options.glint ? Trait.Glint : 0)
   material.userData.entityEmissive = options.emissive === true
-  const side = options.doubleSided === false ? FrontSide : DoubleSide
-  if (material.side !== side) {
-    material.side = side
-    material.needsUpdate = true
-  }
+  material.side = options.doubleSided === false ? FrontSide : DoubleSide
 }
-
 export function setEntityTextureTint(
   material: EntityTextureMaterial,
   color: readonly [number, number, number] | null,
-  layers: EntityTextureTintLayers = { normal: true, colorable: true }
+  layers?: EntityTextureTintLayers
 ) {
-  ;(material.uniforms.TINTCOLOR!.value as Color).setRGB(
-    color?.[0] ?? 1,
-    color?.[1] ?? 1,
-    color?.[2] ?? 1
-  )
-  material.uniforms.TINTNORMAL!.value = Boolean(color) && layers.normal
-  material.uniforms.TINTCOLORABLE!.value = Boolean(color) && layers.colorable
+  const p = material.params
+  p[8] = color?.[0] ?? 1
+  p[9] = color?.[1] ?? 1
+  p[10] = color?.[2] ?? 1
+  p[20] =
+    (p[20]! & ~(Trait.TintNormal | Trait.TintColorable)) |
+    (color && layers?.normal !== false ? Trait.TintNormal : 0) |
+    (color && layers?.colorable !== false ? Trait.TintColorable : 0)
 }
-
 export function setEntityTextureMap(material: EntityTextureMaterial, texture: Texture) {
-  material.map = texture
-  material.uniforms.map!.value = texture
-  material.needsUpdate = true
+  material.textures[0] = texture
 }
-
-/**
- * A render controller's tints: `color` multiplies the drawn colour, `overlay`
- * mixes over it by its alpha. Null resets each.
- */
 export function setEntityTextureTints(
   material: EntityTextureMaterial,
-  color: readonly [number, number, number, number] | null,
-  overlay: readonly [number, number, number, number] | null
+  color: Quad | null,
+  overlay: Quad | null
 ) {
-  ;(material.uniforms.ENTITYCOLOR!.value as Vector4).set(...(color ?? [1, 1, 1, 1]))
-  ;(material.uniforms.ENTITYOVERLAY!.value as Vector4).set(...(overlay ?? [0, 0, 0, 0]))
+  write4(material.params, 12, color)
+  write4(material.params, 16, overlay)
 }
-
-/** Light the material as a render controller asks; null lights it as usual. */
 export function setEntityTextureLighting(
   material: EntityTextureMaterial,
   lighting: { ignore: boolean; multiplier: number } | null
 ) {
-  material.uniforms.SHADE!.value = !lighting?.ignore && !material.userData.unshaded
-  ;(material.uniforms.LIGHTCOLOR!.value as Color).setScalar(
-    lighting && !lighting.ignore ? lighting.multiplier : 1
-  )
+  const p = material.params
+  p[20] =
+    lighting?.ignore || material.userData.unshaded ? p[20]! & ~Trait.Shade : p[20]! | Trait.Shade
+  p[4] = p[5] = p[6] = lighting && !lighting.ignore ? lighting.multiplier : 1
 }
-
-/** Most layers drawn over the base texture. */
-const MAX_TEXTURE_LAYERS = 3
-
-/**
- * Draw `layers` over the base texture, bottom first, each mixed in by its own
- * alpha (a villager's biome, profession and level overlays). Extra layers
- * beyond {@link MAX_TEXTURE_LAYERS} are left out.
- */
 export function setEntityTextureLayers(
   material: EntityTextureMaterial,
   layers: readonly Texture[]
 ) {
-  const base = material.uniforms.map!.value as Texture
-  material.uniforms.layer1!.value = layers[0] ?? base
-  material.uniforms.layer2!.value = layers[1] ?? base
-  material.uniforms.layer3!.value = layers[2] ?? base
-  material.uniforms.LAYERCOUNT!.value = Math.min(layers.length, MAX_TEXTURE_LAYERS)
+  const n = Math.min(3, layers.length)
+  material.params[21] = n
+  material.textures.length = n + 1
+  for (let i = 0; i < n; i++) material.textures[i + 1] = layers[i]!
 }

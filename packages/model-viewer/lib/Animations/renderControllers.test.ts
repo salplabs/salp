@@ -366,7 +366,7 @@ describe('Model geometry passes', () => {
     await model.setGeometryPasses([wool()])
     const { instance, material } = drawn(model)!
     expect(instance.renderMeshes[0]!.rig.isVisible(1)).toBe(false)
-    expect(material.uniforms.SHADE!.value).toBe(false)
+    expect(Boolean(material.params[20]! & 1)).toBe(false)
     model.dispose()
   })
 
@@ -445,9 +445,9 @@ describe('Model geometry passes', () => {
     expect(woolBody.rotation.x).toBeCloseTo(0.5)
     // The pass draws its upper texture layer over its bottom one.
     const woolMesh = wool.getObjectByName('#bedrock-model') as unknown as {
-      material: { uniforms: { LAYERCOUNT: { value: number } } }[]
+      material: EntityTextureMaterial[]
     }
-    expect(woolMesh.material[0]!.uniforms.LAYERCOUNT.value).toBe(1)
+    expect(woolMesh.material[0]!.params[21]).toBe(1)
     await model.setGeometryPasses([])
     expect(model.getGroup().children.some(child => child.name === 'geometry.sheep')).toBe(false)
     model.dispose()
