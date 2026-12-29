@@ -175,6 +175,38 @@ describe('following the text', () => {
 describe('wires', () => {
   const slot = (name: string) => ({ path: [name], title: name, isDefinition: true })
 
+  it('highlights every selected rider wire and keeps stats in sync with delayed slots', async () => {
+    const riders = ['demo:born', 'demo:grown', 'demo:grown', 'demo:grown'].map(spawn_event => ({
+      spawn_event
+    }))
+    const { pane, card, header, json } = await openFlowPane(
+      ENTITY.replace(
+        '"minecraft:health": { "value": 10, "max": 20 }',
+        '"minecraft:addrider": ' + JSON.stringify({ riders })
+      )
+    )
+    const { graph } = pane.flow
+    const node = card('addrider')
+    pane.select([node])
+    offerSlots(pane, {
+      'minecraft:addrider': [
+        { path: ['riders', '*', 'spawn_event'], title: 'On Spawn', isDefinition: false }
+      ]
+    })
+    expect(pane.stats.now).toContain('5 wires')
+    expect(graph.hasFlag(node, SELECTED)).toBe(true)
+    const active = (row: number) => pane.view.scene.isActive(graph.firstWire[rightPin(row)]!)
+    for (let i = 1; i <= 4; i++) expect(active(header('addrider') + i)).toBe(true)
+    expect(active(header('demo:born') + 1)).toBe(false)
+    pane.select([])
+    expect(active(header('addrider') + 1)).toBe(false)
+    pane.connectPins(rightPin(header('addrider')), leftPin(header('demo:grown')))
+    expect(json().components['minecraft:addrider'].riders).toEqual([...riders, riders[1]])
+    expect(pane.stats.now).toContain('6 wires')
+    await pane.handle.undo!()
+    expect(pane.stats.now).toContain('5 wires')
+  })
+
   it('asks which part of a component triggers an event, if there are several', async () => {
     const { pane, card, header, json } = await openFlowPane()
     offerSlots(pane, { 'minecraft:ageable': [slot('grow_up'), slot('feed')] })
