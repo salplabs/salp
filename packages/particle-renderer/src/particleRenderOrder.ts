@@ -24,7 +24,7 @@ export class ParticleRenderOrder {
     counts.fill(0)
     const scale = 65535 / (high - low)
     for (let i = 0; i < n; i++) {
-      const key = (keys[i] = Math.min(65535, (high - distances[active[i]!.slot]!) * scale) >>> 0)
+      const key = (keys[i] = Math.min(65535, (high - distances[i]!) * scale) >>> 0)
       counts[key & 255]!++
       counts[256 + (key >>> 8)]!++
     }
@@ -47,10 +47,11 @@ export class ParticleRenderOrder {
   }
 
   private readonly compare = (left: ParticleState, right: ParticleState) =>
-    this.distances[right.slot]! - this.distances[left.slot]! || left.activeIndex - right.activeIndex
+    this.distances[right.activeIndex]! - this.distances[left.activeIndex]! ||
+    left.activeIndex - right.activeIndex
 
   private readonly compareDistance = (left: ParticleState, right: ParticleState) =>
-    this.distances[right.slot]! - this.distances[left.slot]!
+    this.distances[right.activeIndex]! - this.distances[left.activeIndex]!
 
   /**
    * `positions` is the arena's world-position column (three values per slot).
@@ -69,8 +70,7 @@ export class ParticleRenderOrder {
     const cameraX = camera.x
     const cameraY = camera.y
     const cameraZ = camera.z
-    let nonfinite = false,
-      low = Infinity,
+    let low = Infinity,
       high = 0
     for (let index = 0; index < active.length; index++) {
       const particle = active[index]!
@@ -85,13 +85,14 @@ export class ParticleRenderOrder {
       } else {
         distance = particle.worldPosition.distanceToSquared(camera)
       }
-      this.distances[particle.slot] = distance
-      if (!Number.isFinite(distance)) nonfinite = true
-      if (distance < low) low = distance
-      if (distance > high) high = distance
+      // Use active order for both linear scans, even after arena slot churn.
+      this.distances[index] = distance
+
+      low = Math.min(distance, low)
+      high = Math.max(distance, high)
     }
     // Tiny batches cost less to sort directly than to maintain a temporal index.
-    if (active.length < 64 || nonfinite) {
+    if (active.length < 64 || !Number.isFinite(high)) {
       ordered.length = active.length
       for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
       return ordered.sort(this.compareDistance)
