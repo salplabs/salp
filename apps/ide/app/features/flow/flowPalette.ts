@@ -5,6 +5,8 @@ export interface PaletteItem {
   readonly id: string
   readonly label: string
   readonly detail?: string
+  /** More that a search can find it by, in lower case. Any name that fits comes first. */
+  readonly words?: string
   readonly icon: string
   /** The name of a component, which can be a favorite. */
   readonly component?: string
@@ -43,10 +45,19 @@ function isAbbreviation(text: string, needle: string): boolean {
   return from(0, 0)
 }
 
-/** The items that a query finds, best first, without sections that have none. */
+/** How good it is to be found by a description only, which says a lot about other things too. */
+const BY_WORDS = 0.5
+/** Descriptions have almost every pair of letters. */
+const SHORTEST_WORD = 3
+
+/**
+ * The items that a query finds, best first, without sections that have none. What is `creation`
+ * comes before items whose names do not fit, so that Enter still makes what somebody typed.
+ */
 export function searchPalette(
   sections: readonly PaletteSection[],
-  query: string
+  query: string,
+  creation?: PaletteSection
 ): PaletteSection[] {
   const needle = query.trim().toLowerCase()
   const word = new RegExp(`(^|[\\s:._/-])${escapeRegExp(needle)}`)
@@ -57,10 +68,12 @@ export function searchPalette(
     if (needle) {
       const ranked: { item: PaletteItem; rank: number }[] = []
       for (const item of items) {
-        const rank = Math.max(
+        let rank = Math.max(
           score(item.label, needle, word),
-          score(item.detail ?? '', needle, word) - 1
+          item.detail ? score(item.detail, needle, word) - 1 : 0
         )
+        if (rank <= 0 && item.words && needle.length >= SHORTEST_WORD && word.test(item.words))
+          rank = BY_WORDS
         if (rank > 0) ranked.push({ item, rank })
         best = Math.max(best, rank)
       }
@@ -80,15 +93,17 @@ export function searchPalette(
     })
   }
   // Enter takes the first item, so the section with the best one leads.
+  if (creation) found.push({ section: creation, best: (BY_WORDS + 1) / 2 })
   if (needle) found.sort((a, b) => b.best - a.best)
   return found.map(({ section }) => section)
 }
 
-/** Components in their families, after those that somebody uses again and again. */
+/** Components in their families, after those that somebody uses again and again. `where` they go. */
 export function componentSections(
   items: readonly PaletteItem[],
   favorites: readonly string[],
-  recent: readonly string[]
+  recent: readonly string[],
+  where = ''
 ): PaletteSection[] {
   const byName = new Map(items.map(item => [item.component!, item]))
   const pick = (names: readonly string[]) => names.flatMap(name => byName.get(name) ?? [])
@@ -104,7 +119,7 @@ export function componentSections(
   for (const category of ['components', 'behavior', 'navigation'] as const)
     sections.push({
       id: category,
-      label: flowComponentCategoryLabel(category),
+      label: flowComponentCategoryLabel(category) + where,
       items: items.filter(
         ({ component }) =>
           !isKnown.has(component!) && flowComponentCategory(component!) === category

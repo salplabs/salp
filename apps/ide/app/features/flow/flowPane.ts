@@ -764,7 +764,12 @@ export class FlowPane implements Host {
     const { graph } = this.flow
     this.openOverlay({
       kind: 'palette',
-      title: pin === NONE ? 'Add' : PIN_NAMES[graph.pinType(pin)]!,
+      title:
+        pin === NONE
+          ? 'Add'
+          : graph.hasFlag(graph.nodeOfRow(pin >> 1), FRAME)
+            ? 'Add or connect'
+            : PIN_NAMES[graph.pinType(pin)]!,
       ...place,
       sections: query => addPalette(this, pin, place, query)
     })
@@ -829,17 +834,21 @@ export class FlowPane implements Host {
     if (!name) this.edit(graph.firstRow[node]!)
   }
 
-  /** Adds a component to the selected group, or to the components that the entity always has. */
-  addComponent(name: string, value: unknown, place: Point): void {
+  /** The frame that a component goes to: at a place, or the selected one. */
+  frameFor(place: Point): number {
+    const frame = this.view.frameAt(place.x, place.y)
+    if (frame !== NONE) return frame
+    const { graph } = this.flow
+    const [node] = this.flow.selected()
+    if (node === undefined) return NONE
+    const owner = graph.parent[node] === NONE ? node : graph.parent[node]!
+    return graph.hasFlag(owner, FRAME) ? owner : NONE
+  }
+
+  /** Adds a component to a frame, or to the components that the entity always has. */
+  addComponent(name: string, value: unknown, place: Point, owner = NONE): void {
     const { flow, actions } = this
-    const { graph } = flow
-    let frame = this.view.frameAt(place.x, place.y)
-    if (frame === NONE) {
-      const [node] = flow.selected()
-      const owner =
-        node === undefined ? NONE : graph.parent[node] === NONE ? node : graph.parent[node]!
-      if (owner !== NONE && graph.hasFlag(owner, FRAME)) frame = owner
-    }
+    const frame = owner === NONE ? this.frameFor(place) : owner
     flow.nextPlace = place
     const changes =
       frame === NONE
@@ -847,14 +856,26 @@ export class FlowPane implements Host {
         : actions.addComponent(frame, name, value)
     const isAdded = this.apply(changes)
     flow.nextPlace = null
+    this.addedComponent(frame, name)
+    if (!isAdded) this.tell('This component is there already.')
+  }
+
+  /** Adds a component that triggers an event. */
+  addTrigger(question: Question, name: string, slot: EventSlot, value: unknown): void {
+    this.settleQuestion(question, () => this.actions.answerWithNew(question, name, slot, value))
+    this.addedComponent(question.node, name)
+  }
+
+  /** Remembers a component, and shows its card. */
+  private addedComponent(owner: number, name: string): void {
+    const { graph } = this.flow
     this.remember({ recent: withRecent(this.state.now.recent, name) })
-    if (frame === NONE) frame = this.defaultFrame()
+    const frame = owner === NONE ? this.defaultFrame() : owner
     const short = name.replace(/^minecraft:/, '')
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
       if (graph.parent[node] === frame && this.title(node) === short) this.show(node, false)
     }
-    if (!isAdded) this.tell('This component is there already.')
   }
 
   private defaultFrame(): number {
