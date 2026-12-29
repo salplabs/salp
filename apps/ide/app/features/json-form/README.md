@@ -19,7 +19,7 @@ The Solid components in `solid/features/json-form` are the bars around a form. `
 ## Using it
 
 - **One tree with one column for all values.** The groups around the first row stay visible at the top. The line at the bottom says what the active setting does.
-- **Everything works from the keyboard.** Arrows move, typing replaces a value, `Enter` edits, `Tab` goes to the next value, `Mod+Enter` adds a setting, `F2` renames, `Alt` with arrows moves, `Mod+D` duplicates.
+- **Everything works from the keyboard.** Arrows move, typing replaces a value, `Enter` edits, `Tab` goes to the next value, `Mod+Enter` adds a setting, `F2` renames, `Alt` with arrows moves, `Mod+D` duplicates. In a form for a part of a file, `Left` or `Up` on its first row goes on to the group around it.
 - **Several settings at once.** Select them with `Shift` or `Mod`, or take the same setting everywhere in the file with `Mod+L`. What you type goes into all of them.
 - **Numbers** change by dragging, and they calculate: `20 * 1.5`.
 - **Search** also finds settings that the file doesn't have yet, to add them.

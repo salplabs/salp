@@ -85,7 +85,9 @@ export function run(view: FormView, command: FormCommand): boolean {
       view.go(active + 1)
       break
     case 'previousRow':
-      view.go(active === NONE ? form.rows.count - 1 : active - 1)
+      // The root is the first row, and what is around it comes before it.
+      if (active === 0 && form.canWiden) view.go(view.widen() - 1)
+      else view.go(active === NONE ? form.rows.count - 1 : active - 1)
       break
     case 'firstRow':
       view.go(0)
@@ -101,7 +103,10 @@ export function run(view: FormView, command: FormCommand): boolean {
       break
     case 'collapse':
       if (form.isPaged) view.leave()
-      else if (form.hasMembers(active) && form.showsMembers(active) && !form.query)
+      else if (form.rows.parent[active] === NONE && form.canWiden) {
+        view.widen()
+        view.go(0)
+      } else if (form.hasMembers(active) && form.showsMembers(active) && !form.query)
         form.setOpen(form.rows.entry[active]!, false)
       else if (form.rows.parent[active] !== NONE) view.go(form.rows.parent[active]!)
       break

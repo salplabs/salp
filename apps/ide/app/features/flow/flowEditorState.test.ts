@@ -7,6 +7,7 @@ describe('what a flow pane remembers', () => {
       viewport: null,
       hasMinimap: true,
       isSnapping: true,
+      showsKeys: false,
       favorites: [],
       recent: []
     })
@@ -25,6 +26,7 @@ describe('what a flow pane remembers', () => {
       viewport: null,
       hasMinimap: false,
       isSnapping: true,
+      showsKeys: false,
       favorites: ['minecraft:health'],
       recent: []
     })
