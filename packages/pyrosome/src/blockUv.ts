@@ -32,11 +32,10 @@ export function projectUv(face: UvFace, p: readonly [number, number, number]): [
 
 /** The terrain shader's `faceUv(int face, vec3 p)`, generated from the same table. */
 export function glslFaceUv(wgsl = false): string {
-  const term = (axis: readonly number[]) =>
-    axis
-      .map((value, index) => (value ? `${value < 0 ? '-' : ''}p.${'xyz'[index]}` : ''))
-      .filter(Boolean)
-      .join(' + ') || '0.0'
+  const term = (axis: readonly number[]) => {
+    const i = axis.findIndex(Boolean)
+    return (axis[i]! < 0 ? '-' : '') + 'p.' + 'xyz'[i]
+  }
   const lines = UV_FACES.map((face, index) => {
     const { u, v } = UV_AXES[face]
     if (wgsl) return `if(face==${index}){return vec2f(${term(u)},${term(v)});}`
@@ -50,17 +49,9 @@ export function glslFaceUv(wgsl = false): string {
   ].join('\n')
 }
 
-const DIRECTIONS: Record<string, UvFace> = {
-  '0+': 'east',
-  '0-': 'west',
-  '1+': 'up',
-  '1-': 'down',
-  '2+': 'south',
-  '2-': 'north'
-}
 const direction = (axis: readonly number[]): UvFace => {
-  const index = axis.findIndex(value => value !== 0)
-  return DIRECTIONS[`${index}${axis[index]! > 0 ? '+' : '-'}`]!
+  const i = axis.findIndex(Boolean)
+  return UV_FACES[2 * i + Number(axis[i]! > 0)]!
 }
 
 /** Where the top (v increasing) and right (u increasing) of a face's texture point. */
@@ -81,13 +72,14 @@ export function boxFaceUv(
   face: UvFace,
   box: UvBox
 ): { uv: [number, number]; uv_size: [number, number] } {
-  const corners = [box[0], box[3]].flatMap(x =>
-    [box[1], box[4]].flatMap(y => [box[2], box[5]].map(z => projectUv(face, [x, y, z])))
-  )
-  const us = corners.map(([u]) => u)
-  const vs = corners.map(([, v]) => v)
-  const [u0, u1] = [Math.min(...us), Math.max(...us)]
-  const [v0, v1] = [Math.min(...vs), Math.max(...vs)]
+  // Every face basis is a signed axis permutation, so the two ends of
+  // a body diagonal already span both UV intervals.
+  const [a, b] = projectUv(face, [box[0], box[1], box[2]])
+  const [c, d] = projectUv(face, [box[3], box[4], box[5]])
+  const u0 = Math.min(a, c),
+    u1 = Math.max(a, c),
+    v0 = Math.min(b, d),
+    v1 = Math.max(b, d)
   // Texture rows run down from the top: row = 16 - v, wrapped into the block.
   const start = u0 < 0 ? u0 + 16 : u0
   const row = 16 - v1 >= 16 ? -v1 : 16 - v1
