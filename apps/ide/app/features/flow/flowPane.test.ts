@@ -325,3 +325,90 @@ describe('cards', () => {
     expect(pane.selection.now.summary).toMatch(/^\d+ cards$/)
   })
 })
+
+describe('what happens around an edit', () => {
+  const TWO = ENTITY.replace(
+    '"demo:grown": {}',
+    '"demo:grown": { "add": { "component_groups": ["demo:baby", "demo:adult"] } }'
+  )
+  const wireTo = (pane: FlowPane, name: string) => {
+    const { graph } = pane.flow
+    for (let wire = 0; wire < graph.wireEnd; wire++) {
+      if (!graph.isWire(wire)) continue
+      const from = pane.title(graph.nodeOfRow(graph.wireFrom(wire) >> 1))
+      if (from !== 'demo:grown') continue
+      if (graph.strings.text(graph.label[graph.wireTo(wire) >> 1]!) === name) return wire
+    }
+    return NONE
+  }
+
+  it('keeps the same wire selected when its card is read again', async () => {
+    const { pane, entity } = await openFlowPane(TWO)
+    pane.select([])
+    pane.view.scene.selectedWire = wireTo(pane, 'demo:adult')
+    pane.selected()
+    const summary = pane.selection.now.summary
+    const { document } = entity
+    for (let edit = 0; edit < 3; edit++) {
+      const at = document.text.toString().indexOf('"demo:grown": {') + 15
+      document.edit({ changes: [{ from: at, to: at, insert: document.text.create('\n') }] })
+      expect(pane.view.scene.selectedWire).toBe(wireTo(pane, 'demo:adult'))
+      expect(pane.selection.now.summary).toBe(summary)
+    }
+  })
+
+  it('has no wire selected after deleting one', async () => {
+    const { pane, json } = await openFlowPane(TWO)
+    pane.select([])
+    pane.view.scene.selectedWire = wireTo(pane, 'demo:adult')
+    pane.selected()
+    pane.deleteSelection()
+    pane.deleteSelection()
+    expect(json().events['demo:grown']).toEqual({ add: { component_groups: ['demo:baby'] } })
+    expect(pane.selection.now).toMatchObject({ wire: NONE, summary: '' })
+  })
+
+  it('moves the start of a wire to a component, instead of copying the wire', async () => {
+    const source = ENTITY.replace(
+      '{ "value": 10, "max": 20 }',
+      '{ "died": { "event": "demo:born" } }'
+    )
+    const { pane, json, card } = await openFlowPane(source)
+    offerSlots(pane, {
+      'minecraft:health': [{ path: ['died'], title: 'Died', isDefinition: true }],
+      'minecraft:ageable': [
+        { path: ['grow_up'], title: 'Grow up', isDefinition: true },
+        { path: ['other'], title: 'Other', isDefinition: true }
+      ]
+    })
+    const { graph } = pane.flow
+    const [wire = NONE] = Array.from({ length: graph.wireEnd }, (_, at) => at).filter(
+      at => graph.isWire(at) && graph.nodeOfRow(graph.wireFrom(at) >> 1) === card('health')
+    )
+    expect(wire).toBeGreaterThanOrEqual(0)
+    expect(card('ageable')).not.toBe(NONE)
+    pane.moveWire(wire, rightPin(graph.firstRow[card('ageable')]!), graph.wireTo(wire))
+    pick(pane, 'Grow')
+    expect(json().components['minecraft:health']).toEqual({})
+    expect(json().component_groups['demo:baby']['minecraft:ageable'].grow_up.event).toBe(
+      'demo:born'
+    )
+    await pane.handle.undo!()
+    expect(json().components['minecraft:health']).toEqual({ died: { event: 'demo:born' } })
+  })
+
+  it('stays as it is when another entity gets a layout', async () => {
+    const { pane, card, layout } = await openFlowPane()
+    pane.select([card('demo:grown')])
+    pane.nudge(500, 0)
+    pane.addNamed('events', 'demo:first', { x: 3000, y: 2000 })
+    const node = card('demo:first')
+    const { box } = pane.flow.graph
+    const before = [box[node * 4], box[node * 4 + 1]]
+    const text = layout.document.text.toString()
+    const at = text.indexOf('"layouts": {') + 12
+    const insert = layout.document.text.create('"entities/pig.json": { "cards": {} },')
+    layout.document.edit({ changes: [{ from: at, to: at, insert }] })
+    expect([box[node * 4], box[node * 4 + 1]]).toEqual(before)
+  })
+})

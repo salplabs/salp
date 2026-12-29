@@ -82,6 +82,13 @@ export class FlowLayoutFile {
     return tape.named(tape.named(0, 'layouts'), key)
   }
 
+  /** What the file says about an entity, as text, to see whether it has changed. */
+  sourceOf(key: string): string {
+    if (this.isEmpty || this.error) return ''
+    const entry = this.entry(key)
+    return entry === NONE ? '' : this.tape.source(entry)
+  }
+
   read(key: string): FlowLayout | null {
     if (this.isEmpty || this.error) return null
     const entry = this.entry(key)

@@ -59,11 +59,23 @@ export interface FlowPaneOptions {
   saveState?(state: FlowEditorViewState): void
 }
 
+/** Which wire it is, whatever number it has. */
+interface WireMark {
+  readonly node: number
+  /** The number of the name that it leads to. */
+  readonly target: number
+  readonly style: number
+  /** Its place among those that look the same. */
+  readonly index: number
+}
+
 /** What floats over the canvas. There is never more than one, and it moves along with its card. */
 export type FlowOverlay =
   | {
       readonly kind: 'palette'
       readonly title: string
+      /** Its answers are about the file as it is right now. */
+      readonly isQuestion?: boolean
       readonly x: number
       readonly y: number
       sections(query: string): PaletteSection[]
@@ -129,6 +141,10 @@ export class FlowPane implements Host {
   private drafts: readonly FlowDraft[] = []
   /** The user has put something somewhere, so the places are worth a file. */
   private hasPlaces = false
+  /** What the layout file said about this entity the last time. */
+  private layoutSource = ''
+  /** Wires get other numbers when their card is read again, so this says which one is selected. */
+  private wireMark: WireMark | null = null
   /** Steps with the arrow keys are one step for undo, until something else happens. */
   private nudged = ''
   private nudgeGroup = ''
@@ -227,8 +243,13 @@ export class FlowPane implements Host {
       graph.nodeCount ? null : isBroken || flow.entity === NONE ? 'file' : 'entity'
     )
     this.stats.set(`${graph.nodeCount} cards · ${graph.wireCount} wires`)
+    if (view.scene.movedWire !== NONE) view.cancel()
+    view.scene.selectedWire = this.markedWire()
     const overlay = this.overlay.now
-    if (overlay && overlay.kind !== 'palette') {
+    if (overlay?.kind === 'palette') {
+      // It asks about cards that can be others now.
+      if (overlay.isQuestion) this.close()
+    } else if (overlay) {
       const isThere =
         graph.isLive(overlay.node) &&
         overlay.index < graph.rowCount[overlay.node]! &&
@@ -248,6 +269,10 @@ export class FlowPane implements Host {
 
   private readonly onLayout = (): void => {
     if (this.isSavingLayout) return
+    // All entities share the file, and one that is broken for now says nothing about any of them.
+    const { error } = this.layoutFile
+    this.layoutError.set(error)
+    if (error || this.layoutFile.sourceOf(this.key) === this.layoutSource) return
     this.readLayout()
     this.view.invalidate()
   }
@@ -264,6 +289,7 @@ export class FlowPane implements Host {
       if (!this.hasPlaces && !this.state.now.viewport) this.view.shouldFit = true
     } else if (this.hasPlaces) flow.arrange()
     this.hasPlaces = !!saved
+    this.layoutSource = layoutFile.sourceOf(key)
   }
 
   /** Writes where the cards are. Without a step for undo, it only follows other edits. */
@@ -280,6 +306,7 @@ export class FlowPane implements Host {
       layout.document.edit({ changes, group })
     } finally {
       this.isSavingLayout = false
+      this.layoutSource = layoutFile.sourceOf(key)
     }
     const transaction = layout.transactionEntries('undo').at(-1)
     if (transaction) layoutOwners.set(transaction, key)
@@ -303,6 +330,7 @@ export class FlowPane implements Host {
         throw new Error(layout.snapshot().editError ?? 'Could not save the places of the cards.')
     } finally {
       this.isSavingLayout = false
+      this.layoutSource = layoutFile.sourceOf(key)
     }
   }
 
@@ -398,13 +426,53 @@ export class FlowPane implements Host {
     this.openOverlay({
       kind: 'palette',
       title: `What triggers ${question.event}?`,
+      isQuestion: true,
       ...place,
       sections: query => questionPalette(this, question, answers, query)
     })
   }
 
   answer(question: Question, component: number, slot: EventSlot): void {
-    this.apply(this.actions.answer(question, component, slot))
+    this.settleQuestion(question, () => this.actions.answer(question, component, slot))
+  }
+
+  /** The wire that gets another start goes first, and both are one step for undo. */
+  settleQuestion({ replaces }: Question, answer: () => Changes | null): void {
+    const group = this.nextGroup()
+    if (replaces !== undefined && !this.apply(this.actions.disconnect(replaces), group)) return
+    this.apply(answer(), group)
+  }
+
+  /** The wires that look the same from both of their ends, in the order of the file. */
+  private wiresLike({ node, target, style }: Omit<WireMark, 'index'>): number[] {
+    const { flow } = this
+    const { graph } = flow
+    const wires: number[] = []
+    for (let wire = 0; wire < graph.wireEnd; wire++) {
+      if (!graph.isWire(wire) || graph.wireStyle(wire) !== style) continue
+      const isFrom = graph.nodeOfRow(graph.wireFrom(wire) >> 1) === node
+      if (isFrom && graph.label[graph.wireTo(wire) >> 1] === target) wires.push(wire)
+    }
+    return wires.sort((a, b) => flow.entryOfWire(a) - flow.entryOfWire(b))
+  }
+
+  private markWire(wire: number): void {
+    const { graph } = this.flow
+    if (wire === NONE || !graph.isWire(wire)) {
+      this.wireMark = null
+      return
+    }
+    const mark = {
+      node: graph.nodeOfRow(graph.wireFrom(wire) >> 1),
+      target: graph.label[graph.wireTo(wire) >> 1]!,
+      style: graph.wireStyle(wire)
+    }
+    this.wireMark = { ...mark, index: this.wiresLike(mark).indexOf(wire) }
+  }
+
+  private markedWire(): number {
+    const { wireMark } = this
+    return wireMark ? (this.wiresLike(wireMark)[wireMark.index] ?? NONE) : NONE
   }
 
   // What the view reports
@@ -485,6 +553,7 @@ export class FlowPane implements Host {
     const { selectedWire: wire, selectedRow: row } = view.scene
     const nodes = flow.selected()
     const node = nodes.length === 1 ? nodes[0]! : NONE
+    this.markWire(wire)
     this.selection.set({
       count: nodes.length,
       node,
@@ -1053,8 +1122,14 @@ export class FlowPane implements Host {
   deleteSelection(): void {
     const { flow, view, actions } = this
     const { selectedWire, selectedRow } = view.scene
-    if (selectedWire !== NONE) this.apply(actions.disconnect(selectedWire))
-    else if (selectedRow !== NONE) {
+    if (selectedWire !== NONE) {
+      const changes = actions.disconnect(selectedWire)
+      if (!changes || !this.canEdit) return
+      // Its number belongs to another one as soon as it is gone.
+      view.scene.selectedWire = NONE
+      this.wireMark = null
+      this.apply(changes)
+    } else if (selectedRow !== NONE) {
       const entry = flow.entryOfRow(selectedRow)
       const node = flow.graph.nodeOfRow(selectedRow)
       // The last row of a long component stands for all that has no row.
