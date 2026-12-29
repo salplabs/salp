@@ -1,5 +1,7 @@
 # Pegea performance measurements
 
+See [the next comparison](./sharing.md) for snapshot reloads, dense lexing, glyph pages, production chunk sharing and the browser measurements against `12cd841`.
+
 ## Sparse lexer and opening follow-up
 
 The comparison uses the extension baseline at `545e388`, the first draft at `1713993` and the follow-up at `cf18e19`. The last section preserves the earlier experiments and limitations, including results that changed on retest.
