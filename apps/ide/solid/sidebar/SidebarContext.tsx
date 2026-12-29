@@ -1,69 +1,43 @@
 import {
   createContext,
   createEffect,
-  createMemo,
   onSettled,
   untrack,
   useContext,
   type ParentProps
 } from 'solid-js'
-import type { SidebarHostSnapshot } from './contracts'
+import type { SidebarHost } from '~/shared/sidebarHost'
 
-type SidebarFocusRequest = NonNullable<SidebarHostSnapshot['focusRequest']>
-type SidebarPanelApi = { focus(request: SidebarFocusRequest): void }
-export type SolidSidebarHost = {
-  readonly state: SidebarHostSnapshot | null
-  registerPanel(id: string, api: SidebarPanelApi): () => void
-}
-const SidebarContext = createContext<SolidSidebarHost>()
+type FocusRequest = NonNullable<SidebarHost['focusRequest']>
+type Focus = (request: FocusRequest) => void
+const SidebarContext = createContext<(pane: string, focus: Focus) => () => void>()
 
-/** One context for all native sidebar panels, backed by the existing session. */
-export function SolidSidebarProvider(props: ParentProps<{ state: SidebarHostSnapshot | null }>) {
-  const panels = new Map<string, SidebarPanelApi>()
+/** Hands a request for keyboard focus to its panel, once and as soon as the panel is there. */
+export function SolidSidebarProvider(
+  props: ParentProps<{ request: FocusRequest | null | undefined }>
+) {
+  const panels = new Map<string, Focus>()
   const applied = new Map<string, number>()
-  let disposed = false
-  const focusRequest = createMemo(
-    () => {
-      const request = props.state?.focusRequest
-      return request
-        ? { pane: request.pane, serial: request.serial, section: request.section }
-        : null
-    },
-    { equals: (first, second) => first?.pane === second?.pane && first?.serial === second?.serial }
-  )
-  const applyFocus = (request: SidebarHostSnapshot['focusRequest']) => {
-    if (disposed || !request || applied.get(request.pane) === request.serial) return
-    const panel = panels.get(request.pane)
-    if (!panel) return
+  const request = () => props.request ?? null
+  const apply = (request: FocusRequest | null) => {
+    const focus = request && panels.get(request.pane)
+    if (!focus || applied.get(request.pane) === request.serial) return
     applied.set(request.pane, request.serial)
     // Panels read their current state to act on a request; it is not a dependency.
-    untrack(() => panel.focus(request))
+    untrack(() => focus(request))
   }
-  const host: SolidSidebarHost = {
-    get state() {
-      return props.state
-    },
-    registerPanel(id, api) {
-      if (disposed) return () => {}
-      panels.set(id, api)
-      applyFocus(untrack(focusRequest))
-      return () => {
-        if (panels.get(id) === api) panels.delete(id)
-      }
+  const register = (pane: string, focus: Focus) => {
+    panels.set(pane, focus)
+    apply(untrack(request))
+    return () => {
+      if (panels.get(pane) === focus) panels.delete(pane)
     }
   }
-  createEffect(focusRequest, applyFocus)
-  onSettled(() => () => {
-    disposed = true
-    panels.clear()
-    applied.clear()
-  })
-  return <SidebarContext value={host}>{props.children}</SidebarContext>
+  createEffect(request, apply)
+  return <SidebarContext value={register}>{props.children}</SidebarContext>
 }
-export function useSolidSidebarHost(): SolidSidebarHost {
-  return useContext(SidebarContext)
-}
-export function useSidebarPanelFocus(id: string, focus: (request: SidebarFocusRequest) => void) {
-  const host = useSolidSidebarHost()
-  onSettled(() => host.registerPanel(id, { focus }))
+
+export function useSidebarPanelFocus(pane: string, focus: Focus) {
+  const register = useContext(SidebarContext)
+  onSettled(() => register(pane, focus))
 }

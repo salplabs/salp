@@ -7,7 +7,8 @@ import {
   isPending,
   Loading,
   refresh,
-  Show
+  Show,
+  untrack
 } from 'solid-js'
 import {
   Alert,
@@ -25,7 +26,8 @@ import {
   ToolbarToggleButton,
   classes
 } from '@salpland/ui'
-import type { KeybindDraft, SettingsAction, SettingsModel } from './contracts'
+import type { Settings } from '../runtime/windows/settings'
+import type { KeybindDraft, SettingsAction } from './contracts'
 
 /** Recording into the search field filters by shortcut instead of saving one. */
 const SEARCH = Symbol('search')
@@ -43,7 +45,11 @@ const isBare = (event: KeyboardEvent) =>
   !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
 
 /** Lazy feature reads live in Solid's async graph; changing pages supersedes stale answers. */
-export function KeybindingSettings(props: { page: string; model: SettingsModel; filter?: string }) {
+export function KeybindingSettings(props: {
+  page: string
+  keybinds: Settings['keybinds']
+  filter?: string
+}) {
   const [recording, setRecording] = createSignal<Target | typeof SEARCH | null>(null)
   const [draft, setDraft] = createSignal<KeybindDraft | null>(null)
   /** Key events can arrive before Solid flushes; read the latest draft from here. */
@@ -66,7 +72,8 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
   const [revision, setRevision] = createSignal(0)
   const page = createMemo(() => {
     revision()
-    return props.model.commands.loadKeybindPage(props.page)
+    const id = props.page
+    return untrack(() => props.keybinds.load(id))
   })
   const stop = () => {
     setRecording(null)
@@ -101,7 +108,7 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
   })
   const save = (target: Target) => {
     const bind = latest?.bind
-    if (bind && props.model.commands.capture(target.id, bind, target.index)) changed()
+    if (bind && props.keybinds.capture(target.id, bind, target.index)) changed()
   }
   /**
    * Like VS Code, recording previews held modifiers live and keeps the finished shortcut on
@@ -119,7 +126,7 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
         return target === SEARCH ? stop() : save(target)
       // Releasing keys after a full shortcut keeps it on screen.
       if (event.repeat || (event.type === 'keyup' && current?.complete)) return
-      const value = props.model.commands.draftKeybind(
+      const value = props.keybinds.draft(
         event,
         target === SEARCH ? undefined : target.id,
         current?.bind?.second ? undefined : current?.bind
@@ -185,7 +192,7 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
             onEdit={() => toggle({ id: row.action.id, index: index() })}
             removeLabel={`Remove ${parts.join(' ')} from ${row.action.label}`}
             onRemove={() => {
-              props.model.commands.removeKeybind(row.action.id, index())
+              props.keybinds.remove(row.action.id, index())
               changed()
             }}
           />
@@ -270,7 +277,7 @@ export function KeybindingSettings(props: { page: string; model: SettingsModel; 
                       query={query()}
                       modified={action.modified}
                       onReset={() => {
-                        props.model.commands.resetKeybind(action.id)
+                        props.keybinds.reset(action.id)
                         changed()
                       }}
                       class="py-2"

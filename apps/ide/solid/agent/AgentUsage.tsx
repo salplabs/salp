@@ -3,8 +3,8 @@ import { Button, Popover, Progress } from '@salpland/ui'
 import type { AgentLimitWindow } from '@salpland/agent-host/protocol'
 import { providerLabel } from '../../app/workbench/agent/models'
 import { formatDeadline } from '../../app/workbench/agent/threadStatus'
-import { useAgentUi } from './AgentContext'
-import type { AgentThreadView } from './contracts'
+import { useAgent } from './AgentContext'
+import type { AgentThreadView } from '../runtime/agent/agentView'
 
 /** From here on a limit is worth a warning. */
 const NEARLY = 80
@@ -36,7 +36,7 @@ export function AgentUsage(props: {
   open: boolean
   onOpenChange(open: boolean): void
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const provider = () => props.thread.settings.provider
   const limits = () => ui.state.limits[provider()]
   /** Share of the context window in use; null until the provider has said. */
@@ -64,7 +64,7 @@ export function AgentUsage(props: {
     <Popover
       open={props.open}
       onOpenChange={open => {
-        if (open) ui.run({ type: 'refreshLimits' })
+        if (open) ui.run(ui.agent.refreshLimits)
         props.onOpenChange(open)
       }}
       placement="top-end"

@@ -118,8 +118,19 @@ export function matchRanges(text: string, query: string): Array<[number, number]
   return out
 }
 
+/** The folder that a new file next to this entry belongs to: the entry itself if it is one. */
+export const directoryOf = (entry: Pick<FileTreeEntry, 'path' | 'kind'> | null) =>
+  !entry ? '' : entry.kind === 'directory' ? entry.path : parentPath(entry.path)
+
+/** A filter stops after this many files. */
+export const MOST_MATCHES = 5000
+
 /** Paths whose project-relative path contains `query` (case-insensitive). */
-export function filterPaths(paths: readonly string[], query: string, limit = 5000): string[] {
+export function filterPaths(
+  paths: readonly string[],
+  query: string,
+  limit = MOST_MATCHES
+): string[] {
   const needle = query.trim().toLowerCase()
   if (!needle) return []
   const out: string[] = []

@@ -16,11 +16,10 @@ import { OutputToolbarSlot } from './OutputToolbar'
 
 /** Everything that acts on a debugged game, in the panel's header. */
 export function DebuggerToolbar(props: { inspecting: boolean }) {
-  const { state, current } = useOutput()
-  const debug = () => state().debugger
-  const paused = () => debug().status === 'paused'
+  const { debugger: debug, shortcuts } = useOutput()
+  const paused = () => debug.status() === 'paused'
   const control = (action: 'continue' | 'pause' | 'next' | 'stepIn' | 'stepOut') =>
-    current()?.debugger.control(state().revision, debug().sessionId, action)
+    void debug.control(action)
   const main = () => (paused() ? 'continue' : 'pause')
   return (
     <OutputToolbarSlot id="debugger">
@@ -44,8 +43,8 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
           icon={paused() ? 'play' : 'pause'}
           onClick={() => control(main())}
           trailing={
-            <Show when={debug().shortcuts[main()].length}>
-              <Kbd keys={debug().shortcuts[main()]} size="xs" />
+            <Show when={shortcuts()[main()].length}>
+              <Kbd keys={shortcuts()[main()]} size="xs" />
             </Show>
           }
         >
@@ -60,7 +59,7 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
                   variant="ghost"
                   icon={step.icon}
                   label={step.title}
-                  shortcuts={debug().shortcuts[step.action]}
+                  shortcuts={shortcuts()[step.action]}
                   disabled={!paused()}
                   onClick={() => control(step.action)}
                 />
@@ -78,14 +77,14 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
                 label: 'Reload Scripts',
                 description: 'Scripts and functions. You stay in the world.',
                 iconName: 'refresh-cw',
-                onSelect: () => current()?.debugger.reload(state().revision, debug().sessionId)
+                onSelect: () => void debug.reloadScripts()
               },
               {
                 id: 'world',
                 label: 'Reload World',
                 description: 'Everything. Minecraft opens the world again.',
                 iconName: 'globe',
-                onSelect: () => current()?.debugger.reloadWorld(state().revision, debug().sessionId)
+                onSelect: () => void debug.reloadWorld()
               }
             ]
           ]}
@@ -108,7 +107,7 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
           tone="danger"
           icon="square"
           aria-label="Stop Debugging"
-          onClick={() => current()?.debugger.stop(state().revision, debug().sessionId)}
+          onClick={() => void debug.dispose()}
         >
           <span class="hidden @2xl/output-header:inline">Stop</span>
         </Button>
@@ -119,17 +118,16 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
 
 /** Where and when scripts pause. */
 function Breakpoints() {
-  const { state, current } = useOutput()
-  const debug = () => state().debugger
+  const { debugger: debug } = useOutput()
   const [open, setOpen] = createSignal(false)
   const breakpoints = createMemo(() =>
-    Object.entries(debug().breakpoints)
+    Object.entries(debug.breakpoints())
       .flatMap(([path, lines]) =>
         lines.map(line => ({
           path,
           line,
-          verified: debug().verified[path]?.includes(line) ?? false,
-          message: debug().breakpointMessages[path]?.[line]
+          verified: debug.verified()[path]?.includes(line) ?? false,
+          message: debug.breakpointMessages()[path]?.[line]
         }))
       )
       .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
@@ -145,7 +143,7 @@ function Breakpoints() {
           {...attributes}
           size="xs"
           variant="ghost"
-          icon={debug().breakpointsActive ? 'circle-dot' : 'circle-slash'}
+          icon={debug.breakpointsActive() ? 'circle-dot' : 'circle-slash'}
           aria-label="Breakpoints"
           trailing={
             <Show when={breakpoints().length}>
@@ -175,13 +173,13 @@ function Breakpoints() {
                     class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-start"
                     onClick={() => {
                       setOpen(false)
-                      current()?.debugger.openLocation(state().revision, entry().path, entry().line)
+                      void debug.openLocation(entry().path, entry().line)
                     }}
                   >
                     <span
                       class={classes(
                         'size-2 shrink-0 rounded-full border',
-                        !debug().breakpointsActive
+                        !debug.breakpointsActive()
                           ? 'border-[var(--salp-text-dimmed)]'
                           : entry().verified
                             ? 'border-[var(--salp-danger)] bg-[var(--salp-danger)]'
@@ -200,20 +198,14 @@ function Breakpoints() {
                   <TreeActionButton
                     icon="x"
                     label="Remove Breakpoint"
-                    onClick={() =>
-                      current()?.debugger.removeBreakpoint(
-                        state().revision,
-                        entry().path,
-                        entry().line
-                      )
-                    }
+                    onClick={() => debug.toggleBreakpoint(entry().path, entry().line)}
                   />
                 </li>
               )}
             </For>
           </ul>
         </Show>
-        <Show when={!debug().mappingCount}>
+        <Show when={!debug.mappingCount()}>
           <p class="text-[var(--salp-warning)]">
             This pack has no source maps, so breakpoints in TypeScript can’t be found.
           </p>
@@ -222,26 +214,18 @@ function Breakpoints() {
           <Switch
             size="sm"
             label="Pause at breakpoints"
-            checked={debug().breakpointsActive}
-            onCheckedChange={breakpointsActive =>
-              current()?.debugger.settings(state().revision, { breakpointsActive })
-            }
+            checked={debug.breakpointsActive()}
+            onCheckedChange={breakpointsActive => debug.configureSettings({ breakpointsActive })}
           />
           <Switch
             size="sm"
             label="Pause on exceptions"
-            checked={debug().pauseOnExceptions}
-            onCheckedChange={pauseOnExceptions =>
-              current()?.debugger.settings(state().revision, { pauseOnExceptions })
-            }
+            checked={debug.pauseOnExceptions()}
+            onCheckedChange={pauseOnExceptions => debug.configureSettings({ pauseOnExceptions })}
           />
         </div>
         <Show when={breakpoints().length > 1}>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => current()?.debugger.clearBreakpoints(state().revision)}
-          >
+          <Button size="xs" variant="outline" onClick={() => debug.clearBreakpoints()}>
             Remove all breakpoints
           </Button>
         </Show>

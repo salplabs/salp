@@ -1,35 +1,28 @@
-import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import {
-  SidebarSection as ExplorerSection,
+  SidebarSection,
   Tree,
+  TreeActionButton,
   TreeContextMenu,
+  TreeRow,
   type MenuItem,
   type TreeHandle
 } from '@salpland/ui'
-import type { ExplorerOpenEditorRow } from './contracts'
-import { EMPTY_KEYS, type SolidExplorerProps } from './types'
-import { menuItems } from './explorerMenus'
-import { OpenEditorRow } from './OpenEditorRow'
+import { parentPath } from '../../app/utils/fileTree'
+import { shallowEqual } from '../../app/utils/shallowEqual'
+import type { Explorer, OpenEditorRow } from '../runtime/explorer'
 
-export function OpenEditors(props: SolidExplorerProps) {
-  const [focused, setFocused] = createSignal<string | null>(null)
-  const [selection, setSelection] = createSignal<readonly string[]>(EMPTY_KEYS)
+export function OpenEditors(props: { explorer: Explorer }) {
+  const editors = () => props.explorer.openEditors
   const [groups, setGroups] = createSignal<MenuItem[][]>([])
   let tree: TreeHandle<unknown> | undefined
-  const editorKeys = () =>
-    props.state.openEditors.rows.filter(row => row.type === 'editor').map(row => row.key)
-  const revision = createMemo(() => props.state.revision)
-  createEffect(revision, () => {
-    setFocused(null)
-    setSelection(EMPTY_KEYS)
-  })
   return (
-    <ExplorerSection
+    <SidebarSection
       id="open-editors"
       title="Open Editors"
       icon="layers"
-      count={props.state.openEditors.dirtyCount}
-      countLabel={props.state.openEditors.dirtyCount ? 'unsaved' : undefined}
+      count={editors().dirtyCount()}
+      countLabel={editors().dirtyCount() ? 'unsaved' : undefined}
       defaultOpen={false}
       fit
       actions={[
@@ -37,8 +30,8 @@ export function OpenEditors(props: SolidExplorerProps) {
           id: 'close-all',
           icon: 'copy-x',
           label: 'Close All Editors',
-          disabled: !editorKeys().length,
-          run: () => props.commands.closeExplorerEditors(editorKeys())
+          disabled: !editors().any(),
+          run: () => editors().closeAll()
         }
       ]}
     >
@@ -52,45 +45,26 @@ export function OpenEditors(props: SolidExplorerProps) {
             ref={api => {
               tree = api
             }}
-            items={props.state.openEditors.rows}
+            items={editors().rows()}
             itemKey={row => row.key}
             label="Open editors"
             multiselect
-            focused={focused()}
-            selection={selection()}
-            onFocusedChange={setFocused}
-            onSelectionChange={setSelection}
+            focused={editors().focused()}
+            selection={editors().selection()}
+            onFocusedChange={key => editors().setFocused(key)}
+            onSelectionChange={keys => editors().setSelection(keys)}
             isSelectable={row => row.type === 'editor'}
             typeAheadLabel={row => (row.type === 'editor' ? row.title : row.label)}
-            onOpen={row => {
-              if (row.type === 'editor') props.commands.openExplorerEditor(row.key)
-            }}
+            onOpen={row => editors().open(row)}
             onKeyDown={(event, row, selected) => {
-              if ((event.key === 'Delete' || event.key === 'Backspace') && row) {
-                event.preventDefault()
-                const targets =
-                  row.type === 'group'
-                    ? props.state.openEditors.rows.filter(
-                        candidate =>
-                          candidate.type === 'editor' && candidate.groupId === row.groupId
-                      )
-                    : selected.some(candidate => candidate.key === row.key)
-                      ? selected
-                      : [row]
-                props.commands.closeExplorerEditors(
-                  targets
-                    .filter(candidate => candidate.type === 'editor')
-                    .map(candidate => candidate.key)
-                )
-              }
+              if ((event.key !== 'Delete' && event.key !== 'Backspace') || !row) return
+              event.preventDefault()
+              editors().close(selected.includes(row) ? selected : [row])
             }}
             onContextMenu={(event, row, selected) => {
-              const prepared = props.commands.prepareOpenEditorsMenu(
-                row?.key ?? null,
-                selected.map(item => item.key)
-              )
-              setGroups(menuItems(prepared, props.commands))
-              if (!prepared.length) event.stopPropagation()
+              const menu = editors().menu(row, selected)
+              setGroups(menu)
+              if (!menu.length) event.stopPropagation()
             }}
             renderRow={context => (
               <Show
@@ -101,24 +75,68 @@ export function OpenEditors(props: SolidExplorerProps) {
                   </div>
                 }
               >
-                <OpenEditorRow
-                  row={context.item as Extract<ExplorerOpenEditorRow, { type: 'editor' }>}
-                  state={props.state}
-                  commands={props.commands}
-                  selected={
-                    context.selected ||
-                    (context.item.type === 'editor' && context.item.active && !selection().length)
-                  }
+                <EditorRow
+                  explorer={props.explorer}
+                  row={context.item as Extract<OpenEditorRow, { type: 'editor' }>}
+                  selected={context.selected}
                   focused={context.focused}
                 />
               </Show>
             )}
           />
         </TreeContextMenu>
-        <Show when={!props.state.openEditors.rows.length}>
+        <Show when={!editors().rows().length}>
           <p class="px-4 py-2 text-xs text-[var(--salp-text-muted)]">No open editors</p>
         </Show>
       </div>
-    </ExplorerSection>
+    </SidebarSection>
+  )
+}
+
+function EditorRow(props: {
+  explorer: Explorer
+  row: Extract<OpenEditorRow, { type: 'editor' }>
+  selected: boolean
+  focused: boolean
+}) {
+  const icon = createMemo(() => props.explorer.resolveIcon(props.row.path, 'file'), {
+    equals: shallowEqual
+  })
+  return (
+    <TreeRow
+      label={props.row.title}
+      aria-description={props.row.path}
+      description={parentPath(props.row.path)}
+      flat
+      depth={props.row.grouped ? 1 : 0}
+      icon={icon().icon}
+      iconColor={icon().color}
+      preview={props.row.preview}
+      active={props.row.active}
+      selected={
+        props.selected || (props.row.active && !props.explorer.openEditors.selection().length)
+      }
+      focused={props.focused}
+      actions={
+        <TreeActionButton
+          icon="x"
+          label={`Close ${props.row.title}${props.row.dirty ? ' (unsaved changes)' : ''}`}
+          size="xs"
+          variant="ghost"
+          placeholder={
+            <Show when={props.row.dirty}>
+              <span
+                aria-label="Unsaved changes"
+                class="size-2 rounded-full bg-[var(--salp-text-highlighted)]"
+              />
+            </Show>
+          }
+          onClick={event => {
+            event.stopPropagation()
+            props.explorer.openEditors.close([props.row])
+          }}
+        />
+      }
+    />
   )
 }

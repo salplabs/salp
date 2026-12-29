@@ -49,7 +49,9 @@ describe('ModelEditorViewport scheduling', () => {
       render(): void
       playAnimation(id: string): boolean
     }
+    const onRender = vi.fn()
     Object.assign(viewport, {
+      options: { onRender },
       model: {
         animator,
         get shouldTick() {
@@ -78,6 +80,7 @@ describe('ModelEditorViewport scheduling', () => {
       expect((viewport as unknown as { lastRenderTime: number }).lastRenderTime).toBe(4328.33)
       expect(animator.consumeRecentEvents().sounds).toEqual(['start'])
       expect(animator.isClipPlaying('start')).toBe(true)
+      expect(onRender).toHaveBeenCalledTimes(3)
     } finally {
       now.mockRestore()
     }

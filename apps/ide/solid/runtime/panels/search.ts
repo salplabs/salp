@@ -1,142 +1,96 @@
-import { live } from '../live'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
-import type { ProjectSearchQuery } from '@salpland/ide-runtime/protocol'
+import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import type { ProjectSearchMatch, ProjectSearchQuery } from '@salpland/ide-runtime/protocol'
+import { writeClipboardText } from '@salpland/ui'
 import {
   groupSearchMatches,
   parseGlobList,
   searchMatchKey,
   searchSourceLine
 } from '~/utils/searchResults'
-import type {
-  SearchPanelCommands,
-  SearchPanelSnapshot,
-  SearchRow,
-  SearchSettings
-} from '../../panels/contracts'
+import type { SidebarOpenOptions } from '~/shared/sidebarHost'
+import { createPanelDraft } from './draft'
 import { usePanelOwner, type PanelDependencies } from './owner'
-import { writeClipboardText } from '@salpland/ui'
 
-export function useSearchPanel(options: PanelDependencies) {
-  const host = options.host,
-    owner = usePanelOwner(options)
-  type Confirmation = {
-    token: number
-    query: ProjectSearchQuery
-    replacement: string
-    paths: string[]
-    count: number
-    admission: ReturnType<typeof owner.capture>
-  }
-  let settings: SearchSettings = {
-    query: '',
-    replacement: '',
-    include: '',
-    exclude: '',
-    caseSensitive: false,
-    wholeWord: false,
-    regex: false,
-    showReplace: false,
-    showDetails: false
-  }
-  let collapsed = new Set<string>(),
-    dismissed = new Set<string>(),
-    pendingQuery: ProjectSearchQuery | null = null,
-    lastQuery: ProjectSearchQuery | null = null,
-    confirmation: Confirmation | null = null
-  const [read, publish] = createSignal({
-    settings,
-    collapsed,
-    dismissed,
-    lastQuery,
-    confirmation
-  } as {
-    settings: SearchSettings
-    collapsed: Set<string>
-    dismissed: Set<string>
-    lastQuery: ProjectSearchQuery | null
-    confirmation: Confirmation | null
+export type SearchRow =
+  | { type: 'file'; key: string; path: string; count: number }
+  | { type: 'match'; key: string; path: string; match: ProjectSearchMatch }
+
+const DEFAULTS = {
+  query: '',
+  replacement: '',
+  include: '',
+  exclude: '',
+  caseSensitive: false,
+  wholeWord: false,
+  regex: false,
+  showReplace: false,
+  showDetails: false
+}
+/** A change to one of these asks for other results. */
+const CRITERIA = ['query', 'caseSensitive', 'wholeWord', 'regex', 'include', 'exclude'] as const
+const TYPING_PAUSE = 280
+
+export type Search = ReturnType<typeof createSearch>
+
+/** What the Search view reads and does. Its settings stay with the project. */
+export function createSearch(options: PanelDependencies) {
+  const { host } = options
+  const owner = usePanelOwner(options)
+  const revision = owner.revision[0]
+  const [settings, change] = createPanelDraft(host, 'search', DEFAULTS)
+  const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(
+    () => (revision(), new Set<string>())
+  )
+  const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(
+    () => (revision(), new Set<string>())
+  )
+  /** The query whose results show, or null while they belong to other settings. */
+  const [answered, setAnswered] = createSignal<ProjectSearchQuery | null>(() => (revision(), null))
+  let asked: ProjectSearchQuery | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  // Rows are made once for each result, so folding and dismissing files only chooses among them.
+  const groups = createMemo(() =>
+    groupSearchMatches(host.search.matches).map(({ path, matches }) => ({
+      path,
+      file: { type: 'file', key: `f:${path}`, path, count: matches.length } as SearchRow,
+      matches: matches.map((match): SearchRow => ({
+        type: 'match',
+        key: `m:${searchMatchKey(match)}`,
+        path,
+        match
+      }))
+    }))
+  )
+  const shown = createMemo(() => {
+    const hidden = dismissed()
+    return hidden.size ? groups().filter(group => !hidden.has(group.path)) : groups()
   })
-  const changed = () => publish({ settings, collapsed, dismissed, lastQuery, confirmation })
-  let timer: ReturnType<typeof setTimeout> | undefined,
-    serial = 0
-  const allGroups = createMemo(() => groupSearchMatches(host.search.matches))
-  const currentGroups = () => allGroups().filter(group => !dismissed.has(group.path))
-  const groups = createMemo(() => {
-    const activeDismissed = read().dismissed
-    const source = allGroups()
-    return activeDismissed.size ? source.filter(group => !activeDismissed.has(group.path)) : source
-  })
-  const projectRows = (
-    groups: ReturnType<typeof currentGroups>,
-    collapsed: Set<string>
-  ): SearchRow[] => {
+  const rows = createMemo(() => {
+    const folded = collapsed()
     const list: SearchRow[] = []
-    for (const group of groups) {
-      const isCollapsed = collapsed.has(group.path)
-      list.push({
-        type: 'file',
-        key: `f:${group.path}`,
-        path: group.path,
-        count: group.matches.length,
-        expanded: !isCollapsed
-      })
-      if (!isCollapsed) {
-        for (const match of group.matches) {
-          list.push({
-            type: 'match',
-            key: `m:${searchMatchKey(match)}`,
-            match: { ...match }
-          })
-        }
-      }
+    for (const group of shown()) {
+      list.push(group.file)
+      if (!folded.has(group.path)) for (const match of group.matches) list.push(match)
     }
     return list
-  }
-  const rows = createMemo(() => projectRows(groups(), read().collapsed))
-  const findRow = (key: string | null): SearchRow | undefined => {
-    if (!key) return undefined
-    if (key.startsWith('f:')) {
-      const path = key.slice(2)
-      const group = currentGroups().find(item => item.path === path)
-      if (!group) return undefined
-      return {
-        type: 'file',
-        key,
-        path: group.path,
-        count: group.matches.length,
-        expanded: !collapsed.has(group.path)
-      }
-    }
-    if (key.startsWith('m:')) {
-      const matchKey = key.slice(2)
-      for (const group of currentGroups()) {
-        if (collapsed.has(group.path)) continue
-        for (const match of group.matches) {
-          if (searchMatchKey(match) === matchKey) {
-            return { type: 'match', key, match: { ...match } }
-          }
-        }
-      }
-    }
-    return undefined
-  }
-  function invalidateResults() {
-    pendingQuery = null
-    lastQuery = null
-    confirmation = null
+  })
+  const resultCount = createMemo(() =>
+    shown().reduce((sum, group) => sum + group.matches.length, 0)
+  )
+
+  function invalidate() {
+    clearTimeout(timer)
+    asked = null
+    setAnswered(null)
+    owner.dismiss()
   }
   function search() {
-    clearTimeout(timer)
-    timer = undefined
     if (owner.disposed) return
-    dismissed = new Set()
-    collapsed = new Set()
-    invalidateResults()
-    if (!settings.query) {
-      changed()
-      host.clearSearch()
-      return
-    }
+    invalidate()
+    setDismissed(new Set<string>())
+    setCollapsed(new Set<string>())
+    if (!settings.query) return host.clearSearch()
     const query: ProjectSearchQuery = {
       pattern: settings.query,
       caseSensitive: settings.caseSensitive,
@@ -145,55 +99,40 @@ export function useSearchPanel(options: PanelDependencies) {
       includeGlobs: parseGlobList(settings.include),
       excludeGlobs: parseGlobList(settings.exclude)
     }
-    pendingQuery = query
-    changed()
+    asked = query
+    const { current } = owner.capture()
     owner.run(async () => {
       await host.find(query)
-      if (pendingQuery !== query || owner.disposed) return
-      pendingQuery = null
-      lastQuery = query
-      changed()
+      if (asked === query && current()) setAnswered(query)
     })
   }
-  function update(value: Partial<SearchSettings>, schedule = true) {
+  /** Changes settings, and searches again soon if they ask for other results. */
+  function update(patch: Partial<typeof DEFAULTS>) {
     if (owner.disposed) return
-    const before = settings
-    settings = { ...settings, ...value }
-    if (
-      !schedule ||
-      !(['query', 'caseSensitive', 'wholeWord', 'regex', 'include', 'exclude'] as const).some(
-        key => before[key] !== settings[key]
-      )
-    )
-      return changed()
-    invalidateResults()
-    changed()
-    clearTimeout(timer)
-    const admission = owner.capture()
+    const other = CRITERIA.some(key => key in patch && patch[key] !== settings[key])
+    change(patch)
+    if (!other) return
+    invalidate()
+    const { current } = owner.capture()
     timer = setTimeout(() => {
-      if (admission.current()) search()
-    }, 280)
+      if (current()) search()
+    }, TYPING_PAUSE)
+  }
+  function clear() {
+    if (owner.disposed) return
+    invalidate()
+    change({ query: '', replacement: '' })
+    host.clearSearch()
   }
   createEffect(
-    owner.revision[0],
     () => {
-      clearTimeout(timer)
-      invalidateResults()
-      collapsed = new Set()
-      dismissed = new Set()
-      changed()
+      const request = host.focusRequest
+      return request?.pane === 'search'
+        ? { serial: request.serial, seed: host.search.seed, include: host.search.includeSeed }
+        : null
     },
-    { defer: true }
-  )
-  createEffect(
-    () => ({
-      serial: host.focusRequest?.serial,
-      pane: host.focusRequest?.pane,
-      seed: host.search.seed,
-      include: host.search.includeSeed
-    }),
     request => {
-      if (request.pane !== 'search') return
+      if (!request) return
       update({
         ...(request.seed ? { query: request.seed } : {}),
         ...(request.include !== null ? { include: request.include, showDetails: true } : {})
@@ -201,196 +140,123 @@ export function useSearchPanel(options: PanelDependencies) {
     }
   )
   onCleanup(() => clearTimeout(timer))
-  const toggle = (path: string) => {
-    collapsed = new Set(collapsed)
-    if (collapsed.has(path)) collapsed.delete(path)
-    else collapsed.add(path)
-    changed()
-  }
-  const replaceFile = (path: string) => {
-    const admission = owner.capture(),
-      query = lastQuery,
-      replacement = settings.replacement
-    if (
-      !query ||
-      host.search.loading ||
-      !currentGroups().some(group => group.path === path) ||
-      !admission.operation
-    )
-      return
-    owner.run(() => admission.operation!.run(() => host.replace(query, replacement, [path])))
-  }
-  const open: SearchPanelCommands['open'] = (key, opening) => {
-    const row = findRow(key)
-    if (!row) return
+
+  const toggle = (path: string) =>
+    setCollapsed(collapsed => {
+      const next = new Set(collapsed)
+      if (!next.delete(path)) next.add(path)
+      return next
+    })
+  const dismiss = (path: string) => setDismissed(dismissed => new Set(dismissed).add(path))
+  function open(row: SearchRow, opening?: SidebarOpenOptions) {
     if (row.type === 'file') toggle(row.path)
     else owner.run(() => host.openMatch(row.match, opening))
   }
-  const commands: SearchPanelCommands = {
-    update,
-    restore(value) {
-      if (owner.disposed) return
-      clearTimeout(timer)
-      timer = undefined
-      update(value, false)
-      invalidateResults()
-      changed()
-      host.clearSearch()
-    },
-    search,
-    clear() {
-      update({ query: '', replacement: '' }, false)
-      search()
-    },
-    collapseAll() {
-      collapsed = collapsed.size ? new Set() : new Set(currentGroups().map(group => group.path))
-      changed()
-    },
-    toggle,
-    dismiss(path) {
-      dismissed = new Set([...dismissed, path])
-      changed()
-    },
-    open,
-    replaceFile,
-    requestReplaceAll() {
-      const groups = currentGroups()
-      if (owner.disposed || host.search.loading || !lastQuery || !groups.length) return
-      confirmation = {
-        token: ++serial,
-        query: { ...lastQuery },
-        replacement: settings.replacement,
-        paths: groups.map(group => group.path),
-        count: groups.reduce((sum, group) => sum + group.matches.length, 0),
-        admission: owner.capture()
-      }
-      changed()
-    },
-    async settleReplace(token, confirmed) {
-      const pending = confirmation
-      if (!pending || pending.token !== token) return
-      confirmation = null
-      changed()
-      if (!confirmed || !pending.admission.current() || !pending.admission.operation) return
-      await pending.admission.operation
-        .run(() => host.replace(pending.query, pending.replacement, pending.paths))
-        .catch(owner.report)
-    },
-    prepareMenu(key) {
-      const row = findRow(key)
-      if (!row) return owner.menu([])
-      const query = lastQuery
-      const path = row.type === 'file' ? row.path : row.match.path
-      return owner.menu([
-        [
-          {
-            label: 'Open',
-            icon: 'file',
-            run: () =>
-              row.type === 'match'
-                ? host.openMatch(row.match, { preview: false })
-                : host.openFile(path, { preview: false })
-          },
-          {
-            label: 'Open to the Side',
-            icon: 'columns-2',
-            run: () =>
-              row.type === 'match'
-                ? host.openMatch(row.match, { preview: false, side: true })
-                : host.openFile(path, { preview: false, side: true })
-          },
-          {
-            label: 'Reveal in Explorer',
-            icon: 'locate-fixed',
-            run: () => host.revealInExplorer(path)
-          }
-        ],
-        ...(settings.showReplace
-          ? [
-              [
-                {
-                  label: 'Replace All in File',
-                  icon: 'replace-all',
-                  disabled: !query || host.search.loading,
-                  run: () => {
-                    if (query === lastQuery) replaceFile(path)
-                  }
-                }
-              ]
-            ]
-          : []),
-        [
-          { label: 'Copy Path', icon: 'link', run: () => writeClipboardText(path) },
-          ...(row.type === 'match'
-            ? [
-                {
-                  label: 'Copy Line',
-                  icon: 'copy',
-                  run: async () => {
-                    const admission = owner.capture()
-                    let line: string | undefined = row.match.preview
-                    if (
-                      row.match.previewStartColumn !== undefined ||
-                      row.match.previewTruncatedEnd
-                    ) {
-                      const source = await host.readText(path)
-                      if (!admission.current()) return
-                      line = source === null ? undefined : searchSourceLine(source, row.match.line)
-                      if (line === undefined)
-                        throw new Error('The search result line is no longer available.')
-                    }
-                    await writeClipboardText(line)
-                  }
-                }
-              ]
-            : []),
-          { label: 'Dismiss', icon: 'x', run: () => commands.dismiss(path) }
-        ]
-      ])
-    },
-    runMenu: owner.runMenu
+
+  /** Replaces what the shown results found, or nothing if they belong to other settings. */
+  function replacing(paths: string[]) {
+    const query = answered()
+    const { operation } = owner.capture()
+    const { replacement } = settings
+    if (!query || host.search.loading || !paths.length || !operation) return
+    return () => operation.run(() => host.replace(query, replacement, paths))
   }
-  const resultCount = createMemo(() =>
-    groups().reduce((sum, group) => sum + group.matches.length, 0)
-  )
-  const replacement = createMemo<SearchPanelSnapshot['confirmReplace']>(() => {
-    const { confirmation } = read()
-    return confirmation
-      ? {
-          token: confirmation.token,
-          count: confirmation.count,
-          files: confirmation.paths.length,
-          replacement: confirmation.replacement
+  function replaceFile(path: string) {
+    const replace = replacing([path])
+    if (replace) owner.run(replace)
+  }
+  function requestReplaceAll() {
+    const paths = shown().map(group => group.path)
+    const replace = replacing(paths)
+    if (replace)
+      owner.confirm({
+        title: 'Replace All',
+        description: `Replace ${resultCount()} occurrences across ${paths.length} files with “${settings.replacement}”?`,
+        confirmLabel: 'Replace',
+        run: replace
+      })
+  }
+
+  async function copyLine({ path, match }: Extract<SearchRow, { type: 'match' }>) {
+    const { current } = owner.capture()
+    let line: string | undefined = match.preview
+    if (match.previewStartColumn !== undefined || match.previewTruncatedEnd) {
+      const source = await host.readText(path)
+      if (!current()) return
+      line = source === null ? undefined : searchSourceLine(source, match.line)
+      if (line === undefined) throw new Error('The search result line is no longer available.')
+    }
+    await writeClipboardText(line)
+  }
+  function rowMenu(key: string | null) {
+    const row = rows().find(row => row.key === key)
+    if (!row) return owner.menu([])
+    const { path } = row
+    const query = answered()
+    const show = (opening: SidebarOpenOptions) =>
+      row.type === 'match' ? host.openMatch(row.match, opening) : host.openFile(path, opening)
+    return owner.menu([
+      [
+        { label: 'Open', icon: 'file', run: () => show({ preview: false }) },
+        {
+          label: 'Open to the Side',
+          icon: 'columns-2',
+          run: () => show({ preview: false, side: true })
+        },
+        {
+          label: 'Reveal in Explorer',
+          icon: 'locate-fixed',
+          run: () => host.revealInExplorer(path)
         }
-      : null
-  })
-  const state: SearchPanelSnapshot = live({
-    query: () => read().settings.query,
-    replacement: () => read().settings.replacement,
-    include: () => read().settings.include,
-    exclude: () => read().settings.exclude,
-    caseSensitive: () => read().settings.caseSensitive,
-    wholeWord: () => read().settings.wholeWord,
-    regex: () => read().settings.regex,
-    showReplace: () => read().settings.showReplace,
-    showDetails: () => read().settings.showDetails,
-    revision: () => owner.revision[0](),
+      ],
+      ...(settings.showReplace
+        ? [
+            [
+              {
+                label: 'Replace All in File',
+                icon: 'replace-all',
+                disabled: !query || host.search.loading,
+                run: () => {
+                  if (query === answered()) replaceFile(path)
+                }
+              }
+            ]
+          ]
+        : []),
+      [
+        { label: 'Copy Path', icon: 'link', run: () => writeClipboardText(path) },
+        ...(row.type === 'match'
+          ? [{ label: 'Copy Line', icon: 'copy', run: () => copyLine(row) }]
+          : []),
+        { label: 'Dismiss', icon: 'x', run: () => dismiss(path) }
+      ]
+    ])
+  }
+
+  return {
+    settings,
+    revision,
     loading: () => host.search.loading,
     error: () => host.search.error,
     rows,
     resultCount,
-    fileCount: () => groups().length,
-    searched: () => !!read().lastQuery || host.search.loading,
-    confirmReplace: replacement
-  })
-  // Commands consume the accepted search intent even before native UI publication.
-  return {
-    state,
-    commands: Object.fromEntries(
-      Object.entries(commands).map(([name, command]) => [
-        name,
-        (...args: unknown[]) => untrack(() => Reflect.apply(command, commands, args))
-      ])
-    ) as SearchPanelCommands
+    fileCount: () => shown().length,
+    /** Whether the results are those of the settings, or on their way. */
+    searched: () => !!answered() || host.search.loading,
+    expanded: (path: string) => !collapsed().has(path),
+    update,
+    search,
+    clear,
+    toggle,
+    toggleAll: () =>
+      setCollapsed(collapsed => new Set(collapsed.size ? [] : shown().map(group => group.path))),
+    dismiss,
+    open,
+    replaceFile,
+    requestReplaceAll,
+    confirmation: owner.confirmation,
+    settle: owner.settle,
+    rowMenu,
+    runMenu: owner.runMenu
   }
 }

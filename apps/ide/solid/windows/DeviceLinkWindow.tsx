@@ -1,27 +1,25 @@
 import { createMemo, Show } from 'solid-js'
-import { Button, SidebarNotice, Window } from '@salpland/ui'
+import { Button, SidebarNotice, Window, writeClipboardText } from '@salpland/ui'
 import type { DeviceQr } from '@salpland/protocol'
-import type { DeviceModel } from './deviceContracts'
+import type { DeviceDependencies } from '../runtime/serviceContracts'
 import { CopyLine } from './CopyLine'
 
 /** Send to Device: the page phones download the Development Export from. */
-export function DeviceLinkWindow(props: { model: DeviceModel }) {
-  const state = () => props.model.state
-  const commands = () => props.model.commands
-  const status = () => state().status
+export function DeviceLinkWindow(props: { link: DeviceDependencies['deviceLink'] }) {
+  const status = () => props.link.status()
   return (
     <Window
-      open={state().open}
-      busy={state().busy}
+      open={props.link.open()}
+      busy={props.link.busy()}
       title="Send to Device"
       icon="smartphone"
       description="Test the development build on a phone or tablet on this network."
       onOpenChange={open => {
-        if (!open) commands().close()
+        if (!open) props.link.close()
       }}
     >
       <div class="space-y-5">
-        <Show when={state().error}>
+        <Show when={props.link.error()}>
           {message => <SidebarNotice tone="danger">{message()}</SidebarNotice>}
         </Show>
         <section class="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
@@ -29,7 +27,7 @@ export function DeviceLinkWindow(props: { model: DeviceModel }) {
             when={status().qr}
             fallback={
               <div class="flex size-40 shrink-0 items-center justify-center rounded-md border border-[var(--salp-border)] text-xs text-[var(--salp-text-muted)]">
-                {state().busy ? 'Preparing…' : status().running ? 'No network' : 'Not running'}
+                {props.link.busy() ? 'Preparing…' : status().running ? 'No network' : 'Not running'}
               </div>
             }
           >
@@ -40,20 +38,14 @@ export function DeviceLinkWindow(props: { model: DeviceModel }) {
               Scan the code with the device’s camera, or open the address in its browser. Tap the
               file, then open it with Minecraft.
             </p>
-            <Show when={status().running && !status().url && !state().busy}>
+            <Show when={status().running && !status().url && !props.link.busy()}>
               <SidebarNotice tone="warning">
                 This computer has no network address, so other devices can’t reach it. Connect to
                 Wi-Fi or Ethernet, then reopen Send to Device.
               </SidebarNotice>
             </Show>
             <Show when={status().url}>
-              {url => (
-                <CopyLine
-                  text={url()}
-                  label="Copy address"
-                  onCopy={text => commands().copy(text)}
-                />
-              )}
+              {url => <CopyLine text={url()} label="Copy address" onCopy={writeClipboardText} />}
             </Show>
             <Show when={status().export}>
               {exported => (
@@ -73,11 +65,11 @@ export function DeviceLinkWindow(props: { model: DeviceModel }) {
             variant="ghost"
             size="sm"
             disabled={!status().running}
-            onClick={() => commands().stop()}
+            onClick={() => void props.link.stop()}
           >
             Stop
           </Button>
-          <Button size="sm" tone="primary" onClick={() => commands().close()}>
+          <Button size="sm" tone="primary" onClick={() => props.link.close()}>
             Done
           </Button>
         </div>

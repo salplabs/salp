@@ -1,5 +1,5 @@
 import type { FeatureTabMenuMember } from '../../app/workbench/editor/featureTabMenuTypes'
-import type { EditorFeatureMenu } from './contracts'
+import type { FeatureMenuContent } from '../runtime/editor/featureMenu'
 
 export type FeatureFileChoice = {
   id: string
@@ -24,7 +24,7 @@ function fileFolder(file: FeatureTabMenuMember) {
 }
 
 export function featureFileChoices(
-  menu: EditorFeatureMenu | null,
+  menu: FeatureMenuContent | null,
   search: string
 ): FeatureFileChoice[] {
   if (!menu) return []
@@ -44,7 +44,7 @@ export function featureFileChoices(
 
 /** The group panel's two lists: files in the group, and files that can join it. */
 export function groupPanelChoices(
-  menu: EditorFeatureMenu | null,
+  menu: FeatureMenuContent | null,
   query: string
 ): { members: FeatureFileChoice[]; candidates: FeatureFileChoice[] } {
   if (!menu) return { members: [], candidates: [] }
@@ -76,24 +76,4 @@ export function groupPanelChoices(
         (!needle || `${item.label} ${item.member?.path ?? ''}`.toLowerCase().includes(needle))
     )
   }
-}
-
-/** Positional bridge IDs are admitted only while their complete visible command path still matches. */
-export function featureMenuActionSignature(
-  groups: readonly (readonly import('./contracts').EditorMenuItem[])[],
-  id: string,
-  parents: string[] = []
-): string | null {
-  for (const group of groups) {
-    for (const item of group) {
-      if (item.disabled) continue
-      const path = [...parents, `${item.label}\0${item.icon ?? ''}`]
-      if (item.id === id) return item.children?.length ? null : JSON.stringify(path)
-      if (item.children) {
-        const child = featureMenuActionSignature(item.children, id, path)
-        if (child) return child
-      }
-    }
-  }
-  return null
 }

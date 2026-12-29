@@ -78,16 +78,16 @@
     "memory": 110
   },
   "point at an explorer row": {
-    "response": 2.5,
+    "response": 1.5,
     "frame": 1.5,
-    "work": 4.5,
-    "memory": 15
+    "work": 3.5,
+    "memory": 5
   },
   "arrow key in the explorer": {
     "response": 3,
     "frame": 1.5,
-    "work": 9.5,
-    "memory": 25
+    "work": 7.5,
+    "memory": 40
   },
   "open or close a folder": {
     "response": 6.5,
@@ -96,5 +96,6 @@
     "memory": 950
   },
   "download": 920,
-  "heap": 34
+  "heap": 34,
+  "idle": 1
 }

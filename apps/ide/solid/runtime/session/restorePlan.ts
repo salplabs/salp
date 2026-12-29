@@ -1,8 +1,5 @@
-import type {
-  EditorGroupSnapshot,
-  EditorTabSection,
-  EditorWorkspaceSnapshot
-} from '../../editor/contracts'
+import { createSignal } from '@solidjs/signals'
+import type { EditorGroup, EditorSection, EditorTab, EditorWorkspace } from '../editor/group'
 
 /**
  * The editor layout last shown for a project, kept small and synchronous so the
@@ -169,46 +166,46 @@ export function saveRestorePlan(
 /** Capture what the editor shows now; transient state (dirty, menus, drops) is left out. */
 export function restorePlanFromEditor(
   project: { id: string; name: string },
-  editor: EditorWorkspaceSnapshot | null
+  editor: EditorWorkspace | null
 ): WorkbenchRestorePlan {
-  const groups = (editor?.groups ?? []).slice(0, MAX_GROUPS).map(group => {
+  const groups = (editor?.groups() ?? []).slice(0, MAX_GROUPS).map(group => {
     let remaining = MAX_TABS_PER_GROUP
-    const sections = group.sections.flatMap(section => {
+    const sections = group.sections().flatMap(section => {
       if (remaining <= 0) return []
-      const tabs = section.tabs.slice(0, remaining).map(tab => ({
-        id: tab.id,
-        label: tab.label,
-        title: tab.title,
-        path: tab.path,
-        icon: tab.icon,
-        color: tab.color,
-        kind: tab.kind
-      }))
+      const tabs = section
+        .tabs()
+        .slice(0, remaining)
+        .map(tab => ({
+          id: tab.id,
+          label: tab.label(),
+          title: tab.title(),
+          path: tab.path(),
+          icon: tab.icon(),
+          color: tab.color(),
+          kind: tab.kind()
+        }))
       remaining -= tabs.length
-      return [
-        {
-          id: section.id,
-          group: section.group
-            ? {
-                id: section.group.id,
-                label: section.group.label,
-                expanded: section.group.expanded,
-                count: section.group.count,
-                color: section.group.color
-              }
-            : null,
-          tabs
-        }
-      ]
+      const header = section.group()
+      return {
+        id: section.id,
+        group: header && {
+          id: header.id(),
+          label: header.label(),
+          expanded: header.expanded(),
+          count: header.count(),
+          color: header.color()
+        },
+        tabs
+      }
     })
-    return { id: group.id, activeTabId: group.activeTabId, sections }
+    return { id: group.id, activeTabId: group.activeTabId(), sections }
   })
   return {
     version: VERSION,
     projectId: project.id,
     projectName: project.name,
-    focusedGroupId: editor?.focusedGroupId ?? groups[0]?.id ?? '',
-    widths: editor ? editor.widths.slice(0, groups.length) : [],
+    focusedGroupId: editor?.groups().find(group => group.focused())?.id ?? groups[0]?.id ?? '',
+    widths: editor ? editor.widths().slice(0, groups.length) : [],
     groups
   }
 }
@@ -217,44 +214,90 @@ export function planHasTabs(plan: WorkbenchRestorePlan | null): boolean {
   return !!plan?.groups.some(group => group.sections.some(section => section.tabs.length))
 }
 
-export function editorHasTabs(editor: EditorWorkspaceSnapshot | null): boolean {
-  return !!editor?.groups.some(group => group.sections.some(section => section.tabs.length))
+export function editorHasTabs(editor: EditorWorkspace | null): boolean {
+  return !!editor?.groups().some(group => group.sections().length)
+}
+
+const [no] = createSignal(false)
+const [none] = createSignal(null)
+const [empty] = createSignal<never[]>([])
+const nothing = () => {}
+/** Saved tabs do nothing until the restored editor takes their place. */
+const RESTORING: Omit<EditorGroup, 'id' | 'activeTabId' | 'focused' | 'sections'> = {
+  binding: { elements: none, showPane: nothing, showCode: nothing },
+  focus: nothing,
+  canSplit: no,
+  split: nothing,
+  fontSize: () => 13,
+  kind: () => 'restoring',
+  pane: none,
+  code: none,
+  renderer: () => undefined,
+  bind: () => nothing,
+  dropHint: none,
+  select: nothing,
+  pin: nothing,
+  close: nothing,
+  toggleGroup: nothing,
+  onTabMouseDown: nothing,
+  onTabClick: nothing,
+  onTabKeyDown: nothing,
+  onTabPointerDown: nothing,
+  renaming: none,
+  rename: async () => {},
+  cancelRename: nothing,
+  menu: null,
+  toolbar: empty,
+  controls: empty,
+  actionContext: () => ({ hasProject: true, dirtyCount: 0 })
 }
 
 /** The saved layout as inert editor chrome: labelled tabs over a loading pane. */
-export function restoringEditorSnapshot(plan: WorkbenchRestorePlan): EditorWorkspaceSnapshot {
-  const groups = plan.groups.map((group): EditorGroupSnapshot => ({
-    id: group.id,
-    activeTabId: group.activeTabId,
-    focused: group.id === plan.focusedGroupId,
-    sections: group.sections.map((section): EditorTabSection => ({
-      id: section.id,
-      group: section.group ? { ...section.group, dirty: false } : null,
-      tabs: section.tabs.map(tab => ({
-        ...tab,
-        preview: false,
-        dirty: false,
-        saving: false,
-        status: null,
-        selected: tab.id === group.activeTabId,
-        menu: false,
-        collapsed: false,
-        count: 1
+export function restoringEditor(plan: WorkbenchRestorePlan): EditorWorkspace {
+  const groups = plan.groups.map((group): EditorGroup => {
+    const sections = group.sections.map(({ id, group: header, tabs }): EditorSection => {
+      const shown = tabs.map((tab): EditorTab => ({
+        id: tab.id,
+        label: () => tab.label,
+        kind: () => tab.kind,
+        title: () => tab.title,
+        path: () => tab.path,
+        icon: () => tab.icon,
+        color: () => tab.color,
+        backIcon: () => undefined,
+        preview: no,
+        dirty: no,
+        saving: no,
+        status: none,
+        selected: () => tab.id === group.activeTabId,
+        menu: no,
+        collapsed: no,
+        count: () => 1
       }))
-    })),
-    canSplit: false,
-    toolbar: [],
-    controls: [],
-    featureMenu: null,
-    rename: null,
-    dropHint: null,
-    pane: 'restoring',
-    paneKey: 'restoring',
-    fontSize: 13
-  }))
+      const savedGroup = header && {
+        id: () => header.id,
+        label: () => header.label,
+        expanded: () => header.expanded,
+        count: () => header.count,
+        dirty: no,
+        color: () => header.color
+      }
+      return { id, group: () => savedGroup, tabs: () => shown }
+    })
+    return {
+      ...RESTORING,
+      id: group.id,
+      activeTabId: () => group.activeTabId,
+      focused: () => group.id === plan.focusedGroupId,
+      sections: () => sections
+    }
+  })
+  const widths = plan.widths.length === groups.length ? plan.widths : []
   return {
-    groups,
-    focusedGroupId: plan.focusedGroupId,
-    widths: plan.widths.length === groups.length ? plan.widths : []
+    groups: () => groups,
+    widths: () => widths,
+    minSplitPercent: 15,
+    setLayout: nothing,
+    resetWidths: nothing
   }
 }

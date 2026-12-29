@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { onSettled } from '@solidjs/signals'
+import { createSignal, onSettled } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mountOwner } from '../../../test/owner'
 import {
@@ -131,7 +131,6 @@ describe('Particle Studio runtime', () => {
       getParticlePlaybackState: () => ({ ready: false, playing: false, time: 0 })
     } as never)
     await flushPromises()
-    studio.transport.sync()
     studio.layout.setSize('recipe', 400)
     for (const state of states) particleActionAdapter.writeState(viewState as never, state as never)
     await flushPromises()
@@ -247,7 +246,7 @@ describe('Particle Studio runtime', () => {
     studio.transport.preview[1]({ seekParticle } as never)
     await flushPromises()
     await studio.transport.seek(99)
-    expect(seekParticle).toHaveBeenCalledWith(studio.transport.duration[0]())
+    expect(seekParticle).toHaveBeenCalledWith(studio.transport.duration())
     wrapper.unmount()
   })
 
@@ -778,29 +777,30 @@ describe('Particle Studio runtime', () => {
 
   it('publishes preview readiness once so transport actions enable without another edit', async () => {
     const { studio, wrapper, states } = await mountStudio()
-    let state = {
-      ready: false,
-      playing: false,
-      time: 0,
-      duration: 1,
-      projection: 'perspective',
-      cameraView: 'perspective',
-      diagnostics: [],
-      particleCount: 0,
-      textureStatus: null,
-      texturePath: null
-    }
-    studio.transport.preview[1]({ getParticlePlaybackState: () => state } as never)
+    const [ready, setReady] = createSignal(false)
+    const [time, setTime] = createSignal(0)
+    studio.transport.preview[1]({
+      getParticlePlaybackState: () => ({
+        ready: ready(),
+        playing: ready(),
+        time: time(),
+        elapsed: time(),
+        duration: 1,
+        projection: 'perspective',
+        cameraView: 'perspective',
+        diagnostics: [],
+        particleCount: 0,
+        texturePath: null
+      })
+    } as never)
     await flushPromises()
-    studio.syncPlayback()
-    const before = states.length
-    studio.syncPlayback()
-    expect(states).toHaveLength(before)
-    state = { ...state, ready: true, playing: true }
-    studio.syncPlayback()
+    setReady(true)
+    await flushPromises()
     expect(states.at(-1)).toMatchObject({ ready: true, playing: true })
     const settled = states.length
-    studio.syncPlayback()
+    setTime(0.5)
+    await flushPromises()
+    expect(studio.transport.time[0]()).toBe(0.5)
     expect(states).toHaveLength(settled)
     wrapper.unmount()
   })

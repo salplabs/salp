@@ -1,23 +1,18 @@
-import { createMemo, For, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { AgentRequestCard, Button, ChoiceCards, Icon, Input } from '@salpland/ui'
 import { isCommandTool, toolBaseName } from '../../app/workbench/agent/outcomes'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 export function AgentRequests(props: { threadId: string }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   // The controller keeps the answers, so they survive tab switches and closing the summon panel.
-  const thread = createMemo(() => ui.state.threads.find(thread => thread.id === props.threadId))
+  const thread = () => ui.thread(props.threadId)
   const run = () => thread()?.run ?? null
   /** Side chats and the Desk ask about every command. */
   const asks = () => !!thread()?.side || !!thread()?.desk
-  const answers = () => run()?.questionAnswers ?? {}
+  const answers = () => ui.state.questionDrafts[run()?.question?.requestId ?? ''] ?? {}
   const setAnswer = (request: string, id: string, value: string) =>
-    ui.run({
-      type: 'questionDraft',
-      thread: props.threadId,
-      request,
-      answers: { ...answers(), [id]: value }
-    })
+    ui.agent.setQuestionAnswers(request, { ...answers(), [id]: value })
   return (
     <>
       <Show when={run()?.question}>
@@ -28,12 +23,7 @@ export function AgentRequests(props: { threadId: string }) {
               class="contents"
               onSubmit={event => {
                 event.preventDefault()
-                ui.run({
-                  type: 'answer',
-                  thread: props.threadId,
-                  request: question().requestId,
-                  answers: answers()
-                })
+                ui.answerQuestion(props.threadId, question().requestId)
               }}
             >
               <For each={question().questions} keyed={entry => entry.id}>
@@ -63,23 +53,13 @@ export function AgentRequests(props: { threadId: string }) {
                 )}
               </For>
               <div class="flex justify-end gap-2">
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => ui.run({ type: 'stop', thread: props.threadId })}
-                >
+                <Button variant="outline" size="xs" onClick={() => ui.agent.stop(props.threadId)}>
                   Stop
                 </Button>
                 <Button
                   variant="outline"
                   size="xs"
-                  onClick={() =>
-                    ui.run({
-                      type: 'skipQuestion',
-                      thread: props.threadId,
-                      request: question().requestId
-                    })
-                  }
+                  onClick={() => ui.skipQuestion(props.threadId, question().requestId)}
                 >
                   Skip question
                 </Button>
@@ -95,13 +75,7 @@ export function AgentRequests(props: { threadId: string }) {
         {request => {
           const command = () => isCommandTool(request().tool)
           const decide = (allow: boolean, always = false) =>
-            ui.run({
-              type: 'permission',
-              thread: props.threadId,
-              request: request().requestId,
-              allow,
-              ...(always ? { always } : {})
-            })
+            ui.decidePermission(props.threadId, request().requestId, allow, always)
           return (
             <AgentRequestCard aria-label="Approval">
               <div class="flex items-center gap-2">

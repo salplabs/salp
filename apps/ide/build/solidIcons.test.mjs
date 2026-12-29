@@ -390,7 +390,9 @@ test('runtime assets cover protocol metadata owners rather than a copied glyph i
     'mdi:arrow-projectile',
     'mdi:ab-testing',
     'lucide:wand-sparkles',
-    'lucide:cloud'
+    'lucide:cloud',
+    'lucide:shirt',
+    'lucide:earth'
   ])
     assert.ok(dynamic.names.includes(name), name)
   for (const owner of [
@@ -398,7 +400,8 @@ test('runtime assets cover protocol metadata owners rather than a copied glyph i
     'packDefinitions.json',
     'experimentalGameplay.json',
     'studio/particle/templates.json',
-    'studio/particle/sprites.json'
+    'studio/particle/sprites.json',
+    'project/src/scaffold.rs'
   ])
     assert.ok(
       dynamic.files.some(file => file.endsWith(owner)),

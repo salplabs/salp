@@ -1,10 +1,10 @@
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
 import { Alert, Surface } from '@salpland/ui'
-import type { EditorCodeState } from './contracts'
+import type { EditorCode } from '../runtime/editor/group'
 import { CodeSearch } from './CodeSearch'
 import { CodeDialogs } from './CodeDialogs'
 
-type EditorPanels = NonNullable<EditorCodeState['panels']>
+type EditorPanels = NonNullable<EditorCode['panels']>
 
 /** Lazy-loaded overlays of the code editor (search, dialogs, panel inset); off the cold shell graph. */
 export function CodeChromePanels(props: {

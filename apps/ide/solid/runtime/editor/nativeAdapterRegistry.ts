@@ -37,7 +37,6 @@ export function useNativeEditorAdapters(
   let active = true
   let selectedFactory: NativeEditorAdapter | undefined
   let registrations = untrack(readRegistrations)
-  let unbind = input.binding.bindNativeRegistrations?.(registrations)
   const [selected, setSelected] = createSignal<Instance | null>(null)
   const [revision, setRevision] = createSignal(0)
   const changed = () => {
@@ -57,14 +56,12 @@ export function useNativeEditorAdapters(
   createEffect(readRegistrations, next => {
     if (next === registrations) return
     unsubscribe()
-    unbind?.()
     for (const { lifetime } of instances.values()) lifetime.dispose()
     instances.clear()
     selectedFactory = undefined
     setSelected(null)
     registrations = next
     unsubscribe = registrations.subscribe(changed)
-    unbind = input.binding.bindNativeRegistrations?.(registrations)
     changed()
   })
   // Toolbar/context projections may read pane capabilities; selection depends
@@ -119,15 +116,14 @@ export function useNativeEditorAdapters(
           : null)
   )
   const handle = createMemo(() => selected()?.handle() ?? null)
-  createEffect(pane, value => input.binding.publishPane(value))
+  createEffect(pane, value => input.binding.showPane(value))
   onCleanup(() => {
     active = false
     selectedFactory = undefined
     unsubscribe()
-    unbind?.()
     for (const { lifetime } of instances.values()) lifetime.dispose()
     instances.clear()
-    input.binding.publishPane(null)
+    input.binding.showPane(null)
   })
   const ownsSession = (session: EditorSession, key: string) =>
     active &&

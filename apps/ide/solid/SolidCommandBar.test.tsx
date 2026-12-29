@@ -3,12 +3,9 @@ import { createSignal, flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SolidCommandBar } from './SolidCommandBar'
 import { commandBarScope } from '../app/components/commandBarText'
-import {
-  initialWorkbenchState,
-  type WorkbenchCommandBarSnapshot,
-  type WorkbenchCommands,
-  type WorkbenchHost
-} from './runtime/host'
+import type { CommandBar } from './runtime/commandBar'
+import type { WorkbenchCommandBarItem } from './runtime/host'
+import { testModel } from './testState'
 
 const disposers: Array<() => void> = []
 /** ui-sdk links the command list a microtask after it mounts or changes. */
@@ -50,37 +47,34 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function fixture(overrides: Partial<WorkbenchCommandBarSnapshot> = {}) {
-  let current: WorkbenchCommandBarSnapshot = {
-    open: true,
-    mode: 'quickOpen',
-    query: '',
-    scope: 'files',
-    loading: false,
-    hasProject: true,
-    items: [],
-    fileIcon: () => ({ icon: 'file' }),
-    ...overrides
-  }
-  let publish!: (next: WorkbenchCommandBarSnapshot) => void
-  const calls: Array<[string, ...unknown[]]> = []
-  const host: WorkbenchHost = {
-    getSnapshot: () => ({ ...initialWorkbenchState(), commandBar: current }),
-    subscribe: () => () => {},
-    commands: new Proxy({} as WorkbenchCommands, {
-      get:
-        (_, name: string) =>
-        (...args: unknown[]) => {
-          calls.push([name, ...args])
-          if (name === 'setCommandQuery')
-            publish({
-              ...current,
-              query: args[0] as string,
-              scope: commandBarScope(current.mode, args[0] as string)
-            })
-          if (name === 'setCommandOpen') publish({ ...current, open: args[0] as boolean })
-        }
-    })
+const initial = {
+  open: true,
+  mode: 'quickOpen' as 'quickOpen' | 'commands',
+  query: '',
+  scope: 'files' as ReturnType<CommandBar['scope']>,
+  loading: false,
+  error: null as string | null,
+  hasProject: true,
+  items: [] as readonly WorkbenchCommandBarItem[],
+  fileSource: 'project' as ReturnType<CommandBar['fileSource']>,
+  featureTypes: [] as ReturnType<CommandBar['featureTypes']>
+}
+type Fields = typeof initial & Partial<Pick<CommandBar, 'fileIcon'>>
+
+function fixture({ fileIcon = () => ({ icon: 'file' }), ...overrides }: Partial<Fields> = {}) {
+  let current = { ...initial, ...overrides }
+  let publish!: (next: typeof current) => void
+  const actions = {
+    fileIcon,
+    show: vi.fn(),
+    close: vi.fn(() => publish({ ...current, open: false })),
+    select: vi.fn(),
+    afterClose: vi.fn(),
+    setFileSource: vi.fn(),
+    setFeatureType: vi.fn(),
+    setQuery: vi.fn((query: string) =>
+      publish({ ...current, query, scope: commandBarScope(current.mode, query) })
+    )
   }
   const root = document.createElement('div')
   document.body.append(root)
@@ -90,14 +84,14 @@ function fixture(overrides: Partial<WorkbenchCommandBarSnapshot> = {}) {
       current = next
       setState(next)
     }
-    return <SolidCommandBar host={host} state={state()} />
+    return <SolidCommandBar bar={testModel<CommandBar>(state, actions)} />
   }, root)
   disposers.push(dispose)
   flush()
   const input = () => document.querySelector<HTMLInputElement>('[role="combobox"]')!
   const active = () => document.getElementById(input().getAttribute('aria-activedescendant') ?? '')
   return {
-    calls,
+    actions,
     publish,
     get state() {
       return current
@@ -155,7 +149,7 @@ describe('native Solid command bar', () => {
     button.focus()
     button.click()
     flush()
-    expect(test.calls).toContainEqual(['setCommandQuery', '>fox'])
+    expect(test.actions.setQuery).toHaveBeenCalledWith('>fox')
     expect(test.input().value).toBe('>fox')
     await vi.waitFor(() => expect(document.activeElement).toBe(test.input()))
     expect(test.input().getAttribute('placeholder')).toBe('Type a command…')
@@ -181,13 +175,13 @@ describe('native Solid command bar', () => {
     expect(test.active()?.textContent).toContain('Save project')
     test.input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await settled()
-    expect(test.calls).toContainEqual(['selectCommandItem', 'ranked-first'])
-    expect(test.calls).toContainEqual(['setCommandOpen', false])
-    await vi.waitFor(() => expect(test.calls).toContainEqual(['commandBarAfterClose']))
+    expect(test.actions.select).toHaveBeenCalledWith('ranked-first')
+    expect(test.actions.close).toHaveBeenCalled()
+    await vi.waitFor(() => expect(test.actions.afterClose).toHaveBeenCalled())
     // The field stays in the title bar as the collapsed pill.
     expect(test.input().getAttribute('aria-expanded')).toBe('false')
-    expect(test.calls.findIndex(([name]) => name === 'commandBarAfterClose')).toBeGreaterThan(
-      test.calls.findIndex(([name]) => name === 'selectCommandItem')
+    expect(test.actions.afterClose.mock.invocationCallOrder[0]).toBeGreaterThan(
+      test.actions.select.mock.invocationCallOrder[0]!
     )
   })
 })
@@ -222,10 +216,10 @@ it('places feature type toggles below the input and sends filter changes without
   expect(items.map(item => item.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false'])
   items[2]!.click()
   flush()
-  expect(test.calls).toContainEqual(['setCommandFeatureType', 'item', true])
+  expect(test.actions.setFeatureType).toHaveBeenCalledWith('item', true)
   items[0]!.click()
   flush()
-  expect(test.calls).toContainEqual(['setCommandFeatureType', null, false])
+  expect(test.actions.setFeatureType).toHaveBeenCalledWith(null, false)
   expect(test.state.open).toBe(true)
   test.publish({ ...test.state, scope: 'files', query: '' })
   flush()
@@ -237,7 +231,7 @@ it('offers project and vanilla file categories in Quick Open', () => {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('.salp-command-filters button')]
   buttons.find(button => button.textContent?.includes('Vanilla'))!.click()
   flush()
-  expect(test.calls).toContainEqual(['setCommandFileSource', 'vanilla'])
+  expect(test.actions.setFileSource).toHaveBeenCalledWith('vanilla')
   expect(
     buttons.find(button => button.textContent?.includes('Project'))!.getAttribute('aria-pressed')
   ).toBe('true')
