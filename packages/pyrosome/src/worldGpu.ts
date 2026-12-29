@@ -30,12 +30,12 @@ fn project(origin:vec3i,point:vec3f,uv:vec2f,id:u32,shade:f32,flags:u32,color:ve
  p.z=(p.z+p.w)*0.5;
  return Out(p,uv,id,shade,-v.z,flags,color);
 }
-@vertex fn terrain(@builtin(vertex_index) vertex:u32)->Out{
- let i=vertex&~3u;
+@vertex fn terrain(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:u32)->Out{
+ let i=index*4u;
  let a=data[i];let b=data[i+1u];let s=data[i+2u];let f=data[i+3u];
  let kind=i32(f&255u);
  let lights=(f>>8u)&255u;
- let k=vertex&3u;
+ let k=array<u32,4>(1u,2u,0u,3u)[vertex];
  let base=vec3f(f32(low(a)),f32(i32(a)>>16u),f32(low(b)));
  var p:vec3f;
  var face=kind;
@@ -166,7 +166,7 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
                 ]
               : []
           },
-          primitive: { cullMode: 'back' },
+          primitive: { topology: model ? 'triangle-list' : 'triangle-strip', cullMode: 'back' },
           depthStencil: {
             depthWriteEnabled: !alpha,
             depthCompare: 'less-equal',
@@ -212,18 +212,6 @@ export async function gpuWorld(
   const queue = device.queue
   const allocate = (size: number, usage: number = GPUBufferUsage.STORAGE) =>
     device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST })
-  // Share one triangle list across pages. Preserve the two strip triangles
-  // and their winding, but let neighbouring quads occupy the same SIMD group.
-  const capacity = 16384 * 6,
-    indices = new Uint16Array(capacity)
-  for (let i = 0, v = 0; i < indices.length; i += 6, v += 4) {
-    indices[i] = v + 1
-    indices[i + 1] = indices[i + 4] = v + 2
-    indices[i + 2] = indices[i + 3] = v
-    indices[i + 5] = v + 3
-  }
-  const quads = allocate(indices.byteLength, GPUBufferUsage.INDEX)
-  queue.writeBuffer(quads, 0, indices)
   const pair = new Int16Array(2)
   const uniform = allocate(272, GPUBufferUsage.UNIFORM),
     table = allocate(16384),
@@ -357,19 +345,11 @@ export async function gpuWorld(
       current = -1
     },
     draw(page, bucket, mode) {
-      if (current < 0 || current >= 3) pass.setIndexBuffer(quads, 'uint16')
       use(mode)
       pass.setBindGroup(1, pages[page]!.group)
-      let calls = 0
-      for (let i = 0; i < bucket.length; i++) {
-        let first = bucket.firsts[i]! / 6
-        for (let left = bucket.counts[i]!; left > 0; left -= capacity) {
-          pass.drawIndexed(Math.min(left, capacity), 1, 0, first)
-          first += 65536
-          calls++
-        }
-      }
-      return calls
+      for (let i = 0; i < bucket.length; i++)
+        pass.draw(4, bucket.counts[i]! / 6, 0, bucket.firsts[i]! / 24)
+      return bucket.length
     },
     shape() {
       let vb: GPUBuffer, ib: GPUBuffer
@@ -426,7 +406,7 @@ export async function gpuWorld(
       if (lost) connection.listeners.delete(lost)
       target.dispose()
       for (const page of pages) page?.buffer.destroy()
-      for (const b of [uniform, origins, colors, table, quads]) b.destroy()
+      for (const b of [uniform, origins, colors, table]) b.destroy()
       texture?.destroy()
     }
   }
