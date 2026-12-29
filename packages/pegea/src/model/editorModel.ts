@@ -19,6 +19,7 @@ const MOST_EARLIER_SELECTIONS = 50
 
 /** A document along with the selection of one editor, without any view. */
 export class EditorModel {
+  extendEdit?: (edit: Edit) => Edit
   private currentSelection = singleSelection(0)
   /** What the selection becomes with the edit that is under way. */
   private nextSelection: Selection | undefined
@@ -58,6 +59,7 @@ export class EditorModel {
       if (edit.selection) this.select(edit.selection)
       return true
     }
+    if (this.extendEdit) edit = this.extendEdit(edit)
     this.nextSelection = edit.selection
     try {
       return this.document.edit({ ...edit, selection: this.currentSelection })

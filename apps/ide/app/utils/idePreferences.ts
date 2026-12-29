@@ -35,6 +35,7 @@ export type PreferenceValues = {
   editorCloseBrackets: boolean
   editorIndentGuides: boolean
   editorBracketPairColors: boolean
+  editorLinkedEditing: boolean
   editorMinimap: boolean
   editorScrollbarMarks: boolean
   editorScreenReader: boolean
@@ -214,6 +215,16 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     label: 'Bracket pair colors',
     description: 'Color matching brackets by nesting depth.',
     keywords: 'bracket pair colorization rainbow braces parentheses nesting',
+    kind: 'boolean',
+    default: true
+  },
+  editorLinkedEditing: {
+    key: 'salp-ide-editor-linked-editing',
+    section: 'editor',
+    group: 'display',
+    label: 'Linked editing',
+    description: 'Edit matching temporary names together in the same Molang expression.',
+    keywords: 'linked rename temp variable',
     kind: 'boolean',
     default: true
   },

@@ -15,6 +15,9 @@ export interface Requests {
   'textDocument/definition': [At, lsp.Definition | lsp.DefinitionLink[] | null]
   'textDocument/references': [lsp.ReferenceParams, lsp.Location[] | null]
   'textDocument/documentSymbol': [lsp.DocumentSymbolParams, lsp.DocumentSymbol[] | null]
+  'textDocument/selectionRange': [lsp.SelectionRangeParams, lsp.SelectionRange[] | null]
+  'textDocument/documentHighlight': [At, lsp.DocumentHighlight[] | null]
+  'textDocument/linkedEditingRange': [At, lsp.LinkedEditingRanges | null]
   'textDocument/foldingRange': [lsp.FoldingRangeParams, lsp.FoldingRange[] | null]
   'textDocument/formatting': [lsp.DocumentFormattingParams, lsp.TextEdit[] | null]
   'textDocument/rangeFormatting': [lsp.DocumentRangeFormattingParams, lsp.TextEdit[] | null]
@@ -82,6 +85,10 @@ export const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
     },
     hover: { contentFormat: ['markdown', 'plaintext'] },
     formatting: {},
+    selectionRange: {},
+    documentHighlight: {},
+    linkedEditingRange: {},
+    foldingRange: { lineFoldingOnly: true },
     rename: { prepareSupport: true },
     signatureHelp: {
       contextSupport: true,

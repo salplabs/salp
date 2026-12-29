@@ -424,7 +424,7 @@ export class LanguageCommands {
           icon: SEVERITY_ICONS[name],
           run: () => this.visitProblem({ from, to, diagnostic }),
           ...(this.canFix && {
-            actions: [{ title: 'Quick fix', run: () => this.quickFix(from, to) }]
+            actions: [{ title: 'Check for fixes', run: () => this.quickFix(from, to) }]
           })
         }
       })

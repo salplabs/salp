@@ -73,6 +73,22 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           run: () => void pasteFromClipboard(view)
         },
         {
+          id: 'editor.expandSelection',
+          title: 'Expand Selection',
+          icon: 'i-lucide-expand',
+          disabled: !editor.client?.connection.capabilities?.selectionRangeProvider,
+          defaultKeybind: { key: 'ArrowRight', alt: true, shift: true },
+          run: focused(() => void editor.features?.local?.select(true))
+        },
+        {
+          id: 'editor.shrinkSelection',
+          title: 'Shrink Selection',
+          icon: 'i-lucide-shrink',
+          disabled: !editor.client?.connection.capabilities?.selectionRangeProvider,
+          defaultKeybind: { key: 'ArrowLeft', alt: true, shift: true },
+          run: focused(() => void editor.features?.local?.select(false))
+        },
+        {
           id: 'editor.selectAll',
           defaultKeybind: { key: 'a', primary: true },
           title: 'Select All',

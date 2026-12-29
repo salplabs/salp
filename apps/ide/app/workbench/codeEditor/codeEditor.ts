@@ -405,6 +405,11 @@ export class CodeEditor {
     })
   }
   private preferenceChanged(changed: PreferenceId): void {
+    if (changed === 'editorLinkedEditing' && this.features) {
+      const enabled = preferenceSnapshot().editorLinkedEditing
+      this.features.options.linkedEditing = enabled
+      this.features.local?.linked(enabled)
+    }
     if (
       !this.input.isField &&
       !this.view.nativeSelection &&
@@ -506,6 +511,7 @@ export class CodeEditor {
           extra: this.complete,
           sections: this.explain,
           quickFix: this.commands.quickFix,
+          linkedEditing: preferenceSnapshot().editorLinkedEditing,
           openLocations: this.commands.openLocations
         })
         this.features = features

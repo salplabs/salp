@@ -846,8 +846,11 @@ export class EditorView {
     this.requestRender()
   }
 
+  foldSource?: (line: number) => number
   /** How many lines below a line belong to it: up to the bracket that closes, or by indentation. */
   foldableBelow(line: number, mostLines = MOST_INDENTED_LINES): number {
+    const supplied = this.foldSource?.(line)
+    if (supplied) return supplied
     const { text, language } = this.model
     if (language.lineComment) {
       const comments = commentsBelow(text, line, language.lineComment)
@@ -1679,7 +1682,7 @@ export class EditorView {
         const isOpening = hasBrackets
           ? row.isOpening
           : row.indent >= 0 && !!below && below.indent > row.indent
-        if (!isOpening) continue
+        if (!isOpening && !this.foldSource?.(row.line)) continue
       }
       icons.place(
         isFolded ? PLAIN : FADED,

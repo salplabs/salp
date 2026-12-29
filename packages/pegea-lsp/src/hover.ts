@@ -28,6 +28,7 @@ export interface HoverHost {
   renderMarkup(content: lsp.Hover['contents']): Promise<HTMLElement>
   sections?(position: number): Promise<readonly HoverSection[]> | readonly HoverSection[]
   /** Offers to fix a problem. */
+  confirmed?(from: number, to: number): boolean
   quickFix?(from: number, to: number): void
   openPage(url: string): void
   openLocations(locations: readonly lsp.Location[]): void

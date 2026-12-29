@@ -8,7 +8,7 @@ import { LspDocuments, type OpenDocument } from './documents'
 import { positionOf } from './positions'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
 import { Hover, ServerHover, type HoverHost } from './hover'
-import { ServerLabels } from './labels'
+import type { Local } from './local'
 import { Links } from './links'
 import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
@@ -24,7 +24,9 @@ export interface LanguageHost
 export interface AttachOptions
   extends
     Pick<CompletionOptions, 'extra'>,
-    Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {}
+    Pick<HoverHost, 'sections' | 'quickFix' | 'openLocations'> {
+  linkedEditing?: boolean
+}
 
 /** A language server, the files it knows, and the editors that show them. */
 export class LanguageClient {
@@ -125,13 +127,14 @@ export class LanguageFeatures {
   private readonly hideProblems: () => void
   /** Only there while the server is. */
   private colors: SemanticColors | undefined
-  private labels: ServerLabels | undefined
+  local?: Local
+  private generation = 0
 
   constructor(
     private readonly client: LanguageClient,
     readonly view: EditorView,
     readonly file: OpenDocument,
-    options: AttachOptions,
+    readonly options: AttachOptions,
     private readonly onDispose: () => void
   ) {
     const { connection, diagnostics, host } = client
@@ -155,6 +158,10 @@ export class LanguageFeatures {
         renderMarkup,
         sections: options.sections,
         quickFix: options.quickFix,
+        confirmed: (from, to) => {
+          const at = this.local?.fixAt ?? -1
+          return from <= at && at <= to
+        },
         openPage: url => host.openPage(url),
         openLocations: locations => options.openLocations(locations)
       },
@@ -184,15 +191,19 @@ export class LanguageFeatures {
         connection,
         semanticTokensProvider.legend.tokenTypes
       )
-    this.labels = new ServerLabels(this.view, this.file, connection)
+    const n = this.generation
+    void import('./local').then(({ Local }) => {
+      if (n === this.generation) this.local = new Local(this, this.client)
+    })
     this.links.refresh()
   }
 
   /** @internal */
   stop(): void {
     this.colors?.dispose()
-    this.labels?.dispose()
-    this.colors = this.labels = undefined
+    this.generation++
+    this.local?.dispose()
+    this.colors = this.local = undefined
     this.completion.close()
     this.signature.close()
     this.hover.hide()

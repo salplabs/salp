@@ -48,7 +48,7 @@ export function renderProblem(
     line.append(button, ` ${text}`)
   }
   const footer = add('div', '', 'salp-popup-footer')
-  if (host.quickFix) {
+  if (host.quickFix && host.confirmed?.(from, to)) {
     const button = document.createElement('button')
     button.textContent = 'Quick fix'
     button.onclick = () => {
