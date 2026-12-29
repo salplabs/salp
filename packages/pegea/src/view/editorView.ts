@@ -2,7 +2,7 @@ import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
 import { LineLayout } from '../layout/lineLayout'
 import { wrapLine, type Breaks } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
-import { characterAt, moveByCharacter } from '../model/commands'
+import { characterAt, moveByCharacter, graphemes } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
 import { mapPosition } from '../model/changes'
 import type { Update } from '../model/document'
@@ -1835,7 +1835,8 @@ export class EditorView {
   /** Visual movement only affects arrows. Deletion still follows logical order. */
   adjacent(position: number, direction: -1 | 1): number {
     const row = this.rowOf(position)
-    if (!row?.isJoined) return moveByCharacter(this.model.text, position, direction)
+    if (!row?.isJoined || row.stale || position < row.from || position > row.from + row.text.length)
+      return moveByCharacter(this.model.text, position, direction)
     const x = this.shapedRange(row, position - row.from).getBoundingClientRect().left
     const offset = this.visualOffset(row, x, direction)
     return offset < 0
@@ -1852,20 +1853,25 @@ export class EditorView {
     let best = Infinity
     let offset = -1
     const range = document.createRange()
-    let base = 0
+    let base = 0,
+      pos = 0
+    const segments = graphemes(row.text)
     for (const node of row.nodes) {
-      for (let at = base ? 1 : 0; at <= node.length; at++) {
+      while (pos <= base + node.length) {
+        const at = pos - base
         range.setStart(node, at)
         range.collapse(true)
         const delta = range.getBoundingClientRect().left - x
         if ((!direction || delta * direction > 0) && Math.abs(delta) < best) {
           best = Math.abs(delta)
-          offset = base + at
+          offset = pos
         }
+        if (pos === row.text.length) return offset
+        pos += segments.containing(pos)!.segment.length
       }
       base += node.length
     }
-    return offset < 0 ? offset : characterAt(row.text, offset)[0]
+    return offset
   }
 
   /** Finds the offset in a row by measuring, for text whose characters differ in width. */

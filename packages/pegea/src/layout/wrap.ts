@@ -1,4 +1,4 @@
-import { characterAt } from '../model/commands'
+import { graphemes } from '../model/commands'
 import { characterColumns, columnAt } from '../text/columns'
 
 /** Shared by all the rows of a line. An empty array describes fixed-width cuts. */
@@ -21,6 +21,7 @@ export function wrapLine(
   const leading = line.search(/[^ \t]/)
   const indent = Math.min(cap, columnAt(line, leading < 0 ? line.length : leading, tabSize))
   if (fixed) return Object.assign(new Int32Array(0), { indent })
+  let segments: Intl.Segments | undefined
   let breaks: number[] | null = null
   let column = 0
   let start = 0
@@ -40,7 +41,10 @@ export function wrapLine(
       ;(breaks ??= []).push(start)
     }
     column += width
-    at = code >= 128 || line.charCodeAt(at + 1) >= 128 ? characterAt(line, at)[1] : at + 1
+    at +=
+      code >= 128 || line.charCodeAt(at + 1) >= 128
+        ? (segments ??= graphemes(line)).containing(at)!.segment.length
+        : 1
     if (isSpace) {
       wordStart = at
       wordColumn = column
