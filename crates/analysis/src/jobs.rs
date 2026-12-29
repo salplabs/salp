@@ -1,12 +1,10 @@
 //! Immutable computations submitted by host schedulers.
-use crate::queries::{
-    BedrockCatalogInput, ProjectWorkspaceInput, RequiresInput, SalpDatabase, SourceFile,
-};
+use crate::queries::{BedrockCatalogInput, ProjectWorkspaceInput, SalpDatabase, SourceFile};
 use crate::{
     analysis::Analysis,
     diagnostics::{document_findings, script_findings, DiagnosticsContext, ScriptContext},
     documents::Document,
-    semantic_tokens::{document_tokens, TokenSources},
+    semantic_tokens::document_tokens,
     transformer::TransformerInfo,
 };
 use salp_bedrock_catalog::BedrockCatalog;
@@ -26,7 +24,6 @@ pub(crate) struct JobServices {
     pub(crate) transformers: Arc<[TransformerInfo]>,
     pub(crate) rules: Arc<salp_project_config::RuleSet>,
     pub(crate) workspace: Option<ProjectWorkspaceInput>,
-    pub(crate) requires: Option<RequiresInput>,
     pub(crate) catalog: Option<BedrockCatalogInput>,
     pub(crate) scripts: Option<crate::typescript::ScriptSnapshot>,
     pub(crate) languages: crate::Languages,
@@ -66,7 +63,6 @@ impl JobContext {
                 languages: analysis.languages.clone(),
                 rules: Arc::clone(&analysis.rules),
                 workspace,
-                requires: configured.requires,
                 catalog: Some(configured.catalog),
                 scripts: include_scripts
                     .then(|| analysis.script_snapshot(None))
@@ -219,7 +215,6 @@ pub fn run_diagnostics(job: DiagnosticJob) -> DiagnosticResult {
         catalog,
         scripts,
         languages,
-        ..
     } = services.as_ref();
     let installed = languages.installed().map(AsRef::as_ref);
     if language == crate::Language::Script {
@@ -653,9 +648,10 @@ pub fn run_index(job: IndexJob) -> IndexResult {
 }
 
 pub struct SemanticJob {
-    context: JobContext,
+    db: Option<SalpDatabase>,
+    services: crate::analysis::Services,
+    bedrock: Option<BedrockCatalog>,
     document: Document,
-    file: Option<SourceFile>,
     range: Option<crate::SourceRange>,
     cancelled: Arc<AtomicBool>,
 }
@@ -676,7 +672,6 @@ pub struct SemanticResult {
 pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
     let version = job.document.version;
     if job.document.language == crate::Language::Extension {
-        drop(job.context);
         let snapshot = job.document.effective_snapshot();
         let tokens = if snapshot.prepare_projection(&job.cancelled) {
             Some(
@@ -693,17 +688,10 @@ pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
         };
     }
     let tokens = (!job.cancelled.load(Ordering::Acquire)).then(|| {
-        let context = &job.context;
         document_tokens(
-            &TokenSources {
-                db: &context.db,
-                file: job.file,
-                requires: context.requires,
-                catalog: context.catalog,
-                bedrock: &context.bedrock,
-                molang: &context.molang,
-                mcfunction: &context.mcfunction,
-            },
+            job.db,
+            &job.services,
+            &job.bedrock,
             &job.document,
             job.range.map(crate::lsp_range),
         )
@@ -790,10 +778,20 @@ impl Analysis {
         range: Option<crate::SourceRange>,
         cancelled: Arc<AtomicBool>,
     ) -> Option<SemanticJob> {
+        let document = self.documents.get(uri)?;
+        // A queued snapshot must not pin the database behind unrelated work.
+        let needs_db = match document.language {
+            crate::Language::Script | crate::Language::Extension => false,
+            crate::Language::Json | crate::Language::Mcfunction => {
+                document.analysis.get().is_none()
+            }
+            _ => true,
+        };
         Some(SemanticJob {
-            context: JobContext::new(self, Some(uri), false),
-            document: self.documents.get(uri)?.clone(),
-            file: self.source_file(uri),
+            db: needs_db.then(|| self.db.clone()),
+            services: self.services(uri).clone(),
+            bedrock: if needs_db { self.bedrock.clone() } else { None },
+            document: document.clone(),
             range,
             cancelled,
         })
@@ -802,6 +800,27 @@ impl Analysis {
 #[cfg(test)]
 mod read_lease_tests {
     use super::*;
+
+    #[test]
+    fn queued_snapshot_tokens_allow_writes_and_keep_the_original_revision() {
+        let mut analysis = Analysis::try_new().unwrap();
+        for (uri, language, text) in [
+            ("file:///a.json", "json", r#"{"key":"😀"}"#),
+            ("file:///b.mcfunction", "mcfunction", "say hello"),
+            ("file:///c.ts", "typescript", "let i = 1;"),
+        ] {
+            analysis.open_document(uri.into(), language.into(), 1, text.into(), false);
+            let expected = analysis.semantic_token_data(uri, None);
+            let job = analysis
+                .prepare_semantic_tokens(uri, None, Default::default())
+                .unwrap();
+            assert!(job.db.is_none(), "queued {language} holds a read handle");
+            analysis.open_document(uri.into(), language.into(), 2, String::new(), true);
+            let result = run_semantic_tokens(job);
+            assert_eq!(result.version, 1);
+            assert_eq!(result.tokens.as_deref(), Some(expected.as_ref()));
+        }
+    }
 
     #[test]
     fn model_read_leases_omit_script_inputs_while_lint_retains_them() {

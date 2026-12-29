@@ -100,6 +100,9 @@ impl Analysis {
                     return None;
                 }
                 let replacement = change.text;
+                if text[start..end] == replacement {
+                    continue;
+                }
                 let inserted_len = replacement.len();
                 let updated: &str = if single {
                     spliced.insert(join_revision(&text[..start], &replacement, &text[end..]))
@@ -129,15 +132,18 @@ impl Analysis {
             version,
             previous_version: document.version,
             previous_source: Arc::clone(&document.text),
-            text: spliced.unwrap_or_else(|| Arc::from(text.as_ref())),
+            text: spliced.unwrap_or_else(|| match text {
+                Cow::Borrowed(_) => Arc::clone(&document.text),
+                Cow::Owned(text) => Arc::from(text),
+            }),
             incremental,
         })
     }
     /// Apply only while the original document remains installed, even across version reuse.
     pub fn apply_document_change(&mut self, change: DocumentChange, defer: bool) -> bool {
         if self.documents.get(&change.uri).is_none_or(|document| {
-            // Each installed document owns a fresh source allocation. Version
-            // equality alone cannot distinguish a close/reopen or replacement.
+            // A new open always owns a fresh allocation. A no-op change
+            // can reuse its source because its version strictly advances.
             document.version != change.previous_version
                 || !Arc::ptr_eq(&document.text, &change.previous_source)
         }) {
@@ -307,6 +313,37 @@ mod tests {
 
         assert!(!other.apply_document_change(change, true));
         assert_eq!(other.document_info(uri).unwrap().text.as_ref(), "1");
+    }
+
+    #[test]
+    fn unchanged_edits_advance_the_version_without_copying_the_source() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///noop.json";
+        let source = r#"["😀"]"#;
+        analysis.open_document(uri.into(), "json".into(), 1, source.into(), true);
+        let original = analysis.document_info(uri).unwrap().text;
+        let stale = analysis
+            .prepare_document_change(uri, 4, replacement("[]"))
+            .unwrap();
+        for (version, changes) in [
+            (2, replacement(source)),
+            (
+                3,
+                vec![DocumentContentChange {
+                    range: Some(((0, 2), (0, 4))),
+                    text: "😀".into(),
+                }],
+            ),
+        ] {
+            let change = analysis
+                .prepare_document_change(uri, version, changes)
+                .unwrap();
+            assert!(analysis.apply_document_change(change, true));
+            let current = analysis.document_info(uri).unwrap();
+            assert_eq!(current.version, version);
+            assert!(Arc::ptr_eq(&original, &current.text));
+        }
+        assert!(!analysis.apply_document_change(stale, true));
     }
 
     #[test]

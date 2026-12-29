@@ -3,7 +3,9 @@
 ## Where work happens
 
 A single ranged edit validates its UTF-16 boundaries against the current snapshot,
-then fills one immutable source allocation. This still copies the source once.
+then fills one immutable source allocation. A real change still copies the source
+once. Byte-identical replacements advance the version and reuse the source.
+A prepared change checks both the version and the source identity.
 The line index stores relative line ends with a CRLF bit and a sparse column for
 Unicode rows. Edits rescan touched lines and reconstruct at most two partial
 pages plus inserted rows. Moving later pages changes the directory, without
@@ -37,9 +39,16 @@ A single pass updates text and binary membership. Directory deletion seeks
 to the first descendant and stops at the prefix boundary. Canonicalizing a
 differently cased open path can still scan the disk rows. Source identities
 survive reseeding. Concurrent filesystem reads preserve notification order.
+Native stdio updates one existing overlay on change or save. Open, close,
+missing entries and URI aliases reconcile the full set in URI order.
 
 Semantic token requests with identical document, revision and range share
-one worker. Cancellation detaches a waiter and stops work when none remain.
+one worker. The dispatcher submits the requested job before filling remaining
+worker slots with diagnostics. Ready JSON and mcfunction jobs read their
+document without holding a database view. Cold jobs release that view after
+snapshot preparation, before walking tokens. Queued database readers can
+still delay an edit when a query needs the database.
+Cancellation detaches a waiter and stops work when none remain.
 The worker handle distinguishes a late result from a reused request ID.
 Each waiter still selects its own delta baseline. Full responses can share
 the serialized token array, though each transport response needs its envelope.
@@ -79,5 +88,7 @@ cargo bench --locked --profile fast-release -p salp_lsp --bench lsp_latency
 ```
 
 Compare completion traces byte for byte and report p50, p95 and maxima.
-The idle probe checks scheduling and allocations. It cannot establish OS
+Process-wide instruction counts include parsing replies and writing traces.
+Use separate counters around change, completion and resolve to attribute
+CPU work. The idle probe checks scheduling and allocations. It cannot establish OS
 wake frequency. Server timings alone cannot establish next-frame rendering.

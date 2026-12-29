@@ -32,6 +32,9 @@ pub struct NativeWorkspace {
     config: Option<ProjectConfig>,
     /// The project needs another capture, as soon as its config can be parsed.
     outdated: bool,
+    /// Two URI spellings can decode to the same overlay path. In that case
+    /// retain the full map's deterministic URI ordering until one closes.
+    aliased_overlays: bool,
 }
 
 impl NativeWorkspace {
@@ -413,43 +416,58 @@ async fn read_watched_source(
 }
 
 impl NativeWorkspace {
-    /// Record saved bytes and this client's overlay lane after lifecycle updates.
-    pub(crate) fn record_documents(
-        &self,
-        server: &Dispatcher,
-        method: &str,
-        saved_uri: Option<&str>,
-    ) {
-        let Some(root) = &self.root_uri else { return };
-        if method == "textDocument/didSave" {
-            if let Some(uri) = saved_uri {
-                if let (Some(path), Some(document)) = (
-                    relative_path_from_workspace_uri(root, uri),
-                    server.analysis().document_info(uri),
-                ) {
+    /// Capture just the lifecycle data needed after dispatch consumes the message.
+    pub(crate) fn dispatch<T>(
+        &mut self,
+        server: &mut Dispatcher,
+        message: Value,
+        send: impl FnOnce(&mut Dispatcher, Value) -> Vec<T>,
+    ) -> Vec<T> {
+        let Some(root) = &self.root_uri else {
+            return send(server, message);
+        };
+        let method = message["method"].as_str();
+        let save = method == Some("textDocument/didSave");
+        let edited = match method {
+            Some("textDocument/didSave" | "textDocument/didChange") => message["params"]
+                ["textDocument"]["uri"]
+                .as_str()
+                .map(|uri| crate::dispatcher::escape_non_ascii_uri(uri).into_owned()),
+            Some("textDocument/didOpen" | "textDocument/didClose") => None,
+            _ => return send(server, message),
+        };
+        let responses = send(server, message);
+        if let Some(uri) = edited {
+            if let Some((path, document)) = relative_path_from_workspace_uri(root, &uri)
+                .zip(server.analysis().document_info(&uri))
+            {
+                let source = SourceContent::Text(document.text);
+                if save {
                     self.sources
-                        .set_saved(path.into(), Some(SourceContent::Text(document.text)));
+                        .set_saved(path.clone().into(), Some(source.clone()));
+                }
+                if !self.aliased_overlays
+                    && self
+                        .sources
+                        .replace_overlay("stdio", Utf8Path::new(&path), source)
+                {
+                    return responses;
                 }
             }
         }
-        if matches!(
-            method,
-            "textDocument/didOpen"
-                | "textDocument/didChange"
-                | "textDocument/didSave"
-                | "textDocument/didClose"
-        ) {
-            let overlays = server
-                .analysis()
-                .open_documents()
-                .filter_map(|(uri, _)| {
-                    let path = relative_path_from_workspace_uri(root, uri)?;
-                    let document = server.analysis().document_info(uri)?;
-                    Some((path.into(), SourceContent::Text(document.text)))
-                })
-                .collect::<BTreeMap<_, _>>();
-            self.sources.set_overlays("stdio", overlays);
+        // Only membership changes (or aliases) need a full reconciliation.
+        let mut overlays = BTreeMap::new();
+        self.aliased_overlays = false;
+        for (uri, _) in server.analysis().open_documents() {
+            if let Some(path) = relative_path_from_workspace_uri(root, uri) {
+                let document = server.analysis().document_info(uri).expect("open document");
+                self.aliased_overlays |= overlays
+                    .insert(path.into(), SourceContent::Text(document.text))
+                    .is_some();
+            }
         }
+        self.sources.set_overlays("stdio", overlays);
+        responses
     }
 }
 
@@ -510,13 +528,7 @@ mod tests {
         message: Value,
     ) -> Vec<Value> {
         host.prepare(server, &message, &mut |_| {}).await;
-        let method = message["method"].as_str().unwrap_or_default().to_owned();
-        let saved_uri = message["params"]["textDocument"]["uri"]
-            .as_str()
-            .map(str::to_owned);
-        let responses = server.handle(message);
-        host.record_documents(server, &method, saved_uri.as_deref());
-        responses
+        host.dispatch(server, message, Dispatcher::handle)
     }
     fn source(host: &NativeWorkspace, owner: Option<&str>, path: &str) -> Option<String> {
         host.sources
@@ -525,6 +537,59 @@ mod tests {
             .get_path(Utf8Path::new(path))
             .and_then(SourceContent::text)
             .map(str::to_owned)
+    }
+
+    #[tokio::test]
+    async fn incremental_overlays_keep_other_tabs_and_reconcile_uri_aliases() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/a.molang", "0");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        let uri = fixture.uri("BP/a.molang");
+        let alias = uri.replace("/a.molang", "/%61.molang");
+        let change = |uri: &str, version: i32, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}});
+        handle(&mut host, &mut server, open(&uri, "1")).await;
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/b.molang"), "2"),
+        )
+        .await;
+        handle(&mut host, &mut server, change(&uri, 2, "3")).await;
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/b.molang").as_deref(),
+            Some("2")
+        );
+        let revision = host.sources.snapshot(None).revision;
+        handle(&mut host, &mut server, change(&uri, 1, "stale")).await;
+        assert_eq!(host.sources.snapshot(None).revision, revision);
+        handle(&mut host, &mut server, open(&alias, "4")).await;
+        assert!(host.aliased_overlays);
+        handle(&mut host, &mut server, change(&alias, 2, "5")).await;
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
+            Some("3")
+        );
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        )
+        .await;
+        assert!(!host.aliased_overlays);
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
+            Some("5")
+        );
+        assert_eq!(source(&host, None, "BP/a.molang").as_deref(), Some("0"));
     }
 
     #[tokio::test]

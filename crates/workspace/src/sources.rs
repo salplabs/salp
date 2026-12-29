@@ -77,6 +77,24 @@ impl WorkspaceSources {
         Self::refresh_config(&mut state, &path);
     }
 
+    /// Update one existing document without rebuilding this owner's other
+    /// overlays. A missing entry asks the host to reconcile membership.
+    pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: SourceContent) -> bool {
+        let mut state = self.lock();
+        let Some(previous) = state
+            .overlays
+            .get_mut(owner)
+            .and_then(|lane| lane.get_path_mut(path))
+        else {
+            return false;
+        };
+        if *previous != content {
+            *previous = content;
+            state.revision += 1;
+        }
+        true
+    }
+
     pub fn set_overlays(&self, owner: &str, sources: BTreeMap<PathKey, SourceContent>) {
         let mut state = self.lock();
         if state

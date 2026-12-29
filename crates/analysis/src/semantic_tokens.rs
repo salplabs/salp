@@ -1,11 +1,12 @@
 //! Native semantic-token data and embedded-language merging.
 //! The LSP adapter owns result ids, deltas and wire serialization.
 
-use crate::queries::{BedrockCatalogInput, RequiresInput, SalpDatabase, SourceFile};
+use crate::queries::SalpDatabase;
 use lsp_types::{Position, Range, SemanticToken};
 use salp_bedrock_catalog::BedrockCatalog;
 use salp_mcfunction::McfunctionLanguageService;
 use salp_molang::MolangLanguageService;
+use std::borrow::Borrow;
 
 use salp_json::{JsonSource, JsonSourceToken, JsonSourceTokenKind};
 use salp_mcfunction::{McfunctionSource, ParsedEmbeddedMcfunction};
@@ -17,34 +18,29 @@ use crate::documents::{
 };
 use crate::LineIndex;
 
-/// Inputs shared by the foreground and background token computations.
-pub(crate) struct TokenSources<'a> {
-    pub(crate) db: &'a SalpDatabase,
-    pub(crate) file: Option<SourceFile>,
-    pub(crate) requires: Option<RequiresInput>,
-    pub(crate) catalog: Option<BedrockCatalogInput>,
-    pub(crate) bedrock: &'a Option<BedrockCatalog>,
-    pub(crate) molang: &'a MolangLanguageService,
-    pub(crate) mcfunction: &'a McfunctionLanguageService,
-}
-
 /// The one semantic-token computation for a document version. Molang and
 /// `.lang` tokens come from salsa; JSON and mcfunction merge embedded
 /// languages over the completed document snapshot.
 pub(crate) fn document_tokens(
-    sources: &TokenSources<'_>,
+    db: Option<impl Borrow<SalpDatabase>>,
+    services: &crate::analysis::Services,
+    bedrock: &Option<BedrockCatalog>,
     document: &Document,
     range: Option<Range>,
 ) -> Box<[u32]> {
+    let file = document.input.map(|input| input.file);
     match document.language {
         Language::Json | Language::Extension | Language::Mcfunction => {
             let snapshot =
-                document.ensure_analysis_with_db(sources.bedrock, Some(sources.db), sources.file);
+                document.ensure_analysis_with_db(bedrock, db.as_ref().map(Borrow::borrow), file);
+            // The token walk reads the immutable snapshot. Release the worker's
+            // database view before that walk can make a later edit wait.
+            drop(db);
             semantic_tokens_for_document_uncached(
                 &document.text,
                 snapshot,
-                sources.molang,
-                sources.mcfunction,
+                &services.molang,
+                &services.mcfunction,
                 range,
             )
             .into_boxed_slice()
@@ -58,22 +54,22 @@ pub(crate) fn document_tokens(
             semantic_tokens_for_document_uncached(
                 &document.text,
                 snapshot,
-                sources.molang,
-                sources.mcfunction,
+                &services.molang,
+                &services.mcfunction,
                 range,
             )
             .into_boxed_slice()
         }
         Language::Molang | Language::Lang | Language::Other => {
-            let data = sources
-                .file
-                .and_then(|file| {
+            let data = file
+                .zip(db)
+                .and_then(|(file, db)| {
                     salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
                         crate::queries::semantic_token_data(
-                            sources.db,
+                            db.borrow(),
                             file,
-                            sources.requires,
-                            sources.catalog,
+                            services.requires,
+                            Some(services.catalog),
                         )
                         .data
                         .clone()

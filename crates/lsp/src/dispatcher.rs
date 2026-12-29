@@ -632,6 +632,9 @@ impl Dispatcher {
             .into_iter()
             .map(Outbound::value)
             .collect::<Vec<_>>();
+        // Give requested highlighting the first dispatch slot before background
+        // diagnostics can spend the turn's budget. Keep delivery order below.
+        let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(self.diagnostics.poll(
             &self.analysis,
             diagnostic_force,
@@ -662,7 +665,6 @@ impl Dispatcher {
             deadline,
             encoding,
         ));
-        let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(errors.into_iter().map(Outbound::value));
         for done in completed {
             responses.extend(self.finish_semantic_tokens(done, encoding));

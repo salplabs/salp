@@ -657,14 +657,14 @@ pub(crate) fn schema_completions(
             schema.completion_properties(&location, json_value, |name| query.score(name).is_some())
         })
         .unwrap_or_default();
-    let mut matched = properties
-        .into_iter()
-        .filter(|property| !property.do_not_suggest)
-        .filter_map(|property| {
-            let score = query.score(&property.name)?;
-            Some((score, property))
-        })
-        .collect::<Vec<_>>();
+    let mut matched = Vec::with_capacity(properties.len());
+    for property in properties {
+        if !property.do_not_suggest {
+            if let Some(score) = query.score(&property.name) {
+                matched.push((score, property));
+            }
+        }
+    }
     if matched.is_empty() {
         return JsonCompletionResult::complete(Vec::new());
     }
@@ -913,8 +913,7 @@ fn format_json_property_edit(
     }
 }
 
-/// The catalog already returns names in order except for listed names
-/// appended at the end. Use that order directly. The last byte and length
+/// The catalog includes listed names in sorted order. The last byte and length
 /// rule out most unrelated keys without hashing or comparing their prefixes.
 fn filter_existing_candidates(
     matched: &mut Vec<(i32, std::sync::Arc<BedrockSchemaProperty>)>,
@@ -925,9 +924,7 @@ fn filter_existing_candidates(
     location: &[JsonPathSegment],
     current: Option<&str>,
 ) {
-    if !matched.is_sorted_by(|a, b| a.1.name <= b.1.name) {
-        matched.sort_by(|a, b| a.1.name.cmp(&b.1.name));
-    }
+    debug_assert!(matched.is_sorted_by(|a, b| a.1.name <= b.1.name));
     let mut lengths = [0u64; 256];
     let last = |name: &str| name.as_bytes().last().copied().unwrap_or_default() as usize;
     for (_, property) in matched.iter() {
@@ -960,7 +957,9 @@ fn filter_existing_candidates(
     } else {
         index.sibling_keys(source, offset).any(&mut visit);
     }
-    matched.retain(|(score, _)| *score >= 0);
+    if remaining != matched.len() {
+        matched.retain(|(score, _)| *score >= 0);
+    }
 }
 
 /// Compute the property completion range once when it does not depend on the

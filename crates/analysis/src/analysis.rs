@@ -1076,23 +1076,12 @@ impl Analysis {
             return Box::default();
         };
         crate::semantic_tokens::document_tokens(
-            &self.token_sources(uri),
+            Some(&self.db),
+            self.services(uri),
+            &self.bedrock,
             document,
             range.map(crate::lsp_range),
         )
-    }
-
-    pub(crate) fn token_sources(&self, uri: &str) -> crate::semantic_tokens::TokenSources<'_> {
-        let services = self.services(uri);
-        crate::semantic_tokens::TokenSources {
-            db: &self.db,
-            file: self.source_file(uri),
-            requires: services.requires,
-            catalog: Some(services.catalog),
-            bedrock: &self.bedrock,
-            molang: &services.molang,
-            mcfunction: &services.mcfunction,
-        }
     }
 
     /// The project's files in the folder `directory`, at any depth.
