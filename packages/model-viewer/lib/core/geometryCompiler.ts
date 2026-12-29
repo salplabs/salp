@@ -704,15 +704,17 @@ export function compileTables(
           m0 === 1 &&
           m5 === 1 &&
           m10 === 1 &&
-          !m1 &&
-          !m2 &&
-          !m4 &&
-          !m6 &&
-          !m8 &&
-          !m9 &&
+          m1 === 0 &&
+          m2 === 0 &&
+          m4 === 0 &&
+          m6 === 0 &&
+          m8 === 0 &&
+          m9 === 0 &&
           Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)
         const authoredUv = cube.uv ?? [0, 0]
-        if (Array.isArray(authoredUv)) {
+        const box = Array.isArray(authoredUv)
+        const uvObj = authoredUv as IUVObj
+        if (box) {
           // Box-UV fast path: all 6 faces are drawn with zero intermediate allocations.
           const cubeVertexStart = vertexCount
           writeBoxFaceUvCorners(
@@ -725,13 +727,96 @@ export function compileTables(
             uvs,
             cubeVertexStart * 2
           )
+        } else {
+          axisBoxes = false
+          // Per-face UV path: only named faces are drawn, still zero per-face object allocation.
+          tempSizeVec[0] = sx
+          tempSizeVec[1] = sy
+          tempSizeVec[2] = sz
+          // Report rotations in UV_FACES order, as cubeFaceUvRects does; faces
+          // are drawn below in FACE_DEFINITIONS order.
+          for (let i = 0; i < UV_FACES.length; i++) {
+            const faceName = UV_FACES[i]!
+            const config = uvObj[faceName] as IUVConfig | null | undefined
+            if (!config || typeof config !== 'object') continue
+            if (uvQuarterTurns(config.uv_rotation) !== null) continue
+            diagnostics.push({
+              code: 'invalid-uv-rotation',
+              message: `UV rotation on ${bone.name ?? `bone_${cubeIndex}`} cube ${cubeIndex} ${faceName} must be a 90-degree step`,
+              bone: bone.name ?? `bone_${cubeIndex}`,
+              cube: cubeIndex,
+              face: faceName
+            })
+          }
+        }
+        let used = box ? 255 : 0
+        const first = faces.count
+        for (let direction = 0; direction < 6; direction++) {
+          const vertexStart = vertexCount,
+            indexStart = indexCount
+          let rotation = 0,
+            material = 0
+          if (!box) {
+            const faceName = FACE_DEFINITIONS[direction]!.name
+            const config = uvObj[faceName] as IUVConfig | null | undefined
+            if (!config || typeof config !== 'object') continue
+            rotation = uvQuarterTurns(config.uv_rotation) ?? 0
+            material =
+              typeof config.material_instance === 'string'
+                ? materialSlot(config.material_instance)
+                : 0
+            writeConfiguredFace(config, faceName, tempSizeVec, rotation, uvs, vertexStart * 2)
+          }
+          const axisOff = FACE_NORMAL_AXIS[direction]! * 3
+          const sign = FACE_NORMAL_SIGN[direction]!
+          const nx = axes[axisOff]! * sign + 0
+          const ny = axes[axisOff + 1]! * sign + 0
+          const nz = axes[axisOff + 2]! * sign + 0
+          const fcOff = direction * 4
+          let pOff = vertexStart * 3
+          for (let k = 0; k < 4; k++) {
+            const corner = FACE_CORNER_INDICES[fcOff + k]!
+            used |= 1 << corner
+            const cOff = corner * 3
+            positions[pOff] = cubeCorners[cOff]!
+            positions[pOff + 1] = cubeCorners[cOff + 1]!
+            positions[pOff + 2] = cubeCorners[cOff + 2]!
+            normals[pOff] = nx
+            normals[pOff + 1] = ny
+            normals[pOff + 2] = nz
+            pOff += 3
+            boneIndices[vertexStart + k] = boneIndex
+          }
+          vertexCount = vertexStart + 4
+          indices[indexCount++] = vertexStart
+          indices[indexCount++] = vertexStart + 2
+          indices[indexCount++] = vertexStart + 1
+          indices[indexCount++] = vertexStart + 2
+          indices[indexCount++] = vertexStart + 3
+          indices[indexCount++] = vertexStart + 1
+          const face = faces.count++
+          faces.vertexStart[face] = vertexStart
+          faces.vertexCount[face] = 4
+          faces.indexStart[face] = indexStart
+          faces.indexCount[face] = 6
+          faces.element[face] = element
+          faces.bone[face] = boneIndex
+          faces.direction[face] = direction
+          faces.uvRotation[face] = rotation
+          faces.material[face] = material
+        }
+
+        // Count each drawn corner just once, even for custom face sets.
+        elements.faceCount[element] = faces.count - first
+        if (used) {
           let eMinX = Infinity
           let eMinY = Infinity
           let eMinZ = Infinity
           let eMaxX = -Infinity
           let eMaxY = -Infinity
           let eMaxZ = -Infinity
-          for (let ci = 0; ci < 24; ci += 3) {
+          for (let ci = 0; used; ci += 3, used >>>= 1) {
+            if (!(used & 1)) continue
             const px = cubeCorners[ci]!
             const py = cubeCorners[ci + 1]!
             const pz = cubeCorners[ci + 2]!
@@ -755,150 +840,6 @@ export function compileTables(
           if (eMaxX > bMaxX) bMaxX = eMaxX
           if (eMaxY > bMaxY) bMaxY = eMaxY
           if (eMaxZ > bMaxZ) bMaxZ = eMaxZ
-
-          for (let direction = 0; direction < 6; direction++) {
-            const vertexStart = vertexCount
-            const indexStart = indexCount
-            const axisOff = FACE_NORMAL_AXIS[direction]! * 3
-            const sign = FACE_NORMAL_SIGN[direction]!
-            const nx = axes[axisOff]! * sign + 0
-            const ny = axes[axisOff + 1]! * sign + 0
-            const nz = axes[axisOff + 2]! * sign + 0
-            const fcOff = direction * 4
-            let pOff = vertexStart * 3
-            for (let k = 0; k < 4; k++) {
-              const cOff = FACE_CORNER_INDICES[fcOff + k]! * 3
-              positions[pOff] = cubeCorners[cOff]!
-              positions[pOff + 1] = cubeCorners[cOff + 1]!
-              positions[pOff + 2] = cubeCorners[cOff + 2]!
-              normals[pOff] = nx
-              normals[pOff + 1] = ny
-              normals[pOff + 2] = nz
-              pOff += 3
-              boneIndices[vertexStart + k] = boneIndex
-            }
-            vertexCount = vertexStart + 4
-            indices[indexCount++] = vertexStart
-            indices[indexCount++] = vertexStart + 2
-            indices[indexCount++] = vertexStart + 1
-            indices[indexCount++] = vertexStart + 2
-            indices[indexCount++] = vertexStart + 3
-            indices[indexCount++] = vertexStart + 1
-            const face = faces.count++
-            faces.vertexStart[face] = vertexStart
-            faces.vertexCount[face] = 4
-            faces.indexStart[face] = indexStart
-            faces.indexCount[face] = 6
-            faces.element[face] = element
-            faces.bone[face] = boneIndex
-            faces.direction[face] = direction
-            faces.uvRotation[face] = 0
-            faces.material[face] = 0
-          }
-          elements.faceCount[element] = 6
-        } else {
-          axisBoxes = false
-          // Per-face UV path: only named faces are drawn, still zero per-face object allocation.
-          const uvObj = authoredUv as IUVObj
-          tempSizeVec[0] = sx
-          tempSizeVec[1] = sy
-          tempSizeVec[2] = sz
-          let eMinX = Infinity
-          let eMinY = Infinity
-          let eMinZ = Infinity
-          let eMaxX = -Infinity
-          let eMaxY = -Infinity
-          let eMaxZ = -Infinity
-          let drawnFaces = 0
-          // Report rotations in UV_FACES order, as cubeFaceUvRects does; faces
-          // are drawn below in FACE_DEFINITIONS order.
-          for (let i = 0; i < UV_FACES.length; i++) {
-            const faceName = UV_FACES[i]!
-            const config = uvObj[faceName] as IUVConfig | null | undefined
-            if (!config || typeof config !== 'object') continue
-            if (uvQuarterTurns(config.uv_rotation) !== null) continue
-            diagnostics.push({
-              code: 'invalid-uv-rotation',
-              message: `UV rotation on ${bone.name ?? `bone_${cubeIndex}`} cube ${cubeIndex} ${faceName} must be a 90-degree step`,
-              bone: bone.name ?? `bone_${cubeIndex}`,
-              cube: cubeIndex,
-              face: faceName
-            })
-          }
-          for (let direction = 0; direction < 6; direction++) {
-            const faceName = FACE_DEFINITIONS[direction]!.name
-            const config = uvObj[faceName] as IUVConfig | null | undefined
-            if (!config || typeof config !== 'object') continue
-            const rotation = uvQuarterTurns(config.uv_rotation) ?? 0
-            const material =
-              typeof config.material_instance === 'string'
-                ? materialSlot(config.material_instance)
-                : 0
-            const vertexStart = vertexCount
-            const indexStart = indexCount
-            writeConfiguredFace(config, faceName, tempSizeVec, rotation, uvs, vertexStart * 2)
-            const axisOff = FACE_NORMAL_AXIS[direction]! * 3
-            const sign = FACE_NORMAL_SIGN[direction]!
-            const nx = axes[axisOff]! * sign + 0
-            const ny = axes[axisOff + 1]! * sign + 0
-            const nz = axes[axisOff + 2]! * sign + 0
-            const fcOff = direction * 4
-            let pOff = vertexStart * 3
-            for (let k = 0; k < 4; k++) {
-              const cOff = FACE_CORNER_INDICES[fcOff + k]! * 3
-              const px = cubeCorners[cOff]!
-              const py = cubeCorners[cOff + 1]!
-              const pz = cubeCorners[cOff + 2]!
-              positions[pOff] = px
-              positions[pOff + 1] = py
-              positions[pOff + 2] = pz
-              normals[pOff] = nx
-              normals[pOff + 1] = ny
-              normals[pOff + 2] = nz
-              pOff += 3
-              boneIndices[vertexStart + k] = boneIndex
-              if (px < eMinX) eMinX = px
-              if (py < eMinY) eMinY = py
-              if (pz < eMinZ) eMinZ = pz
-              if (px > eMaxX) eMaxX = px
-              if (py > eMaxY) eMaxY = py
-              if (pz > eMaxZ) eMaxZ = pz
-            }
-            vertexCount = vertexStart + 4
-            indices[indexCount++] = vertexStart
-            indices[indexCount++] = vertexStart + 2
-            indices[indexCount++] = vertexStart + 1
-            indices[indexCount++] = vertexStart + 2
-            indices[indexCount++] = vertexStart + 3
-            indices[indexCount++] = vertexStart + 1
-            const face = faces.count++
-            faces.vertexStart[face] = vertexStart
-            faces.vertexCount[face] = 4
-            faces.indexStart[face] = indexStart
-            faces.indexCount[face] = 6
-            faces.element[face] = element
-            faces.bone[face] = boneIndex
-            faces.direction[face] = direction
-            faces.uvRotation[face] = rotation
-            faces.material[face] = material
-            drawnFaces++
-          }
-          if (drawnFaces > 0) {
-            const ebOff = element * 6
-            elements.bounds[ebOff] = eMinX
-            elements.bounds[ebOff + 1] = eMinY
-            elements.bounds[ebOff + 2] = eMinZ
-            elements.bounds[ebOff + 3] = eMaxX
-            elements.bounds[ebOff + 4] = eMaxY
-            elements.bounds[ebOff + 5] = eMaxZ
-            if (eMinX < bMinX) bMinX = eMinX
-            if (eMinY < bMinY) bMinY = eMinY
-            if (eMinZ < bMinZ) bMinZ = eMinZ
-            if (eMaxX > bMaxX) bMaxX = eMaxX
-            if (eMaxY > bMaxY) bMaxY = eMaxY
-            if (eMaxZ > bMaxZ) bMaxZ = eMaxZ
-            elements.faceCount[element] = drawnFaces
-          }
         }
       }
     }

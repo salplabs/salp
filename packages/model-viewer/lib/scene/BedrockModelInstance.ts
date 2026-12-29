@@ -491,8 +491,12 @@ export class BedrockModelInstance {
     const faces = this.compiled.faces
     this.compiled.axisBoxes &&= result.data.axisBoxes
     const sourceFaces = result.data.faces
-    for (const patch of result.patches) {
-      for (const { target, source } of patch.faces) {
+    for (let element = 0; element < result.targets.length; element++) {
+      const current = result.targets[element]!
+      const layout = this.compiled.elements
+      for (let face = 0; face < layout.faceCount[current]!; face++) {
+        const target = layout.firstFace[current]! + face
+        const source = result.data.elements.firstFace[element]! + face
         const targetStart = faces.vertexStart[target]!
         const sourceStart = sourceFaces.vertexStart[source]!
         const vertexCount = faces.vertexCount[target]!
@@ -515,11 +519,11 @@ export class BedrockModelInstance {
         }
         faces.uvRotation[target] = sourceFaces.uvRotation[source]!
       }
-      if (uv) this.patchUvs(uv, patch.elementIndex)
+      if (uv) this.patchUvs(uv, current)
       for (let axis = 0; axis < 6; axis++)
-        this.compiled.elements.bounds[patch.elementIndex * 6 + axis] =
-          result.data.elements.bounds[patch.sourceElement * 6 + axis]!
-      this.geometryBounds.update(patch.elementIndex)
+        this.compiled.elements.bounds[current * 6 + axis] =
+          result.data.elements.bounds[element * 6 + axis]!
+      this.geometryBounds.update(current)
     }
     this.compiled.bounds = this.geometryBounds.bounds()
     for (const attribute of [position, normal, uv]) {
