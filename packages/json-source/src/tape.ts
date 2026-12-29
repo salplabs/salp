@@ -140,6 +140,8 @@ export class Tape {
   /** Where the text is broken, or {@link NONE}. The entries are those from before. */
   brokenFrom = NONE
   brokenTo = NONE
+  /** The first thing that is wrong with a text that cannot be read. */
+  problem = 0
   /** What owned the entries that disappeared with the last update. */
   lost = new Int32Array(16)
   lostCount = 0
@@ -561,7 +563,10 @@ export class Tape {
     let position = this.skip(0)
     if (position >= 0) position = this.readValue(position, 0, NONE, 0)
     if (position >= 0) position = this.skip(position)
-    if (position !== this.text.length) return false
+    if (position !== this.text.length) {
+      this.problem = position < 0 ? ~position : position
+      return false
+    }
     this.adopt(0, entries.count, 0, fresh.count)
     for (let at = 0; at < entries.count; at++) this.lose(entries.node[at]!)
     this.fresh = entries
@@ -587,7 +592,7 @@ export class Tape {
     }
   }
 
-  // Reading. Positions are where to go on, or -1 for text that is not JSON.
+  // Reading. Positions are where to go on, or `~position` for text that is not JSON there.
 
   private stoppedAtClose = false
 
@@ -604,9 +609,9 @@ export class Tape {
       } else if (code === 42) {
         position += 2
         while (reader.at(position) !== 42 || reader.at(position + 1) !== 47)
-          if (reader.at(position++) === -1) return -1
+          if (reader.at(position++) === -1) return ~(position - 1)
         position += 2
-      } else return -1
+      } else return ~position
     }
   }
 
@@ -623,14 +628,14 @@ export class Tape {
     let needsComma = !isFirst
     for (;;) {
       position = this.skip(position)
-      if (position < 0) return -1
+      if (position < 0) return position
       const code = reader.at(position)
       if (code === close) {
         this.stoppedAtClose = true
         return position + 1
       }
       if (needsComma) {
-        if (code !== 44) return -1
+        if (code !== 44) return ~position
         position++
         needsComma = false
         continue
@@ -642,16 +647,17 @@ export class Tape {
       if (isObject) {
         const start = position
         position = this.readString(position)
-        if (position < 0) return -1
+        if (position < 0) return position
         const inner = reader.slice(start + 1, position - 1)
         const key = this.strings.id(inner.includes('\\') ? unescapeString(inner) : inner)
         position = this.skip(position)
-        if (position < 0 || reader.at(position) !== 58) return -1
+        if (position < 0) return position
+        if (reader.at(position) !== 58) return ~position
         position = this.skip(position + 1)
-        if (position < 0) return -1
+        if (position < 0) return position
         position = this.readValue(position, position - start, key, level + 1)
       } else position = this.readValue(position, 0, NONE, level + 1)
-      if (position < 0) return -1
+      if (position < 0) return position
       needsComma = true
     }
   }
@@ -662,7 +668,7 @@ export class Tape {
     const code = reader.at(position)
     let entry: number
     if (code === 123 || code === 91) {
-      if (level > MOST_LEVELS) return -1
+      if (level > MOST_LEVELS) return ~position
       entry = fresh.push(code === 123 ? OBJECT : ARRAY, start, keyBack, key)
       position = this.readBody(code === 123, position + 1, true, level)
     } else if (code === 34) {
@@ -672,7 +678,7 @@ export class Tape {
       entry = fresh.push(LITERAL, start, keyBack, key)
       position = this.readLiteral(position)
     }
-    if (position < 0) return -1
+    if (position < 0) return position
     fresh.length[entry] = position - start
     fresh.size[entry] = fresh.count - entry
     return position
@@ -680,16 +686,17 @@ export class Tape {
 
   private readString(position: number): number {
     const { reader } = this
-    if (reader.at(position++) !== 34) return -1
+    if (reader.at(position++) !== 34) return ~(position - 1)
     for (;;) {
       const code = reader.at(position++)
       if (code === 34) return position
       if (code === 92) {
         const next = reader.at(position++)
         if (next === 117) {
-          for (let digit = 0; digit < 4; digit++) if (!isHex(reader.at(position++))) return -1
-        } else if (!isEscape(next)) return -1
-      } else if (code < 32) return -1
+          for (let digit = 0; digit < 4; digit++)
+            if (!isHex(reader.at(position++))) return ~(position - 1)
+        } else if (!isEscape(next)) return ~(position - 1)
+      } else if (code < 32) return ~(position - 1)
     }
   }
 
@@ -710,7 +717,7 @@ export class Tape {
         break
       position++
     }
-    return position > start && LITERALS.test(reader.slice(start, position)) ? position : -1
+    return position > start && LITERALS.test(reader.slice(start, position)) ? position : ~start
   }
 }
 

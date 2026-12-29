@@ -168,3 +168,17 @@ it('is the same as reading the text again after thousands of random edits', () =
   }
   expect(wasRead).toBeGreaterThan(3000)
 })
+
+it.each([
+  ['{"a":1 "b":2}', 7],
+  ['{"a" 1}', 5],
+  ['[1, tru]', 4],
+  ['{"a":"x\n"}', 7],
+  ['{"a":[1,2}', 9],
+  ['{"a":1} x', 8],
+  ['{"a":', 5],
+  ['/* open', 7],
+  ['', 0]
+])('says where %j is wrong', (source, position) => {
+  expect(open(source).tape.problem).toBe(position)
+})
