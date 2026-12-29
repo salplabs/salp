@@ -292,6 +292,41 @@ impl LineIndex {
         self.update_lines(&source[range], source.len(), start, end, inserted_len);
     }
 
+    /// A splice strictly inside an ASCII row leaves its terminator and
+    /// column mapping unchanged. Avoid joining even a giant minified line.
+    pub fn edit_ascii_row(&mut self, start: usize, end: usize, text: &str) -> bool {
+        let a = self.page_at(start);
+        let page = &self.pages[a];
+        let row = page.row(start);
+        let info = page.info(row);
+        if info.non_ascii.is_some()
+            || end >= page.start(row) + info.byte_len
+            || !text.is_ascii()
+            || text.contains('\n')
+        {
+            return false;
+        }
+        let delta = text.len().wrapping_sub(end - start);
+        if delta != 0 {
+            self.shift_row(a, row, delta, 0)
+        }
+        true
+    }
+
+    fn shift_row(&mut self, a: usize, from: usize, delta: usize, toggle_cr: usize) {
+        // The row count and sparse Unicode column are unchanged.
+        // Shift packed ends directly, preserving the other CRLF bits.
+        let directory = Arc::make_mut(&mut self.pages);
+        let ends = Arc::make_mut(&mut directory[a].ends);
+        for packed in &mut ends[from..] {
+            *packed = packed.wrapping_add(delta << 1);
+        }
+        ends[from] ^= toggle_cr;
+        for page in &mut directory[a + 1..] {
+            page.byte = page.byte.wrapping_add(delta);
+        }
+    }
+
     /// The new bytes needed for a splice, including both boundary rows.
     pub fn changed_lines(
         &self,
@@ -334,18 +369,12 @@ impl LineIndex {
                 if old.0 == new.0 && old.1 == new.1 {
                     return;
                 }
-                // The row count and sparse Unicode column are unchanged.
-                // Shift packed ends directly, preserving the other CRLF bits.
-                let delta = inserted_len.wrapping_sub(end - start);
-                let directory = Arc::make_mut(&mut self.pages);
-                let ends = Arc::make_mut(&mut directory[a].ends);
-                for packed in &mut ends[from..] {
-                    *packed = packed.wrapping_add(delta << 1);
-                }
-                ends[from] ^= old.1 ^ new.1;
-                for page in &mut directory[a + 1..] {
-                    page.byte = page.byte.wrapping_add(delta);
-                }
+                self.shift_row(
+                    a,
+                    from,
+                    inserted_len.wrapping_sub(end - start),
+                    old.1 ^ new.1,
+                );
                 return;
             }
         }
@@ -648,6 +677,10 @@ mod line_index_tests {
                         let mut edited = original.to_owned();
                         edited.replace_range(start..end, replacement);
                         check_positions(&edited, &index);
+                        let mut direct = initial.clone();
+                        if direct.edit_ascii_row(start, end, replacement) {
+                            check_positions(&edited, &direct);
+                        }
                     }
                 }
             }

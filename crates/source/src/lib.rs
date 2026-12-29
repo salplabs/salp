@@ -327,6 +327,22 @@ impl SourceInputs {
         self.update(db, path, |_, overlay| *overlay = text.map(Revision::from))
     }
 
+    /// Closing the last editor of an unsaved file ends its lifetime. Unlike
+    /// removal by a watcher, no reader needs the previous bytes in its slot.
+    pub fn close_editor<Db: ?Sized + salsa::Database>(
+        &mut self,
+        db: &mut Db,
+        path: &str,
+    ) -> SourceUpdate {
+        let update = self.set_overlay(db, path, None);
+        if update.membership {
+            let file = self.retained(path).expect("retained editor input");
+            file.set_revision(db).to("".into());
+            set_parse_base(db, file, None);
+        }
+        update
+    }
+
     /// [`Self::set_overlay`] for an editor change, with the parse of the
     /// text it replaces so the new revision's parse can splice the change.
     pub fn set_overlay_after<Db>(
@@ -912,6 +928,19 @@ mod tests {
         assert_eq!(salsa::plumbing::current_revision(&db), revision);
         assert_eq!(inputs.disk("a").unwrap().as_ptr(), backing);
         assert_eq!(file.content(&db).as_ptr(), backing);
+    }
+
+    #[test]
+    fn closing_an_unsaved_file_releases_its_backing() {
+        let mut db = Db::default();
+        let mut inputs = SourceInputs::new();
+        let source: Arc<str> = "a".repeat(8192).into();
+        let held = Arc::downgrade(&source);
+        inputs.set_overlay(&mut db, "new", Some(source));
+        let file = inputs.file("new").unwrap();
+        inputs.close_editor(&mut db, "new");
+        assert!(held.upgrade().is_none());
+        assert_eq!(inputs.retained("new"), Some(file));
     }
 
     #[test]

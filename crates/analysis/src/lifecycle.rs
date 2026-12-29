@@ -82,10 +82,12 @@ impl Analysis {
                 }
                 let next = text.replace(start..end, &replacement)?;
                 let inserted = replacement.len();
-                let rows = line_index.changed_lines(next.len(), start, end, inserted);
-                next.read(rows, |segment| {
-                    line_index.update_lines(segment, next.len(), start, end, inserted)
-                })?;
+                if !line_index.edit_ascii_row(start, end, &replacement) {
+                    let rows = line_index.changed_lines(next.len(), start, end, inserted);
+                    next.read(rows, |segment| {
+                        line_index.update_lines(segment, next.len(), start, end, inserted)
+                    })?;
+                }
                 json_index = json_index
                     .and_then(|index| index.edit_revision(&text, &next, start..end, &replacement));
                 text = next;

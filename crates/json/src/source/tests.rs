@@ -686,3 +686,39 @@ fn shifted_plain_and_escaped_keys_follow_the_new_revision() {
     let updated = index.try_apply_replace(&next, start..start, 4).unwrap();
     assert_eq!(updated.object_keys_at_offset_str(&next, at + 4), expected);
 }
+
+#[test]
+fn edits_at_many_pivots_and_undo_keep_positions_keys_and_exports() {
+    let source = format!("[{}0]", "{\"a\":\"😀\",\"b\":42},\r\n".repeat(300));
+    let mut revision = crate::Revision::from(source.as_str());
+    let mut index = JsonSourceIndex::scan(&source);
+    let mut expected = source.clone();
+    let _ = index.object_keys_at_offset_str(&expected, expected.find("42").unwrap());
+    for i in (0..100).chain((0..100).rev()) {
+        let pivot = (i * 73) % 300;
+        let start = expected.match_indices("😀").nth(pivot).unwrap().0;
+        let (range, insert) = if expected[..start].ends_with('雪') {
+            (start - 3..start, "")
+        } else {
+            (start..start, "雪")
+        };
+        let next = revision.replace(range.clone(), insert).unwrap();
+        index = index
+            .edit_revision(&revision, &next, range.clone(), insert)
+            .unwrap();
+        expected.replace_range(range, insert);
+        revision = next;
+        assert!(revision.equals(&expected));
+        assert_eq!(index.tokens().absolute().as_ref(), scan_tokens(&expected));
+        let at = expected.rfind("42").unwrap();
+        assert_eq!(
+            index.object_keys_at_offset_str(&expected, at),
+            ["a", "b"].into_iter().collect()
+        );
+    }
+    assert_eq!(expected, source);
+    assert!(matches!(
+        index.tokens().absolute(),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}

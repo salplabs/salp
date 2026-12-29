@@ -1032,7 +1032,7 @@ impl Project {
     /// Stop overlaying a closed buffer; its disk text returns immediately.
     pub(crate) fn remove_overlay(&mut self, db: &mut SalpDatabase, relative_path: &str) {
         let transformed = self.is_unbuilt_transformed(relative_path);
-        let update = self.sources.set_overlay(db, relative_path, None);
+        let update = self.sources.close_editor(db, relative_path);
         if update.changed() {
             self.note_edit(relative_path);
         }

@@ -86,6 +86,14 @@ fn main() {
     sample("read_after_burst", 1, |_| {
         assert_eq!(s.analysis().document_info(uri).unwrap().text.as_ref(), text);
     });
+    s.handle_deferred(json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":uri,"version":102},
+        "contentChanges":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":4}},"text":"x"}]}}));
+    sample("read_after_insert", 1, |_| {
+        let current = s.analysis().document_info(uri).unwrap();
+        assert_eq!(current.text.len(), text.len() + 1);
+        assert_eq!(current.text.as_bytes()[4], b'x');
+    });
     s.handle_deferred(
         json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
     );

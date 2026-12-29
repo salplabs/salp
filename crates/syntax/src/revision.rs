@@ -141,7 +141,7 @@ impl Revision {
             return None;
         }
         let len = (self.len() - range.len()).checked_add(text.len())?;
-        if len <= 4096 || range.len() > self.len() / 2 {
+        if len <= 4096 && matches!(self.0, Storage::Flat(_)) {
             return Some(
                 join(
                     len,
@@ -174,7 +174,9 @@ impl Revision {
                         start += size;
                         return;
                     }
-                    if p.bytes.len() + size <= 512 {
+                    // Do not detach a short prefix of a large allocation.
+                    // Undo can then rejoin the two original slices for free.
+                    if p.data.len() <= 512 && data.len() <= 512 && p.bytes.len() + size <= 512 {
                         let n = p.bytes.len() + size;
                         p.data = join(n, [p.text(), &data[bytes]].into_iter());
                         p.bytes = 0..n;
@@ -201,6 +203,10 @@ impl Revision {
                 if p.bytes.len() == p.data.len() {
                     return Some(p.data.clone().into());
                 }
+            }
+            // Repeated deletes must not pin a large, nearly empty allocation.
+            if len <= 4096 || next.iter().any(|piece| piece.data.len() / 2 > len) {
+                return Some(join(len, next.iter().map(Piece::text)).into());
             }
             Some(Self(Storage::Split(Arc::new(Split {
                 len,
@@ -273,6 +279,23 @@ impl PartialEq<Arc<str>> for Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn undo_rejoins_the_original_and_large_deletes_release_it() {
+        let original: Arc<str> = "abc".repeat(8192).into();
+        let weak = Arc::downgrade(&original);
+        let source = Revision::from(original);
+        let undo = source
+            .replace(1..1, "雪")
+            .unwrap()
+            .replace(1..4, "")
+            .unwrap();
+        assert!(source.same(&undo));
+        let short = undo.replace(1..18001, "").unwrap();
+        drop((source, undo));
+        assert_eq!(short.len(), 6576);
+        assert!(weak.upgrade().is_none());
+    }
+
     #[test]
     fn edits_are_independent_and_conversion_releases_old_storage() {
         let text: Arc<str> = "😀a\r\n".repeat(4096).into();
