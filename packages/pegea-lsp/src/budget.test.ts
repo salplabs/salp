@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { gzipSync } from 'node:zlib'
 import { build } from 'vite-plus'
 import { expect, it } from 'vite-plus/test'
@@ -91,7 +92,7 @@ it('preserves preselection when the largest completion key exceeds 32 bits', () 
 })
 
 // Resolve the public package names as a host would, including each package's sideEffects rules.
-it('keeps headless helpers independent of the view and client', async () => {
+async function consumer(source: string, format: 'es' | 'iife') {
   const entry = fileURLToPath(new URL('headless.ts', import.meta.url))
   const [{ output }] = (await build({
     configFile: false,
@@ -103,18 +104,28 @@ it('keeps headless helpers independent of the view and client', async () => {
           if (id === entry) return id
         },
         load(id) {
-          if (id === entry)
-            return `
-          export { createSelection, rangeTo, mapPosition } from '@salpland/pegea'
-          export { offsetOf, positionOf } from '@salpland/pegea-lsp'
-        `
+          if (id === entry) return source
         }
       }
     ],
-    build: { write: false, minify: true, lib: { entry, formats: ['es'], fileName: 'headless' } }
+    build: {
+      write: false,
+      minify: true,
+      lib: { entry, formats: [format], name: 'consumer', fileName: 'headless' }
+    }
   })) as unknown as [{ output: { code: string; exports: string[] }[] }]
   expect(output).toHaveLength(1)
-  const chunk = output[0]!
+  return output[0]!
+}
+
+it('keeps headless helpers independent of the view and client', async () => {
+  const chunk = await consumer(
+    `
+    export { createSelection, rangeTo, mapPosition } from '@salpland/pegea'
+    export { offsetOf, positionOf } from '@salpland/pegea-lsp'
+  `,
+    'es'
+  )
   expect(chunk.exports.toSorted()).toEqual([
     'createSelection',
     'mapPosition',
@@ -124,4 +135,35 @@ it('keeps headless helpers independent of the view and client', async () => {
   ])
   expect(chunk.code).not.toMatch(/navigator|window|document/)
   expect(gzipSync(chunk.code).length).toBeLessThan(1000)
+}, 60_000)
+
+// Bare imports deliberately depend on the registration modules being marked as effectful.
+// A fresh realm has no navigator, window or document, even on Node versions with navigator.
+it('retains shared colors, mark styles and read-only commands without a browser', async () => {
+  const chunk = await consumer(
+    `
+    import '@salpland/pegea/extensions/selectionMatches'
+    import './diagnostics'
+    import './links'
+    import './local'
+    import './snippet'
+    import { defineColor, defineMark, editorCommands, runCommand } from '@salpland/pegea'
+
+    const next = defineColor('test-color')
+    export const missing = ['background', 'bracket-pair', 'error', 'hint', 'link',
+      'same-text', 'field', 'field-active'].filter(name => defineColor(name) >= next)
+    export const marks = defineMark({ paint: next, place: 'text' })
+    export const edited = runCommand({ options: { readOnly: true } }, editorCommands.undo)
+  `,
+    'iife'
+  )
+  const result = runInNewContext(chunk.code + '\nconsumer') as {
+    missing: string[]
+    marks: number
+    edited: boolean
+  }
+  expect(result.missing).toEqual([])
+  // Five diagnostic styles, one link, two local features, two snippet fields and one selection match.
+  expect(result.marks).toBe(11)
+  expect(result.edited).toBe(false)
 }, 60_000)

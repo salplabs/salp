@@ -69,6 +69,10 @@ function bootChunkPreloads(): Plugin {
   }
 }
 
+const binaryResource = /\/workbench\/resources\/binaryResource\.ts$/
+const pegeaText = /\/packages\/pegea\/src\/model\/(document|selection)\.ts$/
+const pegeaView = /\/packages\/pegea\/src\/(view\/editorView|model\/editorModel)\.ts$/
+
 const buildReport = process.env.SALP_BUILD_REPORT === '1'
 // Set by apps/desktop/scripts/build-frontend.mjs for the bundle embedded in Tauri.
 const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
@@ -96,9 +100,12 @@ export default defineConfig(({ mode, command }) => ({
           for (const id of chunk.moduleIds) {
             if (
               !desktopBuild &&
-              /\/packages\/pegea\/src\/(text|view|extensions\/diff)\//.test(id)
+              (/\/packages\/pegea\/src\/(text|view|extensions\/diff)\//.test(id) ||
+                pegeaText.test(id) ||
+                pegeaView.test(id) ||
+                binaryResource.test(id))
             ) {
-              if (shared.has(id)) this.error('Duplicate Pegea module in web build: ' + id)
+              if (shared.has(id)) this.error('Duplicate shared module in web build: ' + id)
               shared.add(id)
             }
             if (id.includes('/node_modules/three/'))
@@ -205,7 +212,7 @@ export default defineConfig(({ mode, command }) => ({
                   // Share the binary adapter across lazy previews without moving its dependencies.
                   {
                     name: 'binaryResource',
-                    test: /\/workbench\/resources\/binaryResource\.ts$/,
+                    test: binaryResource,
                     includeDependenciesRecursively: false,
                     priority: 1
                   },
@@ -213,12 +220,12 @@ export default defineConfig(({ mode, command }) => ({
                   // directly so inlining never duplicates the text tree or the palette.
                   {
                     name: 'pegeaText',
-                    test: /\/packages\/pegea\/src\/model\/(document|selection)\.ts$/,
+                    test: pegeaText,
                     priority: 3
                   },
                   {
                     name: 'pegeaView',
-                    test: /\/packages\/pegea\/src\/(view\/editorView|model\/editorModel)\.ts$/,
+                    test: pegeaView,
                     priority: 2
                   }
                 ]),
