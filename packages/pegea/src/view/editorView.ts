@@ -1,4 +1,4 @@
-import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
+import { FADED, INVALID, PLAIN } from '../language/tokens'
 import { LineLayout } from '../layout/lineLayout'
 import { wrapLine, type Breaks } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
@@ -775,14 +775,20 @@ export class EditorView {
 
   /** Folds everything that is not inside of something else. */
   foldAll(): void {
-    const { text } = this.model
-    for (let line = 0; line < text.lines; line++) {
-      const hidden = this.layout.hiddenBelow(line) || this.foldableBelow(line)
-      if (!hidden) continue
-      this.layout.fold(line, hidden)
-      this.keepCaretsVisible(line, hidden)
+    const { layout, model } = this
+    let isChanged = false
+    for (let line = 0; line < model.text.lines; line++) {
+      let hidden = layout.hiddenBelow(line)
+      if (!hidden) {
+        hidden = this.foldableBelow(line)
+        if (!hidden) continue
+        layout.fold(line, hidden)
+        this.keepCaretsVisible(line, hidden)
+        isChanged = true
+      }
       line += hidden
     }
+    if (!isChanged) return
     this.options.onFold?.(-1, true)
     this.rows.isOutdated = true
     this.requestRender()
@@ -804,6 +810,7 @@ export class EditorView {
   }
 
   unfoldAll(): void {
+    if (!this.layout.isFolded) return
     this.layout.unfoldAll()
     this.options.onFold?.(-1, false)
     this.rows.isOutdated = true
@@ -858,21 +865,20 @@ export class EditorView {
     return this.rows.containing(line, position - text.lineStart(line))
   }
 
-  private nodeAt({ nodes, painted }: Row, offset: number): Node | null {
-    if (nodes.length === 1) {
-      this.domOffset = offset
-      return nodes[0]!
-    }
-    let from = 0
-    for (let index = 0; index < painted.length; index++) {
-      const to = runEnd(painted.data[index]!)
-      if (offset <= to) {
-        this.domOffset = offset - from
-        return nodes[index]!
+  /** Goes by the texts in the DOM, because an IME changes them before the row is painted again. */
+  private nodeAt({ nodes, element }: Row, offset: number): Node {
+    for (const node of nodes) {
+      if (offset <= node.length) {
+        this.domOffset = offset
+        return node
       }
-      from = to
+      offset -= node.length
     }
-    return null
+    // The browser put the text into a node of its own.
+    let last: Node = element
+    while (last.lastChild) last = last.lastChild
+    this.domOffset = Math.min(offset, last.nodeValue?.length ?? 0)
+    return last
   }
 
   positionFromDom(node: Node, offset: number): number | null {
@@ -1534,7 +1540,7 @@ export class EditorView {
       if (end < start) continue
       if (row.isJoined && end > start) {
         const range = this.shapedRange(row, start - row.from)
-        range.setEnd(this.nodeAt(row, end - row.from)!, this.domOffset)
+        range.setEnd(this.nodeAt(row, end - row.from), this.domOffset)
         const left = this.content.getBoundingClientRect().left
         for (const rect of range.getClientRects())
           if (rect.width) boxes.place(paint, rect.left - left, row.top + offset, rect.width, height)
@@ -1832,12 +1838,9 @@ export class EditorView {
       )
     if (!row.measurable && offset) {
       const range = document.createRange()
-      const node = this.nodeAt(row, offset)
-      if (node) {
-        range.setStart(row.element, 0)
-        range.setEnd(node, this.domOffset)
-        return row.left + range.getBoundingClientRect().width
-      }
+      range.setStart(row.element, 0)
+      range.setEnd(this.nodeAt(row, offset), this.domOffset)
+      return row.left + range.getBoundingClientRect().width
     }
     const column = row.columnOf(offset, this.tabSize, behind)
     return start + column * this.charWidth - this.horizontal.base
@@ -1845,7 +1848,7 @@ export class EditorView {
 
   private shapedRange(row: Row, offset: number) {
     const range = document.createRange()
-    range.setStart(this.nodeAt(row, offset)!, this.domOffset)
+    range.setStart(this.nodeAt(row, offset), this.domOffset)
     return range
   }
 

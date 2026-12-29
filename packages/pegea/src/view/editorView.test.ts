@@ -582,6 +582,22 @@ it('reports explicit fold operations without announcing restoration or typing', 
   view.dispose()
 })
 
+it('only reports that everything is folded if something changed', () => {
+  const onFold = vi.fn()
+  const { view } = create('{\n  1\n}', { onFold })
+  view.unfoldAll()
+  expect(onFold).not.toHaveBeenCalled()
+  view.foldAll()
+  view.foldAll()
+  view.unfoldAll()
+  view.unfoldAll()
+  expect(onFold.mock.calls).toEqual([
+    [-1, true],
+    [-1, false]
+  ])
+  view.dispose()
+})
+
 it('inserts one indented line per distinct caret line in one undo step', () => {
   const { view, model } = create('{\n  a\n}', { indentUnit: '  ' })
   const selection = {
