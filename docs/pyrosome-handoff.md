@@ -23,6 +23,225 @@ Write TypeScript with the same discipline as native systems code, obsessing over
 - **Relentless allocation & footprint reduction:** Eliminate steady-state per-frame and per-edit allocations; minimize CPU heap, typed arrays, GPU residency and shipped bytes.
 - **Measure the whole interaction:** Profile before changing layouts, verify pixel/numeric parity and memory after every change, and never claim 120 Hz or Bedrock fidelity without real hardware and reference evidence. Finish cleanly — do not stop early or leave Three.js behind.
 
+## Second pass on #114
+
+Compare merged main (`bbc8e7c`), the first draft (`37df38f`) and the follow-up. The earlier section below is historical. The measurements here ran under a shared exclusive benchmark lock. Do not combine them with earlier overlapping measurements from other projects.
+
+### What changed
+
+- The compiler now proves finite f32 positions for complete axis boxes while it knows the extrema. That removes a scan over 7.2 million position and normal components on the first edit of 50,000 cubes. An overflow or unsupported shape still takes the validated path. A sparse cube edit copies its contiguous quad run and records a dirty range for each changed column.
+- The arena scans distances in active order. Insertion repair keeps the distance and active index of the last sorted particle. Inserting a particle earlier in the order leaves that tail unchanged. This avoids rereading an adjacent particle for every ordered pair. Tie order, the shift budget and the nonfinite fallback remain. The UV compiler stores one program or folded value per lane and proves flipbook geometry invariance once. The emitter and runtime use native private fields except for the ordering hook used by the manual reference probe. Consumers must use the runtime objects themselves and their public API. Reflecting private state or invoking methods through an unbranded proxy will no longer work.
+- Uniform emitters can feed the draw directly. A rotation, size, tint and UV rectangle occupy 14 floats once per batch. Only sorted XYZ follows. The emitter verifies rotation, size and color across active slots when UVs are constant and there are at least 32 particles. Other cases still evaluate the full stream. General colors, rotations, signed sizes, UVs and Molang assignments retain their semantics. Reading the mutable `.data` array materializes 17 floats per particle and keeps the emitter in that layout for the rest of that batch's life. Changing layout can retain both buffers. Camera fitting, Actions and agent captures now read bounds from either layout. One projected rectangle suffices for all centres in a uniform stream.
+- Both WebGPU pipeline setup and WGSL interfaces share the resource order, varying locations, vertex entry and fragment signature. GL still compiles its own programs. Box UV projection uses opposite corners because the basis is a signed axis permutation.
+
+### Distribution and shipping builds
+
+Independent default-gzip totals for Pyrosome and scene are 45,096 → 45,034 → **44,599** bytes (100,661 raw on the last build). This misses 32,000 by 12,599. Pyrosome alone is 36,480 bytes. The historical grouped result is 39,926. The independent guard now requires less than 44,625. Scene accounts for 8,119, WebGPU world 3,385, WebGPU entity 3,095, material 3,092, GL world 3,080 and GL entity 2,758. The shared program chunk grew to 2,256. All entry points and fallback chunks count.
+
+The complete Actions script is 1,311,883 → 1,311,305 → 1,298,495 bytes raw and 393,429 → 394,273 → 393,328 bytes with default gzip. The first draft's 844-byte loss is recovered. In the IDE the largest changes against main include +986 gzip bytes in the shared program chunk, −807 in GL world, −482 in a shared source chunk, −376 in block icons and −353 in the geometry worker. All lazy JavaScript counts, without changing production grouping. Each build used the same 72,492-byte release Molang compiler.
+
+The 242 release IDE JS files together use 8,187,800 → 8,181,150 → 8,166,470 bytes raw or 2,711,500 → 2,711,180 → 2,709,849 bytes individually gzipped at level 9. The four WASM files were unchanged at 71,236,608 raw and 16,421,097 gzip bytes. JS saves 1,651 bytes against main and 1,331 against the first draft. This misses the requested 30 kB reduction. The last sort change consumed 68 gzip bytes in the IDE and 40 in Actions.
+
+### Paired full frames
+
+Each comparison ran three alternating pairs plus three baseline/baseline control pairs in fresh browsers. The first 6× main group timed out on a control. The display changed power state during that group and during one warm Studio repeat. Both groups were rerun in full and the affected runs were excluded. A desktop group also restarted after a browser timeout. The same browser harness and generated assets ran on each side. Each case measures 25 frames after warm-up. CPU and GPU cells show the median across runs of each run's median, p95 and maximum in milliseconds. Noise is the largest absolute difference in control p95. Open includes the first submission. The second Studio case reopens in the same page. GPU uses WebGPU pass timestamps or GL elapsed queries. GL adds two context timings for combined, including potential driver waits. Checks include exact initial and final hashes. A pass does not imply the interaction targets.
+
+The original particles and combined cases write mutable 17-float records. Additional burst and combinedBurst cases use the same positions, animation, colors, sorting, texture and draws. These producers know all 14 fixed values up front. On prior versions they write the same values through the old layout. Results for that direct writer exclude the emitter's uniformity proof and Molang simulation. Separate runtime probes below exercise those costs. Both particle representations must stay under the existing upload and sort limits.
+
+### Compared with merged main
+
+Desktop
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu studio:50000 | 60.805 / 59.875 | 0.96/1.35/1.385 | 1.07/1.5/1.65 | 0.35 | 3.277/3.473/3.473 | 2.884/2.949/2.949 | 0.197 | pass |
+| gpu studioWarm:50000 | 59.755 / 51.84 | 1.095/1.39/1.425 | 1.02/1.43/1.65 | 0.12 | 3.211/3.408/3.473 | 2.818/2.884/2.949 | 0.131 | pass |
+| gpu model:50000 | 64.82 / 55.06 | 1.08/1.62/1.855 | 0.775/1.175/1.285 | 0.29 | 1.835/2.228/2.228 | 1.638/1.638/1.704 | 0.196 | pass |
+| gl studio:50000 | 58.445 / 52.155 | 0.675/0.905/0.96 | 0.57/0.805/0.83 | 0.47 | 2.907/3.103/3.107 | 2.536/2.586/2.625 | 0.318 | pass |
+| gl studioWarm:50000 | 65.83 / 53.775 | 0.64/0.97/1.14 | 0.55/1.025/1.03 | 0.68 | 2.723/3.012/3.097 | 2.526/2.589/2.619 | 0.619 | pass |
+| gl model:50000 | 68.885 / 51.085 | 1.245/1.655/1.7 | 0.97/1.165/1.24 | 0.29 | 3.042/3.203/3.285 | 2.556/2.61/2.625 | 0.148 | pass |
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu particles:50000 | 16.93 / 20.24 | 3.545/4.19/4.395 | 2.89/3.405/3.46 | 2.37 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gpu burst:50000 | 13.185 / 8.285 | 3.8/4.235/4.24 | 1.995/3.055/3.435 | 2.7 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gpu combined:50000 | 75.3 / 75.2 | 4.525/5.175/5.465 | 3.74/4.345/4.525 | 3.385 | 5.112/5.308/5.439 | 4.915/5.046/5.112 | 0.524 | pass |
+| gpu combinedBurst:50000 | 56.595 / 46.98 | 4.53/5.055/5.39 | 2.995/3.395/3.755 | 3.215 | 5.046/5.374/6.357 | 4.915/5.046/5.112 | 1.442 | pass |
+| gl particles:50000 | 14.435 / 16.975 | 2.67/3.11/3.185 | 2.445/2.76/2.87 | 0.335 | 0.696/0.919/0.964 | 0.733/0.769/0.778 | 0.053 | pass |
+| gl burst:50000 | 12.41 / 12.51 | 2.28/3.71/3.755 | 1.895/2.365/2.435 | 0.715 | 0.68/0.893/0.936 | 0.704/0.749/0.758 | 0.199 | pass |
+| gl combined:50000 | 80.605 / 75.125 | 3.035/3.765/3.93 | 3.18/3.725/3.725 | 0.615 | 8.356/13.439/14.195 | 10.555/12.95/13.795 | 1.171 | pass |
+| gl combinedBurst:50000 | 67.75 / 55.38 | 1.73/3.66/3.84 | 2.575/2.935/2.955 | 1.375 | 8.352/13.012/13.05 | 10.861/14.027/14.775 | 0.759 | pass |
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu world:524288 | 8.905 / 8.625 | 0.29/0.43/0.45 | 0.295/0.355/0.365 | 0.07 | 5.374/5.505/5.636 | 5.374/5.439/5.702 | 0.066 | pass |
+| gpu voxel:262144 | 6.995 / 6.845 | 0.235/0.315/0.34 | 0.255/0.335/0.34 | 0.015 | 2.228/2.294/2.294 | 2.228/2.294/2.294 | 0.065 | pass |
+| gpu sparse:50000 | 72.57 / 69.345 | 0.19/0.32/0.36 | 0.205/0.39/0.48 | 0.23 | 1.966/2.163/2.294 | 1.638/1.638/1.704 | 0.459 | pass |
+| gpu worker:50000 | 53.87 / 48.395 | 1.445/1.785/1.84 | 1.33/1.72/1.72 | 0.205 | 2.097/2.163/2.228 | 1.638/1.704/1.704 | 0.066 | pass |
+| gl world:524288 | 13.63 / 12.6 | 0.405/0.465/0.485 | 0.4/0.5/0.51 | 0.24 | 5.905/5.976/6.007 | 5.859/5.989/5.992 | 0.043 | pass |
+| gl voxel:262144 | 15.07 / 13.775 | 0.27/0.325/0.35 | 0.27/0.355/0.425 | 0.055 | 2.191/2.211/2.216 | 2.159/2.176/2.189 | 0.022 | pass |
+| gl sparse:50000 | 71.325 / 64.79 | 0.195/0.29/0.31 | 0.205/0.35/0.355 | 0.13 | 2.818/2.909/2.975 | 2.361/2.41/2.737 | 0.056 | pass |
+| gl worker:50000 | 57.625 / 53.78 | 1.31/1.68/1.82 | 1.38/1.615/1.66 | 0.335 | 3.029/3.104/3.121 | 2.603/2.636/2.648 | 0.033 | pass |
+
+6× CPU slowdown
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu particles:50000 | 64.305 / 68.12 | 7.785/8.26/8.82 | 5.5/5.845/6.255 | 1.455 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | blend sort |
+| gpu burst:50000 | 47.005 / 25.255 | 7.625/8.05/8.125 | 4.025/4.355/4.67 | 0.505 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gpu combined:50000 | 287.675 / 249.355 | 8.88/9.425/9.995 | 6.505/7.06/7.24 | 1.66 | 4.719/4.784/4.85 | 4.719/4.784/4.85 | 0.066 | controller evaluation |
+| gpu combinedBurst:50000 | 239.515 / 193.07 | 8.92/9.945/9.945 | 4.845/5.33/5.535 | 1.23 | 4.719/4.85/4.85 | 4.719/4.784/4.784 | 0.131 | pass |
+| gl particles:50000 | 48.235 / 57.23 | 4.09/4.445/4.645 | 4.635/5.235/5.345 | 0.65 | 0.645/0.658/0.663 | 0.645/0.661/0.666 | 0.008 | cpu |
+| gl burst:50000 | 39.16 / 30.78 | 3.82/4.385/4.505 | 3.155/3.68/3.845 | 0.26 | 0.647/0.661/0.665 | 0.645/0.66/0.667 | 0.004 | pass |
+| gl combined:50000 | 272.355 / 253.18 | 4.99/5.72/5.85 | 5.84/6.27/6.5 | 0.415 | 8.16/12.484/12.826 | 10.582/14.463/14.51 | 1.151 | gpu |
+| gl combinedBurst:50000 | 253.555 / 203.13 | 4.92/5.605/5.925 | 4.05/4.655/4.87 | 1.12 | 9.604/12.901/13.017 | 10.079/12.154/12.99 | 1.003 | pass |
+
+### Compared with the first draft
+
+Desktop
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu studio:50000 | 58.74 / 56.9 | 1.085/1.47/1.515 | 1.285/1.7/1.765 | 0.11 | 2.884/2.949/2.949 | 2.884/2.949/3.015 | 0 | pass |
+| gpu studioWarm:50000 | 55.885 / 53.14 | 1.045/1.33/1.405 | 1.535/1.82/1.935 | 0.37 | 2.818/2.884/2.949 | 2.884/2.949/3.015 | 0.066 | cpu |
+| gpu model:50000 | 43.185 / 55.18 | 1.36/2.065/2.065 | 1.03/2.18/2.285 | 0.345 | 1.638/1.704/1.769 | 1.638/1.704/1.704 | 0.066 | pass |
+| gl studio:50000 | 59.255 / 53.155 | 1.08/1.29/1.36 | 1.03/1.435/1.545 | 0.485 | 2.554/2.598/2.599 | 2.559/2.619/2.622 | 0.056 | pass |
+| gl studioWarm:50000 | 53.82 / 51.045 | 1.06/1.37/1.405 | 1.21/1.475/1.62 | 0.3 | 2.563/2.598/2.604 | 2.554/2.622/2.625 | 0.032 | pass |
+| gl model:50000 | 57.7 / 56.775 | 1.255/1.485/1.535 | 1.17/1.625/1.715 | 0.31 | 2.563/2.606/2.613 | 2.569/2.616/2.628 | 0.046 | pass |
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu particles:50000 | 19.775 / 20.36 | 2.93/4.665/5.145 | 3.295/4.58/5.645 | 1.73 | 0.59/0.655/0.655 | 0.655/0.655/0.655 | 0 | pass |
+| gpu burst:50000 | 12.17 / 7.5 | 4.18/5.535/6.34 | 3.59/5.425/5.54 | 4.055 | 0.655/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gpu combined:50000 | 67.2 / 55.56 | 4.575/5.07/5.295 | 4.59/5.24/5.25 | 2.335 | 4.85/5.046/5.112 | 4.915/5.112/5.243 | 0.066 | pass |
+| gpu combinedBurst:50000 | 53.815 / 46.285 | 4.52/5.055/5.185 | 4.345/4.685/4.8 | 3.61 | 4.915/5.112/5.177 | 4.915/5.046/5.177 | 0.328 | pass |
+| gl particles:50000 | 15.82 / 15.815 | 3.28/6.39/6.685 | 4.175/5.955/6.395 | 5.365 | 0.734/0.763/0.786 | 0.729/0.759/0.767 | 0.091 | pass |
+| gl burst:50000 | 17.33 / 11.625 | 4.86/6.215/7.01 | 4.74/5.045/5.09 | 1.605 | 0.729/0.768/0.775 | 0.732/0.75/0.76 | 0.026 | pass |
+| gl combined:50000 | 69.22 / 70.69 | 3.72/4.105/4.13 | 3.805/4.235/4.405 | 2.21 | 11.101/12.925/14.702 | 10.91/12.653/14.625 | 1.62 | pass |
+| gl combinedBurst:50000 | 61.83 / 52.985 | 3.77/4.335/4.415 | 1.525/4.035/4.07 | 3.09 | 11.122/13.236/14.544 | 10.849/14.022/14.843 | 2.534 | pass |
+
+6× CPU slowdown
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu particles:50000 | 70.42 / 69.115 | 6.07/6.98/7.085 | 5.495/5.91/6.04 | 0.78 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gpu burst:50000 | 45.56 / 25.62 | 6.225/7.065/7.095 | 4.08/4.58/5.305 | 0.47 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | blend sort |
+| gpu combined:50000 | 274.755 / 249.095 | 7.095/7.615/7.655 | 6.605/6.99/7.25 | 0.32 | 4.719/4.784/4.784 | 4.719/4.784/4.784 | 0 | pass |
+| gpu combinedBurst:50000 | 224.57 / 189.665 | 7.04/7.725/7.84 | 4.86/5.51/5.525 | 1 | 4.719/4.784/4.784 | 4.719/4.784/4.784 | 0 | pass |
+| gl particles:50000 | 57.785 / 56.45 | 5.555/5.87/5.955 | 4.775/5.12/5.34 | 0.63 | 0.644/0.658/0.659 | 0.643/0.658/0.663 | 0.004 | blend sort |
+| gl burst:50000 | 45.52 / 29.37 | 5.465/5.79/6.1 | 3.465/3.83/3.865 | 0.425 | 0.646/0.662/0.663 | 0.644/0.658/0.664 | 0.003 | blend sort |
+| gl combined:50000 | 273.035 / 250.835 | 6.43/7.225/8.245 | 5.765/6.71/6.72 | 0.81 | 10.426/12.231/12.938 | 10.432/13.041/14.533 | 2.371 | pass |
+| gl combinedBurst:50000 | 239.2 / 204.765 | 6.46/7.065/7.285 | 4.185/4.66/4.7 | 0.805 | 10.522/14.448/14.506 | 10.307/13.009/14.465 | 1.633 | pass |
+
+### Editor and particle costs
+
+On the first Studio edit, the medians on main and the follow-up were 7.345 → 1.835 ms for WebGPU and 7.090 → 1.985 ms for GL. The largest control spreads were 2.010 and 0.195 ms. Warm edits were 6.895 → 1.190 and 7.220 → 1.175. The three-pass model's first edits were 11.450 → 1.835 and 10.265 → 1.750 ms. These are CPU edit timings within the initial frame. They exclude presentation and do not establish end-to-end input latency. We now check the initial Studio edit against 4 ms and live direct burst backing storage against 3 MB, in addition to the prior storage, upload and sort checks.
+
+Before retaining the sorted tail, on a throttled browser the mutable GL stream's particle submission p95 rose from 1.350 to 2.425 ms. The direct burst instead went from 1.185 to 0.030. The direct GL complete-frame changes against main were within the measured control spread. On WebGPU particle submission went from 4.760 to 3.140 for mutable and 4.975 to 1.625 for direct. With 6× slowdown the mutable/direct sort p95 was 3.420/3.295 on WebGPU and 3.165/3.155 on GL. All four estimates exceeded the 3 ms limit. These are individual phase percentiles, which need not add to a frame percentile.
+
+For the actual emitter, run `bench/renderOrder.probe.test.mjs` with `SALP_PARTICLE_PROBE_MODE=candidate` and a unique `SALP_PARTICLE_PROBE_OUTPUT` in each tree. This selects each checkout's production sort. The probe's baseline mode injects an older comparison sort instead. Three fresh pairs alternated main and follow-up. Every final interleaved record digest and count matched. Values below are medians across runs of median and maximum milliseconds per synchronous frame, sampled in 15 blocks of 10 or 40 frames. There is no GPU submission in this probe.
+
+| Particles | Motion | Main median / max | Follow-up median / max |
+|---:|---|---:|---:|
+| 16 | coherent | 0.0028/0.0035 | 0.0028/0.0034 |
+| 16 | camera-jump | 0.0026/0.0029 | 0.0027/0.003 |
+| 16 | churn | 0.0027/0.0061 | 0.0028/0.006 |
+| 1000 | coherent | 0.0641/0.0717 | 0.057/0.097 |
+| 1000 | camera-jump | 0.0751/0.0788 | 0.0671/0.0709 |
+| 1000 | churn | 0.0819/0.0924 | 0.074/0.0877 |
+| 5000 | coherent | 0.3389/0.3443 | 0.2838/0.2863 |
+| 5000 | camera-jump | 0.3478/0.3528 | 0.2957/0.2979 |
+| 5000 | churn | 0.3497/0.3754 | 0.3012/0.3258 |
+
+A focused comparison after retaining the exact tail ran 30 frames per case against main, three pairs with matching controls, at 6× CPU slowdown. The four sort p95 medians were 2.840 and 2.875 ms on WebGPU, 2.970 and 2.890 ms on GL. The individual sort checks all passed in this run. The separate 25-frame groups above include the combined scenes too. The mutable GL CPU failure persists despite the sort improvement.
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu particles:50000 | 64.355 / 68.275 | 7.745/8.44/8.71 | 5.42/5.935/6 | 0.98 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gpu burst:50000 | 47.505 / 25.81 | 7.71/8.19/8.29 | 3.99/4.395/4.515 | 0.63 | 0.59/0.655/0.655 | 0.59/0.655/0.655 | 0 | pass |
+| gl particles:50000 | 51.43 / 55.49 | 3.875/4.395/4.575 | 4.515/5.195/5.72 | 0.195 | 0.644/0.66/0.666 | 0.644/0.656/0.664 | 0.006 | cpu |
+| gl burst:50000 | 39.92 / 28.44 | 4.07/4.415/4.445 | 3.14/3.565/3.645 | 0.49 | 0.643/0.666/0.666 | 0.642/0.659/0.667 | 0.009 | pass |
+
+Across the 25-frame runs the sort guard was less consistent. Against the first draft, median sort p95 for mutable/direct was 3.440/3.505 → 2.865/3.090 ms on WebGPU and 3.480/3.555 → 3.040/3.075 on GL. The guard checks every run. Only mutable WebGPU stayed below 3 ms throughout. At 6× the GL direct producer improved full-frame CPU p95 from 5.790 to 3.830 ms against the draft, and from 7.065 to 4.660 combined. For the untracked mutable stream, GL improved over the draft but still paid for validation versus main.
+
+
+Against main the final 25-frame throttled sort p95 medians were 3.085 → 2.990 and 3.295 → 2.950 for WebGPU mutable and direct. On GL they were 3.435 → 2.900 and 3.610 → 2.520. WebGPU mutable saw an individual run exceed the budget. The GL mutable submission p95 rose from 1.390 to 2.435 ms. Direct submission instead went from 1.030 to 1.005. Direct GL particle CPU improved beyond the control spread (4.385 → 3.680 ms with 0.260 ms noise), while combined CPU was within the control spread. The mutable GL CPU particle and combined GPU comparisons failed. One WebGPU combined run exceeded the 0.5 ms controller guard with 0.520 ms. No thresholds were raised.
+
+### Combined GL follow-up
+
+Before the last sort change, with the original stream the desktop GL combined GPU p95 rose from 13.628 to 14.592 ms with 0.509 ms control spread. The GL-only repeat below used 36 frames per case and three new pairs against main. Combined again moved in the wrong direction, by 1.379 ms against 0.802 ms control spread. The comparison guard requires every pair to regress and did not trip. The direct stream's difference changed sign in the repeat. Neither case reached 6 ms. In the first desktop comparison the separate entity and terrain p95 values for the original stream were 7.340 → 7.102 and 7.670 → 7.496 ms. Those percentiles occur on different frames. Elapsed queries span the two contexts and can include waiting for commands. No timer was moved to exclude this work.
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gl combined:50000 | 69.85 / 63.93 | 3.165/3.77/3.795 | 3.435/3.88/3.965 | 0.29 | 8.585/13.138/13.195 | 10.837/14.517/15.037 | 0.802 | pass |
+| gl combinedBurst:50000 | 56.86 / 47.295 | 3.24/3.77/3.95 | 3.44/3.95/4.29 | 0.215 | 8.853/13.495/13.785 | 10.588/13.146/14.607 | 1.05 | pass |
+| gl particles:50000 | 12.195 / 15.24 | 4.76/5.265/5.88 | 5.195/6.305/6.5 | 0.595 | 0.898/0.966/0.984 | 0.731/0.746/0.752 | 0.054 | pass |
+| gl burst:50000 | 15.01 / 11.71 | 5.125/5.99/6.1 | 4.765/5.655/5.675 | 0.74 | 0.897/0.96/0.966 | 0.734/0.765/0.775 | 0.018 | pass |
+
+
+With the final sort change the 25-frame desktop comparison recorded 13.439 → 12.950 ms on GL for mutable and 13.012 → 14.027 ms for direct. WebGPU recorded 5.308 → 5.046 and 5.374 → 5.046. The mixed signs and control spreads do not establish an overall combined GPU improvement. The original GL workload still needs more than twice the GPU target. Standalone 524,288-quad streaming recorded 5.989 ms GL and 5.439 ms WebGPU p95. The model alone recorded 2.610 and 1.638 ms. These are separate workloads with different view counts, not a decomposition of the combined frame.
+
+### Warm Studio repeat against the first draft
+
+The first comparison with the draft failed the warm WebGPU CPU guard (1.330 → 1.820 ms, 0.370 ms control spread). A fresh 36-frame, three-pair WebGPU comparison did not reproduce it. This is noisy and does not establish a steady-state CPU gain. The initial edit in the first draft comparison went from 5.000 to 1.835 ms on WebGPU and 6.065 to 2.930 ms on GL. Warm first edits went from 4.515 to 1.185 ms on both.
+
+| Case | Open before / after | CPU before | CPU after | Noise | GPU before | GPU after | Noise | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| gpu studio:50000 | 57.91 / 57.015 | 1.21/1.53/1.55 | 1.175/1.535/1.57 | 0.105 | 2.884/2.949/2.949 | 2.884/2.949/2.949 | 0.066 | pass |
+| gpu studioWarm:50000 | 55.015 / 51.765 | 1.24/1.75/1.765 | 1.185/1.405/1.63 | 1.275 | 2.884/2.949/2.949 | 2.884/2.949/2.949 | 0.131 | pass |
+| gpu model:50000 | 57.92 / 44.635 | 0.89/1.215/1.3 | 0.77/1.29/1.36 | 0.735 | 1.638/1.704/1.769 | 1.638/1.704/1.769 | 0 | pass |
+
+### Memory during desktop comparisons with main
+
+Each pair is JS heap / backing storage above the pre-case reading in decimal MB. Peak is the largest sample for each counter, live and closed follow forced GC. Negative deltas can occur when the browser releases earlier allocations. Allocation samples are bytes per frame including the harness. They are estimates. Neither JS heap nor backing storage measures driver memory. The 50,000-cube Studio test counts 6,449,144 bytes of geometry and pose storage against 48,049,000 on main. The three-pass model uses 6,513,928. The 32-way bounds index adds 77,520 bytes instead of 3,195,728. For four 12,500-particle batches the compact stream writes 600,480 bytes on WebGPU and 600,224 on GL, previously 1,800,384 and 3,400,000.
+
+| Case | Peak before | Peak after | Live before | Live after | Closed before | Closed after | Alloc before | Alloc after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| gpu studio:50000 | 15.846/75.522 | 15.84/69.204 | 12.588/71.723 | 12.592/65.405 | 0.841/0.004 | 0.837/0.004 | 57825 | 55757 |
+| gpu studioWarm:50000 | 15.02/75.518 | 14.897/69.2 | 11.838/71.719 | 11.834/65.401 | 0.043/0.0 | 0.035/0.0 | 49541 | 50851 |
+| gpu model:50000 | 14.966/76.256 | 14.652/69.905 | 9.531/71.695 | 9.547/65.345 | -0.309/-0.584 | -0.313/-0.584 | 62443 | 63299 |
+| gl studio:50000 | 15.069/75.453 | 15.049/65.446 | 12.394/71.721 | 12.396/65.4 | 0.659/0.003 | 0.654/0.0 | 62016 | 55779 |
+| gl studioWarm:50000 | 14.385/75.45 | 14.309/65.445 | 11.819/71.718 | 11.819/65.4 | 0.039/0.0 | 0.034/0.0 | 49876 | 50533 |
+| gl model:50000 | 14.136/76.08 | 17.768/69.794 | 10.017/72.278 | 10.029/65.928 | 0.176/-0.0 | 0.17/0.0 | 58732 | 62394 |
+| gpu particles:50000 | 2.876/11.002 | 3.312/9.602 | 1.787/7.315 | 1.79/5.915 | 0.331/0.001 | 0.334/0.001 | 13115 | 13444 |
+| gpu burst:50000 | 2.848/11.0 | 3.107/6.2 | 1.482/7.314 | 1.479/2.514 | 0.033/0.0 | 0.037/0.0 | 9510 | 8197 |
+| gpu combined:50000 | 16.723/87.344 | 14.946/79.593 | 10.459/79.779 | 10.468/72.029 | 0.626/0.097 | 0.23/-0.583 | 68060 | 70385 |
+| gpu combinedBurst:50000 | 14.215/87.103 | 13.188/75.948 | 9.909/79.682 | 9.899/68.532 | 0.053/0.0 | 0.039/0.0 | 51524 | 52481 |
+| gl particles:50000 | 4.632/9.203 | 2.3/9.6 | 1.693/5.516 | 1.703/5.914 | 0.244/0.003 | 0.244/0.0 | 10821 | 9509 |
+| gl burst:50000 | 2.166/9.2 | 2.039/2.514 | 1.472/5.513 | 1.477/2.514 | 0.032/0.0 | 0.035/0.0 | 7870 | 10166 |
+| gl combined:50000 | 17.438/85.352 | 15.476/79.451 | 10.468/77.882 | 10.501/71.931 | 0.652/0.001 | 0.646/0.0 | 71644 | 70727 |
+| gl combinedBurst:50000 | 14.254/85.302 | 14.401/75.982 | 9.898/77.88 | 9.924/68.53 | 0.041/0.0 | 0.051/0.0 | 46378 | 57085 |
+| gpu world:524288 | 0.522/3.776 | 0.528/3.776 | 0.289/0.089 | 0.288/0.089 | 0.253/0.001 | 0.252/0.001 | 6561 | 6245 |
+| gpu voxel:262144 | 0.818/7.542 | 0.821/7.542 | 0.155/0.108 | 0.148/0.108 | 0.13/0.0 | 0.123/0.0 | 5903 | 5575 |
+| gpu sparse:50000 | 20.07/73.289 | 20.26/70.084 | 15.608/68.921 | 15.586/65.716 | 0.152/-0.679 | 0.126/-0.679 | 8529 | 10167 |
+| gpu worker:50000 | 13.067/76.255 | 12.419/69.905 | 8.268/72.376 | 8.282/66.025 | 0.012/0.097 | 0.033/0.097 | 72934 | 68046 |
+| gl world:524288 | 0.497/3.826 | 0.496/3.824 | 0.215/0.09 | 0.216/0.089 | 0.187/0.001 | 0.187/0.0 | 5574 | 5574 |
+| gl voxel:262144 | 0.447/7.591 | 0.435/7.591 | 0.175/0.108 | 0.164/0.108 | 0.131/0.0 | 0.124/0.0 | 5247 | 5246 |
+| gl sparse:50000 | 22.51/73.282 | 23.129/70.074 | 15.923/69.595 | 15.901/66.387 | 0.468/0.003 | 0.443/0.0 | 7542 | 9508 |
+| gl worker:50000 | 12.595/76.157 | 12.477/69.807 | 8.328/72.278 | 8.368/65.928 | 0.084/-0.0 | 0.115/0.0 | 72282 | 70289 |
+
+### Experiments not shipped
+
+- Moving GL page data from indexed texture fetches to instance attributes increased voxel GPU p95 from 2.181 to 2.737 ms against 0.033 ms noise. World went from 5.995 to 6.556 ms. This was a three-pair comparison with the first draft.
+- Replacing shader array lookups with selects and bypassing multi-draw for a single range gave model GPU p95 2.626 → 2.624 ms, world 5.961 → 5.971 and combined 12.581 → 11.810 with 0.999 ms combined noise. Three Voxel Studio checks require the multi-draw contract. The trial was removed. Discarding GL depth at the end of the frame did not show a consistent benefit before the trial stopped on an ephemeral-port error. No result from that incomplete comparison is used.
+- In an exploratory Node loop with 12,500 moving particles, linked distance buckets cost roughly 0.24–0.31 ms versus 0.11 ms for the existing radix sort. One large histogram cost 0.13–0.14 ms. Fusing repair into the scatter cost 0.133–0.139 ms against 0.111 for the active-order scan. Packing a key into the top byte of the index would have capped the index range. Copying constant attributes into locals before scanning the mutable stream still lost the 6× GL particle comparison (5.315 → 6.100 ms). None replaced the full comparator or relaxed a guard.
+
+### Reproduce
+
+Use the paired command below with matching copies of `bench/browser.mjs` and `bench/browser/*` in each archive. Set `RAW=1 FRAMES=25`. Run each group separately on both devices.
+
+- `CASES='studio:50000 studioWarm:50000 model:50000'`
+- `CASES='particles:50000 burst:50000 combined:50000 combinedBurst:50000'`, once normally and once with `RATE=6`
+- `CASES='world:524288 voxel:262144 sparse:50000 worker:50000'`
+
+### Validation and gaps
+
+All nine affected owners passed type checks and tests (6,954 passed, five skipped). That covers Pyrosome, scene, model viewer, particle renderer, both editors, Actions, the site and IDE. The IDE suite includes the Voxel Studio multi-draw checks. The manual particle probe ran separately. Release builds succeeded for Pyrosome, model viewer, site, Actions and IDE, reusing the generated release WASM. Workspace lint and formatting passed. No hosted workflows ran.
+
+Headless Chrome passed both devices and forced fallback with AA off and on. No-AA consumer hashes agreed and forced fallback matched GL with both settings. Native AA is checked per device because coverage differs. Twenty recovery checks covered Studio, model, sparse, mutable particle and direct burst cases, on each device with both AA settings. The 3,840 × 1,926 site hero matched main byte for byte after RGBA decoding. The tests exercise skipped revisions, painting and undo. This was not a full interactive IDE session, Bedrock ground-truth comparison or physical phone test. The browser reported a 16.67 ms frame interval. It does not measure input-to-visible latency or prove 120 Hz. Nonzero allocation samples and the throttled performance failures remain open.
+
+The last sort change was followed by the particle renderer suite and type check, 149 IDE particle tests, the production runtime probe, eight repeated AA and loss checks for the two particle paths and the affected release builds. The earlier full IDE suite, site hero and model checks preceded that final sort-only change.
+
 ## After the merge of #106
 
 This pass starts at `bbc8e7c`. The largest gain is in device memory. For the 50,000-cube Studio model, mapped or static geometry and pose storage fell from 48,049,000 to 6,449,144 bytes on both devices. A draw needs 128 bytes per eligible cube, a shared 144-byte triangle template per mesh and the pose and visibility columns. Studio uploads 48,356 bytes on an edit frame, down from 48,996. The three-pass fixture uses 6,513,928 bytes on WebGPU and 6,513,922 on GL including the two extra meshes. These are requested payload sizes. Driver copies, textures for paint, targets and pipelines are outside that counter.
