@@ -1,5 +1,13 @@
 import { expect, it } from 'vite-plus/test'
-import { defineLanguage, manifestLanguage, TokenRuns, TYPE, endOfWord } from './index'
+import {
+  defineLanguage,
+  manifestLanguage,
+  TokenRuns,
+  TYPE,
+  endOfWord,
+  TOKEN_ROLES,
+  runRole
+} from './index'
 import { glsl, squirrel, jsonSpec, molangSpec } from './examples'
 import { verifyLanguage } from './test'
 import { json, molang } from '../language'
@@ -152,5 +160,44 @@ it('checks noninitial paint states and missing bracket support independently', (
   )
   expect(() => verifyLanguage(defineLanguage({ name: 'empty' }), [example], 0)).toThrow(
     /bracket finder/
+  )
+})
+it('continues comments, escapes and operators at a distant clipped edge', () => {
+  for (const [prefix, expected] of [
+    ['/*/', 'comment'],
+    ['//', 'comment'],
+    ['"a\\"', 'string'],
+    ['/**/', 'keyword']
+  ]) {
+    const source = prefix + ' '.repeat(256) + 'local'
+    const doc = Text.of(source, script)
+    const from = source.length - 5
+    const runs = new TokenRuns()
+    script.tokenize('local', doc.stateAt(from), runs, doc, {
+      start: from,
+      from,
+      length: source.length
+    })
+    expect(runs.length).toBe(1)
+    expect(TOKEN_ROLES[runRole(runs.data[0]!)]).toBe(expected)
+  }
+  verifyLanguage(
+    script,
+    [
+      {
+        source: 'a/b - 2 /*/*/x',
+        tokens: [
+          'name a',
+          'operator /',
+          'name b',
+          'operator -',
+          'number 2',
+          'comment /*/*/',
+          'name x'
+        ],
+        brackets: ''
+      }
+    ],
+    0
   )
 })

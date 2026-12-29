@@ -112,36 +112,54 @@ function compile(
   }
   const line = comments?.line
   const block = comments?.block
-  const ops = new Uint8Array(128)
-  for (const op of operators) ops[op.charCodeAt(0)] = 1
+  // Classify once. Only comments and a partial token at the left edge need more context.
+  const TRIGGER = 255
+  const actions = new Uint8Array(128)
+  for (const op of operators) actions[op.charCodeAt(0)] = OPERATOR
+  for (let c = 0; c < actions.length; c++) {
+    if (numbers && isDigit(c)) actions[c] = NUMBER
+    else if (isWordChar(c)) actions[c] = NAME
+    if (handlers[c]) actions[c] = TRIGGER
+    if (quotes[c]) actions[c] = STRING
+    if (c === single || (c === 47 && slash > 0) || (c === 45 && dash > 0)) actions[c] = COMMENT
+  }
 
   function tokenize(text: string, state: number, runs: TokenRuns) {
     const length = text.length
+    if (!length) return newline[state]!
+    const first = text.charCodeAt(0)
     let at = 0
+    // Resolve a delimiter that straddles the left edge once, outside the hot loop.
+    if (
+      state === comment ||
+      (state === slash && first === 47 && line === '//') ||
+      (state === dash && first === 45)
+    ) {
+      runs.add(0, length, COMMENT)
+      return 0
+    }
+    if (state === inside || state === star || (state === slash && first === 42 && block)) {
+      if (state === star && first === 47) at = 1
+      else {
+        const end = text.indexOf('*/', state === slash ? 1 : 0)
+        if (end < 0) {
+          runs.add(0, length, COMMENT)
+          return inside
+        }
+        at = end + 2
+      }
+      runs.add(0, at, COMMENT)
+    }
+    let quote = escaped[state] || (closing[state] ? state : 0)
     while (at < length) {
       const from = at
       const c = text.charCodeAt(at)
-      const quote = escaped[state] || (closing[state] ? state : quotes[c])
-      if (
-        state === comment ||
-        (state === slash && c === 47 && line === '//') ||
-        (state === dash && c === 45)
-      ) {
-        runs.add(at, length, COMMENT)
-        return 0
-      }
-      if (state === inside || state === star || (state === slash && c === 42 && block)) {
-        const end =
-          state === star && c === 47 ? 1 : text.indexOf('*/', at + (state === slash ? 1 : 0))
-        if (end < 0) {
-          runs.add(at, length, COMMENT)
-          return inside
-        }
-        at = state === star && c === 47 ? 1 : end + 2
-        runs.add(from, at, COMMENT)
-      } else if (quote) {
-        if (!closing[state]) at++
-        const delimiter = closing[quote]!
+      const action = c >= 128 ? NAME : actions[c]
+      if (quote || action === STRING) {
+        const kind = quote || quotes[c]!
+        if (!quote || escaped[state]) at++
+        quote = 0
+        const delimiter = closing[kind]!
         let closed = false
         while (at < length) {
           const code = text.charCodeAt(at++)
@@ -149,7 +167,7 @@ function compile(
             closed = true
             break
           }
-          if (code === 92 && escapes[quote] && at < length) at++
+          if (code === 92 && escapes[kind] && at < length) at++
         }
         runs.add(
           from,
@@ -158,11 +176,23 @@ function compile(
             ? PROPERTY
             : STRING
         )
-        if (!closed) return newline[quote]!
-      } else if (
-        c === single ||
-        (line === '//' && c === 47 && text.charCodeAt(at + 1) === 47) ||
-        (line === '--' && c === 45 && text.charCodeAt(at + 1) === 45)
+        if (!closed) return newline[kind]!
+      } else if (action === NUMBER) {
+        at = endOfNumber(text, at)
+        runs.add(from, at, NUMBER)
+      } else if (action === NAME) {
+        at = endOfWord(text, at)
+        const role =
+          wordRole?.(text, from, at, text.charCodeAt(from - 1), text.charCodeAt(at)) ||
+          (at - from <= 64 && words.get(normalize(text.slice(from, at)))) ||
+          NAME
+        runs.add(from, at, role)
+      } else if (!action) at++
+      else if (
+        action === COMMENT &&
+        (c === single ||
+          (line === '//' && c === 47 && text.charCodeAt(at + 1) === 47) ||
+          (line === '--' && c === 45 && text.charCodeAt(at + 1) === 45))
       ) {
         runs.add(at, length, COMMENT)
         return 0
@@ -174,27 +204,16 @@ function compile(
         }
         at = end + 2
         runs.add(from, at, COMMENT)
-      } else if (handlers[c]) {
+      } else if (action === TRIGGER || (action === COMMENT && handlers[c])) {
         at = handlers[c]!(text, at, runs)
         if (!Number.isInteger(at) || at <= from || at > length)
           throw new RangeError('Trigger must advance within this line')
-      } else if (numbers && isDigit(c)) {
-        at = endOfNumber(text, at)
-        runs.add(from, at, NUMBER)
-      } else if (isWordChar(c)) {
-        at = endOfWord(text, at)
-        const role =
-          wordRole?.(text, from, at, text.charCodeAt(from - 1), text.charCodeAt(at)) ||
-          (at - from <= 64 && words.get(normalize(text.slice(from, at)))) ||
-          NAME
-        runs.add(from, at, role)
       } else {
         at++
-        if (ops[c]) runs.add(from, at, OPERATOR)
+        if (action === OPERATOR || operators.includes(text[from]!)) runs.add(from, at, OPERATOR)
       }
-      state = 0
     }
-    return newline[state]!
+    return 0
   }
   return {
     ...lexer,
