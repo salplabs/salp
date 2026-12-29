@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
-import { MinecraftCard } from './DebuggerConnection'
+import { MinecraftCard, RejoinWorld } from './DebuggerConnection'
+import { PasscodeForm } from '../minecraft/MinecraftConnection'
 import type { Output } from '../runtime/output'
 import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
@@ -56,6 +57,16 @@ export function PerformanceOutput() {
     if (tick !== null || !held.length) return
     untrack(source).decode(held.splice(0))
   }
+  const [handover, setHandover] = createSignal<Diagnostics['handover']>(null)
+  // Repeated snapshots must not replace the focused button.
+  const step = createMemo(() => handover()?.type)
+  let rejoin: string | undefined
+  function accept() {
+    const current = handover()
+    if (current?.type !== 'rejoin') return
+    rejoin = current.offer
+    setHandover({ type: 'rejoining' })
+  }
   const [error, setError] = createSignal('')
   const views = createMemo(() => groups().get(selected()) ?? [])
   const missing = (view: ReturnType<typeof metric>) =>
@@ -71,7 +82,7 @@ export function PerformanceOutput() {
     return states
   })
   let closed = false
-  const { debugger: debug, minecraft, performance: send, active } = useOutput()
+  const { debugger: debug, minecraft, performance: send, active, run } = useOutput()
   /** Minecraft on another device; while a debugger is attached, its game is shown. */
   const remote = () => !debug.sessionId() && debug.bindHost() === '0.0.0.0'
   /** The user asked for client diagnostics, so this says how that went. */
@@ -95,9 +106,10 @@ export function PerformanceOutput() {
   onSettled(() => () => {
     closed = true
   })
-  function show(result: Diagnostics) {
+  function show(result: Diagnostics, resumed = false) {
     if (closed) return
     setError('')
+    if (!resumed && !rejoin) setHandover(result.handover)
     let available = source()
     if (result.connection !== connection()) {
       available = diagnostics(result.schema)
@@ -110,6 +122,9 @@ export function PerformanceOutput() {
     if (cursor() === null) available.decode(result.frames)
     else held = [...held, ...result.frames].slice(-2400)
   }
+  // Reading diagnostics drains the service queue. Keep at most one unfinished
+  // read across pauses, scoped to the same debugger session and device.
+  let pending: { sessionId: string | null; remote: boolean; read: Promise<Diagnostics> } | undefined
   // Pausing stops only this view: resuming shows what happened meanwhile.
   createEffect(
     createMemo(
@@ -126,29 +141,48 @@ export function PerformanceOutput() {
       }
     ),
     ({ watching, sessionId, remote }) => {
+      if (pending && (pending.sessionId !== sessionId || pending.remote !== remote))
+        pending = undefined
       if (!watching) return
       let stopped = false
       let timer: ReturnType<typeof setTimeout>
       async function poll() {
         let connected = false
+        const consent = rejoin
+        rejoin = undefined
         try {
-          const result = await send({
+          if (pending) {
+            const previous = await pending.read.catch(() => null)
+            if (stopped) return
+            pending = undefined
+            if (previous?.frames.length) show(previous, true)
+          }
+          const read = send({
             type: 'diagnostics',
             sessionId,
             knownConnection: untrack(connection),
             collectors: untrack(collectors),
+            rejoin: consent,
             remote
           })
+          pending = { sessionId, remote, read }
+          const result = await read
+          if (stopped) return
+          pending = undefined
           connected = result.connection !== null
           show(result)
         } catch (e) {
-          if (!stopped) setError(String(e))
+          if (stopped) return
+          pending = undefined
+          setError(String(e))
         }
         if (!stopped) timer = setTimeout(() => void poll(), connected ? 250 : 750)
       }
       void poll()
       return () => {
         stopped = true
+        rejoin = undefined
+        setHandover(null)
         clearTimeout(timer)
         void send({
           type: 'diagnostics',
@@ -261,7 +295,46 @@ export function PerformanceOutput() {
           fallback={
             <MinecraftCard
               class="m-auto w-full max-w-xl"
-              connected="Waiting for its first samples. If none arrive, close other Salp windows, salp dev and any second Minecraft."
+              connected="Waiting for the first samples from Minecraft."
+              handover={
+                step() && (
+                  <div class="flex flex-col items-start gap-2 leading-relaxed" role="status">
+                    <Show when={step() === 'busy'}>
+                      Another Salp window is debugging or showing Performance. Stop debugging or
+                      leave Performance there to free the connection.
+                    </Show>
+                    <Show when={step() === 'unlockLocal'}>
+                      <p>
+                        Before connecting another device, unlock the world on this computer. Enter
+                        the debugger passcode from this computer’s Minecraft Creator settings.
+                      </p>
+                      <PasscodeForm onSubmit={passcode => run(() => minecraft.unlock(passcode))} />
+                    </Show>
+                    <Show when={step() === 'updateRequired'}>
+                      Update the other Salp app or <code>salp dev</code> to move this world. You can
+                      also leave the world and reopen it once Performance is listening.
+                    </Show>
+                    <Show when={step() === 'multiple'}>
+                      Several Minecraft worlds are connected. Leave only the world you want to
+                      measure open.
+                    </Show>
+                    <Show when={step() === 'rejoining'}>
+                      Return to Minecraft and wait for the world to reconnect.
+                    </Show>
+                    <Show when={step() === 'rejoin'}>
+                      <p>
+                        The world on this computer is connected to another Salp window or{' '}
+                        <code>salp dev</code>. To move the connection here, everyone in that world
+                        will leave and rejoin.
+                        {remote()
+                          ? ' Then connect from the other device.'
+                          : ' Chart history starts when the world reconnects.'}
+                      </p>
+                      <RejoinWorld onRejoin={accept} />
+                    </Show>
+                  </div>
+                )
+              }
             />
           }
         >
