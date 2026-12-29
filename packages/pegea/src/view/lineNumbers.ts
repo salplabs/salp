@@ -24,19 +24,21 @@ export class LineNumbers {
     this.container.remove()
   }
 
-  /** Shows the lines of some rows. */
+  /** Shows the lines of some rows in a gutter that starts at `gutterTop`. */
   update(
     rows: readonly Row[],
     first: number,
     last: number,
     lineHeight: number,
-    activeLine: number
+    activeLine: number,
+    gutterTop: number
   ): void {
     const { container, active, shown } = this
     if (!container.parentNode) this.gutter.append(container)
     while (first <= last && rows[first]!.segment) first++
     const start = first <= last ? rows[first]!.top : 0
-    if (start !== this.top) container.style.top = `${(this.top = start)}px`
+    const containerTop = start - gutterTop
+    if (containerTop !== this.top) container.style.top = `${(this.top = containerTop)}px`
     let count = 0
     let isSame = true
     let activeTop = -1

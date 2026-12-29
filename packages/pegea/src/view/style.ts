@@ -57,9 +57,9 @@ const CSS_TEXT = `
   font:13px/20px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;
   font-variant-ligatures:none;font-kerning:none;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none
 }
-.salp-code-canvas{position:relative;min-width:100%;min-height:100%;overflow:clip}
+.salp-code-canvas{display:flow-root;position:relative;min-width:100%;min-height:100%;overflow:clip}
 .salp-code-gutter{
-  position:sticky;left:0;z-index:1;height:100%;contain:strict;user-select:none;-webkit-user-select:none;
+  position:sticky;left:0;z-index:1;contain:strict;user-select:none;-webkit-user-select:none;
   background:var(--salp-code-background);color:var(--salp-code-gutter);text-align:right
 }
 .salp-code-line-numbers{position:absolute;right:16px;white-space:pre}
@@ -72,7 +72,7 @@ const CSS_TEXT = `
   position:absolute;z-index:1;left:0;top:0;width:4px;height:1lh;margin:0;padding:0;border:0;outline:0;opacity:0;
   resize:none;overflow:hidden;white-space:pre;contain:strict;font:inherit;caret-color:transparent;pointer-events:none
 }
-.salp-code-row{position:absolute;width:100%;height:1lh;white-space:pre;contain:layout size style}
+.salp-code-row{width:100%;height:1lh;white-space:pre;contain:layout size style}
 .salp-code-gradient{color:transparent;background-clip:text}
 .salp-code-content ::selection{background:transparent}
 .salp-code-box{position:absolute;text-align:left;white-space:pre;contain:layout style;color:var(--salp-code-paint)}
