@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_channel::mpsc;
 use futures_util::StreamExt;
-use salp_fs::{is_within, FsError, PathKey, ProjectFs};
+use salp_fs::{remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
 use salp_project::BuildChange;
 use salp_project_config::ProjectConfig;
 use salp_protocol::HostError;
@@ -111,7 +111,7 @@ impl Reported {
                 self.note_ancestors(path);
                 sources.invalidate(path);
                 let Ok(saved) = sources.read_shared(fs, path).await else {
-                    self.0.remove(&PathKey::from(path));
+                    self.0.remove_path(path);
                     return true;
                 };
                 (path, Some(saved))
@@ -126,8 +126,7 @@ impl Reported {
                 }
                 // What was told about files in there no longer holds: one
                 // that comes back with the same contents is news.
-                self.0
-                    .retain(|known, _| !is_within(known.as_str(), key.as_str()));
+                remove_subtree(&mut self.0, &key);
                 if gone {
                     self.0.insert(key, None);
                 } else {
@@ -144,9 +143,8 @@ impl Reported {
     // recreated tree. Its parents can be removed again.
     fn note_ancestors(&mut self, path: &Utf8Path) {
         for directory in path.ancestors().skip(1) {
-            let key = PathKey::from(directory);
-            if self.0.get(&key) == Some(&None) {
-                self.0.remove(&key);
+            if self.0.get_path(directory) == Some(&None) {
+                self.0.remove_path(directory);
             }
         }
     }

@@ -901,10 +901,7 @@ impl SourceExclusions {
         let unresolved = (0..paths.len())
             .filter(|&index| !excluded[index])
             .collect::<Vec<_>>();
-        let unresolved_paths = unresolved
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
+        let unresolved_paths = crate::sources::selected_paths(paths, &unresolved);
         let physical = fs
             .canonicalize_batch(&unresolved_paths)
             .await

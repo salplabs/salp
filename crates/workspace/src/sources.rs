@@ -1,14 +1,42 @@
 //! Retained host-owned authored bytes. Engine databases consume captured views.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use salp_fs::{canonical_path_str, remove_subtree, PathKey, PathMapExt, PathStr, PathSubtreeExt};
 use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, SharedSource};
-use salp_fs::{PathKey, PathMapExt};
 
 use crate::{SourceContent, SourceExclusions, SourceSnapshot};
 use salp_project_config::ProjectConfig;
+
+/// Keep all timestamp bits without the padding of an aligned `Option<u128>`
+/// per retained file. Never serialize this native-endian representation.
+struct SavedMetadata {
+    len: u64,
+    modified_ns: Option<[u8; 16]>,
+    is_dir: bool,
+}
+
+impl From<&FsMetadata> for SavedMetadata {
+    fn from(meta: &FsMetadata) -> Self {
+        Self {
+            len: meta.len,
+            modified_ns: meta.modified_ns.map(u128::to_ne_bytes),
+            is_dir: meta.is_dir,
+        }
+    }
+}
+impl From<&SavedMetadata> for FsMetadata {
+    fn from(meta: &SavedMetadata) -> Self {
+        Self {
+            len: meta.len,
+            modified_ns: meta.modified_ns.map(u128::from_ne_bytes),
+            is_dir: meta.is_dir,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Sources {
@@ -18,14 +46,14 @@ struct Sources {
     /// Filesystem metadata observed with the current `saved_sources` entry.
     /// Kept separate so metadata invalidation never triggers copy-on-write on
     /// `saved_sources`.
-    saved_meta: BTreeMap<PathKey, FsMetadata>,
+    saved_meta: BTreeMap<PathKey, SavedMetadata>,
     overlays: BTreeMap<String, BTreeMap<PathKey, SourceContent>>,
     revision: u64,
     generation: u64,
     reads: BTreeMap<PathKey, u64>,
     config: Option<ProjectConfig>,
     config_path: Option<Utf8PathBuf>,
-    exclusions: Option<SourceExclusions>,
+    exclusions: Option<Arc<SourceExclusions>>,
 }
 
 /// One saved-source owner, with independent editor lanes. Search overlays remain
@@ -33,6 +61,41 @@ struct Sources {
 /// while a host effect or engine query runs.
 #[derive(Default)]
 pub struct WorkspaceSources(Mutex<Sources>);
+
+/// A dropped future (or a failed batch RPC) has no completion to retire its
+/// tickets. Never remove a newer request for the same canonical path.
+struct PendingReads<'a, P: AsRef<Utf8Path>> {
+    owner: &'a WorkspaceSources,
+    paths: &'a [P],
+    tickets: &'a [u64],
+}
+
+impl<P: AsRef<Utf8Path>> Drop for PendingReads<'_, P> {
+    fn drop(&mut self) {
+        if self.paths.is_empty() {
+            return;
+        }
+        let mut state = self.owner.lock();
+        for (path, ticket) in self.paths.iter().zip(self.tickets) {
+            let path = path.as_ref();
+            if state.reads.get_path(path) == Some(ticket) {
+                state.reads.remove_path(path);
+            }
+        }
+    }
+}
+
+/// Borrow the original slice when a sorted, unique selection covers every path.
+pub(crate) fn selected_paths<'a>(
+    paths: &'a [Utf8PathBuf],
+    indices: &[usize],
+) -> Cow<'a, [Utf8PathBuf]> {
+    if indices.len() == paths.len() {
+        Cow::Borrowed(paths)
+    } else {
+        Cow::Owned(indices.iter().map(|&i| paths[i].clone()).collect())
+    }
+}
 
 impl WorkspaceSources {
     fn lock(&self) -> std::sync::MutexGuard<'_, Sources> {
@@ -55,22 +118,29 @@ impl WorkspaceSources {
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
         let mut state = self.lock();
         state.reads.remove_path(&path);
-        if SourceExclusions::from_config(state.config.as_ref()).contains_path(&path) {
+        // Synchronous saves use config rules only. Reuse the loaded roots
+        // when there are no additional .gitignore rules.
+        let excluded = state
+            .exclusions
+            .as_ref()
+            .filter(|rules| rules.ignore().rules_key().is_empty())
+            .map_or_else(
+                || SourceExclusions::from_config(state.config.as_ref()).contains_path(&path),
+                |rules| rules.contains_path(&path),
+            );
+        if excluded {
             return;
         }
+        state.saved_meta.remove_path(&path);
         if state.saved_sources.get_path(&path) != source.as_ref() {
             state.revision += 1;
-        }
-        match source {
-            Some(source) => {
-                let key = PathKey::from(path.clone());
-                state.saved_meta.remove(&key);
-                Arc::make_mut(&mut state.saved_sources).insert(key, source);
-            }
-            None => {
-                state.saved_meta.remove_path(&path);
-                if state.saved_sources.contains_path(&path) {
-                    Arc::make_mut(&mut state.saved_sources).remove_path(&path);
+            let saved = Arc::make_mut(&mut state.saved_sources);
+            match source {
+                Some(source) => {
+                    saved.insert(PathKey::from(&path), source);
+                }
+                None => {
+                    saved.remove_path(&path);
                 }
             }
         }
@@ -117,7 +187,7 @@ impl WorkspaceSources {
         if !Arc::ptr_eq(saved, text) && saved != text {
             return None;
         }
-        state.saved_meta.get_path(path).cloned()
+        state.saved_meta.get_path(path).map(FsMetadata::from)
     }
 
     /// The editor overlays `owner` published, without saved text.
@@ -147,30 +217,17 @@ impl WorkspaceSources {
     pub fn invalidate(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state
-            .reads
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
-        state
-            .saved_meta
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
+        remove_subtree(&mut state.reads, &scope);
+        remove_subtree(&mut state.saved_meta, &scope);
     }
 
     pub fn forget(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state
-            .reads
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
-        state
-            .saved_meta
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
-        if state
-            .saved_sources
-            .keys()
-            .any(|candidate| candidate.starts_with(&*scope))
-        {
-            Arc::make_mut(&mut state.saved_sources)
-                .retain(|candidate, _| !candidate.starts_with(&*scope));
+        remove_subtree(&mut state.reads, &scope);
+        remove_subtree(&mut state.saved_meta, &scope);
+        if state.saved_sources.any_within(scope.as_str()) {
+            remove_subtree(Arc::make_mut(&mut state.saved_sources), &scope);
             state.revision += 1;
         }
     }
@@ -243,7 +300,7 @@ impl WorkspaceSources {
         }
     }
 
-    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> SourceExclusions {
+    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> Arc<SourceExclusions> {
         let config = {
             let state = self.lock();
             if let Some(exclusions) = &state.exclusions {
@@ -251,7 +308,7 @@ impl WorkspaceSources {
             }
             state.config.clone()
         };
-        let exclusions = SourceExclusions::new(fs, config.as_ref()).await;
+        let exclusions = Arc::new(SourceExclusions::new(fs, config.as_ref()).await);
         let mut state = self.lock();
         if state.config == config {
             state.exclusions = Some(exclusions.clone());
@@ -275,7 +332,7 @@ impl WorkspaceSources {
         let mut exclusions = match crate::ProjectIgnore::load_project_config(fs).await {
             Some(config) if !custom => SourceExclusions::new(fs, Some(&config)).await,
             Some(config) => {
-                let mut exclusions = self.exclusions(fs).await;
+                let mut exclusions = (*self.exclusions(fs).await).clone();
                 exclusions.include_project_ignore(&config);
                 exclusions
             }
@@ -286,7 +343,7 @@ impl WorkspaceSources {
             {
                 SourceExclusions::new(fs, None).await
             }
-            None => self.exclusions(fs).await,
+            None => (*self.exclusions(fs).await).clone(),
         };
         exclusions.include_listed_outputs(fs).await;
         exclusions
@@ -316,16 +373,22 @@ impl WorkspaceSources {
             state.reads.insert(PathKey::from(path.to_owned()), ticket);
             ticket
         };
+        let mut pending = PendingReads {
+            owner: self,
+            paths: std::slice::from_ref(&path),
+            tickets: std::slice::from_ref(&ticket),
+        };
         let excluded = self.exclusions(fs).await.contains(fs, path).await;
         let previous = {
             let state = self.lock();
             (!excluded && state.reads.get_path(path) == Some(&ticket))
                 .then(|| {
-                    state
-                        .saved_sources
-                        .get_path(path)
-                        .cloned()
-                        .map(|source| (source, state.saved_meta.get_path(path).cloned()))
+                    state.saved_sources.get_path(path).cloned().map(|source| {
+                        (
+                            source,
+                            state.saved_meta.get_path(path).map(FsMetadata::from),
+                        )
+                    })
                 })
                 .flatten()
         };
@@ -351,6 +414,7 @@ impl WorkspaceSources {
             Ok((keep(bytes), metadata))
         }
         .await;
+        pending.paths = &[];
         Self::settle_read(&mut self.lock(), path, ticket, excluded, result)
     }
 
@@ -393,37 +457,40 @@ impl WorkspaceSources {
                 })
                 .collect::<Vec<_>>()
         };
+        let mut pending = PendingReads {
+            owner: self,
+            paths,
+            tickets: &tickets,
+        };
         let excluded = match excluded {
             Some(excluded) => excluded,
             None => self.exclusions(fs).await.contains_batch(fs, paths).await,
         };
-        let previous =
-            {
-                let state = self.lock();
-                paths
-                    .iter()
-                    .zip(&tickets)
-                    .zip(&excluded)
-                    .map(|((path, ticket), excluded)| {
-                        (!excluded && state.reads.get_path(path) == Some(ticket))
-                            .then(|| {
-                                state.saved_sources.get_path(path).cloned().map(|source| {
-                                    (source, state.saved_meta.get_path(path).cloned())
-                                })
+        let previous = {
+            let state = self.lock();
+            paths
+                .iter()
+                .zip(&tickets)
+                .zip(&excluded)
+                .map(|((path, ticket), excluded)| {
+                    (!excluded && state.reads.get_path(path) == Some(ticket))
+                        .then(|| {
+                            state.saved_sources.get_path(path).cloned().map(|source| {
+                                (
+                                    source,
+                                    state.saved_meta.get_path(path).map(FsMetadata::from),
+                                )
                             })
-                            .flatten()
-                    })
-                    .collect::<Vec<_>>()
-            };
+                        })
+                        .flatten()
+                })
+                .collect::<Vec<_>>()
+        };
         // Held sources whose metadata is unchanged are kept without a read.
         let stamped = (0..paths.len())
             .filter(|&index| matches!(&previous[index], Some((_, Some(_)))))
             .collect::<Vec<_>>();
-        let stamped_paths = stamped
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
-        let metadata = fs.metadata_batch(&stamped_paths).await?;
+        let metadata = fs.metadata_batch(&selected_paths(paths, &stamped)).await?;
         let mut results = (0..paths.len()).map(|_| None).collect::<Vec<_>>();
         {
             let state = self.lock();
@@ -443,11 +510,12 @@ impl WorkspaceSources {
         let unread = (0..paths.len())
             .filter(|&index| results[index].is_none())
             .collect::<Vec<_>>();
-        let unread_paths = unread
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
-        let reads = fs.read_batch_with_metadata(&unread_paths).await?;
+        let reads = fs
+            .read_batch_with_metadata(&selected_paths(paths, &unread))
+            .await?;
+        if reads.len() != unread.len() {
+            return Err(FsError::Other("incomplete batch read".into()));
+        }
         for (&index, read) in unread.iter().zip(reads) {
             // Bytes equal to the held text keep its allocation.
             let held = previous[index].as_ref().map(|(source, _)| source);
@@ -456,6 +524,7 @@ impl WorkspaceSources {
                 _ => (SourceContent::from(bytes), metadata),
             }));
         }
+        pending.paths = &[];
         let mut state = self.lock();
         Ok(results
             .into_iter()
@@ -482,24 +551,30 @@ impl WorkspaceSources {
         excluded: bool,
         result: Result<(SourceContent, FsMetadata), FsError>,
     ) -> Result<(SourceContent, FsMetadata), FsError> {
-        if state.reads.get_path(path) == Some(&ticket) {
-            state.reads.remove_path(path);
-            match &result {
+        let canonical = canonical_path_str(path.as_str());
+        let lookup = PathStr::new(&canonical);
+        if state.reads.get(lookup) == Some(&ticket) {
+            // Transfer the ticket's allocation to metadata. A changed source
+            // also needs its own key for snapshots that outlive the metadata.
+            let (key, _) = state.reads.remove_entry(lookup).expect("current ticket");
+            match result {
                 Ok((source, metadata)) if !excluded => {
-                    let changed = state.saved_sources.get_path(path) != Some(source);
-                    let key = PathKey::from(path.to_owned());
-                    state.saved_meta.insert(key.clone(), metadata.clone());
-                    if changed {
-                        state.revision += 1;
-                        Arc::make_mut(&mut state.saved_sources).insert(key, source.clone());
-                    }
+                    let saved = match state.saved_sources.get(&key) {
+                        Some(held) if held == &source => held.clone(),
+                        _ => {
+                            state.revision += 1;
+                            Arc::make_mut(&mut state.saved_sources)
+                                .insert(key.clone(), source.clone());
+                            source
+                        }
+                    };
+                    state.saved_meta.insert(key, SavedMetadata::from(&metadata));
                     Self::refresh_config(state, path);
+                    return Ok((saved, metadata));
                 }
-                Ok(_) | Err(FsError::NotFound { .. })
-                    if state.saved_sources.contains_path(path) =>
-                {
-                    state.saved_meta.remove_path(path);
-                    Arc::make_mut(&mut state.saved_sources).remove_path(path);
+                Ok(_) | Err(FsError::NotFound { .. }) if state.saved_sources.contains_key(&key) => {
+                    state.saved_meta.remove(&key);
+                    Arc::make_mut(&mut state.saved_sources).remove(&key);
                     state.revision += 1;
                 }
                 _ => {}
@@ -508,9 +583,10 @@ impl WorkspaceSources {
         result.map(|(source, metadata)| {
             let source = state
                 .saved_sources
-                .get_path(path)
+                .get(lookup)
                 .filter(|entry| *entry == &source)
-                .map_or(source.clone(), Clone::clone);
+                .cloned()
+                .unwrap_or(source);
             (source, metadata)
         })
     }
@@ -708,6 +784,13 @@ impl ProjectFs for SourceFs {
     fn walk_files<'a>(&'a self, root: &'a Utf8Path) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         self.inner.walk_files(root)
     }
+    fn walk_files_with_identity<'a>(
+        &'a self,
+        root: &'a Utf8Path,
+        ignored: &'a [&'a str],
+    ) -> FsFuture<'a, Vec<salp_fs::WalkFile>> {
+        self.inner.walk_files_with_identity(root, ignored)
+    }
     fn walk_files_filtered<'a>(
         &'a self,
         root: &'a Utf8Path,
@@ -720,6 +803,7 @@ impl ProjectFs for SourceFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
     use salp_fs::MemFs;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::Notify;
@@ -841,6 +925,69 @@ mod tests {
         fn is_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, bool> {
             self.inner.is_dir(path)
         }
+    }
+
+    #[test]
+    fn retained_metadata_round_trips_every_timestamp_bit() {
+        for modified_ns in [None, Some(0), Some(u128::MAX)] {
+            let metadata = FsMetadata {
+                is_dir: true,
+                len: u64::MAX,
+                modified_ns,
+            };
+            assert_eq!(FsMetadata::from(&SavedMetadata::from(&metadata)), metadata);
+        }
+        assert!(size_of::<SavedMetadata>() <= size_of::<FsMetadata>());
+    }
+
+    #[tokio::test]
+    async fn cancellation_retires_only_the_dropped_reads() {
+        let sources = WorkspaceSources::default();
+        let fs = TestFs::new(3, true);
+        let paths = [
+            Utf8PathBuf::from("BP/a.json"),
+            Utf8PathBuf::from("BP/missing.json"),
+        ];
+        let mut batch = Box::pin(sources.read_shared_found(&fs, &paths));
+        assert!(batch.as_mut().now_or_never().is_none());
+        assert_eq!(sources.lock().reads.len(), 2);
+        fs.hold.store(3, Ordering::SeqCst);
+        let mut newer = Box::pin(sources.read_shared(&fs, &paths[0]));
+        assert!(newer.as_mut().now_or_never().is_none());
+        drop(batch);
+        assert_eq!(sources.lock().reads.len(), 1);
+        drop(newer);
+        assert!(sources.lock().reads.is_empty());
+    }
+
+    #[tokio::test]
+    async fn directory_event_during_batch_keeps_siblings_and_old_snapshots() {
+        let sources = WorkspaceSources::default();
+        let fs = TestFs::new(3, true);
+        let paths = [
+            Utf8PathBuf::from("BP/a.json"),
+            Utf8PathBuf::from("BP-old/a.json"),
+        ];
+        fs.inner.write(&paths[1], b"sibling").await.unwrap();
+        sources.set_saved(paths[0].clone(), Some(SourceContent::from("before")));
+        let before = sources.snapshot(None);
+        let mut batch = Box::pin(sources.read_shared_found(&fs, &paths));
+        assert!(batch.as_mut().now_or_never().is_none());
+        sources.forget(Utf8Path::new("./BP/"));
+        fs.release.notify_one();
+        let reads = batch.await.unwrap();
+        assert_eq!(reads[0].as_ref().unwrap().0.text(), Some("old"));
+        assert_eq!(before.source(&paths[0]), Some("before"));
+        let after = sources.snapshot(None);
+        assert_eq!(after.source(&paths[0]), None);
+        assert_eq!(after.source(&paths[1]), Some("sibling"));
+        assert!(sources.lock().reads.is_empty());
+        sources.set_saved(paths[1].clone(), Some(SourceContent::from("sibling")));
+        assert!(std::ptr::eq(
+            after.sources(),
+            sources.snapshot(None).sources()
+        ));
+        assert!(sources.lock().saved_meta.is_empty());
     }
 
     /// Every consumer of a root reads saved text as one allocation, and an

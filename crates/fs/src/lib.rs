@@ -31,7 +31,7 @@ pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
-pub use subtree::{any_within_sorted, is_below, is_within, PathSubtreeExt};
+pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
 

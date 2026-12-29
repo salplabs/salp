@@ -310,13 +310,41 @@ pub async fn capture(
     }
     let total = text_paths.len();
     progress(0, total);
-    // Keep the bounded read window full as ordered results arrive, instead
-    // of waiting for the slowest read at each fixed batch boundary.
-    let mut reads = stream::iter(text_paths.iter())
-        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
-        .buffered(SNAPSHOT_READ_CONCURRENCY);
+    // NativeFs resolves each parent once per batch and runs four blocking
+    // tasks per operation. Overlap two batches so I/O can continue while we
+    // publish ordered results. Keep the sliding window for browser handles
+    // and virtual hosts, where each request is an independent future.
+    let mut reads = if fs.native_root().is_some() {
+        stream::iter(text_paths.chunks(256))
+            .map(|paths| async move {
+                match sources.read_shared_batch(fs, paths).await {
+                    Ok(reads) => reads
+                        .into_iter()
+                        .map(|read| read.map(|(source, _)| source))
+                        .collect::<Vec<_>>(),
+                    // A host can fail the batch itself without reporting which
+                    // file failed. Recover per-file errors for strict captures.
+                    Err(_) => {
+                        stream::iter(paths)
+                            .map(|path| sources.read_shared(fs, path))
+                            .buffered(SNAPSHOT_READ_CONCURRENCY)
+                            .collect()
+                            .await
+                    }
+                }
+            })
+            .buffered(2)
+            .flat_map(stream::iter)
+            .left_stream()
+    } else {
+        stream::iter(text_paths.iter())
+            .map(|path| sources.read_shared(fs, path))
+            .buffered(SNAPSHOT_READ_CONCURRENCY)
+            .right_stream()
+    }
+    .zip(stream::iter(&text_paths));
     let mut completed = 0;
-    while let Some((path, result)) = reads.next().await {
+    while let Some((result, path)) = reads.next().await {
         match result {
             Ok(SourceContent::Text(source)) => {
                 files.insert(path.to_string(), source);
@@ -587,6 +615,63 @@ mod tests {
             .windows(2)
             .all(|files| files[0].path < files[1].path));
         assert_eq!(*progress.lock().unwrap(), vec![(0, 33), (32, 33), (33, 33)]);
+    }
+
+    #[tokio::test]
+    async fn native_batches_match_the_portable_capture_across_boundaries() {
+        let config = br#"{"name":"probe","packs":{"behaviorPack":"BP"}}"#;
+        let files = std::iter::once(("config.json".to_owned(), config.to_vec()))
+            .chain((0..521).map(|i| {
+                (
+                    format!("BP/entities/é-{i:03}.json"),
+                    if i == 256 {
+                        vec![0xff]
+                    } else {
+                        format!(r#"{{"id":{i}}}"#).into_bytes()
+                    },
+                )
+            }))
+            .chain([
+                ("BP/structures/a.mcstructure".into(), vec![0xff, 0]),
+                ("BP/textures/b.png".into(), vec![0xff]),
+            ])
+            .collect::<Vec<_>>();
+        let virtual_fs = MemFs::with_files(files.iter().map(|(p, b)| (p, b)));
+        let root = std::env::temp_dir().join(format!(
+            "salp-batch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for (path, bytes) in &files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let native = salp_fs::NativeFs::new(&root);
+        let run = async |fs: &dyn ProjectFs, best_effort: bool| {
+            let progress = std::sync::Mutex::new(Vec::new());
+            let result = capture(
+                &WorkspaceSources::default(),
+                fs,
+                "file:///probe",
+                CapturePolicy::packs(Utf8Path::new("config.json"), best_effort),
+                |done, total| progress.lock().unwrap().push((done, total)),
+            )
+            .await;
+            (
+                result.map_err(|e| e.to_string()),
+                progress.into_inner().unwrap(),
+            )
+        };
+        for best_effort in [false, true] {
+            let expected = run(&virtual_fs, best_effort).await;
+            assert_eq!(expected.0.is_ok(), best_effort);
+            assert_eq!(run(&native, best_effort).await, expected);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

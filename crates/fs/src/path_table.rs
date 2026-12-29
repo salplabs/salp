@@ -81,7 +81,11 @@ impl PathTable {
         I::Item: AsRef<str>,
     {
         let mut table = Self::default();
-        let mut ids = Vec::new();
+        let paths = paths.into_iter();
+        let count = paths.size_hint().0;
+        table.spans.reserve_exact(count);
+        table.sorted.reserve_exact(count);
+        let mut ids = Vec::with_capacity(count);
         let mut ordered = true;
         for path in paths {
             let path = path.as_ref();
@@ -334,6 +338,28 @@ mod tests {
         table.merge_recent();
         let order: Vec<_> = table.sorted.iter().map(|&id| table.str(id)).collect();
         assert_eq!(order, ["a", "a/b/c", "a/c", "a-b"]);
+    }
+
+    #[test]
+    fn bulk_ids_match_incremental_interning_and_recycling_is_owner_local() {
+        let paths = (0..4096)
+            .map(|i| format!("BP/{:03}/./é-{}.json", i % 19, i % 97))
+            .collect::<Vec<_>>();
+        let mut reference = PathTable::new();
+        let expected = paths
+            .iter()
+            .map(|p| reference.intern(p))
+            .collect::<Vec<_>>();
+        let (mut table, ids) = PathTable::from_paths(&paths);
+        assert_eq!(ids, expected);
+        let reader = table.clone();
+        let old = ids[0];
+        table.release(&[old]);
+        let reused = table.intern("BP/new.json");
+        assert_eq!(reused, old);
+        assert_eq!(reader.path(old), "BP/000/é-0.json");
+        assert_eq!(table.path(reused), "BP/new.json");
+        assert_eq!(table.get(&paths[0]), None);
     }
 
     #[test]
