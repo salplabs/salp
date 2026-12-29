@@ -129,8 +129,8 @@ export class Diagnostics {
     const file = this.documents.get(uri)
     if (file) {
       const about = file.takeSent(version ?? undefined)
-      // The server examined a text from so long ago that it is going to examine a newer one.
-      if (!about) return
+      // A sent text can outlast its mapping when many edits share one flush.
+      if (!about || !file.canCatchUp(about.version)) return
       this.of(file).set(about.text, about.version, diagnostics)
     }
     for (const listener of this.listeners) listener(uri, diagnostics)

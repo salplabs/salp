@@ -1,6 +1,6 @@
 import { EditorDocument, Text } from '@salpland/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { changesFrom, LspConnection, LspDocuments, type LspError } from '.'
+import { changesFrom, Diagnostics, LspConnection, LspDocuments, type LspError } from '.'
 import { TestServer } from './testServer'
 
 beforeEach(() => void vi.useFakeTimers())
@@ -220,8 +220,100 @@ describe('LspDocuments', () => {
     expect(opened.offsetAt(asked, { line: 1, character: 1 })).toBe(8)
     expect(opened.takeSent(1)!.text.toString()).toBe('new\none\ntwo')
     expect(opened.takeSent(0)).toBeNull()
-    for (let count = 0; count < 1025; count++) edit([0, 0, 'x'])
-    expect(opened.offsetAt(asked, { line: 0, character: 0 })).toBe(-1)
+  })
+
+  it('maps both sides through exactly 1024 edits after the sent text expires', async () => {
+    const { opened, documents, edit } = await open('one\ntwo')
+    const asked = opened.snapshot()
+    const position = { line: 1, character: 0 }
+    edit([0, 3, '😀'], [4, 4, 'x'.repeat(4096)])
+    const second = opened.snapshot()
+    for (let count = 1; count < 1024; count++) edit([0, 0, 'x'])
+    documents.flush()
+    opened.takeSent(undefined)
+    expect(opened.takeSent(asked.version)).toBeNull()
+    expect(opened.offsetAt(asked, position, -1)).toBe(1023 + 3)
+    expect(opened.offsetAt(asked, position, 1)).toBe(1023 + 3 + 4096)
+    edit([0, 0, 'x'])
+    expect(opened.offsetAt(asked, position)).toBe(-1)
+    expect(opened.offsetAt(second, position)).toBe(1024 + 3)
+  })
+
+  it('ignores diagnostics once even one edit of the required mapping has expired', async () => {
+    const { opened, documents, document } = await open('abc')
+    const diagnostics = new Diagnostics(documents)
+    const listener = vi.fn()
+    diagnostics.subscribe(listener)
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+    const report = { uri: opened.uri, version: 0, diagnostics: [{ range, message: 'b' }] }
+    const prepend = () => document.apply([{ from: 0, to: 0, insert: Text.of('x') }])
+    for (let i = 0; i < 1024; i++) prepend()
+    diagnostics.receive(report)
+    const problems = diagnostics.of(opened)
+    expect(problems.next(0, 1)).toMatchObject({ from: 1025, to: 1026 })
+    prepend()
+    diagnostics.receive(report)
+    diagnostics.receive({ ...report, version: undefined, diagnostics: [] })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(problems.next(0, 1)).toMatchObject({ from: 1026, to: 1027 })
+    documents.flush()
+    diagnostics.receive({ ...report, version: document.version, diagnostics: [] })
+    expect(problems.next(0, 1)).toBeNull()
+  })
+
+  it('maps diagnostics through reused slots that grow and shrink across full log rotations', async () => {
+    const { opened, documents, document } = await open('abc')
+    const diagnostics = new Diagnostics(documents)
+    const problems = diagnostics.of(opened)
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+    const report = (version: number, message: string) =>
+      diagnostics.receive({ uri: opened.uri, version, diagnostics: [{ range, message }] })
+    const replace = (from: number, to: number, text: string) => ({
+      from,
+      to,
+      insert: Text.of(text)
+    })
+    for (let i = 0; i < 1024; i++) document.apply([replace(0, 1, 'a')])
+    documents.flush()
+    const asked = opened.snapshot()
+    for (let i = 0; i < 1024; i++) {
+      const end = document.text.length
+      document.apply([replace(0, 0, '😀'), replace(end, end, '!')])
+    }
+    documents.flush()
+    report(asked.version, 'b')
+    expect(problems.next(0, 1)).toMatchObject({ from: 2049, to: 2050 })
+    expect(opened.offsetAt(asked, range.end)).toBe(2050)
+    const middle = opened.snapshot()
+    for (let i = 0; i < 1024; i++) document.apply([replace(0, 2, '')])
+    expect(opened.offsetAt(middle, { line: 0, character: 2050 })).toBe(2)
+    expect(problems.next(0, 1)).toMatchObject({ from: 1, to: 2 })
+    documents.flush()
+    report(document.version, 'current')
+    report(middle.version, 'late')
+    expect(problems.next(0, 1)?.diagnostic.message).toBe('current')
+  })
+
+  it('keeps eight sent texts and maps an outstanding request independently of acknowledgments', async () => {
+    const { opened, documents, edit } = await open('abc')
+    const asked = opened.snapshot()
+    for (let i = 1; i <= 9; i++) {
+      edit([0, 0, String(i)])
+      documents.flush()
+    }
+    expect(opened.takeSent(1)).toBeNull()
+    const oldest = opened.takeSent(2)!
+    expect(oldest.text.toString()).toBe('21abc')
+    expect(opened.takeSent(10)).toBeNull()
+    expect(opened.takeSent(8)!.text.toString()).toBe('87654321abc')
+    expect(opened.takeSent(7)).toBeNull()
+    edit([0, 0, 'pending'])
+    expect(opened.takeSent(undefined)!.text.toString()).toBe('987654321abc')
+    expect(opened.offsetAt(asked, { line: 0, character: 1 })).toBe(17)
+    documents.release(opened)
+    expect(opened.takeSent(undefined)).toBeNull()
+    expect(oldest.text.toString()).toBe('21abc')
+    expect(asked.text.toString()).toBe('abc')
   })
 
   it('keeps what was typed right behind the range of an edit', async () => {

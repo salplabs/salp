@@ -1,6 +1,6 @@
 import {
   mapPosition,
-  type Changes,
+  type ChangeRange,
   type EditorDocument,
   type MarkSet,
   type Text,
@@ -20,6 +20,18 @@ const FEW_CHANGES = 16
 /** Even escaped as six JSON bytes per UTF-16 unit, this costs less than another range. */
 const MAX_GAP = 12
 
+/** Mutable so that an expired log entry can serve the next edit. */
+class Mapping implements ChangeRange {
+  from = 0
+  to = 0
+  length = 0
+
+  // Expose insert.length without a second object per cursor.
+  get insert() {
+    return this
+  }
+}
+
 /** A text that the server was asked about. */
 export interface Snapshot {
   readonly version: number
@@ -37,7 +49,7 @@ export class OpenDocument {
   /** Where the text of the last pending change ends, if typing on can extend it, or -1. */
   private typedTo = -1
   /** The last edits. The newest leads to the current version. */
-  private log: Changes[] = []
+  private log: Mapping[][] = []
   /** The texts that the server has, and may still say something about by itself. */
   private sent: Snapshot[] = []
   private readonly unsubscribe: () => void
@@ -58,7 +70,10 @@ export class OpenDocument {
 
   /** The text of a version that the server knew, or else null. Older ones are forgotten. */
   takeSent(version: number | undefined): Snapshot | null {
-    const index = version === undefined ? this.sent.length - 1 : this.indexOfSent(version)
+    const index =
+      version === undefined
+        ? this.sent.length - 1
+        : this.sent.findIndex(snapshot => snapshot.version === version)
     if (index < 0) return null
     this.sent.splice(0, index)
     return this.sent[0]!
@@ -118,10 +133,6 @@ export class OpenDocument {
     this.sent = []
   }
 
-  private indexOfSent(version: number): number {
-    return this.sent.findIndex(snapshot => snapshot.version === version)
-  }
-
   private firstSince(version: number): number {
     return Math.max(0, this.log.length - this.document.version + version)
   }
@@ -129,8 +140,17 @@ export class OpenDocument {
   private readonly updated = (update: Update): void => {
     const { before, after, changes } = update
     if (!changes.length || !this.owner.connection.isReady) return
-    this.log.push(changes)
-    if (this.log.length > LONGEST_LOG) this.log.shift()
+    // Keep the mapping after the sent text expires, without retaining its chunks.
+    const ranges = this.log.length === LONGEST_LOG ? this.log.shift()! : []
+    ranges.length = changes.length
+    for (let i = 0; i < changes.length; i++) {
+      const { from, to, insert } = changes[i]!
+      const range = (ranges[i] ??= new Mapping())
+      range.from = from
+      range.to = to
+      range.length = insert.length
+    }
+    this.log.push(ranges)
     if (!this.pending.length) this.owner.changed(this)
 
     const count = changes.length
