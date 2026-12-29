@@ -117,7 +117,9 @@ pub(super) async fn serve(
             };
             if matches!(ask, Ask::Yield { .. }) {
                 if request.send((peer, ask)).await.is_err() {
-                    return;
+                    // The listener has closed. Leave the writer alive to
+                    // deliver its final decision, even for a late request.
+                    return std::future::pending().await;
                 }
             } else {
                 link.answer(ask).await;
@@ -203,13 +205,70 @@ impl Connection {
         let pass_on = async {
             while let Some(ask) = asks.recv().await {
                 if write_frame(&mut writer, &json!(ask)).await.is_err() {
-                    return;
+                    // A final decision may already be buffered on the read half.
+                    return false;
                 }
             }
+            true
         };
+        tokio::pin!(listen);
         tokio::select! {
-            granted = listen => granted,
-            () = pass_on => None,
+            granted = &mut listen => granted,
+            closed = pass_on => if closed {
+                None
+            } else {
+                tokio::time::timeout(ANSWER_LIMIT, listen).await.ok().flatten()
+            },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_late_yield_still_receives_the_other_followers_grant() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let (request, requests) = mpsc::channel(1);
+        let (released, recipient) = watch::channel(None);
+        let mut serving = tokio::spawn(serve(
+            MinecraftLink::new(0, None),
+            socket,
+            "holder".into(),
+            request,
+            recipient,
+        ));
+        write_frame(&mut peer, &json!({"token":"holder"}))
+            .await
+            .unwrap();
+        read_frame(&mut peer).await.unwrap();
+        // Simulate the loser seeing the closed request queue before its
+        // writer gets to observe the decision.
+        drop(requests);
+        write_frame(
+            &mut peer,
+            &json!(Ask::Yield {
+                rejoin: false,
+                world: None
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut serving)
+                .await
+                .is_err()
+        );
+        released.send_replace(Some(Uuid::new_v4()));
+        serving.await.unwrap();
+        assert_eq!(
+            read_frame(&mut peer).await.unwrap(),
+            json!({"granted":false})
+        );
     }
 }

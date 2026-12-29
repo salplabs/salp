@@ -1635,7 +1635,7 @@ export type McStructureSize = { x: number, y: number, z: number, };
 
 export type MinecraftEdition = "stable" | "preview";
 
-export type MinecraftHandover = { "type": "busy" } | { "type": "updateRequired" } | { "type": "multiple" } | { "type": "rejoin", offer: string, } | { "type": "rejoining" };
+export type MinecraftHandover = { "type": "busy" } | { "type": "unlockLocal" } | { "type": "updateRequired" } | { "type": "multiple" } | { "type": "rejoin", offer: string, } | { "type": "rejoining" };
 
 export type MinecraftInstall = { edition: MinecraftEdition, launcher: MinecraftLauncher, comMojang: string, };
 

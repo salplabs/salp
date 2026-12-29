@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
 import { MinecraftCard, RejoinWorld } from './DebuggerConnection'
+import { PasscodeForm } from '../minecraft/MinecraftConnection'
 import type { Output } from '../runtime/output'
 import { useOutput } from './OutputContext'
 import { OutputToolbarSlot } from './OutputToolbar'
@@ -81,7 +82,7 @@ export function PerformanceOutput() {
     return states
   })
   let closed = false
-  const { debugger: debug, minecraft, performance: send, active } = useOutput()
+  const { debugger: debug, minecraft, performance: send, active, run } = useOutput()
   /** Minecraft on another device; while a debugger is attached, its game is shown. */
   const remote = () => !debug.sessionId() && debug.bindHost() === '0.0.0.0'
   /** The user asked for client diagnostics, so this says how that went. */
@@ -301,6 +302,13 @@ export function PerformanceOutput() {
                     <Show when={step() === 'busy'}>
                       Another Salp window is debugging or showing Performance. Stop debugging or
                       leave Performance there to free the connection.
+                    </Show>
+                    <Show when={step() === 'unlockLocal'}>
+                      <p>
+                        Before connecting another device, unlock the world on this computer. Enter
+                        the debugger passcode from this computer’s Minecraft Creator settings.
+                      </p>
+                      <PasscodeForm onSubmit={passcode => run(() => minecraft.unlock(passcode))} />
                     </Show>
                     <Show when={step() === 'updateRequired'}>
                       Update the other Salp app or <code>salp dev</code> to move this world. You can

@@ -122,6 +122,7 @@ function fixture() {
       command: vi.fn()
     },
     setUp: vi.fn(async () => {}),
+    unlock: vi.fn(async (_passcode: string) => {}),
     performance: vi.fn<Output['performance']>(),
     copy: vi.fn(async () => true)
   }
@@ -163,7 +164,8 @@ const outputOf = (state: () => State, commands: Commands, project: () => unknown
       connected: () => false,
       reloadWaits: () => false,
       error: () => null,
-      setUp: commands.setUp
+      setUp: commands.setUp,
+      unlock: commands.unlock
     },
     project,
     shortcuts: debuggerShortcuts,
@@ -463,6 +465,24 @@ describe('native output presentation', () => {
       send.mock.calls.filter(([request]) => request.rejoin).map(([request]) => request.rejoin)
     ).toEqual(['world'])
     expect(send.mock.calls.at(-1)?.[0].collectors).toBeNull()
+  })
+  it('unlocks a local holder before showing the remote command', async () => {
+    const { state, commands } = fixture()
+    const remoteCommand = '/script debugger connect 192.0.2.1 19155'
+    state.debugger = { ...state.debugger, bindHost: '0.0.0.0', remoteCommand }
+    const packet = { type: 'diagnostics' as const, connection: null, schema: null, frames: [] }
+    commands.performance.mockResolvedValue({ ...packet, handover: { type: 'unlockLocal' } })
+    const view = mount(state, commands, 'performance')
+    await view.findByText(/unlock the world on this computer/)
+    expect(view.queryByText(remoteCommand)).toBeNull()
+    fireEvent.input(view.getByLabelText('Debugger passcode'), { target: { value: 'local' } })
+    fireEvent.click(view.getByRole('button', { name: 'Connect' }))
+    expect(commands.unlock).toHaveBeenCalledWith('local')
+    commands.performance.mockResolvedValue({ ...packet, handover: null })
+    await view.findByText(remoteCommand, {}, { timeout: 2000 })
+    expect(view.queryByLabelText('Debugger passcode')).toBeNull()
+    view.unmount()
+    view.actions.remove()
   })
   it('discards a pending rejoin when changing devices', async () => {
     const { state, commands } = fixture()

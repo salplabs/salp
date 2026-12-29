@@ -1210,6 +1210,9 @@ async fn a_game_paused_in_the_background_is_asked_once() {
     game.loads_packs().await;
     until(waits).await;
     drop(game);
+    // The next Join must observe the old socket's EOF before it can
+    // configure the replacement, even if the new connection opens at once.
+    until(|| link.only_game().is_none()).await;
     let mut game = Game::with_packs(&link, &["one"]).await;
     // The debugger that is still there gets to set up first.
     debug.joined().await;
@@ -1336,6 +1339,42 @@ async fn a_debugger_takes_the_port_over_and_needs_consent_with_a_world_open() {
 }
 
 #[tokio::test]
+async fn debugger_consent_belongs_to_the_session_and_its_modules() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut game = Game::with_packs(&holder, &["one", "two"]).await;
+    game.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let offer = |response| match response {
+        DebuggerResponse::Waiting {
+            rejoin_offer: Some(offer),
+            ..
+        } => offer,
+        other => panic!("missing offer: {other:?}"),
+    };
+    let (mut debug, response) = Debug::wait_for(&follower, "one").await;
+    let first = offer(response);
+    debug.module = "two".into();
+    let second = offer(debug.join_again(Some(first.clone())).await);
+    assert_ne!(first, second);
+    debug.detach().await;
+    for remote in [false, true] {
+        let response = debug
+            .sessions
+            .handle_session(DebuggerRequest::Join {
+                session_id: None,
+                target_module_uuids: vec!["two".into()],
+                remote,
+                rejoin: Some(second.clone()),
+            })
+            .await
+            .unwrap();
+        assert_ne!(offer(response), second);
+    }
+    game.quiet().await;
+}
+
+#[tokio::test]
 async fn debugging_another_device_can_take_the_port_from_any_open_world() {
     let folder = tempfile::tempdir().unwrap();
     let [holder, follower] = neighbors(folder.path()).await;
@@ -1409,6 +1448,57 @@ async fn performance(
         panic!()
     };
     handover
+}
+
+#[tokio::test]
+async fn a_delayed_greeting_prevents_an_idle_handover() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut game = Game {
+        socket: TcpStream::connect(("127.0.0.1", holder.known_port()))
+            .await
+            .unwrap(),
+    };
+    // Let the holder accept the socket, but withhold ProtocolEvent until
+    // Performance has had time to request the apparently idle listener.
+    game.quiet().await;
+    follower.watch(Some(false));
+    assert!(follower.performance(false, None).is_none());
+    game.quiet().await;
+    game.event(json!({"type":"ProtocolEvent","version":11}))
+        .await;
+    game.connects().await;
+    until(|| {
+        matches!(
+            follower.performance(false, None),
+            Some(MinecraftHandover::Rejoin { .. })
+        )
+    })
+    .await;
+    assert!(holder.only_game().is_some());
+    game.quiet().await;
+}
+
+#[tokio::test]
+async fn remote_performance_unlocks_the_local_holder_before_requesting_a_rejoin() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut game = Game::connect(&holder, json!({"require_passcode":true})).await;
+    status_is(&follower, MinecraftLinkState::PasscodeNeeded, 0).await;
+    let sessions = DebuggerSessions::new(follower.clone());
+    assert!(matches!(
+        performance(&sessions, true, None).await,
+        Some(MinecraftHandover::UnlockLocal)
+    ));
+    game.quiet().await;
+    follower.unlock("local".into()).await;
+    assert_eq!(game.next().await["passcode"], "local");
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    assert!(matches!(
+        performance(&sessions, true, None).await,
+        Some(MinecraftHandover::Rejoin { .. })
+    ));
+    game.quiet().await;
 }
 
 #[tokio::test]

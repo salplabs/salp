@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use salp_protocol::{
     DebuggerPlugin, ErrorCode, HostError, MinecraftHandover, MinecraftLinkState, PackReload,
     ReloadPolicy,
@@ -24,7 +25,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-use crate::debugger::connection::{CloseWorld, Session};
+use crate::debugger::connection::{CloseWorld, Session, TIMEOUT};
 use crate::error::invalid;
 
 const RETRY: Duration = Duration::from_secs(2);
@@ -299,8 +300,16 @@ struct Debugger {
     seen: Instant,
     /// Kept after it disconnects, so its last events can be read.
     session: Option<Arc<Session>>,
+    /// Only this session (and thus its device) can accept its last offer.
+    offer: Option<DebuggerOffer>,
     /// It already sent the game into its world again for another pack.
     asked_rejoin: bool,
+}
+
+struct DebuggerOffer {
+    /// The local world's ID or the current holder's offer.
+    target: String,
+    token: String,
 }
 
 fn names(session: &Session) -> Vec<String> {
@@ -692,6 +701,10 @@ impl MinecraftLink {
         let door = share::Door::open(self.door.as_deref()).await;
         let (request, mut requests) = mpsc::channel(8);
         let (released, recipient) = watch::channel(None);
+        // An accepted socket may already be a world. Wait for its bounded
+        // greeting before deciding whether the listener is idle. Dropping
+        // this listener also cancels any unfinished registrations.
+        let mut handshakes = FuturesUnordered::new();
         lock(&self.state).yielded = false;
         loop {
             tokio::select! {
@@ -700,7 +713,8 @@ impl MinecraftLink {
                         return false;
                     }
                 }
-                Some((peer, ask)) = requests.recv() => {
+                Some(_) = handshakes.next() => {}
+                Some((peer, ask)) = requests.recv(), if handshakes.is_empty() => {
                     // Only the active listener may authorize a transfer.
                     if !self.answer(ask).await {
                         continue;
@@ -720,9 +734,12 @@ impl MinecraftLink {
                         ));
                     }
                 }
-                accepted = accept() => match accepted {
+                // Once a transfer is queued, new arrivals must not keep
+                // extending the wait for the existing greetings.
+                accepted = accept(), if requests.is_empty() => match accepted {
                     Ok((socket, _)) => {
-                        tokio::spawn(self.clone().serve(socket));
+                        // Include the server lookup in the handshake deadline.
+                        handshakes.push(tokio::time::timeout(TIMEOUT, self.clone().register(socket)));
                     }
                     Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
                 },
@@ -803,7 +820,7 @@ impl MinecraftLink {
         });
     }
 
-    async fn serve(self: Arc<Self>, socket: TcpStream) {
+    async fn register(self: Arc<Self>, socket: TcpStream) {
         let session = match Session::open(socket, true).await {
             Ok(session) => session,
             Err(error) => {
@@ -861,6 +878,10 @@ impl MinecraftLink {
                 .values()
                 .any(|debugger| debugger.waits_for(&session))
         };
+        tokio::spawn(self.serve(session, origin, awaited));
+    }
+
+    async fn serve(self: Arc<Self>, session: Arc<Session>, origin: Origin, awaited: bool) {
         if awaited {
             self.changed();
             let _ = tokio::time::timeout(SETUP_LIMIT, session.started()).await;
@@ -1273,6 +1294,7 @@ impl MinecraftLink {
                     remote,
                     seen: Instant::now(),
                     session: None,
+                    offer: None,
                     asked_rejoin: false,
                 },
             );
@@ -1322,11 +1344,19 @@ impl MinecraftLink {
             .debuggers
             .remove(id)
             .ok_or_else(|| invalid("Debugger session was closed"))?;
+        let previous = debugger
+            .offer
+            .take()
+            .filter(|_| debugger.present() && debugger.modules == modules);
+        let rejoin = previous
+            .as_ref()
+            .filter(|offer| rejoin == Some(offer.token.as_str()))
+            .map(|offer| offer.target.as_str());
         debugger.seen = Instant::now();
         debugger.modules = modules.to_vec();
         state.preferred = modules.to_vec();
         let remote = debugger.remote;
-        let joined =
+        let mut joined =
             attach(&mut debugger, state, rejoin).map_err(|obstacle| match &mut state.holder {
                 Some(holder) if holder.snapshot.busy => {
                     link = MinecraftLinkState::PortInUse;
@@ -1335,6 +1365,18 @@ impl MinecraftLink {
                 Some(holder) => holder.hand_over(Some(modules), remote, rejoin),
                 None => obstacle,
             });
+        if let Err(obstacle) = &mut joined {
+            if let Some(target) = obstacle.rejoin_offer.take() {
+                let offer = previous
+                    .filter(|offer| offer.target == target)
+                    .unwrap_or_else(|| DebuggerOffer {
+                        target,
+                        token: uuid::Uuid::new_v4().to_string(),
+                    });
+                obstacle.rejoin_offer = Some(offer.token.clone());
+                debugger.offer = Some(offer);
+            }
+        }
         state.debuggers.insert(id.to_owned(), debugger);
         if let Err(obstacle) = &joined {
             if let Some(error) = state.unsupported.take() {
@@ -1496,7 +1538,7 @@ impl Holder {
             return Some(MinecraftHandover::Rejoining);
         }
         if self.snapshot.games.iter().any(|game| game.locked) {
-            return None;
+            return remote.then_some(MinecraftHandover::UnlockLocal);
         }
         let obstacle = self.hand_over(None, remote, consent);
         if obstacle.multiple {
