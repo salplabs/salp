@@ -772,3 +772,16 @@ it('asks again for hints that there was no room for', async () => {
   await scrollTo(1030)
   expect(asked()).toBe(before + 1)
 })
+
+it('cycles mirrored snippet choices and resolves only local filename variables', async () => {
+  const { model, features, press } = await open('')
+  features.snippets.insert(
+    [{ from: 0, to: 0 }],
+    '${1|foo,bar|} $1 $TM_FILENAME ${TM_FILENAME_BASE} $CLIPBOARD'
+  )
+  expect(model.text.toString()).toBe('foo foo a.json a ')
+  expect(press('ArrowDown', { altKey: true })).toBe(true)
+  expect(model.text.toString()).toBe('bar bar a.json a ')
+  expect(press('Tab')).toBe(true)
+  features.dispose()
+})

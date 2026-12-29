@@ -139,7 +139,7 @@ export class LanguageFeatures {
     const renderMarkup = (content: Parameters<typeof renderDocumentation>[0]) =>
       renderDocumentation(content, host)
     this.commands = new FileCommands(file, connection, problems)
-    this.snippets = new Snippets(view)
+    this.snippets = new Snippets(view, file.uri)
     this.completion = new Completion(view, file, connection, this.snippets, {
       extra: options.extra,
       triggers: host.triggers,
@@ -218,6 +218,12 @@ export class LanguageFeatures {
     const { key } = event
     if (this.completion.onKey(event)) return true
     if (this.signature.onKey(event)) return true
+    if (
+      event.altKey &&
+      (key === 'ArrowDown' || key === 'ArrowUp') &&
+      this.snippets.choose(key === 'ArrowUp' ? -1 : 1)
+    )
+      return true
     if (key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey)
       return this.snippets.move(event.shiftKey ? -1 : 1)
     return key === 'Escape' && this.snippets.leave()
