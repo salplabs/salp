@@ -35,7 +35,6 @@ const LARGEST_GAP = 3000
 const MOST_UPLOADS = 64
 
 interface Programs {
-  readonly module: GPUShaderModule
   readonly sceneLayout: GPUBindGroupLayout
   readonly glyphLayout: GPUBindGroupLayout
   readonly grid: GPURenderPipeline
@@ -138,7 +137,6 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
     for (const surface of surfaces) surface.onLost?.()
   })
   return {
-    module,
     sceneLayout,
     glyphLayout,
     grid,
@@ -234,10 +232,8 @@ export class GpuSurface implements Surface {
   private readonly floats = new Float32Array(this.settings)
   private readonly ints = new Int32Array(this.settings)
   private readonly uniform: GPUBuffer
-  private readonly boxes: Mirror
-  private readonly looks: Mirror
-  private readonly parents: Mirror
-  private readonly rows: Mirror
+  /** Boxes, looks, parents and rows, in the order of the shader. */
+  private readonly tables: readonly Mirror[]
   private readonly wires: Mirror
   private readonly visible: Mirror
   private readonly letters: Mirror
@@ -285,10 +281,7 @@ export class GpuSurface implements Surface {
       size: SCENE_SIZE,
       usage: UNIFORM | GPUBufferUsage.COPY_DST
     })
-    this.boxes = new Mirror(device, STORAGE, 4096)
-    this.looks = new Mirror(device, STORAGE, 4096)
-    this.parents = new Mirror(device, STORAGE, 4096)
-    this.rows = new Mirror(device, STORAGE, 4096)
+    this.tables = [0, 1, 2, 3].map(() => new Mirror(device, STORAGE, 4096))
     this.wires = new Mirror(device, VERTEX, 4096)
     this.visible = new Mirror(device, VERTEX, 4096)
     this.texts = new Letters(graph)
@@ -405,11 +398,11 @@ export class GpuSurface implements Surface {
     this.commands[0] = encoder.finish()
     device.queue.submit(this.commands)
     this.changes.clear()
-    if (screen.isFilled && this.lastScreen) {
-      this.lastScreen.dispose()
+    if (screen.isFilled) {
+      this.lastScreen?.dispose()
       this.lastScreen = undefined
       screen.show()
-    } else if (screen.isFilled) screen.show()
+    }
     return !screen.isFilled || !this.atlas!.isComplete || !(isSharp || scene.isMoving)
   }
 
@@ -420,15 +413,7 @@ export class GpuSurface implements Surface {
     this.lastScreen?.dispose()
     this.depth?.destroy()
     this.uniform.destroy()
-    for (const mirror of [
-      this.boxes,
-      this.looks,
-      this.parents,
-      this.rows,
-      this.wires,
-      this.visible,
-      this.letters
-    ])
+    for (const mirror of [...this.tables, this.wires, this.visible, this.letters])
       mirror.buffer.destroy()
     for (const atlas of this.atlases) atlas.dispose()
     this.element.remove()
@@ -458,36 +443,27 @@ export class GpuSurface implements Surface {
   }
 
   private upload(): void {
-    const { graph, changes } = this
+    const { graph, changes, tables } = this
     const { nodes, contents, wires } = changes
-    const isNew =
-      [
-        this.boxes.fit(graph.box),
-        this.looks.fit(graph.look),
-        this.parents.fit(graph.parent),
-        this.rows.fit(graph.row)
-      ].includes(true) || !this.sceneGroup
     const { queue } = this.device
+    const arrays = [graph.box, graph.look, graph.parent, graph.row] as const
+    let isNew = !this.sceneGroup
+    for (let at = 0; at < 4; at++) isNew = tables[at]!.fit(arrays[at]!) || isNew
     if (isNew) {
-      queue.writeBuffer(this.boxes.buffer, 0, graph.box)
-      queue.writeBuffer(this.looks.buffer, 0, graph.look)
-      queue.writeBuffer(this.parents.buffer, 0, graph.parent)
-      queue.writeBuffer(this.rows.buffer, 0, graph.row)
+      tables.forEach(({ buffer }, at) => queue.writeBuffer(buffer, 0, arrays[at]!))
       this.sceneGroup = this.device.createBindGroup({
         layout: this.programs.sceneLayout,
-        entries: [
-          { binding: 0, resource: { buffer: this.uniform } },
-          { binding: 1, resource: { buffer: this.boxes.buffer } },
-          { binding: 2, resource: { buffer: this.looks.buffer } },
-          { binding: 3, resource: { buffer: this.parents.buffer } },
-          { binding: 4, resource: { buffer: this.rows.buffer } }
-        ]
+        entries: [this.uniform, ...tables.map(({ buffer }) => buffer)].map((buffer, binding) => ({
+          binding,
+          resource: { buffer }
+        }))
       })
     } else {
-      this.boxes.send(graph.box, nodes, 4)
-      this.looks.send(graph.look, nodes, 2)
-      if (changes.order) this.parents.send(graph.parent, nodes, 1)
-      if (contents.count) queue.writeBuffer(this.rows.buffer, 0, graph.row, 0, graph.rowEnd * 2)
+      const [boxes, looks, parents, rows] = tables as [Mirror, Mirror, Mirror, Mirror]
+      boxes.send(graph.box, nodes, 4)
+      looks.send(graph.look, nodes, 2)
+      if (changes.order) parents.send(graph.parent, nodes, 1)
+      if (contents.count) queue.writeBuffer(rows.buffer, 0, graph.row, 0, graph.rowEnd * 2)
     }
     if (this.wires.fit(graph.wire)) queue.writeBuffer(this.wires.buffer, 0, graph.wire)
     else this.wires.send(graph.wire, wires, 2)

@@ -36,7 +36,7 @@ A 120 Hz screen gives a graph 8.3 ms for a frame. **With 4,800 cards and 7,680 w
 | Open the first graph          |       11.8 |  **6.4** |
 | Open another graph            |    **9.7** |     10.0 |
 
-The whole graph takes 2.5 MB of memory. The engine is **24.9 KB** to download, with both ways of drawing.
+The whole graph takes 2.5 MB of memory. The engine is **25.0 KB** to download, with both ways of drawing.
 
 These are medians of five browsers without a window for WebGPU, and three for the DOM. They count the work of the main thread, not of the graphics card, and are scaled to full CPU speed. There's one thing left to win: opening a graph this large takes a little longer than one frame at 120 Hz.
 

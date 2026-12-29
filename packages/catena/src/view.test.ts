@@ -280,3 +280,38 @@ it('shows on the small map how much of the graph is visible', () => {
   map.update()
   expect(parseFloat(frame.style.width)).toBeCloseTo(before / 2)
 })
+
+it('puts the other cards back when one of them disappears during a drag', () => {
+  const { graph, view, card, send } = open()
+  const [first, second] = [card(0, 0), card(400, 0)]
+  view.lookAt(-100, -100, 1)
+  for (const node of [first, second]) graph.setFlag(node, SELECTED, true)
+  send('pointerdown', 150, 105)
+  send('pointermove', 350, 305)
+  view.draw()
+  expect(graph.box[second * 4]).not.toBe(400)
+  graph.removeNode(first)
+  view.draw()
+  expect(graph.box[second * 4]).toBe(400)
+})
+
+it('says where it is after the canvas was dragged, and undoes a rectangle with its selection', () => {
+  const selected = vi.fn()
+  const { graph, view, card, send } = open({ selected })
+  const node = card(0, 0)
+  view.lookAt(-100, -100, 1)
+  view.scene.isMoving = false
+  send('pointerdown', 700, 700, { button: 1 })
+  send('pointermove', 600, 600, { button: 1 })
+  view.draw()
+  expect(view.scene.isMoving).toBe(true)
+  send('pointerup', 600, 600, { button: 1 })
+  send('pointerdown', 700, 700)
+  send('pointermove', 10, 10)
+  view.draw()
+  expect(graph.hasFlag(node, SELECTED)).toBe(true)
+  selected.mockClear()
+  view.cancel()
+  expect(graph.hasFlag(node, SELECTED)).toBe(false)
+  expect(selected).toHaveBeenCalled()
+})
