@@ -711,7 +711,13 @@ impl Dispatcher {
             commit,
             diagnostics,
             self.semantic_tokens.next_due(),
-            self.workspace_diagnostics.next_due(resume),
+            // While another open file waits for a busy worker, only that
+            // worker can unblock the workspace queue. Its result wakes us.
+            if diagnostics.is_none() && self.diagnostics.has_pending() {
+                None
+            } else {
+                self.workspace_diagnostics.next_due(resume)
+            },
         ]
         .into_iter()
         .flatten()
