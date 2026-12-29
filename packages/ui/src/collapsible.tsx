@@ -1,6 +1,5 @@
 import {
   children,
-  createEffect,
   createMemo,
   createSignal,
   createUniqueId,
@@ -9,11 +8,6 @@ import {
   untrack
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import {
-  Collapsible as UiCollapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger
-} from '@ui-sdk/solid/collapsible'
 import { Icon, Spinner } from './primitives'
 import { collapsibleStyles as c } from './collapsible.styles'
 import { classes } from './classes'
@@ -37,10 +31,6 @@ export interface CollapsibleProps extends Omit<
   /** Compatibility alias for triggerDisabled. */
   disabled?: boolean
   busy?: boolean
-  /** Lazily mount once, then retain drafts while hidden. Defaults to true. */
-  keepMounted?: boolean
-  /** Set false to mount hidden content before the first opening. Defaults to true. */
-  lazyMount?: boolean
   variant?: 'plain' | 'card'
   density?: 'comfortable' | 'compact'
   padding?: 'none' | 'sm' | 'md'
@@ -50,7 +40,7 @@ export interface CollapsibleProps extends Omit<
   children: JSX.Element
 }
 
-/** ui-sdk's disclosure: a button, a named region, and closed content retained hidden. */
+/** A button that opens a named region. Its content mounts on the first opening and keeps drafts. */
 export function Collapsible(props: CollapsibleProps) {
   const rest = omit(
     props,
@@ -66,8 +56,6 @@ export function Collapsible(props: CollapsibleProps) {
     'triggerDisabled',
     'disabled',
     'busy',
-    'keepMounted',
-    'lazyMount',
     'variant',
     'density',
     'padding',
@@ -81,12 +69,12 @@ export function Collapsible(props: CollapsibleProps) {
   const id = `salp-collapsible-${createUniqueId()}`
   const labelId = `${id}-label`
   const descriptionId = `${id}-description`
+  const contentId = () => props.contentId ?? `${id}-content`
   const [localOpen, setLocalOpen] = createSignal(untrack(() => props.defaultOpen ?? false))
   const open = createMemo(() => props.open ?? localOpen())
-  // Lazily mounted on first open, then retained so drafts survive while hidden.
-  const [present, setPresent] = createSignal(untrack(() => open() || props.lazyMount === false))
-  // Eagerly mounted content stays until it has opened once; `keepMounted={false}` releases it after.
-  const [opened, setOpened] = createSignal(untrack(() => open()))
+  const present = createMemo<boolean>(previous => previous === true || open())
+  // A region that starts open is there at its full height; every later opening grows.
+  const grows = createMemo<boolean>(previous => previous === true || !open())
   const card = createMemo(() => props.variant === 'card')
   const unavailable = createMemo(() => !!(props.triggerDisabled || props.disabled || props.busy))
   const label = children(() => props.label)
@@ -94,31 +82,21 @@ export function Collapsible(props: CollapsibleProps) {
   const actions = children(() => props.actions)
   let trigger: HTMLButtonElement | undefined
   let panel: HTMLDivElement | undefined
-  createEffect(
-    () => open(),
-    expanded => {
-      if (!expanded) return
-      setPresent(true)
-      setOpened(true)
-    }
-  )
+  const toggle = () => {
+    if (unavailable()) return
+    const next = !open()
+    if (!next && panel?.contains(document.activeElement)) trigger?.focus({ preventScroll: true })
+    if (props.open === undefined) setLocalOpen(next)
+    props.onOpenChange?.(next)
+  }
   return (
-    <UiCollapsible
+    <div
       {...(rest as Omit<typeof rest, 'style'>)}
       style={props.style || undefined}
       class={classes(c.root, card() && c.card, props.class)}
+      data-slot="collapsible"
       data-state={open() ? 'open' : 'closed'}
       aria-busy={props.busy ? 'true' : undefined}
-      open={open()}
-      disabled={unavailable()}
-      onOpenChange={next =>
-        untrack(() => {
-          if (!next && panel?.contains(document.activeElement))
-            trigger?.focus({ preventScroll: true })
-          if (props.open === undefined) setLocalOpen(next)
-          props.onOpenChange?.(next)
-        })
-      }
     >
       <div
         class={classes(
@@ -127,10 +105,15 @@ export function Collapsible(props: CollapsibleProps) {
           props.headerClass
         )}
       >
-        <CollapsibleTrigger
-          ref={(element: HTMLButtonElement) => {
+        <button
+          type="button"
+          ref={element => {
             trigger = element
           }}
+          aria-expanded={open() ? 'true' : 'false'}
+          aria-controls={present() ? contentId() : undefined}
+          aria-disabled={unavailable() ? 'true' : undefined}
+          onClick={toggle}
           class={classes(
             c.trigger,
             card() ? c.cardTrigger : c.plainTrigger,
@@ -165,24 +148,26 @@ export function Collapsible(props: CollapsibleProps) {
           <Show when={props.busy}>
             <Spinner size="xs" />
           </Show>
-        </CollapsibleTrigger>
+        </button>
         <Show when={actions() != null}>
           <div class={c.actions}>{actions()}</div>
         </Show>
       </div>
       <Show when={present()}>
-        <CollapsiblePanel
-          ref={(element: HTMLDivElement) => {
+        <div
+          ref={element => {
             panel = element
           }}
-          keepMounted={props.keepMounted !== false || !opened()}
-          id={props.contentId}
+          id={contentId()}
           role="region"
           aria-label={props.ariaLabel}
           aria-labelledby={props.ariaLabel ? undefined : labelId}
           class={c.content}
+          hidden={!open()}
+          data-grows={grows() ? '' : undefined}
           data-state={open() ? 'open' : 'closed'}
         >
+          <div class="min-h-0 overflow-hidden">
           <div
             class={classes(
               c.body,
@@ -193,9 +178,10 @@ export function Collapsible(props: CollapsibleProps) {
           >
             {props.children}
           </div>
-        </CollapsiblePanel>
+          </div>
+        </div>
       </Show>
-    </UiCollapsible>
+    </div>
   )
 }
 
@@ -207,13 +193,3 @@ export type CollapsibleCardProps = Omit<CollapsibleProps, 'label' | 'variant'> &
 export function CollapsibleCard(props: CollapsibleCardProps) {
   return <Collapsible {...omit(props, 'title')} label={props.title} variant="card" />
 }
-
-/**
- * Unstyled disclosure parts for a custom layout, like a section whose header holds the trigger
- * beside other actions. `Collapsible` covers the common header and panel.
- */
-export {
-  Collapsible as Disclosure,
-  CollapsiblePanel as DisclosurePanel,
-  CollapsibleTrigger as DisclosureTrigger
-} from '@ui-sdk/solid/collapsible'
