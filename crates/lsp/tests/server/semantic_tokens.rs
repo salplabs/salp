@@ -556,3 +556,48 @@ fn embedded_token_wire_full_range_and_delta_preserve_unicode_and_crlf() {
     assert_eq!(replayed.as_slice(), current.as_ref());
     assert_eq!(delta[0]["result"]["resultId"], format!("{uri}\0{}", 2));
 }
+
+#[test]
+fn same_version_saves_preserve_each_views_token_baseline() {
+    let (mut server, uri) = molang_server();
+    let full = |server: &mut Dispatcher| {
+        server.handle(request(
+            1,
+            "textDocument/semanticTokens/full",
+            json!({"textDocument":{"uri":uri}}),
+        ))[0]["result"]
+            .clone()
+    };
+    let first = full(&mut server);
+    server.handle(notification(
+        "textDocument/didSave",
+        json!({"textDocument":{"uri":uri},"text":"return math.sin(42)"}),
+    ));
+    let second = full(&mut server);
+    assert_ne!(first["data"], second["data"]);
+    for baseline in [&first, &second] {
+        let reply = server.handle(request(
+            1,
+            "textDocument/semanticTokens/full/delta",
+            json!({"textDocument":{"uri":uri},"previousResultId":baseline["resultId"]}),
+        ));
+        let delta = &reply[0]["result"];
+        assert!(delta["edits"].is_array());
+        assert_eq!(
+            apply_semantic_token_edits_json(&semantic_token_flat_data(baseline), delta),
+            semantic_token_flat_data(&second)
+        );
+    }
+    assert_ne!(first["resultId"], second["resultId"]);
+    server.handle(notification(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":uri}}),
+    ));
+    server.handle(notification(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"languageId":"molang","version":1,"text":"return 100"}}),
+    ));
+    let reopened = full(&mut server);
+    assert_ne!(first["resultId"], reopened["resultId"]);
+    assert_ne!(second["resultId"], reopened["resultId"]);
+}
