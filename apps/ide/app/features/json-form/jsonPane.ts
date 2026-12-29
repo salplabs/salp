@@ -287,8 +287,9 @@ export class JsonPane {
         query: () => this.shown.value.query,
         setQuery: query => this.setQuery(query),
         problemCount: () => this.problems.value.length,
-        problems: () =>
-          this.problems.value.map((issue, index) => ({
+        hasErrors: () => this.problems.value.some(({ severity }) => severity !== 'warning'),
+        problems: count =>
+          this.problems.value.slice(0, count).map((issue, index) => ({
             location:
               'transformer' in issue
                 ? `@${String(issue.transformer)}`

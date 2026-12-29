@@ -65,12 +65,7 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
           icon: 'i-lucide-circle-alert',
           color: 'error',
           badge: () => problems(),
-          badgeColor: () => {
-            const details = target.problems?.()
-            return details?.length && details.every(problem => problem.severity === 'warning')
-              ? 'warning'
-              : 'error'
-          },
+          badgeColor: () => (target.hasErrors?.() === false ? 'warning' : 'error'),
           disabled: () => problems() === 0,
           // The pill opens the list; the command and its shortcut go to the next one.
           submenu: () => [
@@ -88,18 +83,14 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
             },
             {
               id: 'json-form-problems-list',
-              actions: (target.problems?.() ?? [])
-                .slice(0, MAX_LISTED_PROBLEMS)
-                .map((problem, index) => ({
-                  id: `jsonForm.problem.${index}`,
-                  title: `${problem.location} — ${problem.message.replace(/`/g, '')}`,
-                  icon:
-                    problem.severity === 'warning'
-                      ? 'i-lucide-triangle-alert'
-                      : 'i-lucide-circle-x',
-                  surfaces: { command: false },
-                  run: () => target.revealProblem?.(index)
-                }))
+              actions: (target.problems?.(MAX_LISTED_PROBLEMS) ?? []).map((problem, index) => ({
+                id: `jsonForm.problem.${index}`,
+                title: `${problem.location} — ${problem.message.replace(/`/g, '')}`,
+                icon:
+                  problem.severity === 'warning' ? 'i-lucide-triangle-alert' : 'i-lucide-circle-x',
+                surfaces: { command: false },
+                run: () => target.revealProblem?.(index)
+              }))
             }
           ],
           run: () => target.nextProblem?.()

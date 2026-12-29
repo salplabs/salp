@@ -63,8 +63,11 @@ type JsonFormEditorCapabilities = JsonFormCommandTarget & {
   query?: () => string
   setQuery?: (value: string) => void
   problemCount?: () => number
+  /** Whether anything is worse than a warning. */
+  hasErrors?: () => boolean
   nextProblem?: () => void
-  problems?: () => ReadonlyArray<{
+  /** The first problems, each with its place in words. */
+  problems?: (count: number) => ReadonlyArray<{
     location: string
     message: string
     severity: string

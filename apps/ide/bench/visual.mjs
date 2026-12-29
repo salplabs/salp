@@ -154,14 +154,14 @@ async function measure(browser, url, cpu) {
   await openVisual('large_entity')
   await pause(1500)
   await show('opened')
+  const closeLast = async () => {
+    await click((await tabs()).at(-1))
+    await pause(150)
+    const close = `${centers('[data-tab-id] button, [data-tab-id] [aria-label^="Close"]')}.at(-1)`
+    await click(await wait(close, 'the close button'))
+    await pause(250)
+  }
   if (process.argv.includes('--leak')) {
-    const closeLast = async () => {
-      await click((await tabs()).at(-1))
-      await pause(150)
-      const close = `${centers('[data-tab-id] button, [data-tab-id] [aria-label^="Close"]')}.at(-1)`
-      await click(await wait(close, 'the close button'))
-      await pause(250)
-    }
     await closeLast()
     const cycle = async () => {
       const count = (await tabs()).length
@@ -227,6 +227,21 @@ async function measure(browser, url, cpu) {
     const item = await centerOf('[role=menuitem]', label)
     await pause(250)
     await click(item)
+  }
+  if (!only || only.includes('open and close the editor')) {
+    await click(await centerOf('[data-tab-id]', 'large_entity'))
+    await pause(400)
+    await closeLast()
+    await click(await centerOf('[data-tab-id]', 'large_entity'))
+    await pause(400)
+    await run('open and close the editor', 6, async index => {
+      if (index % 2) return closeLast()
+      await click(await centerOf('button', 'Open Visual Editor'))
+      await wait(isOpen, 'the form')
+      await pause(400)
+    })
+    await openVisual('large_entity')
+    await pause(500)
   }
   const labels = ['Open everything inside', 'Close everything inside']
   await run('open or close all', 4, index => pick(labels[index % 2]), 250)
