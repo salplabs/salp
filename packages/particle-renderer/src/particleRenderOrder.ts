@@ -1,13 +1,11 @@
 import type { Vector3 } from '@salpland/pyrosome/spatial'
 import type { ParticleState } from './arena'
 
-/** Retain coherent billboard order, repairing small crossings before a bounded sort. */
+/** Sort in numeric columns and gather each particle object once. */
 export class ParticleRenderOrder {
   private readonly ordered: ParticleState[] = []
   private distances = new Float64Array(0)
-  private seen = new Uint32Array(0)
-  private epoch = 0
-  private keys = new Uint16Array(0)
+  private keys: Uint16Array | Uint32Array = new Uint16Array(0)
   private scratch = new Uint32Array(0)
   private counts = new Uint32Array(0)
 
@@ -16,7 +14,10 @@ export class ParticleRenderOrder {
   private seed(active: readonly ParticleState[], low: number, high: number) {
     const n = active.length
     if (this.keys.length < n) {
-      this.keys = new Uint16Array(this.distances.length)
+      this.keys =
+        this.distances.length <= 65536
+          ? new Uint16Array(this.distances.length)
+          : new Uint32Array(this.distances.length)
       this.scratch = new Uint32Array(this.distances.length)
       this.counts = new Uint32Array(512)
     }
@@ -24,7 +25,7 @@ export class ParticleRenderOrder {
     counts.fill(0)
     const scale = 65535 / (high - low)
     for (let i = 0; i < n; i++) {
-      const key = (keys[i] = Math.min(65535, (high - distances[active[i]!.slot]!) * scale) >>> 0)
+      const key = (keys[i] = Math.min(65535, (high - distances[i]!) * scale) >>> 0)
       counts[key & 255]!++
       counts[256 + (key >>> 8)]!++
     }
@@ -38,19 +39,44 @@ export class ParticleRenderOrder {
       a += x
       b += y
     }
-    for (let i = 0; i < n; i++) scratch[counts[keys[i]! & 255]!++] = i
+    // Carry the high byte with each active index. The low pass frees
+    // the key column for the high pass and exact repair.
+    for (let i = 0; i < n; i++) scratch[counts[keys[i]! & 255]!++] = i | ((keys[i]! & 0xff00) << 16)
     ordered.length = n
+    const index = keys
     for (let i = 0; i < n; i++) {
       const j = scratch[i]!
-      ordered[counts[256 + (keys[j]! >>> 8)]!++] = active[j]!
+      index[counts[256 + (j >>> 24)]!++] = j & 0xffffff
     }
+
+    // Stable radix passes already order all distance ties by active
+    // index. Resolve only strict inversions before loading any objects.
+    let shifts = 0,
+      tail = distances[index[0]!]!
+    for (let i = 1; i < n; i++) {
+      const id = index[i]!,
+        d = distances[id]!
+      if (d <= tail) {
+        tail = d
+        continue
+      }
+      let j = i
+      do {
+        index[j] = index[j - 1]!
+        j--
+      } while (j > 0 && distances[index[j - 1]!]! < d)
+      index[j] = id
+      if ((shifts += i - j) > n * 4) {
+        for (let i = 0; i < n; i++) ordered[i] = active[i]!
+        return ordered.sort(this.compareDistance)
+      }
+    }
+    for (let i = 0; i < n; i++) ordered[i] = active[index[i]!]!
+    return ordered
   }
 
-  private readonly compare = (left: ParticleState, right: ParticleState) =>
-    this.distances[right.slot]! - this.distances[left.slot]! || left.activeIndex - right.activeIndex
-
   private readonly compareDistance = (left: ParticleState, right: ParticleState) =>
-    this.distances[right.slot]! - this.distances[left.slot]!
+    this.distances[right.activeIndex]! - this.distances[left.activeIndex]!
 
   /**
    * `positions` is the arena's world-position column (three values per slot).
@@ -65,13 +91,11 @@ export class ParticleRenderOrder {
     const ordered = this.ordered
     if (capacity > this.distances.length) {
       this.distances = new Float64Array(capacity)
-      this.seen = new Uint32Array(capacity)
     }
     const cameraX = camera.x
     const cameraY = camera.y
     const cameraZ = camera.z
-    let nonfinite = false,
-      low = Infinity,
+    let low = Infinity,
       high = 0
     for (let index = 0; index < active.length; index++) {
       const particle = active[index]!
@@ -86,60 +110,18 @@ export class ParticleRenderOrder {
       } else {
         distance = particle.worldPosition.distanceToSquared(camera)
       }
-      this.distances[particle.slot] = distance
-      if (!Number.isFinite(distance)) nonfinite = true
-      if (distance < low) low = distance
-      if (distance > high) high = distance
+      // Use active order for both linear scans, even after arena slot churn.
+      this.distances[index] = distance
+
+      low = Math.min(distance, low)
+      high = Math.max(distance, high)
     }
-    // Tiny batches cost less to sort directly than to maintain a temporal index.
-    if (active.length < 64) {
+    // Skip histogram setup on small batches and never truncate an active index.
+    if (active.length < 256 || active.length > 0x1000000 || !Number.isFinite(high)) {
       ordered.length = active.length
       for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
       return ordered.sort(this.compareDistance)
     }
-    this.epoch = (this.epoch + 1) >>> 0
-    if (this.epoch === 0) {
-      this.seen.fill(0)
-      this.epoch = 1
-    }
-    const epoch = this.epoch
-    // Preserve the existing comparator's stable handling of nonfinite positions.
-    if (nonfinite) {
-      ordered.length = active.length
-      for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
-      return ordered.sort(this.compareDistance)
-    }
-    if (active.length >= 1024) {
-      this.seed(active, low, high)
-    } else {
-      let count = 0
-      for (let index = 0; index < ordered.length; index++) {
-        const particle = ordered[index]!
-        if (active[particle.activeIndex] !== particle) continue
-        this.seen[particle.slot] = epoch
-        ordered[count++] = particle
-      }
-      ordered.length = count
-      for (const particle of active) {
-        if (this.seen[particle.slot] !== epoch) ordered.push(particle)
-      }
-    }
-    // Insertion repair exploits near-identical adjacent frames. A movement/camera
-    // jump may destroy coherence, so cap shifts before using O(n log n) sorting.
-    const budget = active.length * 4
-    let shifts = 0
-    for (let index = 1; index < ordered.length; index++) {
-      const particle = ordered[index]!
-      let previous = index - 1
-      if (this.compare(ordered[previous]!, particle) <= 0) continue
-      do {
-        ordered[previous + 1] = ordered[previous]!
-        previous--
-        shifts++
-      } while (previous >= 0 && this.compare(ordered[previous]!, particle) > 0 && shifts < budget)
-      ordered[previous + 1] = particle
-      if (shifts >= budget) return ordered.sort(this.compare)
-    }
-    return ordered
+    return this.seed(active, low, high)
   }
 }

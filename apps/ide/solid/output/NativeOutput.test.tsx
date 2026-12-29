@@ -122,6 +122,7 @@ function fixture() {
       command: vi.fn()
     },
     setUp: vi.fn(async () => {}),
+    unlock: vi.fn(async (_passcode: string) => {}),
     performance: vi.fn<Output['performance']>(),
     copy: vi.fn(async () => true)
   }
@@ -163,7 +164,8 @@ const outputOf = (state: () => State, commands: Commands, project: () => unknown
       connected: () => false,
       reloadWaits: () => false,
       error: () => null,
-      setUp: commands.setUp
+      setUp: commands.setUp,
+      unlock: commands.unlock
     },
     project,
     shortcuts: debuggerShortcuts,
@@ -393,6 +395,108 @@ describe('native output presentation', () => {
         })
       )
     )
+    view.unmount()
+    view.actions.remove()
+  })
+  it('recovers the in-flight samples on return without reviving an old handover', async () => {
+    const { state, commands } = fixture()
+    const first = Promise.withResolvers<Awaited<ReturnType<Output['performance']>>>()
+    const send = commands.performance
+    send.mockReturnValueOnce(first.promise).mockReturnValue(new Promise(() => {}))
+    const view = mount(state, commands, 'performance')
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    view.tab('compiler')
+    flush()
+    first.resolve({
+      type: 'diagnostics',
+      connection: 1,
+      schema: null,
+      frames: [
+        { event: { type: 'StatEvent2', tick: 1, stats: [{ name: 'entities', values: [42] }] } }
+      ]
+    })
+    await first.promise
+    view.tab('performance')
+    flush()
+    expect(await view.findByText('42')).toBeTruthy()
+    expect(send.mock.calls.filter(([request]) => request.collectors)).toHaveLength(2)
+    view.unmount()
+    view.actions.remove()
+  })
+
+  it('explains why an older live holder cannot transfer the world', async () => {
+    const { state, commands } = fixture()
+    commands.performance.mockResolvedValue({
+      type: 'diagnostics',
+      connection: null,
+      schema: null,
+      frames: [],
+      handover: { type: 'updateRequired' }
+    })
+    const view = mount(state, commands, 'performance')
+    await view.findByText(/Update the other Salp app/)
+    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
+    view.unmount()
+    view.actions.remove()
+  })
+
+  it('asks once before moving a world and never accepts on release', async () => {
+    const { state, commands } = fixture()
+    const send = commands.performance
+    const packet = { type: 'diagnostics' as const, connection: null, schema: null, frames: [] }
+    send.mockResolvedValue({ ...packet, handover: { type: 'rejoin', offer: 'world' } })
+    const view = mount(state, commands, 'performance')
+    const button = await view.findByRole('button', { name: 'Rejoin world' })
+    expect(view.getByText(/everyone in that world/).textContent).toContain('Chart history starts')
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(1), 2000)
+    expect(view.getByRole('button', { name: 'Rejoin world' })).toBe(button)
+    expect(send.mock.calls.every(([request]) => !request.rejoin)).toBe(true)
+    send.mockResolvedValue({ ...packet, handover: { type: 'busy' } })
+    fireEvent.click(button)
+    flush()
+    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
+    await view.findByText(/Another Salp window is debugging/, {}, { timeout: 2000 })
+    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
+    send.mockResolvedValue({ ...packet, connection: 1 })
+    await screen.findByText('Live', {}, { timeout: 2000 })
+    view.unmount()
+    view.actions.remove()
+    expect(
+      send.mock.calls.filter(([request]) => request.rejoin).map(([request]) => request.rejoin)
+    ).toEqual(['world'])
+    expect(send.mock.calls.at(-1)?.[0].collectors).toBeNull()
+  })
+  it('unlocks a local holder before showing the remote command', async () => {
+    const { state, commands } = fixture()
+    const remoteCommand = '/script debugger connect 192.0.2.1 19155'
+    state.debugger = { ...state.debugger, bindHost: '0.0.0.0', remoteCommand }
+    const packet = { type: 'diagnostics' as const, connection: null, schema: null, frames: [] }
+    commands.performance.mockResolvedValue({ ...packet, handover: { type: 'unlockLocal' } })
+    const view = mount(state, commands, 'performance')
+    await view.findByText(/unlock the world on this computer/)
+    expect(view.queryByText(remoteCommand)).toBeNull()
+    fireEvent.input(view.getByLabelText('Debugger passcode'), { target: { value: 'local' } })
+    fireEvent.click(view.getByRole('button', { name: 'Connect' }))
+    expect(commands.unlock).toHaveBeenCalledWith('local')
+    commands.performance.mockResolvedValue({ ...packet, handover: null })
+    await view.findByText(remoteCommand, {}, { timeout: 2000 })
+    expect(view.queryByLabelText('Debugger passcode')).toBeNull()
+    view.unmount()
+    view.actions.remove()
+  })
+  it('discards a pending rejoin when changing devices', async () => {
+    const { state, commands } = fixture()
+    const send = commands.performance
+    const packet = { type: 'diagnostics' as const, connection: null, schema: null, frames: [] }
+    send.mockResolvedValue({ ...packet, handover: { type: 'rejoin', offer: 'local' } })
+    const view = mount(state, commands, 'performance')
+    fireEvent.click(await view.findByRole('button', { name: 'Rejoin world' }))
+    send.mockResolvedValue({ ...packet, handover: { type: 'rejoin', offer: 'remote' } })
+    view.publish({ ...state, debugger: { ...state.debugger, bindHost: '0.0.0.0' } })
+    flush()
+    await view.findByText(/Then connect from the other device/)
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ remote: true }))
+    expect(send.mock.calls.every(([request]) => !request.rejoin)).toBe(true)
     view.unmount()
     view.actions.remove()
   })

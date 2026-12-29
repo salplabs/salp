@@ -230,7 +230,7 @@ fn lint_fix_adds_project_ignores() {
         String::from_utf8_lossy(&output.stderr)
     );
     let ignore = fs::read_to_string(cwd.join(".gitignore")).unwrap();
-    assert!(ignore.lines().any(|line| line == "target/"));
+    assert!(ignore.lines().any(|line| line == "/target/"));
     fs::remove_dir_all(cwd).unwrap();
 }
 

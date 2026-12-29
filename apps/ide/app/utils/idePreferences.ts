@@ -224,8 +224,8 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     section: 'editor',
     group: 'display',
     label: 'CodeLens',
-    description: 'Show known usages above definitions and open behavior entities in Flow Studio.',
-    keywords: 'references usage count calls',
+    description: 'Show the number of connected project files above each definition.',
+    keywords: 'connected files references usage count calls',
     kind: 'boolean',
     default: false
   },

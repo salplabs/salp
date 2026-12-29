@@ -379,16 +379,22 @@ export class EditorPanels {
   choose(
     options: Pick<EditorList, 'title' | 'icon' | 'emptyMessage'> & {
       items: readonly Omit<EditorListItem, 'run'>[]
-    }
+    },
+    signal?: AbortSignal
   ): Promise<number | null> {
-    return new Promise(resolve =>
+    return new Promise(resolve => {
+      const cancel = () => this.closeDialog(null, { keepsFocus: true })
+      signal?.addEventListener('abort', cancel)
       this.showList({
         ...options,
         closeOnSelect: true,
         items: options.items.map((item, index) => ({ ...item, run: () => resolve(index) })),
-        dispose: () => resolve(null)
+        dispose: () => {
+          signal?.removeEventListener('abort', cancel)
+          resolve(null)
+        }
       })
-    )
+    })
   }
 
   async runItem(item: EditorListItem): Promise<void> {

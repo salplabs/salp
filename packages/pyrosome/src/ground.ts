@@ -1,49 +1,52 @@
-import { surfacePipeline } from './pipeline'
+import { wg } from './shader'
+import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
+  bindings,
+  writable,
+  bind,
+  surfacePipeline
+} from './pipeline'
 import { linkProgram } from './program'
 
 /** Grid is premultiplied and depth tested between opaque and blended draws.
  * Four generated corners, no vertex/index buffer. */
-const vertex = `#version 300 es
-uniform mat4 clip;
+const grid = ` vec2 at=place/settings.x;
+ vec2 lines=vec2(1.)-smoothstep(vec2(0.),fwidth(at)*1.4,abs(fract(at)-0.5));
+ float dist=length(place);
+ float grid=max(lines.x,lines.y)*mix(0.22,0.2,settings.w)*pow(max(0.,1.-dist/settings.y),1.6);
+ float shadow=0.;if(settings.z>0.){shadow=mix(0.2,0.5,settings.w)*pow(max(0.,1.-dist/settings.z),1.5);}
+ float alpha=grid+shadow*(1.-grid);
+ if(alpha<0.002){discard;}
+`
+const vertex = `uniform mat4 clip;
 uniform vec4 settings;
 out vec2 place;
 void main(){
  place=(vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.-1.)*settings.y;
  gl_Position=clip*vec4(place.x,-0.002*settings.x,place.y,1.);
 }`
-const fragment = `#version 300 es
-precision highp float;
-uniform vec4 settings;
+const fragment = `uniform vec4 settings;
 in vec2 place;
 out vec4 result;
 void main(){
- vec2 at=place/settings.x;
- vec2 lines=1.-smoothstep(vec2(0.),fwidth(at)*1.4,abs(fract(at)-0.5));
- float dist=length(place);
- float grid=max(lines.x,lines.y)*mix(0.22,0.2,settings.w)*pow(max(0.,1.-dist/settings.y),1.6);
- float shadow=settings.z>0.?mix(0.2,0.5,settings.w)*pow(max(0.,1.-dist/settings.z),1.5):0.;
- float alpha=grid+shadow*(1.-grid);
- if(alpha<0.002)discard;
+${grid}
  result=vec4(vec3(settings.w*grid),alpha);
 }`
 const shader = `
 struct Params{clip:mat4x4f,settings:vec4f}
-@group(0) @binding(0) var<uniform> u:Params;
-struct Vertex{@builtin(position) clip:vec4f,@location(0) place:vec2f}
-@vertex fn vertex(@builtin(vertex_index) id:u32)->Vertex{
+${bindings('<uniform> u:Params')}
+${varyings('place:vec2f')}
+${vertexEntry('@builtin(vertex_index) id:u32')}
  let place=(vec2f(f32(id&1u),f32(id>>1u))*2.-1.)*u.settings.y;
  var p=u.clip*vec4f(place.x,-0.002*u.settings.x,place.y,1.);
  p.z=(p.z+p.w)*0.5;
- return Vertex(p,place);
+ return Out(p,place);
 }
-@fragment fn fragment(in:Vertex)->@location(0) vec4f{
- let at=in.place/u.settings.x;
- let lines=vec2f(1.)-smoothstep(vec2f(0.),fwidth(at)*1.4,abs(fract(at)-0.5));
- let dist=length(in.place);
- let grid=max(lines.x,lines.y)*mix(0.22,0.2,u.settings.w)*pow(max(0.,1.-dist/u.settings.y),1.6);
- let shadow=select(0.,mix(0.2,0.5,u.settings.w)*pow(max(0.,1.-dist/max(0.00001,u.settings.z)),1.5),u.settings.z>0.);
- let alpha=grid+shadow*(1.-grid);
- if(alpha<0.002){discard;}
+${fragmentEntry}
+ let place=in.place;let settings=u.settings;
+ ${wg(grid.replace('dist/settings.z', 'dist/max(.00001,settings.z)'))}
  return vec4f(vec3f(u.settings.w*grid),alpha);
 }`
 export function glGround(gl: WebGL2RenderingContext) {
@@ -78,14 +81,8 @@ export function gpuGround(device: GPUDevice, format: GPUTextureFormat, samples =
     )
     programs.set(device, pipeline)
   }
-  const uniform = device.createBuffer({
-    size: 80,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-  })
-  const bindings = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: uniform } }]
-  })
+  const uniform = writable(device, 80)
+  const bindings = bind(device, pipeline.getBindGroupLayout(0), { buffer: uniform })
   const data = new Float32Array(20)
   return {
     draw(pass: GPURenderPassEncoder, matrix: Float32Array, params: Float32Array) {

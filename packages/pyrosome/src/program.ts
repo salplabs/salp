@@ -1,14 +1,24 @@
 import type { EntityImage, PixelRect } from './entity'
+const prefix = '#version 300 es\nprecision highp float;precision highp int;\n'
 export function linkProgram(
   gl: WebGL2RenderingContext,
   vertex: string,
   fragment: string,
   fields?: readonly (readonly [string, ...number[]])[]
 ) {
+  return linkSource(gl, vertex, fragment, fields, prefix)
+}
+export function linkSource(
+  gl: WebGL2RenderingContext,
+  vertex: string,
+  fragment: string,
+  fields?: readonly (readonly [string, ...number[]])[],
+  header = ''
+) {
   const program = gl.createProgram()!
   for (const vs of [true, false]) {
     const shader = gl.createShader(vs ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER)!
-    gl.shaderSource(shader, vs ? vertex : fragment)
+    gl.shaderSource(shader, header + (vs ? vertex : fragment))
     gl.compileShader(shader)
     gl.attachShader(program, shader)
     gl.deleteShader(shader)
@@ -43,39 +53,54 @@ export function glTexture(
 }
 export function paintTexture(gl: WebGL2RenderingContext, img: EntityImage, rect?: PixelRect) {
   if (!('data' in img)) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img)
-  else if (rect) {
-    const { left, top, right, bottom } = rect
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, img.width)
+  else {
+    const x = rect?.left ?? 0,
+      y = rect?.top ?? 0
+    if (rect) gl.pixelStorei(gl.UNPACK_ROW_LENGTH, img.width)
     try {
       gl.texSubImage2D(
         gl.TEXTURE_2D,
         0,
-        left,
-        top,
-        right - left,
-        bottom - top,
+        x,
+        y,
+        (rect?.right ?? img.width) - x,
+        (rect?.bottom ?? img.height) - y,
         gl.RGBA,
         gl.UNSIGNED_BYTE,
         img.data,
-        (top * img.width + left) * 4
+        (y * img.width + x) * 4
       )
     } finally {
-      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+      if (rect) gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
     }
-  } else
-    gl.texSubImage2D(
-      gl.TEXTURE_2D,
-      0,
-      0,
-      0,
-      img.width,
-      img.height,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      img.data
-    )
+  }
 }
 
+export function atlasTexture(
+  gl: WebGL2RenderingContext,
+  size: number,
+  layers: number,
+  mips = false
+) {
+  const target = gl.TEXTURE_2D_ARRAY
+  const texture = gl.createTexture()
+  gl.bindTexture(target, texture)
+  gl.texStorage3D(target, mips ? 1 + Math.log2(size) : 1, gl.SRGB8_ALPHA8, size, size, layers)
+  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, mips ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST)
+  if (!mips) {
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  }
+  return texture
+}
+export function instanceColumns(gl: WebGL2RenderingContext, first: number, count: number) {
+  for (let i = 0; i < count; i++) {
+    gl.vertexAttribPointer(first + i, 4, gl.FLOAT, false, count * 16, i * 16)
+    gl.enableVertexAttribArray(first + i)
+    gl.vertexAttribDivisor(first + i, 1)
+  }
+}
 export function glSurface(
   canvas: HTMLCanvasElement,
   antialias = true,
@@ -97,4 +122,52 @@ export function tileAttributes(gl: WebGL2RenderingContext, model = false) {
   gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, stride, 20)
   if (model) gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, stride, 24)
   for (let i = 0; i < (model ? 4 : 3); i++) gl.enableVertexAttribArray(i)
+}
+
+// A shared canvas can outlive an individual pass.
+export function watchContext(
+  canvas: HTMLCanvasElement,
+  gl: WebGL2RenderingContext,
+  lost?: (event: Event) => void,
+  release = false
+) {
+  const name = 'webglcontextlost'
+  if (lost) canvas.addEventListener(name, lost)
+  return () => {
+    if (lost) canvas.removeEventListener(name, lost)
+    if (release) gl.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+}
+
+// A linear range in a data texture touches at most two partial rows
+// and one rectangle of complete rows. Offsets are measured in texels.
+export function uploadRows(
+  gl: WebGL2RenderingContext,
+  data: ArrayBufferView,
+  stride: number,
+  format: number,
+  type: number,
+  start: number,
+  end: number,
+  base = 0
+) {
+  const lanes = format === gl.RED ? 1 : 4
+  while (start < end) {
+    const x = start % stride
+    const rows = x ? 0 : Math.floor((end - start) / stride)
+    const width = rows ? stride : Math.min(stride - x, end - start)
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      x,
+      Math.floor(start / stride),
+      width,
+      rows || 1,
+      format,
+      type,
+      data,
+      (start - base) * lanes
+    )
+    start += width * (rows || 1)
+  }
 }

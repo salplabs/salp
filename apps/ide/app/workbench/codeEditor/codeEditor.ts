@@ -254,6 +254,7 @@ export class CodeEditor {
     for (const cleanup of this.cleanups.reverse()) cleanup()
     for (const stop of this.started.values()) stop()
     this.stopLanguages?.()
+    this.commands.closeDefinition()
     this.detach?.()
     this.hover?.dispose()
     this.stopDirectives?.()
@@ -358,7 +359,8 @@ export class CodeEditor {
       bracketColors: values.editorBracketPairColors,
       whitespace: values.editorWhitespace,
       wraps: values.editorWordWrap,
-      scrollBeyondLastLine: !isField,
+      // Leave room for a software keyboard on touch screens.
+      scrollBeyondLastLine: !isField && matchMedia('(pointer: coarse)').matches,
       ...(isField
         ? { gutter: false, activeLine: false, indentGuides: false, mostRows: MOST_FIELD_ROWS }
         : {
@@ -404,7 +406,7 @@ export class CodeEditor {
       }
     })
   }
-  lens?: { show(): void; dispose(): void }
+  lens?: { readonly title?: string | null; show(): void; dispose(): void }
   private lensVersion = 0
   private updateLens(enabled: boolean) {
     const version = ++this.lensVersion
@@ -512,6 +514,7 @@ export class CodeEditor {
     }
     const attached = id ? `${lspFeatureMode}\n${uri}\n${id}` : ''
     if (attached === this.attached && (!attached || client === this.attachedTo)) return
+    this.commands.closeDefinition()
     this.attached = attached
     this.attachedTo = client
     // The server keeps the file open while only the mode changes.
@@ -530,6 +533,7 @@ export class CodeEditor {
             return () => this.updateLens(false)
           },
           linkedEditing: preferenceSnapshot().editorLinkedEditing,
+          goToDefinition: position => this.commands.goToDefinition(position),
           openLocations: this.commands.openLocations
         })
         this.features = features

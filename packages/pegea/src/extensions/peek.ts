@@ -24,7 +24,8 @@ export function peek(
   first: number,
   target: number,
   count: number,
-  acquire: (signal: AbortSignal) => Promise<PeekLease | null>
+  acquire: (signal: AbortSignal) => Promise<PeekLease | null>,
+  onClose?: () => void
 ) {
   if (outer.dom.closest('[data-peek]')) throw new Error('Nested peek')
   const element = document.createElement('div')
@@ -73,6 +74,7 @@ export function peek(
     }
     element.replaceChildren()
     element.remove()
+    onClose?.()
     if (focused) outer.focus()
   }
   const unregister = outer.use(() => close)

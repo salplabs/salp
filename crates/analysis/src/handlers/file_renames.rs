@@ -7,7 +7,9 @@ use std::ops::Range;
 use lsp_types::{RenameFilesParams, TextEdit, Uri, WorkspaceEdit};
 use salp_language_analysis::{embedded_command_source, CommandDocument};
 
-use super::navigation::{encoded_length, typed_value_range};
+use salp_json::source::encoded_length;
+
+use super::navigation::typed_value_range;
 use crate::analysis::Analysis;
 use crate::documents::byte_range_with_index;
 

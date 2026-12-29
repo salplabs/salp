@@ -242,6 +242,7 @@ impl Session {
         // What was recorded stays for the next one who watches.
         if !open {
             return Ok(DebuggerResponse::Diagnostics {
+                handover: None,
                 connection,
                 schema: None,
                 frames: Vec::new(),
@@ -259,6 +260,7 @@ impl Session {
             frames.push(raw(body)?);
         }
         Ok(DebuggerResponse::Diagnostics {
+            handover: None,
             connection,
             schema: schema.map(raw).transpose()?,
             frames,

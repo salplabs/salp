@@ -118,7 +118,7 @@ impl NativeWorkspace {
                     .and_then(SourceContent::text)
                     .and_then(|source| salp_project_config::parse_project_config(source).ok());
                 let excluded = SourceExclusions::new(fs, config.as_ref()).await;
-                let pruned = excluded.ignore().prune(salp_workspace::IGNORED_ROOT_NAMES);
+                let pruned = excluded.ignore().prune_rules();
                 let paths: Vec<_> = changes
                     .iter()
                     .filter_map(|change| {
@@ -126,12 +126,44 @@ impl NativeWorkspace {
                         (!path.is_empty()).then(|| (path, change["type"].as_u64()))
                     })
                     .collect();
+                // A whole installation can be reported as a single folder.
+                // Recapture through the manifest and import resolvers instead
+                // of recursively adding everything under salp or node_modules.
+                let extensions = Utf8Path::new(salp_project_config::extension::EXTENSION_ROOT);
+                let mut extension_install = false;
+                for (path, kind) in &paths {
+                    if *kind != Some(1) {
+                        continue;
+                    }
+                    let file = Utf8Path::new(path);
+                    if extensions.starts_with(file) || file.parent() == Some(extensions) {
+                        extension_install = true;
+                        self.sources.invalidate(file);
+                    } else if is_installed(path)
+                        && !file.iter().any(|part| part == ".git")
+                        && (file.file_name() == Some("node_modules")
+                            || file
+                                .parent()
+                                .and_then(Utf8Path::file_name)
+                                .is_some_and(|parent| {
+                                    parent == "node_modules" || parent.starts_with('@')
+                                })
+                            || path.ends_with("/package.json")
+                            || path.ends_with(".d.ts")
+                            || path.ends_with(".d.mts")
+                            || path.ends_with(".d.cts"))
+                    {
+                        self.outdated = true;
+                    }
+                }
+                self.outdated |= extension_install;
                 // Batch the metadata reads: even a path ending in .json can be
                 // a folder, and a single notification may create many files.
                 let created: Vec<_> = paths
                     .iter()
                     .filter(|(path, kind)| {
-                        *kind == Some(1) && !path.split('/').any(|part| pruned.contains(&part))
+                        *kind == Some(1)
+                            && !salp_fs::is_pruned_directory(Utf8Path::new(path), &pruned)
                     })
                     .map(|(path, _)| Utf8PathBuf::from(path))
                     .collect();
@@ -170,9 +202,10 @@ impl NativeWorkspace {
                     }
                     changed.push((path, kind));
                 }
-                let extension_changed = changed
-                    .iter()
-                    .any(|(path, _)| path.starts_with("salp/extensions/"));
+                let extension_changed = extension_install
+                    || changed
+                        .iter()
+                        .any(|(path, _)| path.starts_with("salp/extensions/"));
                 // New file endings, loaders or pack folders make files the
                 // last capture skipped part of the project, so capture it
                 // again.
@@ -189,6 +222,11 @@ impl NativeWorkspace {
                 // and reads. Apply results in the original change order.
                 let mut planned = Vec::new();
                 for (path, change) in changed {
+                    if !salp_analysis::accepts_workspace_change(&path, || {
+                        server.analysis().saved_project_source(&path).is_some()
+                    }) {
+                        continue;
+                    }
                     let path = Utf8PathBuf::from(path);
                     let kind = match salp_workspace::classify_workspace_path_in(
                         &path,
@@ -803,6 +841,121 @@ mod tests {
             .transformer_catalog()
             .iter()
             .any(|entry| entry.name == "replacement"));
+    }
+
+    #[tokio::test]
+    async fn installed_folders_refresh_only_explicit_inputs() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        let script = "import { x } from 'local.lib';";
+        fixture.write("BP/main.ts", script);
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/main.ts"), script),
+        )
+        .await;
+
+        let manifest = "salp/extensions/custom/manifest.json";
+        let declaration = "node_modules/local.lib/index.d.ts";
+        fixture.write(manifest, r#"{"id":"custom","name":"Custom","version":"1","contributes":{"transformers":[{"name":"installed","path":"transform.js","formats":["json"]}]}}"#);
+        fixture.write("salp/.local/state.json", "{}");
+        fixture.write("salp/extensions/custom/transform.ts", "export {};");
+        fixture.write("node_modules/unused/index.d.ts", "export {};");
+        let created = |path: &str| json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":fixture.uri(path),"type":1}]}});
+        handle(&mut host, &mut server, created("salp")).await;
+        assert!(server
+            .analysis()
+            .transformer_catalog()
+            .iter()
+            .any(|entry| entry.name == "installed"));
+        assert!(!server
+            .analysis()
+            .contains_project_file(&fixture.uri("salp/.local/state.json")));
+        let script = "salp/extensions/custom/transform.ts";
+        let transform = "import data from './data.json'; export const y = data.y;";
+        fixture.write(script, transform);
+        handle(&mut host, &mut server, created(script)).await;
+        assert_eq!(
+            server.analysis().saved_project_source(script).as_deref(),
+            Some(transform)
+        );
+        let data = "salp/extensions/custom/data.json";
+        fixture.write(data, r#"{"y":1}"#);
+        handle(&mut host, &mut server, created(data)).await;
+        assert_eq!(
+            server.analysis().saved_project_source(data).as_deref(),
+            Some(r#"{"y":1}"#)
+        );
+        fixture.write(declaration, "export const x: number;");
+        handle(&mut host, &mut server, created("node_modules/local.lib")).await;
+        assert_eq!(
+            server
+                .analysis()
+                .saved_project_source(declaration)
+                .as_deref(),
+            Some("export const x: number;")
+        );
+        assert!(!server
+            .analysis()
+            .contains_project_file(&fixture.uri("node_modules/unused/index.d.ts")));
+    }
+
+    #[tokio::test]
+    async fn watched_folders_and_files_follow_project_pruning() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/example.molang"), "1"),
+        )
+        .await;
+        let included = "BP/loot_tables/salp/target/a.json";
+        let excluded = [
+            "salp/a.json",
+            "target/a.json",
+            "BP/.git/a.json",
+            "BP/loot_tables/salp/node_modules/a.json",
+        ];
+        fixture.write(included, "{}");
+        for path in excluded {
+            fixture.write(path, "{}");
+        }
+        let changes = [
+            "BP/loot_tables/salp",
+            excluded[0],
+            excluded[1],
+            excluded[2],
+            excluded[3],
+        ]
+        .map(|path| json!({"uri":fixture.uri(path),"type":1}));
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":changes}}),
+        )
+        .await;
+        assert!(server
+            .analysis()
+            .contains_project_file(&fixture.uri(included)));
+        for path in excluded {
+            assert!(
+                !server.analysis().contains_project_file(&fixture.uri(path)),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]

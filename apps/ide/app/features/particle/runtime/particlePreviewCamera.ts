@@ -172,7 +172,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     if (effects)
       for (const effect of effects) {
         const batch = effect.billboardBatch
-        if (batch) expandBillboardBounds(bounds, batch.data, batch.count)
+        if (batch) expandBillboardBounds(bounds, batch.stream, batch.count, batch.centersOnly)
       }
     if (beside) bounds.union(beside)
     if (bounds.isEmpty())

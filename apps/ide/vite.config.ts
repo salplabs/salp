@@ -1,3 +1,4 @@
+import { deviceLiterals } from '../../packages/pyrosome/deviceLiterals.mjs'
 import { bundledNotices } from './build/bundledNotices.mjs'
 import { defineConfig } from 'vite-plus'
 import { defaultClientConditions, type Plugin } from 'vite'
@@ -70,6 +71,7 @@ const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
 
 export default defineConfig(({ mode, command }) => ({
   plugins: [
+    deviceLiterals,
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     solidIcons({ root }),
     bundledNotices({ root: join(root, '../..') }),
@@ -118,7 +120,14 @@ export default defineConfig(({ mode, command }) => ({
         if (error) return
         const target = desktopBuild ? 'desktop' : 'web'
         for (const id of this.getModuleIds()) {
-          if (/pegea\/src\/extensions\/(peek|suggestions)\.ts/.test(id))
+          if (id.endsWith('/pegea/src/extensions/peek.ts')) {
+            for (const importer of this.getModuleInfo(id)?.importers ?? []) {
+              const entry = this.getModuleInfo(importer)
+              if (!entry?.dynamicImporters.length || entry.importers.length)
+                this.error('Definition peek must load on demand: ' + importer)
+            }
+          }
+          if (/pegea\/src\/extensions\/suggestions\.ts/.test(id))
             this.error('Demo-only code in the IDE: ' + id)
           const host = id
             .replaceAll('\\', '/')

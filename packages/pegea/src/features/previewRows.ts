@@ -80,7 +80,8 @@ export class PreviewRows {
       const limit = runEnd(run)
       for (; at < limit && x < width; at++) {
         const c = str.charCodeAt(at)
-        if (c > 32) {
+        // Leave air around quoted keys and values at one pixel per column.
+        if (c > 32 && c !== 34 && c !== 39) {
           changed |= pixels[base + x]! ^ color
           pixels[base + x++] = color
         } else {

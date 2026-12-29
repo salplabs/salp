@@ -155,10 +155,16 @@ export class BufferAttribute {
   rangeBase = 0
   readonly updateRanges: { start: number; count: number }[] = []
   constructor(
-    public array: TypedArray,
+    protected values: TypedArray,
     public itemSize: number,
     public normalized = false
   ) {}
+  get array() {
+    return this.values
+  }
+  set array(value: TypedArray) {
+    this.values = value
+  }
   get count() {
     return this.array.length / this.itemSize
   }

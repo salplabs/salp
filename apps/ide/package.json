@@ -59,6 +59,7 @@
     "@solidjs/signals": "2.0.4",
     "@solidjs/web": "2.0.4",
     "@tauri-apps/api": "^2.13.0",
+    "ignore": "7.0.18",
     "marked": "18.4.4",
     "solid-js": "2.0.4",
     "vscode-languageserver-protocol": "^3.18.7"

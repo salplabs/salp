@@ -1,3 +1,4 @@
+import { deviceLiterals } from '../../pyrosome/deviceLiterals.mjs'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -42,7 +43,13 @@ const previewBudget: Plugin = {
 /** One script without imports: the page loads nothing. */
 export default defineConfig({
   root: path('.'),
-  plugins: [solid({ performanceTracks: false }), tailwindcss(), iconLicenses(), previewBudget],
+  plugins: [
+    deviceLiterals,
+    solid({ performanceTracks: false }),
+    tailwindcss(),
+    iconLicenses(),
+    previewBudget
+  ],
   resolve: {
     conditions: ['salp-standalone', ...defaultClientConditions],
     dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals']

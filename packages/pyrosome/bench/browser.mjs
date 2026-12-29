@@ -103,6 +103,7 @@ async function run() {
                 for (const key in sample) peak[key] = Math.max(peak[key], sample[key])
               }
               const { profile } = await send('HeapProfiler.stopSampling')
+              const live = await heap()
               await browser.evaluate('endTrace();window.endTrace=null')
               const result = await trace
               const closed = await heap()
@@ -142,6 +143,7 @@ async function run() {
                 ),
                 base,
                 peak,
+                live,
                 closed
               }
               if (guard) {
