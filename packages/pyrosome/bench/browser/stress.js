@@ -73,7 +73,7 @@ function particles(count, burst) {
     }
   }
 }
-async function residentParticles(count, aa, flat, layered) {
+async function residentParticles(count, aa, flat, layered, mask) {
   const { createGpuParticles } = await import('../../../particle-renderer/src/gpu')
   const { device, format } = await connectGpu()
   const texture = flat
@@ -107,7 +107,8 @@ async function residentParticles(count, aa, flat, layered) {
     format,
     aa ? 4 : 1,
     texture?.createView() ?? null,
-    effects
+    effects,
+    mask ? 'mask' : 'rgba'
   )
   return {
     particles,
@@ -215,7 +216,8 @@ window.stress = async function (
   }
   const flat = kind === 'combinedFlat'
   const layered = kind === 'combinedLayers'
-  const resident = kind === 'combinedGpu' || flat || layered
+  const mask = kind === 'combinedMask'
+  const resident = kind === 'combinedGpu' || flat || layered || mask
   if (resident && (backend !== 'gpu' || n % 4))
     throw Error('Use WebGPU and a multiple of four particles')
   const combined = kind === 'combined' || kind === 'combinedBurst' || resident,
@@ -258,7 +260,7 @@ window.stress = async function (
     })
   let world = combined || terrainOnly ? await openTerrain() : null
   if (world) views.push(worldCanvas)
-  let gpu = resident ? await residentParticles(n, aa, flat, layered) : undefined
+  let gpu = resident ? await residentParticles(n, aa, flat, layered, mask) : undefined
   const sprites =
     (combined && !resident) || kind === 'particles' || kind === 'burst'
       ? particles(n, kind === 'burst' || kind === 'combinedBurst')
@@ -351,13 +353,16 @@ window.stress = async function (
     throw Error('Unexpected GL fallback')
   for (const v of views) document.body.append(v)
   const rect = { left: 0, top: 0, right: 1, bottom: 1 }
+  function animate(t) {
+    for (let j = 0; j < bones.length; j++) bones[j].rotation.y = 0.1 * Math.sin(t + j)
+  }
   function step(i, row, timer, split = false) {
     const t = i * 0.025
     camera.position.set(Math.sin(t) * 20, 0, 125)
     camera.lookAt(0, 0, 0)
     const change = performance.now()
     if (sparse) bones[64].rotation.y = t
-    else for (let j = 0; j < bones.length; j++) bones[j].rotation.y = 0.1 * Math.sin(t + j)
+    else animate(t)
     if (controller) {
       const a = performance.now()
       const current = controller.draw(columns)
@@ -439,7 +444,7 @@ window.stress = async function (
       await ready
       if (gpu) {
         gpu.dispose()
-        gpu = await residentParticles(n, aa, flat, layered)
+        gpu = await residentParticles(n, aa, flat, layered, mask)
       }
       if (world) {
         if (!worldLost) throw Error('Terrain and model did not share graphics loss')

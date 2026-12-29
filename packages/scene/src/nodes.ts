@@ -125,9 +125,15 @@ export class Object3D {
       !this.parent &&
       this.matrixAutoUpdate &&
       this.matrixWorldAutoUpdate
-    )
+    ) {
       z.subVectors(this.position, goal)
-    else z.subVectors(this.getWorldPosition(eye), goal)
+      // Level turn around world Y. The right axis is perpendicular in XZ
+      // and the up axis is unchanged, so no basis or matrix is needed.
+      if (z.y === 0 && (z.x || z.z) && this.up.x === 0 && this.up.y === 1 && this.up.z === 0) {
+        this.quaternion.setFromAxisAngle(this.up, Math.atan2(z.x, z.z))
+        return
+      }
+    } else z.subVectors(this.getWorldPosition(eye), goal)
     if (!(this instanceof Camera)) z.negate()
     if (!z.lengthSq()) z.z = 1
     z.normalize()

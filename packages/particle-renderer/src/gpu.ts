@@ -35,16 +35,14 @@ const motion =
   /* wgsl */ `
 struct Draw { vertices:u32, count:atomic<u32>, first:u32, instance:u32 }
 @group(0) @binding(2) var<storage,read> seeds:array<Seed>;
-@group(0) @binding(3) var<storage,read_write> centers:array<vec4f>;
-@group(0) @binding(4) var<storage,read_write> order:array<vec2u>;
-@group(0) @binding(5) var<storage,read_write> draws:array<Draw>;
+@group(0) @binding(3) var<storage,read_write> order:array<vec2u>;
+@group(0) @binding(4) var<storage,read_write> draws:array<Draw>;
 var<workgroup> keys:array<vec2u,256>;
 fn evaluate(e:Effect,slot:u32,i:u32)->vec2u{
   var key=0u;
   if(i<u32(e.params.x)){
     let s=seeds[slot];
     let p=position(s,e);
-    centers[slot]=vec4f(p,1);
     // Conservative bounds of the whole quad in homogeneous clip coordinates.
     let c=frame.vp*vec4f(p,1);
     let pad=abs(frame.vp[0])*e.params.y+abs(frame.vp[1])*e.params.z;
@@ -140,47 +138,49 @@ const corners = /* wgsl */ `
   return Out(clip,uv,tint);
 }
 `
-// Within a flat-color effect every covered sample receives the same
-// straight-alpha source. Reordering those identical writes cannot affect
-// the result. Preserve effect order, including across transparent layers.
-const flat =
-  types +
-  /* wgsl */ `
+// Within one tint, source-over contributions with the same straight RGB
+// commute even when opacity varies. Preserve order across tints. An alpha
+// mask explicitly ignores texture RGB, including at transparent edges.
+type Surface = 'flat' | 'mask' | 'rgba'
+function renderShader(surface: Surface) {
+  const sorted = surface === 'rgba'
+  return (
+    types +
+    /* wgsl */ `
 @group(0) @binding(2) var<storage,read> seeds:array<Seed>;
-${vertex}
-  let p=vec4f(position(seeds[u32(e.acceleration.w)+i],e),1);
-${corners}
-@fragment fn fragment(in:Out)->@location(0) vec4f{return in.tint;}`
-
-const gather =
-  types +
-  /* wgsl */ `
-@group(0) @binding(2) var<storage,read> centers:array<vec4f>;
 @group(0) @binding(3) var<storage,read> order:array<vec2u>;
 @group(0) @binding(4) var sprite:texture_2d<f32>;
 @group(0) @binding(5) var pixels:sampler;
 ${vertex}
-  let p=centers[order[u32(e.acceleration.w)+i].y];
+  let slot=u32(e.acceleration.w)+i;
+  let p=vec4f(position(seeds[${sorted ? 'order[slot].y' : 'slot'}],e),1);
 ${corners}
 @fragment fn fragment(in:Out)->@location(0) vec4f{
-  return textureSample(sprite,pixels,in.uv)*in.tint;
+  ${
+    surface === 'flat'
+      ? 'return in.tint;'
+      : `let texel=textureSample(sprite,pixels,in.uv);
+  return ${sorted ? 'texel' : 'vec4f(1,1,1,texel.a)'}*in.tint;`
+  }
 }`
+  )
+}
 
 async function pipelines(
   device: GPUDevice,
   format: GPUTextureFormat,
   sampleCount: number,
-  solid: boolean
+  surface: Surface
 ) {
-  const module = device.createShaderModule({ code: solid ? flat : gather })
+  const module = device.createShaderModule({ code: renderShader(surface) })
   const compute = (code: string) =>
     device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code }) }
     })
   const [step, combine, draw] = await Promise.all([
-    solid ? null : compute(motion),
-    solid ? null : compute(merge),
+    surface === 'rgba' ? compute(motion) : null,
+    surface === 'rgba' ? compute(merge) : null,
     device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: {
@@ -215,14 +215,18 @@ const cache = new WeakMap<GPUDevice, Map<string, ReturnType<typeof pipelines>>>(
 
 /** Fixed capacity, one shared storage arena per column. Caller owns the texture.
  * Pass null for untextured solid-color quads. They need no sorting or scratch.
+ * Pass 'mask' to use only texture alpha with each layer's constant RGB.
  * Call prepare() before drawing. Use view() for each additional camera. */
 export async function createGpuParticles(
   device: GPUDevice,
   format: GPUTextureFormat,
   sampleCount: number,
   texture: GPUTextureView | null,
-  effects: readonly AnalyticEffect[]
+  effects: readonly AnalyticEffect[],
+  channels: 'rgba' | 'mask' = 'rgba'
 ) {
+  const surface = texture ? channels : 'flat'
+  const sorted = surface === 'rgba'
   const limit = device.limits.maxComputeWorkgroupsPerDimension
   if (sampleCount !== 1 && sampleCount !== 4) throw RangeError('Invalid sample count')
   if (!effects.length || effects.length > limit) throw RangeError('Invalid effect count')
@@ -236,7 +240,7 @@ export async function createGpuParticles(
     if (effect.seeds.length % 8) throw RangeError('Incomplete particle seed')
     const blocks = Math.max(1, Math.ceil(effect.seeds.length / 2048))
     offsets[index++] = capacity
-    capacity += texture ? blocks * 256 : effect.seeds.length / 8
+    capacity += sorted ? blocks * 256 : effect.seeds.length / 8
     layers += 1 + (effect.overlays?.length ?? 0)
     rows = Math.max(rows, blocks)
   }
@@ -250,9 +254,9 @@ export async function createGpuParticles(
     throw RangeError('Particle storage limit')
   let variants = cache.get(device)
   if (!variants) cache.set(device, (variants = new Map()))
-  const key = format + ':' + sampleCount + (texture ? 'texture' : 'flat')
+  const key = format + ':' + sampleCount + surface
   let pending = variants.get(key)
-  if (!pending) variants.set(key, (pending = pipelines(device, format, sampleCount, !texture)))
+  if (!pending) variants.set(key, (pending = pipelines(device, format, sampleCount, surface)))
   const { step, combine, draw } = await pending
   function allocate(
     buffers: GPUBuffer[],
@@ -316,14 +320,20 @@ export async function createGpuParticles(
   colors.unmap()
   function group(
     pipeline: GPUComputePipeline | GPURenderPipeline,
-    ...inputs: (GPUBuffer | GPUTextureView | GPUSampler)[]
+    ...inputs: (GPUBuffer | GPUTextureView | GPUSampler | null)[]
   ) {
     return device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: inputs.map((input, binding) => ({
-        binding,
-        resource: input instanceof GPUBuffer ? { buffer: input } : input
-      }))
+      entries: inputs.flatMap((input, binding) =>
+        input
+          ? [
+              {
+                binding,
+                resource: input instanceof GPUBuffer ? { buffer: input } : input
+              }
+            ]
+          : []
+      )
     })
   }
   const sharedBytes = seeds.size + params.size + colors.size
@@ -346,10 +356,9 @@ export async function createGpuParticles(
     bundle.setPipeline(draw)
     const runs: GPUBindGroup[] = []
     let args: GPUBuffer, start: GPUBindGroup
-    if (!texture) {
-      bundle.setBindGroup(0, group(draw, frame, params, seeds))
+    if (!sorted) {
+      bundle.setBindGroup(0, group(draw, frame, params, seeds, null, texture, sampler))
     } else {
-      const centers = allocate(local, capacity * 16)
       args = allocate(
         local,
         counts.length * 16,
@@ -358,7 +367,7 @@ export async function createGpuParticles(
       let src = allocate(local, capacity * 8),
         dst = rows > 1 ? allocate(local, capacity * 8) : src
 
-      start = group(step!, frame, params, seeds, centers, src, args)
+      start = group(step!, frame, params, seeds, src, args)
 
       for (let width = 256; width < stride; width *= 2) {
         const value = allocate(local, 4, GPUBufferUsage.UNIFORM, true)
@@ -379,12 +388,12 @@ export async function createGpuParticles(
         src = dst
         dst = swap
       }
-      bundle.setBindGroup(0, group(draw, frame, params, centers, src, texture, sampler!))
+      bundle.setBindGroup(0, group(draw, frame, params, seeds, src, texture, sampler!))
     }
     for (let i = 0, k = 0; i < counts.length; i++) {
       for (; k < ends[i]!; k++) {
         bundle.setVertexBuffer(0, colors, k * 16, 16)
-        if (texture) bundle.drawIndirect(args!, i * 16)
+        if (sorted) bundle.drawIndirect(args!, i * 16)
         else bundle.draw(4, counts[i]! / 8, 4 * i)
       }
     }

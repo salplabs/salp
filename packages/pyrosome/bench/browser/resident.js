@@ -3,6 +3,83 @@ import { createGpuParticles } from '../../../particle-renderer/src/gpu'
 import { gallerySurface } from '../../../../apps/ide/app/features/particle/runtime/gallerySurface'
 
 const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+// Two overlapping red quads. Texture RGB is deliberately green. One
+// texel is transparent, the other supplies 50% coverage twice.
+async function checkMask(device) {
+  const texture = device.createTexture({
+    size: [2, 1],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  })
+  device.queue.writeTexture({ texture }, new Uint8Array([0, 255, 0, 0, 0, 255, 0, 128]), {}, [2, 1])
+  const color = device.createTexture({
+    size: [2, 1],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+  })
+  const depth = device.createTexture({
+    size: [2, 1],
+    format: 'depth24plus',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT
+  })
+  const read = device.createBuffer({
+    size: 8,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST
+  })
+  let mask
+  try {
+    mask = await createGpuParticles(
+      device,
+      'rgba8unorm',
+      1,
+      texture.createView(),
+      [
+        {
+          seeds: new Float32Array(16),
+          frequency: 0,
+          acceleration: [0, 0, 0],
+          extent: [1, 1],
+          tint: [1, 0, 0, 1]
+        }
+      ],
+      'mask'
+    )
+    if (mask.bytes !== 64 + 48 + 80) throw Error('Unexpected alpha mask scratch')
+    const encoder = device.createCommandEncoder()
+    device.createCommandEncoder = () => {
+      throw Error('Mask dispatched compute')
+    }
+    mask.prepare(identity, { x: 0, y: 0, z: 0 }, 0)
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        { view: color.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }
+      ],
+      depthStencilAttachment: {
+        view: depth.createView(),
+        depthLoadOp: 'clear',
+        depthClearValue: 1,
+        depthStoreOp: 'discard'
+      }
+    })
+    mask.draw(pass)
+    pass.end()
+    encoder.copyTextureToBuffer({ texture: color }, { buffer: read }, [2, 1])
+    device.queue.submit([encoder.finish()])
+    await read.mapAsync(GPUMapMode.READ)
+    const pixels = new Uint8Array(read.getMappedRange())
+    if (pixels.some((v, i) => Math.abs(v - (i === 4 || i === 7 ? 192 : 0)) > 1))
+      throw Error('Mask coverage or color: ' + pixels)
+    read.unmap()
+  } finally {
+    delete device.createCommandEncoder
+    mask?.dispose()
+    texture.destroy()
+    depth.destroy()
+    color.destroy()
+    read.destroy()
+  }
+}
+
 // Instrument only the diagnostic. Production storage never needs COPY_SRC.
 async function checkOrder(device, format) {
   const create = device.createBuffer,
@@ -53,7 +130,7 @@ async function checkOrder(device, format) {
     }
     device.createBindGroup = function (desc) {
       const resources = desc.entries.map(e => e.resource)
-      if (resources[5]?.buffer) args = resources[5].buffer
+      if (resources.length === 5 && resources[4]?.buffer) args = resources[4].buffer
       else if (resources[5]) order = resources[3].buffer
       return bind.call(this, desc)
     }
@@ -176,6 +253,7 @@ export async function checkResident() {
   const { device, format } = await connectGpu()
   device.pushErrorScope('validation')
   await checkOrder(device, format)
+  await checkMask(device)
   await checkGallery()
   const error = await device.popErrorScope()
   if (error) throw Error(error.message)
@@ -189,7 +267,7 @@ export async function checkResident() {
     return ctx.getImageData(0, 0, view.width, view.height).data
   }
   const results = {}
-  for (const kind of ['combinedGpu', 'combinedLayers', 'combinedFlat']) {
+  for (const kind of ['combinedGpu', 'combinedLayers', 'combinedMask', 'combinedFlat']) {
     let worst = 0,
       maxMean = 0
     const frames = 120

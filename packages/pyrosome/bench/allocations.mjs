@@ -9,7 +9,7 @@ const frames = 480
 const split = 120
 const root = fileURLToPath(new URL('browser', import.meta.url))
 await servePage(root, async url => {
-  for (const kind of ['combinedGpu', 'combinedFlat']) {
+  for (const kind of ['combinedGpu', 'combinedFlat', 'combinedMask']) {
     const browser = await openBrowser({ scale: 1 })
     try {
       await browser.load(url, '!!window.stress')

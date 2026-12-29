@@ -283,21 +283,33 @@ export class Affine {
       x = t[12]!,
       y = t[13]!,
       z = t[14]!
-    const u = e * i - f * h,
-      v = f * g - d * i,
-      w = d * h - e * g
-    const det = a * u + b * v + c * w
-    if (!det) return this.identity()
-    const r = 1 / det
-    t[0] = u * r
-    t[1] = v * r
-    t[2] = w * r
-    t[4] = (c * h - b * i) * r
-    t[5] = (a * i - c * g) * r
-    t[6] = (b * g - a * h) * r
-    t[8] = (b * f - c * e) * r
-    t[9] = (c * d - a * f) * r
-    t[10] = (a * e - b * d) * r
+    // Level cameras and vertical hinges leave Y independent of XZ.
+    // Invert the horizontal block without forming the other cofactors.
+    if (b === 0 && d === 0 && f === 0 && h === 0 && e === 1) {
+      const det = a * i - c * g
+      if (!det) return this.identity()
+      const r = 1 / det
+      t[0] = i * r
+      t[2] = -g * r
+      t[8] = -c * r
+      t[10] = a * r
+    } else {
+      const u = e * i - f * h,
+        v = f * g - d * i,
+        w = d * h - e * g
+      const det = a * u + b * v + c * w
+      if (!det) return this.identity()
+      const r = 1 / det
+      t[0] = u * r
+      t[1] = v * r
+      t[2] = w * r
+      t[4] = (c * h - b * i) * r
+      t[5] = (a * i - c * g) * r
+      t[6] = (b * g - a * h) * r
+      t[8] = (b * f - c * e) * r
+      t[9] = (c * d - a * f) * r
+      t[10] = (a * e - b * d) * r
+    }
     for (let n = 0; n < 3; n++) t[12 + n] = -(t[n]! * x + t[n + 4]! * y + t[n + 8]! * z)
     return this
   }

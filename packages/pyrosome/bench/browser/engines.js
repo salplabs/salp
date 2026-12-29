@@ -90,6 +90,49 @@ export async function engines(hosted) {
     loop.request()
     await next()
     const first = counts.splice(0)
+    if (hosted === 'edit') {
+      // Join real text edits and graph moves to the two heavy 3D views.
+      // The stress driver waits for startTrace after its usual warm-up.
+      const frames = 60
+      const trace = window.stress('gpu', 'combined', 50000, frames, true, false, true)
+      async function waitFor(key) {
+        const deadline = performance.now() + 10000
+        while (!window[key]) {
+          if (performance.now() > deadline) throw Error('Timed out waiting for ' + key)
+          await Promise.race([trace, next()])
+        }
+      }
+      await waitFor('startTrace')
+      window.startTrace()
+      await next()
+      counts.length = 0
+      for (let i = 0; i < frames; i++) {
+        if (
+          !model.edit({
+            changes: [{ from: 12, to: 13, insert: model.text.create(String(i % 10)) }]
+          })
+        )
+          throw Error('Rejected live edit')
+        graph.moveNode(node, 10 + i, 10)
+        flow.invalidate()
+        await next()
+      }
+      await waitFor('endTrace')
+      const groups = counts.splice(0)
+      window.endTrace()
+      const result = await trace
+      if (result.rows.length !== frames || groups.length !== frames || groups.some(n => n !== 4))
+        throw Error('Expected four display passes per edit: ' + groups)
+      const error = await device.popErrorScope()
+      if (error) throw Error(error.message)
+      return {
+        frames,
+        buffers: groups[0],
+        interval: result.rows.map(row => row.interval).sort((a, b) => a - b)[
+          Math.ceil(frames * 0.95) - 1
+        ]
+      }
+    }
     flow.invalidate()
     flow.dispose()
     editor.requestRender()

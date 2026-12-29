@@ -416,13 +416,16 @@ export function patchAxisBox(
     !patchCubeUvs(source, data, dirty)
   )
     return false
-  let at = data.faces.vertexStart[elements.firstFace[element]!]! * 3
-  for (let i = 0; i < 24; i++) {
-    const c = FACE_CORNER_INDICES[i]!
-    positions[at++] = (c & 1 ? x1 : x0) + 0
-    positions[at++] = (c & 2 ? y1 : y0) + 0
-    positions[at++] = (c & 4 ? z1 : z0) + 0
-  }
+  writeCorners(
+    positions,
+    data.faces.vertexStart[elements.firstFace[element]!]! * 3,
+    x0,
+    x1,
+    y0,
+    y1,
+    z0,
+    z1
+  )
   const b = elements.bounds,
     o = element * 6
   b[o] = Math.min(x0, x1) + 0
@@ -432,6 +435,24 @@ export function patchAxisBox(
   b[o + 4] = Math.max(y0, y1) + 0
   b[o + 5] = Math.max(z0, z1) + 0
   return true
+}
+
+function writeCorners(
+  positions: Float32Array,
+  at: number,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  z0: number,
+  z1: number
+) {
+  for (let i = 0; i < 24; i++) {
+    const c = FACE_CORNER_INDICES[i]!
+    positions[at++] = (c & 1 ? x1 : x0) + 0
+    positions[at++] = (c & 2 ? y1 : y0) + 0
+    positions[at++] = (c & 4 ? z1 : z0) + 0
+  }
 }
 
 /** A locator edit only needs the existing bind pose, never cube vertices. */

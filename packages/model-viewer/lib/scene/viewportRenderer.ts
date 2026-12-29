@@ -182,7 +182,6 @@ export class ViewportRenderer {
   private readonly models = new EntityDrawList(true)
   private readonly sprites = new ParticleDrawList()
   private readonly secondary = new ParticleDrawList()
-  private readonly vp = new Matrix4()
   private readonly guides = new GuideList()
   private readonly matrix = new Float32Array(16)
   private readonly meshes: EntityMesh[] = []
@@ -291,7 +290,7 @@ export class ViewportRenderer {
       surface.end()
     }
     if (this.guides.calls) surface.begin()
-    this.guides.draw(surface, this.vp)
+    this.guides.draw(surface, this.models.viewProjection)
     if (this.guides.calls) surface.end()
   }
   render(
@@ -315,11 +314,9 @@ export class ViewportRenderer {
     this.first = first
     this.second = second === first ? undefined : second
     camera.updateMatrixWorld()
-    this.vp
-      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-      .toArray(this.matrix)
     this.guides.begin()
     const draws = this.models.collect(scene, camera, false, this.guides.visit)
+    this.models.viewProjection.toArray(this.matrix)
     this.guides.end()
     let replaced = false,
       meshCount = 0,

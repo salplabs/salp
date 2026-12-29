@@ -110,3 +110,35 @@ it('aims a camera from its effective position for automatic, manual and parented
   camera.position.set(0, 0, 0)
   aim(new Vector3(1, 2, 4))
 })
+
+it('aims a level camera through all quadrants and switches back to tilted poses', () => {
+  const camera = new PerspectiveCamera()
+  const target = new Vector3(3, -1, 2)
+  for (const [x, y, z] of [
+    [0, 0, -1],
+    [-1, 0, 1],
+    [1, 0, 1],
+    [-1, 0, -1],
+    [1, 0, -1],
+    [0, 2, 1]
+  ] as const) {
+    camera.position.set(x, y, z).add(target)
+    camera.lookAt(target)
+    const forward = camera.getWorldDirection(new Vector3())
+    expect(forward.distanceTo(target.clone().sub(camera.position).normalize())).toBeLessThan(1e-12)
+  }
+  camera.up.set(1, 0, 0)
+  camera.position.set(3, -1, 6)
+  camera.lookAt(target)
+  expect(
+    new Vector3(0, 1, 0).applyQuaternion(camera.quaternion).distanceTo(camera.up)
+  ).toBeLessThan(1e-12)
+})
+
+it('inverts level poses with reflection, shear, translation and singular scale', () => {
+  const matrix = new Matrix4().set(-2, 0, 3, 7, 0, 1, 0, 5, 4, 0, 2, -9, 0, 0, 0, 1)
+  const product = matrix.clone().invert().multiply(matrix)
+  expect(product.elements).toEqual(new Matrix4().elements)
+  matrix.elements[0] = 6
+  expect(matrix.invert().elements).toEqual(new Matrix4().elements)
+})

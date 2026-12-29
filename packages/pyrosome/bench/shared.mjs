@@ -21,6 +21,11 @@ await servePage(root, async url => {
             ]
       )
     }
+    await browser.load(url + '?edit', '!!window.checkEngines')
+    console.log(
+      'Live text, graph, model and terrain',
+      await browser.evaluate("checkEngines('edit')")
+    )
     await browser.load(url + '?resident', '!!window.checkResident')
     console.log('Resident particles and gallery', await browser.evaluate('checkResident()'))
   } finally {
