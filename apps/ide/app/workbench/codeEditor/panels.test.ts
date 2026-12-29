@@ -125,3 +125,16 @@ it('lets hints go by themselves, but not problems', async () => {
   shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
   expect(shown.panels?.messages).toEqual([])
 })
+
+it('limits replace to the opening selection until find closes', () => {
+  const shown = openEditor({ modelValue: 'one one' })
+  shown.select(0, 3)
+  const { panels } = shown.editor
+  panels.openSearch(true)
+  panels.setQuery({ text: 'one', replacement: 'two', inSelection: true })
+  panels.withSearch(s => s.replaceAll())
+  expect(shown.text()).toBe('two one')
+  panels.closeSearch()
+  panels.openSearch()
+  expect(shown.panels?.search?.query.inSelection).toBeFalsy()
+})

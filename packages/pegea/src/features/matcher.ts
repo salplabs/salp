@@ -14,6 +14,8 @@ export interface SearchQuery {
   readonly replacement?: string
   readonly matchesCase?: boolean
   readonly wholeWord?: boolean
+  /** Keep matches inside the selections captured when search opened. */
+  readonly inSelection?: boolean
   readonly isRegex?: boolean
 }
 
@@ -41,7 +43,10 @@ export class Matcher {
   private readonly wholeWord: boolean
   private readonly isRegex: boolean
 
-  constructor(query: SearchQuery) {
+  constructor(
+    query: SearchQuery,
+    private readonly scopes?: readonly { from: number; to: number }[]
+  ) {
     const { text, replacement = '', matchesCase, wholeWord = false, isRegex = false } = query
     this.wholeWord = wholeWord
     this.isRegex = isRegex
@@ -74,6 +79,42 @@ export class Matcher {
    * the end of the text, to include an empty match there.
    */
   find(text: Text, from: number, to: number, found: MarkBuffer, inserts?: string[]): number {
+    const { scopes } = this
+    if (!scopes) return this.scan(text, from, to, found, inserts, text.length)
+    let low = 0,
+      high = scopes.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (scopes[mid]!.to < from) low = mid + 1
+      else high = mid
+    }
+    let next = from
+    for (; low < scopes.length; low++) {
+      const scope = scopes[low]!
+      if (scope.from >= to) return scope.from
+      // An empty match on a common boundary belongs to the range on its right.
+      const end = scope.to + Number(scopes[low + 1]?.from !== scope.to)
+      next = this.scan(
+        text,
+        Math.max(next, scope.from),
+        Math.min(end, to),
+        found,
+        inserts,
+        scope.to
+      )
+      if (scope.to >= to) return Math.max(next, to)
+    }
+    return Math.max(to, next, text.length + 1)
+  }
+
+  private scan(
+    text: Text,
+    from: number,
+    to: number,
+    found: MarkBuffer,
+    inserts: string[] | undefined,
+    limit: number
+  ): number {
     const { pattern, length } = this
     if (!pattern) return to
     let at = from
@@ -105,6 +146,7 @@ export class Matcher {
           pattern.lastIndex = matchTo + (part.codePointAt(matchTo)! > 0xffff ? 2 : 1)
         if (this.wholeWord && (isInsideWord(part, matchFrom) || isInsideWord(part, matchTo)))
           continue
+        if (start + matchTo > limit) continue
         found.push(start + matchFrom, start + matchTo, 0)
         inserts?.push(match && this.isRegex ? this.expand(match) : this.replacement)
         if (start + matchTo > at) at = start + matchTo

@@ -49,11 +49,20 @@ export class Search {
   private pending = new MarkBuffer()
   private timer: ReturnType<typeof setTimeout> | undefined
   private readonly cleanups: (() => void)[]
+  private readonly scopes: { from: number; to: number }[] = []
+  get hasSelection(): boolean {
+    return this.scopes.length > 0
+  }
   private current: SearchQuery = { text: '' }
   /** Called when there are more or fewer matches, or another one is selected. */
   onChange: (() => void) | undefined
 
   constructor(private readonly view: EditorView) {
+    for (const range of view.model.selection.ranges) {
+      const from = rangeFrom(range),
+        to = rangeTo(range)
+      if (from < to) this.scopes.push({ from, to })
+    }
     this.cleanups = [
       view.showMarks(this.matches),
       view.showMarks(this.selected),
@@ -74,10 +83,11 @@ export class Search {
   set query(query: SearchQuery) {
     const old = this.current
     this.current = query
-    this.matcher = new Matcher(query)
+    this.matcher = new Matcher(query, query.inSelection ? this.scopes : undefined)
     // The replacement does not change what is found.
     if (
       old.text === query.text &&
+      !old.inSelection === !query.inSelection &&
       !old.isRegex === !query.isRegex &&
       !old.matchesCase === !query.matchesCase &&
       !old.wholeWord === !query.wholeWord
@@ -298,6 +308,26 @@ export class Search {
   }
 
   private updated({ before, after, changes }: Update): void {
+    if (changes.length && this.scopes.length) {
+      // Both lists are sorted. Map the endpoints in a single pass, even on replace-all.
+      let i = 0,
+        shift = 0
+      const map = (point: number, right: boolean) => {
+        while (i < changes.length) {
+          const change = changes[i]!
+          if (change.from > point || (change.from === point && change.to > point)) break
+          if (change.to > point || (!right && change.to === point))
+            return change.from + shift + (right ? change.insert.length : 0)
+          shift += change.insert.length + change.from - change.to
+          i++
+        }
+        return point + shift
+      }
+      for (const scope of this.scopes) {
+        scope.from = map(scope.from, false)
+        scope.to = map(scope.to, true)
+      }
+    }
     if (this.matcher.isEmpty) return
     if (!changes.length) {
       if (before === after) this.changed()
