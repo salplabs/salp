@@ -14,7 +14,9 @@ At `b0ff143`, dynamic namespace imports retained the entire Three.js WebGL rende
 
 Model and voxel viewports rebuild GPU resources after device loss. Forced loss in Chrome for Testing preserved the model center pixel with antialiasing on and off and the voxel fixture's visible pixel count on WebGPU and WebGL2. During recovery the world retains the most recent region uploads, including replacements and removals.
 
-Three.js still supplies host math, controls, scene hierarchies, materials and texture containers. The offline Pegea hero generator uses its renderer. Removing those dependencies and checking the result against Bedrock references remain open. The recovery fixtures do not cover every host.
+Shared orbit controls and Model Studio’s transform handles now use native pointer input. Handles pick rays against segments and planes in normalized gizmo space without allocating picker meshes. With both controls replaced, the IDE emits 8,822,398 bytes of JavaScript and 2,899,835 gzip bytes.
+
+Three.js still supplies host math, scene hierarchies, materials and texture containers. The offline Pegea hero generator uses its renderer. Removing those dependencies and checking the result against Bedrock references remain open. The recovery fixtures do not cover every host.
 
 ### From text edit to preview
 

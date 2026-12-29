@@ -29,8 +29,7 @@ import {
   Vector3
 } from 'three'
 import { ViewportOrbit } from './viewportOrbit'
-import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
-import { configureBedrockTransformHandles } from './bedrockTransformHandles'
+import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {
   Model,
   type EntityPassRequest,
@@ -254,36 +253,6 @@ type ModelViewerViewport = {
   zoom: number
 }
 
-type TransformControlHandleGroup = { children?: Object3D[] }
-type TransformControlsInternals = {
-  _gizmo?: {
-    gizmo?: Record<string, TransformControlHandleGroup>
-    helper?: Record<string, TransformControlHandleGroup>
-  }
-}
-
-/**
- * Three's TransformControls creates its handle materials internally and does
- * not expose a material hook. Configure only the visible handle groups that
- * need two-sided rendering; do not walk the whole control or model scene.
- */
-function makeTransformControlHandlesDoubleSided(controls: TransformControls) {
-  const gizmo = (controls as unknown as TransformControlsInternals)._gizmo
-  if (!gizmo) return
-  for (const family of [gizmo.gizmo, gizmo.helper]) {
-    for (const mode of ['translate', 'rotate', 'scale']) {
-      for (const handle of family?.[mode]?.children ?? []) {
-        const material = (handle as Object3D & { material?: Material | Material[] }).material
-        if (!material) continue
-        for (const entry of Array.isArray(material) ? material : [material]) {
-          entry.side = DoubleSide
-          entry.needsUpdate = true
-        }
-      }
-    }
-  }
-}
-
 /**
  * Line material for edges drawn on top of their own faces. Lines and the
  * triangles they outline share depth, so a plain depth test z-fights; a small
@@ -379,7 +348,7 @@ export class ModelEditorViewport {
   protected onHover?: (hit: ModelViewerHit | null) => void
   protected renderingRequested = false
   protected controls: ViewportOrbit
-  protected transformControls: TransformControls
+  protected transformControls: BedrockTransformHandles
   protected selectionHelper?: BoxHelper
   protected pivotMarker?: Mesh
   protected editMarkers?: EditorMarkers
@@ -493,19 +462,17 @@ export class ModelEditorViewport {
     this.modelStage.add(this.model.getGroup())
     this.scene.add(this.modelStage)
     this.setColorMode(options.colorMode ?? 'light')
-    this.transformControls = new TransformControls(this.camera, canvasElement)
-    makeTransformControlHandlesDoubleSided(this.transformControls)
-    configureBedrockTransformHandles(this.transformControls)
+    this.transformControls = new BedrockTransformHandles(this.camera, canvasElement)
     this.transformControls.addEventListener('change', () => {
-      this.applyScaleGridSnap()
-      this.selectionHelper?.update()
       this.requestRendering()
     })
     this.transformControls.addEventListener('objectChange', () => {
+      this.applyScaleGridSnap()
+      this.selectionHelper?.update()
       this.setHoverHit(null)
       if (this.dragging) this.scheduleLiveTransform()
     })
-    // TransformControls dispatches mouseDown/mouseUp. Listening
+    // BedrockTransformHandles dispatches mouseDown/mouseUp. Listening
     // to these events keeps ViewportOrbit out of the way while an axis handle is
     // active and lets the UI consume the following click as a gizmo interaction.
     this.transformControls.addEventListener('mouseDown', () => {
@@ -578,6 +545,7 @@ export class ModelEditorViewport {
     this.editMarkers?.sync(this.scene)
     this.updatePivotMarker()
     this.resizeHandles?.updateScale(this.camera)
+    this.transformControls?.sync()
     this.renderer.render(
       this.scene,
       this.camera,
@@ -1832,6 +1800,11 @@ export class ModelEditorViewport {
   }
 
   protected attachEditSelection() {
+    if (this.transformControls.dragging) {
+      this.cancelLiveTransform()
+      this.dragging = false
+      this.transformInteractionPending = false
+    }
     this.transformControls.detach()
     this.removeResizeHandles()
     this.removeSelectionHelper()
@@ -1900,7 +1873,6 @@ export class ModelEditorViewport {
     )
     // Scale is only meaningful along the element's own axes.
     this.transformControls.setSpace(this.editMode === 'scale' ? 'local' : this.transformSpace)
-    this.transformControls.setSize(0.85)
     if (this.editMode === 'scale' && this.editSelection.cube !== null && this.snapEnabled) {
       // Scale snapping is applied against the cube's dimensions below so each
       // axis advances by one model pixel instead of a fixed ratio.
@@ -1956,7 +1928,7 @@ export class ModelEditorViewport {
     for (let axis = 0; axis < 3; axis++) {
       const base = size[axis]
       if (base === undefined || base <= 0) continue
-      const ratio = target.scale.toArray()[axis]! / start.scale[axis]!
+      const ratio = target.scale.getComponent(axis) / start.scale[axis]!
       const snappedSize = Math.max(0.1, Math.round(base * Math.abs(ratio)))
       target.scale.setComponent(
         axis,

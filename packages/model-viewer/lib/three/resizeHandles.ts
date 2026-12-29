@@ -17,9 +17,9 @@ type ResizeAxis = 0 | 1 | 2
 type ResizeSide = 1 | -1
 export type ResizeHandle = { axis: ResizeAxis; side: ResizeSide }
 
-/** The move and rotate gizmos' axis colours and their hover colour (Three's TransformControls). */
-const AXIS_COLORS = [0xff0000, 0x00ff00, 0x0000ff] as const
-const ACTIVE_COLOR = 0xffff00
+/** The move and rotate gizmos' axis colours and their hover colour. */
+export const AXIS_COLORS = [0xff0000, 0x00ff00, 0x0000ff] as const
+export const ACTIVE_COLOR = 0xffff00
 /** The move and rotate gizmos' `setSize`, so all three gizmos are the same size on screen. */
 const GIZMO_SIZE = 0.85
 /** An arm's length and its tip's size, in gizmo units (Three's scale gizmo). */
@@ -28,6 +28,15 @@ const TIP = 0.08
 /** Arms looking almost straight at the camera hide, as the other gizmos' do. */
 const AXIS_HIDE_THRESHOLD = 0.99
 const UP = new Vector3(0, 1, 0)
+
+export function handleSize(camera: PerspectiveCamera | OrthographicCamera, position: Vector3) {
+  const span =
+    camera instanceof OrthographicCamera
+      ? (camera.top - camera.bottom) / camera.zoom
+      : position.distanceTo(camera.position) *
+        Math.min((1.9 * Math.tan((camera.fov * Math.PI) / 360)) / camera.zoom, 7)
+  return Math.max(0.00001, (span * GIZMO_SIZE) / 4)
+}
 
 type Arm = {
   handle: ResizeHandle
@@ -64,6 +73,11 @@ export class ResizeHandles {
   /** How far the active arm is pulled out, in the box's units. */
   private stretch = 0
   /** Gizmo units per box unit along each axis, as last drawn. */
+  private readonly center = new Vector3()
+  private readonly parentScale = new Vector3()
+  private readonly eye = new Vector3()
+  private readonly rotation = new Quaternion()
+  private readonly direction = new Vector3()
   private readonly unit = new Vector3(1, 1, 1)
 
   constructor() {
@@ -138,28 +152,22 @@ export class ResizeHandles {
     const parent = this.group.parent
     if (!parent) return
     parent.updateWorldMatrix(true, false)
-    const position = this.group.position.clone().applyMatrix4(parent.matrixWorld)
-    const cameraPosition = camera.getWorldPosition(new Vector3())
-    let factor: number
-    if (camera instanceof OrthographicCamera) factor = (camera.top - camera.bottom) / camera.zoom
-    else {
-      const { fov, zoom } = camera
-      factor =
-        position.distanceTo(cameraPosition) *
-        Math.min((1.9 * Math.tan((Math.PI * fov) / 360)) / zoom, 7)
-    }
-    const size = (factor * GIZMO_SIZE) / 4
-    const parentScale = new Vector3()
+    const position = this.center.copy(this.group.position).applyMatrix4(parent.matrixWorld)
+    const size = handleSize(camera, position)
+    const parentScale = this.parentScale
     parent.getWorldScale(parentScale)
     this.group.scale.set(size / parentScale.x, size / parentScale.y, size / parentScale.z)
     this.unit.set(parentScale.x / size, parentScale.y / size, parentScale.z / size)
     const eye =
       camera instanceof OrthographicCamera
-        ? camera.getWorldDirection(new Vector3()).negate()
-        : cameraPosition.clone().sub(position).normalize()
-    const rotation = parent.getWorldQuaternion(new Quaternion())
+        ? camera.getWorldDirection(this.eye).negate()
+        : this.eye.subVectors(camera.position, position).normalize()
+    const rotation = parent.getWorldQuaternion(this.rotation)
     for (const arm of this.arms) {
-      const direction = new Vector3().setComponent(arm.handle.axis, 1).applyQuaternion(rotation)
+      const direction = this.direction
+        .setScalar(0)
+        .setComponent(arm.handle.axis, 1)
+        .applyQuaternion(rotation)
       const dragging = sameHandle(arm.handle, this.active)
       // The dragged arm stays, so the drag never loses its handle.
       arm.group.visible = dragging || Math.abs(direction.dot(eye)) <= AXIS_HIDE_THRESHOLD
@@ -208,10 +216,12 @@ export class ResizeHandles {
 
 /** How far along a line (from `origin`, unit `direction`) a ray passes closest to it. */
 export function closestLineParameter(ray: Ray, origin: Vector3, direction: Vector3): number {
-  const w0 = new Vector3().subVectors(origin, ray.origin)
+  const x = origin.x - ray.origin.x,
+    y = origin.y - ray.origin.y,
+    z = origin.z - ray.origin.z
   const b = direction.dot(ray.direction)
-  const d = direction.dot(w0)
-  const e = ray.direction.dot(w0)
+  const d = direction.x * x + direction.y * y + direction.z * z
+  const e = ray.direction.x * x + ray.direction.y * y + ray.direction.z * z
   const denominator = 1 - b * b
   // Looking straight down the axis: no drag along it.
   if (Math.abs(denominator) < 1e-6) return 0
