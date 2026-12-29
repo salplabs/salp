@@ -15,7 +15,7 @@ import {
   SLOT_MASK,
   WARNING
 } from '../graph'
-import { HEADERS_SCALE, ROWS_SCALE } from '../scene'
+import { HEADERS_SCALE, ROWS_SCALE, TEXT_INSET } from '../scene'
 
 export const MOST_KINDS = 16
 export const MOST_PINS = 32
@@ -40,18 +40,18 @@ export const SCENE_SIZE = (SETTINGS + COLORS * 4) * 4
 
 /** Texts that are not part of a header. */
 export const SMALL = 64
-/** 32-bit numbers per glyph: its node and color, its place in the node, and what it is. */
+/**
+ * 32-bit numbers per glyph: its node and color, its place in the node, and what it is. The names of
+ * frames have their width in the upper half of the last one.
+ */
 export const GLYPH = 3
 /** Positions in a node are counted in this many parts of a unit. */
 export const PARTS = 16
 /** Vertices per wire. Enough for a smooth curve across a screen. */
 export const WIRE_STEPS = 32
 
-/**
- * Reads the arrays of the graph as they are. Everything that belongs to a node looks up where that
- * node is, so moving one changes four numbers, and its texts, pins and wires follow.
- */
-export const SHADER = `
+/** What all of them read, and where nodes and pins are. */
+const SHARED = `
 struct Scene {
   size: vec2f, camera: vec2f,
   scale: f32, density: f32, isStill: f32, dashedWires: u32,
@@ -91,23 +91,24 @@ fn pinPlace(pin: u32) -> Pin {
   let y = select(header / 2, header + (f32(index) - 0.5) * ${ROW}, index > 0);
   return Pin(vec2f(box.x + select(0, box.z, (pin & 1) == 1), box.y + y), node);
 }
+`
 
-// The background
-
+/** Dots get further apart as soon as they would be too close to each other. */
+const DOTS = `
 struct Dots { @builtin(position) position: vec4f }
 @vertex fn gridVertex(@builtin(vertex_index) index: u32) -> Dots {
   return Dots(vec4f(corner(index) * 2 - 1, 0, 1));
 }
 @fragment fn gridColor(dots: Dots) -> @location(0) vec4f {
-  // Dots get further apart as soon as they would be too close to each other.
   let step = 20 * exp2(max(0, ceil(log2(10 * scene.density / (20 * scene.scale))))) * scene.scale;
   let origin = -scene.camera * scene.scale;
   let near = abs(fract((dots.position.xy - origin) / step + 0.5) - 0.5) * step;
   return scene.colors[${GRID}] * covered(length(near) - scene.density * 0.75);
 }
+`
 
-// Cards and frames
-
+/** The accent of a kind is on the left edge of the header. */
+const CARDS = `
 struct Card {
   @builtin(position) position: vec4f,
   @location(0) at: vec2f,
@@ -156,7 +157,6 @@ struct Card {
   }
   let inside = covered(distance);
   var color = mix(fill, border, edge) * inside;
-  // The accent of the kind on the left edge of the header.
   if (!isFrame && isHeader && card.at.x + card.half_.x < 3 * scene.scale) { color = kind * inside; }
   if (!isFrame) {
     let shadow = clamp(1 - distance / (6 * scene.density), 0, 1);
@@ -164,9 +164,13 @@ struct Card {
   }
   return color;
 }
+`
 
-// Pins
-
+/**
+ * Arrow heads that point along the wire. Left out without a type, if too small, and inside of a
+ * collapsed frame.
+ */
+const PINS_AND_ARROWS = `
 struct Dot {
   @builtin(position) position: vec4f,
   @location(0) at: vec2f,
@@ -190,7 +194,6 @@ struct Dot {
     if (isLegal) { radius *= 1.35; } else if (!isActive) { color *= 0.25; }
   }
   if (isActive) { radius *= 1.5; }
-  // Nothing to draw: no pin, too small, or inside a collapsed frame.
   if (kind == 0 || radius < 1.2 || owner != place.node) { return dot; }
   let at = (corner(index) * 2 - 1) * (radius + 1);
   let depth = select(f32(looks[owner].y) / DEPTHS, 0, has(looks[owner].x, ${FRAME}));
@@ -202,16 +205,20 @@ struct Dot {
   return dot;
 }
 @fragment fn pinColor(dot: Dot) -> @location(0) vec4f {
-  // An arrow head that points along the wire.
   let p = dot.at / dot.radius;
   let distance = max(abs(p.y) * 0.8 + p.x * 0.6 - 0.6, max(-p.x - 0.75, abs(p.y) - 0.9)) * dot.radius;
   let inner = covered(distance + 1.4 * scene.density);
   let fill = select(scene.colors[${CARD}], dot.color, dot.isFilled == 1);
   return mix(dot.color, fill, inner) * covered(distance);
 }
+`
 
-// Wires
-
+/**
+ * The steps of a curve are closer to each other at its ends, where a long wire turns. A wire with
+ * `ends` above 0 is that long, and only its ends are drawn. One with both ends in the same collapsed
+ * frame is left out.
+ */
+const CURVES = `
 struct Curve {
   @builtin(position) position: vec4f,
   @location(0) across: f32,
@@ -228,7 +235,6 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   let d = pixel(end);
   let b = a + vec2f(reach * scene.scale, 0);
   let c = d - vec2f(reach * scene.scale, 0);
-  // Closer to each other at the ends, where a long wire turns.
   let even = f32(index >> 1) / ${WIRE_STEPS};
   let t = even - sin(even * 6.28318) * 0.125;
   let s = 1 - t;
@@ -244,7 +250,6 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   result.color = color;
   result.half_ = half_;
   result.isDashed = isDashed;
-  // Above 0, only the ends of a wire this long are drawn.
   result.ends = 0;
   return result;
 }
@@ -256,7 +261,6 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   let from_ = u32(ends.x) & ${PIN_MASK};
   let start = pinPlace(from_);
   let end = pinPlace(u32(ends.y));
-  // Both ends in the same collapsed frame.
   if (start.node == end.node && has(looks[start.node].x, ${COLLAPSED})) { return none; }
   let style = u32(ends.x) >> 21;
   let isBusy = (rows[u32(ends.y) >> 1].y & ${BUSY}) != 0;
@@ -292,9 +296,13 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   }
   return curve.color * covered(abs(curve.across) - curve.half_) * strength;
 }
+`
 
-// Texts
-
+/**
+ * The names of frames stay readable from far away, as far as they fit. Only they have a width. Glyphs
+ * in their own size are sharp if their pixels are those of the screen.
+ */
+const LETTERS = `
 struct Letter {
   @builtin(position) position: vec4f,
   @location(0) texel: vec2f,
@@ -309,14 +317,15 @@ struct Letter {
   let isFrame = has(look.x, ${FRAME});
   if (glyph.z == 0 || !has(look.x, ${LIVE}) || has(look.x, ${HIDDEN})) { return letter; }
   if (!isFrame && zoom < select(${HEADERS_SCALE}, ${ROWS_SCALE}, (paint & ${SMALL}) != 0)) { return letter; }
-  let place = places[glyph.z];
+  let place = places[glyph.z & 65535];
   let size = vec2f(f32(place.y & 65535), f32(place.y >> 16));
-  // The names of frames stay readable from far away.
-  let grow = select(1.0, clamp(0.75 / zoom, 1, 3.2), isFrame);
-  let inNode = vec2f(f32(glyph.y & 65535), f32(glyph.y >> 16)) / ${PARTS} * grow;
+  let width = f32(glyph.z >> 16);
+  let most = max(1, (boxes[node].z - ${TEXT_INSET * 1.5}) / max(1, width));
+  let grow = select(1.0, clamp(0.75 / zoom, 1, min(2.4, most)), width > 0);
+  let start = vec2f(${TEXT_INSET}, ${FRAME_HEADER / 2});
+  let inNode = start + (vec2f(f32(glyph.y & 65535), f32(glyph.y >> 16)) / ${PARTS} - start) * grow;
   let fontScale = scene.glyphScale * grow;
   var origin = pixel(boxes[node].xy + inNode) - vec2f(2, scene.ascent) * fontScale;
-  // Glyphs in their own size are sharp if their pixels are those of the screen.
   if (scene.isStill == 1 && grow == 1) { origin = floor(origin + 0.5); }
   let depth = select(f32(look.y) / DEPTHS, 0, isFrame);
   letter.position = clip(origin + corner(index) * size * fontScale, depth);
@@ -328,9 +337,10 @@ struct Letter {
   let at = letter.texel / vec2f(textureDimensions(atlas));
   return letter.color * textureSampleLevel(atlas, smooth_, at, 0).r;
 }
+`
 
-// The selection rectangle
-
+/** The selection rectangle. */
+const MARQUEE = `
 @vertex fn marqueeVertex(@builtin(vertex_index) index: u32) -> Card {
   let a = pixel(scene.marquee.xy);
   let half_ = (pixel(scene.marquee.zw) - a) / 2;
@@ -342,3 +352,9 @@ struct Letter {
   return scene.colors[${ACCENT}] * select(0.12, 0.9, min(inner.x, inner.y) < scene.density);
 }
 `
+
+/**
+ * Reads the arrays of the graph as they are. Everything that belongs to a node looks up where that
+ * node is, so moving one changes four numbers, and its texts, pins and wires follow.
+ */
+export const SHADER = SHARED + DOTS + CARDS + PINS_AND_ARROWS + CURVES + LETTERS + MARQUEE

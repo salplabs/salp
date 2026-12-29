@@ -75,7 +75,8 @@ export class Letters {
     const first = this.first[node]!
     this.written = first
     const width = graph.box[node * 4 + 2]!
-    const header = graph.hasFlag(node, FRAME) ? FRAME_HEADER : HEADER
+    const isFrame = graph.hasFlag(node, FRAME)
+    const header = isFrame ? FRAME_HEADER : HEADER
     for (let index = 0; index < rows; index++) {
       const row = firstRow + index
       const top = index ? header + (index - 0.5) * ROW : header / 2
@@ -93,7 +94,9 @@ export class Letters {
       }
       const weight = index ? 0 : BOLD
       const count = glyphs.layout(label, weight, width - TEXT_INSET * 2 - used, this.line)
-      this.write(node, count, TEXT_INSET, top, (index ? MUTED : TEXT) | small, glyphs.advances)
+      const paint = (index ? MUTED : TEXT) | small
+      const name = isFrame && !index ? Math.ceil(glyphs.width) << 16 : 0
+      this.write(node, count, TEXT_INSET, top, paint, glyphs.advances, name)
     }
     const end = this.written
     const last = Math.max(end, first + this.count[node]!)
@@ -137,7 +140,8 @@ export class Letters {
     left: number,
     middle: number,
     paint: number,
-    advances: ArrayLike<number>
+    advances: ArrayLike<number>,
+    name = 0
   ): void {
     const { data, line } = this
     const top = Math.round((middle + FONT_SIZE * 0.36) * PARTS) << 16
@@ -146,7 +150,7 @@ export class Letters {
       const glyph = line[index]!
       data[at++] = node | (paint << SLOT_BITS)
       data[at++] = Math.max(0, Math.round(left * PARTS)) | top
-      data[at++] = glyph
+      data[at++] = glyph | name
       left += advances[glyph]!
     }
     this.written += count
