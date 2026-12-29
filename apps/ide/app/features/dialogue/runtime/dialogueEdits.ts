@@ -39,7 +39,9 @@ function listEdit(
         origins.forEach((at, i) => {
           if (at != null && before[at] !== after[i]) replacements.set(at, after[i] as string)
         })
-      if (!edits.move(list, from, from === last ? first : last, replacements))
+      if (
+        !edits.move(list, from, from === last ? first : last, { replacements, separateLines: true })
+      )
         throw new Error('Could not move this row past a comment.')
       return
     }

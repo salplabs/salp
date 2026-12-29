@@ -239,7 +239,7 @@ export function createDialogueSceneCommands(bindings: Context) {
       const start = a && file.owners.get(a)?.index,
         end = b && file.owners.get(b)?.index
       if (start === undefined || end === undefined || start === end) return
-      if (!edits.move(file.list, start, end))
+      if (!edits.move(file.list, start, end, { separateLines: true }))
         throw new Error('Could not move this scene past a comment.')
       const at = Math.min(start, end),
         rows = file.items.slice(at, Math.max(start, end) + 1).map(item => item.row)
@@ -305,7 +305,7 @@ export function createDialogueSceneCommands(bindings: Context) {
       const entry = buttonAt(file, item, from)
       if (copy) edits.insertAfter(entry, null, edits.copy(entry))
       else if (end === undefined) edits.remove(entry)
-      else if (!edits.move(file.tape.parent(entry), from, end)) return
+      else if (!edits.move(file.tape.parent(entry), from, end, { separateLines: true })) return
       row.buttons = copy
         ? editRows(row.buttons, null, from + 1, buttonRows(button))
         : editRows(row.buttons, from, end)
