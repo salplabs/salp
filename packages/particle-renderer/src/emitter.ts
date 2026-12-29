@@ -219,19 +219,6 @@ export class ParticleEffectInstance {
   private staticSizeX?: number
   private staticSizeY?: number
   private staticParticleExpiration?: number
-  private staticTextureWidth?: number
-  private staticTextureHeight?: number
-  private staticTextureUvX?: number
-  private staticTextureUvY?: number
-  private staticTextureUvWidth?: number
-  private staticTextureUvHeight?: number
-  private staticFlipbookBaseX?: number
-  private staticFlipbookBaseY?: number
-  private staticFlipbookWidth?: number
-  private staticFlipbookHeight?: number
-  private staticFlipbookStepX?: number
-  private staticFlipbookStepY?: number
-  private staticFlipbookMaxFrame?: number
   private requiresTransparencySort = false
   facingMode = 'rotate_xyz'
   compiledDirectionMinSpeed!: CachedExpression
@@ -274,13 +261,8 @@ export class ParticleEffectInstance {
   private compiledEmitterCreationExpressions: CachedExpression[] = []
   private compiledEmitterUpdateExpressions: CachedExpression[] = []
   private compiledLoopingTravelDistances: CachedExpression[] = []
-  private compiledTextureSize!: [CachedExpression, CachedExpression]
-  private compiledTextureUv!: [CachedExpression, CachedExpression]
-  private compiledTextureUvSize!: [CachedExpression, CachedExpression]
-  private compiledFlipbookBaseUv!: [CachedExpression, CachedExpression]
-  private compiledFlipbookSizeUv!: [CachedExpression, CachedExpression]
-  private compiledFlipbookStepUv!: [CachedExpression, CachedExpression]
-  private compiledFlipbookMaxFrame!: CachedExpression
+  private uvExpressions!: CachedExpression[]
+  private fixedFlipbook = false
   compiledKillPlane?: [CachedExpression, CachedExpression, CachedExpression, CachedExpression]
   resolvedCurves: ResolvedCurve[] = []
   particleTravelDistanceEvents: TravelDistanceEventEntry[] = []
@@ -378,11 +360,6 @@ export class ParticleEffectInstance {
   readonly tempRight = new Vector3()
   readonly tempNormal = new Vector3()
   readonly tempBasis = new Affine()
-
-  private staticNumber(expression: string | number): number | undefined {
-    const cached = compileExpression(this.molang, expression)
-    return cached.literal ?? cached.staticValue
-  }
 
   /** Compile event expressions up front so the first event does not stall a frame. */
   private precompileEventExpressions() {
@@ -529,8 +506,6 @@ export class ParticleEffectInstance {
       /(^|[^=])=([^=]|$)/.test(expressionSource)
 
     const compiled = (expression: string | number) => compileExpression(this.molang, expression)
-    const staticValue = (expression: CachedExpression) =>
-      expression.literal ?? expression.staticValue
     this.compiledAmount = compiled(this.config.amount)
     this.compiledMaximum = compiled(this.config.maximum)
     this.compiledRate = compiled(this.config.rate)
@@ -564,19 +539,6 @@ export class ParticleEffectInstance {
     this.staticDirectionMinSpeed = staticValue(this.compiledDirectionMinSpeed)
     this.staticSizeX = staticValue(this.compiledSizeX)
     this.staticSizeY = staticValue(this.compiledSizeY)
-    this.staticTextureWidth = this.staticNumber(this.config.textureSize[0])
-    this.staticTextureHeight = this.staticNumber(this.config.textureSize[1])
-    this.staticTextureUvX = this.staticNumber(this.config.textureUv[0])
-    this.staticTextureUvY = this.staticNumber(this.config.textureUv[1])
-    this.staticTextureUvWidth = this.staticNumber(this.config.textureUvSize[0])
-    this.staticTextureUvHeight = this.staticNumber(this.config.textureUvSize[1])
-    this.staticFlipbookBaseX = this.staticNumber(this.config.flipbookBaseUv[0])
-    this.staticFlipbookBaseY = this.staticNumber(this.config.flipbookBaseUv[1])
-    this.staticFlipbookWidth = this.staticNumber(this.config.flipbookSizeUv[0])
-    this.staticFlipbookHeight = this.staticNumber(this.config.flipbookSizeUv[1])
-    this.staticFlipbookStepX = this.staticNumber(this.config.flipbookStepUv[0])
-    this.staticFlipbookStepY = this.staticNumber(this.config.flipbookStepUv[1])
-    this.staticFlipbookMaxFrame = this.staticNumber(this.config.flipbookMaxFrame)
     this.requiresTransparencySort = this.config.material.toLowerCase().includes('blend')
     this.facingMode = this.config.facing.toLowerCase()
     this.facingPlane = resolveFacingPlane(this.facingMode)
@@ -623,26 +585,23 @@ export class ParticleEffectInstance {
     this.compiledParametricDirection = this.config.parametricDirection
       ? this.resolveVector(this.config.parametricDirection)
       : undefined
-    const pair = (values: readonly (string | number)[]): [CachedExpression, CachedExpression] => [
-      compiled(values[0]!),
-      compiled(values[1]!)
-    ]
-    this.compiledTextureSize = pair(this.config.textureSize)
-    this.compiledTextureUv = pair(this.config.textureUv)
-    this.compiledTextureUvSize = pair(this.config.textureUvSize)
-    this.compiledFlipbookBaseUv = pair(this.config.flipbookBaseUv)
-    this.compiledFlipbookSizeUv = pair(this.config.flipbookSizeUv)
-    this.compiledFlipbookStepUv = pair(this.config.flipbookStepUv)
-    this.compiledFlipbookMaxFrame = compiled(this.config.flipbookMaxFrame)
-    this.uvHasAssignments = [
-      ...this.compiledTextureSize,
-      ...this.compiledTextureUv,
-      ...this.compiledTextureUvSize,
-      ...this.compiledFlipbookBaseUv,
-      ...this.compiledFlipbookSizeUv,
-      ...this.compiledFlipbookStepUv,
-      this.compiledFlipbookMaxFrame
-    ].some(expression => expression.hasAssignments)
+    // Each lane stores its literal, folded value or program exactly once.
+    // Preserve expression evaluation order, including assignments in UVs.
+    const uv = (this.uvExpressions = [
+      ...this.config.textureSize,
+      ...this.config.textureUv,
+      ...this.config.textureUvSize,
+      ...this.config.flipbookBaseUv,
+      ...this.config.flipbookSizeUv,
+      ...this.config.flipbookStepUv,
+      this.config.flipbookMaxFrame
+    ].map(compiled))
+    this.uvHasAssignments = uv.some(expression => expression.hasAssignments)
+    const dimensions =
+      (this.config.textureSizeFromImage[0] || staticValue(uv[0]!) !== undefined) &&
+      (this.config.textureSizeFromImage[1] || staticValue(uv[1]!) !== undefined)
+    this.fixedFlipbook =
+      dimensions && uv.slice(6, 12).every(value => staticValue(value) !== undefined)
     const plane = this.config.killPlane
     this.compiledKillPlane = plane
       ? [
@@ -660,13 +619,8 @@ export class ParticleEffectInstance {
       (!this.config.textureUvEnabled && this.config.textureMode !== 'animated')
     this.constantUv =
       this.config.textureMode !== 'animated' &&
-      (fullTexture ||
-        ((this.config.textureSizeFromImage[0] || this.staticTextureWidth !== undefined) &&
-          (this.config.textureSizeFromImage[1] || this.staticTextureHeight !== undefined))) &&
-      this.staticTextureUvX !== undefined &&
-      this.staticTextureUvY !== undefined &&
-      this.staticTextureUvWidth !== undefined &&
-      this.staticTextureUvHeight !== undefined
+      (fullTexture || dimensions) &&
+      uv.slice(2, 6).every(value => staticValue(value) !== undefined)
     this.uvConstantPerParticle =
       !this.constantUv &&
       this.config.textureMode !== 'animated' &&
@@ -2466,21 +2420,21 @@ export class ParticleEffectInstance {
     const width =
       fullTexture || this.config.textureSizeFromImage[0]
         ? imageWidth
-        : Math.max(1, this.staticTextureWidth!)
+        : Math.max(1, staticValue(this.uvExpressions[0]!)!)
     const height =
       fullTexture || this.config.textureSizeFromImage[1]
         ? imageHeight
-        : Math.max(1, this.staticTextureHeight!)
+        : Math.max(1, staticValue(this.uvExpressions[1]!)!)
     if (fullTexture) writeUvRect(this.constantUvRect, width, height, 0, 0, width, height)
     else
       writeUvRect(
         this.constantUvRect,
         width,
         height,
-        this.staticTextureUvX!,
-        this.staticTextureUvY!,
-        this.staticTextureUvWidth!,
-        this.staticTextureUvHeight!
+        staticValue(this.uvExpressions[2]!)!,
+        staticValue(this.uvExpressions[3]!)!,
+        staticValue(this.uvExpressions[4]!)!,
+        staticValue(this.uvExpressions[5]!)!
       )
   }
 
@@ -2501,6 +2455,11 @@ export class ParticleEffectInstance {
     }
   }
 
+  private uvValue(particle: ParticleState, index: number) {
+    const expression = this.uvExpressions[index]!
+    return staticValue(expression) ?? this.evaluateCompiledParticle(particle, expression)
+  }
+
   private updateParticleUv(
     particle: ParticleState,
     imageWidth: number,
@@ -2514,38 +2473,18 @@ export class ParticleEffectInstance {
       ? imageWidth
       : this.config.textureSizeFromImage[0]
         ? imageWidth
-        : Math.max(
-            1,
-            this.staticTextureWidth ??
-              this.evaluateCompiledParticle(particle, this.compiledTextureSize[0])
-          )
+        : Math.max(1, this.uvValue(particle, 0))
     const height = fullTexture
       ? imageHeight
       : this.config.textureSizeFromImage[1]
         ? imageHeight
-        : Math.max(
-            1,
-            this.staticTextureHeight ??
-              this.evaluateCompiledParticle(particle, this.compiledTextureSize[1])
-          )
-    let uvX =
-      this.staticTextureUvX ?? this.evaluateCompiledParticle(particle, this.compiledTextureUv[0])
-    let uvY =
-      this.staticTextureUvY ?? this.evaluateCompiledParticle(particle, this.compiledTextureUv[1])
-    let sizeWidth =
-      this.staticTextureUvWidth ??
-      this.evaluateCompiledParticle(particle, this.compiledTextureUvSize[0])
-    let sizeHeight =
-      this.staticTextureUvHeight ??
-      this.evaluateCompiledParticle(particle, this.compiledTextureUvSize[1])
+        : Math.max(1, this.uvValue(particle, 1))
+    let uvX = this.uvValue(particle, 2)
+    let uvY = this.uvValue(particle, 3)
+    let sizeWidth = this.uvValue(particle, 4)
+    let sizeHeight = this.uvValue(particle, 5)
     if (this.config.textureMode === 'animated') {
-      const maxFrame = Math.max(
-        1,
-        Math.floor(
-          this.staticFlipbookMaxFrame ??
-            this.evaluateCompiledParticle(particle, this.compiledFlipbookMaxFrame)
-        )
-      )
+      const maxFrame = Math.max(1, Math.floor(this.uvValue(particle, 12)))
       const age = columns.age[slot]!
       const lifetime = columns.lifetime[slot]!
       const frameClock = this.config.flipbookStretchToLifetime
@@ -2556,41 +2495,16 @@ export class ParticleEffectInstance {
         : Math.floor(frameClock * Math.max(0, this.config.flipbookFps)) + 1
       if (this.config.flipbookLoop) frame = ((((frame - 1) % maxFrame) + maxFrame) % maxFrame) + 1
       else frame = Math.min(frame, maxFrame)
-      const staticFlipbookGeometry =
-        (this.config.textureSizeFromImage[0] || this.staticTextureWidth !== undefined) &&
-        (this.config.textureSizeFromImage[1] || this.staticTextureHeight !== undefined) &&
-        this.staticFlipbookBaseX !== undefined &&
-        this.staticFlipbookBaseY !== undefined &&
-        this.staticFlipbookWidth !== undefined &&
-        this.staticFlipbookHeight !== undefined &&
-        this.staticFlipbookStepX !== undefined &&
-        this.staticFlipbookStepY !== undefined
-      if (
-        columns.uvReady[slot] === 1 &&
-        columns.uvFrame[slot] === frame &&
-        staticFlipbookGeometry
-      ) {
+      if (columns.uvReady[slot] === 1 && columns.uvFrame[slot] === frame && this.fixedFlipbook) {
         this.leaveParticleContext(particle, previousParticle)
         return
       }
-      const baseX =
-        this.staticFlipbookBaseX ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookBaseUv[0])
-      const baseY =
-        this.staticFlipbookBaseY ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookBaseUv[1])
-      const frameWidth =
-        this.staticFlipbookWidth ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookSizeUv[0])
-      const frameHeight =
-        this.staticFlipbookHeight ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookSizeUv[1])
-      const stepX =
-        this.staticFlipbookStepX ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookStepUv[0])
-      const stepY =
-        this.staticFlipbookStepY ??
-        this.evaluateCompiledParticle(particle, this.compiledFlipbookStepUv[1])
+      const baseX = this.uvValue(particle, 6)
+      const baseY = this.uvValue(particle, 7)
+      const frameWidth = this.uvValue(particle, 8)
+      const frameHeight = this.uvValue(particle, 9)
+      const stepX = this.uvValue(particle, 10)
+      const stepY = this.uvValue(particle, 11)
       if (frameWidth > 0 && frameHeight > 0) {
         columns.uvFrame[slot] = frame
         uvX = baseX + stepX * (frame - 1)
@@ -2671,4 +2585,8 @@ function same4(column: ArrayLike<number>, a: number, b: number) {
     column[a + 2] === column[b + 2] &&
     column[a + 3] === column[b + 3]
   )
+}
+
+function staticValue(expression: CachedExpression) {
+  return expression.literal ?? expression.staticValue
 }
