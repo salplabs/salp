@@ -697,20 +697,35 @@ impl<'d> JsonObject<'d> {
         let doc = self.0.doc;
         let source = doc.source().as_bytes();
         let mut next = self.0.id.0 + 1;
-        let end = doc.raw(self.0.id).data;
-        while next < end {
-            let (id, value) = (next as usize, next as usize + 1);
-            next = doc.subtree_end(next + 1);
-            let name = doc.nodes[id];
-            // Plain keys: compare the quoted length first, which rules out most
-            // members, then source bytes.
-            let matches = if name.has(ESCAPED | INCOMPLETE) {
+        let object = doc.raw(self.0.id);
+        let end = object.data;
+        let matches = |name: super::Node| {
+            if name.has(ESCAPED | INCOMPLETE) {
                 doc.text_of(name) == key
             } else {
                 (name.end - name.start) as usize == key.len() + 2
                     && &source[name.start as usize + 1..name.end as usize - 1] == key.as_bytes()
-            };
-            if matches && !name.has(SHADOWED) && doc.nodes[value].kind() != JsonKind::Missing {
+            }
+        };
+        // Two nodes per visible member proves there are no hidden names,
+        // missing values or descendants. Scan at a fixed stride.
+        if object.count() * 2 == end - next {
+            let pairs = &doc.arena.nodes[next as usize..end as usize];
+            let slot = pairs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|pair| matches(pair[0]))?;
+            return Some(JsonNode::new(doc, NodeId(next + 2 * slot as u32 + 1)));
+        }
+        while next < end {
+            let (id, value) = (next as usize, next as usize + 1);
+            next = doc.subtree_end(next + 1);
+            let name = doc.arena.nodes[id];
+            if matches(name)
+                && !name.has(SHADOWED)
+                && doc.arena.nodes[value].kind() != JsonKind::Missing
+            {
                 return Some(JsonNode::new(doc, NodeId(value as u32)));
             }
         }
@@ -729,28 +744,73 @@ impl<'d> JsonObject<'d> {
         if !self.0.doc.raw(self.0.id).has(DUPLICATES) {
             return JsonEntries(EntriesState::Members(self.members()));
         }
-        let mut ordered: Vec<JsonMember<'d>> = Vec::new();
-        let end = self.0.doc.raw(self.0.id).data;
-        let mut key = self.0.id.0 + 1;
-        while key < end {
-            let value = key + 1;
-            let next = self.0.doc.subtree_end(value);
-            let name = JsonKey {
-                node: JsonNode::new(self.0.doc, NodeId(key)),
-            };
-            if self.0.doc.nodes[value as usize].kind() != JsonKind::Missing
-                && !ordered
-                    .iter()
-                    .any(|member| member.key.as_str() == name.as_str())
-            {
-                // The visible member with this name holds the last value.
-                let value = self.get(name.as_str()).expect("a visible member per name");
-                ordered.push(JsonMember { key: name, value });
-            }
-            key = next;
-        }
-        JsonEntries(EntriesState::Ordered(ordered.into_iter()))
+        JsonEntries(EntriesState::Ordered(
+            self.0.doc,
+            self.entry_ids().into_iter(),
+        ))
     }
+
+    /// Reordered comparisons and merges sort two words per member.
+    /// Full text breaks ties, even for long names with identical ends.
+    fn sorted_keys(self) -> Vec<(u32, NodeId)> {
+        let doc = self.0.doc;
+        let mut keys = Vec::with_capacity(self.len());
+        keys.extend(
+            self.members()
+                .map(|member| (key_hash(member.key.as_str()), member.key.id())),
+        );
+        keys.sort_unstable_by(|&(a, i), &(b, j)| {
+            a.cmp(&b)
+                .then_with(|| doc.text_of(doc.raw(i)).cmp(doc.text_of(doc.raw(j))))
+        });
+        keys
+    }
+
+    fn find_sorted(self, keys: &[(u32, NodeId)], name: &str) -> Option<JsonNode<'d>> {
+        let doc = self.0.doc;
+        let hash = key_hash(name);
+        let slot = keys
+            .binary_search_by(|&(h, id)| {
+                h.cmp(&hash)
+                    .then_with(|| doc.text_of(doc.raw(id)).cmp(name))
+            })
+            .ok()?;
+        let (_, key) = keys[slot];
+        Some(JsonNode::new(doc, NodeId(key.0 + 1)))
+    }
+
+    /// Only names still awaiting their last occurrence need a position.
+    /// The common case of one duplicate in a huge object takes one slot.
+    pub(super) fn entry_ids(self) -> Vec<(u32, u32)> {
+        let mut ordered = Vec::with_capacity(self.len());
+        let mut pending = std::collections::HashMap::new();
+        for member in self.written_members() {
+            if member.value.kind() == JsonKind::Missing {
+                continue;
+            }
+            let key = member.key;
+            let ids = (key.id().0, member.value.id().0);
+            if self.0.doc.raw(key.id()).has(SHADOWED) {
+                pending.entry(key.as_str()).or_insert_with(|| {
+                    ordered.push(ids);
+                    ordered.len() - 1
+                });
+            } else {
+                if !pending.is_empty() {
+                    if let Some(slot) = pending.remove(key.as_str()) {
+                        ordered[slot].1 = ids.1;
+                        continue;
+                    }
+                }
+                ordered.push(ids);
+            }
+        }
+        ordered
+    }
+}
+
+fn key_hash(key: &str) -> u32 {
+    (super::parse::fingerprint(key.as_bytes()) >> 32) as u32
 }
 
 /// Finds many members of one object. Names are usually asked for in the order
@@ -760,12 +820,12 @@ pub(super) struct MemberLookup<'d> {
     /// The members behind the last one found.
     ahead: JsonMembers<'d>,
     searches: u32,
-    sorted: Vec<(&'d str, JsonNode<'d>)>,
+    sorted: Vec<(u32, NodeId)>,
 }
 
 impl<'d> MemberLookup<'d> {
     /// Searches through the whole object before sorting its members pays off.
-    const SEARCHES: u32 = 32;
+    const SEARCHES: u32 = 12;
 
     pub(super) fn new(object: JsonObject<'d>) -> Self {
         Self {
@@ -792,11 +852,9 @@ impl<'d> MemberLookup<'d> {
             return found;
         }
         if self.sorted.is_empty() {
-            self.sorted = self.object.iter().collect();
-            self.sorted.sort_unstable_by_key(|&(name, _)| name);
+            self.sorted = self.object.sorted_keys();
         }
-        let at = self.sorted.binary_search_by_key(&key, |&(name, _)| name);
-        at.ok().map(|at| self.sorted[at].1)
+        self.object.find_sorted(&self.sorted, key)
     }
 }
 
@@ -874,8 +932,8 @@ impl<'d> Iterator for JsonMembers<'d> {
             let key = self.next;
             let value = key + 1;
             self.next = self.doc.subtree_end(value);
-            let key_node = self.doc.nodes[key as usize];
-            let value_node = self.doc.nodes[value as usize];
+            let key_node = self.doc.arena.nodes[key as usize];
+            let value_node = self.doc.arena.nodes[value as usize];
             if !self.written && (key_node.has(SHADOWED) || value_node.kind() == JsonKind::Missing) {
                 continue;
             }
@@ -898,7 +956,7 @@ pub struct JsonEntries<'d>(EntriesState<'d>);
 
 enum EntriesState<'d> {
     Members(JsonMembers<'d>),
-    Ordered(std::vec::IntoIter<JsonMember<'d>>),
+    Ordered(&'d JsonDocument, std::vec::IntoIter<(u32, u32)>),
 }
 
 impl<'d> Iterator for JsonEntries<'d> {
@@ -908,7 +966,12 @@ impl<'d> Iterator for JsonEntries<'d> {
     fn next(&mut self) -> Option<JsonMember<'d>> {
         match &mut self.0 {
             EntriesState::Members(members) => members.next(),
-            EntriesState::Ordered(members) => members.next(),
+            EntriesState::Ordered(doc, members) => members.next().map(|(key, value)| JsonMember {
+                key: JsonKey {
+                    node: JsonNode::new(doc, NodeId(key)),
+                },
+                value: JsonNode::new(doc, NodeId(value)),
+            }),
         }
     }
 }
@@ -946,6 +1009,19 @@ impl<'d> JsonArray<'d> {
 
     #[inline]
     pub fn get(self, index: usize) -> Option<JsonNode<'d>> {
+        let root = self.0.doc.raw(self.0.id);
+        let count = root.count();
+        if count < COUNT_SATURATED {
+            if index >= count as usize {
+                return None;
+            }
+            // Every child takes at least one node. Equality proves there
+            // are no descendants to skip, even with empty containers.
+            let start = self.0.id.0 + 1;
+            if root.data - start == count {
+                return Some(JsonNode::new(self.0.doc, NodeId(start + index as u32)));
+            }
+        }
         self.iter().nth(index)
     }
 
@@ -956,7 +1032,7 @@ impl<'d> JsonArray<'d> {
 
     #[inline]
     pub fn last(self) -> Option<JsonNode<'d>> {
-        self.iter().last()
+        self.get(self.len().checked_sub(1)?)
     }
 }
 
@@ -1022,20 +1098,12 @@ fn same_members<'a, 'b>(
             _ => break x,
         }
     };
-    let mut names: Vec<JsonMember<'b>> = Vec::new();
-    if b.len() > 16 {
-        names.extend(b.members());
-        names.sort_unstable_by(|x, y| x.key.as_str().cmp(y.key.as_str()));
-    }
+    let names = (b.len() > 16).then(|| b.sorted_keys());
     loop {
         let name = member.key.as_str();
-        let value = if names.is_empty() {
-            b.get(name)
-        } else {
-            names
-                .binary_search_by(|other| other.key.as_str().cmp(name))
-                .ok()
-                .map(|found| names[found].value)
+        let value = match &names {
+            Some(ids) => b.find_sorted(ids, name),
+            None => b.get(name),
         };
         if !value.is_some_and(|value| leaves_equal(member.value, value, pending)) {
             return false;

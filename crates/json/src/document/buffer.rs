@@ -37,7 +37,7 @@
 
 use std::hash::{BuildHasher, RandomState};
 
-use super::{same_bytes, JsonDocument, JsonKind, Node, ESCAPED, INCOMPLETE};
+use super::{same_text, JsonDocument, JsonKind, Node};
 
 pub const MAGIC: [u8; 4] = *b"SJD2";
 /// Every source byte is ASCII; offsets were copied, not converted.
@@ -61,13 +61,14 @@ impl JsonDocument {
         let mut names = Names::default();
         let mut out = Vec::with_capacity(
             HEADER_LEN
-                + self.nodes.len() * 16
-                + self.escapes.len() * 8
+                + self.arena.nodes.len() * 16
+                + self.arena.escapes.len() * 8
                 + padded
-                + self.strings.len(),
+                + self.arena.strings.len(),
         );
         let mut flags = 0;
-        if source.is_ascii() {
+        let offsets = Utf16Offsets::new(&self.source);
+        if offsets.is_none() {
             flags |= SOURCE_ASCII;
         }
         if include_source {
@@ -76,16 +77,15 @@ impl JsonDocument {
         out.extend_from_slice(&MAGIC);
         for word in [
             flags,
-            self.nodes.len() as u32,
-            self.escapes.len() as u32,
+            self.arena.nodes.len() as u32,
+            self.arena.escapes.len() as u32,
             source.len() as u32,
-            self.strings.len() as u32,
+            self.arena.strings.len() as u32,
             0, // distinct key count, patched below
         ] {
             out.extend_from_slice(&word.to_le_bytes());
         }
-        let offsets = Utf16Offsets::new(&self.source);
-        for (index, node) in self.nodes.iter().enumerate() {
+        for (index, node) in self.arena.nodes.iter().enumerate() {
             let (start, end) = match &offsets {
                 Some(map) => (map.at(node.start), map.at(node.end)),
                 None => (node.start, node.end),
@@ -106,9 +106,16 @@ impl JsonDocument {
             out.extend_from_slice(&record);
         }
         let keys = names.first;
+        drop(names.slots);
+        drop(offsets);
+        // The number of distinct keys is known only now. Avoid doubling
+        // the entire transfer for the trailing key ids.
+        out.reserve_exact(
+            keys.len() * 4 + self.arena.escapes.len() * 8 + padded + self.arena.strings.len(),
+        );
         out[24..28].copy_from_slice(&(keys.len() as u32).to_le_bytes());
-        let strings = Utf16Offsets::new(&self.strings);
-        for span in &self.escapes {
+        let strings = Utf16Offsets::new(&self.arena.strings);
+        for span in &self.arena.escapes {
             let (start, end) = match &strings {
                 Some(map) => (map.at(span.start), map.at(span.end)),
                 None => (span.start, span.end),
@@ -123,7 +130,7 @@ impl JsonDocument {
             out.extend_from_slice(source);
             out.resize(out.len() + padded - source_len, 0);
         }
-        out.extend_from_slice(self.strings.as_bytes());
+        out.extend_from_slice(self.arena.strings.as_bytes());
         out
     }
 }
@@ -138,19 +145,15 @@ struct Names {
     first: Vec<u32>,
 }
 
-/// A name with where its text is, so finding it again takes no other lookup.
+/// Keep just the fingerprint and dense id. The first occurrence in
+/// the arena already carries both span and escape information.
 #[derive(Clone, Copy, Default)]
 struct NameSlot {
     hash: u32,
-    /// Of the quoted name in the source; [`ELSEWHERE`] if it has escapes or no
-    /// closing quote.
-    start: u32,
-    len: u32,
     /// The name's id plus one; 0 in a free slot.
     id: u32,
 }
 
-const ELSEWHERE: u32 = u32::MAX;
 const FIRST_SLOTS: usize = 64;
 
 impl Default for Names {
@@ -169,9 +172,6 @@ impl Names {
     fn id(&mut self, document: &JsonDocument, index: u32, key: Node) -> u32 {
         let text = document.text_of(key).as_bytes();
         let hash = hash_name(text, self.seed) as u32;
-        let plain = !key.has(ESCAPED | INCOMPLETE);
-        let start = if plain { key.start } else { ELSEWHERE };
-        let len = text.len() as u32;
         let mask = self.slots.len() - 1;
         let mut slot = hash as usize & mask;
         loop {
@@ -179,21 +179,14 @@ impl Names {
             if known.id == 0 {
                 break;
             }
-            if known.hash == hash && known.len == len {
-                let same = if plain && known.start != ELSEWHERE {
-                    let source = document.source.as_bytes();
-                    same_bytes(
-                        source,
-                        known.start as usize + 1,
-                        source,
-                        start as usize + 1,
-                        text.len(),
-                    )
-                } else {
-                    let first = self.first[known.id as usize - 1];
-                    document.text_of(document.nodes[first as usize]).as_bytes() == text
-                };
-                if same {
+            if known.hash == hash {
+                let first = self.first[known.id as usize - 1];
+                if same_text(
+                    document,
+                    document.arena.nodes[first as usize],
+                    document,
+                    key,
+                ) {
                     return known.id - 1;
                 }
             }
@@ -201,12 +194,7 @@ impl Names {
         }
         self.first.push(index);
         let id = self.first.len() as u32;
-        self.slots[slot] = NameSlot {
-            hash,
-            start,
-            len,
-            id,
-        };
+        self.slots[slot] = NameSlot { hash, id };
         if self.first.len() * 2 > mask {
             self.grow();
         }
@@ -275,43 +263,35 @@ const MULTIPLIERS: [u64; 2] = [0xa076_1d64_78bd_642f, 0xe703_7ed1_a0b4_28db];
 /// front that do not take exactly one unit.
 struct Utf16Offsets(Vec<TextBlock>);
 
-/// 64 bytes of a text, one bit per byte in the masks.
+/// Only continuation bytes reduce the unit count. A four-byte scalar
+/// occupies two units, so cancel its first continuation (even across blocks).
 struct TextBlock {
-    /// UTF-16 units in front of the block.
     before: u32,
-    /// Bytes that continue a character.
-    inner: u64,
-    /// First bytes of characters that take two units.
-    wide: u64,
+    discount: u32,
 }
 
 impl Utf16Offsets {
-    /// `None` when both offsets agree because the text is ASCII.
     fn new(text: &str) -> Option<Self> {
         if text.is_ascii() {
             return None;
         }
-        // One block more than the text fills, for the offset of its end.
-        let mut blocks = Vec::with_capacity(text.len() / 64 + 1);
+        let mut blocks = Vec::with_capacity(text.len() / 32 + 1);
         let mut before = 0;
-        for start in (0..=text.len()).step_by(64) {
-            let bytes = &text.as_bytes()[start..text.len().min(start + 64)];
-            let (mut inner, mut wide) = (0, 0);
+        let mut carry = 0;
+        for start in (0..=text.len()).step_by(32) {
+            let bytes = &text.as_bytes()[start..text.len().min(start + 32)];
+            let (mut inner, mut wide) = (0u32, 0u32);
             for (index, chunk) in bytes.chunks(8).enumerate() {
                 let mut word = [0; 8];
                 word[..chunk.len()].copy_from_slice(chunk);
                 let word = u64::from_le_bytes(word);
-                // `10xxxxxx` continues a character, `11110xxx` starts one of
-                // four bytes. Bits from the byte below stay out of the high bit.
-                inner |= high_bits(word & !(word << 1)) << (index * 8);
-                wide |= high_bits(word & word << 1 & word << 2 & word << 3) << (index * 8);
+                inner |= (high_bits(word & !(word << 1)) as u32) << (index * 8);
+                wide |= (high_bits(word & word << 1 & word << 2 & word << 3) as u32) << (index * 8);
             }
-            blocks.push(TextBlock {
-                before,
-                inner,
-                wide,
-            });
-            before += 64 - inner.count_ones() + wide.count_ones();
+            let discount = inner & !(wide << 1 | carry);
+            carry = wide >> 31;
+            blocks.push(TextBlock { before, discount });
+            before = before.wrapping_add(32 - discount.count_ones());
         }
         Some(Self(blocks))
     }
@@ -319,11 +299,9 @@ impl Utf16Offsets {
     /// `offset` is where a character starts or the text ends.
     #[inline]
     fn at(&self, offset: u32) -> u32 {
-        let block = &self.0[offset as usize / 64];
-        let bits = offset % 64;
-        debug_assert!(block.inner >> bits & 1 == 0, "offset in a character");
-        let below = (1u64 << bits) - 1;
-        block.before + bits - (block.inner & below).count_ones() + (block.wide & below).count_ones()
+        let block = &self.0[offset as usize / 32];
+        let bits = offset % 32;
+        block.before + bits - (block.discount & ((1 << bits) - 1)).count_ones()
     }
 }
 

@@ -13,8 +13,8 @@ use std::sync::Arc;
 use salp_syntax::{Comment, CommentKind, Span, Trivia};
 
 use super::{
-    node_text, JsonDocument, JsonIssue, JsonIssueKind, JsonKind, Node, DUPLICATES, ESCAPED, FLOAT,
-    INCOMPLETE, INLINE, MAX_NESTING, SHADOWED,
+    node_text, Arena, JsonDocument, JsonIssue, JsonIssueKind, JsonKind, Node, DUPLICATES, ESCAPED,
+    FLOAT, INCOMPLETE, INLINE, MAX_NESTING, SHADOWED,
 };
 use crate::source::{JsonSourceToken, JsonSourceTokenKind};
 use salp_syntax::decode_escaped;
@@ -155,9 +155,7 @@ pub(super) struct Parser<'s, 't> {
     tokens: Option<&'t mut Vec<JsonSourceToken>>,
     stack: Vec<Frame>,
     pending: Option<Tok>,
-    /// Member keys of the object being closed, with their name hashes.
-    scratch: Vec<(u64, u32)>,
-    /// Open-addressing slots over `scratch` for objects with many members.
+    /// Direct key node ids, reused at each object close.
     slots: Vec<u32>,
     /// The latest string pushed as an object member's value, with the depth
     /// of its object, for the recovery that renames it into a member name.
@@ -192,7 +190,6 @@ impl<'s, 't> Parser<'s, 't> {
             tokens,
             stack: Vec::new(),
             pending: None,
-            scratch: Vec::new(),
             slots: Vec::new(),
             last_string: None,
         }
@@ -205,58 +202,87 @@ impl<'s, 't> Parser<'s, 't> {
         if u32::try_from(source.len()).is_err() {
             return JsonDocument {
                 projected: false,
-                issues: vec![JsonIssue::new(JsonIssueKind::TooLarge, Span::empty(0))],
                 source,
-                nodes: Vec::new(),
-                strings: String::new(),
-                escapes: Vec::new(),
-                trivia: Trivia::default(),
+                arena: Arc::new(super::Arena {
+                    issues: vec![JsonIssue::new(JsonIssueKind::TooLarge, Span::empty(0))],
+                    ..Default::default()
+                }),
             };
         }
-        let (nodes, strings, escapes, comments, issues) = {
-            // Typical Bedrock files average one node per ~12 source bytes.
-            // Cap the estimate so one huge string cannot over-reserve.
-            let mut parser = Parser::new(&source, tokens);
-            parser.nodes = Vec::with_capacity((source.len() / 12).clamp(4, 1 << 16));
-            if let Some(tokens) = parser.tokens.as_deref_mut() {
-                tokens.reserve((source.len() / 6).min(1 << 16));
-            }
-            // Many vanilla files start with a UTF-8 byte order mark, which
-            // the game accepts. Spans stay offsets into the full source.
-            if source.starts_with('\u{feff}') {
-                parser.pos = '\u{feff}'.len_utf8();
-            }
-            if tolerant_only() {
-                parser.document();
-            } else {
-                parser.well_formed_document();
-            }
-            if parser.tokens.is_some() {
-                // The token stream covers the whole source, also where the
-                // parse stopped early. The document stays the one a parse
-                // without tokens builds.
-                let (issues, comments) = (parser.issues.len(), parser.comments.len());
-                while parser.next().kind != TokKind::Eof {}
-                parser.issues.truncate(issues);
-                parser.comments.truncate(comments);
-            }
-            parser.nodes.shrink_to_fit();
-            (
-                parser.nodes,
-                parser.strings,
-                parser.escapes,
-                parser.comments,
-                parser.issues,
-            )
-        };
+        let arena = Self::parse_arena(&source, tokens);
         JsonDocument {
             projected: false,
             source,
-            nodes,
-            strings,
-            escapes,
-            trivia: Trivia::from_comments(comments),
-            issues,
+            arena: Arc::new(arena),
+        }
+    }
+
+    /// The caller checks the source fits byte offsets. For a subtree
+    /// splice this borrows directly from the new revision.
+    pub(super) fn parse_arena(source: &str, tokens: Option<&mut Vec<JsonSourceToken>>) -> Arena {
+        // Typical Bedrock files average one node per ~12 source bytes.
+        // Cap the estimate so one huge string cannot over-reserve.
+        let mut parser = Parser::new(source, tokens);
+        parser.nodes = Vec::with_capacity(node_capacity(source.as_bytes()));
+        if let Some(tokens) = parser.tokens.as_deref_mut() {
+            tokens.reserve((source.len() / 6).min(1 << 16));
+        }
+        // Many vanilla files start with a UTF-8 byte order mark, which
+        // the game accepts. Spans stay offsets into the full source.
+        if source.starts_with('\u{feff}') {
+            parser.pos = '\u{feff}'.len_utf8();
+        }
+        if tolerant_only() {
+            parser.document();
+        } else {
+            parser.well_formed_document();
+        }
+        if parser.tokens.is_some() {
+            // The token stream covers the whole source, also where the
+            // parse stopped early. The document stays the one a parse
+            // without tokens builds.
+            let (issues, comments) = (parser.issues.len(), parser.comments.len());
+            while parser.next().kind != TokKind::Eof {}
+            parser.issues.truncate(issues);
+            parser.comments.truncate(comments);
+        }
+        parser.nodes.shrink_to_fit();
+        parser.finish()
+    }
+
+    /// Parse just the edited token, without wrapping it in a temporary
+    /// array or object. Use the same scalar decoder as a complete parse.
+    pub(super) fn parse_scalar(
+        source: &str,
+        kind: JsonKind,
+        tokens: Option<&mut Vec<JsonSourceToken>>,
+    ) -> Option<Arena> {
+        let mut parser = Parser::new(source, tokens);
+        let token = parser.next();
+        if token.start != 0
+            || token.end as usize != source.len()
+            || !matches!(token.kind, TokKind::String | TokKind::Number)
+            || !matches!(parser.well_formed_value(token, 0), Step::Done)
+            || !parser.issues.is_empty()
+        {
+            return None;
+        }
+        let node = &mut parser.nodes[0];
+        if kind == JsonKind::Key && node.kind() == JsonKind::String {
+            node.info = JsonKind::Key as u32 | (node.flags() as u32) << 4;
+        } else if node.kind() != kind {
+            return None;
+        }
+        Some(parser.finish())
+    }
+
+    fn finish(self) -> Arena {
+        Arena {
+            nodes: self.nodes,
+            strings: self.strings,
+            escapes: self.escapes,
+            trivia: Trivia::from_comments(self.comments),
+            issues: self.issues,
         }
     }
 
@@ -268,7 +294,7 @@ impl<'s, 't> Parser<'s, 't> {
             return tokens;
         }
         // Bedrock JSON averages about one token per 6 source bytes.
-        tokens.reserve(limit.min(source.len()) / 6);
+        tokens.reserve((limit.min(source.len()) / 6).min(1 << 18));
         let _ = for_each_token_before(source, limit, |token| {
             tokens.push(token);
             ControlFlow::Continue(())
@@ -764,7 +790,7 @@ impl<'s, 't> Parser<'s, 't> {
         }
         let next = self.nodes.len() as u32;
         if repeats && count > 1 {
-            count -= self.shadow_duplicates(id, next);
+            count -= self.shadow_duplicates(id, next, count);
         }
         let node = &mut self.nodes[id as usize];
         node.end = tok.end;
@@ -1254,7 +1280,7 @@ impl<'s, 't> Parser<'s, 't> {
         let next = self.nodes.len() as u32;
         let mut count = frame.count;
         if frame.repeats && count > 1 {
-            count -= self.shadow_duplicates(frame.node, next);
+            count -= self.shadow_duplicates(frame.node, next, count);
         }
         let node = &mut self.nodes[id];
         node.end = end;
@@ -1268,76 +1294,87 @@ impl<'s, 't> Parser<'s, 't> {
     /// Mark all but the last member of each duplicate key as shadowed, so
     /// views agree with serde_json's last-wins insertion. Returns how many
     /// members were shadowed.
-    fn shadow_duplicates(&mut self, object: u32, end: u32) -> u32 {
-        let (source, strings, escapes) = (self.source, &self.strings, &self.escapes);
-        let text =
-            |nodes: &[Node], key: u32| node_text(source, strings, escapes, nodes[key as usize]);
-        self.scratch.clear();
-        let mut i = object + 1;
-        while i < end {
-            let value = self.nodes[i as usize + 1];
-            if value.kind() != JsonKind::Missing {
-                let name = text(&self.nodes, i).as_bytes();
-                // Generated names often share a namespace and a suffix.
-                // Sample the interior only on the duplicate-check pass.
+    fn shadow_duplicates(&mut self, object: u32, end: u32, members: u32) -> u32 {
+        let nodes = &self.nodes;
+        let text = |id: u32| {
+            node_text(
+                self.source,
+                &self.strings,
+                &self.escapes,
+                nodes[id as usize],
+            )
+        };
+        // Equality excludes missing values and all nonempty subtrees.
+        let flat = end - object - 1 == members * 2;
+        let keys = || {
+            let mut key = object + 1;
+            std::iter::from_fn(move || {
+                while key < end {
+                    let id = key;
+                    if flat {
+                        key += 2;
+                        return Some(id);
+                    }
+                    let value = nodes[id as usize + 1];
+                    key = if value.is_container() {
+                        value.data
+                    } else {
+                        id + 2
+                    };
+                    if value.kind() != JsonKind::Missing {
+                        return Some(id);
+                    }
+                }
+                None
+            })
+        };
+        let mut shadowed = Vec::new();
+        if members <= 8 {
+            // Keep the diagnostic order for small objects. Each earlier
+            // occurrence only needs reporting once.
+            let mut seen = [0; 8];
+            let mut used = 0;
+            for key in keys() {
+                let name = text(key);
+                if let Some(slot) = seen[..used].iter_mut().find(|id| text(**id) == name) {
+                    shadowed.push(*slot);
+                    *slot = key;
+                } else {
+                    seen[used] = key;
+                    used += 1;
+                }
+            }
+        } else {
+            // Zero cannot be a key (it is the root). Index the arena
+            // directly, without staging a second array of hashes and ids.
+            let size = (members as usize * 2).next_power_of_two();
+            let (mask, shift) = (size - 1, 64 - size.trailing_zeros());
+            let slots = &mut self.slots;
+            slots.clear();
+            slots.resize(size, 0);
+            let mut remaining = members;
+            'insert: for key in keys() {
+                let name = text(key).as_bytes();
                 let mut hash = fingerprint(name);
                 if name.len() > 16 {
                     hash ^= fingerprint(&name[8..name.len() - 8]);
                 }
-                self.scratch.push((hash, i));
-            }
-            i = if value.is_container() {
-                value.data
-            } else {
-                i + 2
-            };
-        }
-        // Names compare only where their hashes agree.
-        let same = |nodes: &[Node], a: (u64, u32), b: (u64, u32)| {
-            a.0 == b.0 && text(nodes, a.1) == text(nodes, b.1)
-        };
-        let mut shadowed = Vec::new();
-        let keys = &mut self.scratch;
-        if keys.len() <= 8 {
-            for later in 1..keys.len() {
-                for earlier in 0..later {
-                    if same(&self.nodes, keys[earlier], keys[later]) {
-                        shadowed.push(keys[earlier].1);
-                    }
-                }
-            }
-        } else {
-            // Open addressing on the fingerprint: each slot holds the latest
-            // key of one name, so a later key shadows the one it finds.
-            let nodes = &self.nodes;
-            let size = (keys.len() * 2).next_power_of_two();
-            let (mask, shift) = (size - 1, 64 - size.trailing_zeros());
-            let slots = &mut self.slots;
-            slots.clear();
-            slots.resize(size, u32::MAX);
-            // Long names can agree in all sampled bytes. Bound failed
-            // probes across the entire object before switching to full keys.
-            let mut remaining = keys.len();
-            'insert: for (position, &(hash, key)) in keys.iter().enumerate() {
-                // A multiplicative hash mixes into its high bits.
                 let mut slot = (hash >> shift) as usize;
                 loop {
                     let held = slots[slot];
-                    if held == u32::MAX {
-                        slots[slot] = position as u32;
+                    if held == 0 {
                         break;
                     }
-                    let earlier = keys[held as usize];
-                    if same(nodes, earlier, (hash, key)) {
-                        shadowed.push(earlier.1);
-                        slots[slot] = position as u32;
+                    if text(held).as_bytes() == name {
+                        shadowed.push(held);
                         break;
                     }
+                    // Bound probes even when all sampled bytes agree.
                     if remaining == 0 {
                         shadowed.clear();
-                        let mut latest = std::collections::HashMap::with_capacity(keys.len());
-                        for &(_, id) in keys.iter() {
-                            if let Some(previous) = latest.insert(text(nodes, id), id) {
+                        let mut latest = std::collections::HashMap::with_capacity(members as usize);
+                        for id in keys() {
+                            if let Some(previous) = latest.insert(text(id), id) {
                                 shadowed.push(previous);
                             }
                         }
@@ -1346,9 +1383,9 @@ impl<'s, 't> Parser<'s, 't> {
                     remaining -= 1;
                     slot = (slot + 1) & mask;
                 }
+                slots[slot] = key;
             }
-            // Report in name order, as a sort by name finds them.
-            shadowed.sort_unstable_by(|a, b| text(nodes, *a).cmp(text(nodes, *b)).then(a.cmp(b)));
+            shadowed.sort_unstable_by(|a, b| text(*a).cmp(text(*b)).then(a.cmp(b)));
         }
         let mut count = 0;
         if !shadowed.is_empty() {
@@ -1556,6 +1593,29 @@ impl<F: FnMut(JsonSourceToken) -> ControlFlow<()>> TokenSink<F> {
 }
 
 #[inline]
+fn node_capacity(bytes: &[u8]) -> usize {
+    // Compact numeric arrays (geometry and index data) have far more
+    // nodes per byte than objects. A bounded sample avoids a series of
+    // large reallocations without pre-counting the entire document.
+    if bytes.len() > 64 * 1024 && bytes[0] == b'[' {
+        let sample = &bytes[1..513];
+        // Past the nesting limit the parser skips the rest of the run.
+        if sample[..MAX_NESTING].iter().all(|&b| b == b'[') {
+            return MAX_NESTING + 1;
+        }
+        if sample[0] == b'"' && skip_string_body(sample, 1) == sample.len() {
+            return 4;
+        }
+        if sample.iter().all(|b| b.is_ascii_digit() || *b == b',') {
+            let commas = sample.iter().filter(|&&b| b == b',').count();
+            let estimate = (bytes.len() / sample.len() + 1).saturating_mul(commas);
+            return estimate.clamp(4, 1 << 20);
+        }
+    }
+    (bytes.len() / 12).clamp(4, 1 << 16)
+}
+
+#[inline]
 fn memchr_newline(bytes: &[u8]) -> Option<usize> {
     bytes.iter().position(|&byte| byte == b'\n')
 }
@@ -1587,7 +1647,7 @@ fn utf8_width(byte: u8) -> usize {
 /// Subtraction borrows only flag bytes above a real stop, so the lowest flag
 /// is exact.
 #[inline(always)]
-fn skip_string_body(bytes: &[u8], mut i: usize) -> usize {
+pub(super) fn skip_string_body(bytes: &[u8], mut i: usize) -> usize {
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     while let Some(chunk) = bytes.get(i..i + 8) {
@@ -1613,7 +1673,7 @@ fn skip_string_body(bytes: &[u8], mut i: usize) -> usize {
 /// A cheap hash of a member name from its length and outer bytes, read as
 /// two possibly overlapping words so no copy is needed.
 #[inline]
-fn fingerprint(name: &[u8]) -> u64 {
+pub(super) fn fingerprint(name: &[u8]) -> u64 {
     let len = name.len();
     let (head, tail) = if len >= 8 {
         (

@@ -14,7 +14,7 @@ struct ObjectKeys {
 }
 
 pub struct JsonSourceIndex {
-    tokens: Arc<TokenStream>,
+    tokens: TokenStream,
     /// Diagnostics and folding only need tokens. Build editor path metadata
     /// when a consumer first asks for it, sharing the result across clones.
     metadata: Arc<OnceLock<SourceMetadata>>,
@@ -23,8 +23,11 @@ pub struct JsonSourceIndex {
 
 /// The token stream: recorded by a parse, or scanned from the source when a
 /// consumer first reads it, so files nobody asks about never pay for it.
+#[derive(Clone)]
 struct TokenStream {
-    tokens: OnceLock<Vec<JsonSourceToken>>,
+    // The source is needed only until initialization. Keep it outside
+    // the shared allocation so later revisions can take the spans alone.
+    tokens: Arc<OnceLock<Vec<JsonSourceToken>>>,
     source: Option<Arc<str>>,
 }
 
@@ -54,7 +57,7 @@ impl std::fmt::Debug for JsonSourceIndex {
 impl Clone for JsonSourceIndex {
     fn clone(&self) -> Self {
         Self {
-            tokens: Arc::clone(&self.tokens),
+            tokens: self.tokens.clone(),
             metadata: Arc::clone(&self.metadata),
             object_keys: Arc::clone(&self.object_keys),
         }
@@ -69,10 +72,10 @@ impl JsonSourceIndex {
     /// An index whose tokens are scanned from `source` when first read.
     pub fn lazy(source: Arc<str>) -> Self {
         Self {
-            tokens: Arc::new(TokenStream {
-                tokens: OnceLock::new(),
+            tokens: TokenStream {
+                tokens: Arc::default(),
                 source: Some(source),
-            }),
+            },
             metadata: Arc::default(),
             object_keys: Arc::default(),
         }
@@ -83,10 +86,10 @@ impl JsonSourceIndex {
         // Arc slice. Trim spare parser capacity before keeping it long term.
         tokens.shrink_to_fit();
         Self {
-            tokens: Arc::new(TokenStream {
-                tokens: OnceLock::from(tokens),
+            tokens: TokenStream {
+                tokens: Arc::new(OnceLock::from(tokens)),
                 source: None,
-            }),
+            },
             metadata: Arc::default(),
             object_keys: Arc::default(),
         }
@@ -120,6 +123,29 @@ impl JsonSourceIndex {
 
     pub fn tokens(&self) -> &[JsonSourceToken] {
         self.tokens.get()
+    }
+
+    /// Splicing must not force a token scan on a document no editor read.
+    pub(crate) fn ready_tokens(&self) -> Option<&[JsonSourceToken]> {
+        self.tokens.tokens.get().map(Vec::as_slice)
+    }
+
+    /// The parser proved that only the contents of a string value changed.
+    /// Key ids, path checkpoints and token kinds are still valid. A change
+    /// in width supplies shifted ranges, otherwise the spans are shared.
+    pub(crate) fn after_string_edit(&self, shifted: Option<Vec<JsonSourceToken>>) -> Self {
+        debug_assert!(self.ready_tokens().is_some());
+        Self {
+            tokens: TokenStream {
+                tokens: shifted.map_or_else(
+                    || self.tokens.tokens.clone(),
+                    |v| Arc::new(OnceLock::from(v)),
+                ),
+                source: None,
+            },
+            metadata: self.metadata.clone(),
+            object_keys: self.object_keys.clone(),
+        }
     }
 
     /// Update an index after an edit wholly contained in one non-key scalar or
@@ -191,10 +217,10 @@ impl JsonSourceIndex {
             token.range.end = token.range.end.wrapping_add(delta);
         }
         Some(Self {
-            tokens: Arc::new(TokenStream {
-                tokens: OnceLock::from(tokens),
+            tokens: TokenStream {
+                tokens: Arc::new(OnceLock::from(tokens)),
                 source: None,
-            }),
+            },
             metadata: Arc::clone(&self.metadata),
             object_keys: Arc::clone(&self.object_keys),
         })
