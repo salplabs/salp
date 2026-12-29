@@ -379,6 +379,9 @@ importers:
 
   extensions/feature-dependencies:
     dependencies:
+      '@salpland/catena':
+        specifier: workspace:*
+        version: link:../../packages/catena
       '@salpland/json-source':
         specifier: workspace:*
         version: link:../../packages/json-source

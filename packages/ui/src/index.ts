@@ -84,8 +84,6 @@ export * from './collapsible'
 
 export * from './theme'
 
-export * from './graph'
-
 export * from './panel-list'
 
 export * from './settings'

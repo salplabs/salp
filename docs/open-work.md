@@ -14,7 +14,6 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 - Particle Studio: try it with add-on makers and larger community packs.
 - Texture Studio: draw layers on the graphics card. Not needed until large textures feel slow.
 - Flow Studio: comments on the canvas, and points that bend a wire.
-- Model Studio: draw Model Logic with [Catena](../packages/catena), like Flow Studio.
 - Server panel: show which server version a project is pinned to.
 - Add tests for autocomplete in Dialogue Studio, deleted and binary files in agent reviews, and setting up the debugger.
 

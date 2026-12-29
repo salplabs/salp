@@ -9,7 +9,7 @@ import {
   COLLAPSED,
   SELECTED
 } from '@salpland/catena/graph'
-import { GraphView, Minimap, type Host } from '@salpland/catena'
+import { GraphView, Minimap, neighbour, type Host } from '@salpland/catena'
 import {
   align,
   DEFAULTS,
@@ -22,7 +22,6 @@ import {
   MENTIONED,
   movable,
   move,
-  neighbour,
   PIN_NAMES,
   RESPOND,
   type EventSlot,
@@ -48,7 +47,8 @@ import { flowEditorViewState, withRecent, type FlowEditorViewState } from './flo
 import { flowMenu, type FlowMenuItem } from './flowMenu'
 import type { PaletteSection } from './flowPalette'
 import { addPalette, findPalette, questionPalette } from './flowPalettes'
-import { flowTheme, watchTheme } from './flowTheme'
+import { flowTheme } from './flowTheme'
+import { watchGraphTheme } from '@salpland/ui/graph-theme'
 
 export interface FlowPaneOptions {
   readonly filePath: string
@@ -188,7 +188,7 @@ export class FlowPane implements Host {
         this.placeOverlay()
       })
     this.stops.push(
-      watchTheme(() => {
+      watchGraphTheme(() => {
         const next = flowTheme(document.body)
         this.view.setTheme(next)
         this.minimap.setTheme(next)
@@ -591,7 +591,7 @@ export class FlowPane implements Host {
     }
     const [from] = flow.selected()
     const first = graph.nodeCount ? graph.order[0]! : NONE
-    const next = from === undefined ? first : neighbour(flow, from, direction)
+    const next = from === undefined ? first : neighbour(graph, from, direction)
     if (next !== NONE) this.show(next, false)
   }
 
