@@ -18,7 +18,7 @@ import {
   type DialogueButton,
   type DialogueText
 } from '../model'
-import { fields } from './dialogueEdits'
+import { fields, requireList } from './dialogueEdits'
 import type { DialogueSource, RowPatch, SceneItem } from './dialogueSource'
 
 export type Change = (file: DialogueSource, edits: Edits, patches: RowPatch[]) => void
@@ -86,6 +86,7 @@ export function createDialogueSceneCommands(bindings: Context) {
     for (const source of file.incoming.get(tag) ?? []) {
       if (source === item && rename === undefined) continue
       const row = { ...source.row, buttons: source.row.buttons.slice() }
+      const empty: number[] = []
       function list(parent: number, key: string, commands: string[] | undefined, ids: object[]) {
         if (!commands?.length) return ids
         const after: string[] = [],
@@ -97,6 +98,12 @@ export function createDialogueSceneCommands(bindings: Context) {
           after.push(matches ? (updateStructuredCommandTarget(value, rename!) ?? value) : value)
           origins.push(i)
         })
+        if (!after.length && parent === source.entry) {
+          const entry = file.tape.named(parent, key)
+          requireList(file.tape, entry, commands.length)
+          empty.push(entry)
+          return []
+        }
         fields(
           file.tape,
           edits,
@@ -112,6 +119,11 @@ export function createDialogueSceneCommands(bindings: Context) {
         const field = `on_${kind}_commands` as const
         row[kind] = list(source.entry, field, source.scene[field], row[kind])
       }
+      if (empty.length)
+        edits.removeAll(
+          source.entry,
+          empty.sort((a, b) => a - b)
+        )
       source.scene.buttons?.forEach((button, i) => {
         const current = row.buttons[i]!
         row.buttons[i] = {

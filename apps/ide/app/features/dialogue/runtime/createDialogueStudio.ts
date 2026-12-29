@@ -102,7 +102,10 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     const editor = previous && previous.editor.owner === id ? previous.editor : makeTagEditor(id)
     return { request, index, owner: current[index]?.row, editor }
   })
-  const selectedSceneIndex = [() => selected().index, (index: number) => select({ index })] as const
+  const selectedSceneIndex = [
+    createMemo(() => selected().index),
+    (index: number) => select({ index })
+  ] as const
   const selectedRows = () => selected().owner
   function notifyDraftLoss() {
     if (!disposed && untrack(snapshot).external)

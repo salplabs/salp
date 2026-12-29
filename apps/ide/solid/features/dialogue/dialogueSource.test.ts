@@ -139,3 +139,36 @@ it('matches a plain model through mixed scene operations, undo and redo', async 
     dispose()
   }
 })
+
+it('deletes adjacent lifecycle references together, keeping intervening scenes on undo', async () => {
+  const link = ['/dialogue change @s gone']
+  const scenes = [
+    { scene_tag: 'a', on_close_commands: link, on_open_commands: link },
+    { scene_tag: 'untouched', text: 'Hi' },
+    { scene_tag: 'gone' },
+    { scene_tag: 'last', buttons: [{ commands: link }] }
+  ]
+  const text = JSON.stringify({ 'minecraft:npc_dialogue': { scenes } })
+  const { api, resource, dispose } = await open(text)
+  try {
+    const other = api.scenes()[1]
+    api.selectedSceneIndex[1](2)
+    flush()
+    await api.exposed.capabilities.dialogue.deleteScene()
+    flush()
+    expect(api.scenes()[1]).toBe(other)
+    expect(JSON.parse(resource.document.text.toString())['minecraft:npc_dialogue'].scenes).toEqual([
+      { scene_tag: 'a' },
+      scenes[1],
+      { scene_tag: 'last', buttons: [{}] }
+    ])
+    expect(resource.history.undoSize).toBe(1)
+    await resource.undo()
+    flush()
+    expect(resource.document.text.toString()).toBe(text)
+    expect(api.scenes()[1]).toBe(other)
+    expect(api.scenes()).toEqual(scenes)
+  } finally {
+    dispose()
+  }
+})

@@ -23,7 +23,8 @@ export type SceneItem = {
   entry: number
   scene: DialogueScene
   row: SceneRows
-  search: string
+  tag: string
+  text: string
   keys: string[]
   links: ReturnType<typeof allSceneTransitions>
   issues: DialogueDiagnostic[]
@@ -55,8 +56,11 @@ export class DialogueSource {
   private matches: SceneItem[] = []
   filter(query: string) {
     if (this.query !== query) {
+      const candidates = this.query && query.includes(this.query) ? this.matches : this.items
       this.query = query
-      this.matches = query ? this.items.filter(item => item.search.includes(query)) : []
+      this.matches = query
+        ? candidates.filter(item => item.tag.includes(query) || item.text.includes(query))
+        : []
     }
     return query ? this.matches : this.items
   }
@@ -90,7 +94,24 @@ export class DialogueSource {
   ) {
     this.tape = new Tape(document.text, new Strings())
     this.readHeader()
-    this.replace(0, 0, this.entries(), [])
+    // Build in file order. No reconciliation, temporary copies or dependency
+    // invalidation are needed until the first edit.
+    if (this.list !== NONE) {
+      for (
+        let entry = this.list + 1;
+        entry < this.tape.after(this.list);
+        entry = this.tape.after(entry)
+      ) {
+        const item = this.read(entry, this.items.length, true)
+        const value = item.scene.scene_tag
+        if (!this.tags.has(value)) this.targets.push({ label: value || 'Untitled scene', value })
+        item.row = sceneRows(item.scene)
+        this.items.push(item)
+        this.scenes.push(item.scene)
+        this.attach(item)
+      }
+      for (const item of this.items) this.checkTargets(item)
+    }
     this.stop = document.subscribe(update => this.update(update))
   }
   dispose() {
@@ -134,14 +155,33 @@ export class DialogueSource {
     if (group) for (const item of group) if (!first || item.index < first.index) first = item
     return first
   }
-  private read(entry: number, index: number): SceneItem {
+  private attach(item: SceneItem) {
+    this.owners.set(item.row.id, item)
+    add(this.tags, item.scene.scene_tag, item)
+    for (const link of item.links) add(this.incoming, link.target, item)
+    for (const key of item.keys) this.keys.set(key, (this.keys.get(key) ?? 0) + 1)
+  }
+  private checkTargets(item: SceneItem) {
+    validateTargets(item.scene, item.index, this.tags, item.issues, item.links)
+    if (item.issues.length) {
+      this.problems.add(item)
+      this.issueRevision++
+    }
+  }
+  private read(entry: number, index: number, initial = false): SceneItem {
     const raw = this.tape.value(entry)
     const scene = normalizeScene(raw)
-    const keys = collectPreviewTranslationKeys([
-      scene.npc_name,
-      scene.text,
-      ...(scene.buttons ?? []).flatMap(b => [b.name, b.url])
-    ])
+    const rich =
+      typeof scene.text === 'object' ||
+      typeof scene.npc_name === 'object' ||
+      scene.buttons?.some(b => typeof b.name === 'object' || typeof b.url === 'object')
+    const keys = rich
+      ? collectPreviewTranslationKeys([
+          scene.npc_name,
+          scene.text,
+          ...(scene.buttons ?? []).flatMap(b => [b.name, b.url])
+        ])
+      : []
     const item: SceneItem = {
       entry,
       index,
@@ -150,9 +190,10 @@ export class DialogueSource {
       keys,
       links: allSceneTransitions(scene),
       issues: [],
-      search: scene.scene_tag.toLowerCase() + '\0' + displayDialogueText(scene.text).toLowerCase()
+      tag: scene.scene_tag.toLowerCase(),
+      text: displayDialogueText(scene.text).toLowerCase()
     }
-    validateScene(scene, raw, index, false, item.issues)
+    validateScene(scene, raw, index, initial && this.tags.has(scene.scene_tag), item.issues)
     return item
   }
   /** First scene starting at or after this tape entry. */
@@ -262,6 +303,35 @@ export class DialogueSource {
     const start = this.lower(first),
       stop = this.lower(end - growth)
     if (growth) for (let i = stop; i < this.items.length; i++) this.items[i]!.entry += growth
+    if (patches && patches.length > 1) {
+      // A deletion and its incoming references can be far apart. Tape offsets
+      // between the edits shift, but the scenes and their owners stay intact.
+      let at = start,
+        entry = first
+      const spans: number[][] = []
+      for (const patch of patches) {
+        while (at < patch.at) {
+          this.items[at++]!.entry = entry
+          entry = t.after(entry)
+        }
+        const entries: number[] = []
+        for (let i = 0; i < patch.rows.length; i++) {
+          entries.push(entry)
+          entry = t.after(entry)
+        }
+        spans.push(entries)
+        at += patch.remove
+      }
+      while (at < stop) {
+        this.items[at++]!.entry = entry
+        entry = t.after(entry)
+      }
+      for (let i = patches.length - 1; i >= 0; i--) {
+        const patch = patches[i]!
+        this.replace(patch.at, patch.remove, spans[i]!, [patch])
+      }
+      return
+    }
     this.replace(start, stop - start, this.entries(first, end), patches)
   }
   private replace(start: number, count: number, entries: number[], patches?: RowPatch[]) {
@@ -304,7 +374,11 @@ export class DialogueSource {
       }
       let end = lo
       while (end < this.matches.length && this.matches[end]!.index < start + count) end++
-      this.matches.splice(lo, end - lo, ...added.filter(item => item.search.includes(this.query)))
+      this.matches.splice(
+        lo,
+        end - lo,
+        ...added.filter(item => item.tag.includes(this.query) || item.text.includes(this.query))
+      )
     }
     const fresh = new Set(added)
     const changed = new Set(added)
@@ -341,10 +415,7 @@ export class DialogueSource {
     added.forEach((item, i) => {
       item.row = rows[i] ?? sceneRows(item.scene)
       remember(item)
-      this.owners.set(item.row.id, item)
-      add(this.tags, item.scene.scene_tag, item)
-      for (const link of item.links) add(this.incoming, link.target, item)
-      for (const key of item.keys) this.keys.set(key, (this.keys.get(key) ?? 0) + 1)
+      this.attach(item)
     })
     for (const [key, had] of oldKeys) if (had !== this.keys.has(key)) this.keyRevision++
     for (const value of touched) {
@@ -371,11 +442,7 @@ export class DialogueSource {
         validateScene(item.scene, this.tape.value(item.entry), item.index, duplicate, item.issues)
         this.issueRevision++
       }
-      validateTargets(item.scene, item.index, this.tags, item.issues, item.links)
-      if (item.issues.length) {
-        this.problems.add(item)
-        this.issueRevision++
-      }
+      this.checkTargets(item)
     }
     this.notify(removed, changed)
   }

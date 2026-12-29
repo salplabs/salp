@@ -188,12 +188,20 @@ export function transitionsForButton(button: DialogueButton): DialogueTransition
   return transitionsForCommands(button.commands)
 }
 
-export function allSceneTransitions(scene: DialogueScene): DialogueTransition[] {
-  return [
-    ...transitionsForCommands(scene.on_open_commands),
-    ...transitionsForCommands(scene.on_close_commands),
-    ...(scene.buttons ?? []).flatMap(transitionsForButton)
-  ]
+export function allSceneTransitions(scene: DialogueScene) {
+  type Origin = 'On open' | 'On close' | number
+  const links: (DialogueTransition & { origin: Origin })[] = []
+  function append(commands: string[] | undefined, origin: Origin) {
+    if (!commands) return
+    for (let i = 0; i < commands.length; i++) {
+      const link = transitionFromCommand(commands[i]!, i)
+      if (link) links.push(Object.assign(link, { origin }))
+    }
+  }
+  append(scene.on_open_commands, 'On open')
+  append(scene.on_close_commands, 'On close')
+  scene.buttons?.forEach((button, index) => append(button.commands, index))
+  return links
 }
 
 const rawTextKinds = ['text', 'translate', 'selector', 'keybind', 'nbt', 'score', 'with'] as const
