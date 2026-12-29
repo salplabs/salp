@@ -655,3 +655,18 @@ it('bounds retained translation text across labels and tooltips', async () => {
   const label = view.rows.labels[0]!.labels[0]!
   expect(label.text.length + label.title!.length).toBe(65536)
 })
+
+it('drops mapped labels once a file grows past the server limit', async () => {
+  const { model, server, view, features } = await open('entry', { caret: 0 })
+  await vi.advanceTimersByTimeAsync(60)
+  const method = 'textDocument/inlayHint'
+  server.answer(method, [{ position: { line: 0, character: 2 }, label: 'hi' }])
+  await vi.advanceTimersByTimeAsync(20)
+  expect(view.rows.labels[0]!.length).toBe(1)
+  model.edit({ changes: [{ from: 5, to: 5, insert: model.text.create('x'.repeat(4_000_000)) }] })
+  await vi.advanceTimersByTimeAsync(450)
+  expect(view.rows.labels[0]!.length).toBe(0)
+  features.dispose()
+  view.dispose()
+  model.dispose()
+})
