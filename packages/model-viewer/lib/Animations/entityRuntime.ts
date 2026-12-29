@@ -13,7 +13,7 @@
  * (`takeEnteredStates`) for the host to spawn and play.
  */
 import { Molang, type MolangEnvironment, type MolangProgram } from '@salpland/molang'
-import { RenderControllerRuntime, type RenderFrame } from './renderControllers'
+import { RenderControllerRuntime, type BoneColumns, type RenderFrame } from './renderControllers'
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
@@ -807,12 +807,19 @@ export class EntityRuntime {
    * a texture and a scenario's `is_baby` hides a part.
    */
   render(bones: readonly string[]): RenderFrame {
-    this.renderer ??= new RenderControllerRuntime(
+    return this.renderControllersForDraw().frame(bones)
+  }
+
+  draw(columns: BoneColumns) {
+    return this.renderControllersForDraw().draw(columns)
+  }
+
+  private renderControllersForDraw() {
+    return (this.renderer ??= new RenderControllerRuntime(
       this.description,
       this.definition.renderControllers ?? {},
       this.environment
-    )
-    return this.renderer.frame(bones)
+    ))
   }
 
   /**

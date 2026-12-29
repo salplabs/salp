@@ -71,6 +71,20 @@ export type RenderFrame = {
   passes: RenderPass[]
 }
 
+/** Owned by a viewport. Public snapshots never retain these writable columns. */
+export class BoneColumns {
+  readonly shown: Uint8Array
+  readonly materials: (string | undefined)[]
+  constructor(readonly names: readonly string[]) {
+    this.shown = new Uint8Array(names.length)
+    this.materials = new Array(names.length)
+  }
+}
+export type DrawFrame = Omit<RenderFrame, 'hiddenBones' | 'boneMaterials' | 'passes'> & {
+  passes: DrawPass[]
+}
+export type DrawPass = RenderPass & { show: (columns: BoneColumns) => void }
+
 /** The engine's red flash for a hurt entity when a controller names none. */
 const DEFAULT_HURT: Rgba = [1, 0, 0, 0.5]
 
@@ -189,6 +203,7 @@ class ControllerRenderer {
   private readonly materials: PartRule<string | null>[]
   /** The bones the rules' `matches` were computed for. */
   private matchedBones: readonly string[] = []
+  private visible = new Uint8Array(0)
 
   constructor(controller: Json, scope: MolangEnvironment) {
     const conditions = new Molang(scope, { useCache: true })
@@ -260,18 +275,23 @@ class ControllerRenderer {
 
   /** Match every rule's pattern against `bones`, which rarely change between frames. */
   private matchBones(bones: readonly string[]) {
-    const matched = this.matchedBones
-    if (matched.length === bones.length && matched.every((bone, index) => bone === bones[index]))
-      return
-    this.matchedBones = [...bones]
-    for (const rule of [...this.visibility, ...this.materials])
-      rule.matches = [...bones.keys()].filter(index => rule.matcher.test(bones[index]!))
+    if (bones === this.matchedBones) return
+    this.matchedBones = bones
+    if (this.visibility.length) this.visible = new Uint8Array(bones.length)
+    for (const rule of [...this.visibility, ...this.materials]) {
+      rule.matches.length = 0
+      for (let i = 0; i < bones.length; i++) if (rule.matcher.test(bones[i]!)) rule.matches.push(i)
+    }
   }
 
   /** Set `shown[index]` for every bone this controller shows; all without `part_visibility`. */
   markShown(bones: readonly string[], shown: Uint8Array) {
     this.matchBones(bones)
-    const visible = new Uint8Array(bones.length).fill(1)
+    if (!this.visibility.length) {
+      shown.fill(1)
+      return
+    }
+    const visible = this.visible.fill(1)
     for (const rule of this.visibility) {
       const value = rule.value() ? 1 : 0
       for (const index of rule.matches) visible[index] = value
@@ -279,18 +299,29 @@ class ControllerRenderer {
     for (let index = 0; index < visible.length; index++) shown[index]! |= visible[index]!
   }
 
+  readonly show = (columns: BoneColumns) => {
+    this.markShown(columns.names, columns.shown.fill(0))
+    if (!columns.shown.includes(1)) columns.shown.fill(1)
+  }
+
   /** The material name of the body (`*`) and of each bone; a later rule wins. */
-  materialNames(bones: readonly string[]) {
+  materialNames(
+    bones: readonly string[],
+    names: (string | undefined)[],
+    definitions: ReadonlyMap<string, unknown>
+  ) {
     this.matchBones(bones)
     let body: string | null = null
-    const names = new Array<string | undefined>(bones.length)
+
     for (const rule of this.materials) {
       const name = rule.value()
       if (!name) continue
       if (rule.pattern === '*') body = name
-      for (const index of rule.matches) names[index] = name
+      const material = definitions.get(name)
+      for (const index of rule.matches)
+        names[index] = typeof material === 'string' ? material : undefined
     }
-    return { body, bones: names }
+    return body
   }
 
   /** The body's (`*`) material name. */
@@ -301,14 +332,8 @@ class ControllerRenderer {
   }
 }
 
-/**
- * The bones none of `renderers` shows. A pose that would hide everything (a
- * projectile before its first tick) hides nothing.
- */
-function bonesHiddenBy(renderers: ControllerRenderer[], bones: readonly string[]): string[] {
-  const shown = new Uint8Array(bones.length)
-  for (const renderer of renderers) renderer.markShown(bones, shown)
-  return shown.includes(1) ? bones.filter((_, index) => !shown[index]) : []
+function hidden(columns: BoneColumns) {
+  return columns.names.filter((_, index) => !columns.shown[index])
 }
 
 /** A definition's entries by resource name, which Molang reads in lowercase. */
@@ -373,21 +398,31 @@ export class RenderControllerRuntime {
 
   /** What the controllers draw now, for a model with `bones`. */
   frame(bones: readonly string[]): RenderFrame {
-    const drawing = this.listed
-      .filter(({ draws }) => draws())
-      .map(({ id, renderer }) => ({ id, renderer, geometry: renderer.geometryName() }))
-    const active = drawing
-      .filter(({ geometry }) => geometry === 'default')
-      .map(({ renderer }) => renderer)
-    const body = active[0]
-
+    const columns = new BoneColumns([...bones])
+    const frame = this.draw(columns)
     const boneMaterials = new Map<string, string>()
-    const names = body?.materialNames(bones)
-    names?.bones.forEach((name, index) => {
-      const material = this.definedMaterial(name)
-      if (material !== null) boneMaterials.set(bones[index]!, material)
+    columns.materials.forEach((value, i) => {
+      if (value !== undefined) boneMaterials.set(bones[i]!, value)
     })
-    const material = this.definedMaterial(names?.body) ?? this.defaultMaterial
+    return { ...frame, hiddenBones: hidden(columns), boneMaterials }
+  }
+
+  private readonly active: ControllerRenderer[] = []
+  private readonly other: { id: string; renderer: ControllerRenderer; geometry: string }[] = []
+  draw(columns: BoneColumns): DrawFrame {
+    const { active, other } = this
+    active.length = other.length = 0
+    for (const entry of this.listed) {
+      if (!entry.draws()) continue
+      const geometry = entry.renderer.geometryName()
+      if (geometry === 'default') active.push(entry.renderer)
+      else if (geometry) other.push({ id: entry.id, renderer: entry.renderer, geometry })
+    }
+    const body = active[0]
+    columns.materials.fill(undefined)
+    const material =
+      this.definedMaterial(body?.materialNames(columns.names, columns.materials, this.materials)) ??
+      this.defaultMaterial
 
     const defaultPath = this.textures.get('default')
     const textures = body
@@ -396,9 +431,8 @@ export class RenderControllerRuntime {
         ? [defaultPath]
         : []
 
-    const passes: RenderPass[] = []
-    for (const { id, renderer, geometry: name } of drawing) {
-      if (!name || name === 'default') continue
+    const passes: DrawPass[] = []
+    for (const { id, renderer, geometry: name } of other) {
       const geometry = this.geometries.get(name)
       if (typeof geometry !== 'string') continue
       passes.push({
@@ -407,7 +441,12 @@ export class RenderControllerRuntime {
         textures: renderer.texturePaths(this.textures),
         material: this.definedMaterial(renderer.bodyMaterialName()) ?? material,
         lighting: renderer.lighting(),
-        hiddenBones: passBones => bonesHiddenBy([renderer], passBones)
+        show: renderer.show,
+        hiddenBones: passBones => {
+          const columns = new BoneColumns([...passBones])
+          renderer.show(columns)
+          return hidden(columns)
+        }
       })
     }
 
@@ -418,10 +457,11 @@ export class RenderControllerRuntime {
           ? (body?.fireColor() ?? null)
           : (body?.overlayColor() ?? null)
 
+    // A projectile before its first tick can hide everything. Show its authored pose.
+    columns.shown.fill(0)
+    for (const renderer of active) renderer.markShown(columns.names, columns.shown)
+    if (!columns.shown.includes(1)) columns.shown.fill(1)
     return {
-      // A bone shows when any controller drawing the default geometry shows it.
-      hiddenBones: bonesHiddenBy(active, bones),
-      boneMaterials,
       material,
       texture: textures[0] ?? null,
       textures,

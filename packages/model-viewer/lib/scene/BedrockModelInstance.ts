@@ -146,7 +146,7 @@ export class BedrockModelInstance {
   private ranges: MaterialRanges<Material> | null = null
   private bones: Bone[] = []
   private rig: RigPose | null = null
-  private hiddenBoneIndices = new Set<number>()
+  private hiddenBoneIndices: Uint8Array
   // The compiler emits each bone's cubes in source order before its polygon mesh.
   private cubeRuns?: Uint32Array
   private dirtyEpoch = 0
@@ -166,6 +166,7 @@ export class BedrockModelInstance {
   ) {
     this.resolver = resolver
     this.compiled = isCompiledGeometry(source) ? source : compileBedrockGeometry(source)
+    this.hiddenBoneIndices = new Uint8Array(this.compiled.bones.length)
     this.root.name = isCompiledGeometry(source)
       ? 'bedrock-model'
       : (source.description?.identifier ?? 'bedrock-model')
@@ -206,7 +207,7 @@ export class BedrockModelInstance {
     const { faces, elements } = this.compiled
     for (let face = 0; face < faces.count; face++) {
       const bone = faces.bone[face]!
-      if (this.hiddenBoneIndices.has(bone)) continue
+      if (this.hiddenBoneIndices[bone]) continue
       if (faces.direction[face] !== POLYGON_DIRECTION) {
         if (!filter(bone, elements.cube[faces.element[face]!]!)) continue
         const start = faces.vertexStart[face]!
@@ -318,9 +319,8 @@ export class BedrockModelInstance {
 
   /** {@link setBoneVisible} for a known index; free when nothing changes. */
   setBoneVisibleByIndex(index: number, visible: boolean) {
-    if (visible !== this.hiddenBoneIndices.has(index)) return
-    if (visible) this.hiddenBoneIndices.delete(index)
-    else this.hiddenBoneIndices.add(index)
+    if (visible !== !!this.hiddenBoneIndices[index]) return
+    this.hiddenBoneIndices[index] = visible ? 0 : 1
     this.rig?.setVisible(index, visible)
   }
 
@@ -408,11 +408,12 @@ export class BedrockModelInstance {
     if (!sameTopology) {
       const previous = this.compiled.bones
       const hidden = this.hiddenBoneIndices
-      if (hidden.size) this.hiddenBoneIndices = new Set()
+      this.hiddenBoneIndices = new Uint8Array(compiled.bones.length)
       this.compiled = compiled
       this.rebuild(true)
       // Indices belong to the old skeleton. Reapply visibility by name.
-      for (const index of hidden) {
+      for (let index = 0; index < hidden.length; index++) {
+        if (!hidden[index]) continue
         const bone = previous[index]
         if (bone) this.setBoneVisible(bone.name, false)
       }
@@ -760,7 +761,8 @@ export class BedrockModelInstance {
       this.compiled.bones.map(entry => entry.inverseBindMatrix),
       this.root
     )
-    for (const bone of this.hiddenBoneIndices) this.rig.setVisible(bone, false)
+    for (let i = 0; i < this.hiddenBoneIndices.length; i++)
+      if (this.hiddenBoneIndices[i]) this.rig.setVisible(i, false)
   }
 
   private syncSkeleton() {

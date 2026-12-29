@@ -1,3 +1,4 @@
+import { BoneColumns } from './renderControllers'
 import { rgba } from '../fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
 import { EntityRuntime, type EntityDefinition } from './entityRuntime'
@@ -75,6 +76,28 @@ describe('render controllers at runtime', () => {
         { is_charged: 1 }
       )
     ).toEqual({ ignore: true, multiplier: 0.5 })
+  })
+
+  it('reuses draw columns without mutating retained snapshots or leaking prior rules', () => {
+    const runtime = new EntityRuntime(pig, { is_saddled: 0 })
+    runtime.tick(0)
+    const columns = new BoneColumns(['eye_left', 'saddle', 'body'])
+    const snapshot = runtime.render(columns.names)
+    const { shown, materials } = columns
+    runtime.draw(columns)
+    expect([...shown]).toEqual([1, 0, 1])
+    expect(materials).toEqual(['entity_alphablend', 'pig', 'pig'])
+    runtime.setScenario({ is_saddled: 1 })
+    runtime.tick(0.05)
+    runtime.draw(columns)
+    expect(columns.shown).toBe(shown)
+    expect(columns.materials).toBe(materials)
+    expect([...shown]).toEqual([1, 1, 1])
+    expect(snapshot.hiddenBones).toEqual(['saddle'])
+    const other = new BoneColumns(['body', 'saddle', 'eye_left'])
+    runtime.draw(other)
+    expect(other.materials).toEqual(['pig', 'pig', 'entity_alphablend'])
+    expect(snapshot.boneMaterials.get('eye_left')).toBe('entity_alphablend')
   })
 
   it('lets a later material rule win for the bones it matches', () => {

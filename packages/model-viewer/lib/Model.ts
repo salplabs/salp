@@ -52,7 +52,12 @@ import {
   type PixelRect,
   type TexturePixels
 } from './cubeTranslucency'
-import type { RenderFrame, RenderPass } from './Animations/renderControllers'
+import {
+  BoneColumns,
+  type DrawFrame,
+  type DrawPass,
+  type RenderPass
+} from './Animations/renderControllers'
 import {
   bedrockToViewerCubeOrigin,
   bedrockToViewerPosition,
@@ -287,10 +292,12 @@ export class Model {
     const direction = FACE_DIRECTIONS[compiled.faces.direction[face]!]
     const alias = this.faceMaterialInstance(instance, direction) ?? 'default'
     // A known entity material decides; otherwise texture alpha does.
-    const boneMode = this.entityBoneBlend.get(compiled.faces.bone[face]!) ?? this.entityBlendMode
+    const boneMode = this.entityBoneBlend[compiled.faces.bone[face]!]
     const blend = boneMode
-      ? boneMode === 'blend'
-      : this.elementHasTranslucency(compiled, compiled.faces.element[face]!)
+      ? boneMode === 2
+      : this.entityBlendMode
+        ? this.entityBlendMode === 'blend'
+        : this.elementHasTranslucency(compiled, compiled.faces.element[face]!)
     const material =
       this.materialInstanceMaterials.get(alias) ?? (blend ? this.blendMaterial! : this.material!)
     return {
@@ -422,6 +429,12 @@ export class Model {
     this.boneMap = new Map(this.runtime?.boneMap ?? [])
     this.boneNames = [...this.boneMap.keys()]
     this.boneList = [...this.boneMap.values()]
+    this.columns = new BoneColumns(this.boneNames)
+    this.boneIndices = Uint32Array.from(this.boneNames, name => this.runtime!.boneIndex(name)!)
+    this.entityBoneBlend = new Uint8Array(this.runtime?.data.bones.length ?? 0)
+    this.entityVisible = Uint8Array.from(this.boneNames, name =>
+      this.entityHidden.has(name) ? 0 : 1
+    )
     for (const pass of this.passes.values()) pass.links = this.linkPassBones(pass)
     for (const name of this.boneNames) this.syncBoneVisibility(name)
     this.installLocators()
@@ -884,9 +897,8 @@ export class Model {
     if (!runtime) return null
     const bones = new Set<number>()
     const cubes = new Set<string>()
-    const indexByName = new Map(runtime.data.bones.map(bone => [bone.name, bone.index]))
     for (const target of targets) {
-      const boneIndex = indexByName.get(target.bone)
+      const boneIndex = runtime.boneIndex(target.bone)
       if (boneIndex === undefined) continue
       if (target.cube !== null) cubes.add(`${boneIndex}:${target.cube}`)
       else if (target.subtree)
@@ -1023,10 +1035,13 @@ export class Model {
   private entityRendering = false
   private entityTextureListener?: (textures: string[]) => void
   private entityPassListener?: (passes: EntityPassRequest[]) => void
-  private entityFrame?: RenderFrame
+  private entityFrame?: DrawFrame
   private entityHidden = new Set<string>()
   private editorHidden = new Set<string>()
-  private entityBoneBlend = new Map<number, EntityTextureBlendMode>()
+  private columns = new BoneColumns([])
+  private entityBoneBlend = new Uint8Array(0)
+  private entityVisible = new Uint8Array(0)
+  private boneIndices = new Uint32Array(0)
   private entityTextures: readonly string[] = []
 
   /** Evaluate the entity once more now (after a scenario change), without advancing time. */
@@ -1120,7 +1135,8 @@ export class Model {
           material,
           textures: [texture, ...layers],
           rest,
-          boneNames: [...instance.boneMap.keys()],
+          columns: new BoneColumns([...instance.boneMap.keys()]),
+          indices: Uint32Array.from(instance.boneMap.keys(), name => instance.boneIndex(name)!),
           links: this.linkPassBones({ instance, rest })
         })
         const frame = this.entityFrame
@@ -1139,7 +1155,8 @@ export class Model {
       material: EntityTextureMaterial
       textures: Texture[]
       rest: PassRestPoses
-      boneNames: readonly string[]
+      columns: BoneColumns
+      indices: Uint32Array
       /** Its bones that follow one of this model's; relinked when those are rebuilt. */
       links: PassBoneLink[]
     }
@@ -1191,11 +1208,12 @@ export class Model {
       }
   }
 
-  private applyPass(frame: RenderFrame, pass: RenderPass) {
+  private applyPass(frame: DrawFrame, pass: DrawPass) {
     const drawn = this.passes.get(pass.controller)
     if (!drawn) return
-    const hidden = new Set(pass.hiddenBones(drawn.boneNames))
-    for (const bone of drawn.boneNames) drawn.instance.setBoneVisible(bone, !hidden.has(bone))
+    pass.show(drawn.columns)
+    for (let i = 0; i < drawn.indices.length; i++)
+      drawn.instance.setBoneVisibleByIndex(drawn.indices[i]!, !!drawn.columns.shown[i])
     setEntityTextureTints(drawn.material, frame.color, frame.overlay)
     setEntityTextureLighting(drawn.material, pass.lighting)
   }
@@ -1207,7 +1225,7 @@ export class Model {
     // The entity stopped: nothing it hid, tinted or blended stays on the model.
     if (!runtime) return this.clearEntityRender()
     this.model.scale.set(...runtime.scale())
-    const frame = runtime.render(this.boneNames)
+    const frame = runtime.draw(this.columns)
     const previous = this.entityFrame
     this.entityFrame = frame
     for (const pass of frame.passes) this.applyPass(frame, pass)
@@ -1221,30 +1239,34 @@ export class Model {
         }))
       )
     }
-    const hidden = new Set(frame.hiddenBones)
-    for (const bone of this.entityHidden) {
-      if (hidden.has(bone)) continue
-      this.entityHidden.delete(bone)
-      this.syncBoneVisibility(bone)
-    }
-    for (const bone of hidden) {
-      if (this.entityHidden.has(bone)) continue
-      this.entityHidden.add(bone)
-      this.syncBoneVisibility(bone)
-    }
-    const blend = new Map<number, EntityTextureBlendMode>()
-    for (const [bone, material] of frame.boneMaterials) {
-      const index = this.runtime.boneIndex(bone)
-      if (index !== undefined)
-        blend.set(index, materialDrawing(material, this.materialCatalog).mode)
+    let changed = false
+    const { shown, materials } = this.columns
+    let previousMaterial: string | undefined
+    let blend = 0
+    for (let i = 0; i < shown.length; i++) {
+      const index = this.boneIndices[i]!
+      if (this.entityVisible[i] !== shown[i]) {
+        this.entityVisible[i] = shown[i]!
+        const name = this.boneNames[i]!
+        if (shown[i]) this.entityHidden.delete(name)
+        else this.entityHidden.add(name)
+        this.runtime.setBoneVisibleByIndex(index, !!shown[i] && !this.editorHidden.has(name))
+      }
+      const material = materials[i]
+      if (material !== previousMaterial) {
+        previousMaterial = material
+        blend =
+          material === undefined ? 0 : blendMode(material, this.materialCatalog) === 'blend' ? 2 : 1
+      }
+      if (this.entityBoneBlend[index] !== blend) {
+        this.entityBoneBlend[index] = blend
+        changed = true
+      }
     }
     this.setBodyTraits(frame.material)
-    const mode = frame.material
-      ? materialDrawing(frame.material, this.materialCatalog).mode
-      : undefined
-    if (mode !== this.entityBlendMode || !sameEntries(blend, this.entityBoneBlend)) {
+    const mode = frame.material ? blendMode(frame.material, this.materialCatalog) : undefined
+    if (mode !== this.entityBlendMode || changed) {
       this.entityBlendMode = mode
-      this.entityBoneBlend = blend
       this.runtime.refreshMaterials()
     }
     for (const material of this.bodyMaterials) {
@@ -1254,7 +1276,9 @@ export class Model {
     }
     // Only a layered (multi-texture) material samples more than the first texture.
     const sampled =
-      frame.material && !this.materialCatalog.traits(frame.material).layered
+      frame.textures.length > 1 &&
+      frame.material &&
+      !this.materialCatalog.traits(frame.material).layered
         ? frame.textures.slice(0, 1)
         : frame.textures
     if (!sameStrings(sampled, this.entityTextures)) {
@@ -1265,12 +1289,13 @@ export class Model {
 
   private clearEntityRender() {
     this.model.scale.set(1, 1, 1)
+    this.entityVisible.fill(1)
     const hidden = [...this.entityHidden]
     this.entityHidden.clear()
     for (const bone of hidden) this.syncBoneVisibility(bone)
     this.setBodyTraits(null)
-    if (this.entityBoneBlend.size || this.entityBlendMode) {
-      this.entityBoneBlend = new Map()
+    if (this.entityBoneBlend.some(Boolean) || this.entityBlendMode) {
+      this.entityBoneBlend.fill(0)
       this.entityBlendMode = undefined
       this.runtime?.refreshMaterials()
     }
@@ -1414,8 +1439,7 @@ function samePasses(left: readonly RenderPass[], right: readonly RenderPass[]): 
   return true
 }
 
-function sameEntries<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
-  if (left.size !== right.size) return false
-  for (const [key, value] of left) if (right.get(key) !== value) return false
-  return true
+function blendMode(name: string, catalog: MaterialCatalog): EntityTextureBlendMode {
+  const { blend } = catalog.traits(name)
+  return blend === 'blend' || blend === 'additive' ? 'blend' : 'cutout'
 }

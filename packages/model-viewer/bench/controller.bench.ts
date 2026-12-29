@@ -1,3 +1,4 @@
+import { BoneColumns } from '../lib/Animations/renderControllers'
 import { expect, test } from 'vite-plus/test'
 import { EntityRuntime } from '../lib/Animations/entityRuntime'
 
@@ -24,3 +25,35 @@ for (const record of [true, false]) {
     }
   )
 }
+
+test('render controller bone projection', async ({ bench }) => {
+  const runtime = new EntityRuntime(
+    {
+      description: {
+        materials: { default: 'body', glass: 'eye' },
+        render_controllers: ['controller.render.test']
+      },
+      controllers: {},
+      renderControllers: {
+        'controller.render.test': {
+          materials: [{ '*': 'Material.default' }, { 'eye*': 'Material.glass' }],
+          part_visibility: [{ 'eye*': 'query.is_baby' }]
+        }
+      }
+    },
+    { is_baby: 0 }
+  )
+  runtime.tick(0)
+  const bones = Array.from({ length: 2048 }, (_, i) => (i % 8 ? 'bone' : 'eye') + i)
+  const columns = new BoneColumns(bones)
+  const expected = runtime.render(bones)
+  runtime.draw(columns)
+  expect(columns.materials).toEqual([...expected.boneMaterials.values()])
+  expect(bones.filter((_, i) => !columns.shown[i])).toEqual(expected.hiddenBones)
+  await bench('2048 bones, owned snapshot', () => {
+    runtime.render(bones)
+  }).run()
+  await bench('2048 bones, viewport', () => {
+    runtime.draw(columns)
+  }).run()
+})
