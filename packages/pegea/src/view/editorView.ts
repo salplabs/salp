@@ -8,7 +8,7 @@ import { characterAt, moveByCharacter } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
 import type { Update } from '../model/document'
 import type { Indentation } from '../model/newline'
-import { indentOf } from '../text/indent'
+import { indentOf, linePrefix } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
@@ -1641,7 +1641,7 @@ export class EditorView {
   get endOfView(): number {
     const { text } = this.model
     const line = this.layout.moveBy(this.plan.lines[this.plan.lastVisible]!, 2)
-    return line < text.lines ? text.lineEnd(line) : text.length
+    return text.lineEnd(line)
   }
   #pairedAt = -1
   #pairedText: Text | undefined
@@ -1841,9 +1841,7 @@ const MOST_INDENTED_LINES = 10_000
 function commentsBelow(text: Text, line: number, marker: string): number {
   const isComment = (number: number) => {
     if (number < 0 || number >= text.lines) return false
-    const from = text.lineStart(number)
-    const start = text.slice(from, Math.min(text.lineEnd(number), from + 256))
-    return start.trimStart().startsWith(marker)
+    return linePrefix(text, number).trimStart().startsWith(marker)
   }
   if (!isComment(line) || isComment(line - 1)) return 0
   let last = line

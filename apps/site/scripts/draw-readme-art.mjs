@@ -523,8 +523,8 @@ async function drawPegea() {
             letterSpacing: '-0.052em',
             lineHeight: 0.98
           },
-          box({}, 'Open a gigabyte.'),
-          box({}, 'Keep typing.')
+          box({}, 'Where the'),
+          box({}, 'typing happens')
         )
       ),
       { width, height, fonts }
