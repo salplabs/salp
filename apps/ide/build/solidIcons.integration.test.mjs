@@ -36,7 +36,7 @@ test('the production Solid pipeline renders shell and floating agent glyphs with
     const shell = { menus:[], recentProjects:[], runtimeKind:'web', platform:'linux', hasProject:false,
       hasEditor:true, project:null, restore:{phase:'idle',project:null}, build:{busy:false,phase:'idle'}, shortcuts:{quickOpen:[],build:[]},
       navigation:{regions:{left:true,right:false}}, output:{open:false},
-      commandBar:{open:false,mode:'commands',query:'',scope:'commands',loading:false,hasProject:false,items:[],fileIcon:()=>({icon:'file'})} };
+      commandBar:{open:()=>false,mode:()=>'commands',query:()=>'',scope:()=>'commands',loading:()=>false,error:()=>null,hasProject:()=>false,items:()=>[],fileSource:()=>null,featureTypes:()=>null,fileIcon:()=>({icon:'file'})} };
     const commands = {showLibrary(){},openRecentProject(){},openFolder(){},runMenuItem(){},openMenu(){}};
     window.dispose = render(() => <>
       <ShellTitlebar state={shell} host={{commands}} />

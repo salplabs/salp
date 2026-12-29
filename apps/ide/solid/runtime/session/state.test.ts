@@ -123,7 +123,7 @@ function fixture(
       host,
       activeSidebarPane: () => null,
       safely: vi.fn(),
-      commandBridge: { state: {} },
+      commandBar: {},
       explorerBridge: { state: null },
       workflows: { requests: () => [] },
       panels: null,

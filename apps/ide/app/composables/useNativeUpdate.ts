@@ -27,7 +27,7 @@ type NativeUpdateState = {
   error: string | null
 }
 
-type NativeUpdater = ReturnType<typeof createNativeUpdater>
+export type NativeUpdater = ReturnType<typeof createNativeUpdater>
 
 /**
  * One desktop update flow: offer a checked release, download it as a

@@ -1,4 +1,3 @@
-import { live } from './live'
 import {
   vanillaResourcePath,
   parseVanillaResourcePath
@@ -6,7 +5,7 @@ import {
 import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
 import { whenSettled } from '~/runtime/settled'
 import { vanillaPacks } from '~/shared/vanillaPacks'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
 
 import type { CommandBarDependencies } from './serviceContracts'
 import {
@@ -21,29 +20,24 @@ import {
 } from '../../app/components/commandBarItems'
 import { createFileSearch, type FileSearch } from '../../app/components/fileSearch'
 import { displayKeybindParts, resolveActionValue } from '../../app/utils/actions'
-import type { WorkbenchCommandBarSnapshot, WorkbenchCommands } from './host'
 
-type CommandBarCommands = Pick<
-  WorkbenchCommands,
-  | 'setCommandFileSource'
-  | 'setCommandFeatureType'
-  | 'setCommandQuery'
-  | 'setCommandOpen'
-  | 'selectCommandItem'
-  | 'commandBarAfterClose'
->
+type Model = ReturnType<typeof createCommandBar>
+/** Plain functions, so the title bar can show an idle one before there is a session. */
+export type CommandBar = {
+  [K in keyof Model]: (...args: Parameters<Model[K]>) => ReturnType<Model[K]>
+}
 
-/** Adapts the existing session's command sources without creating document owners. */
-export function useWorkbenchCommandBar(
+/** What Quick Open and the Command Palette show and do. */
+export function createCommandBar(
   page: CommandBarDependencies,
   onError: (cause: unknown) => void = console.error
 ) {
-  const query = createSignal('')
+  const [query, setQuery] = createSignal('')
   const [fileSource, setFileSource] = createSignal<'all' | 'project' | 'vanilla'>('project')
   const [vanillaLoading, setVanillaLoading] = createSignal(false)
   const [vanillaFiles, setVanillaFiles] = createSignal<readonly string[]>([])
-  const selectedFeatureTypes = createSignal<readonly string[]>([])
-  const featureRefreshing = createSignal(false)
+  const [chosenTypes, setChosenTypes] = createSignal<readonly string[]>([])
+  const [featureRefreshing, setFeatureRefreshing] = createSignal(false)
   let featureRequest = 0
   let pendingAction: string | null = null
   let disposed = false
@@ -61,8 +55,8 @@ export function useWorkbenchCommandBar(
       onError(cause)
     }
   }
-  const scope = createMemo(() => commandBarScope(page.command.mode, query[0]()))
-  const searchText = createMemo(() => commandBarSearchText(scope(), query[0]()))
+  const scope = createMemo(() => commandBarScope(page.command.mode, query()))
+  const searchText = createMemo(() => commandBarSearchText(scope(), query()))
   // Prepared when someone searches, and once for each list: a lazy memo would forget it on close.
   let projectSearch: FileSearch | undefined
   const projectFiles = () => {
@@ -85,7 +79,7 @@ export function useWorkbenchCommandBar(
     ).values()
   ])
   const selectedTypes = createMemo(() =>
-    selectedFeatureTypes[0]().filter(kind => featureTypes().some(type => type.kind === kind))
+    chosenTypes().filter(kind => featureTypes().some(type => type.kind === kind))
   )
   // The rows leave out how files look: an icon that arrives must not reset the highlight.
   const results = createMemo((): CommandBarResults => {
@@ -116,7 +110,7 @@ export function useWorkbenchCommandBar(
     return commandBarResults({
       items: resolveCommandBarItems({
         mode: page.command.mode,
-        query: query[0](),
+        query: query(),
         registry: page.shell.ideActions.registry,
         hasProject: page.shell.hasProject,
         dirtyCount: page.shell.dirtyCount,
@@ -142,7 +136,7 @@ export function useWorkbenchCommandBar(
         ? page.shell.hasProject &&
           !page.command.featureGroupsError &&
           (!page.command.featureGroupsReady ||
-            featureRefreshing[0]() ||
+            featureRefreshing() ||
             page.command.featureGroupsLoading)
         : scope() === 'symbols'
           ? page.command.commandSymbolsLoading
@@ -179,10 +173,9 @@ export function useWorkbenchCommandBar(
 
   // Each open starts a fresh search session.
   const resetSession = () => {
-    query[1](() => '')
+    setQuery('')
     setFileSource('project')
-    selectedFeatureTypes[1]([])
-    pendingAction = null
+    setChosenTypes([])
   }
   createEffect(
     () => page.command.open,
@@ -215,49 +208,72 @@ export function useWorkbenchCommandBar(
     ({ active, ready }) => {
       const request = ++featureRequest
       if (!active || !ready) {
-        featureRefreshing[1](false)
+        setFeatureRefreshing(false)
         return
       }
-      featureRefreshing[1](true)
+      setFeatureRefreshing(true)
       try {
         void Promise.resolve(page.command.refreshFeatureGroups())
           .catch(onError)
           .finally(() => {
-            if (!disposed && request === featureRequest) featureRefreshing[1](false)
+            if (!disposed && request === featureRequest) setFeatureRefreshing(false)
           })
       } catch (cause) {
-        featureRefreshing[1](false)
+        setFeatureRefreshing(false)
         onError(cause)
       }
     }
   )
 
-  const commands: CommandBarCommands = {
-    setCommandFileSource(source) {
-      if (!disposed && page.command.open && scope() === 'files') setFileSource(source)
+  const featureFilters = createMemo(() =>
+    scope() === 'features' && page.shell.hasProject
+      ? featureTypes().map(type => ({ ...type, selected: selectedTypes().includes(type.kind) }))
+      : []
+  )
+
+  return {
+    open: () => page.command.open,
+    mode: () => page.command.mode,
+    query,
+    scope,
+    loading,
+    error: () => (scope() === 'features' ? page.command.featureGroupsError : null),
+    hasProject: () => page.shell.hasProject,
+    items: results,
+    fileSource,
+    featureTypes: featureFilters,
+    /** How a project file looks. Reactive, so only the rows that read it follow a change. */
+    fileIcon: (path: string) => page.command.resolveProjectFileIcon(path),
+    show(mode: 'commands' | 'quickOpen') {
+      page.command.mode = mode
+      if (disposed) return
+      pendingAction = null
+      page.command.open = true
     },
-    setCommandFeatureType(kind, selected) {
-      if (disposed || !page.command.open || scope() !== 'features') return
-      if (kind === null) {
-        selectedFeatureTypes[1]([])
-        return
-      }
-      if (!featureTypes().some(type => type.kind === kind)) return
-      selectedFeatureTypes[1](previous =>
-        selected ? [...new Set([...previous, kind])] : previous.filter(value => value !== kind)
-      )
-    },
-    setCommandQuery(value) {
-      if (!disposed) query[1](() => value)
-    },
-    setCommandOpen(open) {
+    /** Also called right after `select`, whose action still has to run. */
+    close() {
       if (disposed) return
       // A close and reopen in one turn never shows the effect a closed palette, so closing ends
       // the session itself.
-      if (!open && page.command.open) untrack(resetSession)
-      page.command.open = open
+      if (page.command.open) resetSession()
+      page.command.open = false
     },
-    selectCommandItem(id) {
+    setQuery(value: string) {
+      if (!disposed) setQuery(value)
+    },
+    setFileSource(source: 'all' | 'project' | 'vanilla') {
+      if (!disposed && page.command.open && scope() === 'files') setFileSource(source)
+    },
+    /** Shows the features of one more type or no longer; `null` shows all of them. */
+    setFeatureType(kind: string | null, selected: boolean) {
+      if (disposed || !page.command.open || scope() !== 'features') return
+      if (kind === null) setChosenTypes([])
+      else if (featureTypes().some(type => type.kind === kind))
+        setChosenTypes(previous =>
+          selected ? [...new Set([...previous, kind])] : previous.filter(value => value !== kind)
+        )
+    },
+    select(id: string) {
       if (disposed || !page.command.open) return
       const entry = results().entry(id)
       if (!entry) return
@@ -270,9 +286,8 @@ export function useWorkbenchCommandBar(
       else if (entry.kind === 'action') pendingAction = entry.action.id
       page.command.open = false
     },
-    commandBarAfterClose() {
-      // The Solid dialog calls this after releasing its focus scope. Wait
-      // one settle before an action can open a replacement overlay.
+    /** The palette released the focus. An action may open another window, so it runs one settle later. */
+    afterClose() {
       void whenSettled().then(() => {
         const action = pendingAction
         pendingAction = null
@@ -281,23 +296,4 @@ export function useWorkbenchCommandBar(
       })
     }
   }
-  const featureFilters = createMemo(() =>
-    scope() === 'features' && page.shell.hasProject
-      ? featureTypes().map(type => ({ ...type, selected: selectedTypes().includes(type.kind) }))
-      : []
-  )
-  const state: WorkbenchCommandBarSnapshot = live({
-    open: () => page.command.open,
-    fileSource,
-    mode: () => page.command.mode,
-    query: () => query[0](),
-    scope,
-    featureTypes: featureFilters,
-    loading,
-    error: () => (scope() === 'features' ? page.command.featureGroupsError : null),
-    hasProject: () => page.shell.hasProject,
-    items: results,
-    fileIcon: () => page.command.resolveProjectFileIcon
-  })
-  return { state, commands }
 }

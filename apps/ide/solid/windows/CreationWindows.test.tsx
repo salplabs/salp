@@ -7,120 +7,98 @@ import {
   StructureCreationWindow,
   WorldCreationWindow
 } from './VoxelCreationWindows'
-import { CreationWindowsGate } from './NativeWindows'
+import { CreationWindows } from './CreationWindows'
 import { TextureCreationWindow } from './TextureCreationWindow'
 import { TextureSetupWindow } from './TextureSetupWindow'
-import type { CreationCommands, CreationSnapshot } from './creationContracts'
+import type { CreationDependencies } from '../runtime/serviceContracts'
 
-const commands = () =>
-  ({
-    close: vi.fn(),
-    structure: vi.fn(),
-    jigsaw: vi.fn(),
-    world: vi.fn(),
-    texture: vi.fn(),
-    animation: vi.fn(),
-    textureSet: vi.fn()
-  }) satisfies CreationCommands
+type Dialogs = Pick<CreationDependencies, 'texture' | 'structure' | 'jigsaw' | 'world'>
+/** One creation dialog of the page, open with `values`. */
+function dialog<K extends keyof Dialogs>(_kind: K, values: Partial<Dialogs[K]>) {
+  return { open: true, creating: false, error: null, create: vi.fn(), ...values } as Dialogs[K] & {
+    create: ReturnType<typeof vi.fn>
+  }
+}
+const texture = (target: Partial<Dialogs['texture']['target']>) =>
+  dialog('texture', {
+    target: { mode: 'normal', directory: 'RP/textures', resourceRoot: 'RP', ...target }
+  })
 
 it('submits the native structure form once and rejects invalid or busy keyboard submission', async () => {
-  const actions = commands()
-  let pending!: (value: boolean) => unknown
-  render(() => {
-    const [busy, setBusy] = createSignal(false)
-    pending = setBusy
-    return (
-      <StructureCreationWindow
-        state={{
-          open: true,
-          directory: 'BP/structures',
-          name: '',
-          busy: busy(),
-          error: null
-        }}
-        commands={actions}
-      />
-    )
-  })
+  const [creating, setCreating] = createSignal(false)
+  const structure = Object.defineProperty(
+    dialog('structure', { directory: 'BP/structures', name: '' }),
+    'creating',
+    { get: creating }
+  )
+  render(() => <StructureCreationWindow dialog={structure} />)
   flush()
   const name = (await screen.findByRole('textbox', { name: 'File name' })) as HTMLInputElement
   expect(name.form).toBeTruthy()
   fireEvent.input(name, { target: { value: 'invalid/path' } })
   flush()
   fireEvent.submit(name.form!)
-  expect(actions.structure).not.toHaveBeenCalled()
+  expect(structure.create).not.toHaveBeenCalled()
   fireEvent.input(name, { target: { value: 'House' } })
   flush()
   fireEvent.click(screen.getByRole('button', { name: /^Create$/ }))
-  expect(actions.structure).toHaveBeenCalledExactlyOnceWith({
+  expect(structure.create).toHaveBeenCalledExactlyOnceWith({
     directory: 'BP/structures',
     name: 'House.mcstructure',
     size: { x: 8, y: 8, z: 8 },
     initialBlock: 'minecraft:air'
   })
-  pending(true)
+  setCreating(true)
   flush()
   fireEvent.submit(name.form!)
   fireEvent.keyDown(name, { key: 'Enter', metaKey: true })
-  expect(actions.structure).toHaveBeenCalledOnce()
+  expect(structure.create).toHaveBeenCalledOnce()
 })
 
-it('loads the windows when the jigsaw structure is the first one opened', async () => {
-  const idle = { open: false, busy: false, error: null }
-  const state: CreationSnapshot = {
-    namespace: null,
-    texture: { ...idle, target: { mode: 'normal', directory: '', resourceRoot: 'RP' } },
-    structure: { ...idle, directory: '', name: '' },
-    jigsaw: { ...idle, open: true, directory: 'BP/worldgen/structures' },
-    world: { ...idle, directory: '', target: 'project' },
-    setup: { ...idle, kind: 'animation', path: '', width: 0, height: 0 }
-  }
-  const model = { state: state, commands: commands() }
-  render(() => <CreationWindowsGate model={model} />)
+it('focuses the name of the jigsaw structure when only that window is open', async () => {
+  const page = {
+    command: { projectNamespace: null },
+    library: { workspace: { project: () => null } },
+    texture: { ...texture({}), open: false, setupOpen: false },
+    structure: dialog('structure', { open: false, directory: '', name: '' }),
+    jigsaw: dialog('jigsaw', { directory: 'BP/worldgen/structures' }),
+    world: dialog('world', { open: false, directory: '', target: 'project' })
+  } as unknown as CreationDependencies
+  render(() => <CreationWindows page={page} />)
   const name = await screen.findByRole('textbox', { name: 'Name' })
   await waitFor(() => expect(document.activeElement).toBe(name))
 })
 
 it('turns a jigsaw structure name into a file name', async () => {
-  const actions = commands()
-  render(() => (
-    <JigsawCreationWindow
-      state={{ open: true, directory: 'BP/worldgen/structures', busy: false, error: null }}
-      commands={actions}
-    />
-  ))
+  const jigsaw = dialog('jigsaw', { directory: 'BP/worldgen/structures' })
+  render(() => <JigsawCreationWindow dialog={jigsaw} />)
   flush()
   const name = (await screen.findByRole('textbox', { name: 'Name' })) as HTMLInputElement
   fireEvent.submit(name.form!)
   fireEvent.input(name, { target: { value: 'ruins/tower' } })
   flush()
   fireEvent.submit(name.form!)
-  expect(actions.jigsaw).not.toHaveBeenCalled()
+  expect(jigsaw.create).not.toHaveBeenCalled()
   fireEvent.input(name, { target: { value: 'Ruined Tower' } })
   flush()
   fireEvent.submit(name.form!)
-  expect(actions.jigsaw).toHaveBeenCalledExactlyOnceWith({
+  expect(jigsaw.create).toHaveBeenCalledExactlyOnceWith({
     directory: 'BP/worldgen/structures',
     name: 'ruined_tower'
   })
 })
 
 it('uses the same guarded form action for world Enter and Mod+Enter', async () => {
-  const actions = commands()
-  render(() => (
-    <WorldCreationWindow
-      state={{ open: true, directory: 'worlds', target: 'project', busy: false, error: null }}
-      commands={actions}
-    />
-  ))
+  const world = dialog('world', { directory: 'worlds', target: 'project' })
+  render(() => <WorldCreationWindow dialog={world} />)
   flush()
   const name = (await screen.findByRole('textbox', { name: 'World name' })) as HTMLInputElement
   fireEvent.input(name, { target: { value: 'demo-world' } })
   flush()
   fireEvent.submit(name.form!)
   fireEvent.keyDown(name, { key: 'Enter', ctrlKey: true })
-  expect(actions.world).toHaveBeenCalledTimes(2)
-  expect(actions.world).toHaveBeenLastCalledWith({
+  expect(world.create).toHaveBeenCalledTimes(2)
+  expect(world.create).toHaveBeenLastCalledWith({
     directory: 'worlds',
     name: 'demo-world',
     generator: 'superflat'
@@ -128,13 +106,8 @@ it('uses the same guarded form action for world Enter and Mod+Enter', async () =
 })
 
 it('offers the server generators when creating a server world', async () => {
-  const actions = commands()
-  render(() => (
-    <WorldCreationWindow
-      state={{ open: true, directory: 'worlds', target: 'server', busy: false, error: null }}
-      commands={actions}
-    />
-  ))
+  const world = dialog('world', { directory: 'worlds', target: 'server' })
+  render(() => <WorldCreationWindow dialog={world} />)
   flush()
   expect(screen.getByText('Create a server world')).toBeTruthy()
   const name = (await screen.findByRole('textbox', { name: 'World name' })) as HTMLInputElement
@@ -145,7 +118,7 @@ it('offers the server generators when creating a server world', async () => {
   fireEvent.click(document.querySelector('[role=option][data-key=normal]')!)
   flush()
   fireEvent.submit(name.form!)
-  expect(actions.world).toHaveBeenLastCalledWith({
+  expect(world.create).toHaveBeenLastCalledWith({
     directory: 'worlds',
     name: 'Test World',
     generator: 'normal'
@@ -157,36 +130,15 @@ it.each([
   ['item', 'Create an item texture'],
   ['block', 'Create a block texture']
 ] as const)('titles %s texture creation "%s"', async (mode, title) => {
-  render(() => (
-    <TextureCreationWindow
-      state={{
-        open: true,
-        target: { mode, directory: 'RP/textures', resourceRoot: 'RP' },
-        busy: false,
-        error: null
-      }}
-      namespace="demo"
-      commands={commands()}
-    />
-  ))
+  const created = texture({ mode, directory: 'RP/textures', resourceRoot: 'RP' })
+  render(() => <TextureCreationWindow dialog={created} namespace="demo" />)
   flush()
   expect(await screen.findByText(title)).toBeTruthy()
 })
 
 it('creates an item texture set without linking an unchecked atlas', async () => {
-  const actions = commands()
-  render(() => (
-    <TextureCreationWindow
-      state={{
-        open: true,
-        target: { mode: 'item', directory: 'RP/textures/items', resourceRoot: 'RP' },
-        busy: false,
-        error: null
-      }}
-      namespace="demo"
-      commands={actions}
-    />
-  ))
+  const created = texture({ mode: 'item', directory: 'RP/textures/items', resourceRoot: 'RP' })
+  render(() => <TextureCreationWindow dialog={created} namespace="demo" />)
   flush()
   const name = (await screen.findByRole('textbox', { name: 'Texture name' })) as HTMLInputElement
   fireEvent.input(name, { target: { value: 'ruby' } })
@@ -197,35 +149,24 @@ it('creates an item texture set without linking an unchecked atlas', async () =>
   flush()
   expect(screen.getByText('RP/textures/items/ruby.texture_set.json')).toBeTruthy()
   fireEvent.submit(name.form!)
-  expect(actions.texture).toHaveBeenCalledExactlyOnceWith(
+  expect(created.create).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ linkJson: false, textureSet: true })
   )
   expect(screen.queryByText('RP/textures/item_texture.json')).toBeNull()
 })
 
 it('keeps texture input validation on both native submission paths', async () => {
-  const actions = commands()
-  render(() => (
-    <TextureCreationWindow
-      state={{
-        open: true,
-        target: { mode: 'normal', directory: 'RP/textures', resourceRoot: 'RP' },
-        busy: false,
-        error: null
-      }}
-      namespace="demo"
-      commands={actions}
-    />
-  ))
+  const created = texture({ mode: 'normal', directory: 'RP/textures', resourceRoot: 'RP' })
+  render(() => <TextureCreationWindow dialog={created} namespace="demo" />)
   flush()
   const name = (await screen.findByRole('textbox', { name: 'Texture name' })) as HTMLInputElement
   fireEvent.keyDown(name, { key: 'Enter', metaKey: true })
-  expect(actions.texture).not.toHaveBeenCalled()
+  expect(created.create).not.toHaveBeenCalled()
   fireEvent.input(name, { target: { value: 'stone' } })
   flush()
   fireEvent.submit(name.form!)
-  expect(actions.texture).toHaveBeenCalledOnce()
-  expect(actions.texture).toHaveBeenCalledWith(
+  expect(created.create).toHaveBeenCalledOnce()
+  expect(created.create).toHaveBeenCalledWith(
     expect.objectContaining({
       name: 'stone',
       directory: 'RP/textures',
@@ -237,97 +178,60 @@ it('keeps texture input validation on both native submission paths', async () =>
 })
 
 it('does not ask again for a structure name typed in the Explorer', async () => {
-  const actions = commands()
-  render(() => (
-    <StructureCreationWindow
-      state={{
-        open: true,
-        directory: 'BP/structures',
-        name: 'house',
-        busy: false,
-        error: null
-      }}
-      commands={actions}
-    />
-  ))
+  const structure = dialog('structure', { directory: 'BP/structures', name: 'house' })
+  render(() => <StructureCreationWindow dialog={structure} />)
   flush()
   expect(await screen.findByText('BP/structures/house.mcstructure')).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'File name' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /^Create$/ }))
-  expect(actions.structure).toHaveBeenCalledExactlyOnceWith(
+  expect(structure.create).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ directory: 'BP/structures', name: 'house.mcstructure' })
   )
 })
 
 it('does not ask again for a texture name and format typed in the Explorer', async () => {
-  const actions = commands()
-  render(() => (
-    <TextureCreationWindow
-      state={{
-        open: true,
-        target: {
-          mode: 'normal',
-          directory: 'RP/textures',
-          resourceRoot: 'RP',
-          name: 'stone.png',
-          extension: 'tga'
-        },
-        busy: false,
-        error: null
-      }}
-      namespace="demo"
-      commands={actions}
-    />
-  ))
+  const created = texture({
+    mode: 'normal',
+    directory: 'RP/textures',
+    resourceRoot: 'RP',
+    name: 'stone.png',
+    extension: 'tga'
+  })
+  render(() => <TextureCreationWindow dialog={created} namespace="demo" />)
   flush()
   expect(await screen.findByText('RP/textures/stone.png.tga')).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Texture name' })).toBeNull()
   expect(screen.queryByRole('combobox', { name: 'Format' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /^Create$/ }))
-  expect(actions.texture).toHaveBeenCalledExactlyOnceWith(
+  expect(created.create).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ name: 'stone.png.tga', extension: 'tga' })
   )
 })
 
 it('submits inferred texture animation through the shared keyboard primary action', async () => {
-  const actions = commands()
-  render(() => (
-    <TextureSetupWindow
-      state={{
-        open: true,
-        kind: 'animation',
-        path: 'RP/textures/stone.png',
-        width: 16,
-        height: 64,
-        busy: false,
-        error: null
-      }}
-      commands={actions}
-    />
-  ))
+  const createAnimation = vi.fn()
+  const animated = {
+    ...texture({}),
+    setupOpen: true,
+    setupKind: 'animation' as const,
+    setupPath: 'RP/textures/stone.png',
+    setupWidth: 16,
+    setupHeight: 64,
+    createAnimation
+  }
+  render(() => <TextureSetupWindow dialog={animated} />)
   flush()
   const frames = await screen.findByRole('textbox', { name: 'Frame count' })
   fireEvent.keyDown(frames, { key: 'Enter', metaKey: true })
-  expect(actions.animation).toHaveBeenCalledExactlyOnceWith({ frameCount: 4, ticksPerFrame: 10 })
+  expect(createAnimation).toHaveBeenCalledExactlyOnceWith({ frameCount: 4, ticksPerFrame: 10 })
 })
 
 it.each([
   ['Texture name', 'textures/items/ruby.png'],
   ['Folder', 'RP/textures/items']
 ])('links an item texture placed by its typed %s', async (field, value) => {
-  const actions = commands()
-  render(() => (
-    <TextureCreationWindow
-      state={{
-        open: true,
-        target: { mode: 'normal', directory: 'RP', resourceRoot: 'RP' },
-        busy: false,
-        error: null
-      }}
-      namespace="demo"
-      commands={actions}
-    />
-  ))
+  const created = texture({ mode: 'normal', directory: 'RP', resourceRoot: 'RP' })
+  render(() => <TextureCreationWindow dialog={created} namespace="demo" />)
   flush()
   const name = (await screen.findByRole('textbox', { name: 'Texture name' })) as HTMLInputElement
   expect(screen.queryByRole('checkbox', { name: /^Link in/ })).toBeNull()
@@ -337,7 +241,7 @@ it.each([
   expect(screen.getByRole('checkbox', { name: 'Link in item_texture.json' })).toBeTruthy()
   expect(screen.getByText('RP/textures/items/ruby.png')).toBeTruthy()
   fireEvent.submit(name.form!)
-  expect(actions.texture).toHaveBeenCalledWith(
+  expect(created.create).toHaveBeenCalledWith(
     expect.objectContaining({
       target: { mode: 'item', directory: 'RP/textures/items', resourceRoot: 'RP' },
       directory: 'RP/textures/items',

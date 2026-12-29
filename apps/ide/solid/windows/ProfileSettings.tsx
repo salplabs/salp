@@ -45,7 +45,7 @@ import {
   type ProfileExportDraft,
   type TargetDraft
 } from '~/shared/profileEdits'
-import type { SettingsCommands } from './contracts'
+import type { Settings } from '../runtime/windows/settings'
 import { NameTemplateInput } from './NameTemplateInput'
 
 const BUILT_IN = new Set(['dev', 'release', 'server', 'device', 'ci'])
@@ -137,7 +137,7 @@ export function ProfileSettings(props: {
   downloads?: boolean
   /** The project's pack ids, for per-pack destinations and exports. */
   packs: readonly string[]
-  commands: SettingsCommands['profiles']
+  edits: Settings['profileEdits']
   highlighted?: string | null
 }) {
   const [editing, setEditing] = createSignal<Editing | null>(null)
@@ -192,12 +192,12 @@ export function ProfileSettings(props: {
           if (!busy()) setEditing({ ...current(), draft })
         }}
         preview={draft =>
-          props.commands.preview(submittedDraft(draft, props.profiles), current().previous)
+          props.edits.preview(submittedDraft(draft, props.profiles), current().previous)
         }
         onCancel={() => edit(null)}
         onSave={() =>
           void run(current().previous, () =>
-            props.commands.save(submittedDraft(current().draft, props.profiles), current().previous)
+            props.edits.save(submittedDraft(current().draft, props.profiles), current().previous)
           )
         }
       />
@@ -271,7 +271,7 @@ export function ProfileSettings(props: {
         pending={busy()}
         onResolve={async (name, confirmed) => {
           // A failure shows below the list, so the dialog closes either way.
-          if (confirmed) await run(String(name), () => props.commands.remove(String(name)))
+          if (confirmed) await run(String(name), () => props.edits.remove(String(name)))
           setRemoving(null)
         }}
       />

@@ -26,7 +26,7 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
 export function createSessionState(context: SessionContext): WorkbenchState {
   const {
     page,
-    commandBridge,
+    commandBar,
     explorerBridge,
     workflows,
     panels,
@@ -160,7 +160,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     colorMode: () => editor.colorMode,
     windowStyle,
     navigation,
-    commandBar: commandBridge.state,
+    commandBar,
     sidebar: page.sidebar.host,
     workflows: () => workflows.requests(),
     explorer: explorerBridge.state,
@@ -209,7 +209,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     connectMinecraft: () => page.liveReload.attention(),
     canLeaveWorld: () => page.liveReload.canLeaveWorld(),
     pendingChord,
-    notices: context.notices.state
+    notices: () => context.notices
   })
   persistRestorePlan(() => {
     // A project switch shows the new project before its own tabs restore.

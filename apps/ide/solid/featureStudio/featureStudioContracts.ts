@@ -12,7 +12,7 @@ import type {
 import type { ThumbnailContext, ThumbnailDrawers } from '~/shared/preview/featureThumbnails'
 import type { VanillaPacksState } from '~/shared/vanillaPacks'
 import type { EditorPaneHandle } from '../../app/workbench/editor/editorRegistry'
-import type { WindowModel } from '../windows/contracts'
+import type { LiveModel } from '../editor/nativePane'
 
 export type FeatureStudioSnapshot = {
   /** Changes when the project changes, so drafts never cross projects. */
@@ -92,4 +92,4 @@ export type FeatureStudioCommands = {
   connect?(handle: EditorPaneHandle): () => void
 }
 
-export type FeatureStudioModel = WindowModel<FeatureStudioSnapshot, FeatureStudioCommands>
+export type FeatureStudioModel = LiveModel<FeatureStudioSnapshot, FeatureStudioCommands>

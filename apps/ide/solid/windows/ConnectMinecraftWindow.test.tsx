@@ -1,24 +1,27 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { expect, it, vi } from 'vitest'
+import { writeClipboardText } from '@salpland/ui'
 import { ConnectMinecraftWindow } from './ConnectMinecraftWindow'
-import type { LiveReloadSnapshot } from './deviceContracts'
+import type { ComponentProps } from 'solid-js'
 
-const commands = {
+vi.mock('@salpland/ui', async original => ({
+  ...(await original<typeof import('@salpland/ui')>()),
+  writeClipboardText: vi.fn()
+}))
+type Page = ComponentProps<typeof ConnectMinecraftWindow>['page']
+const reload = {
   close: vi.fn(),
-  turnOn: vi.fn(),
-  openSettings: vi.fn(),
+  setPolicy: vi.fn(),
   unlock: vi.fn(),
   setUp: vi.fn(),
-  reload: vi.fn(),
-  copy: vi.fn()
+  reload: vi.fn()
 }
-function show(overrides: Partial<LiveReloadSnapshot> = {}) {
-  const snapshot: LiveReloadSnapshot = {
-    open: true,
-    error: null,
+function show(
+  overrides: { reaches?: boolean; setup?: string; games?: string[]; status?: object } = {}
+) {
+  const values = {
     reaches: true,
     setup: 'unknown',
-    games: ['Minecraft'],
     status: {
       policy: 'smart',
       link: 'waiting',
@@ -29,7 +32,23 @@ function show(overrides: Partial<LiveReloadSnapshot> = {}) {
     },
     ...overrides
   }
-  return render(() => <ConnectMinecraftWindow model={{ state: snapshot, commands }} />)
+  const page = {
+    shell: {
+      settingsOpen: false,
+      settingsSection: null as string | null,
+      minecraftSync: { games: () => overrides.games ?? ['Minecraft'] }
+    },
+    liveReload: {
+      ...reload,
+      open: () => true,
+      error: () => null,
+      reaches: () => values.reaches,
+      setup: () => values.setup,
+      status: () => values.status
+    }
+  }
+  const view = render(() => <ConnectMinecraftWindow page={page as unknown as Page} />)
+  return Object.assign(view, { page })
 }
 
 it('shows the one-time setting, the command for an open world and the way to its setting', () => {
@@ -37,9 +56,13 @@ it('shows the one-time setting, the command for an open world and the way to its
   expect(view.getByText('Attach Debugger on Load')).toBeTruthy()
   expect(view.queryByText(/doesn’t build into Minecraft/)).toBeNull()
   fireEvent.click(view.getByRole('button', { name: /^Copy/ }))
-  expect(commands.copy).toHaveBeenCalledWith('/script debugger connect localhost 19155')
+  expect(writeClipboardText).toHaveBeenCalledWith('/script debugger connect localhost 19155')
   fireEvent.click(view.getByRole('button', { name: 'Settings' }))
-  expect(commands.openSettings).toHaveBeenCalledOnce()
+  expect(reload.close).toHaveBeenCalledOnce()
+  expect(view.page.shell).toMatchObject({
+    settingsOpen: true,
+    settingsSection: 'build#reload-after-builds'
+  })
   view.unmount()
 })
 
@@ -84,7 +107,7 @@ it('asks for the passcode Minecraft requires', () => {
   })
   fireEvent.input(view.getByLabelText('Debugger passcode'), { target: { value: 'secret' } })
   fireEvent.click(view.getByRole('button', { name: 'Connect' }))
-  expect(commands.unlock).toHaveBeenCalledWith('secret')
+  expect(reload.unlock).toHaveBeenCalledWith('secret')
   view.unmount()
 })
 
@@ -116,7 +139,7 @@ it('offers to turn reloading on while it is off', () => {
   })
   expect(view.getByText('Attach Debugger on Load')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Turn on' }))
-  expect(commands.turnOn).toHaveBeenCalledOnce()
+  expect(reload.setPolicy).toHaveBeenCalledExactlyOnceWith('ask')
   view.unmount()
 })
 
@@ -130,7 +153,7 @@ it('explains and offers the setup, and waits while Minecraft runs', () => {
     view.getByText(/Salp turns on “Attach Debugger on Load” and “Enable Client Diagnostics”/)
   ).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Set up Minecraft' }))
-  expect(commands.setUp).toHaveBeenCalledOnce()
+  expect(reload.setUp).toHaveBeenCalledOnce()
   view.unmount()
   const done = show({ setup: 'done' })
   expect(done.getByText(/It connects by itself/)).toBeTruthy()
@@ -157,7 +180,7 @@ it('asks before builds reload a world that may not test the project', () => {
     }
   })
   fireEvent.click(view.getByRole('button', { name: 'Reload this world' }))
-  expect(commands.reload).toHaveBeenCalledOnce()
+  expect(reload.reload).toHaveBeenCalledOnce()
   view.unmount()
 })
 

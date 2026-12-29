@@ -5,7 +5,7 @@ export function attachSessionCommands(context: SessionContext) {
   const {
     page,
     host,
-    commandBridge,
+    commandBar,
     explorerBridge,
     workflows,
     colorMode,
@@ -13,11 +13,9 @@ export function attachSessionCommands(context: SessionContext) {
     editorBridge,
     safely
   } = context
-  const { shell, library, sidebar, editor, status, output, command } = page
+  const { shell, library, sidebar, editor, status, output } = page
   return host.attach(
     {
-      runNoticeAction: action => safely(() => context.notices.run(action)),
-      ...commandBridge.commands,
       ...explorerBridge.commands,
       resolveWorkflow: (id, choice) => safely(() => workflows.commands.resolveWorkflow(id, choice)),
       runAction: id => safely(() => shell.ideActions.run(id)),
@@ -35,10 +33,7 @@ export function attachSessionCommands(context: SessionContext) {
       openSettings: () => {
         shell.settingsOpen = true
       },
-      openCommandPalette: (mode = 'commands') => {
-        command.mode = mode
-        command.open = true
-      },
+      openCommandPalette: (mode = 'commands') => commandBar.show(mode),
       toggleColorMode: () => {
         colorMode.preference = editor.colorMode === 'dark' ? 'light' : 'dark'
       },

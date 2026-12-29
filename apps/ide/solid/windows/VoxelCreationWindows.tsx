@@ -1,21 +1,18 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Input, NumberField, Select, Window } from '@salpland/ui'
-import type { CreationCommands, CreationSnapshot } from './creationContracts'
+import type { CreationDependencies } from '../runtime/serviceContracts'
 import { CreationActions } from './CreationActions'
 import { JIGSAW_NAME } from '../../app/utils/structurePaths'
 
-export function StructureCreationWindow(props: {
-  state: CreationSnapshot['structure']
-  commands: CreationCommands
-}) {
+export function StructureCreationWindow(props: { dialog: CreationDependencies['structure'] }) {
   const [name, setName] = createSignal('untitled')
   const [size, setSize] = createSignal({ x: 8, y: 8, z: 8 })
   const [block, setBlock] = createSignal('minecraft:air')
   createEffect(
-    createMemo(() => props.state.open),
+    createMemo(() => props.dialog.open),
     open => {
       if (open) {
-        setName(props.state.name || 'untitled')
+        setName(props.dialog.name || 'untitled')
         setSize({ x: 8, y: 8, z: 8 })
         setBlock('minecraft:air')
       }
@@ -31,9 +28,9 @@ export function StructureCreationWindow(props: {
     return null
   })
   const submit = () => {
-    if (!props.state.busy && !error())
-      props.commands.structure({
-        directory: props.state.directory,
+    if (props.dialog.open && !props.dialog.creating && !error())
+      void props.dialog.create({
+        directory: props.dialog.directory,
         name: `${name().trim()}.mcstructure`,
         size: size(),
         initialBlock: block().trim() || 'minecraft:air'
@@ -44,12 +41,12 @@ export function StructureCreationWindow(props: {
       title="Create a Minecraft structure"
       icon="box"
       description="Create a blank .mcstructure document in the selected structures folder."
-      open={props.state.open}
-      busy={props.state.busy}
+      open={props.dialog.open}
+      busy={props.dialog.creating}
       onPrimary={submit}
       primaryDisabled={!!error()}
       onOpenChange={open => {
-        if (!open) props.commands.close('structure')
+        if (!open) props.dialog.open = false
       }}
     >
       <form
@@ -60,7 +57,7 @@ export function StructureCreationWindow(props: {
         }}
       >
         {/* A name already typed in the Explorer is not asked for again. */}
-        <Show when={!props.state.name}>
+        <Show when={!props.dialog.name}>
           <Input
             label="File name"
             value={name()}
@@ -68,7 +65,7 @@ export function StructureCreationWindow(props: {
           />
         </Show>
         <p class="text-xs text-[var(--salp-text-muted)]">
-          {[props.state.directory, `${name().trim() || 'untitled'}.mcstructure`]
+          {[props.dialog.directory, `${name().trim() || 'untitled'}.mcstructure`]
             .filter(Boolean)
             .join('/')}
         </p>
@@ -92,10 +89,10 @@ export function StructureCreationWindow(props: {
           description="Use a block identifier, or minecraft:air for an empty structure."
         />
         <CreationActions
-          busy={props.state.busy}
-          error={props.state.error || error()}
+          busy={props.dialog.creating}
+          error={props.dialog.error || error()}
           disabled={!!error()}
-          onCancel={() => props.commands.close('structure')}
+          onCancel={() => (props.dialog.open = false)}
         />
       </form>
     </Window>
@@ -103,14 +100,11 @@ export function StructureCreationWindow(props: {
 }
 
 /** Only a name: where, how often and with which pieces is asked in the jigsaw editor. */
-export function JigsawCreationWindow(props: {
-  state: CreationSnapshot['jigsaw']
-  commands: CreationCommands
-}) {
+export function JigsawCreationWindow(props: { dialog: CreationDependencies['jigsaw'] }) {
   let nameInput: HTMLInputElement | undefined
   const [name, setName] = createSignal('')
   createEffect(
-    createMemo(() => props.state.open),
+    createMemo(() => props.dialog.open),
     open => {
       if (open) setName('')
     }
@@ -119,21 +113,21 @@ export function JigsawCreationWindow(props: {
   const error = () =>
     !id() || JIGSAW_NAME.test(id()) ? null : 'Use letters, numbers and underscores.'
   const submit = () => {
-    if (!props.state.busy && id() && !error())
-      props.commands.jigsaw({ directory: props.state.directory, name: id() })
+    if (props.dialog.open && !props.dialog.creating && id() && !error())
+      void props.dialog.create({ directory: props.dialog.directory, name: id() })
   }
   return (
     <Window
       title="Create a jigsaw structure"
       icon="puzzle"
       description="Generates in worlds from pieces that connect at random, like a village."
-      open={props.state.open}
-      busy={props.state.busy}
+      open={props.dialog.open}
+      busy={props.dialog.creating}
       onPrimary={submit}
       primaryDisabled={!id() || !!error()}
       initialFocus={() => nameInput}
       onOpenChange={open => {
-        if (!open) props.commands.close('jigsaw')
+        if (!open) props.dialog.open = false
       }}
     >
       <form
@@ -151,13 +145,13 @@ export function JigsawCreationWindow(props: {
             nameInput = element
           }}
           placeholder="ruined_tower"
-          description={`Saved as ${props.state.directory}/${id() || '…'}.json`}
+          description={`Saved as ${props.dialog.directory}/${id() || '…'}.json`}
         />
         <CreationActions
-          busy={props.state.busy}
-          error={props.state.error || error()}
+          busy={props.dialog.creating}
+          error={props.dialog.error || error()}
           disabled={!id() || !!error()}
-          onCancel={() => props.commands.close('jigsaw')}
+          onCancel={() => (props.dialog.open = false)}
         />
       </form>
     </Window>
@@ -181,15 +175,12 @@ const SERVER_GENERATORS = [
 ]
 type WorldGenerator = 'void' | 'superflat' | 'normal'
 
-export function WorldCreationWindow(props: {
-  state: CreationSnapshot['world']
-  commands: CreationCommands
-}) {
-  const server = () => props.state.target === 'server'
+export function WorldCreationWindow(props: { dialog: CreationDependencies['world'] }) {
+  const server = () => props.dialog.target === 'server'
   const [name, setName] = createSignal('Test World')
   const [generator, setGenerator] = createSignal<WorldGenerator>('superflat')
   createEffect(
-    createMemo(() => props.state.open),
+    createMemo(() => props.dialog.open),
     open => {
       if (open) {
         setName('Test World')
@@ -207,17 +198,17 @@ export function WorldCreationWindow(props: {
       : null
   }
   const submit = () => {
-    if (!props.state.busy && !error())
-      props.commands.world({
-        directory: props.state.directory,
+    if (props.dialog.open && !props.dialog.creating && !error())
+      void props.dialog.create({
+        directory: props.dialog.directory,
         name: name().trim(),
         generator: generator()
       })
   }
   return (
     <Window
-      open={props.state.open}
-      busy={props.state.busy}
+      open={props.dialog.open}
+      busy={props.dialog.creating}
       onPrimary={submit}
       primaryDisabled={!!error()}
       title={server() ? 'Create a server world' : 'Create a project world'}
@@ -228,7 +219,7 @@ export function WorldCreationWindow(props: {
           : 'Create a new test world in the project.'
       }
       onOpenChange={open => {
-        if (!open) props.commands.close('world')
+        if (!open) props.dialog.open = false
       }}
     >
       <form
@@ -245,7 +236,7 @@ export function WorldCreationWindow(props: {
           description={
             server()
               ? 'Saved in the dedicated server’s worlds folder.'
-              : `Saved in ${props.state.directory}/${name().trim() || '…'}`
+              : `Saved in ${props.dialog.directory}/${name().trim() || '…'}`
           }
         />
         <Select
@@ -258,10 +249,10 @@ export function WorldCreationWindow(props: {
           }}
         />
         <CreationActions
-          busy={props.state.busy}
-          error={props.state.error || error()}
+          busy={props.dialog.creating}
+          error={props.dialog.error || error()}
           disabled={!!error()}
-          onCancel={() => props.commands.close('world')}
+          onCancel={() => (props.dialog.open = false)}
         />
       </form>
     </Window>

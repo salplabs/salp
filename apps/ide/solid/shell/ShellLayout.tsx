@@ -128,8 +128,8 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
   return (
     <ToastApiProvider
       api={{
-        add: input => props.host.getNotificationServices?.()?.commands.add(input) ?? -1,
-        dismiss: id => props.host.getNotificationServices?.()?.commands.dismiss(id)
+        add: input => props.host.getNotifications?.()?.add(input) ?? -1,
+        dismiss: id => props.host.getNotifications?.()?.dismiss(id)
       }}
     >
       <SolidSidebarProvider request={snapshot().sidebar?.focusRequest}>
@@ -318,25 +318,27 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               </Loading>
             </Portal>
           </Show>
-          <Show when={libraryMounted() && props.host.getWindowServices?.()?.library}>
-            {model => (
+          <Show when={libraryMounted() && props.host.getWindows?.()}>
+            {windows => (
               <Portal mount={props.outlets.library}>
                 <Loading>
-                  <ProjectLibrary model={model()} />
+                  <ProjectLibrary page={windows().page} />
                 </Loading>
               </Portal>
             )}
           </Show>
           <Portal mount={props.outlets.notices}>
-            <WorkspaceNotices state={snapshot().notices} onAction={commands.runNoticeAction} />
+            <Show when={snapshot().notices}>
+              {notices => <WorkspaceNotices notices={notices()} />}
+            </Show>
           </Portal>
           <Show when={sidebarMounted()}>
             <NativeSidebarPanels state={state} host={props.host} outlets={props.outlets} />
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getWindowServices?.()}>
-            {services => (
+          <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()}>
+            {windows => (
               <Loading>
-                <NativeWindows services={services()} />
+                <NativeWindows windows={windows()} />
               </Loading>
             )}
           </Show>
@@ -347,12 +349,10 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               </Loading>
             )}
           </Show>
-          <Show
-            when={deferredChrome() && snapshot().ready && props.host.getNotificationServices?.()}
-          >
-            {model => (
+          <Show when={deferredChrome() && snapshot().ready && props.host.getNotifications?.()}>
+            {notifications => (
               <Loading>
-                <NativeNotifications model={model()} />
+                <NativeNotifications notifications={notifications()} />
               </Loading>
             )}
           </Show>

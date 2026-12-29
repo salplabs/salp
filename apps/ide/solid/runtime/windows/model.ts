@@ -1,8 +1,8 @@
 import { untrack } from 'solid-js'
-import type { WindowModel } from '../../windows/contracts'
+import type { LiveModel } from '../../editor/nativePane'
 
 /** `state` reads the session through getters. Commands never make their caller follow anything. */
-export function windowModel<S, C extends object>(state: S, commands: C): WindowModel<S, C> {
+export function windowModel<S, C extends object>(state: S, commands: C): LiveModel<S, C> {
   const port = Object.fromEntries(
     Object.entries(commands).map(([key, value]) => [
       key,

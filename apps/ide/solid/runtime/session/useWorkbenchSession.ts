@@ -1,22 +1,16 @@
-import { live } from '../live'
-import { windowModel } from '../windows/model'
 import { createMemo, onCleanup } from '@solidjs/signals'
-import { useNativeNotifications } from '../notificationBridge'
+import { createNotifications } from '../notifications'
 import { useNativeAgent } from '../agent/useNativeAgent'
-import { useWorkbenchNotices } from '../noticeBridge'
+import { createNotices } from '../notices'
 import { useUiExtensions } from '../extensions/useUiExtensions'
-import { useNativeLibrary } from '../windows/library'
 import { useNativeFeatureStudio } from '../featureStudio'
-import { useNativeCreation } from '../windows/creation'
-import { useNativeExport } from '../windows/exporting'
-import { useNativeDeviceLink, useNativeLiveReload } from '../windows/deviceLink'
-import { useNativeSettings } from '../windows/settings'
-import { useSessionGuidedTours } from '../windows/sessionTours'
+import { createSettings } from '../windows/settings'
+import { createSessionTours } from '../windows/sessionTours'
 
 import { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import { useColorMode } from '~/composables/useColorMode'
 import { useToast } from '~/composables/useToast'
-import { useWorkbenchCommandBar } from '../commandBarBridge'
+import { createCommandBar } from '../commandBar'
 import { useWorkbenchExplorer } from '../explorerBridge'
 import { useWorkbenchWorkflows } from '../workflowBridge'
 import { createPanels } from '../panels'
@@ -31,14 +25,14 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   const page = useIdeIndexPage()
   useUiExtensions(page, host.getUiExtensions?.())
   const { files, shell, sidebar, editor, output, dialogs } = page
-  const commandBridge = useWorkbenchCommandBar(page, reportError)
-  const notices = useWorkbenchNotices(page, reportError)
+  const commandBar = createCommandBar(page, reportError)
+  const notices = createNotices(page, reportError)
   const agent = useNativeAgent(page, reportError)
   // The Create Feature tab borrows this model through context.
   useNativeFeatureStudio(page)
   const colorMode = useColorMode()
   const toast = useToast()
-  const notifications = useNativeNotifications(toast, reportError)
+  const notifications = createNotifications(toast, reportError)
   const workflows = useWorkbenchWorkflows({
     dirty: () => dialogs.dirtyRequest,
     setup: () => dialogs.setupRequest,
@@ -120,25 +114,9 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     reportError
   })
   const windows = {
-    about: windowModel(
-      live({
-        open: () => page.shell.aboutOpen,
-        native: () => page.library.workspace.runtimeKind() === 'tauri'
-      }),
-      {
-        close: () => {
-          page.shell.aboutOpen = false
-        },
-        openLicenses: (version?: string) => page.shell.openLicenses(version)
-      }
-    ),
-    library: useNativeLibrary(page),
-    settings: useNativeSettings(page, colorMode),
-    creation: useNativeCreation(page),
-    exporting: useNativeExport(page),
-    device: useNativeDeviceLink(page),
-    liveReload: useNativeLiveReload(page),
-    tours: useSessionGuidedTours({ page, host })
+    page,
+    settings: createSettings(page, colorMode),
+    tours: createSessionTours({ page, host })
   }
   const context = {
     page,
@@ -146,7 +124,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     notices,
     agent,
     notifications,
-    commandBridge,
+    commandBar,
     explorerBridge,
     workflows,
     colorMode,

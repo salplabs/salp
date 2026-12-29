@@ -1,5 +1,4 @@
-import { live } from './live'
-import type { ToastAction, ToastView } from '@salpland/ui'
+import type { ToastAction, ToastApi, ToastId, ToastPauseReason, ToastView } from '@salpland/ui'
 import {
   createEffect,
   createMemo,
@@ -10,9 +9,7 @@ import {
 } from '@solidjs/signals'
 
 import type { Toast, useToast } from '~/composables/useToast'
-import type { NotificationServices } from '../notifications/contracts'
 import { createToastTimers } from './toastTimers'
-import { windowModel } from './windows/model'
 
 type CanonicalToasts = ReturnType<typeof useToast>
 function toastTone(
@@ -25,14 +22,11 @@ function toastTone(
 }
 
 /** Borrow the existing queue, including updates/actions; only its presentation moves to Solid. */
-export function useNativeNotifications(
-  toast: CanonicalToasts,
-  reportError: (cause: unknown) => void
-): NotificationServices {
+export function createNotifications(toast: CanonicalToasts, reportError: (cause: unknown) => void) {
   const tick = createSignal(0)
   let active = true
   let nextId = 0
-  const nativeIds = new Map<number, string>()
+  const nativeIds = new Map<ToastId, string>()
   const current = (id: string | number) =>
     active ? toast.snapshot().find(item => item.id === id && item.open !== false) : undefined
   const close = (id: string | number) => {
@@ -43,7 +37,7 @@ export function useNativeNotifications(
     tick[1](previous => previous + 1)
   })
   const versions = new Map<string | number, string>()
-  /** Moves the progress of the notifications that show; an idle app wakes for nothing. */
+  /** Moves the progress of the notifications that time out; an idle app wakes for nothing. */
   let interval: ReturnType<typeof setInterval> | undefined
   createEffect(
     () =>
@@ -51,6 +45,7 @@ export function useNativeNotifications(
         id: item.id,
         duration: item.duration,
         open: item.open,
+        progress: item.progress,
         title: item.title,
         description: item.description,
         duplicate: item._duplicate
@@ -75,7 +70,10 @@ export function useNativeNotifications(
           timers.set(item.id, item.duration ?? 5000)
         }
       }
-      if (!versions.size) {
+      const moves = items.some(
+        item => item.open !== false && item.duration !== 0 && item.progress !== false
+      )
+      if (!moves) {
         clearInterval(interval)
         interval = undefined
       } else interval ??= setInterval(() => tick[1](previous => previous + 1), 200)
@@ -102,38 +100,42 @@ export function useNativeNotifications(
       if (item().onClick) actions.push({ id: '__open', label: 'Open' })
       return actions
     })
-    return live({
+    return {
       id,
-      title: () => {
+      get title() {
         const { title } = item()
         return typeof title === 'string' ? title : 'Notification'
       },
-      description: () => {
+      get description() {
         const { description } = item()
         return typeof description === 'string' ? description : undefined
       },
-      tone: () => toastTone(item().color),
-      icon: () => {
+      get tone() {
+        return toastTone(item().color)
+      },
+      get icon() {
         const { icon } = item()
         return typeof icon === 'string' ? icon : undefined
       },
-      duration: () => item().duration,
-      progress: () => {
+      get duration() {
+        return item().duration
+      },
+      get progress() {
         if (item().progress === false) return undefined
         tick[0]()
         return timers.progress(id)
       },
-      actions
-    })
+      get actions() {
+        return actions()
+      }
+    }
   }
   const items = mapArray(() => toast.toasts().filter(item => item.open !== false), liveToast, {
     keyed: item => item.id
   })
-  const state = live({
-    items
-  })
-  return windowModel(state, {
-    add(input) {
+  return {
+    items,
+    add(input: Parameters<ToastApi['add']>[0]) {
       const id = ++nextId
       if (!active) return id
       const key = `solid:${id}`
@@ -145,12 +147,12 @@ export function useNativeNotifications(
       })
       return id
     },
-    dismiss(id) {
+    dismiss(id: ToastId) {
       const key = nativeIds.get(id)
       if (key) close(key)
     },
     close,
-    action(id, actionId) {
+    action(id: ToastId, actionId: string) {
       const item = current(id)
       if (!item) return
       if (actionId === '__open') {
@@ -177,11 +179,12 @@ export function useNativeNotifications(
         reportError(cause)
       }
     },
-    pause(id, reason) {
+    pause(id: ToastId, reason: ToastPauseReason) {
       if (current(id)) timers.pause(id, reason)
     },
-    resume(id, reason) {
+    resume(id: ToastId, reason: ToastPauseReason) {
       if (current(id)) timers.resume(id, reason)
     }
-  } satisfies NotificationServices['commands'])
+  }
 }
+export type Notifications = ReturnType<typeof createNotifications>

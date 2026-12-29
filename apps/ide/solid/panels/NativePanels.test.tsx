@@ -13,6 +13,7 @@ import { createThreadSummary, type AgentThreads } from '../runtime/panels/agentT
 import type { ExtensionRow } from '../runtime/panels/extensions'
 import type { SearchRow } from '../runtime/panels/search'
 import type { WorldRow } from '../runtime/panels/worlds'
+import { testModel } from '../testState'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { lazyPanel, NativePanels, preloadNativePanels } from './NativePanels'
 import { ScmBranchPicker } from './ScmBranchPicker'
@@ -171,17 +172,6 @@ const initial = () => ({
 })
 type State = ReturnType<typeof initial>
 
-/** A model whose accessors give the test's values. `settings` and `state` are values themselves. */
-const model = <V extends object, A extends object>(values: () => V, actions: A) =>
-  new Proxy(actions, {
-    get(own, key) {
-      const action = Reflect.get(own, key)
-      if (action) return action
-      return key === 'settings' || key === 'state'
-        ? Reflect.get(values(), key)
-        : () => Reflect.get(values(), key)
-    }
-  })
 const menu = () => vi.fn((_key: string | null) => [])
 function fixture(configure?: (state: State, scm: SourceControl) => void) {
   const sourceControl = {
@@ -235,33 +225,41 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
   }
   const panels = {
     sourceControl,
-    search: model(() => state().search, {
-      update: vi.fn(),
-      search: vi.fn(),
-      requestReplaceAll: vi.fn(),
-      open: vi.fn(),
-      expanded: () => true,
-      rowMenu: menu()
-    }),
-    agent: model(() => state().agent, {
-      agent,
-      run: (work: () => unknown) => void work(),
-      expand: vi.fn(),
-      expanded: () => true,
-      summary: (thread: Accessor<AgentThread>) =>
-        createThreadSummary(
-          {
-            get state() {
-              return state().agent.state as unknown as AgentThreads['state']
+    search: testModel<Panels['search']>(
+      () => state().search,
+      {
+        update: vi.fn(),
+        search: vi.fn(),
+        requestReplaceAll: vi.fn(),
+        open: vi.fn(),
+        expanded: () => true,
+        rowMenu: menu()
+      },
+      ['settings']
+    ),
+    agent: testModel<Panels['agent']>(
+      () => state().agent,
+      {
+        agent,
+        run: (work: () => unknown) => void work(),
+        expand: vi.fn(),
+        expanded: () => true,
+        summary: (thread: Accessor<AgentThread>) =>
+          createThreadSummary(
+            {
+              get state() {
+                return state().agent.state as unknown as AgentThreads['state']
+              },
+              changesOf: id => state().agent.changes[id],
+              titleOf: () => undefined
             },
-            changesOf: id => state().agent.changes[id],
-            titleOf: () => undefined
-          },
-          thread
-        ),
-      rowMenu: menu()
-    }),
-    worlds: model(() => state().worlds, {
+            thread
+          ),
+        rowMenu: menu()
+      },
+      ['state']
+    ),
+    worlds: testModel<Panels['worlds']>(() => state().worlds, {
       act: vi.fn(),
       create: vi.fn(),
       openServer: vi.fn(),
@@ -269,7 +267,10 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
       preview: () => undefined,
       rowMenu: menu()
     }),
-    extensions: model(() => state().extensions, { enable: vi.fn(), rowMenu: menu() })
+    extensions: testModel<Panels['extensions']>(() => state().extensions, {
+      enable: vi.fn(),
+      rowMenu: menu()
+    })
   }
   return { panels, sourceControl, agent, update }
 }

@@ -7,7 +7,7 @@ import {
   SettingGroup,
   SettingRow
 } from '@salpland/ui'
-import type { SettingsCommands, SettingsSnapshot } from './contracts'
+import type { Settings } from '../runtime/windows/settings'
 
 const COLOR_MODES = [
   { value: 'system', label: 'System', description: 'Follow your device', icon: 'monitor' },
@@ -16,18 +16,19 @@ const COLOR_MODES = [
 ]
 
 export function ThemeSettings(props: {
-  state: SettingsSnapshot
-  commands: SettingsCommands
+  settings: Settings
   highlighted?: string | null
   query?: string
 }) {
   const [scope, setScope] = createSignal<'global' | 'workspace'>('global')
-  const currentScope = () => (props.state.hasProject ? scope() : 'global')
+  const currentScope = () => (props.settings.hasProject() ? scope() : 'global')
   const selected = (mode: 'light' | 'dark') =>
-    currentScope() === 'global' ? props.state.globalThemes[mode] : props.state.workspaceThemes[mode]
+    currentScope() === 'global'
+      ? props.settings.globalThemes()[mode]
+      : props.settings.workspaceThemes()[mode]
   const label = (key: string | null) =>
     key
-      ? (props.state.themes.find(item => item.key === key)?.label ?? 'Unavailable theme')
+      ? (props.settings.themes().find(item => item.key === key)?.label ?? 'Unavailable theme')
       : 'Built-in Salp theme'
   return (
     <SettingGroup
@@ -48,7 +49,7 @@ export function ThemeSettings(props: {
               value: 'workspace',
               label: 'This project',
               icon: 'folder',
-              disabled: !props.state.hasProject
+              disabled: !props.settings.hasProject()
             }
           ]}
         />
@@ -65,9 +66,9 @@ export function ThemeSettings(props: {
         <ChoiceCards
           ariaLabel="Color mode"
           columns={3}
-          value={props.state.colorMode}
+          value={props.settings.colorMode()}
           options={COLOR_MODES}
-          onValueChange={value => props.commands.colorMode(value)}
+          onValueChange={value => props.settings.setColorMode(value)}
           class="w-full"
         />
       </SettingRow>
@@ -76,10 +77,10 @@ export function ThemeSettings(props: {
           const name = `${mode === 'light' ? 'Light' : 'Dark'} theme`
           const effective = () =>
             selected(mode) ??
-            (currentScope() === 'workspace' ? props.state.globalThemes[mode] : null)
+            (currentScope() === 'workspace' ? props.settings.globalThemes()[mode] : null)
           const unavailable = () =>
             !!effective() &&
-            !props.state.themes.some(item => item.mode === mode && item.key === effective())
+            !props.settings.themes().some(item => item.mode === mode && item.key === effective())
           return (
             <SettingRow
               data-setting={`${mode}-theme`}
@@ -88,18 +89,19 @@ export function ThemeSettings(props: {
               highlighted={props.highlighted === `${mode}-theme`}
               description={
                 currentScope() === 'workspace' && !selected(mode)
-                  ? `Inherits global · ${label(props.state.globalThemes[mode])}`
+                  ? `Inherits global · ${label(props.settings.globalThemes()[mode])}`
                   : `Used when the color mode is ${mode}.`
               }
               modified={!!selected(mode)}
-              onReset={() => props.commands.theme(currentScope(), mode, null)}
+              onReset={() => props.settings.setTheme(currentScope(), mode, null)}
             >
               <div class="flex w-full flex-col gap-2 sm:w-56">
                 <Select
                   ariaLabel={name}
                   value={selected(mode)}
                   clearable
-                  options={props.state.themes
+                  options={props.settings
+                    .themes()
                     .filter(item => item.mode === mode)
                     .map(item => ({
                       value: item.key,
@@ -109,7 +111,7 @@ export function ThemeSettings(props: {
                   placeholder={
                     currentScope() === 'workspace' ? 'Inherit global theme' : 'Built-in Salp theme'
                   }
-                  onValueChange={value => props.commands.theme(currentScope(), mode, value)}
+                  onValueChange={value => props.settings.setTheme(currentScope(), mode, value)}
                 />
                 <Show when={unavailable()}>
                   <Alert

@@ -4,9 +4,8 @@ import { trackLifetimes } from '../../test/lifetimes'
 import { createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { CommandBarDependencies } from './serviceContracts'
-import type { WorkbenchCommandBarSnapshot } from './host'
 import type { FeatureGroupView } from '../../app/shared/featureGroups'
-import { useWorkbenchCommandBar } from './commandBarBridge'
+import { createCommandBar, type CommandBar } from './commandBar'
 import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 
@@ -15,8 +14,8 @@ vi.mock('~/shared/vanillaPacks', () => ({
 }))
 
 /** The rows on show, as a palette would read them. */
-const rows = (test: { bridge: { snapshot(): WorkbenchCommandBarSnapshot } }) => {
-  const { items } = test.bridge.state
+const rows = (test: { bar: CommandBar }) => {
+  const items = test.bar.items()
   return Array.from({ length: items.length }, (_, index) => items.at(index)!)
 }
 
@@ -109,12 +108,12 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
   } satisfies CommandBarDependencies
   const scope = newLifetime()
   const errors = vi.fn()
-  const bridge = scope.run(() => useWorkbenchCommandBar(page, errors))!
+  const bar = scope.run(() => createCommandBar(page, errors))!
   await whenSettled()
   return {
     page,
     scope,
-    bridge,
+    bar,
     runAction,
     replacementOpen,
     openSymbol,
@@ -126,7 +125,7 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
   }
 }
 
-describe('command bar session bridge', () => {
+describe('command bar', () => {
   it('does not build the commands again while it is closed', async () => {
     const test = await fixture({ open: false })
     const title = vi.fn(() => 'Counted')
@@ -134,56 +133,56 @@ describe('command bar session bridge', () => {
     test.featureReady[1](false)
     test.color[1]('#ffffff')
     await whenSettled()
-    void test.bridge.state.items
+    void test.bar.items()
     expect(title).not.toHaveBeenCalled()
-    test.bridge.commands.setCommandOpen(true)
+    test.bar.show('commands')
     await whenSettled()
-    void test.bridge.state.items
+    void test.bar.items()
     expect(title).toHaveBeenCalled()
   })
 
   it('keeps the closed snapshot empty and leaves out how files look, which each row reads by itself', async () => {
     const test = await fixture({ open: false, mode: 'quickOpen' })
-    const closed = test.bridge.state.items
+    const closed = test.bar.items()
     expect(closed).toHaveLength(0)
     expect(test.resolveIcon).not.toHaveBeenCalled()
-    test.bridge.commands.setCommandOpen(true)
+    test.bar.show('quickOpen')
     await whenSettled()
-    const items = test.bridge.state.items
+    const items = test.bar.items()
     expect(items.length).toBe(1000)
     expect(test.resolveIcon).not.toHaveBeenCalled()
-    const { fileIcon } = test.bridge.state
+    const { fileIcon } = test.bar
     expect(fileIcon('BP/entities/0.json').color).toBe('#00aa00')
     test.color[1](() => '#00bb00')
     await whenSettled()
     expect(fileIcon('BP/entities/0.json').color).toBe('#00bb00')
-    expect(test.bridge.state.items).toBe(items)
-    test.bridge.commands.setCommandOpen(false)
+    expect(test.bar.items()).toBe(items)
+    test.bar.close()
     await whenSettled()
-    expect(test.bridge.state.items).toBe(closed)
+    expect(test.bar.items()).toBe(closed)
   })
 
   it('uses the existing resolver for action filtering, symbol prefixes, and server-ranked project symbols', async () => {
     const test = await fixture()
     expect(rows(test).some(item => item.id === 'action:unavailable')).toBe(false)
-    test.bridge.commands.setCommandQuery('save')
+    test.bar.setQuery('save')
     await whenSettled()
     expect(rows(test).map(item => item.id)).toEqual(['action:save'])
     test.page.command.mode = 'quickOpen'
-    test.bridge.commands.setCommandQuery('@ fox')
+    test.bar.setQuery('@ fox')
     await whenSettled()
-    expect(test.bridge.state.scope).toBe('symbols')
+    expect(test.bar.scope()).toBe('symbols')
     expect(rows(test)[0]?.label).toBe('Fox')
     const symbolId = rows(test)[0]!.id
-    test.bridge.commands.selectCommandItem(symbolId)
+    test.bar.select(symbolId)
     expect(test.openSymbol).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Fox', line: 7, column: 3 })
     )
     await whenSettled()
     expect(test.page.command.open).toBe(false)
-    test.bridge.commands.setCommandOpen(true)
+    test.bar.show('quickOpen')
     await whenSettled()
-    test.bridge.commands.setCommandQuery('# query')
+    test.bar.setQuery('# query')
     await whenSettled()
     expect(test.searchSymbols).toHaveBeenCalledWith('query')
     expect(rows(test).map(item => item.label)).toEqual(['Server ranked first', 'Other result'])
@@ -191,39 +190,39 @@ describe('command bar session bridge', () => {
 
   it('loads and opens the selected feature from the feature search', async () => {
     const test = await fixture({ mode: 'quickOpen' })
-    test.bridge.commands.setCommandQuery('. COW')
+    test.bar.setQuery('. COW')
     await whenSettled()
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
-    expect(test.bridge.state.scope).toBe('features')
+    expect(test.bar.scope()).toBe('features')
     expect(rows(test).map(item => item.label)).toEqual(['demo:cow'])
-    test.bridge.commands.selectCommandItem('feature:cow')
+    test.bar.select('feature:cow')
     expect(test.page.command.openFeatureGroup).toHaveBeenCalledWith('feature:cow', 'BP/cow.json')
   })
 
   it('waits for project analysis before discovering features', async () => {
     const test = await fixture({ mode: 'quickOpen' })
     test.featureReady[1](false)
-    test.bridge.commands.setCommandQuery('.')
+    test.bar.setQuery('.')
     await whenSettled()
-    expect(test.bridge.state.loading).toBe(true)
+    expect(test.bar.loading()).toBe(true)
     expect(test.page.command.refreshFeatureGroups).not.toHaveBeenCalled()
     test.featureReady[1](true)
     await whenSettled()
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
     await vi.waitFor(async () => {
       await whenSettled()
-      expect(test.bridge.state.loading).toBe(false)
+      expect(test.bar.loading()).toBe(false)
     })
   })
 
   it('opens a replacement overlay only after the old palette has closed and released focus', async () => {
     const test = await fixture()
-    test.bridge.commands.selectCommandItem('action:settings')
+    test.bar.select('action:settings')
     await whenSettled()
     expect(test.page.command.open).toBe(false)
     expect(test.runAction).not.toHaveBeenCalled()
     expect(test.replacementOpen[0]()).toBe(false)
-    test.bridge.commands.commandBarAfterClose()
+    test.bar.afterClose()
     expect(test.runAction).not.toHaveBeenCalled()
     await whenSettled()
     expect(test.runAction).toHaveBeenCalledExactlyOnceWith('settings')
@@ -231,20 +230,30 @@ describe('command bar session bridge', () => {
     expect(test.replacementOpen[0]()).toBe(true)
   })
 
+  it('runs an action although the palette also reports that it closed', async () => {
+    const test = await fixture()
+    // One turn, as in the palette: the closed state isn't published between the two.
+    test.bar.select('action:settings')
+    test.bar.close()
+    test.bar.afterClose()
+    await whenSettled()
+    expect(test.runAction).toHaveBeenCalledExactlyOnceWith('settings')
+  })
+
   it('drops queued actions when the palette reopens or its session is disposed', async () => {
     const reopened = await fixture()
-    reopened.bridge.commands.selectCommandItem('action:settings')
-    reopened.bridge.commands.commandBarAfterClose()
-    reopened.bridge.commands.setCommandOpen(true)
+    reopened.bar.select('action:settings')
+    reopened.bar.afterClose()
+    reopened.bar.show('commands')
     await whenSettled()
     expect(reopened.runAction).not.toHaveBeenCalled()
     const disposed = await fixture()
-    disposed.bridge.commands.selectCommandItem('action:settings')
-    disposed.bridge.commands.commandBarAfterClose()
+    disposed.bar.select('action:settings')
+    disposed.bar.afterClose()
     disposed.scope.dispose()
     await whenSettled()
     expect(disposed.runAction).not.toHaveBeenCalled()
-    disposed.bridge.commands.setCommandOpen(true)
+    disposed.bar.show('commands')
     await whenSettled()
     expect(disposed.page.command.open).toBe(false)
   })
@@ -272,44 +281,44 @@ it('derives type filters and icons from discovered features and combines toggles
     },
     { ...cow, key: 'feature:pig', label: 'demo:pig' }
   ])
-  test.bridge.commands.setCommandQuery('.')
+  test.bar.setQuery('.')
   await whenSettled()
-  expect(test.bridge.state.featureTypes).toEqual([
+  expect(test.bar.featureTypes()).toEqual([
     { kind: 'entity', label: 'Entities', icon: 'i-mdi-minecraft', selected: false },
     { kind: 'item', label: 'Items', icon: 'i-mdi-sword', selected: false },
     expect.objectContaining({ kind: 'customMachine', label: 'Custom Machines', selected: false })
   ])
   expect(rows(test)[0]?.icon).toBe('i-mdi-minecraft')
-  test.bridge.commands.setCommandFeatureType('item', true)
+  test.bar.setFeatureType('item', true)
   await whenSettled()
   expect(rows(test).map(item => item.id)).toEqual(['feature:item'])
-  test.bridge.commands.selectCommandItem(cow.key)
+  test.bar.select(cow.key)
   expect(test.page.command.openFeatureGroup).not.toHaveBeenCalled()
-  test.bridge.commands.setCommandFeatureType('entity', true)
-  test.bridge.commands.setCommandQuery('. pig')
+  test.bar.setFeatureType('entity', true)
+  test.bar.setQuery('. pig')
   await whenSettled()
   expect(rows(test).map(item => item.id)).toEqual(['feature:pig'])
-  expect(test.bridge.state.featureTypes).toHaveLength(3)
-  test.bridge.commands.setCommandFeatureType('entity', false)
+  expect(test.bar.featureTypes()).toHaveLength(3)
+  test.bar.setFeatureType('entity', false)
   await whenSettled()
   expect(rows(test)).toEqual([])
-  test.bridge.commands.setCommandFeatureType(null, false)
+  test.bar.setFeatureType(null, false)
   await whenSettled()
   expect(rows(test).map(item => item.id)).toEqual(['feature:pig'])
-  test.bridge.commands.setCommandFeatureType('item', true)
-  test.bridge.commands.setCommandOpen(false)
-  test.bridge.commands.setCommandOpen(true)
+  test.bar.setFeatureType('item', true)
+  test.bar.close()
+  test.bar.show('quickOpen')
   await whenSettled()
-  test.bridge.commands.setCommandQuery('.')
+  test.bar.setQuery('.')
   await whenSettled()
-  expect(test.bridge.state.items).toHaveLength(4)
+  expect(test.bar.items()).toHaveLength(4)
 })
 
 it('ignores unavailable type selections when the discovered feature catalog changes', async () => {
   const test = await fixture({ mode: 'quickOpen' })
-  test.bridge.commands.setCommandQuery('.')
+  test.bar.setQuery('.')
   await whenSettled()
-  test.bridge.commands.setCommandFeatureType('entity', true)
+  test.bar.setFeatureType('entity', true)
   await whenSettled()
   const cow = test.page.command.featureGroups[0]!
   test.featureGroups[1]([
@@ -322,13 +331,13 @@ it('ignores unavailable type selections when the discovered feature catalog chan
     }
   ])
   await whenSettled()
-  expect(test.bridge.state.featureTypes).toEqual([
+  expect(test.bar.featureTypes()).toEqual([
     expect.objectContaining({ kind: 'customMachine', selected: false })
   ])
   expect(rows(test).map(item => item.id)).toEqual(['feature:custom'])
-  test.bridge.commands.setCommandFeatureType('customMachine', true)
+  test.bar.setFeatureType('customMachine', true)
   await whenSettled()
-  expect(test.bridge.state.featureTypes?.[0]?.selected).toBe(true)
+  expect(test.bar.featureTypes()[0]?.selected).toBe(true)
 })
 
 it('searches only the vanilla release the service selects', async () => {
@@ -338,7 +347,7 @@ it('searches only the vanilla release the service selects', async () => {
     files: [{ path: 'behavior_pack/entities/bee.json', size: 1 }]
   } as never)
   const test = await fixture({ mode: 'quickOpen' })
-  test.bridge.commands.setCommandFileSource('vanilla')
+  test.bar.setFileSource('vanilla')
   await whenSettled()
   expect(vanillaPacks.installedCatalog).toHaveBeenCalledTimes(1)
   expect(JSON.stringify(rows(test))).toContain(
@@ -350,10 +359,10 @@ it('retires the project symbol search when switching to document symbols', async
   const test = await fixture({ mode: 'quickOpen' })
   const stop = vi.fn()
   test.searchSymbols.mockReturnValue(stop)
-  test.bridge.commands.setCommandQuery('#zombie')
+  test.bar.setQuery('#zombie')
   await whenSettled()
   expect(test.searchSymbols).toHaveBeenCalledWith('zombie')
-  test.bridge.commands.setCommandQuery('@')
+  test.bar.setQuery('@')
   await whenSettled()
   expect(stop).toHaveBeenCalledOnce()
 })

@@ -219,9 +219,9 @@ describe('the Solid shell around canonical workbench owners', () => {
   it('does not build the hidden library behind a restoring workspace', () => {
     const { host } = mountedShell()
     const library = vi.fn(() => null)
-    host.getWindowServices = () =>
+    host.getWindows = () =>
       ({
-        get library() {
+        get page() {
           return library()
         }
       }) as never

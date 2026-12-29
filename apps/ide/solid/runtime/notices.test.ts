@@ -2,7 +2,8 @@ import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { describe, expect, it, vi } from 'vitest'
-import { useWorkbenchNotices } from './noticeBridge'
+import { whenSettled } from '~/runtime/settled'
+import { createNotices } from './notices'
 import type { NoticeDependencies } from './serviceContracts'
 
 function fixture() {
@@ -13,20 +14,15 @@ function fixture() {
   const choices = createSignal([
     { path: '__opened__/one', label: 'one.json', displayPath: '/tmp/one.json' }
   ])
-  let acceptedRevision = 1
   const [resourceRevision, publishRevision] = createSignal(1)
   const resource = {
     revision: {
       get value() {
         return resourceRevision()
       }
-    },
-    snapshot: () => ({ revision: acceptedRevision })
+    }
   }
-  const revise = () => {
-    acceptedRevision++
-    publishRevision(acceptedRevision)
-  }
+  const revise = () => publishRevision(revision => revision + 1)
   const recovery = {
     retainedPaths,
     conflictPaths: conflictPaths[0],
@@ -51,65 +47,66 @@ function fixture() {
     editor: {
       documents: {
         activationRevision: () => 1,
-        controller: { revision: 1 },
         resources: { forPath: () => [resource] }
       }
     }
   } as unknown as NoticeDependencies
   const scope = createLifetime()
   const report = vi.fn()
-  const bridge = scope.run(() => useWorkbenchNotices(page, report))!
-  return { bridge, scope, project, recovery, conflicts, resource, report, revise }
+  const notices = scope.run(() => createNotices(page, report))!
+  return { notices, scope, project, recovery, conflicts, report, revise }
 }
-describe('canonical notice bridge', () => {
-  it('preserves unavailable disk choices and admits each semantic action only once while pending', async () => {
+
+describe('workspace notices', () => {
+  it('runs one decision at a time', async () => {
     const f = fixture()
-    const revision = f.bridge.state.revision
-    await f.bridge.run({ revision, kind: 'recovery', path: 'file.json', useDisk: true })
-    expect(f.recovery.resolveConflict).not.toHaveBeenCalled()
-    let finish!: () => void
-    f.recovery.retry.mockReturnValue(
-      new Promise<void>(resolve => {
-        finish = resolve
-      })
-    )
-    const pending = f.bridge.run({ revision, kind: 'retry' })
-    await f.bridge.run({ revision, kind: 'download' })
-    expect(f.recovery.retry).toHaveBeenCalledOnce()
+    const retry = Promise.withResolvers<void>()
+    f.recovery.retry.mockReturnValue(retry.promise)
+    const running = f.notices.recovery.retry()
+    await whenSettled()
+    expect(f.notices.recovery.busy()).toBe(true)
+    expect(f.notices.files.busy()).toBe(true)
+    await f.notices.recovery.download()
     expect(f.recovery.download).not.toHaveBeenCalled()
-    finish()
-    await pending
-    await f.bridge.run({ revision, kind: 'recovery', path: 'file.json', useDisk: false })
+    retry.resolve()
+    await running
+    await whenSettled()
+    expect(f.notices.recovery.busy()).toBe(false)
+    await f.notices.recovery.resolve('file.json', false)
     expect(f.recovery.resolveConflict).toHaveBeenCalledExactlyOnceWith('file.json', false)
     f.scope.dispose()
   })
-  it('rejects project replacement, changed resource revision and disposed confirmations', async () => {
+
+  it('voids earlier decisions when the project or a named file changes', async () => {
     const f = fixture()
-    const old = f.bridge.state.revision
-    f.project.select(() => ({ id: 'two' }))
-    await f.bridge.run({ revision: old, kind: 'discard' })
-    expect(f.recovery.discardRetained).not.toHaveBeenCalled()
-    const current = f.bridge.state.revision
+    const first = f.notices.revision()
     f.revise()
-    await f.bridge.run({ revision: current, kind: 'file', path: '__opened__/one', useDisk: true })
-    expect(f.conflicts.resolve).not.toHaveBeenCalled()
-    const last = f.bridge.state.revision
+    await whenSettled()
+    const second = f.notices.revision()
+    expect(second).not.toBe(first)
+    const retry = Promise.withResolvers<void>()
+    f.recovery.retry.mockReturnValueOnce(retry.promise)
+    const running = f.notices.recovery.retry()
+    f.project.select(() => ({ id: 'two' }))
+    await whenSettled()
+    expect(f.notices.revision()).not.toBe(second)
+    // The next project neither waits for that decision nor hears that it failed.
+    expect(f.notices.recovery.busy()).toBe(false)
+    retry.reject(new Error('Too late'))
+    await running
+    expect(f.report).not.toHaveBeenCalled()
     f.scope.dispose()
-    await f.bridge.run({ revision: last, kind: 'discard' })
+    await f.notices.recovery.discard()
     expect(f.recovery.discardRetained).not.toHaveBeenCalled()
   })
-  it('delegates opened-file conflicts independently and preserves errors for retry', async () => {
+
+  it('reports a failed decision and takes it again', async () => {
     const f = fixture()
     f.conflicts.resolve.mockRejectedValueOnce(new Error('Read failed'))
-    const action = {
-      revision: f.bridge.state.revision,
-      kind: 'file' as const,
-      path: '__opened__/one',
-      useDisk: false
-    }
-    await f.bridge.run(action)
+    await f.notices.files.resolve('__opened__/one', false)
     expect(f.report).toHaveBeenCalledWith(expect.objectContaining({ message: 'Read failed' }))
-    await f.bridge.run(action)
+    await whenSettled()
+    await f.notices.files.resolve('__opened__/one', false)
     expect(f.conflicts.resolve).toHaveBeenCalledTimes(2)
     expect(f.recovery.resolveConflict).not.toHaveBeenCalled()
     f.scope.dispose()

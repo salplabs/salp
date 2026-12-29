@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createNativeUpdater } from '~/composables/useNativeUpdate'
 import { createTaskProgress } from '~/shared/taskProgress'
 import { createToastQueue } from '~/composables/useToast'
-import { useNativeNotifications } from './notificationBridge'
+import { createNotifications } from './notifications'
 import { NativeNotifications } from '../notifications/NativeNotifications'
 
 const cleanups: Array<() => void> = []
@@ -26,8 +26,8 @@ function fixture() {
   const queue = createToastQueue()
   const remove = vi.spyOn(queue, 'remove')
   const scope = createLifetime()
-  const model = scope.run(() => useNativeNotifications(queue, vi.fn()))!
-  const view = render(() => <NativeNotifications model={model} />)
+  const model = scope.run(() => createNotifications(queue, vi.fn()))!
+  const view = render(() => <NativeNotifications notifications={model} />)
   cleanups.push(
     () => scope.dispose(),
     () => view.unmount()
@@ -137,20 +137,20 @@ describe('one canonical notification queue with native presentation', () => {
     expect(toasts()).toEqual([item])
     expect(item.textContent).toContain('Updated detail')
     expect(screen.getByRole('button', { name: 'Restart' })).toBe(button)
-    f.model.commands.action('language', '0:Stale')
+    f.model.action('language', '0:Stale')
     expect(restart).not.toHaveBeenCalled()
     fireEvent.click(button)
-    f.model.commands.action('language', '0:Restart')
+    f.model.action('language', '0:Restart')
     expect(restart).toHaveBeenCalledOnce()
     flush()
     expect(restart).toHaveBeenCalledOnce()
     expect(f.remove).toHaveBeenCalledExactlyOnceWith('language')
-    f.model.commands.action('language', '0:Restart')
+    f.model.action('language', '0:Restart')
     expect(restart).toHaveBeenCalledOnce()
   })
   it('routes native toast API writes through the same canonical queue and preserves semantic tone', async () => {
     const f = fixture()
-    const id = f.model.commands.add({
+    const id = f.model.add({
       title: 'Native editor error',
       description: 'Try again',
       tone: 'danger',
@@ -160,15 +160,15 @@ describe('one canonical notification queue with native presentation', () => {
     expect(f.queue.toasts()).toHaveLength(1)
     expect(f.queue.toasts()[0]?.color).toBe('error')
     expect(toasts().map(toast => toast.dataset.type)).toEqual(['error'])
-    f.model.commands.dismiss(id)
+    f.model.dismiss(id)
     await vi.waitFor(() => expect(toasts()).toEqual([]))
   })
 })
 
 it('can dismiss a just-added native notification before UI publication', () => {
   const f = fixture()
-  const id = f.model.commands.add({ title: 'Already handled', duration: 0 })
-  f.model.commands.dismiss(id)
+  const id = f.model.add({ title: 'Already handled', duration: 0 })
+  f.model.dismiss(id)
   expect(f.queue.snapshot()).toEqual([])
   flush()
   expect(toasts()).toEqual([])
