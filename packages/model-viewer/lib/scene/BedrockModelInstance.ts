@@ -97,6 +97,31 @@ function finiteColumn(data: Float32Array) {
   return true
 }
 
+// Compiler patches update the corresponding box records in lockstep. A
+// caller writing a vertex or index directly makes that proof invalid even
+// if a material change rebuilds the mesh from the same compiler columns.
+class ModelColumn extends BufferAttribute {
+  constructor(
+    array: BufferAttribute['array'],
+    size: number,
+    private readonly uv: ModelUvs
+  ) {
+    super(array, size)
+  }
+  override set needsUpdate(value: boolean) {
+    if (value) this.uv.source.axisBoxes = false
+    super.needsUpdate = value
+  }
+  commit() {
+    super.needsUpdate = true
+  }
+}
+
+function commitColumn(attribute: BufferAttribute) {
+  if (attribute instanceof ModelColumn) attribute.commit()
+  else attribute.needsUpdate = true
+}
+
 /** Retain a sorted disjoint union until Pyrosome consumes the next upload. */
 function appendUpdateRange(attribute: BufferAttribute, start: number, count: number) {
   const ranges = attribute.updateRanges
@@ -354,7 +379,7 @@ export class BedrockModelInstance {
       if (index) {
         index.array = ranges.indices
         index.clearUpdateRanges()
-        index.needsUpdate = true
+        commitColumn(index)
       }
     }
     if (result !== 'none') this.applyRanges()
@@ -445,15 +470,24 @@ export class BedrockModelInstance {
       const uvAttribute = sharedGeometry.getAttribute('uv') as ModelUvs
       // Stable attribute identities keep GPU allocations. The compiler owns the only
       // CPU copy, including after a same-topology replacement.
-      if (sharedGeometry.index && this.ranges) sharedGeometry.index.array = this.ranges.indices
+      if (sharedGeometry.index && this.ranges) {
+        const index = sharedGeometry.index
+        index.array = this.ranges.indices
+        if (index.version && index.array === compiled.indices) {
+          index.clearUpdateRanges()
+          commitColumn(index)
+        }
+      }
       position.array = compiled.positions
       normal.array = compiled.normals
-      ;(sharedGeometry.getAttribute('rigBone') as BufferAttribute).array = compiled.boneIndices
+      const bones = sharedGeometry.getAttribute('rigBone')
+      bones.array = compiled.boneIndices
+      if (bones.version) commitColumn(bones)
       uvAttribute.update(compiled, 0, compiled.uvs.length)
       for (const attribute of [position, normal, uvAttribute]) {
         attribute.clearUpdateRanges()
         attribute.addUpdateRange(0, attribute.count * attribute.itemSize)
-        attribute.needsUpdate = true
+        commitColumn(attribute)
       }
     }
     if (this.geometry) {
@@ -542,9 +576,9 @@ export class BedrockModelInstance {
       }
     }
     this.geometryBounds.bounds(this.compiled.bounds)
-    if (position?.updateRanges.length) position.needsUpdate = true
-    if (normal?.updateRanges.length) normal.needsUpdate = true
-    if (uv?.updateRanges.length) uv.needsUpdate = true
+    if (position?.updateRanges.length) commitColumn(position)
+    if (normal?.updateRanges.length) commitColumn(normal)
+    if (uv?.updateRanges.length) commitColumn(uv)
     if (this.geometry) {
       this.geometry.boundingBox = null
       this.geometry.boundingSphere = null
@@ -834,10 +868,11 @@ export class BedrockModelInstance {
   /** Build the one geometry and mesh, reusing `mesh` across topology rebuilds. */
   private buildMesh(mesh: RigidMesh | null) {
     const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
-    geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
-    geometry.setAttribute('uv', new ModelUvs(this.compiled))
-    geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
+    const uv = new ModelUvs(this.compiled)
+    geometry.setAttribute('position', new ModelColumn(this.compiled.positions, 3, uv))
+    geometry.setAttribute('normal', new ModelColumn(this.compiled.normals, 3, uv))
+    geometry.setAttribute('uv', uv)
+    geometry.setAttribute('rigBone', new ModelColumn(this.compiled.boneIndices, 1, uv))
     // Same-topology edits replace `compiled` without rebuilding the ranges;
     // the resolver must see the current one (its UVs decide translucency).
     const ranges = new MaterialRanges<Material>(
@@ -845,7 +880,7 @@ export class BedrockModelInstance {
       face => this.resolver(this.materialInstance(face), face, this.compiled),
       this.bindByDirection
     )
-    geometry.setIndex(new BufferAttribute(ranges.indices, 1))
+    geometry.setIndex(new ModelColumn(ranges.indices, 1, uv))
     this.geometry = geometry
     this.ranges = ranges
     this.mesh = mesh ?? new RigidMesh(geometry, [], this.rig!)

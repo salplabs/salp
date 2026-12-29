@@ -1,8 +1,13 @@
 import type { Text } from '../text/text'
 
-export interface Change {
+/** Mapping positions needs only the length of the inserted text. */
+export interface ChangeRange {
   readonly from: number
   readonly to: number
+  readonly insert: Pick<Text, 'length'>
+}
+
+export interface Change extends ChangeRange {
   readonly insert: Text
 }
 
@@ -42,10 +47,24 @@ export function invertChanges(before: Text, changes: Changes): Changes {
  * Where a position ends up. At an insertion, `side` keeps it before (-1) or moves it after (1)
  * the new text.
  */
-export function mapPosition(position: number, changes: Changes, side: -1 | 1): number {
-  let shift = 0
+export function mapPosition(
+  position: number,
+  changes: readonly ChangeRange[],
+  side: -1 | 1
+): number {
+  return mapPositionFrom(position, changes, side, 0, 0)
+}
+
+/** Map from the first change still in range, with earlier changes already counted. */
+export function mapPositionFrom(
+  position: number,
+  changes: readonly ChangeRange[],
+  side: -1 | 1,
+  index: number,
+  shift: number
+): number {
   // Runs for every mark near an edit, too rarely for an iterator to be optimized away.
-  for (let index = 0; index < changes.length; index++) {
+  for (; index < changes.length; index++) {
     const { from, to, insert } = changes[index]!
     if (from > position || (from === position && to > from)) break
     if (to > position || (to === position && side < 0))

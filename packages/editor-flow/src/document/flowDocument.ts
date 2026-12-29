@@ -64,14 +64,16 @@ const EVENTS = 0
 const GROUPS = 1
 
 /**
- * Numbers per reference: its node and row, the name times two plus what it is, how it looks, the
+ * Numbers per reference: its node, row with style in the low two bits, name with kind, previous mention,
  * entry relative to that of the node, the wire, and the next ones of the same node and name.
  */
 const REFERENCE = 8
 const NODE = 0
-const ROW_INDEX = 1
+const ROW_STYLE = 1
+/** A larger style would overwrite the row index. */
+type ReferenceStyle = 0 | 1 | 2 | 3
 const NAME = 2
-const STYLE = 3
+const PREVIOUS_OF_NAME = 3
 const ENTRY = 4
 const WIRE = 5
 const NEXT_OF_NODE = 6
@@ -649,7 +651,7 @@ export class FlowDocument {
     return list === NONE ? entry : list
   }
 
-  private mentionGroup(node: number, row: number, entry: number, style: number): void {
+  private mentionGroup(node: number, row: number, entry: number, style: ReferenceStyle): void {
     const name = this.tape.string(entry)
     if (name !== null)
       this.mention(node, row, this.graph.strings.id(name) * 2 + GROUPS, style, entry)
@@ -895,7 +897,7 @@ export class FlowDocument {
     node: number,
     row: number,
     name: number,
-    style: number,
+    style: ReferenceStyle,
     entry: number
   ): number {
     const reference = this.freeReferences.pop() ?? this.referenceEnd++
@@ -904,9 +906,8 @@ export class FlowDocument {
       this.references = grown(this.references, at + REFERENCE, 0)
     const { references } = this
     references[at + NODE] = node
-    references[at + ROW_INDEX] = row
+    references[at + ROW_STYLE] = (row << 2) | style
     references[at + NAME] = name
-    references[at + STYLE] = style
     references[at + ENTRY] = entry - this.graph.tag[node]!
     references[at + WIRE] = PENDING
     references[at + NEXT_OF_NODE] = this.referenceOf(node)
@@ -914,10 +915,18 @@ export class FlowDocument {
     return reference
   }
 
-  private mention(node: number, row: number, name: number, style: number, entry: number): void {
+  private mention(
+    node: number,
+    row: number,
+    name: number,
+    style: ReferenceStyle,
+    entry: number
+  ): void {
     const reference = this.addReference(node, row, name, style, entry)
     this.fitName(name)
-    this.references[reference * REFERENCE + NEXT_OF_NAME] = this.firstMention[name]!
+    const head = this.firstMention[name]!
+    this.references[reference * REFERENCE + NEXT_OF_NAME] = head
+    if (head !== NONE) this.references[head * REFERENCE + PREVIOUS_OF_NAME] = reference
     this.firstMention[name] = reference
   }
 
@@ -929,13 +938,12 @@ export class FlowDocument {
       this.unwire(reference)
       const name = references[at + NAME]!
       if (name !== NONE) {
-        if (this.firstMention[name] === reference)
-          this.firstMention[name] = references[at + NEXT_OF_NAME]!
+        const next = references[at + NEXT_OF_NAME]!
+        if (this.firstMention[name] === reference) this.firstMention[name] = next
         else {
-          let other = this.firstMention[name]!
-          while (references[other * REFERENCE + NEXT_OF_NAME] !== reference)
-            other = references[other * REFERENCE + NEXT_OF_NAME]!
-          references[other * REFERENCE + NEXT_OF_NAME] = references[at + NEXT_OF_NAME]!
+          const previous = references[at + PREVIOUS_OF_NAME]!
+          references[previous * REFERENCE + NEXT_OF_NAME] = next
+          if (next !== NONE) references[next * REFERENCE + PREVIOUS_OF_NAME] = previous
         }
       }
       this.freeReferences.push(reference)
@@ -947,13 +955,15 @@ export class FlowDocument {
   private wire(reference: number): void {
     const { references, graph } = this
     const at = reference * REFERENCE
-    const from = rightPin(graph.firstRow[references[at + NODE]!]! + references[at + ROW_INDEX]!)
+    const rowStyle = references[at + ROW_STYLE]!
+    const from = rightPin(graph.firstRow[references[at + NODE]!]! + (rowStyle >>> 2))
+    const style = rowStyle & 3
     const name = references[at + NAME]!
     let to: number
     if (name === NONE) {
       // Until it is wired, a reference to steps has their card in the place of the wire.
       to = references[at + WIRE]!
-      if (references[at + STYLE] !== CONTINUES) return
+      if (style !== CONTINUES) return
     } else {
       to = this.target[name]!
       if (to === NONE) {
@@ -961,7 +971,7 @@ export class FlowDocument {
         return
       }
     }
-    const wire = graph.connect(from, leftPin(graph.firstRow[to]!), references[at + STYLE]!)
+    const wire = graph.connect(from, leftPin(graph.firstRow[to]!), style)
     graph.wireTag[wire] = reference
     references[at + WIRE] = wire
   }
@@ -1179,13 +1189,36 @@ export class FlowDocument {
       this.arrange()
       return
     }
+    // Include cards still waiting for a place: startOf and putNear see them too.
+    const { box } = graph
+    let lowest = 0
+    if (rest.length > 1 && !nextPlace) {
+      for (let at = 0; at < graph.nodeCount; at++) {
+        const node = graph.order[at]!
+        if (graph.parent[node] === NONE)
+          lowest = Math.max(lowest, box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP)
+      }
+    }
+    let last = NONE
     for (const node of rest) {
       const owner = this.ownerOf(node)
       if (owner !== NONE && graph.isLive(owner)) {
         const at = owner * 4
         this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
       } else if (nextPlace) this.putNear(node, nextPlace.x, nextPlace.y)
-      else this.putNear(node, ...this.startOf(node))
+      else {
+        // A unique lowest card of this kind wins startOf and leaves no obstacles below.
+        if (
+          last !== NONE &&
+          last !== node &&
+          kindOf(graph.look[last * 2]!) === kindOf(graph.look[node * 2]!)
+        )
+          this.putNear(node, box[last * 4]!, lowest, true)
+        else this.putNear(node, ...this.startOf(node))
+      }
+      const bottom = box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP
+      last = bottom > lowest && this.pointers.has(node) ? node : NONE
+      lowest = Math.max(lowest, bottom)
     }
     if (rest.length) this.nextPlace = null
   }
@@ -1211,13 +1244,13 @@ export class FlowDocument {
   }
 
   /** Moves a card down until it covers nothing. */
-  private putNear(node: number, x: number, y: number): void {
+  private putNear(node: number, x: number, y: number, isFree = false): void {
     const { graph } = this
     const { box, order } = graph
     const width = box[node * 4 + 2]!
     const height = Math.max(box[node * 4 + 3]!, FRAME_HEADER)
     x = Math.round(x / 20) * 20
-    for (let isFree = false; !isFree;) {
+    while (!isFree) {
       isFree = true
       for (let at = 0; at < graph.nodeCount; at++) {
         const other = order[at]! * 4

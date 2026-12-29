@@ -157,6 +157,55 @@ it('promotes compact data to indexed geometry on material splits and exposed UV 
   }
 })
 
+it.each(['position', 'normal', 'index', 'rigBone'] as const)(
+  'honors direct %s edits even across compiler patches and material rebuilds',
+  name => {
+    const source = boxes(0)
+    source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+    const instance = new BedrockModelInstance(source, resolve)
+    const mesh = instance.renderMeshes[0]!
+    const list = new EntityDrawList(true)
+    const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+    const original = draw()
+    expect(original.boxes).toBeDefined()
+    const column = name === 'index' ? mesh.geometry.index! : mesh.geometry.getAttribute(name)
+    column.array[0] = 1
+    column.needsUpdate = true
+    const edited = draw()
+    expect(edited.boxes).toBeUndefined()
+    expect(edited).not.toBe(original)
+    source.bones![0]!.cubes![1]!.origin = [9, 0, 0]
+    instance.updateGeometry(source, [{ kind: 'cube-geometry', bone: 'a', cube: 1 }])
+    expect(draw()).toBe(edited)
+    const data = {
+      position: edited.positions,
+      normal: edited.normals,
+      index: edited.indices,
+      rigBone: edited.bones
+    }
+    expect(data[name]).toBe(column.array)
+    expect(data[name][0]).toBe(1)
+    instance.setMaterialResolver(resolve)
+    expect(draw().boxes).toBeUndefined()
+  }
+)
+
+it('keeps compiler-owned position and normal revisions packed', () => {
+  const source = boxes(0)
+  source.bones![0]!.cubes!.push(...boxes(16).bones![0]!.cubes!)
+  const instance = new BedrockModelInstance(source, resolve)
+  const mesh = instance.renderMeshes[0]!
+  const list = new EntityDrawList(true)
+  const draw = () => list.collect(mesh, new Float32Array(16))[0]!.mesh
+  const packed = draw().boxes!
+  for (const sparse of [true, false]) {
+    source.bones![0]!.cubes![0]!.origin = [sparse ? 4 : 7, 0, 0]
+    instance.updateGeometry(source, sparse ? [{ kind: 'cube-geometry', bone: 'a', cube: 0 }] : [])
+    expect(draw().boxes).toBe(packed)
+    expect(packed[0]).toBe(instance.data.positions[6])
+  }
+})
+
 it('withholds the box proof if a finite authored coordinate overflows the device column', () => {
   const source = boxes(0)
   source.bones![0]!.cubes![0]!.origin![0] = 1e40

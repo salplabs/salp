@@ -1,7 +1,6 @@
 import {
   mapPosition,
-  type Change,
-  type Changes,
+  type ChangeRange,
   type EditorDocument,
   type MarkSet,
   type Text,
@@ -18,6 +17,20 @@ const MOST_TEXTS = 8
 /** An edit in many places is sent as one, unless that repeats more text than this per place. */
 const TEXT_PER_CHANGE = 128
 const FEW_CHANGES = 16
+/** Even escaped as six JSON bytes per UTF-16 unit, this costs less than another range. */
+const MAX_GAP = 12
+
+/** Mutable so that an expired log entry can serve the next edit. */
+class Mapping implements ChangeRange {
+  from = 0
+  to = 0
+  length = 0
+
+  // Expose insert.length without a second object per cursor.
+  get insert() {
+    return this
+  }
+}
 
 /** A text that the server was asked about. */
 export interface Snapshot {
@@ -36,7 +49,7 @@ export class OpenDocument {
   /** Where the text of the last pending change ends, if typing on can extend it, or -1. */
   private typedTo = -1
   /** The last edits. The newest leads to the current version. */
-  private log: Changes[] = []
+  private log: Mapping[][] = []
   /** The texts that the server has, and may still say something about by itself. */
   private sent: Snapshot[] = []
   private readonly unsubscribe: () => void
@@ -57,7 +70,10 @@ export class OpenDocument {
 
   /** The text of a version that the server knew, or else null. Older ones are forgotten. */
   takeSent(version: number | undefined): Snapshot | null {
-    const index = version === undefined ? this.sent.length - 1 : this.indexOfSent(version)
+    const index =
+      version === undefined
+        ? this.sent.length - 1
+        : this.sent.findIndex(snapshot => snapshot.version === version)
     if (index < 0) return null
     this.sent.splice(0, index)
     return this.sent[0]!
@@ -117,10 +133,6 @@ export class OpenDocument {
     this.sent = []
   }
 
-  private indexOfSent(version: number): number {
-    return this.sent.findIndex(snapshot => snapshot.version === version)
-  }
-
   private firstSince(version: number): number {
     return Math.max(0, this.log.length - this.document.version + version)
   }
@@ -128,37 +140,40 @@ export class OpenDocument {
   private readonly updated = (update: Update): void => {
     const { before, after, changes } = update
     if (!changes.length || !this.owner.connection.isReady) return
-    this.log.push(changes)
-    if (this.log.length > LONGEST_LOG) this.log.shift()
+    // Keep the mapping after the sent text expires, without retaining its chunks.
+    const ranges = this.log.length === LONGEST_LOG ? this.log.shift()! : []
+    ranges.length = changes.length
+    for (let i = 0; i < changes.length; i++) {
+      const { from, to, insert } = changes[i]!
+      const range = (ranges[i] ??= new Mapping())
+      range.from = from
+      range.to = to
+      range.length = insert.length
+    }
+    this.log.push(ranges)
     if (!this.pending.length) this.owner.changed(this)
 
-    const first = changes[0]!
-    if (changes.length > 1) {
-      this.typedTo = -1
-      const last = changes.at(-1)!
-      if (changes.length > FEW_CHANGES && last.to - first.from < changes.length * TEXT_PER_CHANGE) {
-        const to = last.to + after.length - before.length
-        this.push(before, first.from, last.to, after.slice(first.from, to))
-      }
-      // From the last to the first, so that each is where it was before the edit.
-      else
-        for (let index = changes.length - 1; index >= 0; index--)
-          this.pushChange(before, changes[index]!)
-      return
+    const count = changes.length
+    const many = count > FEW_CHANGES
+    let end = count - 1
+    const last = changes[end]!.to
+    const dense = many && last - changes[0]!.from < count * TEXT_PER_CHANGE
+    let shift = after.length - before.length
+    // Send right to left in before coordinates. Subtract each edit's delta to
+    // find the corresponding boundaries in after.
+    let until = last + shift
+    for (let i = dense ? 0 : end; i >= 0; i--) {
+      const { from, to: stop, insert } = changes[i]!
+      shift = dense ? 0 : shift + stop - from - insert.length
+      if (many && i && from - changes[i - 1]!.to <= MAX_GAP) continue
+      const { to } = changes[end]!
+      const text = i === end ? insert.toString() : after.slice(from + shift, until)
+      if (count === 1 && from === to && from === this.typedTo) this.pending.at(-1)!.text += text
+      else this.push(before, from, to, text)
+      this.typedTo = count === 1 ? from + text.length : -1
+      end = i - 1
+      if (i) until = changes[end]!.to + shift
     }
-    const isTyped = first.from === first.to
-    if (isTyped && first.from === this.typedTo) {
-      const last = this.pending.at(-1)!
-      this.pending[this.pending.length - 1] = {
-        ...last,
-        text: last.text + first.insert.toString()
-      }
-    } else this.pushChange(before, first)
-    this.typedTo = first.from + first.insert.length
-  }
-
-  private pushChange(before: Text, { from, to, insert }: Change): void {
-    this.push(before, from, to, insert.toString())
   }
 
   private push(before: Text, from: number, to: number, text: string): void {

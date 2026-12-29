@@ -4341,6 +4341,36 @@ describe('ParticleRuntime', () => {
     runtime.dispose()
   })
 
+  it('preserves signed zero in otherwise uniform billboard attributes', async () => {
+    const runtime = new ParticleRuntime()
+    const instance = await runtime.loadEffect({
+      path: 'signed-zero.json',
+      source: {
+        particle_effect: {
+          components: { 'minecraft:emitter_rate_manual': { max_particles: 32 } }
+        }
+      }
+    })
+    instance.emit(32)
+    const batch = instance.billboardBatch!
+    expect(batch.centersOnly).toBe(true)
+    for (const name of ['size', 'color', 'worldQuaternion'] as const) {
+      for (const particle of instance.particles) particle[name].x = 0
+      instance.particles[15]![name].x = -0
+      instance.emit(0)
+      expect(batch.centersOnly).toBe(false)
+      const lane = { size: 7, color: 9, worldQuaternion: 3 }[name]
+      expect(batch.stream[15 * 17 + lane]).toBe(-0)
+      instance.particles[15]![name].x = 0
+      instance.emit(0)
+      expect(batch.centersOnly).toBe(true)
+    }
+    for (const particle of instance.particles) particle.color.x = NaN
+    instance.emit(0)
+    expect(batch.centersOnly).toBe(false)
+    runtime.dispose()
+  })
+
   it('hides released pooled instances before reusing their arena slot', async () => {
     const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({

@@ -1,5 +1,5 @@
 import { empty, grow } from '../buffers'
-import { mapPosition, type Changes } from '../model/changes'
+import { mapPositionFrom, type ChangeRange } from '../model/changes'
 
 /** Marks per chunk. An edit rewrites the marks of one chunk and moves the others as a whole. */
 const CHUNK = 256
@@ -215,7 +215,7 @@ export class MarkSet {
   }
 
   /** Moves the marks along with the text. Marks whose text was deleted disappear. */
-  apply(changes: Changes): void {
+  apply(changes: readonly ChangeRange[]): void {
     if (!this.#total || !changes.length) return
     const { base, reach } = this
     let chunk = this.chunkFrom(changes[0]!.from - this.#longestReach)
@@ -297,14 +297,11 @@ export class MarkSet {
     this.#shiftedFrom = to
   }
 
-  #rewrite(chunk: number, changes: Changes, first: number, shift: number): void {
+  #rewrite(chunk: number, changes: readonly ChangeRange[], first: number, shift: number): void {
     const { marks, base } = this
     const oldBase = base[chunk]!
-    // Only the changes that reach the chunk matter, but there may be many.
-    const last = oldBase + this.reach[chunk]!
-    let end = first
-    while (end < changes.length && changes[end]!.from <= last) end++
-    const near = first === 0 && end === changes.length ? changes : changes.slice(first, end)
+    let next = first
+    let offset = shift
     const begin = chunk * CHUNK * FIELDS
     const count = this.counts[chunk]!
     const endSide = this.#grows ? 1 : -1
@@ -314,9 +311,15 @@ export class MarkSet {
     for (let at = begin; at < begin + count * FIELDS; at += FIELDS) {
       const from = oldBase + marks[at]!
       const to = oldBase + marks[at + 1]!
-      const start = mapPosition(from, near, 1) + shift
-      const stop = to === from ? start : mapPosition(to, near, endSide) + shift
-      if (stop <= start && (to > from || isDeleted(from, near))) continue
+      // Starts are sorted. Ends can go backwards, so only advance past edits up to the start.
+      while (next < changes.length && changes[next]!.to <= from) {
+        const edit = changes[next++]!
+        offset += edit.insert.length - (edit.to - edit.from)
+      }
+      const start = mapPositionFrom(from, changes, 1, next, offset)
+      const stop = to === from ? start : mapPositionFrom(to, changes, endSide, next, offset)
+      if (to === from ? next < changes.length && changes[next]!.from < from : stop <= start)
+        continue
       if (newBase < 0) newBase = start
       marks[kept] = start - newBase
       marks[kept + 1] = stop - newBase
@@ -330,15 +333,8 @@ export class MarkSet {
     this.reach[chunk] = reach
     if (reach > this.#longestReach) this.#longestReach = reach
     // An empty chunk still has to be in order.
-    base[chunk] = newBase < 0 ? mapPosition(oldBase, near, 1) + shift : newBase
+    base[chunk] = newBase < 0 ? mapPositionFrom(oldBase, changes, 1, first, shift) : newBase
   }
-}
-
-/** Whether a position lies within deleted text. */
-function isDeleted(position: number, changes: Changes): boolean {
-  for (let index = 0; index < changes.length; index++)
-    if (changes[index]!.from < position && position < changes[index]!.to) return true
-  return false
 }
 
 /** How many marks start before a position. Not a method, so that only those who count load it. */
