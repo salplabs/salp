@@ -61,7 +61,7 @@ export class TransformerFile {
 
   /** What the comment says, as it is in the file. */
   get comment(): string {
-    const { comment } = this.state.now ?? {}
+    const { comment } = this.state.value ?? {}
     return comment ? this.form.document.text.slice(comment.start + 2, comment.end - 2) : ''
   }
 

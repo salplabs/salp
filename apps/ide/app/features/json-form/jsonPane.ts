@@ -232,12 +232,19 @@ export class JsonPane {
   }
 
   nextProblem(): void {
-    this.json.view.reveal(this.json.form.nextProblem())
+    const { form, view } = this.json
+    // What was typed can move everything.
+    view.field.finish(true)
+    view.reveal(form.nextProblem())
   }
 
   revealProblem(index: number): void {
-    const entry = this.json.form.problemEntry(index)
-    if (entry !== NONE) this.json.view.reveal(entry)
+    const { form, view } = this.json
+    const issue = form.problems[index]
+    if (!issue) return
+    view.field.finish(true)
+    const entry = form.problemEntry(form.problems.indexOf(issue))
+    if (entry !== NONE) view.reveal(entry)
   }
 
   /** The text editor opens where the user is, or where the text is broken. */

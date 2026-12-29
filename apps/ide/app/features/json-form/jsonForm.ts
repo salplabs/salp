@@ -68,6 +68,8 @@ export class JsonForm implements FormHost {
 
   setReadonly(isReadonly: boolean): void {
     if (this.form.isReadonly === isReadonly) return
+    // What somebody has typed so far is still theirs.
+    this.view.field.finish(true)
     this.form.isReadonly = isReadonly
     this.view.refresh()
   }

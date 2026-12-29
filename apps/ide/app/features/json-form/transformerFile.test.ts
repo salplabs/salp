@@ -57,3 +57,11 @@ it('leaves files alone that are read-only', async () => {
   expect(file.edit({ kind: 'comment', body: ' other ' })).toBe(false)
   expect(form.document.text.toString()).toBe(SOURCE)
 })
+
+it('says what the comment is to whoever watches', async () => {
+  const { file, insert } = await open()
+  const read = vi.spyOn(file.state, 'value', 'get')
+  await insert(3, 'a ')
+  expect(file.comment).toContain('a ')
+  expect(read).toHaveBeenCalled()
+})
