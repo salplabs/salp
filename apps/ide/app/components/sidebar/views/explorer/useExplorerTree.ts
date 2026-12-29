@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, markRaw, type Accessor } from '@solidjs/signals'
 
+import ignore, { type Ignore } from 'ignore'
 import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
 import { shouldShowExplorerEntry } from '@salpland/ide-runtime/browser/shell'
 import { browserStorage, readStored, writeStored } from '~/utils/persistentStorage'
@@ -21,6 +22,7 @@ export type ExplorerEntryRow = FileTreeEntry & {
   depth: number
   expanded: boolean
   loading: boolean
+  ignored?: boolean
   highlights?: readonly (readonly [number, number])[]
 }
 
@@ -113,11 +115,32 @@ export function useExplorerTree(options: {
     }
   }
 
+  // Read only ignore files in directories the user has listed. Keeping a
+  // matcher with its listing also isolates late reads from previous projects.
+  const rules = new WeakMap<FileTreeEntry[], Ignore>()
+  type Match = (entry: FileTreeEntry) => boolean
+  const included: Match = () => false
+  const excluded: Match = () => true
+  function matchChildren(
+    parent: string,
+    listing: FileTreeEntry[] | undefined,
+    inherited: Match
+  ): Match {
+    const local = listing && rules.get(listing)
+    if (!local || inherited === excluded) return inherited
+    const start = parent ? parent.length + 1 : 0
+    return entry => {
+      const relative = entry.path.slice(start) + (entry.kind === 'directory' ? '/' : '')
+      const result = local.test(relative)
+      return result.ignored || (!result.unignored && inherited(entry))
+    }
+  }
+
   async function listDirectory(path: string): Promise<FileTreeEntry[]> {
     const fs = options.fs()
     if (!fs) return []
     const entries = await fs.list(path)
-    return entries
+    const listing = entries
       .map((entry): FileTreeEntry => {
         const kind =
           entry.kind === 'directory' || (entry as { kind?: string }).kind === 'Directory'
@@ -127,6 +150,16 @@ export function useExplorerTree(options: {
       })
       .filter(shouldShowExplorerEntry)
       .sort(compareFileTreeEntries)
+    const file = listing.find(entry => entry.kind === 'file' && entry.name === '.gitignore')
+    if (file) {
+      try {
+        const text = await fs.readText(file.path)
+        rules.set(listing, ignore({ ignorecase: false }).add(text))
+      } catch {
+        // A missing or unreadable decoration must never hide the directory.
+      }
+    }
+    return listing
   }
 
   function setLoading(path: string, value: boolean) {
@@ -293,12 +326,13 @@ export function useExplorerTree(options: {
     if ([...currentChildren.keys()].some(path => isPathEqualOrUnder(path, from)))
       replaceChildren(
         new Map(
-          [...currentChildren].map(([path, entries]) => [
-            moved(path),
-            isPathEqualOrUnder(path, from)
-              ? entries.map(entry => ({ ...entry, path: moved(entry.path) }))
-              : entries
-          ])
+          [...currentChildren].map(([path, entries]) => {
+            if (!isPathEqualOrUnder(path, from)) return [path, entries]
+            const listing = entries.map(entry => ({ ...entry, path: moved(entry.path) }))
+            const local = rules.get(entries)
+            if (local) rules.set(listing, local)
+            return [moved(path), listing]
+          })
         )
       )
     if (![...currentExpanded].some(path => isPathEqualOrUnder(path, from))) return
@@ -348,13 +382,16 @@ export function useExplorerTree(options: {
   const rows = createMemo<ExplorerRow[]>(() => {
     const out: ExplorerRow[] = []
     const create = pendingCreate[0]()
+    const map = children[0]()
     if (isFiltering()) {
       const tree = filterTree[0]()
       if (!tree) return markRaw(out)
       const collapsed = filterCollapsed[0]()
       const query = filterQuery[0]()
-      const walk = (parent: string, depth: number) => {
+      const walk = (parent: string, depth: number, inherited: Match) => {
+        const matches = matchChildren(parent, map.get(parent), inherited)
         for (const entry of tree.get(parent) ?? []) {
+          const ignored = matches(entry)
           const isDirectory = entry.kind === 'directory'
           const open = isDirectory && !collapsed.has(entry.path)
           out.push({
@@ -366,19 +403,20 @@ export function useExplorerTree(options: {
             depth,
             expanded: open,
             loading: false,
+            ignored,
             highlights: matchRanges(entry.name, query)
           })
-          if (open) walk(entry.path, depth + 1)
+          if (open) walk(entry.path, depth + 1, ignored ? excluded : matches)
         }
       }
-      walk('', 0)
+      walk('', 0, included)
       return markRaw(out)
     }
 
-    const map = children[0]()
     const open = expanded[0]()
     const busy = loadingDirs[0]()
-    const walk = (parent: string, depth: number) => {
+    const walk = (parent: string, depth: number, inherited: Match) => {
+      const matches = matchChildren(parent, map.get(parent), inherited)
       if (create && create.parent === parent) {
         out.push({ type: 'input', key: EXPLORER_INPUT_KEY, depth, parent, kind: create.kind })
       }
@@ -392,8 +430,14 @@ export function useExplorerTree(options: {
         const isFolder = entry.kind === 'directory'
         const isOpen = isFolder && open.has(entry.path)
         const loading = isFolder && busy.has(entry.path)
+        const ignored = matches(entry)
         let row = rows[index]
-        if (row?.depth !== depth || row.expanded !== isOpen || row.loading !== loading)
+        if (
+          row?.depth !== depth ||
+          row.expanded !== isOpen ||
+          row.loading !== loading ||
+          row.ignored !== ignored
+        )
           rows[index] = row = {
             type: 'entry',
             key: entry.path,
@@ -401,14 +445,15 @@ export function useExplorerTree(options: {
             name: entry.name,
             kind: entry.kind,
             depth,
+            ignored,
             expanded: isOpen,
             loading
           }
         out.push(row)
-        if (isOpen) walk(entry.path, depth + 1)
+        if (isOpen) walk(entry.path, depth + 1, ignored ? excluded : matches)
       }
     }
-    walk('', 0)
+    walk('', 0, included)
     return markRaw(out)
   })
 

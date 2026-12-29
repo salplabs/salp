@@ -9,11 +9,11 @@ import { showRowMenu } from './showRowMenu'
 import { gitDecorationColor } from '../sidebar/decorations'
 
 function explorerRowTitle(
-  row: Pick<ExplorerEntryRow, 'path' | 'kind'>,
+  row: Pick<ExplorerEntryRow, 'path' | 'kind' | 'ignored'>,
   { problem, git, agentChanged, unused }: Look
 ): string {
-  if (!problem && !git && !unused && !agentChanged) return row.path
   let title = row.path
+  if (row.ignored) title += ' • Ignored by .gitignore'
   if (problem) {
     const noun = problem.count === 1 ? 'problem' : 'problems'
     title += ` • ${row.kind === 'directory' ? 'Contains ' : ''}${problem.count} ${noun}`
@@ -109,6 +109,7 @@ export function ExplorerFileRow(props: {
       selected={props.selected}
       focused={props.focused}
       cut={look().cut}
+      dimmed={props.row.ignored}
       deleted={look().git?.tone === 'deleted'}
       labelTone={labelTone(look(), props.row.kind)}
       highlights={props.row.highlights}

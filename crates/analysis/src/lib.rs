@@ -88,9 +88,9 @@ pub use salp_typescript::Sources as ScriptSources;
 use thiserror::Error;
 pub use transformer::{TransformerInfo, TransformerOption};
 pub use workspace::{
-    capture, capture_config_only, classify_workspace_path, join_workspace_uri,
-    relative_path_from_workspace_uri, CapturePolicy, CaptureScope, WorkspaceError,
-    WorkspaceFileEntry, WorkspacePathKind, WorkspaceSnapshot,
+    accepts_workspace_change, capture, capture_config_only, classify_workspace_path,
+    join_workspace_uri, relative_path_from_workspace_uri, CapturePolicy, CaptureScope,
+    WorkspaceError, WorkspaceFileEntry, WorkspacePathKind, WorkspaceSnapshot,
 };
 
 /// Errors from constructing or seeding a language server.

@@ -375,6 +375,18 @@ describe('native Solid Explorer', () => {
     expect((await listProjectTrash(fs)).entries).toHaveLength(1)
     view.close()
   })
+  it('dims ignored folders without disabling them', async () => {
+    const state = initialState()
+    state.rows[0] = { ...fileRow(0), kind: 'directory', ignored: true }
+    const view = setup(state)
+    await settled()
+    const row = view.getByText('file-0000.json').closest('[data-slot="row"]')!
+    expect(row.hasAttribute('data-dimmed')).toBe(true)
+    expect(row.hasAttribute('data-disabled')).toBe(false)
+    expect(row.getAttribute('aria-description')).toContain('Ignored by .gitignore')
+    view.unmount()
+  })
+
   it('virtualizes all results and retains the active row, scroll and DOM through icon and snapshot updates', async () => {
     const view = setup(initialState(1000))
     await settled()

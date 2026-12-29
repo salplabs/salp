@@ -18,6 +18,26 @@ use salp_workspace::{
 };
 use thiserror::Error;
 
+/// Direct editor and watcher notifications do not pass through the directory
+/// walker. Only explicit script inputs may cross its fixed project boundaries.
+pub fn accepts_workspace_change(path: &str, known: impl FnOnce() -> bool) -> bool {
+    let relative = Utf8Path::new(path);
+    if salp_workspace::is_search_source_path(relative) {
+        return true;
+    }
+    let extension = relative.starts_with(salp_project_config::extension::EXTENSION_ROOT);
+    if (!extension && relative.starts_with("salp"))
+        || relative.starts_with("target")
+        || relative.iter().any(|name| name == ".git")
+    {
+        return false;
+    }
+    if relative.iter().any(|name| name == "node_modules") {
+        return known();
+    }
+    extension && (salp_typescript::affects_input_selection(path) || known())
+}
+
 /// How many pack files to read concurrently while building a snapshot.
 const SNAPSHOT_READ_CONCURRENCY: usize = 32;
 

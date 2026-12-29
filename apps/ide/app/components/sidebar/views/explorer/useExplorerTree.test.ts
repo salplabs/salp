@@ -5,10 +5,14 @@ import { useExplorerTree } from './useExplorerTree'
 
 type Listing = Array<{ name: string; path: string; kind: 'file' | 'directory' | 'Directory' }>
 
-function fixture(initial: Record<string, Listing>) {
+function fixture(initial: Record<string, Listing>, files: Record<string, string> = {}) {
   const listings = new Map(Object.entries(initial))
   const listed: string[] = []
   const fs = {
+    readText: async (path: string) => {
+      if (!(path in files)) throw new Error('Unreadable')
+      return files[path]!
+    },
     list: async (path: string) => {
       listed.push(path)
       const listing = listings.get(path)
@@ -105,4 +109,46 @@ it.each(['directory', 'Directory'] as const)('shows every %s lazily at each dept
   await tree.expand('salp')
   expect(visible().sort()).toEqual([...expected, ...expected.map(name => 'salp/' + name)].sort())
   expect(listed).toEqual(['', 'salp'])
+})
+
+it('dims ignored folders and files lazily, honoring nested rules, negations and refreshes', async () => {
+  const files = { '.gitignore': '/target/\n*.tmp\n', 'BP/.gitignore': '!keep.tmp\nprivate/\n' }
+  const listing = (parent: string, ...names: string[]): Listing =>
+    names.map(value => {
+      const name = value.replace(/\/$/, '')
+      return { name, path: parent + name, kind: value.endsWith('/') ? 'directory' : 'file' }
+    })
+  const { tree, visible, listed } = fixture(
+    {
+      '': listing('', '.gitignore', 'target/', 'BP/'),
+      target: listing('target/', 'out.json'),
+      BP: listing('BP/', '.gitignore', 'target/', 'keep.tmp', 'hide.tmp', 'private/'),
+      'BP/private': listing('BP/private/', 'keep.tmp')
+    },
+    files
+  )
+  const dimmed = () => {
+    flush()
+    return tree
+      .rows()
+      .flatMap(row => (row.type === 'entry' && row.ignored ? [row.path] : []))
+      .sort()
+  }
+  await tree.initialize()
+  expect(dimmed()).toEqual(['target'])
+  expect(listed).toEqual([''])
+  await tree.expand('target')
+  await tree.expand('BP')
+  await tree.expand('BP/private')
+  expect(visible()).toContain('BP/keep.tmp')
+  expect(dimmed()).toEqual([
+    'BP/hide.tmp',
+    'BP/private',
+    'BP/private/keep.tmp',
+    'target',
+    'target/out.json'
+  ])
+  files['.gitignore'] = ''
+  await tree.refreshDirectories([''])
+  expect(dimmed()).toEqual(['BP/private', 'BP/private/keep.tmp'])
 })

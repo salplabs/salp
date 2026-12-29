@@ -126,6 +126,37 @@ impl NativeWorkspace {
                         (!path.is_empty()).then(|| (path, change["type"].as_u64()))
                     })
                     .collect();
+                // A whole installation can be reported as a single folder.
+                // Recapture through the manifest and import resolvers instead
+                // of recursively adding everything under salp or node_modules.
+                let extensions = Utf8Path::new(salp_project_config::extension::EXTENSION_ROOT);
+                let mut extension_install = false;
+                for (path, kind) in &paths {
+                    if *kind != Some(1) {
+                        continue;
+                    }
+                    let file = Utf8Path::new(path);
+                    if extensions.starts_with(file) || file.parent() == Some(extensions) {
+                        extension_install = true;
+                        self.sources.invalidate(file);
+                    } else if is_installed(path)
+                        && !file.iter().any(|part| part == ".git")
+                        && (file.file_name() == Some("node_modules")
+                            || file
+                                .parent()
+                                .and_then(Utf8Path::file_name)
+                                .is_some_and(|parent| {
+                                    parent == "node_modules" || parent.starts_with('@')
+                                })
+                            || path.ends_with("/package.json")
+                            || path.ends_with(".d.ts")
+                            || path.ends_with(".d.mts")
+                            || path.ends_with(".d.cts"))
+                    {
+                        self.outdated = true;
+                    }
+                }
+                self.outdated |= extension_install;
                 // Batch the metadata reads: even a path ending in .json can be
                 // a folder, and a single notification may create many files.
                 let created: Vec<_> = paths
@@ -171,9 +202,10 @@ impl NativeWorkspace {
                     }
                     changed.push((path, kind));
                 }
-                let extension_changed = changed
-                    .iter()
-                    .any(|(path, _)| path.starts_with("salp/extensions/"));
+                let extension_changed = extension_install
+                    || changed
+                        .iter()
+                        .any(|(path, _)| path.starts_with("salp/extensions/"));
                 // New file endings, loaders or pack folders make files the
                 // last capture skipped part of the project, so capture it
                 // again.
@@ -190,13 +222,9 @@ impl NativeWorkspace {
                 // and reads. Apply results in the original change order.
                 let mut planned = Vec::new();
                 for (path, change) in changed {
-                    // A direct file notification bypasses directory traversal.
-                    // Extension manifests and installed types have their own inputs.
-                    if salp_fs::is_pruned_directory(Utf8Path::new(&path), &pruned)
-                        && !salp_project_config::extension::is_manifest_path(&path)
-                        && !(is_installed(&path)
-                            && server.analysis().saved_project_source(&path).is_some())
-                    {
+                    if !salp_analysis::accepts_workspace_change(&path, || {
+                        server.analysis().saved_project_source(&path).is_some()
+                    }) {
                         continue;
                     }
                     let path = Utf8PathBuf::from(path);
@@ -813,6 +841,61 @@ mod tests {
             .transformer_catalog()
             .iter()
             .any(|entry| entry.name == "replacement"));
+    }
+
+    #[tokio::test]
+    async fn installed_folders_refresh_only_explicit_inputs() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        let script = "import { x } from 'local.lib';";
+        fixture.write("BP/main.ts", script);
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/main.ts"), script),
+        )
+        .await;
+
+        let manifest = "salp/extensions/custom/manifest.json";
+        let declaration = "node_modules/local.lib/index.d.ts";
+        fixture.write(manifest, r#"{"id":"custom","name":"Custom","version":"1","contributes":{"transformers":[{"name":"installed","path":"transform.js","formats":["json"]}]}}"#);
+        fixture.write("salp/.local/state.json", "{}");
+        fixture.write("salp/extensions/custom/transform.ts", "export {};");
+        fixture.write("node_modules/unused/index.d.ts", "export {};");
+        let created = |path: &str| json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":fixture.uri(path),"type":1}]}});
+        handle(&mut host, &mut server, created("salp")).await;
+        assert!(server
+            .analysis()
+            .transformer_catalog()
+            .iter()
+            .any(|entry| entry.name == "installed"));
+        assert!(!server
+            .analysis()
+            .contains_project_file(&fixture.uri("salp/.local/state.json")));
+        let script = "salp/extensions/custom/transform.ts";
+        fixture.write(script, "export const y = 1;");
+        handle(&mut host, &mut server, created(script)).await;
+        assert_eq!(
+            server.analysis().saved_project_source(script).as_deref(),
+            Some("export const y = 1;")
+        );
+        fixture.write(declaration, "export const x: number;");
+        handle(&mut host, &mut server, created("node_modules/local.lib")).await;
+        assert_eq!(
+            server
+                .analysis()
+                .saved_project_source(declaration)
+                .as_deref(),
+            Some("export const x: number;")
+        );
+        assert!(!server
+            .analysis()
+            .contains_project_file(&fixture.uri("node_modules/unused/index.d.ts")));
     }
 
     #[tokio::test]

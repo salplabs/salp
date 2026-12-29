@@ -1407,12 +1407,13 @@ mod pending_and_hydrate_tests {
     #[tokio::test]
     async fn build_and_rescan_keep_nested_tool_names() {
         let config = salp_project_config::parse_project_config(
-            r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]}}}"#,
+            r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]},"profiles":{"release":{"target":"BP/target"}}}}"#,
         ).unwrap();
         let pipeline = salp_std::BuiltinPipeline::new();
         let source = Arc::new(MemFs::with_files([
             ("BP/loot_tables/salp/a.json", "{}"),
             ("BP/loot_tables/other/a.json", "{}"),
+            ("BP/target/BP/previous.json", "{}"),
         ]));
         let output = Arc::new(MemFs::new());
         let (stats, mut host) = BuildHost::start(
@@ -1438,6 +1439,7 @@ mod pending_and_hydrate_tests {
             "BP/loot_tables/salp/.git/a.json",
             "BP/loot_tables/salp/node_modules/a.json",
             "target/BP/a.json",
+            "BP/target/BP/a.json",
             "salp/a.json",
         ] {
             source.write(Utf8Path::new(path), b"{}").await.unwrap();

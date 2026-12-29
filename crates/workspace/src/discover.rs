@@ -48,6 +48,7 @@ pub const IGNORED_METADATA_NAMES: &[&str] = &[
 pub struct PackSources {
     roots: Vec<Utf8PathBuf>,
     dash_output: bool,
+    outputs: Vec<Utf8PathBuf>,
 }
 
 impl PackSources {
@@ -55,6 +56,7 @@ impl PackSources {
         Self {
             roots: config.packs.values().map(Utf8PathBuf::from).collect(),
             dash_output: config.has_dash_compiler(),
+            outputs: output_roots(Some(config)),
         }
     }
 
@@ -77,13 +79,22 @@ impl PackSources {
         rules
     }
 
+    fn is_output(&self, path: &Utf8Path) -> bool {
+        self.outputs.iter().any(|root| path.starts_with(root))
+    }
+
     /// Config-level admission, without the project's `.gitignore`.
     pub fn contains(&self, path: &Utf8Path) -> bool {
-        in_pack_sources(
-            path,
-            self.roots.iter().map(|root| root.as_str()),
-            self.dash_output,
-        )
+        let normalized = canonical_path_str(path.as_str());
+        let path = Utf8Path::new(&normalized);
+        !path.has_root()
+            && path.as_str().as_bytes().get(1) != Some(&b':')
+            && self
+                .roots
+                .iter()
+                .any(|root| is_under_pack(path.as_str(), root.as_str()))
+            && !ignored_source(path, self.dash_output)
+            && !self.is_output(path)
     }
 }
 
@@ -221,24 +232,7 @@ impl ProjectGitignore {
 /// discovery exclusions. Hosts holding a loaded [`ProjectIgnore`] also apply
 /// its `.gitignore` rules.
 pub fn is_pack_source_path(path: &Utf8Path, config: &ProjectConfig) -> bool {
-    in_pack_sources(
-        path,
-        config.packs.values().map(String::as_str),
-        config.has_dash_compiler(),
-    )
-}
-
-fn in_pack_sources<'a>(
-    path: &Utf8Path,
-    mut roots: impl Iterator<Item = &'a str>,
-    dash_output: bool,
-) -> bool {
-    let normalized = canonical_path_str(path.as_str());
-    let path = Utf8Path::new(&normalized);
-    !path.has_root()
-        && path.as_str().as_bytes().get(1) != Some(&b':')
-        && roots.any(|root| is_under_pack(path.as_str(), root))
-        && !ignored_source(path, dash_output)
+    PackSources::new(config).contains(path)
 }
 
 /// Discover pack-relative file paths for a project.
@@ -260,7 +254,13 @@ pub async fn discover_pack_files_with_ignore(
     ignore: &ProjectIgnore,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
     let pruned = ignore.prune_rules();
-    let key = walk_key(config, ignore, &pruned, &[]);
+    let outputs = ignore
+        .packs
+        .outputs
+        .iter()
+        .map(|root| root.as_str())
+        .collect::<Vec<_>>();
+    let key = walk_key(config, ignore, &pruned, &outputs);
     remembered_walk(fs, "pack-files", &key, config, &pruned, async {
         walk_pack_files(fs, config, ignore, &pruned).await
     })
@@ -282,7 +282,10 @@ async fn walk_pack_files(
         }
         let mut pack_files = Vec::new();
         for path in fs.walk_files_filtered(root, pruned_ref).await? {
-            if has_ignored_component(&path) || ignore_ref.excludes(&path) {
+            if has_ignored_component(&path)
+                || ignore_ref.excludes(&path)
+                || ignore_ref.packs.is_output(&path)
+            {
                 continue;
             }
             pack_files.push(canonical_path(path));
@@ -312,9 +315,7 @@ fn canonical_path(path: Utf8PathBuf) -> Utf8PathBuf {
 
 /// Discover authored project files while excluding configured build outputs.
 ///
-/// Pack discovery scopes the walk to configured pack roots, but a project may
-/// configure a target inside one of those roots. Source-oriented consumers
-/// must not present generated files as authored source.
+/// In addition to pack discovery, reject physical aliases of generated paths.
 pub async fn discover_source_files(
     fs: &(impl ProjectFs + ?Sized),
     config: &ProjectConfig,
@@ -723,36 +724,45 @@ pub struct SourceExclusions {
     ignore: ProjectIgnore,
 }
 
+fn output_roots(config: Option<&ProjectConfig>) -> Vec<Utf8PathBuf> {
+    let mut roots = vec!["target".into(), salp_fs::layout::INTERNAL_DIR.into()];
+    if let Some(config) = config {
+        roots.extend(project_output_roots(config));
+    }
+    let mut lexical = roots
+        .into_iter()
+        .filter_map(|root| {
+            let root = Utf8PathBuf::from(normalize_pack_path(root.as_str()));
+            if salp_fs::has_root_or_prefix(root.as_std_path())
+                || root
+                    .components()
+                    .any(|part| matches!(part, camino::Utf8Component::ParentDir))
+            {
+                return None;
+            }
+            let root = salp_fs::normalize_lexical_path(&root);
+            // Store slash-normalized roots once, including on Windows,
+            // rather than normalizing each root for every source file.
+            (!root.as_str().is_empty() && root != Utf8Path::new("."))
+                .then(|| Utf8PathBuf::from(normalize_slashes(root.as_str())))
+        })
+        .collect::<Vec<_>>();
+    lexical.sort();
+    lexical.dedup();
+    lexical
+}
+
 impl SourceExclusions {
     pub fn from_config(config: Option<&ProjectConfig>) -> Self {
-        let mut roots = vec!["target".into(), salp_fs::layout::INTERNAL_DIR.into()];
-        if let Some(config) = config {
-            roots.extend(project_output_roots(config));
-        }
-        let mut lexical = roots
-            .into_iter()
-            .filter_map(|root| {
-                let root = Utf8PathBuf::from(normalize_pack_path(root.as_str()));
-                if salp_fs::has_root_or_prefix(root.as_std_path())
-                    || root
-                        .components()
-                        .any(|part| matches!(part, camino::Utf8Component::ParentDir))
-                {
-                    return None;
-                }
-                let root = salp_fs::normalize_lexical_path(&root);
-                // Store slash-normalized roots once, including on Windows,
-                // rather than normalizing each root for every source file.
-                (!root.as_str().is_empty() && root != Utf8Path::new("."))
-                    .then(|| Utf8PathBuf::from(normalize_slashes(root.as_str())))
-            })
-            .collect::<Vec<_>>();
-        lexical.sort();
-        lexical.dedup();
+        let ignore = ProjectIgnore::from_config(config);
+        let lexical = match config {
+            Some(_) => ignore.packs.outputs.clone(),
+            None => output_roots(None),
+        };
         Self {
             lexical,
             physical: Vec::new(),
-            ignore: ProjectIgnore::from_config(config),
+            ignore,
         }
     }
 
@@ -1568,6 +1578,11 @@ mod tests {
         )
         .unwrap();
         let files = discover_source_files(&fs, &config).await.unwrap();
+        assert_eq!(discover_pack_files(&fs, &config).await.unwrap(), files);
+        assert!(!is_pack_source_path(
+            Utf8Path::new("BP/generated/source.json"),
+            &config
+        ));
         assert_eq!(
             files,
             vec![
