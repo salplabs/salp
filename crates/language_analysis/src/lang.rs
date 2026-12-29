@@ -394,8 +394,7 @@ impl LangDocument {
         if start <= equals || old_end > entry.line.end as usize {
             return None;
         }
-        let delta = new_end as i64 - old_end as i64;
-        let shift = |value: u32| (i64::from(value) + delta) as u32;
+        let shift = change.suffix_shift(self.source.len(), source.len())?;
         // With its line break, or a `\r` in front of that would count as one.
         let raw = source.get(entry.line.start as usize..)?;
         let line = Self::parse(raw.split_inclusive('\n').next()?);
@@ -417,7 +416,7 @@ impl LangDocument {
         if record.key != entry.key {
             return None;
         }
-        let after = |span: Span| Span::new(shift(span.start), shift(span.end));
+        let after = |span| shift.suffix(span);
         let mut entries = Vec::with_capacity(self.entries.len());
         entries.extend_from_slice(&self.entries[..index]);
         entries.push(record);

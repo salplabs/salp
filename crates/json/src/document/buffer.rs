@@ -85,14 +85,14 @@ impl JsonDocument {
         ] {
             out.extend_from_slice(&word.to_le_bytes());
         }
-        for (index, node) in self.arena.nodes.iter().enumerate() {
+        for (index, node) in self.records().enumerate() {
             let (start, end) = match &offsets {
                 Some(map) => (map.at(node.start), map.at(node.end)),
                 None => (node.start, node.end),
             };
             let mut info = node.info;
             if node.kind() == JsonKind::Key {
-                info |= names.id(self, index as u32, *node) << 8;
+                info |= names.id(self, index as u32, node) << 8;
             }
             let mut record = [0; 16];
             for (bytes, word) in record
@@ -181,12 +181,7 @@ impl Names {
             }
             if known.hash == hash {
                 let first = self.first[known.id as usize - 1];
-                if same_text(
-                    document,
-                    document.arena.nodes[first as usize],
-                    document,
-                    key,
-                ) {
+                if same_text(document, document.raw(super::NodeId(first)), document, key) {
                     return known.id - 1;
                 }
             }

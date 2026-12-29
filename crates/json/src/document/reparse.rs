@@ -11,7 +11,8 @@
 //! proportional to the container; whole-document work is one linear copy.
 //!
 //! Plain string values take a shorter path. Only inserted bytes can
-//! introduce a delimiter. Equal widths preserve the entire syntax arena.
+//! introduce a delimiter. One suffix shift lets repeated
+//! edits inside that value share the entire syntax arena.
 //!
 //! Every condition the argument needs is checked, and any failure returns
 //! `None` so the caller parses in full: the new container text must parse to
@@ -120,6 +121,17 @@ impl JsonDocument {
         source: &Arc<str>,
         change: TextChange,
     ) -> Option<Reparsed> {
+        // A structural edit, or typing in a different token, ends the
+        // run. Resolve the one pending shift before the normal splice.
+        if !self.shift.is_identity() {
+            let mut absolute = self.clone();
+            let arena = Arc::make_mut(&mut absolute.arena);
+            for node in &mut arena.nodes {
+                *node = node.shifted(self.shift);
+            }
+            absolute.shift = Default::default();
+            return absolute.splice_change(tokens, source, change);
+        }
         let (scalar, container) = self.innermost(change);
         if let Some(result) = scalar
             .and_then(|(target, depth)| self.splice_node(tokens, source, change, target, depth))
@@ -144,9 +156,9 @@ impl JsonDocument {
         }
         let nodes = &self.arena.nodes;
         let id = nodes
-            .partition_point(|node| node.start < change.start)
+            .partition_point(|node| self.shift.offset(node.start) < change.start)
             .checked_sub(1)?;
-        let old = nodes[id];
+        let old = nodes[id].shifted(self.shift);
         if old.kind() != JsonKind::String
             || old.has(ESCAPED | INCOMPLETE)
             || change.old_end >= old.end
@@ -158,62 +170,41 @@ impl JsonDocument {
             return None;
         }
 
-        let delta = i64::from(change.new_end) - i64::from(change.old_end);
-        let mut tokens = tokens.map(<[_]>::to_vec);
-        let arena = if delta == 0 {
-            self.arena.clone()
+        let offsets = if change.old_end == change.new_end {
+            self.shift
         } else {
-            let mut comments = self.trivia().comments().to_vec();
-            for comment in &mut comments {
-                if comment.span.start >= old.end {
-                    comment.span.start = shift(comment.span.start, delta);
-                    comment.span.end = shift(comment.span.end, delta);
-                }
+            // Comments have their own public absolute ranges. If a later
+            // comment moves, let the ordinary splice update those as well.
+            if self
+                .trivia()
+                .comments()
+                .last()
+                .is_some_and(|c| c.span.start >= old.end)
+            {
+                return None;
             }
-            let mut data = super::Arena {
-                nodes: nodes.clone(),
-                strings: self.arena.strings.clone(),
-                escapes: self.arena.escapes.clone(),
-                trivia: Trivia::from_comments(comments),
-                issues: Vec::new(),
-            };
-            // At a flat root no intermediate container can enclose id.
-            let root = nodes[0];
-            let stride = if root.kind() == JsonKind::Object {
-                2
-            } else {
-                1
-            };
-            if root.count() * stride == root.data - 1 {
-                data.nodes[0].end = shift(root.end, delta);
-            } else {
-                for ancestor in self.ancestors(id as u32) {
-                    let node = &mut data.nodes[ancestor as usize];
-                    node.end = shift(node.end, delta);
-                }
-            }
-            data.nodes[id].end = shift(old.end, delta);
-            for node in &mut data.nodes[id + 1..] {
-                node.start = shift(node.start, delta);
-                node.end = shift(node.end, delta);
-            }
-            if let Some(tokens) = tokens.as_mut() {
-                let at = tokens
-                    .binary_search_by_key(&(old.start as usize), |t| t.range.start)
-                    .ok()?;
-                tokens[at].range.end = shift(old.end, delta) as usize;
-                for token in &mut tokens[at + 1..] {
-                    token.range.start = shift(token.range.start as u32, delta) as usize;
-                    token.range.end = shift(token.range.end as u32, delta) as usize;
-                }
-            }
-            Arc::new(data)
+            self.shift
+                .within(nodes[id].span(), change, self.source.len(), source.len())?
         };
+        let mut tokens = tokens.map(<[_]>::to_vec);
+        if let Some(tokens) = tokens.as_mut().filter(|_| change.old_end != change.new_end) {
+            let at = tokens
+                .binary_search_by_key(&(old.start as usize), |t| t.range.start)
+                .ok()?;
+            let shift = change.suffix_shift(self.source.len(), source.len())?;
+            tokens[at].range.end = shift.offset(old.end) as usize;
+            for token in &mut tokens[at + 1..] {
+                token.range = shift
+                    .suffix(Span::from_usize(token.range.start, token.range.end))
+                    .range();
+            }
+        }
         Some(Reparsed {
             document: JsonDocument {
                 source: source.clone(),
                 projected: false,
-                arena,
+                shift: offsets,
+                arena: self.arena.clone(),
             },
             tokens,
             reparsed_bytes: inserted.len(),
@@ -444,6 +435,7 @@ impl JsonDocument {
         Some(Reparsed {
             document: JsonDocument {
                 projected: false,
+                shift: Default::default(),
                 source: Arc::clone(source),
                 arena: Arc::new(super::Arena {
                     nodes,
@@ -606,7 +598,11 @@ mod tests {
         let mut tokens = Vec::new();
         let full = Parser::parse(Arc::from(source), Some(&mut tokens));
         let document = &spliced.document;
-        assert_eq!(document.arena.nodes, full.arena.nodes, "nodes: {context}");
+        assert_eq!(
+            document.records().collect::<Vec<_>>(),
+            full.arena.nodes,
+            "nodes: {context}"
+        );
         assert_eq!(
             document.arena.strings, full.arena.strings,
             "strings: {context}"

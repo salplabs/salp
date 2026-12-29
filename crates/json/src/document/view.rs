@@ -700,6 +700,7 @@ impl<'d> JsonObject<'d> {
         let object = doc.raw(self.0.id);
         let end = object.data;
         let matches = |name: super::Node| {
+            let name = name.shifted_key(doc.shift);
             if name.has(ESCAPED | INCOMPLETE) {
                 doc.text_of(name) == key
             } else {

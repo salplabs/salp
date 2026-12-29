@@ -229,6 +229,7 @@ impl DocumentBuilder {
         Ok(JsonDocument {
             source: self.source,
             projected: true,
+            shift: Default::default(),
             arena: Arc::new(self.arena),
         })
     }
@@ -337,6 +338,7 @@ impl JsonDocument {
         Some(Self {
             source,
             projected: true,
+            shift: Default::default(),
             arena: Arc::new(arena),
         })
     }

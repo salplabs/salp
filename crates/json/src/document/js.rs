@@ -34,7 +34,7 @@ impl JsonDocument {
         let mut units = 0u32;
         // Open objects as (id, subtree end), innermost last.
         let mut open: Vec<(u32, u32)> = Vec::new();
-        for (id, &node) in (0u32..).zip(&self.arena.nodes) {
+        for (id, node) in (0u32..).zip(self.records()) {
             while open.last().is_some_and(|&(_, end)| end <= id) {
                 open.pop();
             }
@@ -123,7 +123,7 @@ impl JsonDocument {
     }
 
     fn write_js(&self, id: u32, rewritten: &[u32], out: &mut String, number: &mut String) {
-        let node = self.arena.nodes[id as usize];
+        let node = self.raw(super::NodeId(id));
         let end = self.subtree_end(id);
         let first = rewritten.partition_point(|&other| other < id);
         if rewritten.get(first).is_none_or(|&other| other >= end) {
@@ -159,7 +159,7 @@ impl JsonDocument {
                 let mut members = object.entry_ids();
                 if rewritten[first] == id {
                     members.sort_by_key(|&(key, _)| {
-                        let name = self.text_of(self.arena.nodes[key as usize]);
+                        let name = self.text_of(self.raw(super::NodeId(key)));
                         match is_array_index(name) {
                             true => (0, name.parse::<u64>().unwrap_or_default()),
                             false => (1, 0),

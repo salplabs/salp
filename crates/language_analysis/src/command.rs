@@ -391,12 +391,10 @@ impl CommandAst {
         parser.issues.extend_from_slice(&self.issues[..issues]);
         parser.line(line_start..line_end);
 
-        let delta = change.new_end.wrapping_sub(change.old_end);
-        let shift =
-            |span: Span| Span::new(span.start.wrapping_add(delta), span.end.wrapping_add(delta));
+        let shift = change.suffix_shift(self.source.len(), source.len())?;
         let node_delta = (parser.node_count() as u32).wrapping_sub(old.past);
         parser.append(&self.nodes, last, |node| SyntaxNode {
-            span: shift(node.span),
+            span: shift.suffix(node.span),
             parent: node.parent.map(|parent| match parent {
                 NodeId::ROOT => parent,
                 _ => parent.shifted(node_delta),
@@ -411,7 +409,7 @@ impl CommandAst {
         parser.issues.extend(
             self.issues[later..]
                 .iter()
-                .map(|issue| Issue::new(issue.kind, shift(issue.span))),
+                .map(|issue| Issue::new(issue.kind, shift.suffix(issue.span))),
         );
         let (nodes, issues) = parser.finish();
         Some(Self {

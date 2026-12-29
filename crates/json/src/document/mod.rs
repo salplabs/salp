@@ -280,17 +280,54 @@ pub type JsonIssue = Issue<JsonIssueKind>;
 
 /// A parsed JSONC document. Owns its source, so it can be retained behind an
 /// `Arc` in snapshots and query caches without borrowing.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct JsonDocument {
     source: Arc<str>,
     /// Values came from a language parser; spans address authored source,
     /// while scalar spellings live in the decoded-text pool.
     projected: bool,
     arena: Arc<Arena>,
+    shift: salp_syntax::SuffixShift,
 }
 
-/// Syntax is independent of the source allocation. Snapshots and equal-width
-/// changes inside plain strings can keep all five buffers together.
+impl Node {
+    #[inline]
+    fn shifted_key(mut self, shift: salp_syntax::SuffixShift) -> Self {
+        // Only a string value can contain the pivot, so a key keeps its width.
+        let width = self.end - self.start;
+        self.start = shift.offset(self.start);
+        self.end = self.start + width;
+        self
+    }
+
+    #[inline]
+    fn shifted(mut self, shift: salp_syntax::SuffixShift) -> Self {
+        if !shift.is_identity() {
+            self.start = shift.offset(self.start);
+            self.end = shift.offset(self.end);
+        }
+        self
+    }
+}
+
+impl PartialEq for JsonDocument {
+    fn eq(&self, other: &Self) -> bool {
+        if self.projected != other.projected || self.source != other.source {
+            return false;
+        }
+        if self.shift == other.shift {
+            return self.arena == other.arena;
+        }
+        self.records().eq(other.records())
+            && self.escaped_strings() == other.escaped_strings()
+            && self.trivia() == other.trivia()
+            && self.issues() == other.issues()
+    }
+}
+
+/// Syntax is independent of the source allocation. A run of typing in
+/// a plain string can keep all five buffers together. Read spans through
+/// `raw` or `records` so they include the document's current suffix shift.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Arena {
     nodes: Vec<Node>,
@@ -439,42 +476,61 @@ impl JsonDocument {
     pub fn keys(&self) -> impl Iterator<Item = &str> + '_ {
         let arena = &self.arena;
         let source = &self.source;
-        arena
-            .nodes
+        let text = move |node: &Node| {
+            node_text(
+                source,
+                &arena.strings,
+                &arena.escapes,
+                node.shifted_key(self.shift),
+            )
+        };
+        // A flat object has a visible key at every other record.
+        let nodes = &arena.nodes[..];
+        let (pairs, general) = match nodes.split_first() {
+            Some((root, rest))
+                if root.kind() == JsonKind::Object && root.count() as usize * 2 == rest.len() =>
+            {
+                (rest, &[][..])
+            }
+            _ => (&[][..], nodes),
+        };
+        pairs
+            .as_chunks::<2>()
+            .0
             .iter()
-            .filter(|node| node.kind() == JsonKind::Key && !node.has(SHADOWED))
-            .map(move |&node| node_text(source, &arena.strings, &arena.escapes, node))
+            .map(move |pair| text(&pair[0]))
+            .chain(
+                general
+                    .iter()
+                    .filter(|node| node.kind() == JsonKind::Key && !node.has(SHADOWED))
+                    .map(text),
+            )
     }
 
     /// The node records as little-endian bytes, four `u32`s per node, for
     /// zero-copy transfer to a JavaScript reader. On little-endian targets
-    /// (every target Salp ships) this borrows the buffer directly.
+    /// (every target Salp ships) this borrows unshifted buffers directly.
     pub fn node_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         #[cfg(target_endian = "little")]
-        {
+        if self.shift.is_identity() {
             // SAFETY: `Node` is `repr(C)` with four `u32` fields and no
             // padding; any byte pattern is a valid `u8`.
-            std::borrow::Cow::Borrowed(unsafe {
+            return std::borrow::Cow::Borrowed(unsafe {
                 std::slice::from_raw_parts(
                     self.arena.nodes.as_ptr().cast::<u8>(),
                     std::mem::size_of_val(self.arena.nodes.as_slice()),
                 )
-            })
+            });
         }
-        #[cfg(not(target_endian = "little"))]
-        {
-            std::borrow::Cow::Owned(
-                self.arena
-                    .nodes
-                    .iter()
-                    .flat_map(|node| {
-                        [node.start, node.end, node.data, node.info]
-                            .into_iter()
-                            .flat_map(u32::to_le_bytes)
-                    })
-                    .collect(),
-            )
-        }
+        std::borrow::Cow::Owned(
+            self.records()
+                .flat_map(|node| {
+                    [node.start, node.end, node.data, node.info]
+                        .into_iter()
+                        .flat_map(u32::to_le_bytes)
+                })
+                .collect(),
+        )
     }
 
     /// Decoded text of escaped strings and their spans in it; an escaped
@@ -485,7 +541,14 @@ impl JsonDocument {
 
     #[inline]
     pub(crate) fn raw(&self, id: NodeId) -> Node {
-        self.arena.nodes[id.index()]
+        self.arena.nodes[id.index()].shifted(self.shift)
+    }
+
+    fn records(&self) -> impl Iterator<Item = Node> + '_ {
+        self.arena
+            .nodes
+            .iter()
+            .map(|&node| node.shifted(self.shift))
     }
 
     /// Index just past `id`'s subtree.

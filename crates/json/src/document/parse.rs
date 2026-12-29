@@ -202,6 +202,7 @@ impl<'s, 't> Parser<'s, 't> {
         if u32::try_from(source.len()).is_err() {
             return JsonDocument {
                 projected: false,
+                shift: Default::default(),
                 source,
                 arena: Arc::new(super::Arena {
                     issues: vec![JsonIssue::new(JsonIssueKind::TooLarge, Span::empty(0))],
@@ -212,6 +213,7 @@ impl<'s, 't> Parser<'s, 't> {
         let arena = Self::parse_arena(&source, tokens);
         JsonDocument {
             projected: false,
+            shift: Default::default(),
             source,
             arena: Arc::new(arena),
         }

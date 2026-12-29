@@ -1337,3 +1337,43 @@ fn scalar_splices_use_full_lexer_rules_without_a_wrapper() {
         assert_eq!(result.reparsed_nodes, 1);
     }
 }
+
+#[test]
+fn one_shift_covers_typing_and_deletion_then_rebases_for_a_new_leaf() {
+    let source = r#"/*lead*/{"nested":[{"text":"start"}],"later":{"abc":1.0,"other":"tail","escaped":"\t"}}"#;
+    let mut doc = doc(source);
+    let mut index = crate::JsonSourceIndex::scan(source);
+    let initial = doc.arena.clone();
+    for (from, to, shared) in [
+        ("start", "雪😀abc", true),
+        ("雪😀abc", "a", true),
+        ("a\"", "aé\"", true),
+        ("tail", "tail++", false),
+        ("abc", "new", false),
+    ] {
+        let new: Arc<str> = doc.source().replacen(from, to, 1).into();
+        let (updated, Some(tokens), _) = doc.reparse_revision(new.clone(), Some(&index)).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(Arc::ptr_eq(&updated.arena, &initial), shared);
+        let fresh = JsonDocument::parse(new.clone());
+        assert_eq!(tokens.tokens(), scan_tokens(&new));
+        assert_eq!(updated, fresh);
+        assert!(updated.root().unwrap().json_eq(fresh.root().unwrap()));
+        assert_eq!(updated.root_value(), fresh.root_value());
+        assert_eq!(updated.node_bytes(), fresh.node_bytes());
+        assert_eq!(updated.to_buffer(true), fresh.to_buffer(true));
+        assert_eq!(updated.to_js_json(), fresh.to_js_json());
+        assert_eq!(
+            updated.keys().collect::<Vec<_>>(),
+            fresh.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            updated.pointer_range("/later/other"),
+            fresh.pointer_range("/later/other")
+        );
+        doc = updated;
+        index = tokens;
+    }
+}
