@@ -1,8 +1,7 @@
-import { packFlow, type Flow } from '../text/flow'
+import { STATES, packFlow, type Flow } from '../text/flow'
 import type { Lexer } from '../text/lexer'
 import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
 
-const STATES = 8
 /**
  * Tables have an entry for each byte. The bytes of characters that take several are all of class 0,
  * so they do the same as `OTHER`, which stands for all characters that have no entry.
@@ -31,7 +30,7 @@ export interface TableOptions {
   readonly brackets?: { readonly states: readonly number[]; readonly pairs: string }
 }
 
-/** Creates a lexer from a table of states, of which there are at most eight. */
+/** Creates a lexer from a table of states, of which there are at most nine. */
 export function createTableLexer({
   classes: characters,
   next: rows,
@@ -39,6 +38,7 @@ export function createTableLexer({
   brackets
 }: TableOptions): Lexer {
   const stateCount = rows[0]!.length
+  if (stateCount > STATES) throw new RangeError('At most nine lexer states')
   const classes = new Uint8Array(CODES)
   characters.forEach((members, index) => {
     for (let at = 0; at < members.length; at++) classes[members.charCodeAt(at)] = index + 1

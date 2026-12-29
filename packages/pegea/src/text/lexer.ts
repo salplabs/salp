@@ -9,7 +9,7 @@ export interface Lexer {
   /** The state after a part of `text` that starts in `state`. */
   advance(text: string, from: number, to: number, state: number): number
   /**
-   * What `advance` does for all states at once, for lexers with at most eight. Then even the last
+   * What `advance` does for all states at once, for lexers with at most nine. Then even the last
    * line of a huge file follows an edit at no cost. Without it, an edit that changes the state of
    * what follows makes the text up to the lines on screen be read again.
    */
