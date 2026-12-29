@@ -111,6 +111,42 @@ it('edits the rows of touch devices, where WebKit may drop the one that an IME w
   view.dispose()
 })
 
+it.each([
+  ['behind several tokens', '{ "a": 1 }', '{ "a": 1 }مرحبا'],
+  ['in an empty row', '', 'مرحبا'],
+  ['while it gets shorter', '"مرحبا": 1', '"م": 1']
+])('draws joined letters that an IME writes %s', (_, before, after) => {
+  stubPage(400, 200, true)
+  onTestFinished(() => stubPage())
+  const { view, model } = createEditor(before)
+  view.focus()
+  model.select(singleSelection(before.length))
+  view.flush()
+  const row = view.content.querySelector('.salp-code-row')!
+  view.content.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  // Like a browser, which only changes the text next to the caret.
+  const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  let text = texts.nextNode()
+  while (text && !text.nodeValue!.includes('مرحبا') && texts.nextNode()) text = texts.currentNode
+  if (!before) row.replaceChildren((text = document.createTextNode(after)))
+  else if (after.length > before.length) text!.nodeValue += after.slice(before.length)
+  else text!.nodeValue = text!.nodeValue!.replace('مرحبا', 'م')
+  expect(row.textContent).toBe(after)
+  const last = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  while (last.nextNode()) text = last.currentNode
+  getSelection()!.setPosition(text, text!.nodeValue!.length)
+  view.content.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  expect(() => view.flush()).not.toThrow()
+  for (let at = 0; at <= after.length; at++) {
+    const end = document.createRange()
+    end.setStart(row, 0)
+    end.setEnd(view.domNode(at)!, view.domOffset)
+    expect(end.toString()).toBe(after.slice(0, at))
+  }
+  expect(model.text.toString()).toBe(after)
+  view.dispose()
+})
+
 it('keeps the rows in order for screen readers', () => {
   const lines = Array.from({ length: 99 }, (_, line) => `line ${line}`)
   const { view } = createEditor(lines.join('\n'))

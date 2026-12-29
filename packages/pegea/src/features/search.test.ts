@@ -248,3 +248,34 @@ it('keeps dense disjoint scopes separate across a replacement', () => {
   search.dispose()
   view.dispose()
 })
+
+it('replaces a word all over a large text with few changes', async () => {
+  const line = 'a word in a line of text\n'
+  const { model, view } = createEditor(line.repeat(20_000))
+  const search = new Search(view)
+  search.query = { text: 'word', replacement: 'name' }
+  let changed = 0
+  model.subscribe(({ changes }) => (changed += changes.length))
+  expect(await search.replaceAll()).toBe(20_000)
+  expect(changed).toBeLessThan(2000)
+  expect(model.text.toString()).toBe(line.replace('word', 'name').repeat(20_000))
+  search.dispose()
+  view.dispose()
+})
+
+it('keeps what replaces the text in front of a scope out of it', () => {
+  const { model, view } = createEditor('foobar')
+  model.select(singleSelection(3, 6))
+  const search = new Search(view)
+  search.query = { text: 'bar', inSelection: true }
+  const edit = (from: number, to: number, insert: string) =>
+    model.edit({ changes: [{ from, to, insert: model.text.create(insert) }] })
+  edit(0, 3, 'bar')
+  expect(search.count).toBe(1)
+  // Text that is put in at either end belongs to it.
+  edit(3, 3, 'bar')
+  edit(9, 9, 'bar')
+  expect(search.count).toBe(3)
+  search.dispose()
+  view.dispose()
+})

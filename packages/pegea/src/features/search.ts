@@ -202,7 +202,7 @@ export class Search {
           inserts
         )
         count += all.length
-        const joinsNear = all.length > FEW_REPLACEMENTS
+        const joinsNear = count > FEW_REPLACEMENTS
         for (let index = 0; index < all.length;) {
           const from = all.from[index]!
           while (this.current.inSelection && this.scopes[scope]!.to < from) scope++
@@ -355,7 +355,8 @@ export class Search {
         while (i < changes.length) {
           const change = changes[i]!
           if (change.from > point || (change.from === point && change.to > point)) break
-          if (change.to > point || (!right && change.to === point))
+          // Of what ends at the start of a scope, only text put in right there becomes part of it.
+          if (change.to > point || (!right && change.from === point))
             return change.from + shift + (right ? change.insert.length : 0)
           shift += change.insert.length + change.from - change.to
           i++
