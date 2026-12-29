@@ -48,19 +48,24 @@ describe('Flow actions', () => {
       expect(resolveActionValue(action(id).disabled, false), id).toBe(true)
   })
 
-  it('shows the live state of snapping and the minimap', () => {
+  it('shows the live state of snapping, the minimap and JSON keys', () => {
     let isSnapping = false
     let hasMinimap = true
+    let showsKeys = false
     const action = actionsOf({
       isSnapping: () => isSnapping,
       hasMinimap: () => hasMinimap,
       toggleSnapping: () => void (isSnapping = !isSnapping),
-      toggleMinimap: () => void (hasMinimap = !hasMinimap)
+      toggleMinimap: () => void (hasMinimap = !hasMinimap),
+      showsKeys: () => showsKeys,
+      toggleKeys: () => void (showsKeys = !showsKeys)
     })
     const pressed = (id: string) => resolveActionValue(action(id).pressed, false)
-    expect([pressed('flow.snap'), pressed('flow.minimap')]).toEqual([false, true])
+    const all = () => ['flow.snap', 'flow.minimap', 'flow.showKeys'].map(pressed)
+    expect(all()).toEqual([false, true, false])
     void action('flow.snap').run?.()
     void action('flow.minimap').run?.()
-    expect([pressed('flow.snap'), pressed('flow.minimap')]).toEqual([true, false])
+    void action('flow.showKeys').run?.()
+    expect(all()).toEqual([true, false, true])
   })
 })

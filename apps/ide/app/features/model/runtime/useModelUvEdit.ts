@@ -323,13 +323,18 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
   }
 
   /** Keep the texel under the cursor stable while ctrl/cmd-wheel zooming. */
+  let uvWheel = 0
   function onUvWheel(event: WheelEvent) {
     const viewport = options.getViewport()
     if (!(event.metaKey || event.ctrlKey)) return
     event.preventDefault()
     const before = uvPxPerTexel[0]()
-    const direction = event.deltaY > 0 ? -1 : 1
-    const accepted = setUvZoom(before + direction)
+    // A pinch is many small steps, and a notch of a wheel is a single large one.
+    if (uvWheel * event.deltaY < 0) uvWheel = 0
+    uvWheel += event.deltaY
+    if (Math.abs(uvWheel) < (event.deltaMode ? 1 : 20)) return
+    const accepted = setUvZoom(before - Math.sign(uvWheel))
+    uvWheel = 0
     if (!viewport || before === accepted) return
     const rect = viewport.getBoundingClientRect()
     const x = event.clientX - rect.left + viewport.scrollLeft

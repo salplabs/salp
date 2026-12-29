@@ -149,9 +149,11 @@ export function checkIdeStartup({ manifest, html, readChunk }) {
     const name = `["'\x60](?:i-lucide-|lucide:)?${icon}["'\x60]`
     const record = `${name}\\s*:\\s*(?:\\{\\s*["']?body["']?\\s*:|["'\x60])`
     const registration = `${name}\\s*,\\s*\\{\\s*["']?body["']?\\s*:`
+    // The icon compiler also registers a name and a literal SVG body directly.
+    const glyph = `\\(\\s*${name}\\s*,\\s*["'\x60]<path\\b`
     assert.match(
       startupCode,
-      new RegExp(`(?:${record}|${registration})`),
+      new RegExp(`(?:${record}|${registration}|${glyph})`),
       `${icon} must be bundled before the offline hub renders`
     )
   }

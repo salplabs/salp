@@ -98,8 +98,9 @@ export class FileDiagnostics {
 
   /** @internal */
   clear(): void {
-    if (this.items.length) this.items = []
+    // Mark listeners may read the previous diagnostics synchronously.
     this.marks.clear()
+    if (this.items.length) this.items = []
   }
 
   /** @internal */

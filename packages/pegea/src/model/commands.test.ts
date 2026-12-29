@@ -145,6 +145,34 @@ it('splits lines and swaps characters', () => {
   expect(after('ab|', transposeCharacters)).toBe('ba|')
 })
 
+it('copies each range on its own line and preserves the last selection ending', () => {
+  const model = parse('|ab\ncd\nef')
+  model.select({
+    main: 0,
+    ranges: [
+      { anchor: 1, head: 0 },
+      { anchor: 2, head: 2 },
+      { anchor: 3, head: 6 },
+      { anchor: 8, head: 6 }
+    ]
+  })
+  expect(copySelection(model)).toEqual({
+    text: 'a\nab\ncd\nef',
+    parts: [
+      { from: 0, to: 1 },
+      { from: 0, to: 3 },
+      { from: 3, to: 6 },
+      { from: 6, to: 8 }
+    ]
+  })
+})
+
+it('copies repeated lines and only adds a newline for a lone empty last line', () => {
+  expect(copySelection(parse('a|b|\n|'))!.text).toBe('ab\nab\n')
+  expect(copySelection(parse('ab\n|'))!.text).toBe('\n')
+  expect(copySelection(parse('|'))!.text).toBe('\n')
+})
+
 it('pastes a line at every caret, and whole lines above theirs', () => {
   const paste = (text: string) => (model: EditorModel) => pasteText(model, text)
   expect(after('a|\nb|', paste('1\r\n2\r\n'))).toBe('a1|\nb2|')

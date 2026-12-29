@@ -322,7 +322,11 @@ it('releases diagnostics on disconnect and on an empty report after edits remove
   const report = { uri: URI, version: 0, diagnostics: [{ range, message: 'old' }] }
   server.notify(method, report)
   expect(marks.length).toBe(1)
+  const duringClear = vi.fn(() => problems.next(0, 1)?.diagnostic.message)
+  marks.listeners.push(duringClear)
   client.disconnect()
+  marks.listeners.pop()
+  expect(duringClear).toHaveReturnedWith('old')
   expect(marks.length).toBe(0)
   // Queries alone cannot detect diagnostic objects retained without marks.
   expect(problems).toMatchObject({ items: [] })

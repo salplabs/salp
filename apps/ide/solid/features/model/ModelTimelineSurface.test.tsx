@@ -282,7 +282,7 @@ it('centers wheel zoom at the cursor time and restores keyboard zoom/reset/navig
       offsetLeft: { configurable: true, value: 120 }
     })
     Object.defineProperty(root, 'clientWidth', { configurable: true, value: 200 })
-    fireEvent.wheel(root, { ctrlKey: true, deltaY: -1, clientX: 200 })
+    fireEvent.wheel(root, { ctrlKey: true, deltaY: -100, clientX: 200 })
     flush()
     await Promise.resolve()
     expect(f.callbacks.zoom).toHaveBeenLastCalledWith(1.15)
@@ -290,6 +290,11 @@ it('centers wheel zoom at the cursor time and restores keyboard zoom/reset/navig
     // Plain wheel scrolls tracks natively; only Ctrl/Cmd zooms.
     fireEvent.wheel(root, { deltaY: 35 })
     expect(f.callbacks.zoom).toHaveBeenCalledTimes(1)
+    // A pinch on a trackpad is many small steps.
+    fireEvent.wheel(root, { ctrlKey: true, deltaY: -0.3, clientX: 200 })
+    flush()
+    await Promise.resolve()
+    expect(f.callbacks.zoom).toHaveBeenLastCalledWith(1.153)
     fireEvent.keyDown(root, { key: '0', ctrlKey: true })
     flush()
     await Promise.resolve()
