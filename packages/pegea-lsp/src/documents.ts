@@ -1,7 +1,7 @@
 import {
   mapPosition,
   type Change,
-  type Changes,
+  type ChangeRange,
   type EditorDocument,
   type MarkSet,
   type Text,
@@ -18,6 +18,13 @@ const MOST_TEXTS = 8
 /** An edit in many places is sent as one, unless that repeats more text than this per place. */
 const TEXT_PER_CHANGE = 128
 const FEW_CHANGES = 16
+
+/** Mutable so that an expired log entry can serve the next edit. */
+interface Mapping extends ChangeRange {
+  from: number
+  to: number
+  insert: { length: number }
+}
 
 /** A text that the server was asked about. */
 export interface Snapshot {
@@ -36,7 +43,7 @@ export class OpenDocument {
   /** Where the text of the last pending change ends, if typing on can extend it, or -1. */
   private typedTo = -1
   /** The last edits. The newest leads to the current version. */
-  private log: Changes[] = []
+  private log: Mapping[][] = []
   /** The texts that the server has, and may still say something about by itself. */
   private sent: Snapshot[] = []
   private readonly unsubscribe: () => void
@@ -128,8 +135,18 @@ export class OpenDocument {
   private readonly updated = (update: Update): void => {
     const { before, after, changes } = update
     if (!changes.length || !this.owner.connection.isReady) return
-    this.log.push(changes)
-    if (this.log.length > LONGEST_LOG) this.log.shift()
+    // Keep the mapping after the sent text expires, without retaining its chunks.
+    const ranges =
+      this.log.length === LONGEST_LOG ? this.log.shift()! : new Array<Mapping>(changes.length)
+    if (ranges.length > changes.length) ranges.length = changes.length
+    for (let i = 0; i < changes.length; i++) {
+      const { from, to, insert } = changes[i]!
+      const range = (ranges[i] ??= { from: 0, to: 0, insert: { length: 0 } })
+      range.from = from
+      range.to = to
+      range.insert.length = insert.length
+    }
+    this.log.push(ranges)
     if (!this.pending.length) this.owner.changed(this)
 
     const first = changes[0]!

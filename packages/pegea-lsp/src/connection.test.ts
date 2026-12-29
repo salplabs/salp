@@ -142,8 +142,23 @@ describe('LspDocuments', () => {
     expect(opened.offsetAt(asked, { line: 1, character: 1 })).toBe(8)
     expect(opened.takeSent(1)!.text.toString()).toBe('new\none\ntwo')
     expect(opened.takeSent(0)).toBeNull()
-    for (let count = 0; count < 1025; count++) edit([0, 0, 'x'])
-    expect(opened.offsetAt(asked, { line: 0, character: 0 })).toBe(-1)
+  })
+
+  it('maps both sides through exactly 1024 edits after the sent text expires', async () => {
+    const { opened, documents, edit } = await open('one\ntwo')
+    const asked = opened.snapshot()
+    const position = { line: 1, character: 0 }
+    edit([0, 3, '😀'], [4, 4, 'x'.repeat(4096)])
+    const second = opened.snapshot()
+    for (let count = 1; count < 1024; count++) edit([0, 0, 'x'])
+    documents.flush()
+    opened.takeSent(undefined)
+    expect(opened.takeSent(asked.version)).toBeNull()
+    expect(opened.offsetAt(asked, position, -1)).toBe(1023 + 3)
+    expect(opened.offsetAt(asked, position, 1)).toBe(1023 + 3 + 4096)
+    edit([0, 0, 'x'])
+    expect(opened.offsetAt(asked, position)).toBe(-1)
+    expect(opened.offsetAt(second, position)).toBe(1024 + 3)
   })
 
   it('keeps what was typed right behind the range of an edit', async () => {

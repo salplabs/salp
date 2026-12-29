@@ -1,5 +1,5 @@
 import { empty, grow } from '../buffers'
-import { mapPosition, type Changes } from '../model/changes'
+import { mapPosition, type ChangeRange } from '../model/changes'
 
 /** Marks per chunk. An edit rewrites the marks of one chunk and moves the others as a whole. */
 const CHUNK = 256
@@ -215,7 +215,7 @@ export class MarkSet {
   }
 
   /** Moves the marks along with the text. Marks whose text was deleted disappear. */
-  apply(changes: Changes): void {
+  apply(changes: readonly ChangeRange[]): void {
     if (!this.#total || !changes.length) return
     const { base, reach } = this
     let chunk = this.chunkFrom(changes[0]!.from - this.#longestReach)
@@ -297,7 +297,7 @@ export class MarkSet {
     this.#shiftedFrom = to
   }
 
-  #rewrite(chunk: number, changes: Changes, first: number, shift: number): void {
+  #rewrite(chunk: number, changes: readonly ChangeRange[], first: number, shift: number): void {
     const { marks, base } = this
     const oldBase = base[chunk]!
     // Only the changes that reach the chunk matter, but there may be many.
@@ -335,7 +335,7 @@ export class MarkSet {
 }
 
 /** Whether a position lies within deleted text. */
-function isDeleted(position: number, changes: Changes): boolean {
+function isDeleted(position: number, changes: readonly ChangeRange[]): boolean {
   for (let index = 0; index < changes.length; index++)
     if (changes[index]!.from < position && position < changes[index]!.to) return true
   return false
