@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+use uuid::Uuid;
 
 use super::{lock, Ask, MinecraftLink, Snapshot};
 use crate::debugger::connection::{read_frame, write_frame};
@@ -93,13 +94,19 @@ pub(super) async fn accept(door: Option<&Door>) -> TcpStream {
 
 /// Tell another process about the games here and do what it asks, until it
 /// leaves or this one gives up the port.
-pub(super) async fn serve(link: Arc<MinecraftLink>, socket: TcpStream, token: String) {
+pub(super) async fn serve(
+    link: Arc<MinecraftLink>,
+    socket: TcpStream,
+    token: String,
+    request: mpsc::Sender<(Uuid, Ask)>,
+    mut recipient: watch::Receiver<Option<Uuid>>,
+) {
     let (mut reader, mut writer) = socket.into_split();
     let hello = tokio::time::timeout(ANSWER_LIMIT, read_frame(&mut reader)).await;
     if !matches!(hello, Ok(Ok(hello)) if hello["token"] == token.as_str()) {
         return;
     }
-    let mut yields = link.yields.subscribe();
+    let peer = Uuid::new_v4();
     let mut snapshots = link.snapshot.subscribe();
     lock(&link.state).followers += 1;
     link.update_need();
@@ -108,23 +115,36 @@ pub(super) async fn serve(link: Arc<MinecraftLink>, socket: TcpStream, token: St
             let Ok(ask) = serde_json::from_value(ask) else {
                 return;
             };
-            link.answer(ask).await;
+            if matches!(ask, Ask::Yield { .. }) {
+                if request.send((peer, ask)).await.is_err() {
+                    return;
+                }
+            } else {
+                link.answer(ask).await;
+            }
         }
     };
     let tell = async {
         loop {
             let snapshot = json!(*snapshots.borrow_and_update());
-            if write_frame(&mut writer, &snapshot).await.is_err()
-                || snapshots.changed().await.is_err()
-            {
+            if write_frame(&mut writer, &snapshot).await.is_err() {
                 return;
+            }
+            tokio::select! {
+                result = recipient.changed() => {
+                    if result.is_ok() {
+                        let granted = *recipient.borrow() == Some(peer);
+                        let _ = write_frame(&mut writer, &json!({"granted": granted})).await;
+                    }
+                    return;
+                }
+                result = snapshots.changed() => if result.is_err() { return; },
             }
         }
     };
     tokio::select! {
         () = asks => {}
         () = tell => {}
-        _ = yields.changed() => {}
     }
     lock(&link.state).followers -= 1;
     link.update_need();
@@ -158,12 +178,13 @@ pub(super) async fn connect(file: Option<&Path>) -> Option<Connection> {
 }
 
 impl Connection {
-    /// Pass `asks` on and every snapshot to `told`, until the other side ends.
+    /// Pass `asks` on and every snapshot to `told`. A final grant names
+    /// whether this connection won. An ordinary disconnect has no decision.
     pub(super) async fn follow(
         self,
         mut asks: mpsc::UnboundedReceiver<Ask>,
         told: impl Fn(Snapshot),
-    ) {
+    ) -> Option<bool> {
         let Self {
             mut reader,
             mut writer,
@@ -172,11 +193,12 @@ impl Connection {
         told(first);
         let listen = async {
             while let Ok(snapshot) = read_frame(&mut reader).await {
-                let Ok(snapshot) = serde_json::from_value(snapshot) else {
-                    return;
-                };
-                told(snapshot);
+                if let Some(granted) = snapshot.get("granted").and_then(|value| value.as_bool()) {
+                    return Some(granted);
+                }
+                told(serde_json::from_value(snapshot).ok()?);
             }
+            None
         };
         let pass_on = async {
             while let Some(ask) = asks.recv().await {
@@ -186,8 +208,8 @@ impl Connection {
             }
         };
         tokio::select! {
-            () = listen => {}
-            () = pass_on => {}
+            granted = listen => granted,
+            () = pass_on => None,
         }
     }
 }

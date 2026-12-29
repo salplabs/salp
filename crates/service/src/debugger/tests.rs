@@ -431,7 +431,7 @@ impl Debug {
                 session_id: None,
                 target_module_uuids: vec![module.into()],
                 remote: false,
-                rejoin: false,
+                rejoin: None,
             })
             .await
             .unwrap();
@@ -448,9 +448,9 @@ impl Debug {
         (debug, response)
     }
     async fn join(&self) -> DebuggerResponse {
-        self.join_again(false).await
+        self.join_again(None).await
     }
-    async fn join_again(&self, rejoin: bool) -> DebuggerResponse {
+    async fn join_again(&self, rejoin: Option<String>) -> DebuggerResponse {
         self.sessions
             .handle_session(DebuggerRequest::Join {
                 session_id: Some(self.id.clone()),
@@ -751,16 +751,16 @@ async fn another_pack_needs_the_world_joined_again() {
     status_is(&link, MinecraftLinkState::Connected, 1).await;
     let (debug, response) = Debug::wait_for(&link, "two").await;
     let asks = |response| match response {
-        DebuggerResponse::Waiting { needs_rejoin, .. } => needs_rejoin,
+        DebuggerResponse::Waiting { rejoin_offer, .. } => rejoin_offer,
         other => panic!("unexpected {other:?}"),
     };
     // Everyone in the world leaves it for that, so the user decides.
-    assert!(asks(response));
+    let offer = asks(response).unwrap();
     game.quiet().await;
-    assert!(!asks(debug.join_again(true).await));
+    assert!(asks(debug.join_again(Some(offer)).await).is_none());
     game.loads_packs().await;
     // It is still there after a while, so the user can ask again.
-    assert!(asks(debug.join().await));
+    assert!(asks(debug.join().await).is_some());
     game.quiet().await;
     drop(game);
     let (configured, mut game) =
@@ -813,7 +813,7 @@ async fn another_pack_of_the_dedicated_server_needs_a_restart() {
             session_id: None,
             target_module_uuids: vec!["two".into()],
             remote: false,
-            rejoin: false,
+            rejoin: None,
         })
         .await
         .unwrap_err();
@@ -931,7 +931,7 @@ async fn other_devices_can_be_debugged_but_not_reloaded() {
             session_id,
             target_module_uuids: vec!["one".into()],
             remote: true,
-            rejoin: false,
+            rejoin: None,
         })
     };
     let DebuggerResponse::Waiting { session_id, .. } = join(None).await.unwrap() else {
@@ -996,7 +996,7 @@ async fn a_waiting_debugger_hears_of_an_unsupported_game() {
             session_id: Some(debug.id.clone()),
             target_module_uuids: vec!["one".into()],
             remote: false,
-            rejoin: false,
+            rejoin: None,
         });
         if let Err(error) = joined.await {
             break error;
@@ -1013,7 +1013,7 @@ async fn detach_wakes_a_waiting_join_and_frees_its_place() {
         session_id: Some(debug.id.clone()),
         target_module_uuids: vec!["one".into()],
         remote: false,
-        rejoin: false,
+        rejoin: None,
     });
     let started = std::time::Instant::now();
     let (response, ()) = tokio::join!(waiting, debug.detach());
@@ -1027,7 +1027,7 @@ async fn detach_wakes_a_waiting_join_and_frees_its_place() {
                 session_id: None,
                 target_module_uuids: vec!["one".into()],
                 remote: false,
-                rejoin: false,
+                rejoin: None,
             };
             match debug.sessions.handle_session(request).await.unwrap() {
                 DebuggerResponse::Waiting { session_id, .. } => ids.push(session_id),
@@ -1311,18 +1311,15 @@ async fn a_debugger_takes_the_port_over_and_needs_consent_with_a_world_open() {
     game.starts().await;
     status_is(&follower, MinecraftLinkState::Connected, 1).await;
     let (debug, response) = Debug::wait_for(&follower, "one").await;
-    assert!(
-        matches!(
-            response,
-            DebuggerResponse::Waiting {
-                needs_rejoin: true,
-                ..
-            }
-        ),
-        "{response:?}"
-    );
+    let DebuggerResponse::Waiting {
+        rejoin_offer: Some(offer),
+        ..
+    } = response
+    else {
+        panic!("{response:?}")
+    };
     game.quiet().await;
-    debug.join_again(true).await;
+    debug.join_again(Some(offer)).await;
     game.loads_packs().await;
     drop(game);
     let mut game = loop {
@@ -1350,7 +1347,7 @@ async fn debugging_another_device_can_take_the_port_from_any_open_world() {
             session_id: None,
             target_module_uuids: vec!["one".into()],
             remote: true,
-            rejoin: false,
+            rejoin: None,
         })
         .await
         .unwrap();
@@ -1358,7 +1355,7 @@ async fn debugging_another_device_can_take_the_port_from_any_open_world() {
         matches!(
             response,
             DebuggerResponse::Waiting {
-                needs_rejoin: true,
+                rejoin_offer: Some(_),
                 loaded_packs: None,
                 ..
             }
@@ -1462,6 +1459,20 @@ async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
     let mut game = Game::with_packs(&cli, &[]).await;
     game.connects().await;
     status_is(&app, MinecraftLinkState::Connected, 1).await;
+    // A second waiting viewer must follow the selected one, even when it
+    // sees the old holder disconnect at the same time.
+    let other = MinecraftLink::new(
+        cli.known_port(),
+        Some(folder.path().join("connection.json")),
+    );
+    other.watch(Some(false));
+    until(|| {
+        matches!(
+            other.performance(false, None),
+            Some(MinecraftHandover::Rejoin { .. })
+        )
+    })
+    .await;
     let sessions = DebuggerSessions::new(app.clone());
     let Some(MinecraftHandover::Rejoin { offer }) = performance(&sessions, false, None).await
     else {
@@ -1484,6 +1495,14 @@ async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
     let mut game = Game::with_packs(&app, &[]).await;
     game.connects().await;
     until(|| app.only_game().is_some()).await;
+    until(|| {
+        matches!(
+            other.performance(false, None),
+            Some(MinecraftHandover::Busy)
+        )
+    })
+    .await;
+    assert!(other.only_game().is_none());
     assert!(performance(&sessions, false, None).await.is_none());
     assert_eq!(game.next().await["active"], true);
     let session = app.only_game().unwrap();
@@ -1600,6 +1619,50 @@ async fn performance_cannot_rejoin_a_replacement_with_the_same_packs() {
     assert!(matches!(performance(&sessions, false, Some(&offer)).await,
         Some(MinecraftHandover::Rejoin { offer: new }) if new != offer));
     other.quiet().await;
+}
+
+#[tokio::test]
+async fn performance_explains_multiple_worlds_on_its_own_listener() {
+    let link = MinecraftLink::new(0, None);
+    let mut first = Game::with_packs(&link, &["one"]).await;
+    first.starts().await;
+    let mut second = Game::with_packs(&link, &["two"]).await;
+    second.starts().await;
+    let sessions = DebuggerSessions::new(link.clone());
+    assert!(matches!(
+        performance(&sessions, false, None).await,
+        Some(MinecraftHandover::Multiple)
+    ));
+    drop(first);
+    until(|| link.only_game().is_some()).await;
+    assert!(performance(&sessions, false, None).await.is_none());
+}
+
+#[tokio::test]
+async fn stale_debugger_consent_never_moves_the_replacement_world() {
+    let folder = tempfile::tempdir().unwrap();
+    let [holder, follower] = neighbors(folder.path()).await;
+    let mut game = Game::with_packs(&holder, &["one"]).await;
+    game.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let (debug, response) = Debug::wait_for(&follower, "one").await;
+    let DebuggerResponse::Waiting {
+        rejoin_offer: Some(offer),
+        ..
+    } = response
+    else {
+        panic!("{response:?}")
+    };
+    let mut second = Game::with_packs(&holder, &["one"]).await;
+    second.starts().await;
+    status_is(&follower, MinecraftLinkState::Connected, 2).await;
+    drop(game);
+    status_is(&follower, MinecraftLinkState::Connected, 1).await;
+    let response = debug.join_again(Some(offer.clone())).await;
+    assert!(
+        matches!(response, DebuggerResponse::Waiting { rejoin_offer: Some(next), .. } if next != offer)
+    );
+    second.quiet().await;
 }
 
 #[tokio::test]

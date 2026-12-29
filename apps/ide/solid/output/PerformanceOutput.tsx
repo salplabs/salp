@@ -105,10 +105,10 @@ export function PerformanceOutput() {
   onSettled(() => () => {
     closed = true
   })
-  function show(result: Diagnostics) {
+  function show(result: Diagnostics, resumed = false) {
     if (closed) return
     setError('')
-    if (!rejoin) setHandover(result.handover)
+    if (!resumed && !rejoin) setHandover(result.handover)
     let available = source()
     if (result.connection !== connection()) {
       available = diagnostics(result.schema)
@@ -121,6 +121,9 @@ export function PerformanceOutput() {
     if (cursor() === null) available.decode(result.frames)
     else held = [...held, ...result.frames].slice(-2400)
   }
+  // Reading diagnostics drains the service queue. Keep at most one unfinished
+  // read across pauses, scoped to the same debugger session and device.
+  let pending: { sessionId: string | null; remote: boolean; read: Promise<Diagnostics> } | undefined
   // Pausing stops only this view: resuming shows what happened meanwhile.
   createEffect(
     createMemo(
@@ -137,6 +140,8 @@ export function PerformanceOutput() {
       }
     ),
     ({ watching, sessionId, remote }) => {
+      if (pending && (pending.sessionId !== sessionId || pending.remote !== remote))
+        pending = undefined
       if (!watching) return
       let stopped = false
       let timer: ReturnType<typeof setTimeout>
@@ -145,7 +150,13 @@ export function PerformanceOutput() {
         const consent = rejoin
         rejoin = undefined
         try {
-          const result = await send({
+          if (pending) {
+            const previous = await pending.read.catch(() => null)
+            if (stopped) return
+            pending = undefined
+            if (previous?.frames.length) show(previous, true)
+          }
+          const read = send({
             type: 'diagnostics',
             sessionId,
             knownConnection: untrack(connection),
@@ -153,10 +164,16 @@ export function PerformanceOutput() {
             rejoin: consent,
             remote
           })
+          pending = { sessionId, remote, read }
+          const result = await read
+          if (stopped) return
+          pending = undefined
           connected = result.connection !== null
-          if (!stopped) show(result)
+          show(result)
         } catch (e) {
-          if (!stopped) setError(String(e))
+          if (stopped) return
+          pending = undefined
+          setError(String(e))
         }
         if (!stopped) timer = setTimeout(() => void poll(), connected ? 250 : 750)
       }
@@ -284,6 +301,10 @@ export function PerformanceOutput() {
                     <Show when={step() === 'busy'}>
                       Another Salp window is debugging or showing Performance. Stop debugging or
                       leave Performance there to free the connection.
+                    </Show>
+                    <Show when={step() === 'updateRequired'}>
+                      Update the other Salp app or <code>salp dev</code> to move this world. You can
+                      also leave the world and reopen it once Performance is listening.
                     </Show>
                     <Show when={step() === 'multiple'}>
                       Several Minecraft worlds are connected. Leave only the world you want to

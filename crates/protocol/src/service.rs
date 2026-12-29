@@ -1004,6 +1004,7 @@ routes!(HubRequest => HubResponse {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum MinecraftHandover {
     Busy,
+    UpdateRequired,
     Multiple,
     Rejoin { offer: String },
     Rejoining,
@@ -1064,8 +1065,8 @@ pub enum DebuggerRequest {
         target_module_uuids: Vec<String>,
         /// Also accept games on other devices. Applies to a new session.
         remote: bool,
-        /// Let a game that needs it join its world again, as `Waiting` asked.
-        rejoin: bool,
+        /// Accept only the offer returned by the last Waiting response.
+        rejoin: Option<String>,
     },
     /// Connects to a game that runs `/script debugger listen`.
     Attach {
@@ -1165,7 +1166,7 @@ pub enum DebuggerResponse {
         loaded_packs: Option<Vec<DebuggerPlugin>>,
         /// A game has them, but its connection debugs another pack or belongs
         /// to another Salp process: it must join its world again.
-        needs_rejoin: bool,
+        rejoin_offer: Option<String>,
     },
     Attached {
         peer_address: String,

@@ -171,12 +171,12 @@ impl DebuggerSessions {
                     Join::Waiting {
                         link,
                         loaded_packs,
-                        needs_rejoin,
+                        rejoin_offer,
                     } => DebuggerResponse::Waiting {
                         session_id: id,
                         link,
                         loaded_packs,
-                        needs_rejoin,
+                        rejoin_offer,
                     },
                 })
             }

@@ -396,6 +396,48 @@ describe('native output presentation', () => {
     view.unmount()
     view.actions.remove()
   })
+  it('recovers the in-flight samples on return without reviving an old handover', async () => {
+    const { state, commands } = fixture()
+    const first = Promise.withResolvers<Awaited<ReturnType<Output['performance']>>>()
+    const send = commands.performance
+    send.mockReturnValueOnce(first.promise).mockReturnValue(new Promise(() => {}))
+    const view = mount(state, commands, 'performance')
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    view.tab('compiler')
+    flush()
+    first.resolve({
+      type: 'diagnostics',
+      connection: 1,
+      schema: null,
+      frames: [
+        { event: { type: 'StatEvent2', tick: 1, stats: [{ name: 'entities', values: [42] }] } }
+      ]
+    })
+    await first.promise
+    view.tab('performance')
+    flush()
+    expect(await view.findByText('42')).toBeTruthy()
+    expect(send.mock.calls.filter(([request]) => request.collectors)).toHaveLength(2)
+    view.unmount()
+    view.actions.remove()
+  })
+
+  it('explains why an older live holder cannot transfer the world', async () => {
+    const { state, commands } = fixture()
+    commands.performance.mockResolvedValue({
+      type: 'diagnostics',
+      connection: null,
+      schema: null,
+      frames: [],
+      handover: { type: 'updateRequired' }
+    })
+    const view = mount(state, commands, 'performance')
+    await view.findByText(/Update the other Salp app/)
+    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
+    view.unmount()
+    view.actions.remove()
+  })
+
   it('asks once before moving a world and never accepts on release', async () => {
     const { state, commands } = fixture()
     const send = commands.performance
