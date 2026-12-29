@@ -41,3 +41,7 @@ Close and reopen search to capture another selection. Replace all is one undo st
 In Salp use Ctrl+Enter (Command+Enter on macOS) for a line below and add Shift for
 a line above. Ctrl+D selects the next occurrence. Ctrl+K then Ctrl+D skips the active
 one. The editor menu offers the same commands without a keyboard.
+
+A tab saves nested folds as pairs of line number and hidden count. Restore children
+before their parents on the same text. Changing the text while the tab is away discards
+the snapshot. Wrap heights and block measurements belong to the current view.

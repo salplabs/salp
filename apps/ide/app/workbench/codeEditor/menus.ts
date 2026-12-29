@@ -106,6 +106,13 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           run: focused(() => runCommand(view, editorCommands.skipOccurrence))
         },
         {
+          id: 'editor.toggleFold',
+          title: 'Toggle fold',
+          icon: 'i-lucide-fold-vertical',
+          disabled: view.options.folding === false,
+          run: focused(() => view.toggleFold(model.text.lineAt(mainRange(model.selection).head)))
+        },
+        {
           id: 'editor.find',
           title: 'Find and replace',
           icon: 'i-lucide-search',

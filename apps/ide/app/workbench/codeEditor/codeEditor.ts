@@ -76,6 +76,9 @@ const VIEW_PREFERENCES = new Set<PreferenceId>([
 /** The style sheet applies these, and the view has to measure the font again. */
 const FONT_PREFERENCES = new Set<PreferenceId>(['editorFontFamily', 'editorLineHeight'])
 
+/** Only a live tab with the very same immutable text can restore hidden lines. */
+const foldedTabs = new WeakMap<object, { text: WeakRef<object>; pairs: Int32Array }>()
+
 const FONT_SIZE = '--salp-editor-font-size'
 
 /** Rows of an expression in a form before it scrolls. */
@@ -144,6 +147,8 @@ export class CodeEditor {
     document.language = codeLanguage(this.language, this.client?.contributedLanguages)
     this.model = new EditorModel(document)
     this.restoredVersion = document.version
+    const tab = options.viewState?.()
+    const folds = tab && foldedTabs.get(tab)
     const saved = this.readSaved()
     // Restoring it before the view exists saves the work for a place that nobody sees.
     if (saved.selection) this.model.select(saved.selection)
@@ -156,8 +161,20 @@ export class CodeEditor {
       this.view = new EditorView(parent, this.model, this.viewOptions())
       // The few characters of a field are not worth a surface of their own.
       if (!input.isField) followGpuPreference(this.view)
-      if (saved.scroll) this.showScroll(saved.scroll)
     }
+    const { layout } = this.view
+    if (tab && this.view.options.folding !== false) {
+      if (folds?.text.deref() === this.model.text) {
+        layout.restoreFolds(folds.pairs)
+        this.view.requestRender()
+      }
+      this.cleanups.push(() => {
+        if (layout.isFolded)
+          foldedTabs.set(tab, { text: new WeakRef(this.model.text), pairs: layout.foldedLines() })
+        else foldedTabs.delete(tab)
+      })
+    }
+    if (!reused && saved.scroll) this.showScroll(saved.scroll)
     this.panels = new EditorPanels(this.view, publish)
     this.commands = new LanguageCommands(this)
     if (!document.text.length && resource?.snapshot().loading) this.awaited = saved
