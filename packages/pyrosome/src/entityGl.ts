@@ -1,4 +1,4 @@
-import { entityFragment, EntityUniforms } from './entityUniforms'
+import { corners, masks, refresh, entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
@@ -13,10 +13,10 @@ const vertex = `#version 300 es
 precision highp float;
 precision highp int;
 ${common}
-layout(location=0) in vec3 origin;
-layout(location=1) in vec3 normal;
-layout(location=2) in vec2 uv;
-layout(location=3) in uint joint;
+layout(location=0) in vec4 lo;
+layout(location=1) in vec4 hi;
+${Array.from('ABCDEF', (name, i) => `layout(location=${i + 2}) in vec4 ${name};`).join('')}
+uniform bool box;
 uniform highp sampler2D pose;
 uniform highp sampler2D visible;
 out vec2 tex;
@@ -25,7 +25,19 @@ out float depth;
 ivec2 slot(int i){return ivec2(i&4095,i>>12);}
 vec4 row(int i){return texelFetch(pose,slot(i),0);}
 void main(){
- int i=int(joint)*3;
+ vec3 origin=lo.xyz,normal=hi.xyz;
+ vec2 uv=A.xy;
+ int joint=int(B.x);
+ if(box){
+  int v=gl_VertexID,f=v>>2;
+  origin=mix(lo.xyz,hi.xyz,notEqual(ivec3(${masks})>>v&1,ivec3(0)));
+  normal=vec3(0.);
+  normal[f>>1]=float((f&1)*2-1);
+  vec4 r=vec4[6](A,B,C,D,E,F)[f];
+  uv=vec2((v&1)==0?r.x:r.z,(v&2)==0?r.y:r.w);
+  joint=int(lo.w);
+ }
+ int i=joint*3;
  vec4 a=row(i),b=row(i+1),c=row(i+2);
  mat3 basis=mat3(a.xyz,b.xyz,c.xyz);
  vec3 n=normalize(mat3(world)*basis*normal);
@@ -70,6 +82,7 @@ export function glEntity(
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   const names = ['base', 'layer1', 'layer2', 'layer3', 'pose', 'visible']
   for (let i = 0; i < names.length; i++) gl.uniform1i(gl.getUniformLocation(program, names[i]!), i)
+  const box = gl.getUniformLocation(program, 'box')
   const images = new Map<EntityImage, WebGLTexture>()
   function buffer(target: number, data: ArrayBufferView) {
     const b = gl!.createBuffer()!
@@ -81,18 +94,33 @@ export function glEntity(
     const buffers: WebGLBuffer[] = []
     const vao = gl!.createVertexArray()!
     gl!.bindVertexArray(vao)
-    for (const [location, data, size] of [
-      [0, m.positions, 3],
-      [1, m.normals, 3],
-      [2, m.uvs, 2],
-      [3, m.bones, 1]
-    ] as const) {
-      buffers.push(buffer(gl!.ARRAY_BUFFER, data))
-      if (location === 3) gl!.vertexAttribIPointer(location, 1, gl!.UNSIGNED_SHORT, 0, 0)
-      else gl!.vertexAttribPointer(location, size, gl!.FLOAT, false, 0, 0)
-      gl!.enableVertexAttribArray(location)
+    if (m.boxes) {
+      buffers.push(buffer(gl!.ARRAY_BUFFER, m.boxes))
+      for (let i = 0; i < 8; i++) {
+        gl!.enableVertexAttribArray(i)
+        gl!.vertexAttribPointer(i, 4, gl!.FLOAT, false, 128, i * 16)
+        gl!.vertexAttribDivisor(i, 1)
+      }
+    } else {
+      for (const [location, data, size] of [
+        [0, m.positions, 3],
+        [1, m.normals, 3],
+        [2, m.uvs, 2],
+        [3, m.bones, 1]
+      ] as const) {
+        buffers.push(buffer(gl!.ARRAY_BUFFER, data))
+        gl!.vertexAttribPointer(
+          location,
+          size,
+          location === 3 ? gl!.UNSIGNED_SHORT : gl!.FLOAT,
+          false,
+          0,
+          0
+        )
+        gl!.enableVertexAttribArray(location)
+      }
     }
-    buffers.push(buffer(gl!.ELEMENT_ARRAY_BUFFER, m.indices))
+    buffers.push(buffer(gl!.ELEMENT_ARRAY_BUFFER, m.boxes ? corners : m.indices))
     const pw = Math.min(4096, m.pose.length / 4),
       ph = m.pose.length / 4 / pw
     const sw = Math.min(4096, m.visibility.length),
@@ -101,6 +129,11 @@ export function glEntity(
       vao,
       buffers,
       versions: m.edits?.map(e => e.version),
+      write: ((k, offset, data, start, count) => {
+        const target = k === 3 ? gl!.ELEMENT_ARRAY_BUFFER : gl!.ARRAY_BUFFER
+        gl!.bindBuffer(target, buffers[m.boxes ? 0 : k === 3 ? 4 : k]!)
+        gl!.bufferSubData(target, offset, data, start, count)
+      }) as Parameters<typeof refresh>[2],
       pw,
       ph,
       sw,
@@ -182,24 +215,8 @@ export function glEntity(
           let obj = meshes.get(m)
           if (!obj) meshes.set(m, (obj = prepare(m)))
           gl.bindVertexArray(obj.vao)
-          if (m.edits && obj.versions) {
-            for (let k = 0; k < m.edits.length; k++) {
-              const stream = m.edits[k]!
-              if (obj.versions[k] === stream.version) continue
-              const data = k === 0 ? m.positions : k === 1 ? m.normals : k === 2 ? m.uvs : m.indices
-              const target = k === 3 ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER
-              gl.bindBuffer(target, obj.buffers[k === 3 ? 4 : k]!)
-              if (
-                !stream.updateRanges.length ||
-                obj.versions[k]! < (stream.rangeBase ?? stream.version - 1)
-              )
-                gl.bufferSubData(target, 0, data)
-              else
-                for (const { start, count } of stream.updateRanges)
-                  gl.bufferSubData(target, start * 4, data, start, count)
-              obj.versions[k] = stream.version
-            }
-          }
+          gl.uniform1i(box, Number(!!m.boxes))
+          refresh(m, obj.versions, obj.write)
           gl.activeTexture(gl.TEXTURE4)
           gl.bindTexture(gl.TEXTURE_2D, obj.pose)
           if (obj.poseVersion !== (m.poseVersion ?? frame)) {
@@ -281,7 +298,8 @@ export function glEntity(
         if (item.cull) gl.enable(gl.CULL_FACE)
         else gl.disable(gl.CULL_FACE)
         gl.frontFace(item.mirrored ? gl.CW : gl.CCW)
-        gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, item.first * 4)
+        if (m.boxes) gl.drawElementsInstanced(gl.TRIANGLES, 36, gl.UNSIGNED_INT, 0, item.count / 36)
+        else gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, item.first * 4)
       }
       if (ground && matrix) {
         grid ??= glGround(gl)

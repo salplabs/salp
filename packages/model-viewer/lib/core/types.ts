@@ -131,6 +131,8 @@ export type CompiledLocator = {
  * texture-bleed inset is applied.
  */
 export type CompiledBedrockGeometry = {
+  /** All elements use the canonical box winding, axes and unturned UV rectangles. */
+  axisBoxes?: boolean
   textureSize: Vec2
   positions: Float32Array
   normals: Float32Array
