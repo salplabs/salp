@@ -51,9 +51,12 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
   await new Promise(resolve => (socket.onopen = resolve))
   const waiting = new Map()
   let lastId = 0
+  /** `onevent` hears what the browser reports on its own, such as recorded frames. */
+  const page = { onevent: undefined }
   socket.onmessage = ({ data }) => {
-    const { id, result, error } = JSON.parse(data)
-    if (!id) return
+    const message = JSON.parse(data)
+    const { id, result, error } = message
+    if (!id) return page.onevent?.(message)
     const { resolve, reject } = waiting.get(id)
     waiting.delete(id)
     if (error) reject(new Error(error.message))
@@ -93,5 +96,5 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
     await pause(300)
     await rm(profile, { recursive: true, force: true })
   }
-  return { send, evaluate, load, metric, close }
+  return Object.assign(page, { send, evaluate, load, metric, close })
 }

@@ -7,6 +7,7 @@ How we make everything around the editor as fast as [Pegea](../packages/pegea/do
 **Salp feels native: 120 fps, even in huge projects and while Minecraft runs.** Every click, key and scroll step shows its result in the next frame. Nothing works in the background unless something changed.
 
 - A 120 Hz frame lasts 8.3 ms. That includes the browser's own work, not only our script.
+- An animation keeps its length and its look. We make each of its frames cheaper instead. So what counts is how soon the first frame comes and how long the slowest one takes, not the sum of all frames.
 - It has to hold in Chromium **and** WebKit, because the Mac and Linux apps use WebKit.
 - Speed comes before code size, but code and memory stay small.
 - Breaking changes inside the repository are welcome. Losing features, keyboard access or screen reader support is not.
@@ -26,7 +27,18 @@ The brief for Pegea, applied to Solid:
 
 ## Where we are
 
-Main-thread milliseconds per action on `main` (`9e420c8`), including the browser's own work. Measured with a real project of about 2,000 files and 8 tabs, in headless Chromium on an M1 that was kept busy so that its clock stays high. Most actions were measured in two runs, and the tab switch inside one folder in one. The targets are goals, not predictions.
+`pnpm -C apps/ide bench:ui` reports four numbers for each action, and `limits.json` limits each of them:
+
+| Number     | What it is                                                                | Goal              |
+| ---------- | ------------------------------------------------------------------------- | ----------------- |
+| `response` | Main-thread time until the first frame after the input                    | below 8 ms        |
+| `frame`    | Main-thread time of the slowest frame after that, such as in an animation | below 8 ms        |
+| `work`     | All main-thread time, with everything that follows                        | see below         |
+| `memory`   | What scripts allocate, because the garbage collector stops the app for it | only what changed |
+
+It also limits what the app downloads to start and what it keeps in memory with a project open.
+
+The rest of this section is where we started: main-thread milliseconds of `work` per action on `main` (`9e420c8`), including the browser's own work. Measured with a real project of about 2,000 files and 8 tabs, in headless Chromium on an M1 that was kept busy so that its clock stays high. Most actions were measured in two runs, and the tab switch inside one folder in one. The targets are goals, not predictions.
 
 | Action                             |     Now |      Target |
 | ---------------------------------- | ------: | ----------: |
@@ -89,7 +101,10 @@ Still open: the same measurements in WebKit and in the desktop app, with the gra
 - `createRowPool` keeps a fixed set of rows and gives them new data. Results are only turned into rows when they come into view, so 50,000 files cost the same as 20.
 - `createFileSearch` searches one long text instead of one string per file.
 - ui-sdk only knows the search field. The rows are plain elements, and agents still get the full list when they ask for it.
-- The blurred backdrop covered the whole window even while the palette was closed, which made every frame of the app more expensive. It now exists only while the palette is open, without the blur.
+- The blurred backdrop covered the whole window even while the palette was closed. It now exists only while the palette is open.
+- The palette's panel and its rows stay after closing, hidden, so opening it again creates nothing.
+- Menus and the palette share one list of actions, which reads the clipboard, focus and selection only if an action asks for them.
+- `animate.ts` runs animations with the browser's own API and replaces the `motion` library. Bundled icons only store their shape. The image codec for TGA and the agent's tool descriptions load when something needs them.
 
 ### 2. Lists and trees
 
