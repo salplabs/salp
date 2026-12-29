@@ -55,7 +55,7 @@ vi.mock('@salpland/particle-renderer', async () => {
       diagnostics = []
       effect = {
         definition: { rateMode: playback.rateMode },
-        particles: [],
+        activeParticleCount: 0,
         timeSeconds: 0,
         textureStatus: { state: 'ready', resolvedPath: playback.texturePath ?? undefined },
         emit() {

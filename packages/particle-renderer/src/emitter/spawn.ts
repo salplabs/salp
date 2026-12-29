@@ -2,7 +2,7 @@
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
 import type { MolangValue } from '@salpland/molang'
 import { cloneVariables } from '../particleEvaluation'
-import type { ParticleState } from '../arena'
+import { identityMatrix, type ParticleState } from '../arena'
 import type { SeededRandom } from '../prng'
 import type { Vec3 } from '../types'
 import { killPlaneValue } from './update'
@@ -24,10 +24,9 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
   if (amount <= 0) return
   const spawnStart = host.options.onProfile ? profileNow() : 0
   const molangPhaseStart = host.options.onProfile ? profileNow() : 0
-  // The emitter transform is constant for this spawn batch. Besides avoiding
-  // repeated scene-graph updates, this prevents instant emitters from doing
-  // hundreds of Matrix4 allocations before their first frame is rendered.
-  const spawnMatrix = host.currentAttachmentMatrix().clone()
+  // Unattached emitters share the identity for every birth. Only a
+  // world-space parametric trajectory reads its birth transform later.
+  const spawnMatrix = host.currentAttachmentMatrix()
   const spawnRotation = host.tempEmitterQuaternion.setFromRotationMatrix(spawnMatrix)
   const matrixElements = spawnMatrix.elements
   const spawnMatrixIdentity =
@@ -43,6 +42,10 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     matrixElements[12] === 0 &&
     matrixElements[13] === 0 &&
     matrixElements[14] === 0
+  const birthMatrix =
+    !spawnMatrixIdentity && host.parametricMotionEnabled && !host.config.emitterLocalSpace.position
+      ? spawnMatrix.clone()
+      : identityMatrix
   const spawnRotationIdentity =
     spawnRotation.x === 0 && spawnRotation.y === 0 && spawnRotation.z === 0 && spawnRotation.w === 1
   host.tempSpawnInverseRotation.copy(spawnRotation).invert()
@@ -89,7 +92,7 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     }
     particle.variablesShared = sharedParticleVariables !== undefined
     particle.variablesEpoch = -1
-    particle.spawnMatrix = spawnMatrix
+    particle.spawnMatrix = birthMatrix
     // Keep the authored emitter rotation per particle. `spawnRotation` is
     // backed by a reusable scratch quaternion and orientation updates may
     // compose additional plane rotations onto that scratch value.

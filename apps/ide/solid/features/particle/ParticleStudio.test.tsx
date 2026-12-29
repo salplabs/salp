@@ -36,7 +36,7 @@ vi.mock('@salpland/particle-renderer', async original => {
       diagnostics = []
       effect = {
         definition: { rateMode: 'steady' },
-        particles: [],
+        activeParticleCount: 0,
         timeSeconds: 0,
         elapsedTimeSeconds: 0,
         textureStatus: { state: 'ready', resolvedPath: 'RP/textures/smoke.png' },

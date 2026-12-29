@@ -1,8 +1,27 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { Quaternion, Vector3 } from 'three'
+import { Quaternion, Vector3 } from '@salpland/pyrosome/spatial'
 import { ParticleArena } from './arena'
 
 describe('ParticleArena', () => {
+  it('follows one birth across growth and swap removal without exposing a recycled slot', () => {
+    const arena = new ParticleArena(4, 1)
+    const a = arena.acquire()!,
+      b = arena.acquire()!
+    a.id = 4
+    b.id = 5
+    const view = arena.inspectParticle(5)
+    expect(view?.id).toBe(5)
+    arena.acquire()
+    arena.release(a)
+    expect(arena.inspectParticle(5)).toBe(view)
+    arena.release(b)
+    expect(arena.inspectParticle(5)).toBeUndefined()
+    const c = arena.acquire()!
+    c.id = 7
+    expect(arena.inspectParticle(5)).toBeUndefined()
+    expect(arena.inspectParticle(7)?.id).toBe(7)
+  })
+
   it('grows, swap-removes, reuses slots, and keeps the inspection array stable', () => {
     const arena = new ParticleArena(4, 2)
     const inspection = arena.activeParticles

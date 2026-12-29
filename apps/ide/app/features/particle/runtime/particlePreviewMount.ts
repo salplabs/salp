@@ -314,14 +314,14 @@ export function createParticlePreviewMount(bindings: Context) {
             bindings.previewSettings().loop && effect.definition.lifetimeMode !== 'looping'
           // What it started plays on; only a looping part would never end.
           let waiting = false
-          if (over && !effect.particles.length)
+          if (over && !effect.activeParticleCount)
             for (const other of runtime.effects) {
-              if (other.particles.length && other.definition.lifetimeMode !== 'looping') {
+              if (other.activeParticleCount && other.definition.lifetimeMode !== 'looping') {
                 waiting = true
                 break
               }
             }
-          if (over && repeats && !effect.particles.length && !waiting) bindings.replay()
+          if (over && repeats && !effect.activeParticleCount && !waiting) bindings.replay()
           else if (effect.finished && !waiting) bindings.playing[1](false)
         }
         bindings.frameCount++

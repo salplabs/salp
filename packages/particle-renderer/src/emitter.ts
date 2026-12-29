@@ -1,5 +1,11 @@
 import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
-import { type Camera, Matrix4, Quaternion, Vector3 } from 'three'
+import {
+  type WorldTransform as Camera,
+  worldMatrix,
+  Affine,
+  Quaternion,
+  Vector3
+} from '@salpland/pyrosome/spatial'
 import {
   Molang,
   molangRandomBuiltins,
@@ -18,6 +24,7 @@ import type {
   ParticleDocument,
   ParticleEffectEvent,
   ParticleInspection,
+  ParticleBoundsVisitor,
   ParticleAttachmentOptions,
   ParticlePreviewSpawner,
   ParticleRuntimeOptions,
@@ -351,7 +358,7 @@ export class ParticleEffectInstance {
   readonly tempEmitterPosition = new Vector3()
   readonly tempKillOrigin = new Vector3()
   readonly tempKillPosition = new Vector3()
-  readonly tempCollisionInverse = new Matrix4()
+  readonly tempCollisionInverse = new Affine()
   readonly tempSpawnPoint: Vec3 = [0, 0, 0]
   readonly tempSpawnOffset: Vec3 = [0, 0, 0]
   readonly tempSpawnHalf: Vec3 = [0, 0, 0]
@@ -359,7 +366,7 @@ export class ParticleEffectInstance {
   readonly tempSpawnVelocityBedrock: Vec3 = [0, 0, 0]
   readonly tempParticleBedrockPosition: Vec3 = [0, 0, 0]
   readonly tempKillPlaneCoefficients: Vec4 = [0, 0, 0, 0]
-  private readonly cachedAttachmentMatrix = new Matrix4()
+  private readonly cachedAttachmentMatrix = new Affine()
   private readonly attachmentRotation = new Quaternion()
   private attachmentMatrixReady = false
   profileSpawnMs = 0
@@ -373,7 +380,7 @@ export class ParticleEffectInstance {
   readonly tempUp = new Vector3(0, 1, 0)
   readonly tempRight = new Vector3()
   readonly tempNormal = new Vector3()
-  readonly tempBasis = new Matrix4()
+  readonly tempBasis = new Affine()
 
   private staticNumber(expression: string | number): number | undefined {
     const cached = compileExpression(this.molang, expression)
@@ -790,6 +797,26 @@ export class ParticleEffectInstance {
 
   get activeParticleCount() {
     return this.arena.activeCount
+  }
+
+  visitParticleBounds(visit: ParticleBoundsVisitor) {
+    const { activeParticles, columns } = this.arena
+    const { worldPosition, size } = columns
+    for (let i = 0; i < activeParticles.length; i++) {
+      const { id, slot } = activeParticles[i]!
+      const offset = slot * 3
+      visit(
+        id,
+        worldPosition[offset]!,
+        worldPosition[offset + 1]!,
+        worldPosition[offset + 2]!,
+        Math.max(size[slot * 2]!, size[slot * 2 + 1]!)
+      )
+    }
+  }
+
+  inspectParticle(id: number) {
+    return this.arena.inspectParticle(id)
   }
 
   get particles() {
@@ -1485,7 +1512,7 @@ export class ParticleEffectInstance {
   /** A simulation step updates each particle itself. Only capture camera state here. */
   prepareCamera(camera: Camera) {
     this.camera = camera
-    camera.getWorldQuaternion(this.cameraQuaternion)
+    this.cameraQuaternion.setFromRotationMatrix(worldMatrix(camera), true)
   }
 
   updateFacingRotation(camera: Camera, updateBatch = true) {
@@ -1658,10 +1685,10 @@ export class ParticleEffectInstance {
   private refreshFrameTransforms() {
     this.attachmentMatrixReady = false
     this.currentAttachmentMatrix()
-    this.camera?.getWorldPosition(this.cameraPosition)
+    if (this.camera) this.cameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
   }
 
-  currentAttachmentMatrix(): Matrix4 {
+  currentAttachmentMatrix(): Affine {
     if (this.attachmentMatrixReady) return this.cachedAttachmentMatrix
     const transform = this.attachment?.transform
     if (!transform) this.cachedAttachmentMatrix.identity()
@@ -1671,7 +1698,9 @@ export class ParticleEffectInstance {
     }
     this.attachmentRotation.setFromRotationMatrix(this.cachedAttachmentMatrix)
     if (transform && this.facingPlane)
-      transform.getWorldQuaternion(this.emitterPlaneRotation).multiply(this.facingPlane)
+      this.emitterPlaneRotation
+        .setFromRotationMatrix(this.cachedAttachmentMatrix, true)
+        .multiply(this.facingPlane)
     this.attachmentMatrixReady = true
     return this.cachedAttachmentMatrix
   }
@@ -2314,7 +2343,8 @@ export class ParticleEffectInstance {
     // The shader consumes world coordinates directly, including locator poses.
     let renderParticles: readonly ParticleState[] = this.arena.activeParticles
     if (this.requiresTransparencySort) {
-      const cameraPosition = this.camera?.getWorldPosition(this.tempCameraPosition)
+      const cameraPosition =
+        this.camera && this.tempCameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
       if (cameraPosition) {
         renderParticles = this.renderOrder.sort(
           this.arena.activeParticles,
@@ -2589,7 +2619,7 @@ export class ParticleEffectInstance {
   onParticleRemoved?: (particle: ParticleInspection) => void
 
   private removeParticle(particle: ParticleState) {
-    this.onParticleRemoved?.(this.particles[particle.activeIndex]!)
+    this.onParticleRemoved?.(particle)
     this.arena.release(particle)
   }
 }

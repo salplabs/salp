@@ -1,5 +1,5 @@
 import type { MolangValue } from '@salpland/molang'
-import { Matrix4, Quaternion, Vector2, Vector3, Vector4 } from 'three'
+import { Affine, Quaternion, Vector2, Vector3, Vector4 } from '@salpland/pyrosome/spatial'
 import { SeededRandom } from './prng'
 import type { ParticleInspection } from './types'
 
@@ -86,7 +86,7 @@ class ParticleColumns {
 }
 
 /**
- * Three.js views over one column entry. They exist for non-hot callers such
+ * Numeric views over one column entry. They exist for non-hot callers such
  * as spawning, events, collisions and inspection; all instances of a view
  * class share one hidden class, unlike per-object `defineProperty` accessors.
  * The backing array is rebound when the arena grows.
@@ -100,11 +100,6 @@ class ColumnVector3 extends Vector3 {
     this.array = array
     this.offset = offset
   }
-
-  /** Detached copies are plain vectors. */
-  override clone(): this {
-    return new Vector3(this.x, this.y, this.z) as this
-  }
 }
 
 class ColumnVector2 extends Vector2 {
@@ -115,10 +110,6 @@ class ColumnVector2 extends Vector2 {
     super()
     this.array = array
     this.offset = offset
-  }
-
-  override clone(): this {
-    return new Vector2(this.x, this.y) as this
   }
 }
 
@@ -131,10 +122,6 @@ class ColumnVector4 extends Vector4 {
     this.array = array
     this.offset = offset
   }
-
-  override clone(): this {
-    return new Vector4(this.x, this.y, this.z, this.w) as this
-  }
 }
 
 class ColumnQuaternion extends Quaternion {
@@ -145,10 +132,6 @@ class ColumnQuaternion extends Quaternion {
     super()
     this.array = array
     this.offset = offset
-  }
-
-  override clone(): this {
-    return new Quaternion(this.x, this.y, this.z, this.w) as this
   }
 }
 
@@ -176,9 +159,7 @@ function defineComponents(prototype: object, names: readonly string[]) {
 defineComponents(ColumnVector3.prototype, ['x', 'y', 'z'])
 defineComponents(ColumnVector2.prototype, ['x', 'y'])
 defineComponents(ColumnVector4.prototype, ['x', 'y', 'z', 'w'])
-// Quaternion keeps its components in `_x`..`_w`; the public accessors and the
-// change callback remain the base class implementation.
-defineComponents(ColumnQuaternion.prototype, ['_x', '_y', '_z', '_w'])
+defineComponents(ColumnQuaternion.prototype, ['x', 'y', 'z', 'w'])
 
 /**
  * A stable per-slot handle. Scalars and vectors are views over the arena's
@@ -248,7 +229,7 @@ export class ParticleState {
   variables: Record<string, MolangValue> = Object.create(null) as Record<string, MolangValue>
   variablesShared = false
   variablesEpoch = -1
-  spawnMatrix: Matrix4 = identityMatrix
+  spawnMatrix: Affine = identityMatrix
   readonly spawnRotation = new Quaternion()
   private positionVariable?: [number, number, number]
   private directionVariable?: [number, number, number]
@@ -374,7 +355,7 @@ type ParticleArenaStats = {
   poolMisses: number
 }
 
-const identityMatrix = new Matrix4()
+export const identityMatrix = new Affine()
 
 /**
  * Reusable particle slots over structure-of-arrays columns, with stable
@@ -389,6 +370,19 @@ export class ParticleArena {
     const views: ParticleInspection[] = []
     for (const particle of this.activeParticles) views.push(this.inspect(particle))
     return (this.views = views)
+  }
+  private inspectedSlot = -1
+  inspectParticle(id: number) {
+    const previous = this.states[this.inspectedSlot]
+    if (previous && previous.activeIndex >= 0 && previous.id === id) return this.inspect(previous)
+    const active = this.activeParticles
+    for (let i = 0; i < active.length; i++) {
+      const state = active[i]!
+      if (state.id === id) {
+        this.inspectedSlot = state.slot
+        return this.inspect(state)
+      }
+    }
   }
   private inspect(particle: ParticleState) {
     return (this.inspections[particle.slot] ??= new Inspection(particle))

@@ -732,24 +732,31 @@ export function createParticlePreviewPanel(
     toggleProjection,
     frameAll,
     fps,
-    getParticlePlaybackState: () => ({
-      ready: !loading[0]() && runtime() !== null,
-      diagnostics: runtime()?.diagnostics ?? [],
-      particleCount: [...(runtime()?.effects ?? [])].reduce(
-        (count, effect) => count + effect.particles.length,
-        0
-      ),
-      textureStatus: shownEffect()?.textureStatus ?? null,
-      playing: playing[0](),
-      time: previewTime[0](),
-      elapsed: [...(runtime()?.effects ?? [])][0]?.elapsedTimeSeconds ?? previewTime[0](),
-      duration: duration(),
-      cameraView: cameraView[0](),
-      projection: projection[0](),
-      // A linked effect's texture is looked up when its recipe opens.
-      texturePath: props.part ? null : texturePath,
-      fps: fps[0]()
-    })
+    getParticlePlaybackState: () => {
+      const active = runtime()
+      let particleCount = 0,
+        elapsed: number | undefined
+      if (active)
+        for (const effect of active.effects) {
+          particleCount += effect.activeParticleCount
+          elapsed ??= effect.elapsedTimeSeconds
+        }
+      return {
+        ready: !loading[0]() && active !== null,
+        diagnostics: active?.diagnostics ?? [],
+        particleCount,
+        textureStatus: shownEffect()?.textureStatus ?? null,
+        playing: playing[0](),
+        time: previewTime[0](),
+        elapsed: elapsed ?? previewTime[0](),
+        duration: duration(),
+        cameraView: cameraView[0](),
+        projection: projection[0](),
+        // A linked effect's texture is looked up when its recipe opens.
+        texturePath: props.part ? null : texturePath,
+        fps: fps[0]()
+      }
+    }
   }
 
   return {

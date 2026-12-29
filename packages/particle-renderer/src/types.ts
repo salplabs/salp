@@ -1,9 +1,15 @@
 import type { MolangEnvironment, MolangValue } from '@salpland/molang'
 import type { AssetChange, AssetSource } from '@salpland/asset-source'
-import type { Object3D, Quaternion, Vector2, Vector3, Vector4 } from 'three'
+import type {
+  WorldTransform,
+  Quaternion,
+  Vector2,
+  Vector3,
+  Vector4
+} from '@salpland/pyrosome/spatial'
 
 // Raw coordinates use Bedrock model/world space: +X east, +Y up, +Z south.
-// Three.js render values use the same 16-model-units-per-block scale as models.
+// Billboard streams use the same 16-model-units-per-block scale as models.
 
 export type Vec2 = [number, number]
 export type Vec3 = [number, number, number]
@@ -109,6 +115,15 @@ export type ParticleProfileSample = {
   renderPreparationMs?: number
 }
 
+/** Borrow the numeric bounds of each active slot without constructing inspection views. */
+export type ParticleBoundsVisitor = (
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+  radius: number
+) => void
+
 /** Stable view of a live particle. Spatial values use rendered model units. */
 export type ParticleInspection = {
   /** Birth order since the last restart. A seeded replay gives the same particle the same id. */
@@ -138,7 +153,7 @@ export type ParticleBounds = {
 
 export type ParticleAttachment = {
   /** Object whose current transform represents the emitter in model units. */
-  transform?: Object3D
+  transform?: WorldTransform
   /** Coordinate basis used by particle-local offsets for model attachments. */
   mode?: 'actor' | 'locator'
   /** Entity/model bounds in Bedrock units for entity_aabb shapes. */
@@ -283,7 +298,10 @@ export type ParticleEffectInstance = {
   readonly active: boolean
   /** True after a non-looping effect has finished and all particles expired. */
   readonly finished: boolean
+  readonly activeParticleCount: number
   readonly particles: readonly ParticleInspection[]
+  visitParticleBounds(visit: ParticleBoundsVisitor): void
+  inspectParticle(id: number): ParticleInspection | undefined
   play(): Promise<void>
   /** Manually emits particles from an emitter_rate_manual definition. */
   emit(count?: number, velocity?: Vec3): void

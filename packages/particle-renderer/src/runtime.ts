@@ -1,7 +1,6 @@
 import { mapConcurrent, SerialQueue } from '@salpland/task-queue'
 import type { AssetChange } from '@salpland/asset-source'
-import type { Camera } from 'three'
-import { Vector3 } from 'three'
+import { worldMatrix, type WorldTransform as Camera } from '@salpland/pyrosome/spatial'
 import { visitEventRecords } from './config'
 import { ParticleEffectInstance } from './emitter'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
@@ -871,16 +870,11 @@ export class ParticleRuntime {
     const bound = type === 'emitter_bound'
     let eventPosition = event.position
     if (bound && eventPosition && event.attachment?.transform) {
-      const attachmentPosition = event.attachment.transform.getWorldPosition(new Vector3())
-      const attachmentBedrock: [number, number, number] = [
-        attachmentPosition.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-        attachmentPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-        attachmentPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-      ]
+      const matrix = worldMatrix(event.attachment.transform).elements
       eventPosition = [
-        eventPosition[0] - attachmentBedrock[0],
-        eventPosition[1] - attachmentBedrock[1],
-        eventPosition[2] - attachmentBedrock[2]
+        eventPosition[0] - matrix[12]! / BEDROCK_MODEL_UNITS_PER_BLOCK,
+        eventPosition[1] - matrix[13]! / BEDROCK_MODEL_UNITS_PER_BLOCK,
+        eventPosition[2] - matrix[14]! / BEDROCK_MODEL_UNITS_PER_BLOCK
       ]
     }
     const instance = this.attachEffect(

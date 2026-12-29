@@ -15,6 +15,7 @@
     "./worldGl": "./src/worldGl.ts",
     "./world": "./src/world.ts",
     "./tiles": "./src/tiles.ts",
+    "./spatial": "./src/spatial.ts",
     "./pose": "./src/pose.ts",
     "./gpu": "./src/gpu.ts"
   },

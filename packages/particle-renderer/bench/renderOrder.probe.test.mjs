@@ -2,7 +2,7 @@ import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
-import { DataTexture, PerspectiveCamera } from 'three'
+import { PerspectiveCamera } from 'three'
 import { ParticleRuntime } from '../src/runtime'
 
 // Manual paired-process probe; ordinary unit-test runs skip timing work.
@@ -14,7 +14,9 @@ it.skipIf(!process.env.SALP_PARTICLE_PROBE_OUTPUT)(
     const results = []
     for (const count of [16, 1000, 5000]) {
       for (const motion of ['coherent', 'camera-jump', 'churn']) {
-        const texture = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+        const texture = {
+          imageData: { data: new Uint8Array([255, 255, 255, 255]), width: 1, height: 1 }
+        }
         const runtime = new ParticleRuntime({
           seed: 4219,
           maxParticles: count,

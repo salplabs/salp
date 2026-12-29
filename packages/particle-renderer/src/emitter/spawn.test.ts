@@ -191,7 +191,7 @@ describe('particle spawn scalar writes', () => {
       { attachment }
     )
     await instance.reset()
-    const matrix = attachment.transform!.matrixWorld
+    const matrix = (attachment.transform as Group).matrixWorld
     const rotation = new Quaternion().setFromRotationMatrix(matrix)
     const expectedPosition = new Vector3(16, 32, 48).applyMatrix4(matrix)
     const expectedVelocity = new Vector3(0, 64, 0).applyQuaternion(rotation)

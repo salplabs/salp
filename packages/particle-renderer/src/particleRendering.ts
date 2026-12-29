@@ -1,4 +1,4 @@
-import type { Box3 } from 'three'
+import type { Point3 } from '@salpland/pyrosome/spatial'
 import {
   type SpriteImage,
   type BillboardMode,
@@ -35,7 +35,11 @@ export function createRenderer(
   }
 }
 
-export function expandBillboardBounds(box: Box3, data: ArrayLike<number>, count: number) {
+export function expandBillboardBounds(
+  box: { min: Point3; max: Point3 },
+  data: ArrayLike<number>,
+  count: number
+) {
   // The axis-aligned radius of a rotated rectangle is the sum of the
   // absolute projections of its two half-axes. Match shader expansion.
   const lo = box.min,

@@ -1,3 +1,4 @@
+import type { ParticleBoundsVisitor } from '@salpland/particle-renderer'
 import { createRoot } from '@solidjs/signals'
 import * as three from 'three'
 import { expect, it } from 'vite-plus/test'
@@ -7,13 +8,13 @@ it('picks a particle anywhere on its sprite, and small ones near their center', 
   const camera = new three.PerspectiveCamera(50, 1, 0.1, 1000)
   camera.position.set(0, 0, 100)
   camera.updateMatrixWorld()
-  const particle = (id: number, x: number, size: number) => ({
-    id,
-    worldPosition: new three.Vector3(x, 0, 0),
-    size: new three.Vector2(size, size)
-  })
-  // A big sprite in the middle and a small one near its right edge.
-  const particles = [particle(1, 0, 10), particle(2, 8, 0.5)]
+  const effect = {
+    visitParticleBounds(visit: ParticleBoundsVisitor) {
+      visit(1, 0, 0, 0, 10)
+      visit(2, 8, 0, 0, 0.5)
+      visit(3, 0, 0, 101, 100)
+    }
+  }
   const host = {
     clientWidth: 1000,
     clientHeight: 1000,
@@ -25,7 +26,7 @@ it('picks a particle anywhere on its sprite, and small ones near their center', 
       scene: () => null,
       camera: () => camera as never,
       host: () => host as never,
-      effect: () => ({ particles }) as never,
+      effect: () => effect as never,
       picked: () => null,
       path: () => null
     })
