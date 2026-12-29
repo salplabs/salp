@@ -9,6 +9,8 @@ use lsp_types::{
     TextDocumentPositionParams, TextEdit, Uri, WorkspaceEdit,
 };
 
+use salp_json::source::encoded_length;
+
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, word_at, word_ranges_with_index, Document};
 use crate::features::{features, Symbol};
@@ -823,30 +825,6 @@ pub(crate) fn typed_value_range(
     let content = content.start + start..content.end;
     let end = encoded_length(source.get(content.clone())?, value)?;
     Some(content.start..content.start + end)
-}
-
-/// The byte length of `prefix` as `raw`, a string literal's content, encodes
-/// it: escapes and surrogate pairs keep it from being the decoded length.
-pub(crate) fn encoded_length(raw: &str, prefix: &str) -> Option<usize> {
-    let mut end = 0;
-    let mut units = 0;
-    let wanted = prefix.encode_utf16().count();
-    while units < wanted {
-        if raw.as_bytes().get(end) == Some(&b'\\') {
-            end += if raw.as_bytes().get(end + 1) == Some(&b'u') {
-                6
-            } else {
-                2
-            };
-            units += 1;
-        } else {
-            let ch = raw.get(end..)?.chars().next()?;
-            end += ch.len_utf8();
-            units += ch.len_utf16();
-        }
-    }
-    let encoded = raw.get(..end)?;
-    (salp_json::decode_string_literal(&format!("\"{encoded}\""))?.as_ref() == prefix).then_some(end)
 }
 
 fn text_edits(locations: Vec<Location>, new_text: &str) -> WorkspaceEdit {

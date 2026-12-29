@@ -176,6 +176,64 @@ describe('definitions and references', () => {
     expect(preview()).toBeNull()
   })
 
+  it('does not edit a stale preview after the target changes in another tab', async () => {
+    const { commands, answer, documents, messages } = await openCode(
+      { definitionProvider: true },
+      'abc'
+    )
+    const doc = new EditorDocument('target')
+    documents.set('b.json', doc)
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+    await result
+    doc.edit({ changes: [{ from: 0, to: 0, insert: doc.text.create('new line\n') }] })
+    preview()!.click()
+    await settle()
+    expect(preview()).toBeNull()
+    expect(messages()).toContain('The file changed. Find the definition again.')
+    expect(doc.text.toString()).toBe('new line\ntarget')
+  })
+
+  it('checks a closed target again before using the preview as an editable document', async () => {
+    const { commands, answer, client, files, messages } = await openCode(
+      { definitionProvider: true },
+      'abc',
+      { 'b.json': 'before' }
+    )
+    const acquire = vi.fn(() => null)
+    client.project.acquirePeek = acquire
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+    await result
+    files['b.json'] = 'updated on disk'
+    preview()!.click()
+    await settle()
+    expect(acquire).not.toHaveBeenCalled()
+    expect(preview()).toBeNull()
+    expect(messages()).toContain('The file changed. Find the definition again.')
+  })
+
+  it('releases a pending preview without opening the target after Escape', async () => {
+    const { commands, answer, client, project } = await openCode(
+      { definitionProvider: true },
+      'abc',
+      { 'b.json': 'target' }
+    )
+    const acquire = vi.fn(() => null)
+    client.project.acquirePeek = acquire
+    const result = commands.goToDefinition()
+    await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+    await result
+    const read = Promise.withResolvers<{ path: string; content: string }>()
+    project.loadFile.mockReturnValueOnce(read.promise)
+    preview()!.click()
+    preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    read.resolve({ path: 'b.json', content: 'target' })
+    await settle()
+    expect(preview()).toBeNull()
+    expect(acquire).not.toHaveBeenCalled()
+  })
+
   it('ignores a changed source, cancellation and replies after detach', async () => {
     const { commands, answer, shown, messages } = await openCode(
       { definitionProvider: true },

@@ -118,7 +118,11 @@ export type UseLanguageServiceOptions = {
   ) => Promise<{ path: string; content: string } | null>
   /** The text of a file that is open in the IDE. */
   documentOf: (path: string) => EditorDocument | undefined
-  acquirePeek?(path: string, content: string, owner: LanguageOperationOwner): PeekLease | null
+  acquirePeek?(
+    path: string,
+    content: string | undefined,
+    owner: LanguageOperationOwner
+  ): PeekLease | null
   /** Opens a file for an edit, without showing it. `text` is what the edit was made for. */
   openDocument: (
     path: string,

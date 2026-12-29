@@ -1094,26 +1094,17 @@ pub(crate) fn extract_document_data<'doc>(
             Some(usage.range),
         );
     }
-    let mut index_command =
-        |command: &salp_language_analysis::CommandDocument, start: usize, path: &str| {
-            command.visit_identifiers(|kind, value, range| {
-                // A standalone function call already has an absolute range
-                // on its resolved functionPath row.
-                if kind == "function" && path.is_empty() {
-                    return;
-                }
-                entry.push(
-                    &format!("use:{kind}"),
-                    path,
-                    value,
-                    Some(start + range.start..start + range.end),
-                );
-            });
-        };
     if let Some(command) = whole_file_commands {
-        index_command(&command, 0, "");
+        command.visit_identifiers(|kind, value, range| {
+            // With a configured root the resolved functionPath already carries
+            // this range. Standalone language tooling can have no pack roots.
+            if kind != "function" || pack_roots.behavior_pack.is_none() {
+                entry.push(&format!("use:{kind}"), "", value, Some(range));
+            }
+        });
     }
     if let Some(json) = json {
+        let document = json.document();
         for (node, text, path) in schema_commands {
             let Some(command) = embedded_commands
                 .get(node.0 as usize)
@@ -1121,13 +1112,33 @@ pub(crate) fn extract_document_data<'doc>(
             else {
                 continue;
             };
-            let start = json.document().node(node).span().start as usize + 1;
-            // Decoded offsets are source offsets only in an unescaped string.
-            if source.get(start..start + text.len()) == Some(text) {
-                if let Some(prefix) = text.strip_suffix(command.source()) {
-                    index_command(command, start + prefix.len(), &path);
+            let Some(prefix) = text.strip_suffix(command.source()) else {
+                continue;
+            };
+            let span = document.node(node).span();
+            let start = span.start as usize + 1;
+            let Some(raw) = document
+                .source()
+                .get(start..(span.end as usize).saturating_sub(1))
+            else {
+                continue;
+            };
+            // Only escaped strings need a translation from decoded command
+            // offsets to the original JSON bytes, including any leading slash.
+            let plain = raw == text;
+            let offset = |at| {
+                let at = prefix.len() + at;
+                if plain {
+                    Some(start + at)
+                } else {
+                    salp_json::source::encoded_length(raw, text.get(..at)?).map(|n| start + n)
                 }
-            }
+            };
+            command.visit_identifiers(|kind, value, range| {
+                if let (Some(from), Some(to)) = (offset(range.start), offset(range.end)) {
+                    entry.push(&format!("use:{kind}"), &path, value, Some(from..to));
+                }
+            });
         }
     }
     pointer.rendered.clear();

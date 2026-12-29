@@ -46,7 +46,12 @@ export function createProjectLanguageOperations(options: {
     acquirePeek(path, content, owner) {
       if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
       const existing = documents.getByPath(path)
-      const source = existing ?? documents.openInBackground({ path, content, activate: false })
+      // An open target already has its text and undo history. Never recreate
+      // it if it closed between showing the preview and acquiring this lease.
+      const source =
+        existing ??
+        (content !== undefined && documents.openInBackground({ path, content, activate: false }))
+      if (!source) return null
       const resource = documents.getResource(path)!
       // A tab may close while its preview still has focus.
       const handle = documents.resources.acquire(resource.identity, () => resource, true)

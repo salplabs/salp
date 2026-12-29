@@ -31,6 +31,7 @@ export async function showDefinition(
     panels.showMessage('Could not load the definition.', 'error')
     return false
   }
+  const version = source?.version
   const languages = editorLanguages(client.contributedLanguages)
   const language =
     client.documents.get(uri)?.document.language ??
@@ -92,43 +93,50 @@ export async function showDefinition(
   }
   if (source) track(source)
   const acquire = async (): Promise<PeekLease | null> => {
-    try {
-      return acquireDocument()
-    } catch (error) {
-      panels.showError(error, 'Could not edit the definition')
-      return null
-    }
-  }
-  const acquireDocument = (): PeekLease | null => {
     if (readonly || signal.aborted) return null
-    const existing = shared()
-    if (source && source !== existing) {
-      panels.showMessage('The file changed. Find the definition again.')
-      commands.closeDefinition()
-      return null
-    }
-    const lease =
-      existing === editor.document || (existing && !project.acquirePeek)
-        ? { document: existing, retainUnsaved() {}, release() {} }
-        : project.acquirePeek?.(path, loaded?.content ?? existing!.text.toString())
-    if (!lease) return null
-    if (!client.documents.get(uri)) lease.document.language = language
-    if (lease.document !== source) {
-      untrack?.()
-      track(lease.document)
-    }
-    const release = client.open(
-      uri,
-      client.documents.get(uri)?.languageId ?? client.languageIdForPath(path),
-      lease.document
-    )
-    return {
-      document: lease.document,
-      retainUnsaved: lease.retainUnsaved,
-      release() {
-        release()
-        lease.release()
+    let lease: PeekLease | null | undefined
+    try {
+      // An inactive preview owns no document. Only re-read a closed file when
+      // the user starts editing it, so we never seed a buffer with stale text.
+      const disk = source ? null : await project.loadFile(path)
+      if (signal.aborted || isReadonlyResourcePath(path)) return null
+      if (
+        shared() !== source ||
+        source?.version !== version ||
+        (!source && disk?.content !== loaded?.content)
+      ) {
+        panels.showMessage('The file changed. Find the definition again.')
+        commands.closeDefinition()
+        return null
       }
+      if (source && (!source.canEdit() || (source === editor.document && editor.isReadOnly)))
+        return null
+      lease =
+        source && (source === editor.document || !project.acquirePeek)
+          ? { document: source, retainUnsaved() {}, release() {} }
+          : project.acquirePeek?.(path, disk?.content)
+      if (!lease) return null
+      const opened = client.documents.get(uri)
+      if (!opened) lease.document.language = language
+      const release = client.open(
+        uri,
+        opened?.languageId ?? client.languageIdForPath(path),
+        lease.document
+      )
+      if (!source) track(lease.document)
+      const held = lease
+      return {
+        document: held.document,
+        retainUnsaved: held.retainUnsaved,
+        release() {
+          release()
+          held.release()
+        }
+      }
+    } catch (error) {
+      lease?.release()
+      if (!signal.aborted) panels.showError(error, 'Could not edit the definition')
+      return null
     }
   }
   const preview = peek(view, text, language, first, target, count, acquire, () => {

@@ -422,8 +422,7 @@ impl Analysis {
             let source = file.content(&self.db);
             let mut first = target.span.filter(|&(start, end)| {
                 source.get(start..end).is_some()
-                    && salp_bedrock::index_queries::built_output(&self.db, project.input, file)
-                        .is_none()
+                    && !project.indexes_transformed_text(&self.db, path)
             });
             if !target.pointers.is_empty() {
                 if let Some(json) = self.project_json(path) {
@@ -494,7 +493,12 @@ impl Analysis {
 mod lens_tests {
     use super::*;
     use crate::{WorkspaceFileEntry, WorkspaceSnapshot};
+    const CONFIG: &str = r#"{"name":"Test","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#;
     fn fixture(n: usize) -> Analysis {
+        with_config(n, CONFIG)
+    }
+
+    fn with_config(n: usize, config: &str) -> Analysis {
         let mut a = Analysis::try_new().unwrap();
         let mut files = vec![];
         let mut add = |path: String, source: String| {
@@ -514,8 +518,7 @@ mod lens_tests {
         }
         a.install_project(WorkspaceSnapshot {
             root_uri: "file:///lens".into(),
-            config_source: r#"{"name":"Test","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#
-                .into(),
+            config_source: config.into(),
             files,
             revision: 1,
         })
@@ -668,6 +671,110 @@ say demo:cat
             "const fake = {spawnEntity() {}}; fake.spawnEntity('demo:cat'); new ItemStack('demo:cat'); dimension.spawnEntity('demo:' + runtime(), pos);".into(), false,
         );
         check(&a, &matching);
+    }
+
+    #[test]
+    fn lens_finds_calls_without_pack_roots() {
+        let a = with_config(1, "{}");
+        let req = LensRequest {
+            uri: "file:///lens/BP/functions/hit.mcfunction".into(),
+            rows: vec![0],
+        };
+        assert_eq!(a.mcfunction_reference_locations(&req.uri, "hit").len(), 1);
+        assert_eq!(a.lens_counts(&req), [Some(1)]);
+        assert_eq!(
+            a.lens_references(req)[0].uri.as_str(),
+            "file:///lens/BP/functions/call0.mcfunction"
+        );
+    }
+
+    #[test]
+    fn lens_uses_authored_spans_after_a_transformed_file_changes() {
+        let mut a = fixture(1);
+        let path = "BP/functions/call0.mcfunction";
+        let store = salp_source::ArtifactStore::new();
+        a.share_artifacts(store.clone(), None);
+        store.publish_outputs(
+            store.begin_outputs(),
+            salp_source::OutputProvenance::Development {
+                config: CONFIG.into(),
+                editor: None,
+            },
+            vec![salp_source::EffectiveOutput {
+                path: path.into(),
+                text: "say hi\nfunction hit".into(),
+                authored: Some("function hit\nsummon demo:cat".into()),
+                inputs: vec![],
+                global: false,
+            }],
+            &[],
+        );
+        assert!(a.adopt_effective_outputs());
+        let req = LensRequest {
+            uri: "file:///lens/BP/functions/hit.mcfunction".into(),
+            rows: vec![0],
+        };
+        assert_eq!(a.lens_counts(&req), [Some(0)]);
+        a.open_document(
+            format!("file:///lens/{path}"),
+            "mcfunction".into(),
+            1,
+            "say hello\nfunction hit".into(),
+            false,
+        );
+        a.commit_project_now();
+        assert_eq!(a.lens_counts(&req), [Some(1)]);
+        assert_eq!(a.lens_references(req)[0].range.start.line, 1);
+    }
+
+    #[test]
+    fn lens_maps_escaped_command_arguments_to_the_json_literal() {
+        let mut a = fixture(0);
+        let entity = "file:///lens/BP/entities/a.json";
+        let host = "file:///lens/BP/entities/spawner.json";
+        let source = r#"{"minecraft:entity":{"description":{"identifier":"demo:spawner"},"events":{"spawn":{"queue_command":{"command":" /execute as @a[name=\"Alex\"] run summon demo:\u0063at"}}}}}"#;
+        a.open_document(host.into(), "json".into(), 1, source.into(), false);
+        let request = LensRequest {
+            uri: entity.into(),
+            rows: vec![a.lens_places(entity)[0]
+                .data
+                .as_ref()
+                .unwrap()
+                .as_u64()
+                .unwrap() as u32],
+        };
+        assert_eq!(a.lens_counts(&request), [Some(1)]);
+        let locations = a.lens_references(request);
+        assert_eq!(locations[0].uri.as_str(), host);
+        let range = locations[0].range;
+        assert_eq!(
+            &source[range.start.character as usize..range.end.character as usize],
+            r#"demo:\u0063at"#
+        );
+    }
+
+    #[test]
+    fn lens_embedded_function_reports_one_precise_hierarchy_site_per_call() {
+        let mut a = fixture(0);
+        let source = r#"{"minecraft:entity":{"description":{"identifier":"demo:spawner"},"events":{"spawn":{"queue_command":{"command":["function hit","function hit"]}}}}}"#;
+        a.open_document(
+            "file:///lens/BP/entities/spawner.json".into(),
+            "json".into(),
+            1,
+            source.into(),
+            false,
+        );
+        let report = a.file_references("BP/functions/hit.mcfunction").unwrap();
+        assert_eq!(report.incoming.len(), 1);
+        let sites = &report.incoming[0].sites;
+        assert_eq!(sites.len(), 2, "{sites:?}");
+        for site in sites {
+            let range = site.range.unwrap();
+            assert_eq!(
+                &source[range.start.character as usize..range.end.character as usize],
+                "hit"
+            );
+        }
     }
 
     #[test]

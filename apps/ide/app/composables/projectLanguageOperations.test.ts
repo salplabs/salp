@@ -151,7 +151,11 @@ it('releases clean peek resources and retains a dirty one with its history befor
   const { callbacks, owner, documents } = harness()
   const path = 'BP/a.json'
   try {
+    expect(callbacks.acquirePeek!(path, undefined, owner)).toBeNull()
     const clean = callbacks.acquirePeek!(path, '{}', owner)!
+    const shared = callbacks.acquirePeek!(path, undefined, owner)!
+    expect(shared.document).toBe(clean.document)
+    shared.release()
     expect(documents.groupStore.listTabs()).toHaveLength(0)
     clean.release()
     expect(documents.getByPath(path)).toBeUndefined()
