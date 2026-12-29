@@ -294,7 +294,7 @@ export class RigidMesh extends Mesh {
         const firstFace = elements.firstFace[element]!
         const lastFace = firstFace + elements.faceCount[element]!
         for (let face = firstFace; face < lastFace; face++) {
-          const firstTriangle = faceTriangleStart[face]!
+          const firstTriangle = faceTriangleStart ? faceTriangleStart[face]! : 2 * face
           const lastTriangle = firstTriangle + faces.indexCount[face]! / 3
           for (let faceIndex = firstTriangle; faceIndex < lastTriangle; faceIndex++) {
             const baseVertex = faceIndex * 3

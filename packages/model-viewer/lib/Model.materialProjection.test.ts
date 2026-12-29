@@ -93,6 +93,26 @@ async function expectFresh(model: PreviewModel, source: IGeoSchema) {
 }
 
 describe('preview material dirty projections', () => {
+  it('keeps compiler indices intact when a UV edit first exposes translucent pixels', async () => {
+    const source = fixture()
+    source.bones = source.bones!.slice(0, 1)
+    const bone = source.bones[0]!
+    bone.cubes = bone.cubes!.slice(0, 2)
+    bone.cubes[0]!.uv = [40, 40]
+    const model = new PreviewModel(source, 'memory.png')
+    await model.create()
+    const original = model.getCompiledGeometry()!.indices
+    const saved = original.slice()
+    const mesh = model.getRenderMeshes()[0]!
+    expect(mesh.geometry.index!.array).toBe(original)
+    bone.cubes[0]!.uv = [0, 0]
+    model.updateGeometry(source, [{ kind: 'cube-uv', bone: 'root', cube: 0 }])
+    expect(mesh.geometry.index!.array).not.toBe(original)
+    expect(original).toEqual(saved)
+    await expectFresh(model, source)
+    model.dispose()
+  })
+
   it('checks the displayed material before painting a direction-specific face', async () => {
     const model = new PreviewModel(
       {

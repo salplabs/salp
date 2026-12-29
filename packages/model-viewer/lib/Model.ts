@@ -283,6 +283,10 @@ export class Model {
     return direction && this.materialInstanceMaterials.has(direction) ? direction : instance
   }
 
+  // Adjacent elements often resolve to the same material. Ranges retain
+  // their immutable binding until an edit changes its drawing traits.
+  private previousBinding?: BedrockMaterialBinding
+
   private resolveMaterial(
     instance: string | null,
     face: number,
@@ -300,19 +304,25 @@ export class Model {
         : this.elementHasTranslucency(compiled, compiled.faces.element[face]!)
     const material =
       this.materialInstanceMaterials.get(alias) ?? (blend ? this.blendMaterial! : this.material!)
-    return {
-      material,
-      key: alias,
-      alphaMode: material.userData.entityBlendMode ?? 'cutout',
-      emissive: material.userData.entityEmissive === true
-    }
+    const alphaMode = material.userData.entityBlendMode ?? 'cutout'
+    const emissive = material.userData.entityEmissive === true
+    const previous = this.previousBinding
+    if (
+      previous?.material === material &&
+      previous.key === alias &&
+      previous.alphaMode === alphaMode &&
+      previous.emissive === emissive
+    )
+      return previous
+    return (this.previousBinding = { material, key: alias, alphaMode, emissive })
   }
 
   private elementHasTranslucency(compiled: CompiledBedrockGeometry, elementIndex: number): boolean {
     if (this.translucencyGeometry !== compiled) {
       this.translucencyGeometry = compiled
       this.translucentElements = new Uint8Array(compiled.elements.count)
-      this.updateTranslucency(compiled, this.translucentElements.keys())
+      if (this.texturePixels === undefined) this.texturePixels = readTexturePixels(this.texture!)
+      if (this.texturePixels) this.updateTranslucency(compiled, this.translucentElements.keys())
     }
     return this.translucentElements[elementIndex] === 1
   }
@@ -1389,6 +1399,10 @@ export class Model {
     this.disposeHelpers()
     this.runtime?.dispose()
     this.runtime = undefined
+    this.previousBinding = undefined
+    this.translucencyGeometry = undefined
+    this.translucentElements = new Uint8Array(0)
+    this.paintedImage = null
     for (const material of this.bodyMaterials) material.dispose()
     this.bodyMaterials.length = 0
     const textures = new Set(this.materialInstanceTextures.values())

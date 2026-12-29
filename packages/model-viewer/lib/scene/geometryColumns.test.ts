@@ -4,7 +4,7 @@ import { compileBedrockGeometry } from '../core/geometryCompiler'
 import type { IGeoSchema } from '../Schema/Model'
 import { EntityDrawList } from './entityDrawList'
 import { createEntityTextureMaterial } from '../entityTextureMaterial'
-import { BufferAttribute, MeshBasicMaterial } from '@salpland/scene'
+import { BufferAttribute, MeshBasicMaterial, Raycaster, Vector3 } from '@salpland/scene'
 
 function boxes(start: number): IGeoSchema {
   return {
@@ -72,8 +72,16 @@ it('borrows ordered quad indices until a material split, without rewriting the s
   const original = instance.data.indices
   const snapshot = original.slice()
   expect(index.array).toBe(original)
+  const mesh = instance.renderMeshes[0]!
+  mesh.updateMatrixWorld(true)
+  const ray = new Raycaster(new Vector3(-0.5, 2.5, 10), new Vector3(0, 0, -1))
+  const hit = () => instance.pick(ray.intersectObjects([mesh], false)[0]!)?.cube
+  expect(mesh.rayIndex!.faceTriangleStart).toBeUndefined()
+  expect(hit()).toBe(0)
   split = true
   instance.refreshMaterials([0])
+  expect(mesh.rayIndex!.faceTriangleStart?.[0]).toBe(180)
+  expect(hit()).toBe(0)
   expect(index.array).not.toBe(original)
   expect(index.array[0]).toBe(original[36])
   expect(original).toEqual(snapshot)

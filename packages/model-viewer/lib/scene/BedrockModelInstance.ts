@@ -356,6 +356,7 @@ export class BedrockModelInstance {
     }
     const result = ranges.refresh(faces)
     if (result === 'layout') {
+      if (this.mesh?.rayIndex) this.mesh.rayIndex.faceTriangleStart = ranges.faceTriangleStart
       const index = this.geometry?.getIndex()
       if (index) {
         index.array = ranges.indices

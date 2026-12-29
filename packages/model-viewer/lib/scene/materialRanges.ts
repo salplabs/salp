@@ -50,13 +50,10 @@ export class MaterialRanges<Material> {
     return triangle >>> 1
   }
   /** Each face's first triangle in {@link indices}; follows the draw order. */
-  readonly faceTriangleStart: Uint32Array
+  faceTriangleStart?: Uint32Array
   private readonly faceBucket: Int32Array
   /** Each face's binding from its last resolve; a range takes its first face's. */
   private readonly faceBinding: (RangeBinding<Material> | undefined)[]
-  /** Faces resolved by the refresh in progress, by `refreshStamp`. */
-  private readonly faceStamp: Uint32Array
-  private refreshStamp = 0
   private buckets: Bucket<Material>[] = []
   /** Bucket ids by name; the few per name differ in alpha or render group. */
   private readonly lookup = new Map<string, number[]>()
@@ -70,10 +67,8 @@ export class MaterialRanges<Material> {
     /** The host binds by face direction too (block face materials). */
     private readonly byDirection = false
   ) {
-    this.faceTriangleStart = new Uint32Array(compiled.faces.count)
     this.faceBucket = new Int32Array(compiled.faces.count).fill(-1)
     this.faceBinding = new Array(compiled.faces.count)
-    this.faceStamp = new Uint32Array(compiled.faces.count)
     this.refresh()
   }
 
@@ -93,7 +88,6 @@ export class MaterialRanges<Material> {
    * `'bindings'` when only range materials changed, and `'none'` otherwise.
    */
   refresh(faces?: Iterable<number>): 'layout' | 'bindings' | 'none' {
-    const stamp = ++this.refreshStamp
     const count = this.compiled.faces.count
     // A host binds an element's faces by material instance (and, when asked,
     // direction), so a run of faces sharing those is resolved once.
@@ -121,7 +115,6 @@ export class MaterialRanges<Material> {
         bucket = this.bucketFor(binding, face)
       }
       this.faceBinding[face] = binding
-      this.faceStamp[face] = stamp
       const previous = this.faceBucket[face]!
       if (previous === bucket) return
       moved = true
@@ -139,7 +132,7 @@ export class MaterialRanges<Material> {
     let changed = false
     for (const bucket of this.order) {
       const next = this.faceBinding[bucket.firstFace]
-      if (this.faceStamp[bucket.firstFace] !== stamp || !next || next === bucket.binding) continue
+      if (!next || next === bucket.binding) continue
       bucket.binding = next
       changed = true
     }
@@ -184,7 +177,6 @@ export class MaterialRanges<Material> {
       bucket.binding = this.faceBinding[0]!
       this.order = [bucket]
       this.starts = new Uint32Array([0, indices.length])
-      for (let face = 0; face < faces.count; face++) this.faceTriangleStart[face] = face * 2
       return
     }
     for (const bucket of this.buckets) bucket.firstFace = -1
@@ -210,7 +202,7 @@ export class MaterialRanges<Material> {
     const cursors = starts.slice(0, live.length)
     const target = (this.reordered ??= new Uint32Array(indices.length))
     const triangleFaces = (this.triangleFaces ??= new Uint32Array(indices.length / 3))
-    const faceTriangleStart = this.faceTriangleStart
+    const faceTriangleStart = (this.faceTriangleStart ??= new Uint32Array(faces.count))
     for (let face = 0; face < faces.count; face++) {
       const order = this.buckets[this.faceBucket[face]!]!.order
       const start = faces.indexStart[face]!
