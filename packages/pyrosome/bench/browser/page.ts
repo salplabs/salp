@@ -398,6 +398,17 @@ async function checkWorld(backend: 'gpu' | 'gl') {
     if (pixel[channel]! < 220 || pixel[1 - channel]! > 5 || pixel[3]! < (mode === 2 ? 190 : 250))
       throw Error(`World mode ${mode} returned ${pixel}`)
   }
+  // Start one quad into a page. Only the final quad in the next 16-bit
+  // index window is visible. A stale shape index buffer or wrong base loses it.
+  pass.page(0, 9)
+  pass.upload(0, 16385, new Uint32Array([0xfff80000, 0x1fff8, 0x00100010, 0xff05]))
+  pass.begin(frame, a)
+  batch.draw(0, 3, 1, false)
+  pass.draw(0, { firsts: new Int32Array([24]), counts: new Int32Array([16385 * 6]), length: 1 }, 0)
+  pass.end()
+  ctx.drawImage(canvas, 0, 0)
+  const last = ctx.getImageData(32, 32, 1, 1).data
+  if (last[0]! < 220 || last[1]! > 5) throw Error('Missing second terrain index window ' + last)
   batch.dispose()
   shape.dispose()
   pass.dispose()
