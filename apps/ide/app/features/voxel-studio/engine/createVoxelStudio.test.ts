@@ -16,7 +16,7 @@ vi.mock('~/features/shared/vanillaModelCatalog', () => ({
 }))
 vi.mock('./voxelRenderer', () => ({
   createVoxelRenderer: async () => {
-    const three = await import('three')
+    const three = await import('@salpland/scene')
     const perspective = new three.PerspectiveCamera()
     return {
       three,

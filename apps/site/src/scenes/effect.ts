@@ -1,6 +1,6 @@
 /** Particle effects in guides, played by Particle Studio's own runtime. */
 import { ParticleRuntime, ParticleDrawList } from '@salpland/particle-renderer'
-import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from 'three'
+import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from '@salpland/scene'
 
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
 export type StageEffect = {

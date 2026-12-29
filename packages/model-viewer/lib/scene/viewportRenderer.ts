@@ -10,7 +10,7 @@ import {
   type Object3D,
   type InstancedMesh,
   type BufferAttribute
-} from 'three'
+} from '@salpland/scene'
 import { ParticleDrawList, type ParticleRuntime } from '@salpland/particle-renderer'
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
 import {
@@ -34,12 +34,11 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
     distances = geometry.getAttribute('lineDistance')
   const instanceColors =
     colors && 'isInstancedBufferAttribute' in colors
-      ? (colors as import('three').InstancedBufferAttribute)
+      ? (colors as import('@salpland/scene').InstancedBufferAttribute)
       : undefined
-  // Resolve the underlying version counters once, even for interleaved streams.
-  const positionData = 'data' in positions ? positions.data : positions
-  const colorData = instanceColors ? undefined : colors && 'data' in colors ? colors.data : colors
-  const distanceData = distances && 'data' in distances ? distances.data : distances
+  const positionData = positions,
+    colorData = instanceColors ? undefined : colors,
+    distanceData = distances
   const index = geometry.index
   const line = 'isLine' in object && object.isLine
   const strip = line && !('isLineSegments' in object)

@@ -1,4 +1,4 @@
-import { BufferAttribute } from 'three'
+import { BufferAttribute } from '@salpland/scene'
 import { expect, it } from 'vite-plus/test'
 import { BorrowedAttributesGeometry } from './BorrowedAttributesGeometry'
 

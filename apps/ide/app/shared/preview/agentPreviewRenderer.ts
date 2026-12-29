@@ -1,4 +1,4 @@
-import { Box3, OrthographicCamera, Vector3, type Object3D } from 'three'
+import { Box3, OrthographicCamera, Vector3, type Object3D } from '@salpland/scene'
 import { openEntityCapture, RigidMesh } from '@salpland/model-viewer/scene'
 import {
   VisualPreviewError,

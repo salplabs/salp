@@ -15,7 +15,7 @@ const terrainCalls = vi.hoisted(() => ({
   removed: [] as string[]
 }))
 vi.mock('./voxelTerrain', async () => {
-  const three = await import('three')
+  const three = await import('@salpland/scene')
   return {
     createVoxelTerrain: () => ({
       begin() {},

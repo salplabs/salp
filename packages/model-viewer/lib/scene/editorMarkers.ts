@@ -9,7 +9,7 @@ import {
   SphereGeometry,
   Vector3,
   type Object3D
-} from 'three'
+} from '@salpland/scene'
 
 const styles = [
   [0.18, 0x4f6dff, 0.9, 0],

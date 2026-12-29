@@ -27,7 +27,7 @@ import {
   SphereGeometry,
   Vector2,
   Vector3
-} from 'three'
+} from '@salpland/scene'
 import { ViewportOrbit } from './viewportOrbit'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {

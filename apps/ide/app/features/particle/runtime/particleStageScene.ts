@@ -9,7 +9,7 @@ import type {
   ParticleFiring,
   ParticleRuntimeOptions
 } from '@salpland/particle-renderer'
-import type { Matrix4, Object3D } from 'three'
+import type { Matrix4, Object3D } from '@salpland/scene'
 import {
   SCENARIO_PRESETS,
   queryValue,

@@ -1,6 +1,6 @@
 import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
-import { DoubleSide, Matrix4, type Camera, type Object3D } from 'three'
+import { DoubleSide, Matrix4, type Camera, type Object3D } from '@salpland/scene'
 import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/entity'
 import { RigidMesh } from './rig'
 
@@ -58,7 +58,7 @@ export class EntityDrawList {
               geometry.getAttribute('normal'),
               geometry.getAttribute('uv'),
               index
-            ] as import('three').BufferAttribute[])
+            ] as import('@salpland/scene').BufferAttribute[])
           : undefined,
         positions: geometry.getAttribute('position').array as Float32Array,
         normals: geometry.getAttribute('normal').array as Float32Array,
@@ -73,7 +73,7 @@ export class EntityDrawList {
     // A dense edit can replace the compiler's columns while retaining the
     // attribute objects, the index layout and the GPU allocation.
     if (this.editable) {
-      const live = entry.mesh.edits as import('three').BufferAttribute[]
+      const live = entry.mesh.edits as import('@salpland/scene').BufferAttribute[]
       entry.mesh.positions = live[0]!.array as Float32Array
       entry.mesh.normals = live[1]!.array as Float32Array
       entry.mesh.bones = geometry.getAttribute('rigBone').array as Uint16Array

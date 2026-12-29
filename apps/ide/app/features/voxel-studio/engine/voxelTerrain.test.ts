@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import * as three from 'three'
+import * as three from '@salpland/scene'
 import { writeRectQuad } from '@salpland/ide-runtime/protocol'
 import { ARENA_ROW_QUADS } from './terrainArena'
 import { ALL_FACES_CONNECTED } from './terrainVisibility'

@@ -18,7 +18,7 @@ vi.mock('~/features/particle/runtime/particleViewport', async () => {
   return { openParticleViewport: async () => new Renderer() }
 })
 vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
-  const { Vector3 } = await import('three')
+  const { Vector3 } = await import('@salpland/scene')
   return {
     OrbitControls: class {
       target = new Vector3()

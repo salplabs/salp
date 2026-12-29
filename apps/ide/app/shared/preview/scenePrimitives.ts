@@ -1,5 +1,4 @@
-// Dynamic imports escape through preview bindings. Keep the namespace finite
-// so bundlers can discard the WebGL renderer, shaders and unused loaders.
+// Dynamic preview imports retain only the primitives used by editor tools.
 export {
   Camera,
   Material,
@@ -38,4 +37,4 @@ export {
   Spherical,
   Vector2,
   Vector3
-} from 'three'
+} from '@salpland/scene'

@@ -1,4 +1,11 @@
-import { Box3, LineBasicMaterial, MeshBasicMaterial, Ray, Raycaster, Vector3 } from 'three'
+import {
+  Box3,
+  LineBasicMaterial,
+  MeshBasicMaterial,
+  Ray,
+  Raycaster,
+  Vector3
+} from '@salpland/scene'
 import { RigidMesh } from './rig'
 import { describe, expect, it } from 'vite-plus/test'
 import { BedrockModelInstance } from './BedrockModelInstance'

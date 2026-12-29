@@ -13,9 +13,6 @@ export default defineConfig({
         editor: resolve(__dirname, 'lib/editor/index.ts')
       },
       formats: ['es']
-    },
-    rollupOptions: {
-      external: ['three']
     }
   }
 })

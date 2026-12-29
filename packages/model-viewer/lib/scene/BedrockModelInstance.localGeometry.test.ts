@@ -1,4 +1,4 @@
-import { MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { MeshBasicMaterial, Raycaster, Vector3 } from '@salpland/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import type { IGeoSchema, ICubeSchema } from '../Schema/Model'
 import { compileBedrockGeometry } from '../core/geometryCompiler'

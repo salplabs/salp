@@ -2,7 +2,15 @@
  * Mobs on the landing page and in guides, drawn by Model Studio's own renderer. The
  * page says where each one stands and how finished it is; this draws that moment.
  */
-import { Color, Group, MathUtils, Matrix4, type Object3D, PerspectiveCamera, Vector3 } from 'three'
+import {
+  Color,
+  Group,
+  MathUtils,
+  Matrix4,
+  type Object3D,
+  PerspectiveCamera,
+  Vector3
+} from '@salpland/scene'
 import { Model, EntityDrawList, RigidMesh } from '@salpland/model-viewer/scene'
 import { openEntity, type EntityDraw } from '@salpland/pyrosome/entity'
 import {

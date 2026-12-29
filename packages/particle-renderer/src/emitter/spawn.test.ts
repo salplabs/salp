@@ -1,4 +1,4 @@
-import { Group, Quaternion, Vector3 } from 'three'
+import { Group, Quaternion, Vector3 } from '@salpland/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import { ParticleRuntime } from '../runtime'
 import type { ParticleAttachment } from '../types'

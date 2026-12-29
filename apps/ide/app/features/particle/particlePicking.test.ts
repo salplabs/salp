@@ -1,6 +1,6 @@
 import type { ParticleBoundsVisitor } from '@salpland/particle-renderer'
 import { createRoot } from '@solidjs/signals'
-import * as three from 'three'
+import * as three from '@salpland/scene'
 import { expect, it } from 'vite-plus/test'
 import { createParticlePicking } from './runtime/particlePicking'
 

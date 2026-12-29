@@ -1,6 +1,6 @@
 import { rgba } from './fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
-import { DoubleSide, FrontSide } from 'three'
+import { DoubleSide, FrontSide } from '@salpland/scene'
 import {
   advanceEntityMaterialTime,
   entityTime,

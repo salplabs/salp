@@ -1,4 +1,4 @@
-import { BufferGeometry } from 'three'
+import { BufferGeometry } from '@salpland/scene'
 
 type Attribute = BufferGeometry['attributes'][string]
 
@@ -23,8 +23,7 @@ export class BorrowedAttributesGeometry extends BufferGeometry {
       detached.push([name, attribute])
     }
     try {
-      // Three removes every exposed attribute from its GPU cache on disposal.
-      // Expose only the resources owned by this geometry to that listener.
+      // Disposal listeners may release only buffers owned by this geometry.
       super.dispose()
     } finally {
       for (const [name, attribute] of detached) {

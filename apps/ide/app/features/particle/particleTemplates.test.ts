@@ -9,7 +9,7 @@ import {
   applyParticleEffectEdit
 } from '@salpland/editor-particle'
 import { parseParticleDocument } from '@salpland/particle-renderer/core'
-import { Group } from 'three'
+import { Group } from '@salpland/scene'
 import { createParticleStageRun } from './runtime/particleStageScene'
 import {
   PARTICLE_MATERIALS,

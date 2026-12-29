@@ -8,7 +8,7 @@ import {
   LineBasicMaterial,
   LineSegments,
   Matrix4
-} from 'three'
+} from '@salpland/scene'
 import { GuideList } from './viewportRenderer'
 
 it('retains unrelated guide uploads across insertions, removals and changed drawing order', () => {

@@ -5,7 +5,6 @@ import solid from '@solidjs/vite-plugin'
 import { vueFreeIdeGraph } from './build/vueFreeGraph.mjs'
 import tailwindcss from '@tailwindcss/vite'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
@@ -13,8 +12,6 @@ import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
-const threeRoot = join(dirname(require.resolve('three')), '..')
 const packages = join(root, '../../packages')
 const workspacePackages = readdirSync(packages)
   .filter(name => existsSync(join(packages, name, 'package.json')))
@@ -96,13 +93,9 @@ export default defineConfig(({ mode, command }) => ({
         for (const chunk of Object.values(bundle)) {
           if (chunk.type !== 'chunk') continue
           for (const id of chunk.moduleIds) {
-            if (!id.endsWith('/three/build/three.module.js')) continue
-            if (
-              chunk.modules[id]?.renderedExports.includes('WebGLRenderer') ||
-              chunk.code.includes('WebGLRenderer:')
-            )
+            if (id.includes('/node_modules/three/'))
               this.error(
-                'The legacy WebGL renderer entered the IDE bundle. Use named imports or scenePrimitives.'
+                'Three.js entered the IDE bundle. Use Pyrosome and model-viewer primitives.'
               )
           }
         }
@@ -145,10 +138,9 @@ export default defineConfig(({ mode, command }) => ({
         : undefined,
     alias: {
       '~': join(root, 'app'),
-      '@': join(root, 'app'),
-      three: threeRoot
+      '@': join(root, 'app')
     },
-    dedupe: ['three', 'solid-js', '@solidjs/web', '@solidjs/signals']
+    dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals']
   },
   server: { strictPort: true },
   build: {
@@ -207,8 +199,7 @@ export default defineConfig(({ mode, command }) => ({
       'vscode-languageserver-protocol',
       '@tauri-apps/api/core',
       '@tauri-apps/api/event',
-      '@tauri-apps/api/window',
-      'three'
+      '@tauri-apps/api/window'
     ]
   }
 }))

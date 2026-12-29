@@ -14,9 +14,8 @@ import type {
   Group,
   PerspectiveCamera,
   Scene,
-  Object3DEventMap,
   OrthographicCamera
-} from 'three'
+} from '@salpland/scene'
 import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
@@ -36,7 +35,7 @@ type Context = {
   cameraSnapshot: CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
   renderer: ParticleViewport | null
-  scene: Scene<Object3DEventMap> | null
+  scene: Scene | null
   camera: PerspectiveCamera | OrthographicCamera | null
   controls: ViewportOrbit | null
   disposeRuntime: (releaseViewport?: boolean) => void
@@ -52,7 +51,7 @@ type Context = {
   gridHelper: GridHelper | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   axesHelper: AxesHelper | null
-  attachmentGroup: Group<Object3DEventMap> | null
+  attachmentGroup: Group | null
   cameraView: StudioCell<PreviewCameraView>
   setProjection: (value: 'perspective' | 'orthographic') => void
   projection: StudioCell<'perspective' | 'orthographic'>

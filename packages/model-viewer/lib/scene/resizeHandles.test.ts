@@ -1,4 +1,4 @@
-import { Group, PerspectiveCamera, Ray, Raycaster, Vector3 } from 'three'
+import { Group, PerspectiveCamera, Ray, Raycaster, Vector3 } from '@salpland/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import { closestLineParameter, ResizeHandles } from './resizeHandles'
 

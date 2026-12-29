@@ -1,17 +1,6 @@
 import { expandBillboardBounds } from './particleRendering'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import {
-  Box3,
-  DataTexture,
-  Group,
-  PerspectiveCamera,
-  Quaternion,
-  RGBAFormat,
-  SRGBColorSpace,
-  Texture,
-  UnsignedByteType,
-  Vector3
-} from 'three'
+import { Box3, Group, PerspectiveCamera, Quaternion, Vector3 } from '@salpland/scene'
 import { Molang } from '@salpland/molang'
 import { ParticleRuntime } from './runtime'
 import type { ParticleDocument } from './types'
@@ -1989,14 +1978,7 @@ describe('ParticleRuntime', () => {
   })
 
   it('renders scrolling credit-style flipbooks with expression-driven instant emission', async () => {
-    const texture = new DataTexture(
-      new Uint8Array(256 * 1015 * 4).fill(255),
-      256,
-      1015,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array(256 * 1015 * 4).fill(255), 256, 1015)
     const runtime = new ParticleRuntime({
       maxSubSteps: 60,
       assets: { resolveTexture: () => texture }
@@ -2239,14 +2221,7 @@ describe('ParticleRuntime', () => {
   })
 
   it('renders a particle_effect event response as a child preview effect', async () => {
-    const texture = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const child = {
       path: 'event-child.json',
       source: {
@@ -2671,8 +2646,8 @@ describe('ParticleRuntime', () => {
       const beforeStep = (time: number) => {
         now = time
       }
-      let finish!: (value: DataTexture) => void
-      const pending = new Promise<DataTexture>(resolve => {
+      let finish!: (value: ReturnType<typeof textureSource>) => void
+      const pending = new Promise<ReturnType<typeof textureSource>>(resolve => {
         finish = resolve
       })
       const runtime = new ParticleRuntime({
@@ -2704,7 +2679,7 @@ describe('ParticleRuntime', () => {
           }
         })
         runtime.advance(0.25)
-        finish(new DataTexture(new Uint8Array(32), 8, 1))
+        finish(textureSource(new Uint8Array(32), 8, 1))
         await replacement
         const particle = instance.particles[0]!
         expect(particle.uvX).toBe(0.5)
@@ -2777,8 +2752,8 @@ describe('ParticleRuntime', () => {
   })
 
   it.each(['replace', 'rewind'])('finishes a pending texture after another %s', async mode => {
-    let finish!: (value: DataTexture) => void
-    const pending = new Promise<DataTexture>(resolve => {
+    let finish!: (value: ReturnType<typeof textureSource>) => void
+    const pending = new Promise<ReturnType<typeof textureSource>>(resolve => {
       finish = resolve
     })
     const runtime = new ParticleRuntime({ assets: { resolveTexture: () => pending } })
@@ -2788,7 +2763,7 @@ describe('ParticleRuntime', () => {
       const next = document('effect', [], 'next')
       const first = instance.replace(next)
       const second = mode === 'replace' ? instance.replace(next) : runtime.seek(0.25)
-      finish(new DataTexture(new Uint8Array(4), 1, 1))
+      finish(textureSource(new Uint8Array(4), 1, 1))
       await Promise.all([first, second])
       expect(instance.textureStatus).toMatchObject({ state: 'ready', reference: 'next' })
       if (mode === 'rewind') expect(instance.timeSeconds).toBeCloseTo(0.25)
@@ -2799,7 +2774,7 @@ describe('ParticleRuntime', () => {
 
   it('reloads a replacement texture after replay throws', async () => {
     const runtime = new ParticleRuntime({
-      assets: { resolveTexture: () => new DataTexture(new Uint8Array(4), 1, 1) },
+      assets: { resolveTexture: () => textureSource(new Uint8Array(4), 1, 1) },
       onSoundEvent: () => {
         throw new Error('sound failed')
       }
@@ -3063,8 +3038,8 @@ describe('ParticleRuntime', () => {
     const image = {
       imageData: { data: new Uint8Array([200, 100, 50, 255]), width: 1, height: 1 }
     }
-    const decoded = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat, UnsignedByteType)
-    decoded.colorSpace = SRGBColorSpace
+    const decoded = textureSource(new Uint8Array(4), 1, 1)
+    decoded.colorSpace = 'srgb'
     for (const source of [image, decoded, null]) {
       const runtime = new ParticleRuntime({ assets: { resolveTexture: () => source } })
       const instance = await runtime.loadEffect(document('colors.json', [], 'textures/particle/a'))
@@ -3074,7 +3049,7 @@ describe('ParticleRuntime', () => {
       else expect(batch.texture).toMatchObject({ width: 2, height: 2 })
       runtime.dispose()
     }
-    expect(decoded.colorSpace).toBe(SRGBColorSpace)
+    expect(decoded.colorSpace).toBe('srgb')
   })
 
   it.each([
@@ -3089,14 +3064,7 @@ describe('ParticleRuntime', () => {
       dimensions: {}
     }
   ])('$name', async ({ path, dimensions }) => {
-    const sourceTexture = new DataTexture(
-      new Uint8Array(32 * 16 * 4),
-      32,
-      16,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    sourceTexture.needsUpdate = true
+    const sourceTexture = textureSource(new Uint8Array(32 * 16 * 4), 32, 16)
     const runtime = new ParticleRuntime({
       assets: { resolveTexture: () => sourceTexture }
     })
@@ -3126,14 +3094,7 @@ describe('ParticleRuntime', () => {
   })
 
   it('handles the authored instant and steady particle counts together', async () => {
-    const sourceTexture = new DataTexture(
-      new Uint8Array(80 * 16 * 4),
-      80,
-      16,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    sourceTexture.needsUpdate = true
+    const sourceTexture = textureSource(new Uint8Array(80 * 16 * 4), 80, 16)
     const runtime = new ParticleRuntime({
       maxSubSteps: 60,
       maxParticles: 1000,
@@ -3536,8 +3497,7 @@ describe('ParticleRuntime', () => {
   })
 
   it('advances flipbooks per particle and stretches them over lifetime', async () => {
-    const texture = new DataTexture(new Uint8Array(16 * 8 * 4), 16, 8, RGBAFormat, UnsignedByteType)
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array(16 * 8 * 4), 16, 8)
     const runtime = new ParticleRuntime({
       maxSubSteps: 60,
       assets: { resolveTexture: () => texture }
@@ -3673,8 +3633,7 @@ describe('ParticleRuntime', () => {
   })
 
   it('re-evaluates dynamic atlas UV expressions every render frame', async () => {
-    const texture = new DataTexture(new Uint8Array(16 * 8 * 4), 16, 8, RGBAFormat, UnsignedByteType)
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array(16 * 8 * 4), 16, 8)
     const runtime = new ParticleRuntime({
       maxSubSteps: 60,
       assets: { resolveTexture: () => texture }
@@ -4335,14 +4294,7 @@ describe('ParticleRuntime', () => {
   })
 
   it('hides released pooled instances before reusing their arena slot', async () => {
-    const texture = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({
       assets: { resolveTexture: () => texture },
       maxParticles: 1,
@@ -4472,22 +4424,15 @@ describe('ParticleRuntime', () => {
   })
 
   it('keeps lifetime-triggered child effects hidden until their texture is ready', async () => {
-    let resolveChildTexture!: (texture: DataTexture) => void
+    let resolveChildTexture!: (texture: ReturnType<typeof textureSource>) => void
     let childTextureRequested!: () => void
     const childTextureRequest = new Promise<void>(resolve => {
       childTextureRequested = resolve
     })
-    const pendingChildTexture = new Promise<DataTexture>(resolve => {
+    const pendingChildTexture = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveChildTexture = resolve
     })
-    const readyTexture = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    readyTexture.needsUpdate = true
+    const readyTexture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({
       assets: {
         resolveTexture: (_reference, sourcePath) => {
@@ -4536,14 +4481,7 @@ describe('ParticleRuntime', () => {
     expect(child!.billboardBatch).toBeNull()
     expect(child!.visible).toBe(false)
 
-    const texture = new DataTexture(
-      new Uint8Array([0, 255, 0, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array([0, 255, 0, 255]), 1, 1)
     resolveChildTexture(texture)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(child!.billboardBatch).not.toBeNull()
@@ -4910,8 +4848,8 @@ describe('ParticleRuntime', () => {
   }
 
   it('keeps the particle batch hidden until the texture is ready', async () => {
-    let resolveTexture!: (texture: DataTexture) => void
-    const pendingTexture = new Promise<DataTexture>(resolve => {
+    let resolveTexture!: (texture: ReturnType<typeof textureSource>) => void
+    const pendingTexture = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveTexture = resolve
     })
     const runtime = new ParticleRuntime({
@@ -4922,14 +4860,7 @@ describe('ParticleRuntime', () => {
     expect(instance.billboardBatch).toBeNull()
     expect(instance.visible).toBe(false)
 
-    const texture = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    texture.needsUpdate = true
+    const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     resolveTexture(texture)
     await pendingPlay
     expect(instance.billboardBatch!.count).toBeGreaterThan(0)
@@ -4958,7 +4889,7 @@ describe('ParticleRuntime', () => {
       addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
       removeEventListener: (type: string) => listeners.delete(type)
     }
-    const sourceTexture = new Texture(image as never)
+    const sourceTexture = { image }
     return { listeners, image, sourceTexture }
   }
 
@@ -5030,18 +4961,11 @@ describe('ParticleRuntime', () => {
 
   it('keeps a ready texture visible while a replacement texture is loading', async () => {
     let first = true
-    let resolveNext!: (texture: DataTexture) => void
-    const pending = new Promise<DataTexture>(resolve => {
+    let resolveNext!: (texture: ReturnType<typeof textureSource>) => void
+    const pending = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveNext = resolve
     })
-    const initial = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    initial.needsUpdate = true
+    const initial = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({
       assets: {
         resolveTexture: () => {
@@ -5066,14 +4990,7 @@ describe('ParticleRuntime', () => {
     const stableTexture = batch.texture
     instance.hidden = true
     const reload = instance.updateTexture()
-    const replacement = new DataTexture(
-      new Uint8Array([0, 255, 0, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    replacement.needsUpdate = true
+    const replacement = textureSource(new Uint8Array([0, 255, 0, 255]), 1, 1)
     resolveNext(replacement)
     await reload
     const nextBatch = instance.billboardBatch!
@@ -5090,14 +5007,7 @@ describe('ParticleRuntime', () => {
 
   it('reuses the current batch during a particle source reload with the same texture', async () => {
     let resolveCalls = 0
-    const initial = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    initial.needsUpdate = true
+    const initial = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({
       assets: {
         resolveTexture: () => {
@@ -5139,13 +5049,13 @@ describe('ParticleRuntime', () => {
   })
 
   it('does not expose a stale texture when a newer play supersedes a pending load', async () => {
-    let resolveFirst!: (texture: DataTexture) => void
-    let resolveSecond!: (texture: DataTexture) => void
+    let resolveFirst!: (texture: ReturnType<typeof textureSource>) => void
+    let resolveSecond!: (texture: ReturnType<typeof textureSource>) => void
     let calls = 0
-    const firstLoad = new Promise<DataTexture>(resolve => {
+    const firstLoad = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveFirst = resolve
     })
-    const secondLoad = new Promise<DataTexture>(resolve => {
+    const secondLoad = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveSecond = resolve
     })
     const runtime = new ParticleRuntime({
@@ -5162,26 +5072,12 @@ describe('ParticleRuntime', () => {
     const secondPlay = instance.play()
     expect(instance.billboardBatch).toBeNull()
 
-    const staleTexture = new DataTexture(
-      new Uint8Array([255, 0, 0, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    staleTexture.needsUpdate = true
+    const staleTexture = textureSource(new Uint8Array([255, 0, 0, 255]), 1, 1)
     resolveFirst(staleTexture)
     await firstPlay
     expect(instance.billboardBatch).toBeNull()
 
-    const currentTexture = new DataTexture(
-      new Uint8Array([0, 255, 0, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    currentTexture.needsUpdate = true
+    const currentTexture = textureSource(new Uint8Array([0, 255, 0, 255]), 1, 1)
     resolveSecond(currentTexture)
     await secondPlay
     expect(instance.billboardBatch).not.toBeNull()
@@ -5191,22 +5087,15 @@ describe('ParticleRuntime', () => {
 
   function textureRace() {
     let calls = 0
-    let resolveOld!: (texture: DataTexture) => void
-    let resolveNew!: (texture: DataTexture) => void
-    const oldLoad = new Promise<DataTexture>(resolve => {
+    let resolveOld!: (texture: ReturnType<typeof textureSource>) => void
+    let resolveNew!: (texture: ReturnType<typeof textureSource>) => void
+    const oldLoad = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveOld = resolve
     })
-    const newLoad = new Promise<DataTexture>(resolve => {
+    const newLoad = new Promise<ReturnType<typeof textureSource>>(resolve => {
       resolveNew = resolve
     })
-    const initial = new DataTexture(
-      new Uint8Array([255, 255, 255, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    initial.needsUpdate = true
+    const initial = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({
       assets: {
         resolveTexture: () => {
@@ -5232,24 +5121,10 @@ describe('ParticleRuntime', () => {
     const instance = await runtime.loadEffect(source('initial-atlas'))
     const oldReplacement = instance.replace(source('old-atlas'), false)
     const newReplacement = instance.replace(source('new-atlas'), false)
-    const currentTexture = new DataTexture(
-      new Uint8Array([0, 255, 0, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    currentTexture.needsUpdate = true
+    const currentTexture = textureSource(new Uint8Array([0, 255, 0, 255]), 1, 1)
     resolveNew(currentTexture)
     await newReplacement
-    const staleTexture = new DataTexture(
-      new Uint8Array([255, 0, 0, 255]),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    staleTexture.needsUpdate = true
+    const staleTexture = textureSource(new Uint8Array([255, 0, 0, 255]), 1, 1)
     resolveOld(staleTexture)
     await oldReplacement
     expect(instance.definition.texture).toBe('new-atlas')
@@ -5274,27 +5149,13 @@ describe('ParticleRuntime', () => {
 
     const oldRefresh = instance.updateTexture()
     const newRefresh = instance.updateTexture()
-    const newerTexture = new DataTexture(
-      new Uint8Array(2 * 1 * 4),
-      2,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    newerTexture.needsUpdate = true
+    const newerTexture = textureSource(new Uint8Array(2 * 1 * 4), 2, 1)
     resolveNew(newerTexture)
     await newRefresh
     expect(instance.textureStatus).toMatchObject({ state: 'ready', width: 2, height: 1 })
     expect(batch.texture).toBe(stableTexture)
 
-    const staleTexture = new DataTexture(
-      new Uint8Array(1 * 1 * 4),
-      1,
-      1,
-      RGBAFormat,
-      UnsignedByteType
-    )
-    staleTexture.needsUpdate = true
+    const staleTexture = textureSource(new Uint8Array(1 * 1 * 4), 1, 1)
     resolveOld(staleTexture)
     await oldRefresh
     expect(instance.textureStatus).toMatchObject({ state: 'ready', width: 2, height: 1 })
@@ -5913,3 +5774,7 @@ describe('particle event playback', () => {
     }
   })
 })
+
+function textureSource(data: Uint8Array, width: number, height: number) {
+  return { image: { data, width, height }, repeat: { x: 1, y: 1 }, colorSpace: '' }
+}

@@ -1,5 +1,5 @@
 import { bindOrbit } from '@salpland/pyrosome/orbit'
-import { Vector3, type PerspectiveCamera, type OrthographicCamera } from 'three'
+import { Vector3, type PerspectiveCamera, type OrthographicCamera } from '@salpland/scene'
 type Projection = PerspectiveCamera | OrthographicCamera
 
 /** The camera and target remain authoritative when snapping or restoring a view.

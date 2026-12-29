@@ -12,8 +12,8 @@ import {
   Vector2,
   Vector3,
   type Ray
-} from 'three'
-import type { Intersection } from 'three'
+} from '@salpland/scene'
+import type { Intersection } from '@salpland/scene'
 import { compileBedrockGeometry, compileLocators, patchCubeUvs } from '../core/geometryCompiler'
 import { compileCubePatches } from '../core/compileCubePatches'
 import { ElementBoundsIndex } from './ElementBoundsIndex'
@@ -95,7 +95,7 @@ function normalizedUvs(
   return result
 }
 
-/** Retain a sorted disjoint union until Three consumes the next upload. */
+/** Retain a sorted disjoint union until Pyrosome consumes the next upload. */
 function appendUpdateRange(attribute: BufferAttribute, start: number, count: number) {
   const ranges = attribute.updateRanges
   const last = ranges.at(-1)
@@ -120,7 +120,7 @@ function appendUpdateRange(attribute: BufferAttribute, start: number, count: num
 }
 
 /**
- * Three.js adapter for the renderer-independent compiler output.
+ * Scene adapter for the renderer-independent compiler output.
  *
  * One mesh draws every face: its index buffer is ordered into draw ranges by
  * resolved material (cutout first, then blend), one geometry group each, and
@@ -230,10 +230,7 @@ export class BedrockModelInstance {
     })
     geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
     const overlay = new RigidMesh(geometry, material, this.rig)
-    // Three has no skinned line primitive. The renderer picks the draw mode
-    // from `isMesh`/`isLineSegments`, so a rigid mesh that reports itself as
-    // line segments is drawn as GL_LINES over the shared vertex buffers, and
-    // its patched material poses and hides them like the faces.
+    // GuideList draws these shared vertices as lines using the face rig's pose and visibility.
     Object.assign(overlay, { isMesh: false, isLine: true, isLineSegments: true })
     overlay.raycast = () => {}
     overlay.frustumCulled = false

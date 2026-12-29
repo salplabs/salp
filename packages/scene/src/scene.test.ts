@@ -1,0 +1,70 @@
+import { expect, it } from 'vite-plus/test'
+import {
+  Box3,
+  BoxGeometry,
+  Euler,
+  Frustum,
+  Group,
+  Matrix4,
+  Mesh,
+  OrthographicCamera,
+  PerspectiveCamera,
+  Quaternion,
+  Ray,
+  Raycaster,
+  Vector3
+} from './index'
+
+it('round trips the four editor and site rotation orders through a linked quaternion', () => {
+  const node = new Group()
+  for (const order of ['XYZ', 'ZYX', 'YXZ', 'ZXY'] as const) {
+    node.rotation.order = order
+    const rotation = new Quaternion().setFromEuler(new Euler(0.35, -0.73, 0.18, order))
+    node.quaternion.copy(rotation)
+    expect(node.rotation.x).toBeCloseTo(0.35, 12)
+    expect(node.rotation.y).toBeCloseTo(-0.73, 12)
+    expect(node.rotation.z).toBeCloseTo(0.18, 12)
+    node.rotation.y += 0.1
+    expect(
+      node.quaternion.dot(new Quaternion().setFromEuler(new Euler(0.35, -0.63, 0.18, order)))
+    ).toBeCloseTo(1, 12)
+  }
+})
+
+it('projects and picks in world space with a cropped or orthographic camera', () => {
+  const parent = new Group(),
+    child = new Mesh(new BoxGeometry(2, 2, 2))
+  parent.position.set(1, 1, 1)
+  child.position.set(0, 0, -1)
+  parent.add(child).updateMatrixWorld()
+  const target = new Vector3(1, 1, 0)
+  const perspective = new PerspectiveCamera(50, 1, 0.1, 100)
+  perspective.setViewOffset(640, 480, 100, 50, 440, 380)
+  for (const camera of [perspective, new OrthographicCamera(-3, 3, 3, -3, 0.1, 100)]) {
+    camera.position.set(1, 1, 5)
+    camera.lookAt(target)
+    camera.updateMatrixWorld()
+    const projected = target.clone().project(camera)
+    expect(projected.clone().unproject(camera).distanceTo(target)).toBeLessThan(1e-10)
+    const ray = new Raycaster()
+    ray.setFromCamera(projected, camera)
+    expect(ray.intersectObject(parent)[0]?.distance).toBeCloseTo(4)
+    const frustum = new Frustum().setFromProjectionMatrix(
+      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    )
+    expect(frustum.intersectsBox(new Box3().setFromObject(parent))).toBe(true)
+    parent.position.x = 100
+    parent.updateMatrixWorld()
+    expect(frustum.intersectsBox(new Box3().setFromObject(parent))).toBe(false)
+    parent.position.x = 1
+    parent.updateMatrixWorld()
+  }
+})
+
+it('handles parallel, degenerate and behind-camera segments', () => {
+  const ray = new Ray(),
+    hit = new Vector3()
+  expect(ray.distanceSqToSegment(new Vector3(2, 0, -2), new Vector3(2, 0, -4), hit)).toBe(4)
+  expect(ray.distanceSqToSegment(new Vector3(1, 0, 1), new Vector3(1, 0, 1), hit)).toBe(2)
+  expect(ray.distanceSqToSegment(new Vector3(-1, 0, 2), new Vector3(1, 0, 2), hit)).toBe(4)
+})

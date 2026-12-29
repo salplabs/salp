@@ -1,7 +1,6 @@
 /**
  * Rigid skinning: every vertex belongs to exactly one bone, so the shader
- * reads one bone index and one matrix instead of Three's four weighted
- * influences. Three RGBA texels hold the affine transform, one byte the visibility.
+ * reads one bone index and one matrix per vertex. Three RGBA texels hold the affine transform, one byte the visibility.
  */
 import { packAffine, writeSkinMatrix, POSE_FLOATS } from '@salpland/pyrosome/pose'
 import type { ElementRayIndex } from './rayIndex'
@@ -22,7 +21,7 @@ import {
   Triangle,
   Vector2,
   Vector3
-} from 'three'
+} from '@salpland/scene'
 
 /** Texels per row of the rig textures; matrix fetches may cross a row boundary. */
 const ROW = 4096
@@ -347,7 +346,7 @@ export class RigidMesh extends Mesh {
               continue
             }
             const normal = new Vector3()
-            // Three reports face normals in the mesh's local (here: posed) space;
+            // Report face normals in the mesh's local (here: posed) space;
             // a mirroring bone matrix reverses the winding.
             Triangle.getNormal(_vA, _vB, _vC, normal).applyNormalMatrix(
               _normalMatrix.getNormalMatrix(_matrix)

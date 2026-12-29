@@ -1,4 +1,4 @@
-import type { Camera, Scene } from 'three'
+import type { Camera, Scene } from '@salpland/scene'
 import { ViewportRenderer } from '@salpland/model-viewer/scene'
 import type { ParticleRuntime } from '@salpland/particle-renderer'
 

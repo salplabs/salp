@@ -11,7 +11,7 @@ import type {
   ParticlePath,
   ParticleTraceInput
 } from '@salpland/particle-renderer'
-import type { Object3D } from 'three'
+import type { Object3D } from '@salpland/scene'
 import { createParticleStageRun, type FiredEffect, type LocatorTrack } from './particleStageScene'
 
 /** Longest stretch of effect time to simulate ahead of the stage. */

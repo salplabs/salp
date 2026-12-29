@@ -5,7 +5,7 @@ import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
 import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer'
-import type { Box3, OrthographicCamera, PerspectiveCamera, Group, Object3DEventMap } from 'three'
+import type { Box3, OrthographicCamera, PerspectiveCamera, Group } from '@salpland/scene'
 import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
@@ -28,9 +28,9 @@ type Context = {
   threeModule: typeof import('~/shared/preview/scenePrimitives') | null
   runtime: Accessor<ParticleRuntime | null>
   setLocalSettings: StoreSetter<ParticlePreviewSettings>
-  emitterGizmo: Group<Object3DEventMap> | null
+  emitterGizmo: Group | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
-  attachmentGroup: Group<Object3DEventMap> | null
+  attachmentGroup: Group | null
 }
 /** Shared particle preview camera algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewCamera(bindings: Context) {

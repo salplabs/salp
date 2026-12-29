@@ -17,7 +17,7 @@
  * Run with `pnpm -C packages/model-viewer bench`.
  */
 import { describe, test } from 'vite-plus/test'
-import { Box3, Raycaster, Vector3 } from 'three'
+import { Box3, Raycaster, Vector3 } from '../lib/scene/math'
 import { compileBedrockGeometry } from '../lib/core'
 import { Model } from '../lib/Model'
 import { clipFixtures, RIG_SIZES, rigFixture, type RigFixture } from './fixtures'

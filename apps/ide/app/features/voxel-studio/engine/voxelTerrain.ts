@@ -1,4 +1,4 @@
-import type * as Three from 'three'
+import type * as Three from '@salpland/scene'
 import {
   WorldFrame,
   FADE_MS as TERRAIN_FADE_MS,

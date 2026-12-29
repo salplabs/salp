@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { Group } from 'three'
+import { Group } from '@salpland/scene'
 import { renderAgentFrames } from './agentPreviewRenderer'
 
 const gpu = vi.hoisted(() => ({ dispose: vi.fn(), render: vi.fn(), fail: false }))

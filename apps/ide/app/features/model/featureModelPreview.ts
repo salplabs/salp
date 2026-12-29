@@ -7,7 +7,7 @@
  * materials, texture layers and passes its render controllers pick.
  */
 import { type EntityScenario, type IGeoSchema } from '@salpland/model-viewer/core'
-import type { Object3D } from 'three'
+import type { Object3D } from '@salpland/scene'
 import { ModelSurface } from '@salpland/model-viewer/scene'
 import type { EntityPassRequest, GeometryPass } from '@salpland/model-viewer'
 import type { ModelAssetOwner } from '@salpland/ide-runtime/protocol'

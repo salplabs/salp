@@ -1,4 +1,4 @@
-import type { Object3D } from 'three'
+import type { Object3D } from '@salpland/scene'
 
 /** Poses kept: as many as the entity trace keeps frames. */
 const FRAMES = 600

@@ -1,4 +1,11 @@
-import { Mesh, OrthographicCamera, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
+import {
+  Mesh,
+  OrthographicCamera,
+  Object3D,
+  PerspectiveCamera,
+  Scene,
+  Vector3
+} from '@salpland/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import { bedrockToViewerPosition } from './core/math'

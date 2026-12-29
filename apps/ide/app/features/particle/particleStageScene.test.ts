@@ -5,7 +5,7 @@ import {
 import { parseParticleDocument } from '@salpland/particle-renderer/core'
 import { traceParticleEffect } from '@salpland/particle-renderer'
 import { createStore, flush } from '@solidjs/signals'
-import { Group, Vector3 } from 'three'
+import { Group, Vector3 } from '@salpland/scene'
 import { expect, it, vi } from 'vite-plus/test'
 import { createLifetime } from '~/runtime/owner'
 import { createParticleStageEntity, recordLocator } from './runtime/particleStageEntity'

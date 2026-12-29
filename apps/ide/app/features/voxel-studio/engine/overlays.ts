@@ -1,4 +1,4 @@
-import type * as Three from 'three'
+import type * as Three from '@salpland/scene'
 import type { VoxelRenderer } from './voxelRenderer'
 import { boxSize, FACE_NORMALS, type Box, type Cell, type Face } from './studioTypes'
 
@@ -545,7 +545,7 @@ export function createOverlays(renderer: VoxelRenderer) {
         outline.positions[offset] = centerX
         outline.positions[offset + 1] = centerY
         outline.positions[offset + 2] = centerZ
-        arrowTip.toArray(outline.positions, offset + 3)
+        arrowTip.toArray(outline.positions as Float32Array, offset + 3)
         color.toArray(outline.colors, offset)
         color.toArray(outline.colors, offset + 3)
         outlineVertex += 2

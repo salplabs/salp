@@ -30,11 +30,10 @@
     "@salpland/molang": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
     "@salpland/pyrosome": "workspace:*",
-    "three": "^0.188.0"
+    "@salpland/scene": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/three": "^0.188.0",
     "@typescript/native": "npm:typescript@7.1.2",
     "vite": "catalog:vite-plus",
     "vite-plus": "catalog:vite-plus"

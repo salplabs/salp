@@ -1,4 +1,4 @@
-import { Matrix4 } from 'three'
+import { Matrix4 } from '@salpland/scene'
 import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
 import { VisualPreviewError } from '~/workbench/agent/visualToolkit'
 import {

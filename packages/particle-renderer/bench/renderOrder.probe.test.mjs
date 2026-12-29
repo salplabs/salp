@@ -2,7 +2,7 @@ import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
-import { PerspectiveCamera } from 'three'
+import { PerspectiveCamera } from '@salpland/scene'
 import { ParticleRuntime } from '../src/runtime'
 
 // Manual paired-process probe; ordinary unit-test runs skip timing work.

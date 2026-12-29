@@ -11,7 +11,7 @@ import {
   type Object3D,
   type Ray,
   type Raycaster
-} from 'three'
+} from '@salpland/scene'
 
 type ResizeAxis = 0 | 1 | 2
 type ResizeSide = 1 | -1
