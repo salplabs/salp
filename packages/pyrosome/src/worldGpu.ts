@@ -24,14 +24,11 @@ struct Out{
 }
 ${faceUv}
 fn low(a:u32)->i32{return i32(a<<16u)>>16u;}
-fn clip(origin:vec3i,point:vec3f)->vec4f{
+fn project(origin:vec3i,point:vec3f,uv:vec2f,id:u32,shade:f32,flags:u32,color:vec3f)->Out{
  let v=u.view*vec4f(vec3f(origin-u.block.xyz)-u.fraction.xyz+point/16.,1.);
  var p=u.proj*v;
  p.z=(p.z+p.w)*0.5;
- return p;
-}
-fn depth(p:vec3f,origin:vec3i)->f32{
- return -(u.view*vec4f(vec3f(origin-u.block.xyz)-u.fraction.xyz+p/16.,1.)).z;
+ return Out(p,uv,id,shade,-v.z,flags,color);
 }
 @vertex fn terrain(@builtin(instance_index) index:u32,@builtin(vertex_index) vertex:u32)->Out{
  let i=index*4u;
@@ -61,7 +58,7 @@ fn depth(p:vec3f,origin:vec3i)->f32{
    if(kind<2){p=vec3f(base.x,x,y);}else if(kind<4){p=vec3f(x,base.x,y);}else{p=vec3f(x,y,base.x);}
  }
  let origin=origins[f>>16u];
- return Out(clip(origin.xyz,p),faceUv(face,p)/16.,b>>16u,shade,depth(p,origin.xyz),u32(origin.w),vec3f(0.));
+ return project(origin.xyz,p,faceUv(face,p)/16.,b>>16u,shade,u32(origin.w),vec3f(0.));
 }
 fn cell(i:u32)->f32{
  let word=data[4u+(i>>1u)];
@@ -71,7 +68,7 @@ fn cell(i:u32)->f32{
  let origin=vec3i(i32(data[0]),i32(data[1]),i32(data[2]));
  let p=point+16.*vec3f(cell(i*3u),cell(i*3u+1u),cell(i*3u+2u));
  let shade=array<f32,4>(1.,.5,.82,.66)[flags>>16u]*(.42+.58*color.a);
- return Out(clip(origin,p),uv/16.,flags&65535u,shade,depth(p,origin),0u,color.rgb);
+ return project(origin,p,uv/16.,flags&65535u,shade,0u,color.rgb);
 }
 @fragment fn fragment(in:Out)->@location(0) vec4f{
  let blend=mode==2u||mode==4u;

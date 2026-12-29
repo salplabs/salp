@@ -23,23 +23,14 @@ uniform int uFadeNow;
 out vec2 vVoxelUv;
 flat out int vMaterial;
 out float vLight;
-flat out vec3 vNormal;
+flat out float vShade;
 flat out int vFar;
 flat out int vFade;
 flat out float vFadeProgress;
 out float vFogDepth;
-vec3 faceNormal(int face) {
-  if (face == 0) return vec3(-1.0, 0.0, 0.0);
-  if (face == 1) return vec3(1.0, 0.0, 0.0);
-  if (face == 2) return vec3(0.0, -1.0, 0.0);
-  if (face == 4) return vec3(0.0, 0.0, -1.0);
-  if (face == 5) return vec3(0.0, 0.0, 1.0);
-  return vec3(0.0, 1.0, 0.0);
-}
 ${uv}
 int signed16(uint value) {
-  int bits = int(value & 0xffffu);
-  return bits >= 32768 ? bits - 65536 : bits;
+  return int(value<<16u)>>16;
 }
 void main() {
   int quad = gl_VertexID >> 2;
@@ -50,7 +41,6 @@ void main() {
   vMaterial = int(record.y >> 16u);
   vec3 p;
   int textureFace;
-  int normalFace;
   int light;
   if (kind >= 8) {
     vec3 base = vec3(float(signed16(record.x)), float(signed16(record.x >> 16u)), float(signed16(record.y)));
@@ -60,7 +50,7 @@ void main() {
     vec2 corner = (k == 0 || k == 3) ? a : b;
     p = base + vec3(corner.x, k >= 2 ? 16.0 : 0.0, corner.y);
     textureFace = 4;
-    normalFace = 3;
+    vShade=1.;
     light = 3;
   } else {
     float plane = float(signed16(record.x));
@@ -80,11 +70,10 @@ void main() {
     else if (kind < 4) p = vec3(u, plane, v);
     else p = vec3(u, v, plane);
     textureFace = kind;
-    normalFace = kind;
+    vShade=float[6](.66,.66,.5,1.,.82,.82)[kind];
   }
   vVoxelUv = faceUv(textureFace, p) / 16.0;
   vLight = float(light) / 3.0;
-  vNormal = faceNormal(normalFace);
   int slot = int(record.w >> 16u);
   ivec4 originRecord = texelFetch(uOrigins, ivec2(slot & 255, slot >> 8), 0);
   vFar = originRecord.w & 1;
@@ -114,7 +103,7 @@ uniform float uFogFar;
 in vec2 vVoxelUv;
 flat in int vMaterial;
 in float vLight;
-flat in vec3 vNormal;
+flat in float vShade;
 flat in int vFar;
 flat in int vFade;
 flat in float vFadeProgress;
@@ -166,10 +155,8 @@ ${
     discard;
   }`
 }
-  vec3 n = vNormal;
-  float shade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.z) > 0.5 ? 0.82 : 0.66;
   float ambient = 0.42 + 0.58 * vLight;
-  vec3 lit = surface.rgb * shade * ambient;
+  vec3 lit = surface.rgb * vShade * ambient;
   float fogAmount = smoothstep(uFogNear, uFogFar, vFogDepth);
   float alpha = ${solidPass ? '1.0' : 'uTranslucent > 0.5 ? ' + (model ? 'surface.a' : 'max(surface.a,0.55)*0.78') + ' : 1.0'};
   vec3 color = mix(lit, uFogColor, fogAmount);
@@ -187,12 +174,12 @@ layout(location=4) in vec3 cell;
 uniform mat4 uView,uProjection;
 uniform ivec3 uOrigin,uCameraBlock;
 uniform vec3 uCameraFraction;
-out vec2 vVoxelUv;flat out int vMaterial;out float vLight;flat out vec3 vNormal;
+out vec2 vVoxelUv;flat out int vMaterial;out float vLight;flat out float vShade;
 flat out int vFar;flat out int vFade;flat out float vFadeProgress;out float vFogDepth;out vec4 fallback;
 void main(){
  vVoxelUv=uv/16.;vMaterial=int(flags&65535u);vLight=color.a;fallback=color;
  int face=int(flags>>16u);
- vNormal=face==0?vec3(0,1,0):face==1?vec3(0,-1,0):face==2?vec3(0,0,1):vec3(1,0,0);
+ vShade=face==0?1.:face==1?.5:face==2?.82:.66;
  vFar=0;vFade=0;vFadeProgress=0.;
  vec4 view=uView*vec4(vec3(uOrigin-uCameraBlock)-uCameraFraction+cell+point/16.,1.);
  vFogDepth=-view.z;gl_Position=uProjection*view;
