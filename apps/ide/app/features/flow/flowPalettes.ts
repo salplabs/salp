@@ -49,6 +49,7 @@ export function addPalette(
   const { graph } = pane.flow
   const types = pin === NONE ? ~0 : pane.legalTypes(pin)
   const isOut = pin !== NONE && isRight(pin)
+  if (pin !== NONE && !isOut && !pane.actions.canTarget(pin)) return []
   const wantsEvent = pin === NONE || (isOut ? (types >> EVENT_IN) & 1 : (types >> RESPOND) & 1)
   const wantsGroup = pin === NONE || (isOut && (types >> GROUP_IN) & 1)
   const sections: PaletteSection[] = []
@@ -137,8 +138,10 @@ const detailOf = (pane: FlowPane, component: string, more = ''): string | undefi
 function newTriggers(pane: FlowPane, question: Question, label: string): PaletteSection {
   const { flow, catalogs } = pane
   const { slots: known, components: all } = catalogs.catalog.value
-  const container = flow.containerOf(question.node)
   const items: PaletteItem[] = []
+  const section = { id: 'triggers', label, items }
+  if (!pane.actions.canAddTrigger(question.node)) return section
+  const container = flow.containerOf(question.node)
   for (const { name, value, words } of all) {
     const slots = known?.get(name)
     if (!slots || (container !== NONE && flow.tape.named(container, name) !== NONE)) continue
@@ -153,7 +156,7 @@ function newTriggers(pane: FlowPane, question: Question, label: string): Palette
         run: () => pane.addTrigger(question, name, slot, value)
       })
   }
-  return { id: 'triggers', label, items }
+  return section
 }
 
 /** All cards that a wire from a pin could go to. */
@@ -321,6 +324,7 @@ export function questionPalette(
                 slot,
                 answers.filter(other => other.component === component).length === 1
               ),
+        words: pane.wordsOf(component),
         detail: actions.isSlotUsed(component, slot) ? 'replaces another event' : undefined,
         icon: COMPONENT_ICON,
         run: () => pane.answer(question, component, slot)

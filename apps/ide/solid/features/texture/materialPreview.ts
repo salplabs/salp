@@ -1,5 +1,4 @@
 import {
-  extractTextureSetFrame,
   supportsHeightmapPreview,
   validateTextureSetFlipbookLayers
 } from '@salpland/editor-texture'
@@ -44,29 +43,24 @@ export function textureMaterialPreview(state: TextureMaterialSnapshot, step = 0)
     : { valid: false, message: null }
   const sequence = resolved?.layout.playbackSequence ?? []
   const slot = sequence[step % Math.max(1, sequence.length)] ?? 0
-  const frame = (name: string) => {
-    const pixels = image(name)
-    return pixels && resolved && validation.valid
-      ? extractTextureSetFrame(pixels, slot, resolved.layout)
-      : pixels
-  }
   const input: TextureSetInput = {}
+  if (resolved && validation.valid) input.frame = slot
   if (!state.document && state.activeLayer && image(state.activeLayer))
     input.color = { imageData: image(state.activeLayer), uniform: null }
   if (color)
     input[color] = {
-      imageData: frame(color),
+      imageData: image(color),
       uniform: source[color]?.kind === 'uniform' ? (source[color]!.value as TextureUniform) : null
     }
   for (const name of ['normal', 'heightmap', 'metalness', 'emissive', 'roughness'] as const)
     if (source[name])
       input[name] = {
-        imageData: frame(name),
+        imageData: image(name),
         uniform: source[name]!.kind === 'uniform' ? (source[name]!.value as TextureUniform) : null
       }
   if (packed)
     input[packed.endsWith('_subsurface') ? 'mers' : 'mer'] = {
-      imageData: frame(packed),
+      imageData: image(packed),
       uniform: source[packed]!.kind === 'uniform' ? (source[packed]!.value as TextureUniform) : null
     }
   const heightmap = supportsHeightmapPreview(state.animation?.sourcePath ?? state.sourcePath)

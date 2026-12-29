@@ -291,3 +291,188 @@ fn is_function(path: &str) -> bool {
     path.len() >= SUFFIX.len()
         && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
 }
+
+#[derive(serde::Deserialize)]
+pub struct LensRequest {
+    pub uri: String,
+    pub rows: Vec<u32>,
+}
+
+#[salsa::tracked(lru = 1024)]
+fn lens_count(
+    db: &dyn crate::queries::Db,
+    workspace: crate::queries::ProjectWorkspaceInput,
+    path: String,
+    row: u32,
+) -> Option<u32> {
+    crate::queries::project_index(db, workspace)
+        .index
+        .lens_count(&path, row)
+}
+
+impl Analysis {
+    pub fn lens_places(&self, uri: &str) -> Vec<lsp_types::CodeLens> {
+        let mut places = Vec::new();
+        let Some(doc) = self.document(uri) else {
+            return places;
+        };
+        let Some(path) = self.relative_path(uri) else {
+            return places;
+        };
+        if is_function(&path) {
+            places.push(lsp_types::CodeLens {
+                range: Range::default(),
+                command: None,
+                data: Some(0.into()),
+            });
+            return places;
+        }
+        let snapshot = doc.effective_snapshot();
+        let Some(json) = snapshot.json_document() else {
+            return places;
+        };
+        let Some(index) = self.project_index_handle(uri) else {
+            return places;
+        };
+        index.lens_places(&path, |row, pointer, value| {
+            if let Some(span) = super::navigation::typed_value_range(json, pointer, value) {
+                let range = byte_range_with_index(&doc.text, span, &snapshot.line_index);
+                places.push(lsp_types::CodeLens {
+                    range,
+                    command: None,
+                    data: Some(row.into()),
+                })
+            }
+        });
+        places.sort_unstable_by_key(|l| l.range.start);
+        places.dedup_by_key(|l| l.range.start.line);
+        places
+    }
+
+    pub fn lens_references(&self, request: LensRequest) -> Vec<lsp_types::Location> {
+        let uri = &request.uri;
+        if let Some(name) = self.mcfunction_name_for_uri(uri) {
+            return self.mcfunction_reference_locations(uri, &name);
+        }
+        let symbol = self
+            .project_index_handle(uri)
+            .and_then(|i| i.lens_symbol(&self.relative_path(uri)?, *request.rows.first()?));
+        symbol.map_or_else(Vec::new, |s| {
+            self.typed_locations(uri, &s, false, false, false)
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn lens_counts(&self, request: &LensRequest) -> Vec<Option<u32>> {
+        let uri = &request.uri;
+        let Some(workspace) = self.project_input(uri) else {
+            return vec![];
+        };
+        let Some(path) = self.relative_path(uri) else {
+            return vec![];
+        };
+        if let Some(name) = self.mcfunction_name_for_uri(uri) {
+            return vec![self
+                .function_workspace_index_for(uri)
+                .map(|i| i.references(&name).len() as u32)];
+        }
+        request
+            .rows
+            .iter()
+            .take(512)
+            .map(|&row| *lens_count(&self.db, workspace, path.clone(), row))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod lens_tests {
+    use super::*;
+    use crate::{WorkspaceFileEntry, WorkspaceSnapshot};
+    fn fixture(n: usize) -> Analysis {
+        let mut a = Analysis::try_new().unwrap();
+        let mut files = vec![];
+        let mut add = |path: String, source: String| {
+            files.push(WorkspaceFileEntry {
+                path,
+                source: source.into(),
+                bytes: None,
+            })
+        };
+        add("BP/functions/hit.mcfunction".into(), "say hi".into());
+        add("BP/entities/a.json".into(),r#"{"format_version":"1.20.0","minecraft:entity":{"description":{"identifier":"demo:cat"}}}"#.into());
+        for i in 0..n {
+            add(
+                format!("BP/functions/call{i}.mcfunction"),
+                "function hit\nsummon demo:cat".into(),
+            )
+        }
+        a.install_project(WorkspaceSnapshot {
+            root_uri: "file:///lens".into(),
+            config_source: r#"{"name":"Test","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#
+                .into(),
+            files,
+            revision: 1,
+        })
+        .unwrap();
+        a.open_document(
+            "file:///lens/BP/functions/hit.mcfunction".into(),
+            "mcfunction".into(),
+            1,
+            "say hi".into(),
+            false,
+        );
+        a.open_document("file:///lens/BP/entities/a.json".into(),"json".into(),1,r#"{"format_version":"1.20.0","minecraft:entity":{"description":{"identifier":"demo:cat"}}}"#.into(),false);
+        a
+    }
+    #[test]
+    fn lens_places_and_count() {
+        let a = fixture(3);
+        for path in ["functions/hit.mcfunction", "entities/a.json"] {
+            let uri = format!("file:///lens/BP/{path}");
+            let places = a.lens_places(&uri);
+            assert_eq!(places.len(), 1, "{path}");
+            let row = places[0].data.as_ref().unwrap().as_u64().unwrap() as u32;
+            let req = LensRequest {
+                uri,
+                rows: vec![row],
+            };
+            let counts = a.lens_counts(&req);
+            assert_eq!(counts[0].unwrap() as usize, a.lens_references(req).len());
+            assert_eq!(counts.len(), 1);
+            if path.starts_with("functions") {
+                assert_eq!(counts, [Some(3)])
+            } else {
+                assert_eq!(counts, [Some(0)])
+            }
+        }
+    }
+    #[test]
+    #[ignore = "large project timing"]
+    fn lens_budget() {
+        let a = fixture(5000);
+        let uri = "file:///lens/BP/functions/hit.mcfunction";
+        let request = LensRequest {
+            uri: uri.into(),
+            rows: vec![0],
+        };
+        let t = std::time::Instant::now();
+        assert_eq!(a.lens_counts(&request), [Some(5000)]);
+        eprintln!("cold {:?}", t.elapsed());
+        let mut places = Vec::new();
+        let mut counts = Vec::new();
+        for _ in 0..301 {
+            let start = std::time::Instant::now();
+            assert_eq!(a.lens_places(uri).len(), 1);
+            let mid = std::time::Instant::now();
+            assert_eq!(a.lens_counts(&request), [Some(5000)]);
+            counts.push(mid.elapsed());
+            places.push(mid - start);
+        }
+        for mut samples in [places, counts] {
+            samples.sort();
+            eprintln!("{:?} {:?} {:?}", samples[150], samples[285], samples[300]);
+            assert!(samples[285].as_micros() < 1000)
+        }
+    }
+}

@@ -1,8 +1,5 @@
-import {
-  cloneAnimationDocument,
-  type AnimationClip,
-  type TransformChannelName
-} from './animationEditor'
+import { cloneJson } from '@salpland/json-source'
+import { editClip, type AnimationClip, type TransformChannelName } from './animationEditor'
 import { defaultBezierHandles, numericAnimationVector, type BezierHandles } from './animationBezier'
 
 type GraphVec3 = [number, number, number]
@@ -98,8 +95,7 @@ export function setGraphKeyframeAxis(
     clip.bones[bone]?.extras?.[channel] !== undefined
   )
     return clip
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [bone], [channel])
   const target = next.bones[bone]![channel] as Record<string, unknown>
   target[stamp] =
     raw && typeof raw === 'object' && !Array.isArray(raw)
@@ -161,8 +157,7 @@ export function editGraphKeyframe(
   if (!moving && !changingValue) return { clip, error: null }
   let next = changingValue
     ? setGraphKeyframeAxis(clip, bone, channel, edit.from, edit.axis!, edit.value!)
-    : cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-        .animations.clip!
+    : editClip(clip, [bone], [channel])
   if (moving) {
     const target = next.bones[bone]![channel] as Record<string, unknown>
     const sourceStamp = Object.keys(target).find(
@@ -219,8 +214,7 @@ export function setGraphInterpolation(
       error: 'Convert neighboring Bézier keys to Linear before switching this key to Smooth.'
     }
   }
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [bone], [channel])
   const owner = next.bones[bone]!
   const target = owner[channel] as Record<string, unknown>
   const handles = owner.editorBezier?.[channel]
@@ -263,9 +257,9 @@ export function setGraphBezierHandle(
     return clip
   const stamp = Object.keys(mod).find(entry => Math.abs(Number(entry) - time) < 1e-6)
   if (stamp === undefined || !clip.bones[bone]?.editorBezier?.[channel]?.[stamp]) return clip
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
-  const handles = next.bones[bone]!.editorBezier![channel]![stamp]!
+  const next = editClip(clip, [bone], [channel])
+  const curves = next.bones[bone]!.editorBezier![channel]!
+  const handles = (curves[stamp] = cloneJson(curves[stamp]!))
   const timeKey = side === 'left' ? 'leftTime' : 'rightTime'
   const valueKey = side === 'left' ? 'leftValue' : 'rightValue'
   handles[timeKey][axis] = side === 'left' ? Math.min(0, offset.time) : Math.max(0, offset.time)
@@ -288,9 +282,9 @@ export function setGraphBezierLinked(
   if (!mod || typeof mod !== 'object' || Array.isArray(mod)) return clip
   const stamp = Object.keys(mod).find(entry => Math.abs(Number(entry) - time) < 1e-6)
   if (stamp === undefined || !clip.bones[bone]?.editorBezier?.[channel]?.[stamp]) return clip
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
-  const handles = next.bones[bone]!.editorBezier![channel]![stamp]!
+  const next = editClip(clip, [bone], [channel])
+  const curves = next.bones[bone]!.editorBezier![channel]!
+  const handles = (curves[stamp] = cloneJson(curves[stamp]!))
   handles.linked = linked
   if (linked) {
     handles.leftTime = handles.rightTime.map(value => -value) as GraphVec3

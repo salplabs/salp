@@ -10,6 +10,7 @@ import {
   TreeRow,
   classes,
   useSidebarSections,
+  whileShown,
   type MenuHeader,
   type MenuItem,
   type TreeHandle
@@ -48,8 +49,11 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
     if (active) sections?.setOpen('files', true)
   })
   useSidebarPanelFocus('explorer', () => queueMicrotask(() => tree()?.focus()))
+  // A hidden tree cannot scroll, and its rows wait until it shows.
+  const revealRequest = whileShown(() => props.explorer.revealRequest())
+  const decorations = whileShown(() => props.explorer.decorations())
   createEffect(
-    () => ({ request: props.explorer.revealRequest(), tree: tree() }),
+    () => ({ request: revealRequest(), tree: tree() }),
     ({ request, tree }) => {
       if (request?.key) tree?.reveal(request.key, { focus: request.focus, align: request.align })
       else if (request?.focus) tree?.focus()
@@ -213,6 +217,7 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
                     <ExplorerFileRow
                       row={context.item as ExplorerEntryRow}
                       explorer={props.explorer}
+                      decorations={decorations()}
                       selected={context.selected}
                       focused={context.focused}
                       actionsReady={actionsReady()}

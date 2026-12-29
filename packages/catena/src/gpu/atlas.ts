@@ -24,7 +24,7 @@ export class Atlas {
   #data = new Int32Array(512 * PLACE)
   #left = 0
   #top = 0
-  readonly #context: OffscreenCanvasRenderingContext2D
+  readonly #context: CanvasRenderingContext2D
   readonly baseline: number
   #weight = -1
 
@@ -35,8 +35,7 @@ export class Atlas {
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
-    const canvas = new OffscreenCanvas(WIDTH, this.height)
-    this.#context = canvas.getContext('2d', { willReadFrequently: true })!
+    this.#context = readback(WIDTH, this.height)
     this.#context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.#createTexture(this.height)
@@ -145,4 +144,12 @@ export class Atlas {
     this.texture.destroy()
     this.places.destroy()
   }
+}
+
+/** A CPU canvas for pixels that will be read back and uploaded. */
+export function readback(width: number, height: number): CanvasRenderingContext2D {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return canvas.getContext('2d', { willReadFrequently: true })!
 }

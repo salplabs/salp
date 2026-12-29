@@ -1,3 +1,4 @@
+import type { Changes } from '@salpland/pegea/document'
 import { createMemo, createSignal, onCleanup, runWithOwner } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import {
@@ -162,9 +163,15 @@ function createOwnedCollection<T>(
 
 /** Stage the entire gesture before its first overlay publication. */
 export async function commitDocumentTransaction(
-  changes: readonly { resource: DocumentResource<unknown>; source: string; before?: string }[],
+  changes: readonly {
+    resource: DocumentResource<unknown>
+    source: string | Changes
+    before?: string
+    revision?: number
+  }[],
   transaction: ResourceTransaction,
-  isCurrent: () => boolean = () => true
+  isCurrent: () => boolean = () => true,
+  onStage?: () => void
 ): Promise<boolean> {
   return transaction.owner.run(async () => {
     const reservations = changes.map(({ resource }) => resource.reserveTransaction())
@@ -174,7 +181,8 @@ export async function commitDocumentTransaction(
       if (!isCurrent()) return false
       if (
         changes.some(
-          ({ resource, before }) =>
+          ({ resource, before, revision }) =>
+            (revision !== undefined && revision !== resource.snapshot().revision) ||
             (before !== undefined && before !== resource.snapshot().source) ||
             !resource.canStageSource(resource.snapshot().revision)
         )
@@ -184,6 +192,7 @@ export async function commitDocumentTransaction(
         if (!resource.stageSource(source, resource.snapshot().revision, transaction))
           throw new Error('Document transaction staging invariant failed.')
       }
+      onStage?.()
       publications = changes.map(({ resource }) => resource.publishSource())
     } finally {
       for (const reservation of reservations) reservation.release()

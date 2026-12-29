@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
-import { prepareBlockModelIcon } from './blockModelIcons'
+import { iconStream, prepareBlockModelIcon } from './blockModelIcons'
 import { renderBlockIcon } from './blockIcons'
 import { resolveBlockModel } from './blockModels'
 import { loadVanillaModelFixture } from '~/features/shared/vanillaModelFixture'
@@ -54,4 +54,30 @@ describe('inventory model rendering', () => {
     expect(load).not.toHaveBeenCalled()
     expect(clear).not.toHaveBeenCalled()
   })
+})
+
+it('fits signed icon vertices, preserves the index stream and reuses the upload storage', async () => {
+  const definition = resolveBlockModel(block, null)!
+  const store = {
+    loadModel: async () => ({ size: 1, pixels: new Uint8Array([128, 255, 16, 255]), tint: 'none' })
+  } as unknown as BlockTextureStore
+  const prepared = await prepareBlockModelIcon(store, block, definition)
+  const pack = iconStream()
+  const stream = pack(prepared)
+  expect(stream.indices).toBe(prepared.buffers.indices)
+  expect(stream.count).toBe(prepared.buffers.positions.length / 3)
+  for (let i = 0; i < stream.count; i++) {
+    expect(Math.abs(stream.vertices[6 * i]!)).toBeLessThan(1)
+    expect(Math.abs(stream.vertices[6 * i + 1]!)).toBeLessThan(1)
+    expect(stream.vertices[6 * i + 2]!).toBeGreaterThan(0)
+    expect(stream.vertices[6 * i + 2]!).toBeLessThan(1)
+  }
+  const vertices = stream.vertices,
+    pixels = stream.pixels
+  expect([
+    ...pixels.slice(stream.size * stream.size * 4, stream.size * stream.size * 4 + 4)
+  ]).toEqual([128, 255, 16, 255])
+  const second = pack(prepared)
+  expect(second.vertices).toBe(vertices)
+  expect(second.pixels).toBe(pixels)
 })

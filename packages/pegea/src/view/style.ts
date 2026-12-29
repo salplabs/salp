@@ -12,6 +12,8 @@ import { TOKEN_CSS } from './painter'
  */
 const CSS_TEXT = `
 .salp-code,.salp-code-colors{
+  --salp-code-comment-style:var(--salp-editor-comment-style,italic);
+  --salp-code-type-weight:var(--salp-editor-type-weight,bold);
   --salp-code-property:light-dark(#0550ae,#93c5fd);
   --salp-code-string:light-dark(#116329,#75edae);
   --salp-code-number:light-dark(#0e7490,#67e8f9);
@@ -51,7 +53,7 @@ const CSS_TEXT = `
   --salp-code-field-active:light-dark(#2563eb33,#60a5fa40);
 }
 .salp-code{
-  position:relative;overflow:auto;contain:strict;height:100%;
+  position:relative;overflow:auto;contain:strict;height:100%;width:var(--salp-code-width,auto);
   overscroll-behavior:contain;overflow-anchor:none;
   background:var(--salp-code-background);color:var(--salp-code-punctuation);
   font:13px/20px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;

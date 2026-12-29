@@ -3,7 +3,7 @@ import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import type { BlockModelDefinition } from './blockModels'
 import type { Face, StudioBlock } from './studioTypes'
 import { faceTextureFor, texturePathFor } from '~/features/shared/worldBlocks'
-import { boxFaceUv } from '~/features/shared/blockUv'
+import { boxFaceUv } from '@salpland/pyrosome/blockUv'
 
 /** `[minX, minY, minZ, maxX, maxY, maxZ]` in block sixteenths, as the Rust shapes use. */
 export type ShapeBox = readonly [number, number, number, number, number, number]

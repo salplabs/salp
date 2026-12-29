@@ -6,16 +6,12 @@
  * as the game draws it at rest (Model Studio's game view): the parts,
  * materials, texture layers and passes its render controllers pick.
  */
-import {
-  compileBedrockGeometry,
-  type EntityScenario,
-  type IGeoSchema
-} from '@salpland/model-viewer/core'
-import type { Object3D } from 'three'
+import { type EntityScenario, type IGeoSchema } from '@salpland/model-viewer/core'
+import type { Object3D } from '@salpland/scene'
+import { ModelSurface } from '@salpland/model-viewer/scene'
 import type { EntityPassRequest, GeometryPass } from '@salpland/model-viewer'
 import type { ModelAssetOwner } from '@salpland/ide-runtime/protocol'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
-import { imageDataToPreviewUrl } from '~/shared/image/imageCodec'
 import { readTexture } from '~/shared/featureVisuals/renderFeatureVisual'
 import type { ThumbnailContext } from '~/shared/preview/featureThumbnails'
 import { agentGeometry } from './agentModelToolkit'
@@ -64,19 +60,23 @@ async function loadFeatureModel(
 ): Promise<FeatureModel | null> {
   const assets = await ownerPreviewAssets(context, owner)
   if (!assets) return null
-  const value = await context.parseJsonc(await context.readText(assets.geometryPath))
-  const parent = await loadGeometryParents(context, value)
+  const [[value, parent], state] = await Promise.all([
+    context
+      .readText(assets.geometryPath)
+      .then(text => context.parseJsonc(text))
+      .then(async value => [value, await loadGeometryParents(context, value)] as const),
+    loadEntityState(context, owner.path, {
+      animationPaths: assets.animationPaths ?? [],
+      animationControllerPaths: owner.animationControllerPaths,
+      renderControllerPaths: owner.renderControllerPaths
+    })
+  ])
   const geometry: IGeoSchema = agentGeometry(value, assets.geometryIdentifier ?? undefined, {
     parent
   }).geometry
-  if (!compileBedrockGeometry(geometry).elements.count) return null
+
   // The entity's resting state, as Model Studio shows it: its pose, parts and
   // the texture its render controller picks (a villager's skin, not a mask).
-  const state = await loadEntityState(context, owner.path, {
-    animationPaths: assets.animationPaths ?? [],
-    animationControllerPaths: owner.animationControllerPaths,
-    renderControllerPaths: owner.renderControllerPaths
-  })
   const picked = restingTexturePath(assets.texturePaths, state.texture)
   const materials: Record<string, string> = {}
   const materialTexturePaths: Record<string, string> = {}
@@ -168,16 +168,10 @@ async function buildFeatureModel(
   context: ThumbnailContext,
   loaded: FeatureModel,
   decode: (path: string, bytes: Uint8Array) => Promise<ImageData>
-): Promise<{ model: PreviewModel; texture(path: string): Promise<string | null> }> {
+): Promise<{ model: PreviewModel; texture(path: string): Promise<string | null> } | null> {
   const textures = new Map<string, ImageData>()
-  const main = await decodeFirst(context, decode, loaded.texturePath)
-  if (main) textures.set(MAIN_TEXTURE, main)
   /** Decodes by path, shared by the layers and passes that read the same file. */
   const decoded = new Map<string, Promise<string | null>>()
-  if (main && loaded.texturePath) {
-    textures.set(loaded.texturePath, main)
-    decoded.set(loaded.texturePath, Promise.resolve(loaded.texturePath))
-  }
   /** A texture's pixels under its path, the key the model loads it by; null when it does not decode. */
   const texture = (path: string) => {
     let key = decoded.get(path)
@@ -193,17 +187,15 @@ async function buildFeatureModel(
     return key
   }
   const materialTextures: Record<string, string> = {}
-  const resolvedMaterialTextures = await Promise.all(
-    Object.entries(loaded.materialTexturePaths).map(async ([key, path]) => ({
-      key,
-      image: await decodeFirst(context, decode, path)
-    }))
-  )
-  for (const { key, image } of resolvedMaterialTextures) {
-    if (!image) continue
-    const url = `feature-preview:${key}`
-    textures.set(url, image)
-    materialTextures[key] = url
+  const entries = Object.entries(loaded.materialTexturePaths)
+  const [main, ...resolved] = await Promise.all([
+    loaded.texturePath ? texture(loaded.texturePath) : null,
+    ...entries.map(([, path]) => texture(path))
+  ])
+  if (main) textures.set(MAIN_TEXTURE, textures.get(main)!)
+  for (let i = 0; i < resolved.length; i++) {
+    const path = resolved[i]
+    if (path) materialTextures[entries[i]![0]] = path
   }
   const model = new PreviewModel(loaded.geometry, textures, {
     materials: loaded.materials,
@@ -211,6 +203,10 @@ async function buildFeatureModel(
   })
   try {
     await model.create()
+    if (!model.getCompiledGeometry()?.elements.count) {
+      model.dispose()
+      return null
+    }
     model.setGeometryFormat(loaded.formatVersion)
   } catch (error) {
     model.dispose()
@@ -247,13 +243,15 @@ export async function createStageEntity(input: {
   const { context } = input
   const loaded = await loadFeatureModel(context, input.owner)
   if (!loaded) return null
-  const { model, texture } = await buildFeatureModel(
+  const built = await buildFeatureModel(
     context,
     input.drawn
       ? loaded
       : { ...loaded, texturePath: null, materials: {}, materialTexturePaths: {} },
     input.decode
   )
+  if (!built) return null
+  const { model, texture } = built
   let disposed = false
   // Textures answered after a newer request, or after disposal, are dropped.
   let layerRequest = 0
@@ -302,18 +300,15 @@ export async function createStageEntity(input: {
   }
 }
 
-/** A thumbnail of a client entity or attachable, or null when it has no renderable model. */
-export async function renderFeatureModelPreview(input: {
-  context: ThumbnailContext
-  /** A `FeatureVisual` model owner, its paths resolved by the layered index. */
-  owner: ModelAssetOwner
-  decode(path: string, bytes: Uint8Array): Promise<ImageData>
-  size?: number
-}): Promise<ImageData | null> {
-  const { context } = input
-  const loaded = await loadFeatureModel(context, input.owner)
-  if (!loaded) return null
-  const { model, texture } = await buildFeatureModel(context, loaded, input.decode)
+/** Resolve every material and pass before publishing the resting pose. */
+async function restingModel(
+  context: ThumbnailContext,
+  loaded: FeatureModel,
+  decode: (path: string, bytes: Uint8Array) => Promise<ImageData>
+) {
+  const built = await buildFeatureModel(context, loaded, decode)
+  if (!built) return null
+  const { model, texture } = built
   try {
     model.applyEntityState(loaded.state)
     // As the game draws it at rest: the texture layers and passes its render controllers pick.
@@ -331,6 +326,27 @@ export async function renderFeatureModelPreview(input: {
     if (picked.base) await model.setTexture(picked.base)
     await model.setTextureLayers(picked.layers)
     await model.setGeometryPasses(loadedPasses.filter(pass => !!pass))
+    return model
+  } catch (error) {
+    model.dispose()
+    throw error
+  }
+}
+
+/** A thumbnail of a client entity or attachable, or null when it has no renderable model. */
+export async function renderFeatureModelPreview(input: {
+  context: ThumbnailContext
+  /** A `FeatureVisual` model owner, its paths resolved by the layered index. */
+  owner: ModelAssetOwner
+  decode(path: string, bytes: Uint8Array): Promise<ImageData>
+  size?: number
+}): Promise<ImageData | null> {
+  const { context } = input
+  const loaded = await loadFeatureModel(context, input.owner)
+  if (!loaded) return null
+  const model = await restingModel(context, loaded, input.decode)
+  if (!model) return null
+  try {
     const [frame] = await renderAgentFrames({
       root: model.getGroup(),
       isCurrent: () => true,
@@ -347,7 +363,7 @@ export async function renderFeatureModelPreview(input: {
 }
 
 /**
- * Mount a model owner in Model Studio's viewport on `canvas`: orbit, zoom
+ * Mount a model owner with native orbit controls on `canvas`: orbit, zoom
  * and its resting pose. Null when it has no renderable model.
  */
 export async function mountFeatureModelView(input: {
@@ -359,82 +375,25 @@ export async function mountFeatureModelView(input: {
   const { canvas, context } = input
   const loaded = await loadFeatureModel(context, input.owner)
   if (!loaded) return null
-  let disposed = false
-  /** Object URLs of decoded textures by path, revoked with the view. */
-  const urls = new Map<string, Promise<string | null>>()
-  const textureUrl = (path: string) => {
-    if (disposed) return Promise.resolve(null)
-    let url = urls.get(path)
-    if (!url)
-      urls.set(
-        path,
-        (url = decodeFirst(context, input.decode, path).then(async pixels => {
-          if (!pixels || disposed) return null
-          const created = await imageDataToPreviewUrl(pixels)
-          // Disposed while encoding: its revoke pass already ran.
-          if (disposed) {
-            URL.revokeObjectURL(created)
-            return null
-          }
-          return created
-        }))
-      )
-    return url
-  }
-  const [texture, { ModelEditorViewport }] = await Promise.all([
-    loaded.texturePath ? textureUrl(loaded.texturePath).then(url => url || '') : '',
-    import('@salpland/model-viewer')
-  ])
-  const viewport = new ModelEditorViewport(canvas, loaded.geometry, texture, {
-    antialias: window.devicePixelRatio < 2,
-    transparentBackground: true,
-    width: canvas.clientWidth || 256,
-    height: canvas.clientHeight || 256
-  })
-  const resize = new ResizeObserver(() => {
-    viewport.setSize(canvas.clientWidth, canvas.clientHeight)
-    viewport.requestRendering(true)
-  })
-  const dispose = () => {
-    disposed = true
-    resize.disconnect()
-    viewport.dispose()
-    for (const url of urls.values()) void url.then(value => value && URL.revokeObjectURL(value))
-  }
-  // Requests answered after a newer one, or after disposal, are dropped.
-  let layerRequest = 0
-  let passRequest = 0
-  const applyLayers = async (references: string[]) => {
-    const request = ++layerRequest
-    const picked = await textureLayers(loaded, references, textureUrl)
-    if (disposed || request !== layerRequest) return
-    // An unresolved base draws the default texture, not an earlier pick.
-    const base = picked.base ?? texture
-    if (base) await viewport.setTexture(base)
-    if (disposed || request !== layerRequest) return
-    viewport.setTextureLayers(picked.layers)
-  }
-  const applyPasses = async (passes: EntityPassRequest[]) => {
-    const request = ++passRequest
-    const loadedPasses = await Promise.all(
-      passes.map(pass => loadPass(context, loaded, pass, textureUrl))
+  const model = await restingModel(context, loaded, input.decode)
+  if (!model) return null
+  const surface = new ModelSurface(canvas, model)
+  const resize = () =>
+    surface.resize(
+      canvas.clientWidth || 256,
+      canvas.clientHeight || 256,
+      window.devicePixelRatio || 1
     )
-    if (disposed || request !== passRequest) return
-    viewport.setGeometryPasses(loadedPasses.filter(pass => !!pass))
+  const observer = new ResizeObserver(resize)
+  const dispose = () => {
+    observer.disconnect()
+    surface.dispose()
+    model.dispose()
   }
   try {
-    await viewport.loadedModel
-    viewport.setGeometryFormat(loaded.formatVersion)
-    viewport.setEntityState(loaded.state)
-    // A preview shows the entity as the game draws it: the parts, materials,
-    // texture layers and passes its render controllers pick.
-    viewport.setEntityRendering(
-      true,
-      references => void applyLayers(references),
-      passes => void applyPasses(passes)
-    )
-    viewport.positionCamera()
-    resize.observe(canvas)
+    resize()
+    await surface.open(window.devicePixelRatio < 2)
+    observer.observe(canvas)
     return { dispose }
   } catch (error) {
     dispose()

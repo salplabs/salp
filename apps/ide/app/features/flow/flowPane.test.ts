@@ -361,6 +361,78 @@ describe('lists', () => {
       expect(labels(pane).slice(-3)).toEqual(['Admire item', 'Rideable: Enter', 'Rideable: Exit'])
     })
 
+    it('offers local triggers only for events on this entity', async () => {
+      const { pane, header } = await openFlowPane(
+        ENTITY.replace(
+          '"demo:grown": {}',
+          '"demo:grown": { "trigger": { "event": "demo:away", "target": "other" } }, "demo:here": { "trigger": "demo:missing" }'
+        )
+      )
+      offer(pane)
+      pane.add(leftPin(header('demo:away')), 5000, 5000)
+      expect(listed(pane)).toEqual([])
+      pane.add(leftPin(header('demo:missing')), 5000, 5000)
+      expect(labels(pane)).toContain('Timer: Time Down')
+    })
+
+    it('keeps the original wire when a new rider would target another entity', async () => {
+      const { pane, card, header, json } = await openFlowPane()
+      const before = json()
+      const node = card('demo:baby', GROUP)
+      const to = leftPin(header('demo:baby'))
+      const replaces = pane.flow.graph.firstWire[to]!
+      expect(replaces).not.toBe(NONE)
+      pane.addTrigger(
+        { kind: 'component', node, event: 'demo:grown', replaces },
+        'minecraft:addrider',
+        { path: ['spawn_event'], title: 'Spawn', isDefinition: false },
+        { entity_type: 'demo:other' }
+      )
+      expect(json()).toEqual(before)
+      expect(pane.flow.graph.firstWire[to]).toBe(replaces)
+      expect(pane.handle.canUndo!()).toBe(false)
+    })
+
+    it.each(['null', '[]'])(
+      'keeps the original wire when the destination group is %s',
+      async value => {
+        const { pane, card, header, json } = await openFlowPane(
+          ENTITY.replace('"demo:baby": {', `"demo:invalid": ${value}, "demo:baby": {`)
+        )
+        offer(pane)
+        const before = json()
+        const node = card('demo:invalid', GROUP)
+        const to = leftPin(header('demo:baby'))
+        const replaces = pane.flow.graph.firstWire[to]!
+        pane.moveWire(replaces, rightPin(header('demo:invalid')), to)
+        expect(listed(pane)).toEqual([])
+        pane.addTrigger(
+          { kind: 'component', node, event: 'demo:grown', replaces },
+          'minecraft:timer',
+          slot(['time_down_event'], 'Time Down'),
+          {}
+        )
+        expect(json()).toEqual(before)
+        expect(pane.flow.graph.firstWire[to]).toBe(replaces)
+        expect(pane.state.now.recent).toEqual([])
+        expect(pane.handle.canUndo!()).toBe(false)
+      }
+    )
+
+    it('finds an existing trigger by its JSON key and its title', async () => {
+      const { pane, header } = await openFlowPane()
+      offer(pane)
+      const { catalog } = pane.catalogs
+      catalog.set({
+        ...catalog.now,
+        components: [{ name: 'minecraft:ageable', value: {}, title: 'Growing Up' }]
+      })
+      flush()
+      pane.connectPins(rightPin(header('demo:baby')), leftPin(header('demo:grown')))
+      for (const query of ['minecraft:ageable', 'ageable', 'Growing Up'])
+        expect(labels(pane, query)).toEqual(['Growing Up: Grow Up'])
+    })
+
     it('adds a component that triggers an event, from the pin of the event', async () => {
       const { pane, header, json, card } = await openFlowPane()
       offer(pane)

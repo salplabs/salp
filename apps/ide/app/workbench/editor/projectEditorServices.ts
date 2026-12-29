@@ -107,6 +107,7 @@ export function bindProjectEditorServices(
     createBytes: initialPorts.createBytes && call(ports => ports.createBytes),
     formatText: initialPorts.formatText && call(ports => ports.formatText),
     deleteFile: initialPorts.deleteFile && call(ports => ports.deleteFile),
+    previewEdit: (path, document) => untrack(current)?.ports.previewEdit?.(path, document),
     publishOverlay: initialPorts.publishOverlay && call(ports => ports.publishOverlay),
     publishBinaryOverlay:
       initialPorts.publishBinaryOverlay && call(ports => ports.publishBinaryOverlay),

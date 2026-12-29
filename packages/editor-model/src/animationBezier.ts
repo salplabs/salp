@@ -41,7 +41,7 @@ export function validBezierHandles(value: unknown): value is BezierHandles {
 }
 
 export function defaultBezierHandles(before: number, after: number): BezierHandles {
-  const left = -Math.max(0, before) / 3
+  const left = before > 0 ? -before / 3 : 0
   const right = Math.max(0, after) / 3
   return {
     leftTime: [left, left, left],

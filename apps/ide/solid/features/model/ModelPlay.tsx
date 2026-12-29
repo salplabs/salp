@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import {
   TooltipArea,
   Badge,
@@ -61,25 +61,26 @@ export function ModelPlay(props: { preview: ModelPreviewController }) {
   )
 
   type ControllerView = { id: string; state: string; transitions: TransitionInspection[] }
-  const [controllers, setControllers] = createSignal<ControllerView[]>([])
-  const [frames, setFrames] = createSignal<readonly TraceFrame[]>([])
+  const controllers = createMemo<ControllerView[]>(
+    () =>
+      Object.entries(exposed().controllerStates()).map(([id, state]) => ({
+        id,
+        state,
+        transitions: exposed().controllerTransitions(id)
+      })),
+    { equals: (before, after) => JSON.stringify(before) === JSON.stringify(after) }
+  )
+  const frames = createMemo<readonly TraceFrame[]>(() => [...exposed().entityTrace()], {
+    equals: (before, after) => before.at(-1) === after.at(-1)
+  })
   // What scripts give the variables now; those a scenario holds read as held.
-  const [live, setLive] = createSignal<Record<string, number>>({})
-  const poll = setInterval(() => {
-    const read = Object.fromEntries(
-      variables().map(({ name }) => [name, exposed().evaluateEntity(`variable.${name}`) ?? 0])
-    )
-    if (!sameValues(read, live())) setLive(read)
-    const next = Object.entries(exposed().controllerStates()).map(([id, state]) => ({
-      id,
-      state,
-      transitions: exposed().controllerTransitions(id)
-    }))
-    if (JSON.stringify(next) !== JSON.stringify(controllers())) setControllers(next)
-    const trace = exposed().entityTrace()
-    if (trace.at(-1) !== frames().at(-1)) setFrames([...trace])
-  }, 150)
-  onCleanup(() => clearInterval(poll))
+  const live = createMemo<Record<string, number>>(
+    () =>
+      Object.fromEntries(
+        variables().map(({ name }) => [name, exposed().evaluateEntity(`variable.${name}`) ?? 0])
+      ),
+    { equals: sameValues }
+  )
 
   return (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">

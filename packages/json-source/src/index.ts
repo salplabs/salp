@@ -1,4 +1,5 @@
 export * from './cloneJson'
 export * from './jsonPointer'
-export * from './jsoncSourceEdit'
+export * from './comments'
+export * from './sourceEdits'
 export * from './text'

@@ -1,4 +1,4 @@
-import { MathUtils } from 'three'
+import { MathUtils } from '@salpland/scene'
 import type { MolangEnvironment, MolangProgram } from '@salpland/molang'
 import {
   isMolangExpressionObject,

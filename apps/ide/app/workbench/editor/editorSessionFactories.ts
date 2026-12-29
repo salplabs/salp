@@ -53,6 +53,7 @@ export function createSessionTools(context: EditorSessionFactoryContext) {
           revert: () => (revert ?? readExternalText)(currentPath),
           optional,
           services: {
+            previewEdit: services.previewEdit,
             publishOverlay: (path, source, dirty) => services.publishOverlay?.(path, source, dirty),
             saveText: (path, source) => {
               if (!services.saveText) throw new Error('Text saving is not available.')

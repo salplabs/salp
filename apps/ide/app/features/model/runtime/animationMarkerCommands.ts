@@ -12,7 +12,6 @@ import {
   type AnimationEventValue,
   type AnimationTransformChannel
 } from '@salpland/editor-model'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
 
 type Context = {
   animationDocument: Signal<AnimationDocument | null>
@@ -65,7 +64,7 @@ export function createAnimationMarkerCommands(bindings: Context) {
       payload.bones ?? null,
       lockedBones.length > 0 ? { excludeBones: lockedBones } : undefined
     )
-    if (jsonEquals(nextClip, clip)) {
+    if (nextClip === clip) {
       bindings.animateStatus[1](
         `Cannot move the key at ${payload.to.toFixed(2)}s: the destination already has authored data.`
       )
@@ -195,7 +194,7 @@ export function createAnimationMarkerCommands(bindings: Context) {
         excludeBones: marker.bones.filter(bone => bindings.isElementLocked(bone))
       }
     )
-    if (jsonEquals(nextClip, clip)) {
+    if (nextClip === clip) {
       bindings.animateStatus[1](
         'The selected transform marker contains no editable channel values.'
       )

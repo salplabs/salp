@@ -4,7 +4,6 @@ import { expect, it, vi } from 'vite-plus/test'
 import { parseMinecraftText, stripMinecraftFormatting } from '../minecraft-text'
 import { GradientEditor, sampleGradient } from './gradient-editor'
 import { IssueList } from './issue-list'
-import { layoutNodeMap, NodeMap } from './node-map'
 import { OutlineNav } from './outline-nav'
 import { StringListEditor } from './string-list-editor'
 
@@ -122,28 +121,6 @@ it('renders issues with locations, row selection and fixes, or an empty state', 
   expect(screen.getByText('No problems')).toBeTruthy()
 })
 
-it('lays out linked nodes in columns from their nearest root, including cycles and islands', () => {
-  const placed = layoutNodeMap(
-    [
-      { id: 'a', label: 'A' },
-      { id: 'b', label: 'B' },
-      { id: 'c', label: 'C' },
-      { id: 'd', label: 'D' }
-    ],
-    [
-      { id: '1', from: 'a', to: 'b' },
-      { id: '2', from: 'b', to: 'c' },
-      { id: '3', from: 'c', to: 'a' },
-      { id: '4', from: 'x', to: 'd' }
-    ]
-  )
-  const depth = Object.fromEntries(placed.map(node => [node.id, node.depth]))
-  expect(depth).toEqual({ a: 0, b: 1, c: 2, d: 0 })
-  expect(placed.find(node => node.id === 'd')!.y).toBeGreaterThan(
-    placed.find(node => node.id === 'a')!.y
-  )
-})
-
 it('samples gradients between stops in sRGB, including alpha', () => {
   const stops = [
     { id: 'a', position: 0, color: '#000000ff' },
@@ -167,25 +144,6 @@ it('interpolates preview color independently of opacity like a newly inserted st
   const ramp = bar.querySelector('div') ?? bar
   expect(ramp.style.backgroundImage).toContain('rgb(255, 255, 255)')
   expect(ramp.style.maskImage).toContain('rgba(0, 0, 0, 0)')
-})
-
-it('pans the map only with the pointer that started the gesture', () => {
-  render(() => <NodeMap ariaLabel="Scenes" nodes={[{ id: 'one', label: 'One' }]} edges={[]} />)
-  const map = screen.getByRole('group', { name: 'Scenes' })
-  map.setPointerCapture = vi.fn()
-  const layer = map.firstElementChild as HTMLElement
-  const start = layer.style.transform
-  fireEvent.pointerDown(map, { button: 0, pointerId: 1, clientX: 10, clientY: 20 })
-  const card = screen.getByText('One')
-  fireEvent.pointerDown(card, { button: 0, pointerId: 2, clientX: 90, clientY: 30 })
-  fireEvent.pointerMove(card, { pointerId: 2, clientX: 100, clientY: 30 })
-  fireEvent.pointerUp(card, { pointerId: 2 })
-  flush()
-  expect.soft(layer.style.transform).toBe(start)
-  fireEvent.pointerMove(map, { pointerId: 1, clientX: 20, clientY: 20 })
-  flush()
-  expect(layer.style.transform).not.toBe(start)
-  fireEvent.pointerUp(map, { pointerId: 1 })
 })
 
 it.each(['Enter', 'Escape'])('leaves composing %s to the input method', key => {

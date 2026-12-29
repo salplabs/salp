@@ -1,4 +1,5 @@
 import {
+  animationDocumentValue,
   parseAnimationDocument,
   serializeAnimationDocument,
   type AnimationDocument
@@ -38,9 +39,7 @@ function sameSource(a: string, b: string): boolean {
 }
 
 /** A sidecar owns the unbaked keys and handles, guarded by the exported source. */
-export function serializeAnimationEditorData(
-  document: AnimationDocument | null | undefined
-): string | null {
+export function animationEditorDataValue(document: AnimationDocument | null | undefined) {
   if (!document?.animations) return null
   const curves = Object.fromEntries(
     Object.entries(document.animations).flatMap(([id, clip]) => {
@@ -69,16 +68,37 @@ export function serializeAnimationEditorData(
     })
   )
   if (!Object.keys(curves).length && !document.editorDataPresent) return null
-  return `${JSON.stringify(
-    {
-      version: 1,
-      bakedSource: serializeAnimationDocument(document),
-      authoredSource: serializeAnimationDocument(document, { bake: false }),
-      curves
-    },
-    null,
-    2
-  )}\n`
+  const authored = curveBones(document, curves)
+  return {
+    version: 2,
+    authored: animationDocumentValue(authored, { bake: false }).animations,
+    curves
+  }
+}
+
+function curveBones(
+  document: AnimationDocument,
+  curves: Record<string, unknown>
+): AnimationDocument {
+  const animations: AnimationDocument['animations'] = {}
+  for (const [id, names] of Object.entries(curves)) {
+    const clip = document.animations[id]
+    if (!clip || !names || typeof names !== 'object') continue
+    const bones = Object.fromEntries(
+      Object.keys(names)
+        .filter(name => Object.hasOwn(clip.bones, name))
+        .map(name => [name, clip.bones[name]!])
+    )
+    animations[id] = { bones }
+  }
+  return { formatVersion: '1.8.0', animations, extras: {} }
+}
+
+export function serializeAnimationEditorData(
+  document: AnimationDocument | null | undefined
+): string | null {
+  const data = animationEditorDataValue(document)
+  return data ? `${JSON.stringify(data, null, 2)}\n` : null
 }
 
 /** External game-file edits invalidate saved handles instead of overwriting them. */
@@ -90,17 +110,24 @@ export async function restoreAnimationEditorData(
   if (!data || typeof data !== 'object') throw new Error('Invalid animation curve data.')
   const { version, bakedSource, authoredSource, curves } = data as Record<string, unknown>
   if (
-    version !== 1 ||
-    typeof bakedSource !== 'string' ||
-    typeof authoredSource !== 'string' ||
+    (version !== 1 && version !== 2) ||
     !curves ||
     typeof curves !== 'object' ||
     Array.isArray(curves)
   ) {
     throw new Error('Unsupported animation curve data.')
   }
-  if (!sameSource(serializeAnimationDocument(document), bakedSource)) return document
-  const authored = await parseAnimationDocument(authoredSource)
+  let authored: AnimationDocument
+  if (version === 1) {
+    if (typeof bakedSource !== 'string' || typeof authoredSource !== 'string')
+      throw new Error('Unsupported animation curve data.')
+    if (!sameSource(serializeAnimationDocument(document), bakedSource)) return document
+    authored = await parseAnimationDocument(authoredSource)
+  } else {
+    authored = await parseAnimationDocument(
+      JSON.stringify({ animations: (data as Record<string, unknown>).authored })
+    )
+  }
   for (const [id, rawBones] of Object.entries(curves)) {
     if (!rawBones || typeof rawBones !== 'object' || Array.isArray(rawBones))
       throw new Error('Invalid animation curve bones.')
@@ -134,7 +161,18 @@ export async function restoreAnimationEditorData(
       channel.editorBezier = Object.fromEntries(entries)
     }
   }
-  if (!sameSource(serializeAnimationDocument(authored), bakedSource))
+  if (version === 2) {
+    const native = curveBones(document, curves as Record<string, unknown>)
+    if (!sameSource(serializeAnimationDocument(native), serializeAnimationDocument(authored)))
+      return document
+    const animations = { ...document.animations }
+    for (const [id, clip] of Object.entries(authored.animations)) {
+      const previous = animations[id]!
+      animations[id] = { ...previous, bones: { ...previous.bones, ...clip.bones } }
+    }
+    return { ...document, animations, editorDataPresent: true }
+  }
+  if (!sameSource(serializeAnimationDocument(authored), bakedSource as string))
     throw new Error('Animation curve data does not match its baked source.')
   authored.editorDataPresent = true
   return authored

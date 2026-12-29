@@ -135,6 +135,12 @@ function isVec3Expr(value: unknown): value is AnimationVec3 {
 
 function parseVec3Expr(value: unknown): AnimationVec3 | undefined {
   if (!isVec3Expr(value)) return undefined
+  // JSON numbers outside the finite range round-trip as null. Keep
+  // the other axes and prevent a malformed constant from becoming a map.
+  if (value.some(v => typeof v === 'number' && !Number.isFinite(v)))
+    return value.map(v =>
+      typeof v === 'number' && !Number.isFinite(v) ? null : v
+    ) as AnimationVec3
   if (isVec3(value)) {
     return [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0]
   }
@@ -188,7 +194,7 @@ function parseBoneChannel(bone: Record<string, unknown>): AnimationBoneChannel {
   for (const key of ['position', 'rotation', 'scale'] as const) {
     const parsed = parseChannelValue(bone[key])
     if (parsed !== undefined) channel[key] = parsed
-    else if (Object.prototype.hasOwnProperty.call(bone, key)) extras[key] = bone[key]
+    else if (Object.hasOwn(bone, key)) extras[key] = bone[key]
   }
   if (Object.keys(extras).length > 0) channel.extras = extras
   return channel
@@ -201,7 +207,7 @@ export function parseAnimationDocument(
   const parse = parseJsonc ?? (async (input: string) => JSON.parse(input))
   return parse(text).then(value => {
     const root = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-    const hasAnimations = Object.prototype.hasOwnProperty.call(root, 'animations')
+    const hasAnimations = Object.hasOwn(root, 'animations')
     const animationsIsObject =
       !!root.animations && typeof root.animations === 'object' && !Array.isArray(root.animations)
     const animationsRaw = (animationsIsObject ? root.animations : {}) as Record<string, unknown>
@@ -226,7 +232,7 @@ export function parseAnimationDocument(
         string,
         unknown
       >
-      const hasBones = Object.prototype.hasOwnProperty.call(clip, 'bones')
+      const hasBones = Object.hasOwn(clip, 'bones')
       const bonesIsObject =
         !!clip.bones && typeof clip.bones === 'object' && !Array.isArray(clip.bones)
       const bonesRaw = (bonesIsObject ? clip.bones : {}) as Record<string, unknown>
@@ -239,7 +245,7 @@ export function parseAnimationDocument(
         const bone = (boneIsObject ? boneValue : {}) as Record<string, unknown>
         bones[boneName] = parseBoneChannel(bone)
       }
-      const hasLoop = Object.prototype.hasOwnProperty.call(clip, 'loop')
+      const hasLoop = Object.hasOwn(clip, 'loop')
       const parsedLoop =
         clip.loop === 'hold_on_last_frame'
           ? ('hold_on_last_frame' as const)
@@ -257,7 +263,7 @@ export function parseAnimationDocument(
         'override_previous_animation'
       ])
       if (hasLoop && parsedLoop === undefined) clipExtras.loop = clip.loop
-      const hasOverride = Object.prototype.hasOwnProperty.call(clip, 'override_previous_animation')
+      const hasOverride = Object.hasOwn(clip, 'override_previous_animation')
       const parsedOverride =
         typeof clip.override_previous_animation === 'boolean'
           ? clip.override_previous_animation
@@ -265,35 +271,32 @@ export function parseAnimationDocument(
       if (hasOverride && parsedOverride === undefined) {
         clipExtras.override_previous_animation = clip.override_previous_animation
       }
-      if (
-        Object.prototype.hasOwnProperty.call(clip, 'animation_length') &&
-        typeof clip.animation_length !== 'number'
-      ) {
+      if (Object.hasOwn(clip, 'animation_length') && typeof clip.animation_length !== 'number') {
         clipExtras.animation_length = clip.animation_length
       }
       if (
-        Object.prototype.hasOwnProperty.call(clip, 'anim_time_update') &&
+        Object.hasOwn(clip, 'anim_time_update') &&
         typeof clip.anim_time_update !== 'string' &&
         !isMolangExpressionObject(clip.anim_time_update)
       ) {
         clipExtras.anim_time_update = clip.anim_time_update
       }
       if (
-        Object.prototype.hasOwnProperty.call(clip, 'start_delay') &&
+        Object.hasOwn(clip, 'start_delay') &&
         typeof clip.start_delay !== 'string' &&
         !isMolangExpressionObject(clip.start_delay)
       ) {
         clipExtras.start_delay = clip.start_delay
       }
       if (
-        Object.prototype.hasOwnProperty.call(clip, 'loop_delay') &&
+        Object.hasOwn(clip, 'loop_delay') &&
         typeof clip.loop_delay !== 'string' &&
         !isMolangExpressionObject(clip.loop_delay)
       ) {
         clipExtras.loop_delay = clip.loop_delay
       }
       if (
-        Object.prototype.hasOwnProperty.call(clip, 'blend_weight') &&
+        Object.hasOwn(clip, 'blend_weight') &&
         typeof clip.blend_weight !== 'string' &&
         typeof clip.blend_weight !== 'number' &&
         !isMolangExpressionObject(clip.blend_weight)
@@ -333,10 +336,7 @@ export function parseAnimationDocument(
       animations[id] = parsedClip
     }
     const extras = withoutKeys(root, ['format_version', 'animations'])
-    if (
-      Object.prototype.hasOwnProperty.call(root, 'format_version') &&
-      typeof root.format_version !== 'string'
-    ) {
+    if (Object.hasOwn(root, 'format_version') && typeof root.format_version !== 'string') {
       extras.format_version = root.format_version
       diagnostics.push(
         'The animation document `format_version` is not a string; it is preserved as authored metadata.'
@@ -361,10 +361,10 @@ function serializeBoneChannel(channel: AnimationBoneChannel): Record<string, unk
   return bone
 }
 
-export function serializeAnimationDocument(
+export function animationDocumentValue(
   document: AnimationDocument,
   options: { bake?: boolean } = {}
-): string {
+) {
   const animations: Record<string, unknown> = {}
   for (const [id, clip] of Object.entries(document.animations)) {
     const rawClip = document.rawAnimationValues?.[id]
@@ -387,10 +387,7 @@ export function serializeAnimationDocument(
     }
     const bones: Record<string, unknown> = {}
     for (const [boneName, channel] of Object.entries(clip.bones)) {
-      if (
-        clip.rawBoneValues &&
-        Object.prototype.hasOwnProperty.call(clip.rawBoneValues, boneName)
-      ) {
+      if (clip.rawBoneValues && Object.hasOwn(clip.rawBoneValues, boneName)) {
         bones[boneName] = clip.rawBoneValues[boneName]
       } else {
         bones[boneName] = serializeBoneChannel(
@@ -431,15 +428,18 @@ export function serializeAnimationDocument(
     document.rawAnimations !== undefined && Object.keys(animations).length === 0
       ? document.rawAnimations
       : animations
-  return `${JSON.stringify(
-    {
-      format_version: document.formatVersion || '1.8.0',
-      ...document.extras,
-      animations: serializedAnimations
-    },
-    null,
-    2
-  )}\n`
+  return {
+    format_version: document.formatVersion || '1.8.0',
+    ...document.extras,
+    animations: serializedAnimations
+  }
+}
+
+export function serializeAnimationDocument(
+  document: AnimationDocument,
+  options: { bake?: boolean } = {}
+): string {
+  return `${JSON.stringify(animationDocumentValue(document, options), null, 2)}\n`
 }
 
 export function cloneAnimationDocument(document: AnimationDocument): AnimationDocument {
@@ -453,13 +453,17 @@ export function mergeAnimationDocuments(
   incoming: AnimationDocument,
   options?: { prefix?: string }
 ): AnimationDocument {
-  const next = cloneAnimationDocument(target)
+  const next = {
+    ...target,
+    animations: { ...target.animations },
+    ...(target.rawAnimationValues ? { rawAnimationValues: { ...target.rawAnimationValues } } : {})
+  }
   const prefix = options?.prefix?.trim() ?? ''
   for (const [sourceId, clip] of Object.entries(incoming.animations)) {
     const base = prefix ? `${prefix}.${sourceId}` : sourceId
     let id = base
     let suffix = 2
-    while (Object.prototype.hasOwnProperty.call(next.animations, id)) {
+    while (Object.hasOwn(next.animations, id)) {
       id = `${base}_${suffix++}`
     }
     next.animations[id] = cloneAnimationDocument({
@@ -467,10 +471,7 @@ export function mergeAnimationDocuments(
       animations: { clip },
       extras: {}
     }).animations.clip!
-    if (
-      incoming.rawAnimationValues &&
-      Object.prototype.hasOwnProperty.call(incoming.rawAnimationValues, sourceId)
-    ) {
+    if (incoming.rawAnimationValues && Object.hasOwn(incoming.rawAnimationValues, sourceId)) {
       next.rawAnimationValues ??= {}
       next.rawAnimationValues[id] = incoming.rawAnimationValues[sourceId]
     }
@@ -548,8 +549,8 @@ export function setPoseKeyframesWithResult(
     materializeStart?: boolean
   }
 ): AnimationPoseKeyframeWriteResult {
-  const next = cloneClip(clip)
   const channels = options?.channels ?? (['position', 'rotation', 'scale'] as const)
+  const next = editClip(clip, Object.keys(poses), channels)
   const blockedReasons: string[] = []
   let changed = false
   let touchedAnyChannel = false
@@ -573,8 +574,7 @@ export function setPoseKeyframesWithResult(
   }
   if (touchedAnyChannel) {
     const prevLength = next.animation_length
-    const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-    if (maxTime > 0) next.animation_length = maxTime
+    extendLength(clip, next, time)
     if (next.animation_length !== prevLength) changed = true
   }
   return {
@@ -634,7 +634,7 @@ export function keyframeTimesFromClip(clip: AnimationClip): number[] {
 }
 
 export function inferredAnimationLength(clip: AnimationClip): number {
-  const keyMax = keyframeTimesFromClip(clip).at(-1) ?? 0
+  const keyMax = bounded.has(clip) ? 0 : (keyframeTimesFromClip(clip).at(-1) ?? 0)
   const declared = clip.animation_length ?? 0
   return Math.max(declared, keyMax, 0)
 }
@@ -657,16 +657,14 @@ export function setAnimationEvent(
   time: number,
   value: AnimationEventValue
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [], [name])
   const extras = next.extras ?? (next.extras = {})
   const track =
     extras[name] && typeof extras[name] === 'object' && !Array.isArray(extras[name])
       ? (extras[name] as AnimationEventTrack)
       : ((extras[name] = {}) as AnimationEventTrack)
   track[keyframeStamp(track, time)] = value
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-  if (maxTime > 0) next.animation_length = maxTime
+  extendLength(clip, next, time)
   return next
 }
 
@@ -676,8 +674,7 @@ export function removeAnimationEvent(
   name: AnimationEventTrackName,
   time: number
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [], [name])
   const track = next.extras?.[name]
   if (!track || typeof track !== 'object' || Array.isArray(track)) return next
   const eventMap = track as AnimationEventTrack
@@ -703,8 +700,7 @@ export function moveAnimationEvent(
   fromTime: number,
   toTime: number
 ): AnimationEventMoveResult {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [], [name])
   if (timesEqual(fromTime, toTime)) return { clip: next, changed: false, conflict: false }
   const track = next.extras?.[name]
   if (!track || typeof track !== 'object' || Array.isArray(track)) {
@@ -738,16 +734,19 @@ export function renameBoneInAnimationDocument(
   from: string,
   to: string
 ): AnimationDocument {
-  if (!from || !to || from === to) return cloneAnimationDocument(document)
-  if (animationBoneRenameCollides(document, from, to)) return cloneAnimationDocument(document)
-  const next = cloneAnimationDocument(document)
-  for (const clip of Object.values(next.animations)) {
-    if (Object.prototype.hasOwnProperty.call(clip.bones, from)) {
+  if (!from || !to || from === to || animationBoneRenameCollides(document, from, to))
+    return document
+  const next = { ...document, animations: { ...document.animations } }
+  for (const [id, original] of Object.entries(document.animations)) {
+    if (!Object.hasOwn(original.bones, from) && !Object.hasOwn(original.rawBoneValues ?? {}, from))
+      continue
+    const clip = (next.animations[id] = editClip(original, []))
+    if (Object.hasOwn(clip.bones, from)) {
       const renamed = clip.bones[from]
       delete clip.bones[from]
       clip.bones[to] = renamed!
     }
-    if (clip.rawBoneValues && Object.prototype.hasOwnProperty.call(clip.rawBoneValues, from)) {
+    if (clip.rawBoneValues && Object.hasOwn(clip.rawBoneValues, from)) {
       clip.rawBoneValues[to] = clip.rawBoneValues[from]
       delete clip.rawBoneValues[from]
     }
@@ -763,9 +762,7 @@ export function animationBoneRenameCollides(
 ): boolean {
   if (!from || !to || from === to) return false
   return Object.values(document.animations).some(
-    clip =>
-      Object.prototype.hasOwnProperty.call(clip.bones, from) &&
-      Object.prototype.hasOwnProperty.call(clip.bones, to)
+    clip => Object.hasOwn(clip.bones, from) && Object.hasOwn(clip.bones, to)
   )
 }
 
@@ -797,8 +794,12 @@ export function removeKeyframeAt(
   time: number,
   bones?: string[] | null
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(
+    clip,
+    bones ?? Object.keys(clip.bones),
+    undefined,
+    bones ? [] : EVENT_TRACK_NAMES
+  )
   const filter = bones == null ? null : new Set(bones)
   for (const [boneName, channel] of Object.entries(next.bones)) {
     if (filter && !filter.has(boneName)) continue
@@ -832,8 +833,7 @@ function removeBoneChannelKey(
   channelKey: 'position' | 'rotation' | 'scale'
 ): boolean {
   const channel = clip.bones[boneName]
-  if (!channel || Object.prototype.hasOwnProperty.call(channel.extras ?? {}, channelKey))
-    return false
+  if (!channel || Object.hasOwn(channel.extras ?? {}, channelKey)) return false
   const mod = channel[channelKey]
   if (mod === undefined) return false
 
@@ -874,15 +874,9 @@ export function removeBoneKeyframeChannelAt(
   time: number,
   channelKey: 'position' | 'rotation' | 'scale'
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
-  if (
-    next.rawBones !== undefined ||
-    Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
-  )
-    return next
-  removeBoneChannelKey(next, bone, time, channelKey)
-  return next
+  const next = editClip(clip, [bone], [channelKey])
+  if (next.rawBones !== undefined || Object.hasOwn(next.rawBoneValues ?? {}, bone)) return clip
+  return removeBoneChannelKey(next, bone, time, channelKey) ? next : clip
 }
 
 /** Remove one channel/time marker for the supplied bones, skipping excluded bones. */
@@ -893,35 +887,25 @@ export function removeAnimationChannelClusterAt(
   bones: string[],
   options?: { excludeBones?: string[] }
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
-  if (next.rawBones !== undefined) return next
+  const next = editClip(clip, bones, [channelKey])
+  if (next.rawBones !== undefined) return clip
   const selected = new Set(bones)
   const excluded = new Set(options?.excludeBones ?? [])
-  for (const bone of Object.keys(next.bones)) {
-    if (
-      !selected.has(bone) ||
-      excluded.has(bone) ||
-      Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
-    )
-      continue
-    removeBoneChannelKey(next, bone, time, channelKey)
+  let changed = false
+  for (const bone of selected) {
+    if (excluded.has(bone) || Object.hasOwn(next.rawBoneValues ?? {}, bone)) continue
+    if (removeBoneChannelKey(next, bone, time, channelKey)) changed = true
   }
-  return next
+  return changed ? next : clip
 }
 
 /** Remove all authored animation data for one bone, without touching geometry. */
 export function removeAnimationBoneData(clip: AnimationClip, boneName: string): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [], [])
   // Opaque bone containers are deliberately left untouched. Removing one
   // entry would require rewriting data this editor cannot understand safely.
-  if (
-    next.rawBones !== undefined ||
-    Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, boneName)
-  )
-    return next
-  if (!Object.prototype.hasOwnProperty.call(next.bones, boneName)) return next
+  if (next.rawBones !== undefined || Object.hasOwn(next.rawBoneValues ?? {}, boneName)) return clip
+  if (!Object.hasOwn(next.bones, boneName)) return clip
   delete next.bones[boneName]
   return next
 }
@@ -934,10 +918,14 @@ export function moveKeyframe(
   bones?: string[] | null,
   options?: { excludeBones?: string[] }
 ): AnimationClip {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(
+    clip,
+    bones ?? Object.keys(clip.bones),
+    undefined,
+    bones ? [] : EVENT_TRACK_NAMES
+  )
   const destination = roundedAnimationTime(toTime)
-  if (!Number.isFinite(destination) || timesEqual(fromTime, toTime)) return next
+  if (!Number.isFinite(destination) || timesEqual(fromTime, toTime)) return clip
   const filter = bones == null ? null : new Set(bones)
   const excluded = new Set(options?.excludeBones ?? [])
   const toStamp = String(destination)
@@ -950,11 +938,11 @@ export function moveKeyframe(
   }
 
   // A timeline drag must never silently destroy an existing destination key.
-  // Returning an unchanged clone lets the UI surface a conflict and preserve
+  // Returning the original clip lets the UI surface a conflict and preserve
   // both authored values for an explicit follow-up action.
-  for (const [boneName, channel] of Object.entries(next.bones)) {
-    if (filter && !filter.has(boneName)) continue
-    if (excluded.has(boneName)) continue
+  for (const boneName of filter ?? Object.keys(next.bones)) {
+    const channel = next.bones[boneName]
+    if (!channel || excluded.has(boneName)) continue
     for (const key of ['position', 'rotation', 'scale'] as const) {
       // A constant has one visible key at zero. Promote it on the cloned
       // channel so it follows the same collision and move rules as a map.
@@ -963,8 +951,7 @@ export function moveKeyframe(
       const mod = channel[key]
       if (!isKeyframeMap(mod)) continue
       if (collides(mod)) {
-        return cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-          .animations.clip!
+        return clip
       }
     }
   }
@@ -975,15 +962,14 @@ export function moveKeyframe(
       if (!track || typeof track !== 'object' || Array.isArray(track)) continue
       const eventMap = track as Record<string, unknown>
       if (collides(eventMap)) {
-        return cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-          .animations.clip!
+        return clip
       }
     }
 
   let moved = false
-  for (const [boneName, channel] of Object.entries(next.bones)) {
-    if (filter && !filter.has(boneName)) continue
-    if (excluded.has(boneName)) continue
+  for (const boneName of filter ?? Object.keys(next.bones)) {
+    const channel = next.bones[boneName]
+    if (!channel || excluded.has(boneName)) continue
     for (const key of ['position', 'rotation', 'scale'] as const) {
       const mod = channel[key]
       if (!isKeyframeMap(mod)) continue
@@ -1027,7 +1013,7 @@ export function moveKeyframe(
       }
     }
   }
-  if (!moved) return next
+  if (!moved) return clip
   const maxTime = Math.max(destination, ...keyframeTimesFromClip(next), next.animation_length ?? 0)
   if (maxTime > 0) next.animation_length = maxTime
   return next
@@ -1482,14 +1468,53 @@ export function canMaterializeBoneKeyframeChannel(
   locked = false
 ): boolean {
   if (locked || clip.rawBones !== undefined) return false
-  if (Object.prototype.hasOwnProperty.call(clip.rawBoneValues ?? {}, bone)) return false
-  if (Object.prototype.hasOwnProperty.call(clip.bones[bone]?.extras ?? {}, channelKey)) return false
+  if (Object.hasOwn(clip.rawBoneValues ?? {}, bone)) return false
+  if (Object.hasOwn(clip.bones[bone]?.extras ?? {}, channelKey)) return false
   return getBoneKeyframeChannelDetail(clip, bone, time)[channelKey].kind === 'missing'
 }
 
-/** Same JSON round trip as `cloneAnimationDocument`: it drops `undefined` slots and unwraps proxies. */
-function cloneClip(clip: AnimationClip): AnimationClip {
-  return JSON.parse(JSON.stringify(clip)) as AnimationClip
+/** Copy the maps a command writes. Keys themselves are immutable values. */
+export function editClip(
+  clip: AnimationClip,
+  bones: readonly string[],
+  channels: readonly (keyof BonePose)[] = TRANSFORM_CHANNELS,
+  events: readonly AnimationEventTrackName[] = []
+): AnimationClip {
+  const next = { ...clip, bones: !bones.length && events.length ? clip.bones : { ...clip.bones } }
+  if (clip.rawBoneValues) next.rawBoneValues = { ...clip.rawBoneValues }
+  for (const name of bones) {
+    const original = clip.bones[name]
+    if (!original) continue
+    const target = (next.bones[name] = { ...original })
+    if (original.editorBezier) target.editorBezier = { ...original.editorBezier }
+    for (const key of channels) {
+      const map = original[key]
+      if (isKeyframeMap(map)) target[key] = { ...map }
+      const handles = original.editorBezier?.[key]
+      if (handles) target.editorBezier![key] = { ...handles }
+    }
+  }
+  if (events.length && clip.extras) {
+    const extras = (next.extras = { ...clip.extras })
+    for (const name of events) {
+      const track = extras[name]
+      if (track && typeof track === 'object' && !Array.isArray(track)) extras[name] = { ...track }
+    }
+  }
+  return next
+}
+
+// Once an insertion has established the upper bound, another insertion
+// cannot shorten it. Deletions and retiming deliberately start a new bound.
+const bounded = new WeakSet<AnimationClip>()
+function extendLength(clip: AnimationClip, next: AnimationClip, time: number) {
+  const length = Math.max(
+    time,
+    next.animation_length ?? 0,
+    bounded.has(clip) ? 0 : (keyframeTimesFromClip(next).at(-1) ?? 0)
+  )
+  bounded.add(next)
+  if (length > 0) next.animation_length = length
 }
 
 function mutateBoneKeyframeChannelRaw(
@@ -1500,13 +1525,9 @@ function mutateBoneKeyframeChannelRaw(
   value: AnimationKeyframeValue,
   options?: AnimationChannelWriteOptions & { replace?: boolean }
 ): string | undefined {
-  if (
-    next.rawBones !== undefined ||
-    Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
-  )
-    return undefined
+  if (next.rawBones !== undefined || Object.hasOwn(next.rawBoneValues ?? {}, bone)) return undefined
   const channel = next.bones[bone] ?? (next.bones[bone] = {})
-  if (Object.prototype.hasOwnProperty.call(channel.extras ?? {}, channelKey)) return undefined
+  if (Object.hasOwn(channel.extras ?? {}, channelKey)) return undefined
   if (options?.materializeStart) materializeNeutralChannelStart(channel, channelKey, time)
   const map = ensureVectorChannel(channel, channelKey, time)
   const authored = keyframeStamp(map, time)
@@ -1530,10 +1551,9 @@ export function setBoneKeyframeChannelRaw(
   value: AnimationKeyframeValue,
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   if (!mutateBoneKeyframeChannelRaw(next, bone, time, channelKey, value, options)) return next
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-  if (maxTime > 0) next.animation_length = maxTime
+  extendLength(clip, next, time)
   return next
 }
 
@@ -1545,16 +1565,13 @@ function mutateBoneKeyframeChannelValue(
   value: AnimationSimpleValue,
   options?: AnimationChannelWriteOptions
 ): { mutated: boolean; changed: boolean } {
-  if (
-    next.rawBones !== undefined ||
-    Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
-  )
+  if (next.rawBones !== undefined || Object.hasOwn(next.rawBoneValues ?? {}, bone))
     return { mutated: false, changed: false }
-  const hadBone = Object.prototype.hasOwnProperty.call(next.bones, bone)
+  const hadBone = Object.hasOwn(next.bones, bone)
   const prevRawBoneValues = next.rawBoneValues ? Object.keys(next.rawBoneValues).length : 0
   const prevBonesPresent = next.bonesPresent
   const channel = next.bones[bone] ?? (next.bones[bone] = {})
-  if (Object.prototype.hasOwnProperty.call(channel.extras ?? {}, channelKey)) {
+  if (Object.hasOwn(channel.extras ?? {}, channelKey)) {
     if (!hadBone) delete next.bones[bone]
     return { mutated: false, changed: false }
   }
@@ -1604,12 +1621,18 @@ export function setBoneKeyframeChannelValue(
   value: AnimationSimpleValue,
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
-  const next = cloneClip(clip)
-  const { mutated } = mutateBoneKeyframeChannelValue(next, bone, time, channelKey, value, options)
-  if (!mutated) return next
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-  if (maxTime > 0) next.animation_length = maxTime
-  return next
+  const next = editClip(clip, [bone], [channelKey])
+  const { mutated, changed } = mutateBoneKeyframeChannelValue(
+    next,
+    bone,
+    time,
+    channelKey,
+    value,
+    options
+  )
+  if (!mutated) return clip
+  extendLength(clip, next, time)
+  return changed || clip.animation_length !== next.animation_length ? next : clip
 }
 
 /** Convert an authored channel key between Simple and Pre/Post formats. */
@@ -1620,14 +1643,13 @@ export function convertBoneKeyframeChannelFormat(
   channelKey: 'position' | 'rotation' | 'scale',
   format: AnimationKeyframeFormat
 ): AnimationKeyframeFormatResult {
-  const next = cloneAnimationDocument({ formatVersion: '1.8.0', animations: { clip }, extras: {} })
-    .animations.clip!
+  const next = editClip(clip, [bone], [channelKey])
   const channel = next.bones[bone]
   const mod = channel?.[channelKey]
   const current = keyframeValueAt(mod, time)
   if (current === undefined)
     return { clip: next, changed: false, destructive: false, blockedReason: null }
-  if (Object.prototype.hasOwnProperty.call(channel?.extras ?? {}, channelKey)) {
+  if (Object.hasOwn(channel?.extras ?? {}, channelKey)) {
     return {
       clip: next,
       changed: false,
@@ -1644,10 +1666,7 @@ export function convertBoneKeyframeChannelFormat(
   if (format === 'prepost') {
     if (isObject) {
       const object = current as Record<string, unknown>
-      if (
-        Object.prototype.hasOwnProperty.call(object, 'pre') ||
-        Object.prototype.hasOwnProperty.call(object, 'post')
-      ) {
+      if (Object.hasOwn(object, 'pre') || Object.hasOwn(object, 'post')) {
         return { clip: next, changed: false, destructive: false, blockedReason: null }
       }
       return {
@@ -1689,7 +1708,7 @@ export function convertBoneKeyframeChannelFormat(
 
   if (!isObject) return { clip: next, changed: false, destructive: false, blockedReason: null }
   const object = current as Record<string, unknown>
-  const effective = Object.prototype.hasOwnProperty.call(object, 'post') ? object.post : object.pre
+  const effective = Object.hasOwn(object, 'post') ? object.post : object.pre
   if (!isSimpleAnimationValue(effective)) {
     return {
       clip: next,
@@ -1713,16 +1732,13 @@ function mutateBoneKeyframeChannelSide(
   value: AnimationKeyframeValue,
   options?: AnimationChannelWriteOptions
 ): { mutated: boolean; changed: boolean } {
-  if (
-    next.rawBones !== undefined ||
-    Object.prototype.hasOwnProperty.call(next.rawBoneValues ?? {}, bone)
-  )
+  if (next.rawBones !== undefined || Object.hasOwn(next.rawBoneValues ?? {}, bone))
     return { mutated: false, changed: false }
-  const hadBone = Object.prototype.hasOwnProperty.call(next.bones, bone)
+  const hadBone = Object.hasOwn(next.bones, bone)
   const prevRawBoneValues = next.rawBoneValues ? Object.keys(next.rawBoneValues).length : 0
   const prevBonesPresent = next.bonesPresent
   const channel = next.bones[bone] ?? (next.bones[bone] = {})
-  if (Object.prototype.hasOwnProperty.call(channel.extras ?? {}, channelKey)) {
+  if (Object.hasOwn(channel.extras ?? {}, channelKey)) {
     if (!hadBone) delete next.bones[bone]
     return { mutated: false, changed: false }
   }
@@ -1776,7 +1792,7 @@ export function setBoneKeyframeChannelSide(
   value: AnimationKeyframeValue | null,
   options?: AnimationChannelWriteOptions
 ): AnimationClip {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   const { mutated } = mutateBoneKeyframeChannelSide(
     next,
     bone,
@@ -1787,8 +1803,7 @@ export function setBoneKeyframeChannelSide(
     options
   )
   if (!mutated) return next
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-  if (maxTime > 0) next.animation_length = maxTime
+  extendLength(clip, next, time)
   return next
 }
 
@@ -1807,8 +1822,8 @@ function mutateBoneKeyframeTransformChannel(
   if (
     options?.locked ||
     draft.rawBones !== undefined ||
-    Object.prototype.hasOwnProperty.call(draft.rawBoneValues ?? {}, bone) ||
-    Object.prototype.hasOwnProperty.call(draft.bones[bone]?.extras ?? {}, channelKey)
+    Object.hasOwn(draft.rawBoneValues ?? {}, bone) ||
+    Object.hasOwn(draft.bones[bone]?.extras ?? {}, channelKey)
   ) {
     return {
       mutated: false,
@@ -1821,13 +1836,9 @@ function mutateBoneKeyframeTransformChannel(
   const detail = channelDetailAt(draft.bones[bone]?.[channelKey], time)
   const objectValue = detail.object?.raw
   const hasPrePostValue =
-    !!objectValue &&
-    (Object.prototype.hasOwnProperty.call(objectValue, 'pre') ||
-      Object.prototype.hasOwnProperty.call(objectValue, 'post'))
+    !!objectValue && (Object.hasOwn(objectValue, 'pre') || Object.hasOwn(objectValue, 'post'))
   const effectiveObjectValue =
-    objectValue && Object.prototype.hasOwnProperty.call(objectValue, 'post')
-      ? objectValue.post
-      : objectValue?.pre
+    objectValue && Object.hasOwn(objectValue, 'post') ? objectValue.post : objectValue?.pre
   if (
     detail.kind === 'opaque' ||
     (detail.kind === 'object' &&
@@ -1863,7 +1874,7 @@ export function setBoneKeyframeTransformChannel(
   value: [number, number, number],
   options?: AnimationChannelWriteOptions
 ): AnimationTransformChannelWriteResult {
-  const next = cloneClip(clip)
+  const next = editClip(clip, [bone], [channelKey])
   const result = mutateBoneKeyframeTransformChannel(next, bone, time, channelKey, value, options)
   if (!result.mutated) {
     return {
@@ -1873,8 +1884,7 @@ export function setBoneKeyframeTransformChannel(
     }
   }
   const prevLength = next.animation_length
-  const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-  if (maxTime > 0) next.animation_length = maxTime
+  extendLength(clip, next, time)
   const changed = result.changed || next.animation_length !== prevLength
   return {
     clip: next,
@@ -1968,7 +1978,7 @@ export function pasteKeyframes(
     for (const key of TRANSFORM_CHANNELS) {
       const value = channels[key]
       if (value === undefined) continue
-      next ??= cloneClip(clip)
+      next ??= editClip(clip, retarget ? [retarget] : Object.keys(copied))
       const stamp = mutateBoneKeyframeChannelRaw(next, bone, time, key, cloneJson(value), {
         materializeStart: true,
         replace: true
@@ -1986,8 +1996,7 @@ export function pasteKeyframes(
   }
   if (!next) return clip
   if (mutatedAny) {
-    const maxTime = Math.max(time, next.animation_length ?? 0, ...keyframeTimesFromClip(next))
-    if (maxTime > 0) next.animation_length = maxTime
+    extendLength(clip, next, time)
   }
   return next
 }

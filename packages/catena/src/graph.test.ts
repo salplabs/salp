@@ -3,6 +3,7 @@ import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt } from './geometry'
 import { Scene } from './scene'
 import {
   Changes,
+  COLLAPSED,
   FRAME,
   Graph,
   HIDDEN,
@@ -419,4 +420,26 @@ it('sizes the visible list for the viewport and grows it without losing cards or
   expect(list.end).toBe(graph.nodeCount + graph.wireCount * 3)
   for (let i = 0; i < graph.nodeCount; i++) expect(list.data[i]).toBe(i)
   for (let i = 0; i < graph.wireCount; i++) expect(list.data[list.count + 3 * i + 2]).toBe(i)
+})
+
+it('ignores a wire entirely inside a collapsed frame before and after drawing', () => {
+  const graph = new Graph()
+  const frame = graph.addNode(0, FRAME | COLLAPSED)
+  graph.sizeNode(frame, 200, 80)
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1)
+  for (const card of [a, b]) {
+    graph.setParent(card, frame)
+    graph.setFlag(card, HIDDEN, true)
+  }
+  const from = right(graph, a)
+  graph.connect(from, left(graph, b))
+  const scene = new Scene(graph)
+  scene.width = scene.height = 400
+  const changes = graph.watch()
+  const hit = () => wireAt(scene, 100, graph.pinY(from), 4)
+  expect(hit()).toBe(NONE)
+  scene.visible.update(scene, changes)
+  changes.clear()
+  expect(hit()).toBe(NONE)
 })

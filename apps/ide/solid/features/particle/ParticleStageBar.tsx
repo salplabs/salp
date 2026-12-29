@@ -36,7 +36,7 @@ export function ParticleStageBar(props: { bar: ReturnType<typeof createStageBar>
               size="xs"
               variant={transport.playing[0]() ? 'soft' : 'solid'}
               tone="primary"
-              disabled={!transport.ready[0]()}
+              disabled={!transport.ready()}
               onClick={() => void transport.toggle()}
             />
           </Show>

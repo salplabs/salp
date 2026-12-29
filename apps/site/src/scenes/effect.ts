@@ -1,7 +1,8 @@
 /** Particle effects in guides, played by Particle Studio's own runtime. */
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
-import { Matrix4, Object3D, PerspectiveCamera, Scene, Vector3, type WebGLRenderer } from 'three'
+import { ParticleRuntime, ParticleDrawList } from '@salpland/particle-renderer'
+import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from '@salpland/scene'
 
+import type { BillboardSurface } from '@salpland/pyrosome/billboards'
 export type StageEffect = {
   /** The effect at each step, as whole particle files. The last one stays. */
   versions: Record<string, unknown>[]
@@ -23,18 +24,21 @@ export async function createEffect(
   const owner = bones.get(bone)
   if (!owner) throw new Error(`The model has no bone ${bone}`)
 
-  // Particles move in model units, but the stage scales its models. So the effect has a
-  // scene of its own at model size, seen by a camera that stands where the page's camera
-  // stands from the model's point of view.
-  const scene = new Scene()
+  // Effects simulate in unscaled model space. Project back into the
+  // shared depth buffer with the model's placement transform.
+  const list = new ParticleDrawList()
+  const matrix = new Float32Array(16)
   const camera = new PerspectiveCamera()
   const emitter = new Object3D()
   const toModel = new Matrix4()
   const place = new Matrix4()
   const size = new Vector3()
 
-  const runtime = new ParticleRuntime({ seed: SEED, assets: { resolveTexture: () => texture } })
-  scene.add(runtime.renderRoot, emitter)
+  const runtime = new ParticleRuntime({
+    seed: SEED,
+    assets: { resolveTexture: () => texture }
+  })
+
   await runtime.loadEffect(
     { path: PATH, source: versions[0]! },
     { attachment: { transform: emitter }, playback: 'looping' }
@@ -44,7 +48,7 @@ export async function createEffect(
 
   /** Plays on and draws over the model. A new version takes over with the same particles. */
   return (
-    renderer: WebGLRenderer,
+    renderer: BillboardSurface,
     view: PerspectiveCamera,
     body: Object3D,
     at: number,
@@ -64,10 +68,9 @@ export async function createEffect(
     camera.projectionMatrix.copy(view.projectionMatrix).scale(size.setScalar(1 / camera.scale.x))
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
     camera.scale.setScalar(1)
-    runtime.setCamera(camera)
-    runtime.advance(delta)
-    renderer.autoClear = false
-    renderer.render(scene, camera)
-    renderer.autoClear = true
+    camera.updateMatrixWorld()
+    runtime.advance(delta, camera)
+    place.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray(matrix)
+    list.render(renderer, runtime, matrix)
   }
 }

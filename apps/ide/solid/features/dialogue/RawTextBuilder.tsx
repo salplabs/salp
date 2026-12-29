@@ -78,9 +78,7 @@ export function RawTextBuilder(props: {
     props.onChange(
       {
         ...props.value,
-        rawtext: props.value.rawtext.map((value, at) =>
-          at === index ? patch(structuredClone(value)) : structuredClone(value)
-        )
+        rawtext: props.value.rawtext.map((value, at) => (at === index ? patch(value) : value))
       },
       change
     )

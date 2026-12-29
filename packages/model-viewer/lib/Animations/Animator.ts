@@ -10,7 +10,7 @@ import {
   type StateEffect
 } from './entityRuntime'
 import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 
 /** Treat multi-second gaps between preview frames as suspension, not a burst of missed effects. */
 const SUSPENDED_FRAME_SECONDS = 3
@@ -81,6 +81,10 @@ export class Animator {
    * selected or stacked; `restPose` records what they leave.
    */
   protected restLayer = new Map<string, Animation>()
+  private readonly bindings: {
+    animation: Animation
+    slot: ReturnType<EntityRuntime['clipSlot']>
+  }[] = []
   /** The entity's animation runtime: which rest clips play, at what weight. */
   protected entity: EntityRuntime | null = null
   /** Rest clips that change over time while they run, so playback needs frames. */
@@ -432,10 +436,15 @@ export class Animator {
       this.resamplePreviewPose()
       return
     }
-    const runtime = new EntityRuntime(entity.definition, scenario, id => {
-      const animation = this.restLayer.get(id)
-      return animation && { finished: () => animation.playedThrough }
-    })
+    const runtime = new EntityRuntime(
+      entity.definition,
+      scenario,
+      id => {
+        const animation = this.restLayer.get(id)
+        return animation && { finished: () => animation.playedThrough }
+      },
+      this.model.history !== 'off'
+    )
     this.entity = runtime
     for (const [id, data] of Object.entries(entity.clips)) {
       try {
@@ -444,6 +453,7 @@ export class Animator {
         animation.entityLayer = true
         animation.setPlaybackSpeed(this.clockSpeed)
         this.restLayer.set(id, animation)
+        this.bindings.push({ animation, slot: runtime.clipSlot(id) })
         if (animation.length > 0 || readsQueries(data) || firesEffects(data))
           this.restLayerAnimated.add(animation)
       } catch {
@@ -454,7 +464,8 @@ export class Animator {
     // frames without time reach the state the entity rests in.
     let states = ''
     for (let frame = 0; frame < 8; frame++) {
-      this.applyEntity(runtime.tick(0), undefined)
+      runtime.tick(0)
+      this.applyEntity(runtime, undefined)
       const next = JSON.stringify(runtime.states)
       if (next === states) break
       states = next
@@ -491,9 +502,11 @@ export class Animator {
     this.entitySoundPlayer = undefined
     try {
       const step = 1 / 20
-      for (let frame = Math.round(seconds / step); frame > 0; frame--)
+      for (let frame = Math.round(seconds / step); frame > 0; frame--) {
         // Clips scale their time by the clock speed; the entity's time does not.
-        this.applyEntity(entity.tick(step), step / this.clockSpeed)
+        entity.tick(step)
+        this.applyEntity(entity, step / this.clockSpeed)
+      }
       entity.discardEntries()
     } finally {
       this.entitySoundPlayer = soundPlayer
@@ -512,19 +525,15 @@ export class Animator {
    * those it wants, and leave the rest out. Advances them by `deltaSeconds`
    * when given, else samples them where they are.
    */
-  protected applyEntity(
-    requests: readonly { id: string; weight: number; restart: boolean }[],
-    deltaSeconds: number | undefined
-  ) {
-    const wanted = new Map(requests.map(request => [request.id, request]))
-    for (const [id, animation] of this.restLayer) {
-      const request = wanted.get(id)
+  private applyEntity(runtime: EntityRuntime, deltaSeconds: number | undefined, restart = true) {
+    for (const { animation, slot } of this.bindings) {
+      const request = runtime.activeRequest(slot)
       if (!request) {
         // Left out: when it is wanted again, it plays from the start.
         if (animation.running || animation.finished || animation.currentTime > 0) animation.rewind()
         continue
       }
-      if (request.restart) animation.restart()
+      if (restart && request.restart) animation.restart()
       else if (!animation.running && !animation.finished) animation.play()
       // A finished once clip stops contributing; a held one keeps its pose.
       if (animation.finished && !animation.holdOnLastFrame) continue
@@ -555,6 +564,7 @@ export class Animator {
       animation.dispose()
     }
     this.restLayer.clear()
+    this.bindings.length = 0
     this.restLayerAnimated.clear()
   }
 
@@ -701,7 +711,7 @@ export class Animator {
   sampleStack() {
     this.sampledId = null
     this.resetBonesToRest()
-    for (const id of this.listAnimationIds()) {
+    for (const id of this.animations.keys()) {
       if (!this.playingIds.has(id)) continue
       const animation = this.animations.get(id)
       if (!animation) continue
@@ -723,7 +733,7 @@ export class Animator {
 
   tick(deltaSeconds?: number) {
     this.resetBonesToRest(deltaSeconds)
-    for (const id of this.listAnimationIds()) {
+    for (const id of this.animations.keys()) {
       if (!this.playingIds.has(id)) continue
       const animation = this.animations.get(id)
       if (!animation) continue
@@ -823,15 +833,16 @@ export class Animator {
   }
 
   private recordSpawn(spawn: StateParticleSpawn) {
+    if (this.model.history === 'off') return
     this.stateSpawns.push(spawn)
     // What ended before the trace's first frame can no longer be rewound to.
     const first = this.entity?.trace[0]?.time ?? 0
     this.stateSpawns = this.stateSpawns.filter(each => each.end === undefined || each.end >= first)
   }
 
-  /** The entity's time now: its last recorded frame. */
+  /** The simulation clock also advances in previews that omit the trace. */
   private entityTime(): number {
-    return this.entity?.trace.at(-1)?.time ?? 0
+    return this.entity?.time ?? 0
   }
 
   /**
@@ -881,22 +892,29 @@ export class Animator {
       bone.position.set(...(bone.userData.defaultPosition as [number, number, number]))
       bone.scale.set(1, 1, 1)
     }
-    if (this.entity)
-      this.applyEntity(
-        deltaSeconds !== undefined
-          ? this.entity.tick(deltaSeconds * this.clockSpeed)
-          : // A resample between frames restarts nothing a frame already restarted.
-            this.entity.current.map(request => ({ ...request, restart: false })),
-        deltaSeconds
-      )
-    for (let bone of bones.values()) {
-      bone.userData.restPose = this.restLayer.size
-        ? {
-            position: bone.position.toArray(),
-            rotation: bone.rotation.toArray().slice(0, 3),
-            scale: bone.scale.toArray()
-          }
-        : undefined
+    if (this.entity) {
+      if (deltaSeconds !== undefined) this.entity.tick(deltaSeconds * this.clockSpeed)
+      this.applyEntity(this.entity, deltaSeconds, deltaSeconds !== undefined)
+    }
+    for (const bone of bones.values()) {
+      if (!this.bindings.length) {
+        bone.userData.restPose = undefined
+        continue
+      }
+      const pose: BoneRestPose = (bone.userData.restPose ??= {
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1]
+      })
+      pose.position[0] = bone.position.x
+      pose.position[1] = bone.position.y
+      pose.position[2] = bone.position.z
+      pose.rotation[0] = bone.rotation.x
+      pose.rotation[1] = bone.rotation.y
+      pose.rotation[2] = bone.rotation.z
+      pose.scale[0] = bone.scale.x
+      pose.scale[1] = bone.scale.y
+      pose.scale[2] = bone.scale.z
     }
   }
 

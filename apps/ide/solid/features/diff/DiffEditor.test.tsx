@@ -16,18 +16,20 @@ vi.mock('./TextDiff', () => ({
   )
 }))
 const patch = 'diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new'
-function fixture(conflict = false) {
+function fixture(conflict = false, staged = false) {
   const data = {
     path: 'file.json',
     originalPath: null,
     original: 'old',
     modified: 'new',
     patch,
-    staged: false,
+    staged,
     texture: null,
     conflict: conflict ? { binary: false, base: 'base', ours: 'ours', theirs: 'theirs' } : null
   }
+  const save = vi.fn(async () => true)
   const context = {
+    editSource: vi.fn(async () => ({ document: {}, save })),
     git: {
       diff: vi.fn(async () => data),
       applySelection: vi.fn(async () => {}),
@@ -60,6 +62,7 @@ function fixture(conflict = false) {
   }
   return {
     model,
+    save,
     context,
     retire: () => {
       live = false
@@ -151,4 +154,24 @@ it('retains the last successful comparison and patch when refresh fails, then re
   await waitFor(() => expect(view.queryByText('Error: Git is temporarily busy')).toBeNull())
   expect(view.getByLabelText('Text comparison').textContent).toContain('loaded after')
   view.unmount()
+})
+
+it('only acquires the live document for explicit worktree edits and saves through it', async () => {
+  const f = fixture()
+  const view = render(() => <DiffEditor model={f.model} />)
+  const edit = await view.findByRole('button', { name: 'Edit working tree' })
+  expect(f.context.editSource).not.toHaveBeenCalled()
+  fireEvent.click(edit)
+  flush()
+  const save = await view.findByRole('button', { name: 'Save file' })
+  expect(f.context.editSource).toHaveBeenCalledWith('file.json')
+  fireEvent.click(save)
+  flush()
+  await waitFor(() => expect(f.save).toHaveBeenCalledOnce())
+  view.unmount()
+  const staged = fixture(false, true)
+  const readonly = render(() => <DiffEditor model={staged.model} />)
+  await waitFor(() => expect(staged.context.git.diff).toHaveBeenCalled())
+  expect(readonly.queryByRole('button', { name: 'Edit working tree' })).toBeNull()
+  readonly.unmount()
 })

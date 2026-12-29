@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../../../../../crates/bedrock_formats/tests/fixtures/project_uv.json'
-import { UV_AXES, UV_FACES, boxFaceUv, glslFaceUv, projectUv, textureFrame } from './blockUv'
+import {
+  UV_AXES,
+  UV_FACES,
+  boxFaceUv,
+  glslFaceUv,
+  projectUv,
+  textureFrame
+} from '@salpland/pyrosome/blockUv'
 
 describe('block UV projection', () => {
   it('matches the native mesher’s project_uv fixture', () => {

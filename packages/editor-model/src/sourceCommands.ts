@@ -5,9 +5,8 @@ import {
   duplicateJsoncNode,
   escapePointerSegment,
   hasJsoncValue,
-  jsoncNodeLocations,
+  jsoncNodeLocation,
   removeJsoncNode,
-  removeJsoncProperty,
   renameJsoncProperty,
   replaceJsoncValue
 } from '@salpland/json-source'
@@ -146,7 +145,7 @@ export function editModelSource(
       parentFor(command.bone, command.parent)
       if (command.parent === null) {
         if (Object.hasOwn(rawBone, 'parent'))
-          next = patched(removeJsoncProperty(next, `${pointer}/parent`))
+          next = patched(removeJsoncNode(next, `${pointer}/parent`))
         delete rawBone.parent
       } else {
         next = property(next, pointer, 'parent', command.parent)
@@ -179,7 +178,7 @@ export function editModelSource(
         rawCubes.splice(command.cube, 1)
       } else if (command.op === 'duplicate_cube') {
         if (rawCubes.length >= 4096) throw new Error('At most 4096 cubes per bone are supported.')
-        next = patched(duplicateJsoncNode(next, pointer)?.source ?? null)
+        next = patched(duplicateJsoncNode(next, pointer))
         rawCubes.push(cloneJson(rawCube))
       } else if (command.op === 'cube_uv') {
         if (record(rawCube.uv))
@@ -308,11 +307,10 @@ export async function editAnimationSource(
       throw new Error('The canonical animation command could not apply this keyframe.')
     if (!map && record(previous) && time !== 0) {
       // Keep the entire versioned expression, including comments inside it.
-      const location = jsoncNodeLocations(next).get(channelPointer)
-      if (location?.valueStart === undefined || location.valueEnd === undefined)
-        throw new Error('Cannot preserve the existing animation expression.')
-      const { valueStart, valueEnd } = location
-      next = `${next.slice(0, valueStart)}{"0.0": ${next.slice(valueStart, valueEnd)}}${next.slice(valueEnd)}`
+      const location = jsoncNodeLocation(next, channelPointer)
+      if (!location) throw new Error('Cannot preserve the existing animation expression.')
+      const { valueStart, end } = location
+      next = `${next.slice(0, valueStart)}{"0.0": ${next.slice(valueStart, end)}}${next.slice(end)}`
       next = property(next, channelPointer, String(time), written)
     } else if (!map) next = property(next, parent, command.channel, updatedChannel)
     else {

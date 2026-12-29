@@ -9,18 +9,31 @@ use crate::{BinaryOp, MolangDocument, NodeId, UnaryOp};
 /// Compile authoring source without editor metadata. Invalid programs stay errors;
 /// preview callers decide whether to expose a diagnostic or the safe zero result.
 pub fn compile_preview(source: &str) -> Result<String, String> {
+    compile::<false>(source)
+}
+
+/// The browser linker already converts numeric operands with Number(). Send
+/// authored decimals directly and avoid two redundant decimal conversions.
+pub fn compile_for_js(source: &str) -> Result<String, String> {
+    compile::<true>(source)
+}
+
+fn compile<const JS: bool>(source: &str) -> Result<String, String> {
     if source.len() > 256 * 1024 {
         return Err("preview source exceeds 256 KiB".into());
     }
-    let ast = crate::parser::parse_preview_expression(source);
+    let ast = crate::parser::parse_preview_expression::<JS>(source);
     if let Some(error) = ast.issues().first() {
+        if JS {
+            return Err(String::new());
+        }
         return Err(format!(
             "{} at byte {}",
             crate::parser::diagnostic_message(source, error),
             error.span.start
         ));
     }
-    let mut writer = Writer {
+    let mut writer = Writer::<JS> {
         ast: &ast,
         out: Vec::with_capacity(source.len() * 2 + 48),
     };
@@ -31,12 +44,12 @@ pub fn compile_preview(source: &str) -> Result<String, String> {
 }
 
 /// Writes instructions as JSON arrays that start with their code.
-struct Writer<'a> {
+struct Writer<'a, const JS: bool> {
     ast: &'a MolangDocument,
     out: Vec<u8>,
 }
 
-impl Writer<'_> {
+impl<const JS: bool> Writer<'_, JS> {
     fn text(&mut self, json: &str) {
         self.out.extend_from_slice(json.as_bytes());
     }
@@ -88,7 +101,22 @@ impl Writer<'_> {
         match ast.nodes[id].kind {
             Kind::Number(value) => {
                 self.text("[0,");
-                self.number(value);
+                if JS {
+                    if value.is_nan() {
+                        let literal =
+                            ast.source()[ast.nodes[id].span.range()].trim_end_matches(['f', 'F']);
+                        if let Some(tail) = literal.strip_prefix('.') {
+                            self.string(&format!(".{}", tail.trim_start()));
+                        } else {
+                            self.string(literal);
+                        }
+                    } else {
+                        // Boolean and null keywords are already numeric.
+                        self.text(if value == 1.0 { "1" } else { "0" });
+                    }
+                } else {
+                    self.number(value);
+                }
             }
             Kind::String(value) => {
                 self.text("[2,");
@@ -170,7 +198,7 @@ impl Writer<'_> {
             Kind::Group(value) => return self.instruction(value, next),
             // Bedrock rejects `++`/`--`; previews keep them as invalid source.
             Kind::Postfix { .. } => {
-                return Err("postfix operators are not supported in previews".into())
+                return Err("postfix operators are not supported in previews".into());
             }
         }
         self.text("]");

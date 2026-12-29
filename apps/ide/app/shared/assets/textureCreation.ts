@@ -5,7 +5,7 @@ import {
   parentProjectPath
 } from '@salpland/ide-runtime/browser'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { appendJsoncObjectProperty, appendJsoncRootProperty } from '@salpland/json-source'
+import { appendJsoncObjectProperty } from '@salpland/json-source'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
 import { makeImageData } from '@salpland/asset-source/imageData'
 
@@ -457,7 +457,7 @@ export async function appendAtlasTextureSource(
   let result = source
   if (textureData === undefined) {
     result =
-      appendJsoncRootProperty(result, 'texture_data', {}) ??
+      appendJsoncObjectProperty(result, '', 'texture_data', {}) ??
       (() => {
         throw new Error('Could not add texture_data to the atlas JSON.')
       })()

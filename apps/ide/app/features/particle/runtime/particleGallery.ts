@@ -7,8 +7,11 @@ import {
   BEDROCK_MODEL_UNITS_PER_BLOCK as BLOCK,
   parseParticleDocument
 } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
-import type { PerspectiveCamera, Scene, WebGLRenderer } from 'three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
+import type { BillboardSurface } from '@salpland/pyrosome/billboards'
+import { frameLoop } from '@salpland/pyrosome/orbit'
+import { openBillboardSurface } from '@salpland/pyrosome/billboards'
+import { ParticleDrawList } from '@salpland/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
 import {
   PARTICLE_SPRITE_LAYOUT,
@@ -30,8 +33,8 @@ const REST_SECONDS = 0.5
 
 type Playing = {
   runtime: ParticleRuntime
-  scene: Scene
-  camera: PerspectiveCamera
+  matrix: Float32Array<ArrayBuffer>
+  list: ParticleDrawList
   /** Seconds one run takes, or `null` when it goes on by itself. */
   length: number | null
   time: number
@@ -67,9 +70,11 @@ function templateSource(template: ParticleStudioTemplate): Record<string, unknow
 export function createParticleGallery(options: { still: boolean }) {
   const examples = new Set<Example>()
   const sprites: { sprite: ParticleStudioSprite; bytes: Promise<Uint8Array> }[] = []
-  let renderer: WebGLRenderer | null = null
+  let renderer: BillboardSurface | null = null
+  let starting = false
+  let failures = 0
   let disposed = false
-  let raf = 0
+  const frames = frameLoop((_seconds, now) => frame(now))
   let last = 0
 
   const observer =
@@ -92,8 +97,11 @@ export function createParticleGallery(options: { still: boolean }) {
     example.state = 'loading'
     let runtime: ParticleRuntime | null = null
     try {
-      const three = await import('three')
-      const particles = await import('@salpland/particle-renderer/three')
+      const [three, particles] = await Promise.all([
+        import('~/shared/preview/scenePrimitives'),
+        import('@salpland/particle-renderer')
+      ])
+      if (disposed || !examples.has(example)) return
       const { template } = example
       const document = { path: template.value, source: templateSource(template) }
       const config = parseParticleDocument(document)
@@ -115,9 +123,7 @@ export function createParticleGallery(options: { still: boolean }) {
         ...run.runtime,
         assets: { resolveTexture: async () => ({ bytes: await spriteBytes(template.sprite) }) }
       })
-      const scene = new three.Scene()
       const anchor = new three.Group()
-      scene.add(new three.AmbientLight(0xffffff), anchor, runtime.renderRoot)
       const camera = new three.PerspectiveCamera(
         35,
         EXAMPLE_SIZE.width / EXAMPLE_SIZE.height,
@@ -149,8 +155,11 @@ export function createParticleGallery(options: { still: boolean }) {
       if (disposed || !examples.has(example)) return runtime.dispose()
       example.state = {
         runtime,
-        scene,
-        camera,
+        matrix: new Float32Array(
+          new three.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+            .elements
+        ),
+        list: new ParticleDrawList(),
         length: looping ? null : ends + REST_SECONDS,
         time
       }
@@ -166,16 +175,14 @@ export function createParticleGallery(options: { still: boolean }) {
   function draw(example: Example, playing: Playing) {
     const context = example.canvas.getContext('2d')
     if (!renderer || !context) return
-    renderer.render(playing.scene, playing.camera)
+    playing.list.render(renderer, playing.runtime, playing.matrix)
     const { width, height } = EXAMPLE_SIZE
     context.clearRect(0, 0, width, height)
-    context.drawImage(renderer.domElement, 0, 0, width, height)
+    context.drawImage(renderer.canvas, 0, 0, width, height)
     example.onDrawn()
   }
 
   function frame(now: number) {
-    raf = 0
-    if (disposed) return
     if (now - last >= FRAME_MS - 1) {
       const delta = Math.min(0.1, last ? (now - last) / 1000 : 0)
       last = now
@@ -193,31 +200,54 @@ export function createParticleGallery(options: { still: boolean }) {
         }
       }
     }
-    schedule()
+    return plays()
+  }
+
+  /** Whether an example on screen has to load or moves. */
+  function plays() {
+    if (renderer)
+      for (const { visible, state } of examples)
+        if (visible && (state === null || (typeof state === 'object' && !options.still)))
+          return true
+    last = 0
+    return false
   }
 
   function schedule() {
-    if (disposed || raf) return
-    const wanted = [...examples].some(
-      ({ visible, state }) =>
-        visible && (state === null || (typeof state === 'object' && !options.still))
-    )
-    if (wanted) raf = requestAnimationFrame(frame)
-    else last = 0
+    if (plays()) frames.request()
+  }
+
+  function lost() {
+    if (disposed) return
+    frames.rest()
+    for (const { state } of examples) if (state && typeof state === 'object') state.list.dispose()
+    renderer?.dispose()
+    renderer = null
+    if (++failures <= 2) void start()
   }
 
   async function start() {
-    const three = await import('three')
-    if (disposed || renderer) return
+    if (starting || disposed || renderer) return
+    starting = true
+    const { width, height } = EXAMPLE_SIZE
     try {
-      renderer = new three.WebGLRenderer({ antialias: true, alpha: true })
-      renderer.setPixelRatio(1)
-      renderer.setSize(EXAMPLE_SIZE.width, EXAMPLE_SIZE.height, false)
+      renderer = await openBillboardSurface(width, height, lost, undefined, failures > 0)
+      if (disposed) {
+        renderer?.dispose()
+        renderer = null
+        return
+      }
+      if (options.still)
+        for (const example of examples) {
+          if (example.state && typeof example.state === 'object') draw(example, example.state)
+        }
+      schedule()
     } catch {
+      renderer?.dispose()
       renderer = null
-      return
+    } finally {
+      starting = false
     }
-    schedule()
   }
 
   return {
@@ -234,18 +264,23 @@ export function createParticleGallery(options: { still: boolean }) {
       return () => {
         examples.delete(example)
         observer?.unobserve(canvas)
-        if (example.state && typeof example.state === 'object') example.state.runtime.dispose()
+        if (example.state && typeof example.state === 'object') {
+          example.state.list.dispose()
+          example.state.runtime.dispose()
+        }
       }
     },
     dispose() {
       disposed = true
-      if (raf) cancelAnimationFrame(raf)
+      frames.dispose()
       observer?.disconnect()
       for (const { state } of examples)
-        if (state && typeof state === 'object') state.runtime.dispose()
+        if (state && typeof state === 'object') {
+          state.list.dispose()
+          state.runtime.dispose()
+        }
       examples.clear()
       renderer?.dispose()
-      renderer?.forceContextLoss()
       renderer = null
     }
   }

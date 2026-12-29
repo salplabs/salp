@@ -23,11 +23,11 @@ pub unsafe extern "C" fn release(pointer: *mut u8, length: usize) {
 pub unsafe extern "C" fn compile(pointer: *const u8, length: usize) -> *mut u8 {
     let source = std::str::from_utf8(std::slice::from_raw_parts(pointer, length));
     let result = source
-        .map_err(|error| error.to_string())
-        .and_then(salp_molang::program::compile_preview);
+        .ok()
+        .and_then(|text| salp_molang::program::compile_for_js(text).ok());
     let bytes = match result {
-        Ok(program) => program.into_bytes(),
-        Err(_) => b"null".to_vec(),
+        Some(program) => program.into_bytes(),
+        None => b"null".to_vec(),
     };
     let mut output = Vec::with_capacity(bytes.len() + 4);
     output.extend_from_slice(&(bytes.len() as u32).to_le_bytes());

@@ -1,14 +1,15 @@
-import { DataTexture, MeshBasicMaterial } from 'three'
+import { rgba } from './fixtures/rgba'
+import { MeshBasicMaterial } from '@salpland/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Model } from './Model'
-import { BedrockModelInstance } from './three/BedrockModelInstance'
+import { BedrockModelInstance } from './scene/BedrockModelInstance'
 import type { IGeoSchema } from './Schema/Model'
 
 class PreviewModel extends Model {
   protected override async loadTexture() {
     const pixels = new Uint8Array(64 * 64 * 4).fill(255)
     for (let y = 0; y < 64; y++) for (let x = 0; x < 16; x++) pixels[(y * 64 + x) * 4 + 3] = 128
-    return new DataTexture(pixels, 64, 64)
+    return rgba(64, 64, pixels)
   }
 }
 function fixture(): IGeoSchema {
@@ -92,6 +93,26 @@ async function expectFresh(model: PreviewModel, source: IGeoSchema) {
 }
 
 describe('preview material dirty projections', () => {
+  it('keeps compiler indices intact when a UV edit first exposes translucent pixels', async () => {
+    const source = fixture()
+    source.bones = source.bones!.slice(0, 1)
+    const bone = source.bones[0]!
+    bone.cubes = bone.cubes!.slice(0, 2)
+    bone.cubes[0]!.uv = [40, 40]
+    const model = new PreviewModel(source, 'memory.png')
+    await model.create()
+    const original = model.getCompiledGeometry()!.indices
+    const saved = original.slice()
+    const mesh = model.getRenderMeshes()[0]!
+    expect(mesh.geometry.index!.array).toBe(original)
+    bone.cubes[0]!.uv = [0, 0]
+    model.updateGeometry(source, [{ kind: 'cube-uv', bone: 'root', cube: 0 }])
+    expect(mesh.geometry.index!.array).not.toBe(original)
+    expect(original).toEqual(saved)
+    await expectFresh(model, source)
+    model.dispose()
+  })
+
   it('checks the displayed material before painting a direction-specific face', async () => {
     const model = new PreviewModel(
       {
@@ -271,7 +292,7 @@ describe('preview material dirty projections', () => {
     (
       model.getDrawRanges().find(range => range.key.split('\0')[1] === name)!
         .material as MeshBasicMaterial
-    ).map as DataTexture
+    ).map as unknown as ReturnType<typeof rgba> & { name: string }
 
   it('restores a separate material after temporarily selecting its file as the base', async () => {
     const model = new PreviewModel(fixture(), 'memory.png', {
@@ -286,12 +307,12 @@ describe('preview material dirty projections', () => {
   })
 
   it('discards an earlier texture decode after selecting a named material', async () => {
-    const slow = Promise.withResolvers<DataTexture>()
+    const slow = Promise.withResolvers<ReturnType<typeof rgba>>()
     class AsyncModel extends Model {
       protected override async loadTexture(url: string) {
         if (url === 'slow.png') return slow.promise
-        const texture = new DataTexture()
-        texture.name = url
+        const texture = rgba(1, 1)
+        Object.assign(texture, { name: url })
         return texture
       }
     }
@@ -299,8 +320,8 @@ describe('preview material dirty projections', () => {
     await model.create()
     const loading = model.setTexture('slow.png')
     await model.setTexture('detail.png')
-    const stale = new DataTexture()
-    const dispose = vi.spyOn(stale, 'dispose')
+    const stale = rgba(1, 1)
+    const dispose = (stale.dispose = vi.fn())
     slow.resolve(stale)
     await loading
     expect(instanceMap(model, 'detail').name).toBe('detail.png')
@@ -423,6 +444,10 @@ describe('preview material dirty projections', () => {
       ])
     model.setTextureImage(image)
     const refresh = vi.spyOn(runtime, 'refreshMaterials')
+    // Replacing a cutout image with another cannot change any alpha bucket.
+    model.setTextureImage({ ...image, data: image.data.slice() } as ImageData)
+    model.setTextureImage(image)
+    expect(refresh).not.toHaveBeenCalled()
     const dab = (x: number, y: number, channel: number, value: number) => {
       image.data[(y * 8 + x) * 4 + channel] = value
       model.setTextureImage(image)

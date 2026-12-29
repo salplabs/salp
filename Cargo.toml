@@ -14,6 +14,11 @@ repository = "https://github.com/salpland/salp"
 rust-version = "1.101"
 
 [workspace.dependencies]
+# Bump these together. Oxfmt shares Oxc's allocator, parser and AST types.
+oxc = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a", default-features = false }
+oxc_formatter = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
+oxc_formatter_core = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
+
 salp_editor_types = { path = "crates/editor_types" }
 salp_host = { path = "crates/host" }
 salp_bundler = { path = "crates/bundler" }

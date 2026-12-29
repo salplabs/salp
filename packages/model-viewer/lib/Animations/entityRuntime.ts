@@ -13,7 +13,7 @@
  * (`takeEnteredStates`) for the host to spawn and play.
  */
 import { Molang, type MolangEnvironment, type MolangProgram } from '@salpland/molang'
-import { RenderControllerRuntime, type RenderFrame } from './renderControllers'
+import { RenderControllerRuntime, type BoneColumns, type RenderFrame } from './renderControllers'
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
@@ -472,7 +472,10 @@ type CompiledTransition = {
   readonly condition: CompiledNumExpr
 }
 
+type ClipSlot = { frame: number; request: ClipRequest }
 type CompiledAnimation = {
+  // Resolve only when active. Constructing a controller runs entry scripts.
+  target?: ControllerRuntime | ClipSlot
   /** The clip or controller, its alias resolved. */
   readonly id: string
   readonly weight: CompiledNumExpr
@@ -571,12 +574,12 @@ class ControllerRuntime {
   private readonly remaps: CompiledRemap[]
   /** The current state's name. */
   current: string
-  private previous: CompiledState | null = null
+  previous: CompiledState | null = null
   private blendDuration = 0
   private blendElapsed = 0
   private blendCurve: CompiledCurve | null = null
   /** The state entered since the last frame, whose clips restart. */
-  private entered = true
+  entered = true
   stateTime = 0
   lastFrame = -1
   pendingRefresh?: EnteredState
@@ -651,17 +654,12 @@ class ControllerRuntime {
     return this.entered
   }
 
-  /** The states drawn now and their weights: the current one, and the one fading out. */
-  weights(): { state: CompiledState; weight: number; entered: boolean }[] {
-    if (this.previous === null) return [{ state: this.state, weight: 1, entered: this.entered }]
+  get outgoingWeight() {
+    if (!this.previous) return 0
     const outgoing = this.blendCurve
       ? sampleCompiledCurve(this.blendCurve, this.blendElapsed)
       : 1 - this.blendElapsed / this.blendDuration
-    const fade = Math.min(1, Math.max(0, outgoing))
-    return [
-      { state: this.state, weight: 1 - fade, entered: this.entered },
-      { state: this.previous, weight: fade, entered: false }
-    ]
+    return Math.min(1, Math.max(0, outgoing))
   }
 
   /**
@@ -721,7 +719,19 @@ export class EntityRuntime {
   private frame = 0
   /** The controller whose transitions are being evaluated, for its queries. */
   private evaluating: ControllerRuntime | null = null
-  private requests: ClipRequest[] = []
+  private readonly requests: ClipRequest[] = []
+  private readonly slots = new Map<string, ClipSlot>()
+  /** Bind once per clip. Aliases and multiple controllers add into the same slot. */
+  clipSlot(id: string): ClipSlot {
+    let slot = this.slots.get(id)
+    if (!slot)
+      this.slots.set(id, (slot = { frame: -1, request: { id, weight: 0, restart: false } }))
+    return slot
+  }
+
+  activeRequest(slot: ClipSlot) {
+    return slot.frame === this.frame ? slot.request : undefined
+  }
   private renderer: RenderControllerRuntime | null = null
   private readonly traceFrames: TraceFrame[] = []
   private readonly definition: EntityDefinition
@@ -733,7 +743,8 @@ export class EntityRuntime {
   constructor(
     definition: EntityDefinition,
     scenario: EntityScenario = {},
-    private readonly clipStatus: (id: string) => ClipStatus | undefined = () => undefined
+    private readonly clipStatus: (id: string) => ClipStatus | undefined = () => undefined,
+    private readonly recordHistory = true
   ) {
     this.definition = definition
     this.description = isObject(definition.description) ? definition.description : {}
@@ -796,12 +807,19 @@ export class EntityRuntime {
    * a texture and a scenario's `is_baby` hides a part.
    */
   render(bones: readonly string[]): RenderFrame {
-    this.renderer ??= new RenderControllerRuntime(
+    return this.renderControllersForDraw().frame(bones)
+  }
+
+  draw(columns: BoneColumns) {
+    return this.renderControllersForDraw().draw(columns)
+  }
+
+  private renderControllersForDraw() {
+    return (this.renderer ??= new RenderControllerRuntime(
       this.description,
       this.definition.renderControllers ?? {},
       this.environment
-    )
-    return this.renderer.frame(bones)
+    ))
   }
 
   /**
@@ -843,7 +861,11 @@ export class EntityRuntime {
     return this.timedActivation || this.scripts.hasPreAnimation || this.mayTransition
   }
 
-  /** Recorded frames, oldest first, covering about the last ten seconds of play. */
+  get time() {
+    return this.lifeTime
+  }
+
+  /** Recorded frames, oldest first. Playback-only hosts omit snapshots. */
   get trace(): readonly TraceFrame[] {
     return this.traceFrames
   }
@@ -956,7 +978,7 @@ export class EntityRuntime {
   /**
    * One frame: `pre_animation`, then the `animate` list (or a 1.8.0 entity's
    * `animation_controllers`) with controllers stepping by `delta` seconds.
-   * Returns the clips to sample this frame and their weights.
+   * Returns borrowed requests valid until the next tick.
    */
   tick(delta: number): ClipRequest[] {
     this.frame++
@@ -965,57 +987,69 @@ export class EntityRuntime {
     this.lifeTime += this.deltaTime
     for (const key in this.temp) delete this.temp[key]
     this.scripts.frame()
-    const totals = new Map<string, ClipRequest>()
-    const add = (id: string, weight: number, restart: boolean) => {
-      const entry = totals.get(id)
-      if (entry) {
-        entry.weight += weight
-        entry.restart ||= restart
-      } else totals.set(id, { id, weight, restart })
-    }
-    const visit = (
-      entry: CompiledAnimation,
-      parentWeight: number,
-      restart: boolean,
-      depth: number
-    ) => {
-      const { id } = entry
-      const condition = runCompiled(entry.weight, this.environment)
-      // Check both active and delayed clips and controllers. Numeric scenario
-      // values wait for host updates, while clocks and tracks are functions.
-      if (!this.timedActivation) {
-        this.timedActivation = entry.dynamic
-        for (const query of entry.queries)
-          if (typeof this.query[query] === 'function') {
-            this.timedActivation = true
-            break
-          }
-      }
-      if (condition <= 0) return
-      const weight = parentWeight * condition
-      // A clip fading in from nothing still restarts on the frame its state is entered.
-      if ((weight <= 0 && !restart) || depth > MAX_DEPTH) return
-      const data = this.controllerData.get(id)
-      if (!data) return add(id, weight, restart)
-      const controller = this.controller(id, data)
-      // Multiple parents contribute weight, but share one controller clock and transition.
-      if (controller.remapVariables()) this.timedActivation = true
-      if (controller.lastFrame !== this.frame) {
-        this.evaluating = controller
-        // Entry or exit scripts may have changed a condition already evaluated
-        // earlier in this frame. Give that path one more frame to observe it.
-        if (controller.step(this.deltaTime, this.frame)) this.timedActivation = true
-        this.evaluating = null
-        if (controller.pendingRefresh) this.resumedParticles = true
-      }
-      for (const { state, weight: stateWeight, entered } of controller.weights())
-        for (const child of state.animations)
-          visit(child, weight * stateWeight, restart || entered, depth + 1)
-    }
-    for (const entry of this.startedEntries) visit(entry, 1, false, 0)
-    this.requests = [...totals.values()]
-    if (delta > 0) this.record()
+    this.requests.length = 0
+    for (const entry of this.startedEntries) this.visit(entry, 1, false, 0)
+    if (delta > 0 && this.recordHistory) this.record()
     return this.requests
+  }
+
+  private visit(
+    entry: CompiledAnimation,
+    parentWeight: number,
+    restart: boolean,
+    depth: number
+  ): void {
+    const { id } = entry
+    const condition = runCompiled(entry.weight, this.environment)
+    // Check both active and delayed clips and controllers. Numeric scenario
+    // values wait for host updates, while clocks and tracks are functions.
+    if (!this.timedActivation) {
+      this.timedActivation = entry.dynamic
+      for (const query of entry.queries)
+        if (typeof this.query[query] === 'function') {
+          this.timedActivation = true
+          break
+        }
+    }
+    if (condition <= 0) return
+    const weight = parentWeight * condition
+    // A clip fading in from nothing still restarts on the frame its state is entered.
+    if ((weight <= 0 && !restart) || depth > MAX_DEPTH) return
+    let target = entry.target
+    if (!target) {
+      const data = this.controllerData.get(id)
+      entry.target = target = data ? this.controller(id, data) : this.clipSlot(id)
+    }
+    if ('request' in target) {
+      const request = target.request
+      if (target.frame === this.frame) {
+        request.weight += weight
+        request.restart ||= restart
+      } else {
+        target.frame = this.frame
+        request.weight = weight
+        request.restart = restart
+        this.requests.push(request)
+      }
+      return
+    }
+    const controller = target
+    // Multiple parents contribute weight, but share one controller clock and transition.
+    if (controller.remapVariables()) this.timedActivation = true
+    if (controller.lastFrame !== this.frame) {
+      this.evaluating = controller
+      // Entry or exit scripts may have changed a condition already evaluated
+      // earlier in this frame. Give that path one more frame to observe it.
+      if (controller.step(this.deltaTime, this.frame)) this.timedActivation = true
+      this.evaluating = null
+      if (controller.pendingRefresh) this.resumedParticles = true
+    }
+    const fade = controller.outgoingWeight
+    for (const child of controller.state.animations)
+      this.visit(child, weight * (1 - fade), restart || controller.entered, depth + 1)
+    if (controller.previous)
+      for (const child of controller.previous.animations)
+        this.visit(child, weight * fade, restart, depth + 1)
   }
 
   private controller(id: string, data: Json): ControllerRuntime {

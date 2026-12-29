@@ -399,3 +399,73 @@ describe('the GPU', () => {
     expect(drawWithGpu).toHaveBeenCalledTimes(2)
   })
 })
+
+it('enables reading before focus and keeps the GPU preference for later', () => {
+  const stop = vi.fn()
+  drawWithGpu.mockReturnValue(stop)
+  try {
+    updatePreference('editorScreenReader', true)
+    openEditor()
+    openEditor()
+    expect(drawWithGpu).not.toHaveBeenCalled()
+    updatePreference('editorScreenReader', false)
+    expect(drawWithGpu).toHaveBeenCalledTimes(2)
+    updatePreference('editorScreenReader', true)
+    expect(stop).toHaveBeenCalledTimes(2)
+  } finally {
+    resetPreference('editorScreenReader')
+  }
+})
+
+it('runs the insert-line shortcuts with no asynchronous load', () => {
+  const shown = openEditor({ modelValue: 'one' })
+  shown.press('Enter', { ctrlKey: true })
+  expect(shown.text()).toBe('one\n')
+  shown.select(0)
+  shown.press('Enter', { ctrlKey: true, shiftKey: true })
+  expect(shown.text()).toBe('\none\n')
+})
+
+it('restores nested folds only for the same live tab and text', () => {
+  const resource = openFile('fold.json', '{\n[\n1\n]\n}')
+  const tab = { saved: () => ({}), connect: () => () => {} }
+  const options = { document: () => resource, viewState: () => tab }
+  const first = openEditor({}, options)
+  first.editor.view.fold(1, 1)
+  first.editor.view.fold(0, 3)
+  first.host.dispose()
+  const second = openEditor({}, options)
+  expect(second.editor.view.layout.hiddenBelow(0)).toBe(3)
+  second.editor.view.toggleFold(0)
+  expect(second.editor.view.layout.hiddenBelow(1)).toBe(1)
+  second.host.dispose()
+  const other = openEditor({}, { document: () => resource })
+  other.insert(0, ' ')
+  expect(openEditor({}, options).editor.view.layout.isFolded).toBe(false)
+})
+
+it('colors an already open file on local discovery and keeps its edits without a server', async () => {
+  const { setEditorLanguages } = await import('../../extensions/languages')
+  const { editor, insert, text, press } = openEditor({
+    filePath: 'sky.glsl',
+    modelValue: 'uniform vec3 sky;'
+  })
+  insert(0, ' ')
+  try {
+    setEditorLanguages([
+      {
+        id: 'shader',
+        extensions: ['.glsl'],
+        lexer: { keywords: 'uniform', types: 'vec3', brackets: '{}' }
+      }
+    ])
+    editor.view.flush()
+    expect(editor.document.language.name).toBe('shader')
+    expect(editor.view.rows.all[0]?.element.outerHTML).toContain('keyword')
+    press('z', { ctrlKey: true })
+    expect(text()).toBe('uniform vec3 sky;')
+  } finally {
+    setEditorLanguages([])
+  }
+  expect(editor.document.language.name).toBe('Plain text')
+})
