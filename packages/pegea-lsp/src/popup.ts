@@ -8,24 +8,14 @@ const CSS_TEXT = `
   box-shadow:0 8px 24px #0003;font:12px/18px system-ui,sans-serif;contain:layout style
 }
 .salp-popup[hidden]{display:none}
-.salp-popup-text{padding:8px 12px;max-height:320px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
-.salp-popup-text+.salp-popup-text{border-top:1px solid var(--salp-popup-border,light-dark(#e7e5e4,#44403c))}
+.salp-popup-text,.salp-popup-host{padding:8px 12px;max-height:320px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+:is(.salp-popup-text,.salp-popup-host)+:is(.salp-popup-text,.salp-popup-host){border-top:1px solid var(--salp-popup-border,light-dark(#e7e5e4,#44403c))}
 .salp-popup-text p{margin:0 0 6px}.salp-popup-text p:last-child{margin:0}
 .salp-popup-text code,.salp-popup-text pre{font:12px/18px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace}
 .salp-popup-text pre{margin:0 0 6px;white-space:pre-wrap}
 .salp-popup-text button{all:unset;cursor:pointer;color:var(--salp-popup-link,light-dark(#1d4ed8,#93c5fd))}
 .salp-popup-text button:focus-visible{outline:1px solid}
 .salp-hover::before{content:'';position:absolute;inset:-6px 0;z-index:-1}
-.salp-popup-problem{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;row-gap:4px}
-.salp-popup-problem>*{grid-column:2}
-.salp-popup-problem>svg{grid-column:1;width:16px;height:18px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
-.salp-popup-problem>p{margin:0}
-.salp-popup-problem code{padding:1px 4px;border-radius:4px;background:color-mix(in srgb,currentColor 9%,transparent);font-size:11px}
-.salp-popup-help,.salp-popup-source{color:var(--salp-popup-faded,light-dark(#78716c,#a8a29e))}
-.salp-popup-footer{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
-.salp-popup-footer button{font-weight:500}
-.salp-popup-footer button:hover{text-decoration:underline}
-.salp-popup-source{font-size:11px;margin-left:auto}
 .salp-list{position:relative;width:min(420px,96vw);max-height:272px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
 .salp-list-row{
   position:absolute;left:4px;right:4px;top:0;height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;box-sizing:border-box;
@@ -40,9 +30,14 @@ const CSS_TEXT = `
 `
 const GAP = 4
 
+/** Mount interactive content only once the answer is current. Return its cleanup, or null to skip it. */
+export type PopupMount = (element: HTMLElement, hide: () => void) => (() => void) | null
+export type PopupPart = HTMLElement | PopupMount
+
 /** An element next to a position in the text. It follows when the text scrolls. */
 export class Popup {
   readonly element = document.createElement('div')
+  private cleanups?: (() => void)[]
   private position = -1
   private above = false
   private hasChanged = true
@@ -61,7 +56,8 @@ export class Popup {
     this.element.hidden = true
     // A click must not take the focus away from the text.
     this.element.addEventListener('mousedown', event => {
-      if (!(event.target as Element).closest('.salp-popup-text')) event.preventDefault()
+      if (!(event.target as Element).closest('.salp-popup-text,.salp-popup-host'))
+        event.preventDefault()
     })
     this.unsubscribe = view.onRendered(() => this.place())
   }
@@ -82,13 +78,54 @@ export class Popup {
     this.view.requestRender()
   }
 
+  /** Owns the contents of a hover or signature until replacement or dismissal. */
+  showParts(position: number, parts: readonly PopupPart[]): void {
+    this.clearParts()
+    const cleanups: (() => void)[] = []
+    this.cleanups = cleanups
+    const hide = () => {
+      if (this.cleanups === cleanups) this.hide()
+    }
+    try {
+      for (const part of parts) {
+        if (typeof part === 'function') {
+          const element = document.createElement('div')
+          element.className = 'salp-popup-host'
+          const cleanup = part(element, hide)
+          if (this.cleanups !== cleanups) return cleanup?.()
+          if (!cleanup) continue
+          cleanups.push(cleanup)
+          this.element.append(element)
+        } else {
+          part.classList.add('salp-popup-text')
+          this.element.append(part)
+        }
+      }
+      if (this.element.childElementCount) this.show(position, true)
+      else this.hide()
+    } catch (error) {
+      this.hide()
+      throw error
+    }
+  }
+
+  private clearParts(): void {
+    if (!this.cleanups) return
+    const cleanups = this.cleanups
+    this.cleanups = undefined
+    for (const cleanup of cleanups) cleanup()
+    this.element.replaceChildren()
+  }
+
   hide(): void {
+    this.clearParts()
     if (!this.isShown) return
     this.position = -1
     this.element.hidden = true
   }
 
   dispose(): void {
+    this.hide()
     this.unsubscribe()
     this.element.remove()
   }

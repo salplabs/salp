@@ -3,6 +3,7 @@ import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { OpenDocument } from './documents'
 import { Popup } from './popup'
+import type { PopupRenderers } from './details'
 import { positionOf } from './positions'
 
 const TRIGGER_CHARACTER = 2
@@ -18,13 +19,15 @@ export class SignatureHelp {
   private timer: ReturnType<typeof setTimeout> | undefined
   private shown: lsp.SignatureHelp | null = null
   private active = 0
+  private revision = 0
   private readonly unsubscribe: () => void
 
   constructor(
     private readonly view: EditorView,
     private readonly file: OpenDocument,
     private readonly connection: LspConnection,
-    private readonly renderMarkup: (content: string | lsp.MarkupContent) => Promise<HTMLElement>
+    private readonly renderMarkup: (content: string | lsp.MarkupContent) => Promise<HTMLElement>,
+    private readonly renderSignature?: PopupRenderers['renderSignature']
   ) {
     this.popup = new Popup(view, 'salp-signature')
     this.unsubscribe = view.model.subscribe(this.updated)
@@ -42,10 +45,9 @@ export class SignatureHelp {
 
   /** Returns whether there was something to close. */
   close(): boolean {
-    clearTimeout(this.timer)
-    this.call?.cancel()
+    this.cancelPending()
     const wasShown = !!this.shown
-    this.call = this.shown = null
+    this.shown = null
     this.popup.hide()
     return wasShown
   }
@@ -76,22 +78,29 @@ export class SignatureHelp {
     return true
   }
 
-  private readonly updated = (_: Update): void => {
-    if (!this.shown) return
+  /** Invalidate both the server answer and any documentation still being rendered. */
+  private cancelPending(): void {
+    this.revision++
     clearTimeout(this.timer)
+    this.timer = undefined
+    this.call?.cancel()
+    this.call = null
+  }
+
+  private readonly updated = (_: Update): void => {
+    if (!this.shown && !this.call && this.timer === undefined) return
+    this.cancelPending()
     this.timer = setTimeout(() => {
-      if (this.shown)
-        this.ask({
-          triggerKind: CONTENT_CHANGE,
-          isRetrigger: true,
-          activeSignatureHelp: this.shown
-        })
+      this.ask({
+        triggerKind: CONTENT_CHANGE,
+        isRetrigger: !!this.shown,
+        activeSignatureHelp: this.shown ?? undefined
+      })
     }, DELAY)
   }
 
   private ask(context: lsp.SignatureHelpContext): void {
-    clearTimeout(this.timer)
-    this.call?.cancel()
+    this.cancelPending()
     const { text, selection } = this.view.model
     const { head } = mainRange(selection)
     const call = this.connection.request('textDocument/signatureHelp', {
@@ -106,38 +115,37 @@ export class SignatureHelp {
       if (!answer?.signatures.length) return this.close()
       const keepsActive = this.shown && context.triggerKind === CONTENT_CHANGE
       if (!keepsActive || this.active >= answer.signatures.length)
-        this.active = Math.min(answer.activeSignature ?? 0, answer.signatures.length - 1)
+        this.active = Math.max(
+          0,
+          Math.min(answer.activeSignature ?? 0, answer.signatures.length - 1)
+        )
       this.shown = answer
       void this.render()
     })
   }
 
   private async render(): Promise<void> {
-    const { shown, active } = this
-    const signature = shown!.signatures[active]!
-    const parameter =
-      signature.parameters?.[signature.activeParameter ?? shown!.activeParameter ?? 0]
-    const element = document.createElement('div')
-    const code = document.createElement('code')
-    const { label } = signature
-    const range =
-      typeof parameter?.label === 'string'
-        ? [label.indexOf(parameter.label), label.indexOf(parameter.label) + parameter.label.length]
-        : parameter?.label
-    if (range && range[0]! >= 0) {
-      const strong = document.createElement('strong')
-      strong.textContent = label.slice(range[0], range[1])
-      code.append(label.slice(0, range[0]), strong, label.slice(range[1]))
-    } else code.textContent = label
-    element.append(code)
-    const count = shown!.signatures.length
-    if (count > 1) element.prepend(`${active + 1}/${count} `)
+    const revision = ++this.revision
+    const { active, renderSignature } = this
+    const { signatures, activeParameter } = this.shown!
+    const signature = signatures[active]!
+    const parameter = signature.parameters?.[signature.activeParameter ?? activeParameter ?? 0]
     const documentation = parameter?.documentation ?? signature.documentation
-    const parts: HTMLElement[] = [element]
-    if (documentation) parts.push(await this.renderMarkup(documentation))
-    if (this.shown !== shown || this.active !== active) return
-    for (const part of parts) part.classList.add('salp-popup-text')
-    this.popup.element.replaceChildren(...parts)
-    this.popup.show(mainRange(this.view.model.selection).head, true)
+    const [{ signatureHeader }, docs] = await Promise.all([
+      import('./details'),
+      documentation && this.renderMarkup(documentation)
+    ])
+    if (revision !== this.revision) return
+    const header = signatureHeader(
+      signature.label,
+      parameter?.label,
+      active,
+      signatures.length,
+      renderSignature
+    )
+    this.popup.showParts(
+      mainRange(this.view.model.selection).head,
+      docs ? [header, docs] : [header]
+    )
   }
 }

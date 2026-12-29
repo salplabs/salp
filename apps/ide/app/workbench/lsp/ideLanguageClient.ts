@@ -10,6 +10,7 @@ import {
   contributedLanguage,
   type ContributedLanguage
 } from '../../extensions/languages'
+import { renderProblem, renderSignature } from '../../../solid/editor/EditorPopups'
 import { isSalpLspLanguage, lspLanguageIdFromPath } from '../codeEditor/editorLanguage'
 import { coloredCode } from '../codeEditor/languages'
 import { SCRATCH_DOCUMENT } from './scratchDocuments'
@@ -86,6 +87,8 @@ export class IdeLanguageClient extends LanguageClient {
       },
       {
         ...DOCUMENTATION_HOST,
+        renderProblem,
+        renderSignature,
         openFile: (uri, position) => this.openFile(uri, position),
         openLink: target => this.openFile(target),
         triggers: id => contributedLanguage(id, this.languages)?.completionTriggers?.join('') ?? '',

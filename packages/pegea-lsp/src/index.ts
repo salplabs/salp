@@ -19,5 +19,6 @@ export {
 } from './documentation'
 export { changesFrom, type FileCommands, type FormatOptions, type Rename } from './edits'
 export { Hover, sectionHover, type HoverSection, type HoverSource } from './hover'
-export { Popup } from './popup'
+export { Popup, type PopupMount, type PopupPart } from './popup'
+export type { PopupRenderers, ProblemDetails, SignatureDetails } from './details'
 export type { Requests } from './protocol'
