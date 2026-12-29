@@ -103,6 +103,29 @@ const originWrites = (calls: Call[]) =>
     .map(([, args]) => args)
 
 describe('voxel terrain', () => {
+  it('retains the range for a same-size edit and invalidates changed visibility', () => {
+    const { terrain, calls, draw } = setup()
+    const input = {
+      origin: { x: 0, y: 0, z: 0 },
+      quads: quads(6),
+      solid: 6,
+      cutout: 0,
+      bounds: [0, 0, -10, 1, 1, -9] as const
+    }
+    terrain.set('a', input)
+    const draws = () => draw().filter(([name]) => name === 'multiDrawElements')
+    const before = draws()
+    expect(before).toHaveLength(1)
+    calls.length = 0
+    terrain.set('a', { ...input, quads: quads(6) })
+    expect(uploads(calls)).toEqual([[0, 0, 6, 1]])
+    expect(draws()).toEqual(before)
+    terrain.set('a', { ...input, solid: 3, cutout: 3 })
+    expect(draws()).toHaveLength(2)
+    terrain.set('a', { ...input, bounds: [0, 0, 9, 1, 1, 10] })
+    expect(draws()).toHaveLength(0)
+  })
+
   it('uploads a section range as partial and whole texture rows', () => {
     const { terrain, calls } = setup()
     terrain.set('a', {

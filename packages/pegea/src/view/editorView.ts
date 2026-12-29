@@ -130,9 +130,9 @@ export class EditorView {
 
   private readonly gutter: HTMLElement
   private readonly numbers: LineNumbers
-  private readonly underLayer: HTMLElement
-  private readonly overLayer: HTMLElement
-  private readonly caretLayer: HTMLElement
+  readonly #underLayer: HTMLElement
+  readonly #overLayer: HTMLElement
+  readonly #caretLayer: HTMLElement
   private readonly layers: HTMLElement[] = []
   /** @internal */
   readonly rows: Rows
@@ -224,13 +224,13 @@ export class EditorView {
     this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
     this.canvas = element('salp-code-canvas', this.dom)
-    this.underLayer = this.createLayer()
+    this.#underLayer = this.createLayer()
     this.gutter = element('salp-code-gutter', this.canvas)
     this.gutter.setAttribute('aria-hidden', 'true')
     this.numbers = new LineNumbers(this.gutter)
     this.content = element('salp-code-content', this.canvas)
-    this.overLayer = this.createLayer()
-    this.caretLayer = this.createLayer()
+    this.#overLayer = this.createLayer()
+    this.#caretLayer = this.createLayer()
     this.blockLayer = this.createLayer()
     this.blockLayer.className = 'salp-code-blocks'
     this.blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
@@ -251,11 +251,11 @@ export class EditorView {
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
-      if (!this.gutterPartAt(event.clientX)) return this.hoverGutter(-1)
+      if (!this.gutterPartAt(event.clientX)) return this.#hoverGutter(-1)
       const y = event.clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
-      this.hoverGutter(this.layout.lineAt(y))
+      this.#hoverGutter(this.layout.lineAt(y))
     })
-    this.canvas.addEventListener('pointerleave', () => this.hoverGutter(-1))
+    this.canvas.addEventListener('pointerleave', () => this.#hoverGutter(-1))
     this.#resizeObserver.observe(this.dom)
     this.measure()
   }
@@ -300,7 +300,7 @@ export class EditorView {
     this.requestRender()
   }
 
-  private hoverGutter(line: number): void {
+  #hoverGutter(line: number): void {
     const { hoveredLine } = this
     if (line === hoveredLine) return
     this.hoveredLine = line
@@ -357,7 +357,9 @@ export class EditorView {
     const dom = new SpanPainter(!this.nativeSelection)
     this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
+    clock.cancelAnimationFrame(this.#caretFrame)
     clearTimeout(this.#blinkTimer)
+    this.#blinkTimer = 0
     for (const row of this.rows.all) row.gap = row.left = NaN
     this.#configureSurface()
     // Waiting for the next frame would show an empty one, unless there was none yet.
@@ -375,9 +377,9 @@ export class EditorView {
       layer.replaceChildren()
       return this.surface?.createBoxes() ?? new Shapes(layer)
     }
-    this.under = create(this.underLayer)
-    this.over = create(this.overLayer)
-    this.carets = create(this.caretLayer)
+    this.under = create(this.#underLayer)
+    this.over = create(this.#overLayer)
+    this.carets = create(this.#caretLayer)
     this.icons = create(this.gutter)
   }
 
@@ -392,6 +394,7 @@ export class EditorView {
     clock.cancelAnimationFrame(this.frame)
     clearTimeout(this.idle)
     clearTimeout(this.#ahead)
+    clock.cancelAnimationFrame(this.#caretFrame)
     clearTimeout(this.#blinkTimer)
     for (const cleanup of this.#documentCleanups) cleanup()
     for (const cleanup of this.#cleanups) cleanup()
@@ -567,7 +570,7 @@ export class EditorView {
   }
 
   readonly requestRender = (): void => {
-    if (!this.#isDisposed) this.frame ||= clock.requestAnimationFrame(this.#render)
+    if (!this.#isDisposed) this.frame ||= clock.requestAnimationFrame(this.#render, -1)
   }
 
   /** The first visible line, and how many pixels of it are scrolled away. */
@@ -1730,11 +1733,20 @@ export class EditorView {
   #blink(): void {
     this.#showCaret(this.input.focused)
     this.#caretShownAt = performance.now()
-    this.#blinkTimer ||= window.setTimeout(this.#blinkAgain, CARET_BLINK_MS)
+    this.#blinkTimer ||= window.setTimeout(this.#wakeCaret, CARET_BLINK_MS)
+  }
+
+  #caretFrame = 0
+  // Leave the timer marked active until the callback runs. Typing in
+  // between only resets the deadline and does not enqueue a second blink.
+  readonly #wakeCaret = () => {
+    if (this.surface) this.#caretFrame = clock.requestAnimationFrame(this.#blinkAgain)
+    else this.#blinkAgain()
   }
 
   /** Keys come faster than this, so they do not start a timer each. */
   readonly #blinkAgain = (): void => {
+    this.#caretFrame = 0
     this.#blinkTimer = 0
     if (!this.input.focused) return
     const rest = this.#caretShownAt + CARET_BLINK_MS - performance.now()
@@ -1744,14 +1756,14 @@ export class EditorView {
       // Nothing else changed, unless a frame is on its way already.
       if (!this.frame) this.drawSurface()
     }
-    this.#blinkTimer = window.setTimeout(this.#blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
+    this.#blinkTimer = window.setTimeout(this.#wakeCaret, rest > 1 ? rest : CARET_BLINK_MS)
   }
 
   /** An animation in CSS would keep the page busy with every frame. */
   #showCaret(isShown: boolean): void {
     if (isShown === this.#isCaretShown) return
     this.#isCaretShown = isShown
-    this.caretLayer.style.visibility = isShown ? '' : 'hidden'
+    this.#caretLayer.style.visibility = isShown ? '' : 'hidden'
   }
 
   /** Horizontal place of an offset in a row, in front of labels there or `behind` them. */

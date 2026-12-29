@@ -1,9 +1,7 @@
 import type { Vector3 } from '@salpland/pyrosome/spatial'
-import type { ParticleState } from './arena'
 
-/** Sort in numeric columns and gather each particle object once. */
+/** The live prefix of the key column becomes the exact permutation of active indices. */
 export class ParticleRenderOrder {
-  private readonly ordered: ParticleState[] = []
   private distances = new Float64Array(0)
   private keys: Uint16Array | Uint32Array = new Uint16Array(0)
   private scratch = new Uint32Array(0)
@@ -11,17 +9,8 @@ export class ParticleRenderOrder {
 
   // Two stable byte passes group nearby finite distances. Quantization only
   // seeds the order: exact insertion repair below resolves every collision.
-  private seed(active: readonly ParticleState[], low: number, high: number) {
-    const n = active.length
-    if (this.keys.length < n) {
-      this.keys =
-        this.distances.length <= 65536
-          ? new Uint16Array(this.distances.length)
-          : new Uint32Array(this.distances.length)
-      this.scratch = new Uint32Array(this.distances.length)
-      this.counts = new Uint32Array(512)
-    }
-    const { keys, scratch, counts, ordered, distances } = this
+  private seed(n: number, low: number, high: number) {
+    const { keys, scratch, counts, distances } = this
     counts.fill(0)
     const scale = 65535 / (high - low)
     for (let i = 0; i < n; i++) {
@@ -42,7 +31,6 @@ export class ParticleRenderOrder {
     // Carry the high byte with each active index. The low pass frees
     // the key column for the high pass and exact repair.
     for (let i = 0; i < n; i++) scratch[counts[keys[i]! & 255]!++] = i | ((keys[i]! & 0xff00) << 16)
-    ordered.length = n
     const index = keys
     for (let i = 0; i < n; i++) {
       const j = scratch[i]!
@@ -66,62 +54,60 @@ export class ParticleRenderOrder {
         j--
       } while (j > 0 && distances[index[j - 1]!]! < d)
       index[j] = id
-      if ((shifts += i - j) > n * 4) {
-        for (let i = 0; i < n; i++) ordered[i] = active[i]!
-        return ordered.sort(this.compareDistance)
-      }
+      if ((shifts += i - j) > n * 4) return false
     }
-    for (let i = 0; i < n; i++) ordered[i] = active[index[i]!]!
-    return ordered
+    return true
   }
 
-  private readonly compareDistance = (left: ParticleState, right: ParticleState) =>
-    this.distances[right.activeIndex]! - this.distances[left.activeIndex]!
+  private readonly compare = (left: number, right: number) =>
+    this.distances[right]! - this.distances[left]!
 
-  /**
-   * `positions` is the arena's world-position column (three values per slot).
-   * Without it, distances are read through each particle's vector view.
-   */
-  sort(
-    active: readonly ParticleState[],
+  /** Reused until the next sort. Only the first n indices are live. */
+  indices(
+    n: number,
     capacity: number,
     camera: Vector3,
-    positions?: Float64Array
-  ): readonly ParticleState[] {
-    const ordered = this.ordered
-    if (capacity > this.distances.length) {
-      this.distances = new Float64Array(capacity)
+    positions: Float64Array,
+    slots: Uint32Array
+  ) {
+    if (capacity > this.distances.length) this.distances = new Float64Array(capacity)
+    if (this.keys.length < n) {
+      this.keys =
+        this.distances.length <= 65536
+          ? new Uint16Array(this.distances.length)
+          : new Uint32Array(this.distances.length)
     }
     const cameraX = camera.x
     const cameraY = camera.y
     const cameraZ = camera.z
     let low = Infinity,
       high = 0
-    for (let index = 0; index < active.length; index++) {
-      const particle = active[index]!
-      let distance: number
-      if (positions) {
-        // Same operation order as Vector3.distanceToSquared.
-        const offset = particle.slot * 3
-        const dx = positions[offset]! - cameraX
-        const dy = positions[offset + 1]! - cameraY
-        const dz = positions[offset + 2]! - cameraZ
-        distance = dx * dx + dy * dy + dz * dz
-      } else {
-        distance = particle.worldPosition.distanceToSquared(camera)
-      }
+    for (let index = 0; index < n; index++) {
+      const offset = slots[index]! * 3
+      const dx = positions[offset]! - cameraX
+      const dy = positions[offset + 1]! - cameraY
+      const dz = positions[offset + 2]! - cameraZ
+      const distance = dx * dx + dy * dy + dz * dz
       // Use active order for both linear scans, even after arena slot churn.
       this.distances[index] = distance
 
       low = Math.min(distance, low)
       high = Math.max(distance, high)
     }
-    // Skip histogram setup on small batches and never truncate an active index.
-    if (active.length < 256 || active.length > 0x1000000 || !Number.isFinite(high)) {
-      ordered.length = active.length
-      for (let index = 0; index < active.length; index++) ordered[index] = active[index]!
-      return ordered.sort(this.compareDistance)
+    if (n >= 256 && n <= 0x1000000 && Number.isFinite(high)) {
+      if (this.scratch.length < n) {
+        this.scratch = new Uint32Array(capacity)
+        this.counts = new Uint32Array(512)
+      }
+      if (this.seed(n, low, high)) return this.keys
     }
-    return this.seed(active, low, high)
+    const ordered = this.fallback
+    ordered.length = n
+    for (let i = 0; i < n; i++) ordered[i] = i
+    ordered.sort(this.compare)
+    this.keys.set(ordered)
+    return this.keys
   }
+
+  private readonly fallback: number[] = []
 }

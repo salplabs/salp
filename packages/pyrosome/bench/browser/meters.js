@@ -51,15 +51,32 @@ export function install(backend) {
       )
       return device
     }
-    const begin = GPUCommandEncoder.prototype.beginRenderPass
-    GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
-      if (!querySet) return begin.call(this, desc)
-      const timestampWrites = {
-        querySet,
-        beginningOfPassWriteIndex: cursor++,
-        endOfPassWriteIndex: cursor++
+    const bundleDraws = new WeakMap()
+    const indirect = GPURenderBundleEncoder.prototype.drawIndirect
+    GPURenderBundleEncoder.prototype.drawIndirect = function (...args) {
+      bundleDraws.set(this, (bundleDraws.get(this) ?? 0) + 1)
+      return indirect.apply(this, args)
+    }
+    const finish = GPURenderBundleEncoder.prototype.finish
+    GPURenderBundleEncoder.prototype.finish = function (...args) {
+      const bundle = finish.apply(this, args)
+      bundleDraws.set(bundle, bundleDraws.get(this))
+      return bundle
+    }
+    hook(GPURenderPassEncoder.prototype, 'executeBundles', ([bundles]) => {
+      for (const bundle of bundles) draws += bundleDraws.get(bundle) ?? 0
+    })
+    for (const method of ['beginRenderPass', 'beginComputePass']) {
+      const begin = GPUCommandEncoder.prototype[method]
+      GPUCommandEncoder.prototype[method] = function (desc) {
+        if (!querySet) return begin.call(this, desc)
+        const timestampWrites = {
+          querySet,
+          beginningOfPassWriteIndex: cursor++,
+          endOfPassWriteIndex: cursor++
+        }
+        return begin.call(this, { ...desc, timestampWrites })
       }
-      return begin.call(this, { ...desc, timestampWrites })
     }
     hook(
       GPUQueue.prototype,

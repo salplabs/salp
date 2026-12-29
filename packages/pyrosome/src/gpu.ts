@@ -171,7 +171,7 @@ export async function createBillboardSurface(
       grid.draw(pass, matrix, params)
     },
     begin() {
-      pass = shared ? shared() : target!.begin()
+      return (pass = shared ? shared() : target!.begin())
     },
     end() {
       target?.end(pass)
@@ -184,3 +184,5 @@ export async function createBillboardSurface(
     }
   }
 }
+
+export { createTarget }

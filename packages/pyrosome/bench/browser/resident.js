@@ -1,0 +1,189 @@
+import { connectGpu } from '@salpland/gpu'
+import { createGpuParticles } from '../../../particle-renderer/src/gpu'
+import { gallerySurface } from '../../../../apps/ide/app/features/particle/runtime/gallerySurface'
+
+const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+// Instrument only the diagnostic. Production storage never needs COPY_SRC.
+async function checkOrder(device, format) {
+  const create = device.createBuffer,
+    bind = device.createBindGroup
+  let order, args, particles
+  const texture = device.createTexture({
+    size: [1, 1],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING
+  })
+  const seeds = new Float32Array(777 * 8)
+  for (let i = 0; i < 777; i++) seeds[i * 8] = i % 13 === 0 ? 2 : (i % 16) / 16
+  const effect = {
+    seeds,
+    extent: [0.1, 0.1],
+    frequency: 0,
+    acceleration: [0, 0, 0],
+    tint: [1, 1, 1, 1]
+  }
+  try {
+    device.createBuffer = function (desc) {
+      return create.call(this, { ...desc, usage: desc.usage | GPUBufferUsage.COPY_SRC })
+    }
+    device.createBindGroup = function (desc) {
+      const resources = desc.entries.map(e => e.resource)
+      if (resources[5]?.buffer) args = resources[5].buffer
+      else if (resources[5]) order = resources[3].buffer
+      return bind.call(this, desc)
+    }
+    const original = await createGpuParticles(device, format, 1, texture.createView(), [
+      effect,
+      { ...effect, seeds: new Float32Array() }
+    ])
+    particles = original.view()
+    original.prepare(identity, { x: 1, y: 0, z: 0 }, 0)
+    original.dispose()
+  } finally {
+    delete device.createBuffer
+    delete device.createBindGroup
+  }
+  const read = device.createBuffer({
+    size: order.size + args.size,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+  })
+  try {
+    for (const change of [false, true]) {
+      if (change) {
+        seeds[0] = 1.05
+        particles.update(0, 0, seeds.subarray(0, 8))
+      }
+      particles.prepare(identity, { x: 0, y: 0, z: 0 }, 0)
+      device.createCommandEncoder = () => {
+        throw Error('Repeated unchanged particle compute')
+      }
+      try {
+        particles.prepare(identity, { x: 0, y: 0, z: 0 }, 0)
+      } finally {
+        delete device.createCommandEncoder
+      }
+      const encoder = device.createCommandEncoder()
+      encoder.copyBufferToBuffer(order, 0, read, 0, order.size)
+      encoder.copyBufferToBuffer(args, 0, read, order.size, args.size)
+      device.queue.submit([encoder.finish()])
+      await read.mapAsync(GPUMapMode.READ)
+      const result = new Uint32Array(read.getMappedRange())
+      const visible = Array.from({ length: 777 }, (_, i) => i)
+        .filter(i => seeds[i * 8] <= 1.1)
+        .sort((a, b) => seeds[8 * b] - seeds[8 * a])
+      if (result[order.size / 4 + 1] !== visible.length || result[order.size / 4 + 5] !== 0)
+        throw Error('Incorrect indirect counts')
+      for (let i = 0; i < visible.length; i++)
+        if (result[2 * i + 1] !== visible[i]) throw Error('Unstable depth order at ' + i)
+      read.unmap()
+    }
+  } finally {
+    read.destroy()
+    particles.dispose()
+    texture.destroy()
+  }
+}
+
+async function checkGallery() {
+  const root = document.createElement('div')
+  root.style.cssText = 'position:relative;width:210px;height:60px'
+  document.body.append(root)
+  const tiles = [0, 110].map(x => {
+    const canvas = document.createElement('canvas')
+    canvas.style.cssText = 'position:absolute;width:100px;height:60px;left:' + x + 'px'
+    root.append(canvas)
+    return { canvas, visible: true }
+  })
+  const surface = await gallerySurface(root, () => {})
+  const { renderer } = surface
+  const image = { width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) }
+  const draws = tiles.map(() => renderer.batch(image, 1, 'blend'))
+  try {
+    for (const count of [2, 1]) {
+      tiles[1].visible = count === 2
+      surface.layout(tiles)
+      surface.begin()
+      for (const [i, tile] of tiles.entries()) {
+        if (!surface.select(tile)) continue
+        renderer.begin()
+        draws[i].draw(
+          identity,
+          new Float32Array([0, 0, 0, 0, 0, 0, 1, 2, 2, 1 - i, i, 0, 1, 0, 0, 1, 1]),
+          1
+        )
+        renderer.end()
+      }
+      surface.end()
+      const canvas = document.createElement('canvas')
+      canvas.width = renderer.canvas.width
+      canvas.height = renderer.canvas.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(renderer.canvas, 0, 0)
+      const pixel = x => ctx.getImageData(x, 50, 1, 1).data
+      if (
+        canvas.width !== (count === 2 ? 420 : 200) ||
+        pixel(100)[0] !== 255 ||
+        (count === 2 && (pixel(210)[3] || pixel(320)[1] !== 255))
+      )
+        throw Error('Gallery clipping or resize')
+      if (renderer.canvas.style.pointerEvents !== 'none' || !renderer.canvas.style.clipPath)
+        throw Error('Gallery overlay')
+    }
+    tiles[0].visible = false
+    surface.layout(tiles)
+    if (!renderer.canvas.hidden) throw Error('Gallery did not go idle')
+  } finally {
+    for (const draw of draws) draw.dispose()
+    renderer.dispose()
+    surface.dispose()
+    root.remove()
+  }
+}
+export async function checkResident() {
+  const { device, format } = await connectGpu()
+  device.pushErrorScope('validation')
+  await checkOrder(device, format)
+  await checkGallery()
+  const error = await device.popErrorScope()
+  if (error) throw Error(error.message)
+  const canvas = document.createElement('canvas')
+  canvas.width = 1280
+  canvas.height = 720
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  const read = view => {
+    ctx.globalCompositeOperation = 'copy'
+    ctx.drawImage(view, 0, 0)
+    return ctx.getImageData(0, 0, view.width, view.height).data
+  }
+  let worst = 0,
+    maxMean = 0
+  const frames = 120
+  await window.stress(
+    'gpu',
+    'combinedGpu',
+    50000,
+    frames,
+    true,
+    false,
+    true,
+    false,
+    (view, reference) => {
+      const pixels = read(view)
+      reference()
+      const control = read(view)
+      let changed = 0,
+        absolute = 0
+      for (let j = 0; j < pixels.length; j += 4) {
+        let delta = 0
+        for (let k = j; k < j + 4; k++) delta += Math.abs(pixels[k] - control[k])
+        if (delta) changed++
+        absolute += delta
+      }
+      worst = Math.max(worst, changed)
+      maxMean = Math.max(maxMean, absolute / pixels.length)
+      if (changed > view.width * view.height * 0.001 || absolute / pixels.length > 0.05)
+        throw Error('Particle output diverged ' + changed)
+    }
+  )
+  return { frames, worst, maxMean }
+}

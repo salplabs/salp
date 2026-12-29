@@ -46,10 +46,15 @@ export class RendererBundle {
     return out
   }
 
-  writeCenters(order: readonly { slot: number }[], positions: Float64Array, capacity: number) {
-    const data = this.begin(order.length, capacity, true)
-    for (let i = 0; i < order.length; i++) {
-      const j = order[i]!.slot * 3
+  writeCenters(
+    slots: Uint32Array,
+    order: Uint16Array | Uint32Array | undefined,
+    positions: Float64Array,
+    count: number
+  ) {
+    const data = this.begin(count, slots.length, true)
+    for (let i = 0; i < count; i++) {
+      const j = slots[order ? order[i]! : i]! * 3
       data[14 + 3 * i] = positions[j]!
       data[15 + 3 * i] = positions[j + 1]!
       data[16 + 3 * i] = positions[j + 2]!

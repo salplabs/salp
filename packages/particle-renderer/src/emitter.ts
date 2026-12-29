@@ -2299,20 +2299,22 @@ export class ParticleEffectInstance {
       return
     }
     // The shader consumes world coordinates directly, including locator poses.
-    let renderParticles: readonly ParticleState[] = this.arena.activeParticles
+    const { activeParticles: active, columns } = this.arena
+    const { slots } = columns
+    let order: Uint16Array | Uint32Array | undefined
     if (this.#requiresTransparencySort) {
       const cameraPosition =
         this.camera && this.tempCameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
       if (cameraPosition) {
-        renderParticles = this.renderOrder.sort(
-          this.arena.activeParticles,
+        order = this.renderOrder.indices(
+          active.length,
           this.arena.capacity,
           cameraPosition,
-          this.arena.columns.worldPosition
+          columns.worldPosition,
+          slots
         )
       }
     }
-    const columns = this.arena.columns
     const worldPositions = columns.worldPosition
     const worldQuaternions = columns.worldQuaternion
     const sizes = columns.size
@@ -2334,17 +2336,16 @@ export class ParticleEffectInstance {
     }
     const uv = this.#constantUvRect
     const uvConstantPerParticle = this.#uvConstantPerParticle || reuseUv
-    const count = renderParticles.length
+    const count = active.length
     if (!count) return commitBatch(bundle, 0)
     // A constant UV cannot execute per-particle expressions. Prove the other
     // columns match before gathering just XYZ in depth order. Check in arena
     // order so the comparison reads successive slots in the common case.
     if (constantUv && count >= 32 && !bundle.exposed) {
-      const active = this.arena.activeParticles
-      const first = active[0]!.slot
+      const first = slots[0]!
       let i = 1
       for (; i < count; i++) {
-        const slot = active[i]!.slot
+        const slot = slots[i]!
         if (
           sizes[slot * 2] !== sizes[first * 2] ||
           sizes[slot * 2 + 1] !== sizes[first * 2 + 1] ||
@@ -2354,7 +2355,7 @@ export class ParticleEffectInstance {
           break
       }
       if (i === count) {
-        const out = bundle.writeCenters(renderParticles, worldPositions, this.arena.capacity)
+        const out = bundle.writeCenters(slots, order, worldPositions, count)
         for (let j = 0; j < 4; j++) {
           out[j] = worldQuaternions[first * 4 + j]!
           out[6 + j] = colors[first * 4 + j]!
@@ -2363,7 +2364,7 @@ export class ParticleEffectInstance {
         out[4] = sizes[first * 2]!
         out[5] = sizes[first * 2 + 1]!
         for (let j = 0; j < count; j++) {
-          const slot = active[j]!.slot
+          const slot = slots[j]!
           uvXs[slot] = uv[0]!
           uvYs[slot] = uv[1]!
           uvWidths[slot] = uv[2]!
@@ -2375,8 +2376,8 @@ export class ParticleEffectInstance {
     }
     const stream = bundle.begin(count, this.arena.capacity)
     for (let index = 0; index < count; index++) {
-      const particle = renderParticles[index]!
-      const slot = particle.slot
+      const at = order ? order[index]! : index
+      const slot = slots[at]!
       const offset = index * BILLBOARD_STRIDE
       const slot2 = slot * 2
       const slot3 = slot * 3
@@ -2401,7 +2402,7 @@ export class ParticleEffectInstance {
         uvHeights[slot] = uv[3]!
         uvReady[slot] = 1
       } else if (!uvConstantPerParticle || uvReady[slot] === 0) {
-        this.#sampleParticleUv(particle, imageWidth, imageHeight, fullTexture)
+        this.#sampleParticleUv(active[at]!, imageWidth, imageHeight, fullTexture)
       }
       stream[offset + 13] = uvXs[slot]!
       stream[offset + 14] = uvYs[slot]!

@@ -41,6 +41,7 @@ export async function engines(hosted) {
   const canvas = document.createElement('canvas')
   document.body.append(canvas)
   const submit = GPUQueue.prototype.submit
+  const write = GPUQueue.prototype.writeBuffer
   let pass, loop
   try {
     const [text, graphGpu, entity] = await Promise.all([
@@ -64,6 +65,19 @@ export async function engines(hosted) {
       counts.push(commands.length)
       return submit.call(this, commands)
     }
+    let lists = 0
+    GPUQueue.prototype.writeBuffer = function (buffer, ...args) {
+      if (buffer.usage & GPUBufferUsage.VERTEX) lists++
+      return write.call(this, buffer, ...args)
+    }
+    flow.invalidate()
+    await next()
+    if (lists) throw Error('Unchanged graph uploaded vertex data')
+    graph.moveNode(node, 5, 5)
+    flow.invalidate()
+    await next()
+    if (!lists) throw Error('Changed graph did not refresh visibility')
+    counts.length = 0
     editor.requestRender()
     flow.invalidate()
     loop.request()
@@ -74,10 +88,14 @@ export async function engines(hosted) {
     editor.requestRender()
     loop.request()
     await next()
+    const second = counts.splice(0)
+    await next()
+    if (counts.length) throw Error('Idle editors submitted a frame')
     const error = await device.popErrorScope()
     if (error) throw Error(error.message)
-    return [first, counts]
+    return [first, second]
   } finally {
+    GPUQueue.prototype.writeBuffer = write
     GPUQueue.prototype.submit = submit
     loop?.dispose()
     pass?.dispose()

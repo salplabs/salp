@@ -89,3 +89,68 @@ it('preserves order on owner mutation and queue changes and goes idle after a fa
   tick()
   expect(batches).toEqual([[first, second], [second], [first]])
 })
+
+it('compiles dirty edges once and gives input precedence over a background view', async () => {
+  const { gpu, clock, tick, frames } = await host()
+  vi.stubGlobal('performance', { now: () => 42 })
+  const calls: number[] = []
+  const plan = gpu.framePlan(
+    [2, 4, 0],
+    bits => {
+      calls.push(bits)
+      if (bits === 7) plan.request(4)
+    },
+    true
+  )
+  plan.request(1)
+  plan.request(2)
+  clock.requestAnimationFrame(() => calls.push(0))
+  clock.requestAnimationFrame(() => calls.push(-1), -1)
+  tick()
+  expect(calls).toEqual([-1, 0, 7])
+  tick()
+  expect(calls).toEqual([-1, 0, 7, 4])
+  plan.request(1)
+  plan.dispose()
+  plan.request(1)
+  expect(frames.size).toBe(0)
+})
+
+it('bounds preview deferral under CPU or queue pressure without dropping changes', async () => {
+  const { gpu, clock, tick, frames } = await host()
+  let now = 42
+  vi.stubGlobal('performance', { now: () => now })
+  const draw = vi.fn()
+  const plan = gpu.framePlan([], draw, true)
+  const queue = {
+    submit: vi.fn(),
+    onSubmittedWorkDone: () => new Promise(() => {})
+  } as unknown as GPUQueue
+  plan.request(1)
+  clock.requestAnimationFrame(() => {
+    gpu.batch!.add(queue, {} as GPUCommandBuffer, queue)
+    now += 8
+  })
+  tick()
+  plan.request(2)
+  tick(51)
+  tick(60)
+  expect(draw).not.toHaveBeenCalled()
+  tick(69)
+  expect(draw).toHaveBeenCalledExactlyOnceWith(3, 69)
+  expect(frames.size).toBe(0)
+})
+
+it('flushes a replayed bundle before changing shared storage', async () => {
+  const { gpu, clock, tick } = await host()
+  const queue = { submit: vi.fn() } as unknown as GPUQueue
+  const bundle = {}
+  clock.requestAnimationFrame(() => {
+    gpu.batch!.retain(bundle)
+    gpu.batch!.add(queue, {} as GPUCommandBuffer, {})
+    gpu.batch!.flush(bundle)
+    expect(queue.submit).toHaveBeenCalledTimes(1)
+  })
+  tick()
+  expect(queue.submit).toHaveBeenCalledTimes(1)
+})

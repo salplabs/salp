@@ -63,14 +63,19 @@ it.skipIf(!process.env.SALP_PARTICLE_PROBE_OUTPUT)(
           const ordered = []
           // The original #287 copy-and-sort algorithm in the same production frame.
           instance.renderOrder = {
-            sort(active, _capacity, position) {
+            indices(_n, _capacity, position) {
+              const active = instance.arena.activeParticles
               ordered.length = active.length
               for (let index = 0; index < active.length; index++) ordered[index] = active[index]
-              return ordered.sort(
+              ordered.sort(
                 (left, right) =>
                   right.worldPosition.distanceToSquared(position) -
                   left.worldPosition.distanceToSquared(position)
               )
+              const indices = (this.order ??= new Uint32Array(_capacity))
+              if (indices.length < active.length) this.order = new Uint32Array(_capacity)
+              for (let i = 0; i < ordered.length; i++) this.order[i] = ordered[i].activeIndex
+              return this.order
             }
           }
         }

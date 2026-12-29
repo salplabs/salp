@@ -1,4 +1,5 @@
-import { batch } from '@salpland/gpu'
+import type { GpuParticles } from '@salpland/particle-renderer/gpu'
+import { batch, connected } from '@salpland/gpu'
 import { SharedGlView } from './sharedGl'
 import { reopen } from './reopen'
 import { paintRegion } from './imageCache'
@@ -190,6 +191,8 @@ export class ViewportRenderer {
   // A texture can move to another slot when transparent draws change order.
   // Check identity only on a slot change or paint, never on a steady frame.
   private readonly uploaded = new WeakMap<EntityImage, number>()
+  private readonly eye = { x: 0, y: 0, z: 0 }
+  private resident?: GpuParticles
   private first?: ParticleRuntime
   private second?: ParticleRuntime
   private disposed = false
@@ -282,13 +285,32 @@ export class ViewportRenderer {
     else this.sprites.dispose()
     if (this.second) this.secondary.render(surface, this.second, this.matrix)
     else this.secondary.dispose()
+    if (this.resident) {
+      const pass = surface.begin()
+      if (pass) this.resident.draw(pass)
+      surface.end()
+    }
     if (this.guides.calls) surface.begin()
     this.guides.draw(surface, this.vp)
     if (this.guides.calls) surface.end()
   }
-  render(scene: Scene, camera: Camera, first?: ParticleRuntime, second?: ParticleRuntime) {
+  render(
+    scene: Scene,
+    camera: Camera,
+    first?: ParticleRuntime,
+    second?: ParticleRuntime,
+    resident?: GpuParticles,
+    seconds = 0
+  ) {
     const pass = this.pass
     if (!pass || this.disposed) return
+    if (
+      resident &&
+      (resident.device !== connected?.device ||
+        resident.sampleCount !== (this.options.antialias ? 4 : 1) ||
+        !this.canvas.getContext('webgpu'))
+    )
+      throw Error('Incompatible GPU particle view')
     this.shared?.begin()
     this.first = first
     this.second = second === first ? undefined : second
@@ -344,7 +366,16 @@ export class ViewportRenderer {
     this.meshes.length = meshCount
     this.images.length = this.versions.length = imageCount
     if (replaced) pass.releaseModels(this.meshes, this.images)
+    this.resident = resident
+    if (resident) {
+      const eye = camera.matrixWorld.elements
+      this.eye.x = eye[12]!
+      this.eye.y = eye[13]!
+      this.eye.z = eye[14]!
+      resident.prepare(this.matrix, this.eye, seconds)
+    }
     pass.draw(draws, undefined, undefined, this.after)
+    this.resident = undefined
     for (let i = 0; i < draws.length; i++) {
       const edits = draws[i]!.mesh.edits
       if (edits)

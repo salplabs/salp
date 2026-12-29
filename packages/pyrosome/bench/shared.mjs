@@ -21,6 +21,8 @@ await servePage(root, async url => {
             ]
       )
     }
+    await browser.load(url + '?resident', '!!window.checkResident')
+    console.log('Resident particles and gallery', await browser.evaluate('checkResident()'))
   } finally {
     await browser.close()
   }

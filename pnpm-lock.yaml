@@ -814,6 +814,9 @@ importers:
       '@salpland/asset-source':
         specifier: workspace:*
         version: link:../asset-source
+      '@salpland/gpu':
+        specifier: workspace:*
+        version: link:../gpu
       '@salpland/molang':
         specifier: workspace:*
         version: link:../molang

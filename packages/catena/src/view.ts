@@ -96,13 +96,13 @@ export class GraphView {
   /** The smallest scale to start with. If not everything fits then, the view starts at the top left. */
   startScale = 0
   private surface: Surface
-  private wantsGpu = false
-  private densityQuery: MediaQueryList | undefined
+  #wantsGpu = false
+  #densityQuery: MediaQueryList | undefined
   private theme: Theme | undefined
   private density = devicePixelRatio || 1
   private frame = 0
-  private restTimer: ReturnType<typeof setTimeout> | undefined
-  private isDisposed = false
+  #restTimer: ReturnType<typeof setTimeout> | undefined
+  #isDisposed = false
 
   private gesture = Gesture.None
   private pointer = NONE
@@ -114,8 +114,8 @@ export class GraphView {
   private originX = 0
   private originY = 0
   private isFree = false
-  private hasMoved = false
-  private isInside = false
+  #hasMoved = false
+  #isInside = false
   private pressed = NONE
   private bounds = { left: 0, top: 0 }
   private cursor = ''
@@ -127,12 +127,12 @@ export class GraphView {
   private readonly target = { x: 0, y: 0, scale: 1 }
   private readonly origin = { x: 0, y: 0, scale: 1 }
   /** When the camera started to glide to its target, or 0. */
-  private glideStart = 0
+  #glideStart = 0
 
   /** The nodes that are dragged, and where they were. */
   private moving = new Int32Array(64)
   private origins = new Float32Array(128)
-  private movingCount = 0
+  #movingCount = 0
   private found = new Int32Array(64)
   private readonly resizes: ResizeObserver | undefined
 
@@ -150,64 +150,64 @@ export class GraphView {
     element.addEventListener('pointerdown', this.onDown)
     element.addEventListener('pointermove', this.onMove)
     element.addEventListener('pointerup', this.onUp)
-    element.addEventListener('pointercancel', this.onCancel)
+    element.addEventListener('pointercancel', this.#onCancel)
     element.addEventListener('pointerleave', this.onLeave)
     element.addEventListener('wheel', this.onWheel, { passive: false })
-    element.addEventListener('dblclick', this.onDoubleClick)
+    element.addEventListener('dblclick', this.#onDoubleClick)
     element.addEventListener('contextmenu', this.onMenu)
     if (typeof ResizeObserver !== 'undefined') {
       this.resizes = new ResizeObserver(() => this.measure())
       this.resizes.observe(element)
     }
-    this.watchDensity()
-    document.fonts?.addEventListener('loadingdone', this.onFonts)
+    this.#watchDensity()
+    document.fonts?.addEventListener('loadingdone', this.#onFonts)
   }
 
   /** The window moved to a display with other pixels, or the page was zoomed. */
-  private readonly watchDensity = (): void => {
-    this.densityQuery?.removeEventListener('change', this.watchDensity)
-    if (this.isDisposed || typeof matchMedia === 'undefined') return
-    this.densityQuery = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
-    this.densityQuery.addEventListener('change', this.watchDensity)
+  readonly #watchDensity = (): void => {
+    this.#densityQuery?.removeEventListener('change', this.#watchDensity)
+    if (this.#isDisposed || typeof matchMedia === 'undefined') return
+    this.#densityQuery = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    this.#densityQuery.addEventListener('change', this.#watchDensity)
     if (this.density !== devicePixelRatio) this.measure()
   }
 
-  private readonly onFonts = (): void => {
+  readonly #onFonts = (): void => {
     this.surface.readFont?.()
     this.invalidate()
   }
 
   /** Has the GPU draw from now on, if there is one, or the DOM. Resolves to whether the GPU does. */
   async useGpu(isWanted = true): Promise<boolean> {
-    this.wantsGpu = isWanted
+    this.#wantsGpu = isWanted
     if (isWanted === this.isGpu) return isWanted
     if (!isWanted) {
-      this.setSurface(new DomSurface(this.graph))
+      this.#setSurface(new DomSurface(this.graph))
       return false
     }
     let surface: GpuSurface | null = null
     try {
       surface = await createGpuSurface(this.graph)
       if (!surface) return false
-      if (this.isDisposed || !this.wantsGpu || this.isGpu) {
+      if (this.#isDisposed || !this.#wantsGpu || this.isGpu) {
         surface.dispose()
         return this.isGpu
       }
-      this.setSurface(surface)
+      this.#setSurface(surface)
     } catch (error) {
       console.warn('Catena is using the DOM.', error)
-      if (surface && this.surface === surface) this.setSurface(new DomSurface(this.graph))
+      if (surface && this.surface === surface) this.#setSurface(new DomSurface(this.graph))
       return false
     }
     const startedAt = performance.now()
     surface.onLost = () => {
-      this.setSurface(new DomSurface(this.graph))
+      this.#setSurface(new DomSurface(this.graph))
       if (performance.now() - startedAt > SHORTEST_LIFE_MS) void this.useGpu()
     }
     return true
   }
 
-  private setSurface(surface: Surface): void {
+  #setSurface(surface: Surface): void {
     this.surface.dispose()
     this.surface = surface
     this.element.append(surface.element)
@@ -238,10 +238,11 @@ export class GraphView {
 
   /** Draws in the next frame. Has to be called after changes to the graph. */
   readonly invalidate = (): void => {
-    if (!this.frame && !this.isDisposed) this.frame = clock.requestAnimationFrame(this.onFrame)
+    if (!this.frame && !this.#isDisposed)
+      this.frame = clock.requestAnimationFrame(this.#onFrame, -1)
   }
 
-  private readonly onFrame = (): void => {
+  readonly #onFrame = (): void => {
     this.frame = 0
     this.draw()
   }
@@ -257,7 +258,7 @@ export class GraphView {
     this.forget()
     this.track()
     const { gesture, scene } = this
-    const isPanning = gesture === Gesture.Pan && this.hasMoved
+    const isPanning = gesture === Gesture.Pan && this.#hasMoved
     const cursor = isPanning
       ? 'grabbing'
       : scene.hoveredPin !== NONE || gesture === Gesture.Wire
@@ -289,7 +290,7 @@ export class GraphView {
       (wirePin !== NONE && !graph.pinType(wirePin)) || (movedWire !== NONE && !isWire(movedWire))
     if (isLost) this.cancel()
     if (this.gesture !== Gesture.Drag) return
-    for (let at = 0; at < this.movingCount; at++)
+    for (let at = 0; at < this.#movingCount; at++)
       if (!graph.isLive(this.moving[at]!)) {
         this.cancel()
         break
@@ -301,12 +302,12 @@ export class GraphView {
   private move(): void {
     const { scene } = this
     scene.isMoving = true
-    clearTimeout(this.restTimer)
-    this.restTimer = setTimeout(this.onRest, REST_MS)
+    clearTimeout(this.#restTimer)
+    this.#restTimer = setTimeout(this.#onRest, REST_MS)
     this.invalidate()
   }
 
-  private readonly onRest = (): void => {
+  readonly #onRest = (): void => {
     this.scene.isMoving = false
     this.invalidate()
     this.host.rested?.()
@@ -327,14 +328,14 @@ export class GraphView {
     target.x = x
     target.y = y
     target.scale = Math.min(Math.max(scale, SMALLEST_SCALE), LARGEST_SCALE)
-    this.glideStart = performance.now()
+    this.#glideStart = performance.now()
     this.move()
   }
 
   private glide(): void {
-    if (!this.glideStart) return
+    if (!this.#glideStart) return
     const { scene, origin, target } = this
-    const time = Math.min((performance.now() - this.glideStart) / GLIDE_MS, 1)
+    const time = Math.min((performance.now() - this.#glideStart) / GLIDE_MS, 1)
     const part = 1 - (1 - time) ** 3
     const scale = origin.scale * (target.scale / origin.scale) ** part
     // The middle of the view moves evenly, whatever the scale does meanwhile.
@@ -346,13 +347,13 @@ export class GraphView {
     scene.scale = scale
     scene.x = from + (to - from) * part - width / scale / 2
     scene.y = top + (bottom - top) * part - height / scale / 2
-    if (time === 1) this.glideStart = 0
+    if (time === 1) this.#glideStart = 0
     this.move()
   }
 
   lookAt(x: number, y: number, scale = this.scene.scale): void {
     const { scene } = this
-    this.glideStart = 0
+    this.#glideStart = 0
     scene.scale = Math.min(Math.max(scale, SMALLEST_SCALE), LARGEST_SCALE)
     scene.x = x
     scene.y = y
@@ -361,7 +362,7 @@ export class GraphView {
 
   pan(dx: number, dy: number): void {
     const { scene } = this
-    this.glideStart = 0
+    this.#glideStart = 0
     scene.x += dx / scene.scale
     scene.y += dy / scene.scale
     this.move()
@@ -370,7 +371,7 @@ export class GraphView {
   /** Keeps the point at `x` and `y`, in CSS pixels of the view, where it is. */
   zoom(factor: number, x: number, y: number): void {
     const { scene } = this
-    this.glideStart = 0
+    this.#glideStart = 0
     const scale = Math.min(Math.max(scene.scale * factor, SMALLEST_SCALE), LARGEST_SCALE)
     scene.x += x / scene.scale - x / scale
     scene.y += y / scene.scale - y / scale
@@ -433,15 +434,15 @@ export class GraphView {
       return
     }
     const { element, scene, graph } = this
-    this.glideStart = 0
-    this.findBounds()
+    this.#glideStart = 0
+    this.#findBounds()
     element.focus({ preventScroll: true })
     this.follow(event)
     this.startX = this.pointerX
     this.startY = this.pointerY
     this.originX = this.placeX
     this.originY = this.placeY
-    this.hasMoved = false
+    this.#hasMoved = false
     this.pointer = event.pointerId
     element.setPointerCapture?.(event.pointerId)
     this.hover()
@@ -545,16 +546,16 @@ export class GraphView {
       return
     }
     if (this.gesture !== Gesture.None && event.pointerId !== this.pointer) return
-    if (this.gesture === Gesture.None && !this.isInside) {
-      this.findBounds()
+    if (this.gesture === Gesture.None && !this.#isInside) {
+      this.#findBounds()
     }
-    this.isInside = true
+    this.#isInside = true
     this.follow(event)
     this.invalidate()
   }
 
   /** Where the view is on the page, which only a gesture or a new pointer needs to know. */
-  private findBounds(): void {
+  #findBounds(): void {
     this.bounds = this.element.getBoundingClientRect()
   }
 
@@ -575,7 +576,7 @@ export class GraphView {
 
   private readonly onLeave = (): void => {
     if (this.gesture !== Gesture.None) return
-    this.isInside = false
+    this.#isInside = false
     const { scene } = this
     scene.hoveredNode = scene.hoveredPin = scene.hoveredWire = NONE
     this.invalidate()
@@ -599,26 +600,26 @@ export class GraphView {
       if (wire !== NONE) {
         if (target !== NONE)
           host.moveWire!(wire, isRight(pin) ? pin : target, isRight(pin) ? target : pin, event)
-        else if (this.hasMoved && nodeAt(this.graph, scene.wireX, scene.wireY) === NONE)
+        else if (this.#hasMoved && nodeAt(this.graph, scene.wireX, scene.wireY) === NONE)
           host.disconnect?.(wire)
       } else if (target !== NONE) {
         if (isRight(pin)) host.connect(pin, target, event)
         else host.connect(target, pin, event)
-      } else if (this.hasMoved && nodeAt(this.graph, scene.wireX, scene.wireY) === NONE)
+      } else if (this.#hasMoved && nodeAt(this.graph, scene.wireX, scene.wireY) === NONE)
         host.dropWire?.(pin, scene.wireX, scene.wireY, event)
     } else if (gesture === Gesture.Press) {
       // A click on one of several selected nodes, which could have been the start of a drag.
-      if (!this.hasMoved && !(event.shiftKey || event.metaKey || event.ctrlKey)) {
+      if (!this.#hasMoved && !(event.shiftKey || event.metaKey || event.ctrlKey)) {
         this.selectNone()
         this.graph.setFlag(this.pressed, SELECTED, true)
         host.selected?.()
       }
     } else if (gesture === Gesture.Drag)
-      host.moved?.(this.moving, this.movingCount, scene.wireX, scene.wireY)
+      host.moved?.(this.moving, this.#movingCount, scene.wireX, scene.wireY)
     else if (gesture === Gesture.Marquee) {
       scene.left = scene.right = 0
       host.selected?.()
-    } else if (gesture === Gesture.Pan && event.button === 2 && !this.hasMoved)
+    } else if (gesture === Gesture.Pan && event.button === 2 && !this.#hasMoved)
       // The menu waits until it is clear that the right button did not move the canvas.
       this.element.dispatchEvent(
         new MouseEvent('contextmenu', {
@@ -632,7 +633,7 @@ export class GraphView {
     this.invalidate()
   }
 
-  private readonly onCancel = (event: PointerEvent): void => {
+  readonly #onCancel = (event: PointerEvent): void => {
     if (event.pointerId === this.pointer) this.cancel()
   }
 
@@ -641,7 +642,7 @@ export class GraphView {
     const { gesture, scene, graph, moving, origins } = this
     if (gesture === Gesture.None) return false
     if (gesture === Gesture.Drag)
-      for (let at = 0; at < this.movingCount; at++) {
+      for (let at = 0; at < this.#movingCount; at++) {
         const node = moving[at]!
         if (graph.isLive(node)) graph.moveNode(node, origins[at * 2]!, origins[at * 2 + 1]!)
       }
@@ -668,7 +669,7 @@ export class GraphView {
     else this.pan(event.deltaX * unit, event.deltaY * unit)
   }
 
-  private readonly onDoubleClick = (event: MouseEvent): void => {
+  readonly #onDoubleClick = (event: MouseEvent): void => {
     const { graph } = this
     this.follow(event)
     const { placeX: x, placeY: y } = this
@@ -684,7 +685,7 @@ export class GraphView {
       event.stopPropagation()
       return
     }
-    this.findBounds()
+    this.#findBounds()
     this.follow(event)
     this.hover()
     this.invalidate()
@@ -698,7 +699,7 @@ export class GraphView {
   private track(): void {
     const { scene, gesture } = this
     if (gesture === Gesture.None) {
-      if (this.isInside && !scene.isMoving) this.hover()
+      if (this.#isInside && !scene.isMoving) this.hover()
       return
     }
     if (gesture === Gesture.Pinch) {
@@ -707,9 +708,9 @@ export class GraphView {
     }
     const dx = this.pointerX - this.startX
     const dy = this.pointerY - this.startY
-    if (!this.hasMoved) {
+    if (!this.#hasMoved) {
       if (dx * dx + dy * dy < CLICK_REACH * CLICK_REACH) return
-      this.hasMoved = true
+      this.#hasMoved = true
     }
     if (gesture === Gesture.Pan) {
       const { scale } = scene
@@ -776,7 +777,7 @@ export class GraphView {
       this.origins[count * 2 + 1] = box[node * 4 + 1]!
       count++
     }
-    this.movingCount = count
+    this.#movingCount = count
   }
 
   private drag(dx: number, dy: number): void {
@@ -786,7 +787,7 @@ export class GraphView {
       scene.hoveredNode = this.frameAt(scene.wireX, scene.wireY)
     } else if (this.isSnapping !== this.isFree) {
       // Only the node under the pointer snaps. The others keep their distance to it.
-      for (let at = 0; at < this.movingCount; at++) {
+      for (let at = 0; at < this.#movingCount; at++) {
         if (moving[at] !== pressed) continue
         const x = origins[at * 2]!
         const y = origins[at * 2 + 1]!
@@ -795,7 +796,7 @@ export class GraphView {
         break
       }
     }
-    for (let at = 0; at < this.movingCount; at++)
+    for (let at = 0; at < this.#movingCount; at++)
       graph.moveNode(moving[at]!, origins[at * 2]! + dx, origins[at * 2 + 1]! + dy)
   }
 
@@ -851,7 +852,7 @@ export class GraphView {
   private selectAgain(): void {
     const { graph, moving } = this
     this.selectNone()
-    for (let at = 0; at < this.movingCount; at++)
+    for (let at = 0; at < this.#movingCount; at++)
       if (graph.isLive(moving[at]!)) graph.setFlag(moving[at]!, SELECTED, true)
   }
 
@@ -884,7 +885,7 @@ export class GraphView {
   /** Where the pointer is on the canvas, or the middle of the view if it is elsewhere. */
   get pointerPlace(): { x: number; y: number } {
     const { scene } = this
-    if (this.isInside) return { x: this.placeX, y: this.placeY }
+    if (this.#isInside) return { x: this.placeX, y: this.placeY }
     const { x, y, width, height, scale } = scene
     return { x: x + width / 2 / scale, y: y + height / 2 / scale }
   }
@@ -895,12 +896,12 @@ export class GraphView {
   }
 
   dispose(): void {
-    this.isDisposed = true
+    this.#isDisposed = true
     clock.cancelAnimationFrame(this.frame)
-    clearTimeout(this.restTimer)
+    clearTimeout(this.#restTimer)
     this.resizes?.disconnect()
-    this.watchDensity()
-    document.fonts?.removeEventListener('loadingdone', this.onFonts)
+    this.#watchDensity()
+    document.fonts?.removeEventListener('loadingdone', this.#onFonts)
     this.surface.dispose()
     this.element.remove()
   }

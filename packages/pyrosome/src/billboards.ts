@@ -58,7 +58,7 @@ export interface BillboardSurface {
   batch(image: SpriteImage, capacity: number, mode: BillboardMode | 'glow'): BillboardDraw
   primitive(input: Primitive): PrimitiveDraw
   ground(matrix: Float32Array, params: Float32Array): void
-  begin(): void
+  begin(): void | GPURenderPassEncoder
   end(): void
   dispose(): void
 }
