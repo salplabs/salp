@@ -110,7 +110,7 @@ for (const grouped of [false, true])
       console.info(
         `Pyrosome + scene ${grouped ? 'legacy' : 'ungrouped'} distribution ${raw} bytes, ${gzip} bytes gzip`
       )
-      expect(gzip).toBeLessThan(grouped ? MAX_GZIP_BYTES : 45800)
+      expect(gzip).toBeLessThan(grouped ? MAX_GZIP_BYTES : 45100)
     },
     60000
   )
