@@ -1,6 +1,7 @@
 import { MarkSet, MarkBuffer } from '../marks/markSet'
 import { mainRange } from '../model/selection'
 import type { EditorView } from '../view/editorView'
+import { afterPaint } from '../features/afterPaint'
 import { pause } from './pause'
 
 export interface LensPlaces {
@@ -22,7 +23,7 @@ export function codeLens(view: EditorView, source: LensSource) {
   const { model, layout, blockLayer } = view
   const marks = new MarkSet()
   const untrack = model.document.track(marks)
-  const found = new MarkBuffer()
+  let found = new MarkBuffer()
   const buttons: HTMLButtonElement[] = []
   const positions: number[] = [],
     ids: number[] = []
@@ -146,6 +147,7 @@ export function codeLens(view: EditorView, source: LensSource) {
       if (!n || lines[n - 1] !== line) lines[n++] = line
     }
     layout.fixedBlocks(from, to, lines.subarray(0, n), height())
+    if (buffer.length > 1024) found = new MarkBuffer()
   }
   layout.refreshFixed = reserve
   const load = pause(async signal => {
@@ -179,7 +181,10 @@ export function codeLens(view: EditorView, source: LensSource) {
     else resolve()
   })
   observer.observe(view.dom)
-  load(0)
+  const cancel = afterPaint(() => {
+    if (!dirty) load(0)
+    return load
+  })
   return {
     refresh,
     show() {
@@ -190,6 +195,7 @@ export function codeLens(view: EditorView, source: LensSource) {
       if (found.length) source.open(found.from[0]!, found.value[0]!)
     },
     dispose() {
+      cancel()
       observer.disconnect()
       load()
       resolve()

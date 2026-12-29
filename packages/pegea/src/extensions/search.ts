@@ -309,7 +309,8 @@ export class Search {
     this.timer = undefined
     const { text } = this.view.model
     const { pending } = this
-    const end = performance.now() + SLICE_MS
+    // Leave the first frame to visible matches on large documents.
+    const end = isFirst && text.length > 1 << 20 ? 0 : performance.now() + SLICE_MS
     do this.scannedTo = this.matcher.find(text, this.scannedTo, this.scannedTo + WINDOW, pending)
     while (
       this.scannedTo <= text.length &&

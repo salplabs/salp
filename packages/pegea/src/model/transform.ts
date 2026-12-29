@@ -2,18 +2,21 @@ import { columnAt } from '../text/columns'
 import type { Text } from '../text/text'
 import type { EditorView } from '../view/editorView'
 import { rectangle } from '../view/input'
-import { moveByWord, wordAt } from './commands'
+import { charBeside, moveByWord, skipKind, wordAt } from './commands'
 import type { EditorModel } from './editorModel'
 import { selectedBlocks } from './lineCommands'
 import { isCaret, mainRange, rangeFrom, rangeTo, type Selection } from './selection'
 import type { Change } from './changes'
 
 const boundary =
-  /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})|(?<=_)(?!_)|(?<!_)(?=_)/gu
+  /(?<=[^\p{L}\p{M}\p{N}_])|(?=[^\p{L}\p{M}\p{N}_])|(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})|(?<=_)(?!_)|(?<!_)(?=_)/gu
 /** Find the nearest inner boundary, with enough context on either side of a chunk. */
 export function wordPart(text: Text, at: number, direction: -1 | 1) {
-  const end = moveByWord(text, at, direction)
-  for (let pos = at; pos !== end;) {
+  const start = skipKind(text, at, direction, 'space')
+  if (!/[\p{L}\p{N}\p{M}_]/u.test(charBeside(text, start, direction)))
+    return moveByWord(text, at, direction)
+  const end = direction > 0 ? text.length : 0
+  for (let pos = start; pos !== end;) {
     const next = direction > 0 ? Math.min(end, pos + 256) : Math.max(end, pos - 256)
     const from = Math.max(0, Math.min(pos, next) - 4)
     const part = text.slice(from, Math.min(text.length, Math.max(pos, next) + 4))
@@ -22,8 +25,8 @@ export function wordPart(text: Text, at: number, direction: -1 | 1) {
     while (boundary.test(part)) {
       const hit = from + boundary.lastIndex
       if (hit > Math.max(pos, next)) break
-      if (direction > 0 && hit > at) return hit
-      if (direction < 0 && hit < at) last = hit
+      if (direction > 0 && hit > start) return hit
+      if (direction < 0 && hit < start) last = hit
       boundary.lastIndex += part.codePointAt(boundary.lastIndex)! > 65535 ? 2 : 1
     }
     if (last >= 0) return last

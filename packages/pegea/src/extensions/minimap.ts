@@ -22,7 +22,8 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
   const stop = model.subscribe(({ before, after, changes }) => {
     if (!changes.length) return
     const delta = after.lines - before.lines
-    const simple = !view.wrapColumns && !layout.isFolded && !layout.blocks.length
+    const simple =
+      !view.wrapColumns && !layout.isFolded && !layout.blocks.length && !layout.refreshFixed
     if (geometry !== layout.version && (!simple || layout.version !== geometry + 1)) return
     geometry = layout.version
     for (let i = 0; i < changes.length; i++) {
