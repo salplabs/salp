@@ -399,3 +399,20 @@ describe('the GPU', () => {
     expect(drawWithGpu).toHaveBeenCalledTimes(2)
   })
 })
+
+it('enables reading before focus and keeps the GPU preference for later', () => {
+  const stop = vi.fn()
+  drawWithGpu.mockReturnValue(stop)
+  try {
+    updatePreference('editorScreenReader', true)
+    openEditor()
+    openEditor()
+    expect(drawWithGpu).not.toHaveBeenCalled()
+    updatePreference('editorScreenReader', false)
+    expect(drawWithGpu).toHaveBeenCalledTimes(2)
+    updatePreference('editorScreenReader', true)
+    expect(stop).toHaveBeenCalledTimes(2)
+  } finally {
+    resetPreference('editorScreenReader')
+  }
+})

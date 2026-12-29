@@ -27,7 +27,7 @@ The DOM renderer has to stay, because `drawWithGpu` leaves some work to it. `Edi
 - Until the GPU is ready, and after it failed until it is back.
 - Without WebGPU: in WebKitGTK, so in our Linux app, without a graphics card, and on pages without HTTPS other than localhost.
 - On touch devices.
-- For people with a screen reader, who have to turn the GPU off to reach the other visible rows. A page cannot find out about them.
+- For people with a screen reader, who can enable **Screen reader mode** in Settings → Editor before opening a file. It takes precedence over the saved GPU setting. F8 and Shift+F8 announce the selected diagnostic. Folding commands announce changes without speaking on each edit. A page cannot find out about them.
 - Single rows with joined letters or text from the right, such as Arabic.
 
 A surface reads fonts and colors when they change: with attributes of the root element, the color scheme, loaded fonts and the scale of the display. After any other change, call `measure()`.

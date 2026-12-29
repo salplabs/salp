@@ -516,3 +516,19 @@ it('adds rows in batches while it scrolls, and always has those on the screen', 
   expect(changes).toBeLessThan(scrolls / 2)
   view.dispose()
 })
+
+it('reports explicit fold operations without announcing restoration or typing', () => {
+  const onFold = vi.fn()
+  const { view, model } = create('{\n  1\n}', { onFold })
+  view.fold(0, 1)
+  expect(onFold).not.toHaveBeenCalled()
+  view.toggleFold(0)
+  view.toggleFold(0)
+  expect(onFold.mock.calls).toEqual([
+    [0, false],
+    [0, true]
+  ])
+  model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create(' ') }] })
+  expect(onFold).toHaveBeenCalledTimes(2)
+  view.dispose()
+})
