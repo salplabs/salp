@@ -149,7 +149,9 @@ fn both_query_groups_read_one_source_input() {
     assert_eq!(count(&edit, "json_parse"), 1);
     assert_eq!(count(&edit, "parsed_document"), 1);
     assert_eq!(count(&edit, "loaded_module"), 1);
-    assert_eq!(count(&edit, "json_analysis"), 1);
+    // Syntax projections borrow the parsed document without copying diagnostics.
+    assert_eq!(count(&edit, "json_analysis"), 0);
+    assert_eq!(count(&edit, "json_diagnostics"), 0);
 }
 
 #[test]

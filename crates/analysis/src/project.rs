@@ -150,6 +150,9 @@ pub(crate) struct Project {
     pub(crate) input: ProjectWorkspaceInput,
     /// Disk and overlay lanes with one input per project-relative path.
     sources: SourceInputs,
+    // Count authored members, including loose scripts and declarations outside
+    // packs. The effective workspace can substitute generated files.
+    pub(crate) script_members: usize,
     /// Paths written since the last publication, and when it becomes due.
     pending: BTreeMap<String, Instant>,
     /// Members changed since `input`'s file list was last published.
@@ -324,6 +327,12 @@ impl Project {
         );
         let settings = &config.settings;
         let pack_roots = config.pack_roots.clone();
+        let mut script_members = 0;
+        let mut files = Vec::with_capacity(sources.len());
+        for (path, file) in sources.members() {
+            script_members += usize::from(salp_typescript::is_script(path));
+            files.push(file);
+        }
         let input = ProjectWorkspaceInput::builder(
             snapshot.root_uri.clone(),
             settings.namespace.clone(),
@@ -339,7 +348,7 @@ impl Project {
             pack_roots.resource_pack,
             pack_roots.skin_pack,
             pack_roots.world_template,
-            sources.member_files(),
+            files,
         )
         .config_only(config_only)
         .keep(config.keep.clone())
@@ -354,6 +363,7 @@ impl Project {
             loaders: config.loaders.clone(),
             indent: config.indent,
             input,
+            script_members,
             sources,
             pending: BTreeMap::new(),
             membership: false,
@@ -1123,6 +1133,13 @@ impl Project {
     ) {
         if !update.changed() {
             return;
+        }
+        if update.membership && salp_typescript::is_script(&relative_path) {
+            if self.sources.contains(&relative_path) {
+                self.script_members += 1;
+            } else {
+                self.script_members -= 1;
+            }
         }
         // An authored change can make the output at its path stale (or fresh
         // again), which changes the published file list.

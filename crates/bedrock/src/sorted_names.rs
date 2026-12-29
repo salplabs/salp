@@ -16,6 +16,11 @@ impl SortedNames {
         let mut names: Vec<&str> = names.into_iter().collect();
         names.sort_unstable();
         names.dedup();
+        Self::from_sorted(&names)
+    }
+
+    pub(crate) fn from_sorted(names: &[&str]) -> Self {
+        debug_assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
         let mut text = String::with_capacity(names.iter().map(|name| name.len()).sum());
         let mut ends = Vec::with_capacity(names.len());
         for name in names {

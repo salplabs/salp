@@ -38,8 +38,8 @@ pub use molang::{
 };
 pub(crate) use project::file_definition;
 pub use project::{
-    function_workspace_index, project_index, BedrockCatalogInput, FunctionWorkspaceIndexView,
-    ProjectIndexView, ProjectWorkspaceInput, RequiresInput,
+    function_workspace_index, project_index, BedrockCatalogInput, FunctionPages,
+    FunctionWorkspaceIndexView, ProjectIndexView, ProjectWorkspaceInput, RequiresInput,
 };
 pub use salp_bedrock::index_queries::{
     embedded_commands, lang_analysis, mcfunction_analysis, parsed_document, ParsedDocument,

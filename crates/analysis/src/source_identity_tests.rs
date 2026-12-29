@@ -1755,3 +1755,23 @@ fn escaped_script_alias_cannot_receive_another_editors_rename() {
     })).unwrap().unwrap();
     assert!(response["changes"].get(&escaped).is_none(), "{response}");
 }
+
+#[test]
+fn sweep_counts_authored_scripts_until_the_last_lane_leaves() {
+    let path = "tools/loose.d.MTS";
+    let mut probe = Probe::new(&[(path, String::new()), (PATH, entity("demo:a"))]);
+    let uri = probe.uri(path);
+    let analysis = &mut probe.analysis;
+    let scripts = |a: &Analysis| a.sweep_inputs().unwrap().has_script_inputs();
+    assert!(scripts(analysis));
+    analysis.open_document(uri.clone(), "typescript".into(), 1, String::new(), false);
+    analysis.apply_workspace_file_change("tools", None, None);
+    assert!(scripts(analysis));
+    analysis.close_document(&uri);
+    assert!(!scripts(analysis));
+    analysis.apply_workspace_file_change("outside.jsx", Some(""), None);
+    analysis.apply_workspace_file_change("outside.jsx", Some("updated"), None);
+    assert!(scripts(analysis));
+    analysis.apply_workspace_file_change("outside.jsx", None, None);
+    assert!(!scripts(analysis));
+}

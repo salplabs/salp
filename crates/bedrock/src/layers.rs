@@ -1056,10 +1056,10 @@ impl GroupSource for Layers<'_> {
         &self,
         kinds: &[String],
         key: &str,
-        matches: &[String],
+        matches: crate::pack_spider::LightningValues<'_>,
         all: bool,
     ) -> Vec<String> {
-        self.find_multiple(kinds, key, matches, all)
+        self.find_multiple(kinds, key, &matches.to_vec(), all)
     }
 
     fn files_of_type(&self, kind: &str) -> Vec<(Cow<'_, str>, &LightningFileEntry)> {

@@ -12,7 +12,7 @@ use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
 use salp_fs::normalize_slashes;
 use salp_json::JsonSourceIndex;
-use salp_mcfunction::{FunctionWorkspaceIndex, McfunctionLanguageService};
+use salp_mcfunction::McfunctionLanguageService;
 use salp_molang::MolangLanguageService;
 use salp_project_config::RuleSet;
 use salsa::Setter;
@@ -879,7 +879,7 @@ impl Analysis {
     pub(crate) fn function_workspace_index_for(
         &self,
         uri: &str,
-    ) -> Option<Arc<FunctionWorkspaceIndex>> {
+    ) -> Option<Arc<crate::queries::FunctionPages>> {
         let input = self.project_input(uri)?;
         Some(Arc::clone(&function_workspace_index(&self.db, input).index))
     }
@@ -978,23 +978,20 @@ impl Analysis {
             salp_bedrock::index_queries::project_declarations(&self.db, project.input).clone();
         // Script findings depend on imported code, declaration packages, and
         // compiler configs, including changes that do not affect Bedrock IDs.
-        let scripts = project
-            .files()
-            .any(|(path, _)| salp_typescript::is_script(path))
-            .then(|| {
-                project
-                    .files()
-                    .filter(|(path, _)| {
-                        salp_typescript::is_script(path)
-                            || path.ends_with(".json")
-                            || path.ends_with(".jsonc")
-                    })
-                    .map(|(path, file)| ScriptInput {
-                        path: path.to_owned(),
-                        content: Arc::clone(file.content(&self.db)),
-                    })
-                    .collect()
-            });
+        let scripts = (project.script_members != 0).then(|| {
+            project
+                .files()
+                .filter(|(path, _)| {
+                    salp_typescript::is_script(path)
+                        || path.ends_with(".json")
+                        || path.ends_with(".jsonc")
+                })
+                .map(|(path, file)| ScriptInput {
+                    path: path.to_owned(),
+                    content: Arc::clone(file.content(&self.db)),
+                })
+                .collect()
+        });
         Some(SweepInputs {
             declarations,
             rules: Arc::clone(&self.rules),

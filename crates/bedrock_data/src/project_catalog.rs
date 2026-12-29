@@ -149,7 +149,12 @@ pub fn experimental_gameplay_definitions(
 
 /// Every format version the data covers, oldest first.
 pub fn format_versions() -> Result<Vec<String>, crate::BedrockDataError> {
-    Ok(format_catalog()?.format_versions.clone())
+    format_version_slice().map(<[String]>::to_vec)
+}
+
+/// Borrow the installed versions for read-only schema and lint queries.
+pub fn format_version_slice() -> Result<&'static [String], crate::BedrockDataError> {
+    Ok(&format_catalog()?.format_versions)
 }
 
 #[cfg(test)]

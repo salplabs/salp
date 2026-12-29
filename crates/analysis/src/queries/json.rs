@@ -6,38 +6,34 @@ use salp_source::SourceFile;
 use salp_text::LineIndex;
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonParseView {
     pub syntax_ok: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonIndexView {
     pub token_count: u32,
 }
 
-/// Shared parse outcome for one file (single `parse_json_with_tokens` call).
-///
-/// Public projections ([`json_parse`], [`json_index`], [`json_diagnostics`])
-/// read this so incremental invalidation reuses one memoized analysis.
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
-pub struct JsonAnalysisView {
+/// The parsed document already owns these diagnostics. Borrow them
+/// directly so a malformed revision has one copy and one invalidation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonAnalysisView<'db> {
     pub syntax_ok: bool,
-    pub diagnostics: Box<[JsonDiagnosticEntry]>,
+    pub diagnostics: &'db [JsonDiagnosticEntry],
 }
 
 /// One parse → index summary + syntax diagnostics for a JSON/JSONC file.
-#[salsa::tracked]
-pub fn json_analysis(db: &dyn crate::queries::Db, file: SourceFile) -> JsonAnalysisView {
+pub fn json_analysis(db: &dyn crate::queries::Db, file: SourceFile) -> JsonAnalysisView<'_> {
     let parsed = salp_bedrock::index_queries::parsed_document(db, file);
     JsonAnalysisView {
         syntax_ok: parsed.strict().is_some(),
-        diagnostics: parsed.diagnostics.clone(),
+        diagnostics: &parsed.diagnostics,
     }
 }
 
 /// Strict JSONC parse for Bedrock-aligned syntax checking.
-#[salsa::tracked]
 pub fn json_parse(db: &dyn crate::queries::Db, file: SourceFile) -> JsonParseView {
     let analysis = json_analysis(db, file);
     JsonParseView {
@@ -46,7 +42,6 @@ pub fn json_parse(db: &dyn crate::queries::Db, file: SourceFile) -> JsonParseVie
 }
 
 /// Source index for navigation and completion (matches LSP happy/error paths).
-#[salsa::tracked]
 pub fn json_index(db: &dyn crate::queries::Db, file: SourceFile) -> JsonIndexView {
     // Reading the count scans the tokens; syntax checks alone do not.
     let parsed = salp_bedrock::index_queries::parsed_document(db, file);
@@ -61,12 +56,8 @@ pub fn json_index(db: &dyn crate::queries::Db, file: SourceFile) -> JsonIndexVie
 }
 
 /// Syntax diagnostics for one JSON/JSONC file (schema validation is separate).
-#[salsa::tracked]
-pub fn json_diagnostics(
-    db: &dyn crate::queries::Db,
-    file: SourceFile,
-) -> Box<[JsonDiagnosticEntry]> {
-    json_analysis(db, file).diagnostics.clone()
+pub fn json_diagnostics(db: &dyn crate::queries::Db, file: SourceFile) -> &[JsonDiagnosticEntry] {
+    json_analysis(db, file).diagnostics
 }
 
 /// Source-derived navigation data. It owns no DB borrows: positions and embedded
@@ -164,7 +155,14 @@ mod tests {
         file.set_content(&mut db)
             .to(r#"{"format_version":1"#.into());
         assert!(!json_parse(&db, file).syntax_ok);
-        assert_eq!(json_diagnostics(&db, file).len(), 1);
+        let diagnostics = json_diagnostics(&db, file);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(std::ptr::eq(
+            diagnostics,
+            salp_bedrock::index_queries::parsed_document(&db, file)
+                .diagnostics
+                .as_ref()
+        ));
         // Error path still builds a scan index for navigation.
         assert!(json_index(&db, file).token_count > 0);
     }

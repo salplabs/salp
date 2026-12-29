@@ -4,7 +4,7 @@ pub use salp_language_analysis::features::*;
 use lsp_types::{DocumentSymbol, FoldingRange, FoldingRangeKind, Position, Range, SymbolKind};
 use salp_fs::normalize_slashes;
 use salp_text::LineIndex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Convert cached source spans at the language-service boundary.
 pub trait McfunctionPresentation {
@@ -64,15 +64,15 @@ impl McfunctionPresentation for CommandDocument {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FunctionDefinition {
-    pub name: String,
-    pub path: String,
+    pub name: Arc<str>,
+    pub path: Arc<str>,
     pub range: Range,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IndexedFunctionReference {
-    pub name: String,
-    pub path: String,
+    pub name: Arc<str>,
+    pub path: Arc<str>,
     pub range: Range,
 }
 
@@ -80,34 +80,38 @@ pub struct IndexedFunctionReference {
 /// file's extraction and combines those results for workspace navigation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct FunctionWorkspaceIndex {
-    definition_candidates: BTreeMap<String, Vec<FunctionDefinition>>,
-    references: BTreeMap<String, Vec<IndexedFunctionReference>>,
-    files: BTreeSet<String>,
+    definitions: Vec<FunctionDefinition>,
+    references: Vec<IndexedFunctionReference>,
+    files: Vec<Arc<str>>,
 }
 
 impl FunctionWorkspaceIndex {
-    /// Combine immutable per-file results without parsing sources or carrying
-    /// mutable predecessor state between revisions.
-    pub fn from_indices<'a>(indices: impl IntoIterator<Item = &'a Self>) -> Self {
-        let mut result = Self::default();
-        for index in indices {
-            for (name, values) in &index.definition_candidates {
-                result
-                    .definition_candidates
-                    .entry(name.clone())
-                    .or_default()
-                    .extend(values.iter().cloned());
+    /// Index a run of workspace files directly from their shared parses.
+    pub fn from_documents<'a>(
+        documents: impl IntoIterator<Item = (&'a str, &'a str, &'a CommandDocument)>,
+    ) -> Self {
+        let mut index = Self::default();
+        for (path, source, document) in documents {
+            if is_function_path(path) {
+                if path.contains('\\') {
+                    index.add_document(&normalize_slashes(path), source, document);
+                } else {
+                    index.add_document(path, source, document);
+                }
             }
-            for (name, values) in &index.references {
-                result
-                    .references
-                    .entry(name.clone())
-                    .or_default()
-                    .extend(values.iter().cloned());
-            }
-            result.files.extend(index.files.iter().cloned());
         }
-        result
+        index.finish()
+    }
+
+    fn finish(mut self) -> Self {
+        // Stable order selects the first definition in workspace order and
+        // keeps equal-name uses in their original file and source order.
+        self.definitions.sort_by(|a, b| a.name.cmp(&b.name));
+        self.definitions.dedup_by(|a, b| a.name == b.name);
+        self.references.sort_by(|a, b| a.name.cmp(&b.name));
+        self.files.sort_unstable();
+        self.files.dedup();
+        self
     }
 
     pub fn from_files<'a, I>(files: I) -> Self
@@ -118,29 +122,21 @@ impl FunctionWorkspaceIndex {
         for (raw_path, source) in files {
             index.add_file(raw_path, source);
         }
-        index
+        index.finish()
     }
 
     /// Extract one file while constructing an immutable result.
     fn add_file(&mut self, raw_path: &str, source: &str) {
         let path = normalize_slashes(raw_path);
-        if !path.to_ascii_lowercase().ends_with(".mcfunction") {
+        if !is_function_path(&path) {
             return;
         }
         let document = CommandDocument::new(source);
         self.add_document(&path, source, &document);
     }
 
-    pub fn from_document(path: &str, source: &str, document: &CommandDocument) -> Self {
-        let mut index = Self::default();
-        if path.to_ascii_lowercase().ends_with(".mcfunction") {
-            index.add_document(&normalize_slashes(path), source, document);
-        }
-        index
-    }
-
     fn add_document(&mut self, path: &str, source: &str, document: &CommandDocument) {
-        let path = path.to_owned();
+        let path: Arc<str> = Arc::from(path);
         let positions = LineIndex::new(source);
 
         if let Some(name) = function_name_from_path(&path) {
@@ -154,50 +150,47 @@ impl FunctionWorkspaceIndex {
                     )
                 })
                 .unwrap_or_else(|| Range::new(Position::new(0, 0), Position::new(0, 0)));
-            let definition = FunctionDefinition {
-                name: name.clone(),
-                path: path.clone(),
+            self.definitions.push(FunctionDefinition {
+                name: name.into(),
+                path: Arc::clone(&path),
                 range,
-            };
-            self.definition_candidates
-                .entry(name.clone())
-                .or_default()
-                .push(definition.clone());
+            });
         }
 
+        self.references
+            .reserve(document.function_references().len());
         for reference in document.function_references() {
             let indexed_reference = IndexedFunctionReference {
-                name: reference.name.to_string(),
-                path: path.clone(),
+                name: Arc::clone(&reference.name),
+                path: Arc::clone(&path),
                 range: Range::new(
                     positions.position(source, reference.range.start),
                     positions.position(source, reference.range.end),
                 ),
             };
-            self.references
-                .entry(reference.name.to_string())
-                .or_default()
-                .push(indexed_reference);
+            self.references.push(indexed_reference);
         }
-
-        self.files.insert(path);
+        self.files.push(path);
     }
 
     /// The definition each function name resolves to.
     pub fn definitions(&self) -> impl Iterator<Item = &FunctionDefinition> {
-        self.definition_candidates
-            .values()
-            .filter_map(|candidates| candidates.first())
+        self.definitions.iter()
     }
 
     pub fn definition(&self, name: &str) -> Option<&FunctionDefinition> {
-        self.definition_candidates
-            .get(name)
-            .and_then(|candidates| candidates.first())
+        self.definitions
+            .binary_search_by(|row| row.name.as_ref().cmp(name))
+            .ok()
+            .map(|slot| &self.definitions[slot])
     }
 
     pub fn references(&self, name: &str) -> &[IndexedFunctionReference] {
-        self.references.get(name).map(Vec::as_slice).unwrap_or(&[])
+        let start = self
+            .references
+            .partition_point(|row| row.name.as_ref() < name);
+        let tail = &self.references[start..];
+        &tail[..tail.partition_point(|row| row.name.as_ref() == name)]
     }
 
     pub fn file_count(&self) -> usize {
@@ -230,7 +223,7 @@ mod tests {
         assert_eq!(
             index
                 .definition("demo/start")
-                .map(|definition| definition.path.as_str()),
+                .map(|definition| definition.path.as_ref()),
             Some("BP/functions/demo/start.mcfunction")
         );
         assert_eq!(index.references("demo/start").len(), 1);
@@ -255,7 +248,7 @@ mod tests {
         assert_eq!(
             index
                 .definition("demo/start")
-                .map(|definition| definition.path.as_str()),
+                .map(|definition| definition.path.as_ref()),
             Some("BP/functions/demo/start.mcfunction")
         );
 
@@ -267,7 +260,7 @@ mod tests {
         assert_eq!(
             index
                 .definition("demo/start")
-                .map(|definition| definition.path.as_str()),
+                .map(|definition| definition.path.as_ref()),
             Some("RP/functions/demo/start.mcfunction")
         );
 

@@ -240,12 +240,13 @@ pub(super) fn catalog_covers(instance: JsonNode<'_>, target: Option<&str>) -> bo
     {
         return false;
     }
-    let versions = salp_bedrock_data::format_versions().unwrap_or_default();
+    let versions = salp_bedrock_data::format_version_slice().unwrap_or_default();
     // `beta` is no version to compare; the target bounds it.
     [format, target].into_iter().flatten().all(|version| {
         compare_versions(version, version).is_none()
             || versions
                 .iter()
+                .rev()
                 .any(|known| compare_versions(version, known).is_some_and(|order| !order.is_gt()))
     })
 }
