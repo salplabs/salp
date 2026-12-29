@@ -89,3 +89,24 @@ it('reuses a consumed span without aliasing outstanding edits or losing their ba
   values.clearUpdateRanges()
   expect(values.updateRanges).toHaveLength(0)
 })
+
+it('aims a camera from its effective position for automatic, manual and parented poses', () => {
+  const camera = new PerspectiveCamera()
+  const target = new Vector3(3, -1, 2)
+  camera.position.set(1, 2, 4)
+  const aim = (position: Vector3) => {
+    camera.lookAt(target)
+    const forward = new Vector3(0, 0, -1).applyQuaternion(camera.quaternion)
+    expect(forward.distanceTo(target.clone().sub(position).normalize())).toBeLessThan(1e-10)
+  }
+  aim(camera.position)
+  const parent = new Group()
+  parent.position.set(1, 3, 7)
+  parent.add(camera)
+  aim(camera.position.clone().add(parent.position))
+  camera.removeFromParent()
+  camera.updateMatrixWorld()
+  camera.matrixAutoUpdate = false
+  camera.position.set(0, 0, 0)
+  aim(new Vector3(1, 2, 4))
+})

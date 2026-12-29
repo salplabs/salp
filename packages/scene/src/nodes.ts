@@ -118,8 +118,16 @@ export class Object3D {
   lookAt(target: Vector3 | number, b?: number, c?: number) {
     if (typeof target === 'number') goal.set(target, b!, c!)
     else goal.copy(target)
-    this.getWorldPosition(eye)
-    z.subVectors(eye, goal)
+    // A standalone camera is already in world space. Avoid composing and
+    // inverting the old pose just before replacing its orientation.
+    if (
+      this instanceof Camera &&
+      !this.parent &&
+      this.matrixAutoUpdate &&
+      this.matrixWorldAutoUpdate
+    )
+      z.subVectors(this.position, goal)
+    else z.subVectors(this.getWorldPosition(eye), goal)
     if (!(this instanceof Camera)) z.negate()
     if (!z.lengthSq()) z.z = 1
     z.normalize()

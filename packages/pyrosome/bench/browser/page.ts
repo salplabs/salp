@@ -422,8 +422,8 @@ async function checkWorld(backend: 'gpu' | 'gl') {
     pass.draw(
       0,
       {
-        firsts: new Int32Array([0, 24 * 7]),
-        counts: new Int32Array([length === 1 ? 192 : 42, 150]),
+        firsts: new Int32Array([0, 24 * 7, 24 * 23]),
+        counts: new Int32Array([length === 1 ? 192 : 42, 96, 54]),
         length
       },
       0
@@ -437,7 +437,7 @@ async function checkWorld(backend: 'gpu' | 'gl') {
     if (i === 3) pass.upload(0, i, new Uint32Array([-13 << 16, 0x1fff8, 0x100001, 0x5505]))
     if (i === 28) pass.upload(0, i, new Uint32Array(4))
     const result = render(1),
-      original = render(2)
+      original = render(3)
     if (result.every((v, k) => v === previous?.[k]) || result.some((v, k) => v !== original[k]))
       throw Error('Terrain strip changed frame or missed edit ' + i)
     previous = result

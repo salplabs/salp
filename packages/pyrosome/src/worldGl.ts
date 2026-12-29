@@ -9,6 +9,7 @@ import {
 } from './program'
 import { glPrimitives } from './primitive'
 import {
+  TerrainStrips,
   terrainVertex,
   CLOCK_MASK,
   FADE_MS,
@@ -113,28 +114,7 @@ void main(){
  result=vec4(mix(c*12.92,pow(c,vec3(.41666))*1.055-.055,vec3(greaterThan(c,vec3(.0031308))))*alpha,alpha);
 }`
 }
-// Consecutive coplanar faces with the same material, section, dimensions
-// and constant AO project UV from position. Their interior edges contribute
-// no shading information. Keep the original records for edits and subranges.
-export function strips(data: Uint32Array) {
-  for (let i = 0; i < data.length; i += 64) {
-    const f = data[i + 3]!,
-      kind = f & 255,
-      step = data[i + 2]! & 65535
-    if ((kind !== 1 && kind !== 2 && kind !== 5) || ((f >> 8) & 255) % 85) return false
-    for (let j = i + 4; j < i + 64; j += 4) {
-      if (
-        data[j + 3] !== f ||
-        data[j + 2] !== data[i + 2] ||
-        data[j + 1] !== data[i + 1] ||
-        (data[j]! & 65535) !== (data[i]! & 65535) ||
-        data[j]! >> 16 !== (data[j - 4]! >> 16) + step
-      )
-        return false
-    }
-  }
-  return true
-}
+export { strips } from './world'
 export function glWorld(
   canvas: HTMLCanvasElement,
   uv: string,
@@ -182,16 +162,10 @@ export function glWorld(
     indexQuads = quads
   }
 
-  const first: number[] = [],
-    end: number[] = []
+  const strips = new TerrainStrips()
   const joined = { firsts: new Int32Array(2), counts: new Int32Array(2), length: 2 }
   function upload(page: number, start: number, quads: Uint32Array) {
-    // Preserve the longest proven suffix after a partial overwrite.
-    const stop = start + quads.length / 4
-    if (stop >= end[page]! && start % 16 === 0 && stop % 16 === 0 && strips(quads)) {
-      first[page] = start
-      end[page] = stop
-    } else if (start < end[page]!) first[page] = Math.max(first[page]!, Math.ceil(stop / 16) * 16)
+    strips.write(page, start, quads)
     bind(0, pages[page]!)
     uploadRows(
       gl,
@@ -290,7 +264,7 @@ export function glWorld(
     maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
     primitive: helpers.create,
     page(id, rows) {
-      first[id] = end[id] = 0
+      strips.reset(id)
       gl.deleteTexture(pages[id] ?? null)
       pages[id] = rows ? glTexture(gl, 0, gl.RGBA32UI, PAGE_WIDTH, rows) : null
       ensureIndices(rows * PAGE_WIDTH)
@@ -340,8 +314,8 @@ export function glWorld(
       if (!mode && bucket.length === 1) {
         const from = bucket.firsts[0]! / 24,
           to = from + bucket.counts[0]! / 6
-        const begin = Math.max(first[page]!, Math.ceil(from / 16) * 16)
-        if (begin < to && to <= end[page]! && to % 16 === 0) {
+        const begin = strips.begin(page, from, to)
+        if (begin < to) {
           joined.firsts[0] = from * 24
           joined.counts[0] = (begin - from) * 6
           joined.firsts[1] = (indexQuads + begin / 16) * 24

@@ -12,6 +12,8 @@ export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   build: {
     minify: true,
+    // The host chooses which optional backends to preload.
+    modulePreload: false,
     rollupOptions: {
       input: { ...entries, scene: '../scene/src/index.ts' },
       preserveEntrySignatures: 'strict'

@@ -13,8 +13,15 @@ async function checkOrder(device, format) {
     format: 'rgba8unorm',
     usage: GPUTextureUsage.TEXTURE_BINDING
   })
-  const seeds = new Float32Array(777 * 8)
-  for (let i = 0; i < 777; i++) seeds[i * 8] = i % 13 === 0 ? 2 : (i % 16) / 16
+  // Multiple merge levels, a short unpaired run, count boundaries
+  // on either side of the midpoint, ties and a fully clipped block.
+  const populations = [777, 0, 128, 129, 256, 257, 4097, 511].map((n, j) => {
+    const data = new Float32Array(n * 8)
+    for (let i = 0; i < n; i++)
+      data[8 * i] = j === 7 || ((j === 0 || j === 6) && i % 13 === 0) ? 2 : ((i * 29) % 64) / 64
+    return data
+  })
+  const seeds = populations[0]
   const effect = {
     seeds,
     extent: [0.1, 0.1],
@@ -50,10 +57,13 @@ async function checkOrder(device, format) {
       else if (resources[5]) order = resources[3].buffer
       return bind.call(this, desc)
     }
-    const original = await createGpuParticles(device, format, 1, texture.createView(), [
-      effect,
-      { ...effect, seeds: new Float32Array() }
-    ])
+    const original = await createGpuParticles(
+      device,
+      format,
+      1,
+      texture.createView(),
+      populations.map(seeds => ({ ...effect, seeds }))
+    )
     particles = original.view()
     original.prepare(identity, { x: 1, y: 0, z: 0 }, 0)
     original.dispose()
@@ -86,13 +96,18 @@ async function checkOrder(device, format) {
       device.queue.submit([encoder.finish()])
       await read.mapAsync(GPUMapMode.READ)
       const result = new Uint32Array(read.getMappedRange())
-      const visible = Array.from({ length: 777 }, (_, i) => i)
-        .filter(i => seeds[i * 8] <= 1.1)
-        .sort((a, b) => seeds[8 * b] - seeds[8 * a])
-      if (result[order.size / 4 + 1] !== visible.length || result[order.size / 4 + 5] !== 0)
-        throw Error('Incorrect indirect counts')
-      for (let i = 0; i < visible.length; i++)
-        if (result[2 * i + 1] !== visible[i]) throw Error('Unstable depth order at ' + i)
+      let base = 0
+      for (const [j, data] of populations.entries()) {
+        const visible = Array.from({ length: data.length / 8 }, (_, i) => i)
+          .filter(i => data[i * 8] <= 1.1)
+          .sort((a, b) => data[8 * b] - data[8 * a])
+        if (result[order.size / 4 + j * 4 + 1] !== visible.length)
+          throw Error('Incorrect indirect counts in effect ' + j)
+        for (let i = 0; i < visible.length; i++)
+          if (result[2 * (base + i) + 1] !== base + visible[i])
+            throw Error('Unstable depth order in effect ' + j + ' at ' + i)
+        base += 256 * Math.max(1, Math.ceil(data.length / 2048))
+      }
       read.unmap()
     }
   } finally {

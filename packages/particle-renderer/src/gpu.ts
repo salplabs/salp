@@ -39,14 +39,9 @@ struct Draw { vertices:u32, count:atomic<u32>, first:u32, instance:u32 }
 @group(0) @binding(4) var<storage,read_write> order:array<vec2u>;
 @group(0) @binding(5) var<storage,read_write> draws:array<Draw>;
 var<workgroup> keys:array<vec2u,256>;
-@compute @workgroup_size(256)
-fn step(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index) lane:u32,@builtin(workgroup_id) block:vec3u){
-  if(block.x>0u && block.x*256u>=u32(effects[block.y].params.x)){return;}
-  let e=effects[id.y];
-  let slot=u32(e.acceleration.w)+id.x;
-  if(id.x==0u){draws[id.y].vertices=4u;draws[id.y].first=id.y*4u;}
+fn evaluate(e:Effect,slot:u32,i:u32)->vec2u{
   var key=0u;
-  if(id.x<u32(e.params.x)){
+  if(i<u32(e.params.x)){
     let s=seeds[slot];
     let p=position(s,e);
     centers[slot]=vec4f(p,1);
@@ -56,49 +51,79 @@ fn step(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
     if(all(abs(c.xyz)<=vec3f(c.w+pad.w)+pad.xyz)){
       let delta=p-frame.eyeTime.xyz;
       key=bitcast<u32>(dot(delta,delta))+1u;
-      atomicAdd(&draws[id.y].count,1u);
     }
   }
-  // Zero keys fall behind even particles at the camera. The slot breaks ties.
-  keys[lane]=vec2u(key,slot);
+  return vec2u(key,slot);
+}
+// A thread owns two keys, keeping every lane busy at each compare step.
+@compute @workgroup_size(128)
+fn step(@builtin(local_invocation_index) lane:u32,@builtin(workgroup_id) block:vec3u){
+  let e=effects[block.y];
+  let first=block.x*256u;
+  if(first>0u && first>=u32(e.params.x)){return;}
+  let i=first+lane;
+  let slot=u32(e.acceleration.w)+i;
+  if(i==0u){draws[block.y].vertices=4u;draws[block.y].first=block.y*4u;}
+  keys[lane]=evaluate(e,slot,i);
+  keys[lane+128u]=evaluate(e,slot+128u,i+128u);
   workgroupBarrier();
   for(var width=2u;width<=256u;width*=2u){
     for(var gap=width/2u;gap>0u;gap/=2u){
-      let other=lane^gap;
-      if(other>lane){
-        let a=keys[lane];let b=keys[other];
-        if(before(a,b)!=((lane&width)==0u)){keys[lane]=b;keys[other]=a;}
-      }
+      let left=lane+(lane&~(gap-1u));
+      let right=left+gap;
+      let a=keys[left];let b=keys[right];
+      let flip=before(a,b)!=((left&width)==0u);
+      keys[left]=select(a,b,flip);
+      keys[right]=select(b,a,flip);
       workgroupBarrier();
     }
   }
+  // Only the last visible lane of each sorted block updates the count.
+  let k=select(lane,lane+128u,keys[128].x!=0u);
+  if(keys[k].x!=0u && (k==255u || keys[k+1u].x==0u)){
+    atomicAdd(&draws[block.y].count,k+1u);
+  }
   order[slot]=keys[lane];
+  order[slot+128u]=keys[lane+128u];
 }`
 
-// Each item finds its rank in the adjacent sorted run. Unique slot IDs
-// guarantee disjoint output addresses, even for padding and equal depths.
+// One lane owns eight consecutive outputs. Intersect the diagonal
+// left+right=rank with the two sorted runs once, then walk them in
+// registers. Slot order makes the partition unique even for clipped keys.
 const merge =
   types +
   /* wgsl */ `
 @group(0) @binding(2) var<storage,read> src:array<vec2u>;
 @group(0) @binding(3) var<storage,read_write> dst:array<vec2u>;
 @group(0) @binding(4) var<uniform> width:u32;
-@compute @workgroup_size(256)
+@compute @workgroup_size(32)
 fn combine(@builtin(global_invocation_id) id:vec3u){
   let e=effects[id.y];
   let base=u32(e.acceleration.w);
   let length=max(256u,(u32(e.params.x)+255u)&~255u);
-  if(id.x>=length){return;}
-  let a=src[base+id.x];
-  let pair=id.x & ~(2u*width-1u);
-  let start=(id.x & ~(width-1u)) ^ width;
-  var lo=start;
-  var hi=min(start+width,length);
+  let out=id.x*8u;
+  if(out>=length){return;}
+  let pair=out & ~(2u*width-1u);
+  let rank=out-pair;
+  let left=base+pair;
+  let right=left+width;
+  let end=base+min(pair+2u*width,length);
+  let n=end-min(end,right);
+  var lo=max(rank,n)-n;
+  var hi=min(width,rank);
   while(lo<hi){
     let mid=(lo+hi)/2u;
-    if(before(src[base+mid],a)){lo=mid+1u;}else{hi=mid;}
+    if(before(src[left+mid],src[right+rank-mid-1u])){lo=mid+1u;}else{hi=mid;}
   }
-  dst[base+pair+id.x%width+(lo-start)]=a;
+  var a=left+lo;
+  var b=right+rank-lo;
+  for(var i=0u;i<8u;i++){
+    if(b>=end || (a<right && before(src[a],src[b]))){
+      dst[base+out+i]=src[a];a++;
+    }else{
+      dst[base+out+i]=src[b];b++;
+    }
+  }
 }`
 
 const vertex = /* wgsl */ `
@@ -403,8 +428,8 @@ export async function createGpuParticles(
         pass.setBindGroup(0, start)
         pass.dispatchWorkgroups(rows, counts.length)
         if (runs.length) pass.setPipeline(combine!)
-        for (const run of runs) {
-          pass.setBindGroup(0, run)
+        for (let i = 0; i < runs.length; i++) {
+          pass.setBindGroup(0, runs[i]!)
           pass.dispatchWorkgroups(rows, counts.length)
         }
         pass.end()
