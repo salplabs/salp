@@ -830,7 +830,6 @@ impl Analysis {
                 | "textDocument/signatureHelp"
                 | "textDocument/documentSymbol"
                 | "textDocument/foldingRange"
-                | "textDocument/formatting"
         ) {
             return None;
         }
@@ -864,36 +863,10 @@ impl Analysis {
                 return None;
             }
         }
-        let mut result = self
-            .script_snapshot(Some(uri))?
-            .request(method, params, uri);
-        if method == "textDocument/formatting" {
-            if let Ok(Value::Array(host)) = &mut result {
-                let edits = self.script_format_edits(uri, None);
-                if !edits.is_empty() {
-                    let mut ranges: Vec<lsp_types::Range> = host
-                        .iter()
-                        .filter_map(|e| serde_json::from_value(e.get("range")?.clone()).ok())
-                        .collect();
-                    ranges.sort_unstable_by_key(|r| r.start);
-                    let mut ranges = ranges.into_iter().peekable();
-                    host.extend(
-                        edits
-                            .into_iter()
-                            .filter(|e| {
-                                while ranges.peek().is_some_and(|r| r.end <= e.range.start) {
-                                    ranges.next();
-                                }
-                                ranges.peek().is_none_or(|r| r.start >= e.range.end)
-                            })
-                            .map(|e| serde_json::json!(e)),
-                    );
-                }
-            } else {
-                return None;
-            }
-        }
-        Some(result)
+        Some(
+            self.script_snapshot(Some(uri))?
+                .request(method, params, uri),
+        )
     }
     /// Script inputs for asynchronous host acquisition, including open buffers.
     pub fn typescript_sources(&self) -> Option<Arc<crate::ScriptSources>> {

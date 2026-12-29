@@ -2,7 +2,7 @@ import { FADED } from '../language/tokens'
 import { mapPosition } from '../model/changes'
 import { mainRange } from '../model/selection'
 import { columnAt } from '../text/columns'
-import { INDENT_SAMPLE, indentStep } from '../text/indent'
+import { INDENT_SAMPLE, indentStep, linePrefix } from '../text/indent'
 import type { Text } from '../text/text'
 import { indentedBelow, SOUGHT_AHEAD, type EditorView } from '../view/editorView'
 import { GUIDE, GUIDE_ACTIVE } from '../view/palette'
@@ -120,7 +120,8 @@ class Guides {
     const top = Math.max(this.view.preparedFrom, layout.topOf(line + 1))
     const bottom = Math.min(this.view.preparedTo, layout.topOf(scopeEnd))
     if (bottom <= top) return
-    const indent = Math.max(0, columnsOf(text, line, this.view.tabSize))
+    const start = linePrefix(text, line)
+    const indent = columnAt(start, Math.max(0, start.search(/\S/)), this.view.tabSize)
     const x =
       Math.round(Math.ceil(indent / step) * step * this.view.charWidth) - this.view.horizontal.base
     this.view.under.place(GUIDE_ACTIVE, x, this.view.onCanvas(top), 1, bottom - top)
@@ -163,10 +164,3 @@ class Guides {
 }
 /** This has to be found out whenever the caret moves, so farther than a few screens is too far. */
 const MOST_GUIDED_LINES = 300
-
-/** Columns of white space at the start of a line. */
-function columnsOf(text: Text, line: number, tabSize: number): number {
-  const from = text.lineStart(line)
-  const start = text.slice(from, Math.min(text.lineEnd(line), from + 256))
-  return columnAt(start, Math.max(0, start.search(/\S/)), tabSize)
-}

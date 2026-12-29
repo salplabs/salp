@@ -197,7 +197,7 @@ fn embedded_formatting_reaches_scripts_and_selected_literals() {
         (
             "file:///workspace/BP/scripts/main.ts",
             "typescript",
-            "player.runCommand('tag  @s add test');",
+            "function tick(){player.runCommand('tag  @s add test')}",
             "tag @s add test",
         ),
         (
@@ -213,6 +213,17 @@ fn embedded_formatting_reaches_scripts_and_selected_literals() {
         ));
         for method in ["textDocument/formatting", "textDocument/rangeFormatting"] {
             let result=server.handle(request(2,method,json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":source.len()}}})));
+            if language == "typescript" {
+                let text = &result[0]["result"][0]["newText"];
+                if method == "textDocument/formatting" {
+                    assert_eq!(
+                        text,
+                        "function tick() {\n  player.runCommand(\"tag @s add test\");\n}\n"
+                    );
+                } else {
+                    assert_eq!(text, expected);
+                }
+            }
             assert!(
                 result[0]["result"].to_string().contains(expected),
                 "{method} {result:?}"
@@ -237,4 +248,40 @@ fn embedded_range_keeps_adjacent_expressions_on_the_same_line() {
         text.contains("v.x = 1;") && text.contains("v.y=2;"),
         "{text}"
     );
+}
+
+#[test]
+fn script_formatting_uses_untitled_language_and_skips_invalid_buffers() {
+    let mut server = Dispatcher::try_new().unwrap();
+    for (language, source) in [
+        ("javascript", "function f(){return <div/>}"),
+        ("javascriptreact", "function f(){return <div/>}"),
+        ("typescriptreact", "function f(n:number){return <div/>}"),
+        (
+            "typescript",
+            "player.runCommand('tag  @s add demo'); const n: = 1",
+        ),
+    ] {
+        let uri = format!("untitled:{language}");
+        server.handle(notification(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"languageId":language,"version":1,"text":source}}),
+        ));
+        let result = server.handle(request(
+            2,
+            "textDocument/formatting",
+            json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true}}),
+        ));
+        let edits = &result[0]["result"];
+        if language == "typescript" {
+            assert_eq!(edits, &json!([]));
+        } else {
+            assert!(
+                edits[0]["newText"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("  return <div />;")),
+                "{language}: {result:?}"
+            );
+        }
+    }
 }

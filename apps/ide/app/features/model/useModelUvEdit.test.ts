@@ -282,7 +282,7 @@ describe('useModelUvEdit', () => {
     const event = {
       metaKey: true,
       ctrlKey: false,
-      deltaY: -10,
+      deltaY: -100,
       clientX: 60,
       clientY: 40,
       preventDefault: vi.fn()
@@ -297,6 +297,23 @@ describe('useModelUvEdit', () => {
     expect(viewportEl.scrollLeft).toBeCloseTo(62.5)
     // Anchor y = 40-20+30 = 50 → newScroll = 50 * (5/4) - 20 = 42.5.
     expect(viewportEl.scrollTop).toBeCloseTo(42.5)
+  })
+
+  it('zooms by one step for several small moves of a pinch', async () => {
+    const { edits, uvPxPerTexel } = createHarness()
+    const pinch = async (deltaY: number) => {
+      edits.onUvWheel({ ctrlKey: true, deltaY, preventDefault: vi.fn() } as unknown as WheelEvent)
+      await whenSettled()
+      return uvPxPerTexel[0]()
+    }
+
+    expect(await pinch(-8)).toBe(4)
+    expect(await pinch(-8)).toBe(4)
+    expect(await pinch(-8)).toBe(5)
+    // Turning around starts again.
+    expect(await pinch(-8)).toBe(5)
+    expect(await pinch(12)).toBe(5)
+    expect(await pinch(12)).toBe(4)
   })
 
   it('ignores plain wheel scrolling without modifier keys', () => {

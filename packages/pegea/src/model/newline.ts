@@ -1,4 +1,5 @@
 import type { Text } from '../text/text'
+import { linePrefix } from '../text/indent'
 import { columnAt } from '../text/columns'
 import { charBeside, replaceSelections } from './commands'
 import type { EditorModel } from './editorModel'
@@ -78,7 +79,7 @@ export function indentAt(
   const nested = indentOfLine(text, opener, indentation) + indentation.unit
   while (!before.trim() && line > 0) {
     lineFrom = text.lineStart(--line)
-    before = text.slice(lineFrom, Math.min(text.lineEnd(line), lineFrom + FARTHEST))
+    before = linePrefix(text, line, FARTHEST, lineFrom)
   }
   if (opener >= lineFrom) return nested
   // A line before it at the same depth knows better, whatever its indentation is.
@@ -89,8 +90,7 @@ export function indentAt(
 }
 
 export function indentOfLine(text: Text, position: number, indentation: Indentation): string {
-  const { from, to } = text.line(text.lineAt(position))
-  return inUnits(spaceAtStart(text.slice(from, Math.min(to, from + FARTHEST))), indentation)
+  return inUnits(spaceAtStart(linePrefix(text, text.lineAt(position), FARTHEST)), indentation)
 }
 
 /** Writes indentation the way the project wants it, unless it is not a whole number of levels. */
@@ -126,7 +126,7 @@ function continueComment(
   )
     first--
   const openerFrom = text.lineStart(first)
-  const openerLine = text.slice(openerFrom, Math.min(text.lineEnd(first), openerFrom + FARTHEST))
+  const openerLine = linePrefix(text, first, FARTHEST, openerFrom)
   let opener = openerLine.indexOf(open)
   while (opener >= 0 && !isBlockComment(text.stateAt(openerFrom + opener + open.length)))
     opener = openerLine.indexOf(open, opener + 1)

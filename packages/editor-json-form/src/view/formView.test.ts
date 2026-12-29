@@ -89,6 +89,59 @@ const pointer = (element: Element, kind: string, x: number, y: number, extra = {
 }
 const isTyping = () => document.activeElement?.className === 'form-field'
 
+describe('what is around a part', () => {
+  const key = (key: string, options = {}) =>
+    view.element.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+    )
+  const group = { before: { x: 1 }, health: { value: 1, max: 2 }, after: { y: 1 } }
+  const start = () => {
+    open({ group }, { root: '/group/health', outermost: '' })
+    view.go(0)
+  }
+  const at = () => view.form.tape.pointer(view.form.rows.entry[view.form.active]!)
+
+  it('is where the left arrow key goes from the first row', () => {
+    start()
+    key('ArrowDown')
+    expect(at()).toBe('/group/health/value')
+    key('ArrowLeft')
+    expect(at()).toBe('/group/health')
+    expect(names()).toEqual(['Health', 'Value', 'Max'])
+    key('ArrowLeft')
+    expect(at()).toBe('/group')
+    expect(names()).toEqual(['Group', 'Before', 'Health', 'Value', 'Max', 'After'])
+    key('ArrowLeft')
+    expect(at()).toBe('')
+    // There is nothing around it, so the key closes it as usual.
+    key('ArrowLeft')
+    expect(names()).toHaveLength(1)
+  })
+
+  it('is where the up arrow key goes from the first row', () => {
+    start()
+    key('ArrowUp')
+    expect(at()).toBe('/group/before')
+    key('ArrowUp')
+    expect(at()).toBe('/group')
+    key('ArrowUp')
+    expect(at()).toBe('')
+    key('ArrowUp')
+    expect(at()).toBe('')
+  })
+
+  it('takes something new from there', () => {
+    start()
+    key('ArrowLeft')
+    key('Enter', { metaKey: true })
+    const input = view.element.querySelector<HTMLInputElement>('.form-picker input')!
+    input.value = 'extra'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(Object.keys(value().group)).toEqual(['before', 'health', 'after', 'extra'])
+  })
+})
+
 describe('rows', () => {
   it('shows names and values', () => {
     open()

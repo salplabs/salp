@@ -15,21 +15,20 @@ pub(crate) fn invalid(error: impl std::fmt::Display) -> HostError {
 }
 
 /// Stateless parser routes retain native metadata before crossing the wire.
-pub(crate) fn jsonc(error: salp_json::JsonParseError) -> HostError {
-    jsonc_failure(error.to_string(), &error)
+pub(crate) fn syntax(error: impl miette::Diagnostic) -> HostError {
+    syntax_failure(error.to_string(), &error)
 }
 
 pub(crate) fn catalog(error: salp_bedrock_catalog::BedrockSchemaError) -> HostError {
     match &error {
         salp_bedrock_catalog::BedrockSchemaError::Json(source) => {
-            jsonc_failure(error.to_string(), source)
+            syntax_failure(error.to_string(), source.as_ref())
         }
         _ => invalid(error),
     }
 }
 
-fn jsonc_failure(message: String, syntax: &salp_json::JsonParseError) -> HostError {
-    use miette::Diagnostic;
+fn syntax_failure(message: String, syntax: &dyn miette::Diagnostic) -> HostError {
     use salp_protocol::{DiagnosticLabel, DiagnosticReport, DiagnosticSource};
 
     let mut result = HostError::new(ErrorCode::InvalidInput, message);
@@ -43,8 +42,8 @@ fn jsonc_failure(message: String, syntax: &salp_json::JsonParseError) -> HostErr
         });
         result.diagnostic = Some(Box::new(DiagnosticReport {
             message: result.message.clone(),
-            code: Some(syntax.issue.code().into()),
-            help: syntax.issue.help().map(str::to_owned),
+            code: syntax.code().map(|code| code.to_string()),
+            help: syntax.help().map(|help| help.to_string()),
             source,
             labels: syntax
                 .labels()
