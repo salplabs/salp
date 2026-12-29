@@ -1,9 +1,9 @@
 import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
 import { createNotifications } from '../notifications'
-import { useNativeAgent } from '../agent/useNativeAgent'
+import { createAgentView } from '../agent/agentView'
 import { createNotices } from '../notices'
 import { useUiExtensions } from '../extensions/useUiExtensions'
-import { useNativeFeatureStudio } from '../featureStudio'
+import { createFeatureStudioModel } from '../featureStudio'
 import { createSettings } from '../windows/settings'
 import { createSessionTours } from '../windows/sessionTours'
 
@@ -27,9 +27,9 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   const { files, shell, sidebar, editor, output, dialogs } = page
   const commandBar = createCommandBar(page, reportError)
   const notices = createNotices(page, reportError)
-  const agent = useNativeAgent(page, reportError)
+  const agent = createAgentView(page, reportError)
   // The Create Feature tab borrows this model through context.
-  useNativeFeatureStudio(page)
+  createFeatureStudioModel(page)
   const colorMode = useColorMode()
   const toast = useToast()
   const notifications = createNotifications(toast, reportError)

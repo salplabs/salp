@@ -3,7 +3,7 @@ import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
 import type { Notifications } from './notifications'
-import type { AgentServices } from '../agent/contracts'
+import type { AgentView } from './agent/agentView'
 import type { Notices } from './notices'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
 import type { Windows } from '../windows/contracts'
@@ -72,9 +72,7 @@ export type WorkbenchState = {
     footer: readonly WorkbenchNavigationItem[]
     mobile: readonly WorkbenchNavigationItem[]
     regions: Record<ShellRegionId, string | null>
-    activePane: string | null
     mobilePane: string | null
-    collapsed: boolean
     mobileViewport: boolean
   }
   commandBar: CommandBar
@@ -94,8 +92,6 @@ export type WorkbenchState = {
     maximized: boolean
   }
   status: {
-    path: string | null
-    language: string | null
     cursor: { line: number; column: number } | null
     problems: { errors: number; warnings: number; infos: number }
     languageStatus: 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
@@ -109,7 +105,6 @@ export type WorkbenchState = {
     elapsedMs: number
     busy: boolean
     phase: string
-    mode: 'debug' | 'production'
     profile: string
     /** The agent thread whose changes builds use in place of the project. */
     tested: string | null
@@ -120,7 +115,6 @@ export type WorkbenchState = {
     /** The last download Build stands for here, and whether a save changed the project since. */
     exported: { at: number; outdated: boolean } | null
     progress: string | null
-    error: string | null
     finishedAt: number | null
   }
   /** What keeps builds from reloading Minecraft on this computer, as a button. */
@@ -174,13 +168,13 @@ export type WorkbenchHost = {
   commands: WorkbenchCommands
   getWindows?(): Windows | null
   getNotifications?(): Notifications | null
-  getAgentServices?(): AgentServices | null
+  getAgent?(): AgentView | null
   getUiExtensions?(): UiExtensionHost | null
 }
 
 export type WorkbenchSessionServices = {
   notifications?: Notifications
-  agent?: AgentServices
+  agent?: AgentView
   windows?: Windows
 }
 

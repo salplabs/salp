@@ -1,4 +1,3 @@
-import { live } from '../live'
 import { createEffect, createMemo, onCleanup, type Accessor } from '@solidjs/signals'
 import { menuGroups } from '../../shell/menuItems'
 import type { WorkbenchRestoreSnapshot, WorkbenchState } from '../hostContracts'
@@ -24,16 +23,7 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
  * work or makes a new object, so moving the caret reaches the caret position and nothing else.
  */
 export function createSessionState(context: SessionContext): WorkbenchState {
-  const {
-    page,
-    commandBar,
-    explorer,
-    workflows,
-    panels,
-    editorWorkspace,
-    activeSidebarPane,
-    safely
-  } = context
+  const { page, commandBar, explorer, workflows, panels, editorWorkspace, safely } = context
   const { shell, library, sidebar, editor, status, output } = page
   const project = createMemo(() => library.workspace.project())
   const projectInfo = createMemo(() => {
@@ -102,25 +92,37 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       }
     }))
   )
-  const activePaneCollapsed = () => {
-    const pane = activeSidebarPane()
-    return pane ? !!sidebar.collapsed[pane] : false
+  const navigation: WorkbenchState['navigation'] = {
+    get railSide() {
+      return shell.panels.primarySide()
+    },
+    get activePanel() {
+      return shell.panels.activePanel()
+    },
+    get primary() {
+      return sidebar.primaryItems
+    },
+    get footer() {
+      return sidebar.footerItems
+    },
+    get mobile() {
+      return sidebar.mobileItems
+    },
+    regions: {
+      get left() {
+        return sidebar.desktopPane
+      },
+      get right() {
+        return sidebar.secondaryPane
+      }
+    },
+    get mobilePane() {
+      return sidebar.mobilePane
+    },
+    get mobileViewport() {
+      return shell.mobileViewport
+    }
   }
-  const navigation: WorkbenchState['navigation'] = live({
-    railSide: () => shell.panels.primarySide(),
-    activePanel: () => shell.panels.activePanel(),
-    primary: () => sidebar.primaryItems,
-    footer: () => sidebar.footerItems,
-    mobile: () => sidebar.mobileItems,
-    regions: live({
-      left: () => sidebar.desktopPane,
-      right: () => sidebar.secondaryPane
-    }),
-    activePane: () => sidebar.desktopPane,
-    mobilePane: () => sidebar.mobilePane,
-    collapsed: activePaneCollapsed,
-    mobileViewport: () => shell.mobileViewport
-  })
   const shortcuts = createMemo(() => {
     trackKeybinds()
     const mac = isMacPlatform()
@@ -143,74 +145,158 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     const stroke = shell.pendingChord
     return stroke ? displayKeybindParts(stroke, isMacPlatform()) : null
   })
-  const state: WorkbenchState = live({
+  const state: WorkbenchState = {
     ready: true,
-    restore,
-    hasEditor: () => shell.hasEditor,
-    hasProject: () => shell.hasProject,
-    project: projectInfo,
-    recentProjects,
-    agent: live({
-      running: () => shell.agent.running()
-    }),
-    shortcuts,
-    dirtyCount: () => shell.dirtyCount,
-    runtimeKind: () => library.workspace.runtimeKind(),
+    get restore() {
+      return restore()
+    },
+    get hasEditor() {
+      return shell.hasEditor
+    },
+    get hasProject() {
+      return shell.hasProject
+    },
+    get project() {
+      return projectInfo()
+    },
+    get recentProjects() {
+      return recentProjects()
+    },
+    agent: {
+      get running() {
+        return shell.agent.running()
+      }
+    },
+    get shortcuts() {
+      return shortcuts()
+    },
+    get dirtyCount() {
+      return shell.dirtyCount
+    },
+    get runtimeKind() {
+      return library.workspace.runtimeKind()
+    },
     platform: isMacPlatform() ? 'mac' : 'other',
-    colorMode: () => editor.colorMode,
-    windowStyle,
+    get colorMode() {
+      return editor.colorMode
+    },
+    get windowStyle() {
+      return windowStyle()
+    },
     navigation,
     commandBar,
     sidebar: page.sidebar.host,
-    workflows: () => workflows.requests(),
+    get workflows() {
+      return workflows.requests()
+    },
     explorer,
     panels,
     outputContent: context.outputContent,
-    editor: editorState,
-    menus,
-    library: live({
-      visible: () => library.visible,
-      loading: () => library.workspace.loading(),
-      error: () => library.workspace.error()
-    }),
-    output: live({
-      open: () => output.panel.open(),
-      activeTab: () => output.panel.activeTab(),
-      tabs: () => output.tabs,
-      size: () => output.panel.size(),
-      maximized: () => output.maximized
-    }),
-    status: live({
-      path: () => status.path,
-      language: () => status.language,
-      cursor: () => status.cursor,
-      problems: () => status.problems,
-      languageStatus: () => language.status[0](),
-      languageError: () => language.error[0](),
-      indexing: () => language.indexing[0](),
-      branch: () => status.git?.branch ?? null,
-      gitChanges: () => status.git?.entries.length ?? 0,
-      hints: () => status.hints
-    }),
-    build: live({
-      elapsedMs: () => output.build.elapsedMs(),
-      busy: () => ['saving', 'building'].includes(buildState().phase),
-      phase: () => buildState().phase,
-      mode: () => library.workspace.buildMode(),
-      profile: () => library.workspace.buildProfile(),
-      tested: () => output.build.tested()?.title ?? null,
-      watching: () => output.build.watchEnabled[0](),
-      exports: () => output.build.exports(),
-      exported: () => (output.build.exports() ? output.build.exported() : null),
-      progress: () => buildState().progress,
-      error: () => buildState().error,
-      finishedAt: () => buildState().finishedAt
-    }),
-    connectMinecraft: () => page.liveReload.attention(),
-    canLeaveWorld: () => page.liveReload.canLeaveWorld(),
-    pendingChord,
-    notices: () => context.notices
-  })
+    get editor() {
+      return editorState()
+    },
+    get menus() {
+      return menus()
+    },
+    library: {
+      get visible() {
+        return library.visible
+      },
+      get loading() {
+        return library.workspace.loading()
+      },
+      get error() {
+        return library.workspace.error()
+      }
+    },
+    output: {
+      get open() {
+        return output.panel.open()
+      },
+      get activeTab() {
+        return output.panel.activeTab()
+      },
+      get tabs() {
+        return output.tabs
+      },
+      get size() {
+        return output.panel.size()
+      },
+      get maximized() {
+        return output.maximized
+      }
+    },
+    status: {
+      get cursor() {
+        return status.cursor
+      },
+      get problems() {
+        return status.problems
+      },
+      get languageStatus() {
+        return language.status[0]()
+      },
+      get languageError() {
+        return language.error[0]()
+      },
+      get indexing() {
+        return language.indexing[0]()
+      },
+      get branch() {
+        return status.git?.branch ?? null
+      },
+      get gitChanges() {
+        return status.git?.entries.length ?? 0
+      },
+      get hints() {
+        return status.hints
+      }
+    },
+    build: {
+      get elapsedMs() {
+        return output.build.elapsedMs()
+      },
+      get busy() {
+        return ['saving', 'building'].includes(buildState().phase)
+      },
+      get phase() {
+        return buildState().phase
+      },
+      get profile() {
+        return library.workspace.buildProfile()
+      },
+      get tested() {
+        return output.build.tested()?.title ?? null
+      },
+      get watching() {
+        return output.build.watchEnabled[0]()
+      },
+      get exports() {
+        return output.build.exports()
+      },
+      get exported() {
+        return output.build.exports() ? output.build.exported() : null
+      },
+      get progress() {
+        return buildState().progress
+      },
+      get finishedAt() {
+        return buildState().finishedAt
+      }
+    },
+    get connectMinecraft() {
+      return page.liveReload.attention()
+    },
+    get canLeaveWorld() {
+      return page.liveReload.canLeaveWorld()
+    },
+    get pendingChord() {
+      return pendingChord()
+    },
+    get notices() {
+      return context.notices
+    }
+  }
   persistRestorePlan(() => {
     // A project switch shows the new project before its own tabs restore.
     const isSettled = !library.workspace.loading() && (library.recovery?.ready[0]() ?? true)

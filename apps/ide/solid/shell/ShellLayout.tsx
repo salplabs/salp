@@ -338,7 +338,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               </Loading>
             )}
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getAgentServices?.()}>
+          <Show when={deferredChrome() && snapshot().ready && props.host.getAgent?.()}>
             {model => (
               <Loading>
                 <NativeAgent model={model()} dock={agentDock()} />

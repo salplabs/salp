@@ -1,8 +1,5 @@
 import { useNativeTextPane } from '../../solid/runtime/editor/useNativeTextPane'
-import {
-  useNativeAgentPane,
-  useNativeAgentReviewPane
-} from '../../solid/runtime/agent/useNativeAgentPane'
+import { useAgentPane, useAgentReviewPane } from '../../solid/runtime/agent/panes'
 import { useNativeFeatureStudioPane } from '../../solid/runtime/featureStudioPane'
 import { useCanonicalFeaturePane } from '../../solid/runtime/editor/remainders/useCanonicalFeaturePane'
 import { getContext } from '@solidjs/signals'
@@ -22,7 +19,7 @@ export const workbenchNativeAdapters: NonNullable<NativeEditorContribution['adap
   'extension-view': input => useCanonicalFeaturePane(input, ['extension-view'], 'extension-view'),
   audio: (input: NativePaneAdapterInput) => useCanonicalFeaturePane(input, ['audio'], 'audio'),
   diff: (input: NativePaneAdapterInput) => useCanonicalFeaturePane(input, ['diff'], 'diff'),
-  agent: useNativeAgentPane,
-  'agent-review': useNativeAgentReviewPane,
+  agent: useAgentPane,
+  'agent-review': useAgentReviewPane,
   'create-feature': useNativeFeatureStudioPane
 }

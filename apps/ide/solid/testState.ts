@@ -47,7 +47,7 @@ export function testModel<M extends object>(
 }
 
 /**
- * Follows each value of a `state` on its own, as components do. Gives a function that runs a change
+ * Follows each getter or function of a `state` on its own, as components do. Gives a function that runs a change
  * and names the values it reached, so a test can say that nothing else updated:
  *
  *     const changed = await followChanges(host.state)
@@ -57,7 +57,10 @@ export async function followChanges(state: object) {
   const changed = new Set<string>()
   const follow = (part: object, path: string) => {
     for (const key of Object.keys(part)) {
-      const read = () => Reflect.get(part, key) as unknown
+      const read = () => {
+        const value = Reflect.get(part, key) as unknown
+        return typeof value === 'function' ? (value() as unknown) : value
+      }
       const value = untrack(read)
       // The parts of a state are objects of getters; anything else is one value.
       if (

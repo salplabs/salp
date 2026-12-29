@@ -1,9 +1,9 @@
 import { createMemo, For, Show } from 'solid-js'
 import { Button, Icon, ToolbarButton, classes } from '@salpland/ui'
 import { threadActivity } from './AgentActivity'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 import { AgentTakes } from './AgentTakes'
-import type { AgentThreadView } from './contracts'
+import type { AgentThreadView } from '../runtime/agent/agentView'
 import { THREAD_ICONS, THREAD_TONES, TONE_COLORS } from './threadTone'
 
 const ROWS = 8
@@ -21,11 +21,19 @@ function rank(thread: AgentThreadView): number {
 
 /** What the project's threads do now, drawn from their state: no agent has to be asked. */
 export function AgentDeskThreads() {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const live = createMemo(() =>
-    ui.state.threads.filter(thread => !thread.desk && !thread.side && !thread.archived)
+    ui.threads().filter(thread => !thread.desk && !thread.side && !thread.archived)
   )
-  const parts = (job: string) => live().filter(thread => thread.over?.id === job)
+  const partsOf = createMemo(() => {
+    const parts = new Map<string, AgentThreadView[]>()
+    for (const thread of live()) {
+      const job = thread.over?.id
+      if (job) parts.set(job, [...(parts.get(job) ?? []), thread])
+    }
+    return parts
+  })
+  const parts = (job: string) => partsOf().get(job) ?? []
   const open = createMemo(() =>
     live()
       .filter(
@@ -79,7 +87,7 @@ export function AgentDeskThreads() {
                   type="button"
                   aria-label={`Show ${thread().title}`}
                   class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-start text-xs"
-                  onClick={() => ui.run({ type: 'panel', thread: thread().id })}
+                  onClick={() => ui.agent.showInPanel(thread().id)}
                 >
                   <Icon
                     name={glyph(thread()).icon}
@@ -101,19 +109,19 @@ export function AgentDeskThreads() {
                     label={`Start ${thread().title} now`}
                     tooltip="Start now"
                     size="xs"
-                    onClick={() => ui.run({ type: 'wake', thread: thread().id })}
+                    onClick={() => ui.agent.wake(thread().id)}
                   />
                 </Show>
                 <Show when={thread().review && !thread().run}>
-                  <Show when={ui.state.native}>
+                  <Show when={ui.agent.nativeAgent}>
                     <Button
                       size="xs"
                       variant="ghost"
                       aria-label={`Test the changes of ${thread().title}`}
                       disabled={locked(thread())}
-                      onClick={() => ui.run({ type: 'test', thread: thread().id })}
+                      onClick={() => ui.run(() => ui.agent.testDraft(thread().id))}
                     >
-                      {ui.state.testing === thread().id ? 'Test again' : 'Test'}
+                      {ui.agent.testing() === thread().id ? 'Test again' : 'Test'}
                     </Button>
                   </Show>
                   <Button
@@ -121,9 +129,7 @@ export function AgentDeskThreads() {
                     variant="outline"
                     aria-label={`${thread().over ? 'Add' : 'Keep'} the changes of ${thread().title}`}
                     disabled={locked(thread())}
-                    onClick={() =>
-                      ui.run({ type: 'review', changeset: thread().review!.id, decision: 'keep' })
-                    }
+                    onClick={() => ui.decide(thread().review!.id, 'keep')}
                   >
                     {thread().over ? 'Add' : 'Keep'}
                   </Button>

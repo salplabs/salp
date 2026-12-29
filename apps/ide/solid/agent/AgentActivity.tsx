@@ -1,7 +1,7 @@
 import { createSignal, onSettled } from 'solid-js'
 import { Icon, classes } from '@salpland/ui'
 import { activityLine, formatElapsed } from '../../app/workbench/agent/outcomes'
-import type { AgentThreadView } from './contracts'
+import type { AgentThreadView } from '../runtime/agent/agentView'
 
 /** What a running thread does, or waits for. */
 export function threadActivity(thread: AgentThreadView | undefined): string {

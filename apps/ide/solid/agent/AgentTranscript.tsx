@@ -25,8 +25,9 @@ import { AgentOutcome, asOutcome } from './AgentOutcome'
 import { quoted } from '../../app/workbench/agent/references'
 import { formatDeadline } from '../../app/workbench/agent/threadStatus'
 import { AgentTurnFiles } from './AgentTurnFiles'
-import type { AgentMessageView, AgentThreadView } from './contracts'
-import { useAgentUi } from './AgentContext'
+import type { AgentThreadView } from '../runtime/agent/agentView'
+import type { AgentMessageView } from './contracts'
+import { useAgent } from './AgentContext'
 
 type Part<T extends OutcomePart['type']> = Extract<OutcomePart, { type: T }>
 /** Prompts longer than this start folded. */
@@ -45,7 +46,7 @@ export function AgentTranscript(props: {
   /** Answer below a passage. */
   onQuote(text: string): void
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   let frame: HTMLDivElement | undefined
   const [passage, setPassage] = createSignal<Passage | null>(null)
   const readSelection = () => {
@@ -132,9 +133,7 @@ export function AgentTranscript(props: {
                 variant="ghost"
                 icon="message-circle"
                 onClick={() =>
-                  usePassage(text =>
-                    ui.run({ type: 'side', thread: props.thread.id, draft: quoted(text) })
-                  )
+                  usePassage(text => ui.agent.sideChat(props.thread.id, { draft: quoted(text) }))
                 }
               >
                 Side chat
@@ -250,12 +249,12 @@ const textOf = (message: AgentMessageView, separator: string) =>
   message.parts.flatMap(part => (part.type === 'text' ? [part.text] : [])).join(separator)
 
 function Prompt(props: { thread: AgentThreadView; message: AgentMessageView }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [open, setOpen] = createSignal(false)
   const text = () => textOf(props.message, '')
   const long = () => text().length > LONG_PROMPT || text().split('\n').length > LONG_PROMPT_LINES
   const rewind = (files: boolean) =>
-    ui.run({ type: 'rewind', thread: props.thread.id, message: props.message.id, files })
+    ui.run(() => ui.agent.rewind(props.thread.id, props.message.id, files))
   return (
     <div class="salp-hover-scope flex min-w-0 max-w-[80%] flex-col items-end gap-1">
       <AgentPrompt
@@ -311,7 +310,7 @@ function Reply(props: {
   last: boolean
   copy: Copy
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [unfolded, setUnfolded] = createSignal(false)
   // A finished turn folds behind one row; what it did stays one click away.
   const folded = createMemo(() => (props.live ? null : foldWork(props.message.parts)))
@@ -329,7 +328,7 @@ function Reply(props: {
   const parts = (list: () => readonly OutcomePart[]) => (
     <Parts thread={props.thread} parts={list()} live={props.live} last={props.last} />
   )
-  const shown = (list: readonly OutcomePart[]) => visibleParts(list, ui.state.activity, props.live)
+  const shown = (list: readonly OutcomePart[]) => visibleParts(list, ui.activity(), props.live)
   return (
     <AgentTurn
       data-agent-reply
@@ -350,9 +349,7 @@ function Reply(props: {
                 icon="git-fork"
                 label="Fork from here"
                 tooltip="Fork"
-                onClick={() =>
-                  ui.run({ type: 'fork', thread: props.thread.id, message: props.message.id })
-                }
+                onClick={() => ui.agent.forkThread(props.thread.id, props.message.id)}
               />
             </Show>
             <Show when={props.last}>
@@ -360,7 +357,7 @@ function Reply(props: {
                 size="xs"
                 icon="rotate-ccw"
                 label="Try again"
-                onClick={() => ui.run({ type: 'retry', thread: props.thread.id })}
+                onClick={() => ui.agent.retry(props.thread.id)}
               />
             </Show>
           </>
@@ -370,7 +367,7 @@ function Reply(props: {
       <Show when={folded()} fallback={parts(() => shown(props.message.parts))}>
         {fold => (
           <>
-            <Show when={ui.state.activity !== 'zen'}>
+            <Show when={ui.activity() !== 'zen'}>
               <AgentToolRow
                 data-agent-work
                 icon={unfolded() ? 'chevron-down' : 'chevron-right'}
@@ -398,8 +395,8 @@ function Parts(props: {
   live: boolean
   last: boolean
 }) {
-  const ui = useAgentUi()
-  const open = (path: string) => ui.run({ type: 'openFile', path })
+  const ui = useAgent()
+  const open = (path: string) => ui.run(() => ui.agent.openProjectFile(path))
   return (
     <For each={props.parts} keyed={false}>
       {part => {
@@ -461,7 +458,7 @@ function Parts(props: {
 
 /** Go on by itself once the plan's limit has reset, or put the thread aside until then. */
 function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   return (
     <Show when={props.resetsAt}>
       {at => (
@@ -474,7 +471,7 @@ function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null 
                   size="xs"
                   variant="soft"
                   icon="alarm-clock"
-                  onClick={() => ui.run({ type: 'resume', thread: props.thread.id })}
+                  onClick={() => ui.agent.resumeAtReset(props.thread.id)}
                 >
                   {`Continue at ${formatDeadline(at())}`}
                 </Button>
@@ -482,7 +479,7 @@ function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null 
                   size="xs"
                   variant="ghost"
                   icon="moon"
-                  onClick={() => ui.run({ type: 'snooze', thread: props.thread.id, until: at() })}
+                  onClick={() => ui.agent.snooze(props.thread.id, at())}
                 >
                   Snooze until then
                 </Button>
@@ -494,11 +491,7 @@ function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null 
                 <span class="text-xs text-[var(--salp-text-muted)]">
                   {`Continues by itself at ${formatDeadline(resume())}, while Salp is open.`}
                 </span>
-                <Button
-                  size="xs"
-                  variant="link"
-                  onClick={() => ui.run({ type: 'wake', thread: props.thread.id })}
-                >
+                <Button size="xs" variant="link" onClick={() => ui.agent.wake(props.thread.id)}>
                   Cancel
                 </Button>
               </>

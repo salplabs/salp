@@ -57,7 +57,7 @@ import {
   startDraft,
   type FeatureDraft
 } from './featureDraft'
-import type { FeatureStudioModel, FeatureStudioSnapshot } from './featureStudioContracts'
+import type { FeatureStudioModel } from '../runtime/featureStudio'
 
 type FeatureStudioLayout = 'grid' | 'list'
 type FeatureStudioPhase = 'browse' | 'configure' | 'success'
@@ -129,15 +129,10 @@ const planFailure = (cause: unknown): FeaturePlanResult => ({
 /** A base's key in lists, focus and recents. */
 export const baseKey = (base: Pick<FeatureBase, 'source' | 'path'>) => `${base.source}:${base.path}`
 
-export function createFeatureStudio(options: {
-  model(): FeatureStudioModel
-  state(): FeatureStudioSnapshot
-}) {
-  const state = options.state
-  const commands = () => untrack(options.model).commands
+export function createFeatureStudio(model: FeatureStudioModel) {
   const [view, setView] = createStore<FeatureStudioView>({
     phase: 'browse',
-    kind: untrack(() => state().kinds[0]?.id ?? 'entity'),
+    kind: untrack(() => model.kinds()[0]?.id ?? 'entity'),
     source: 'both',
     layout: storedLayout(),
     input: '',
@@ -176,23 +171,21 @@ export function createFeatureStudio(options: {
     clearTimeout(planTimer)
   })
 
-  const busy = () => state().busy || submitting()
-  const kinds = () => state().kinds
+  const busy = () => model.busy() || submitting()
+  const kinds = () => model.kinds()
   const currentKind = (): FeatureKind | null =>
     kinds().find(entry => entry.id === view.kind) ?? null
-  const vanillaReady = () => state().vanilla.state.status.kind === 'installed'
-  const vanillaKey = (snapshot: FeatureStudioSnapshot) => {
-    const status = snapshot.vanilla.state.status
+  const vanillaReady = () => model.vanillaPacks.state().status.kind === 'installed'
+  const vanillaKey = () => {
+    const { status } = model.vanillaPacks.state()
     return status.kind === 'installed'
       ? `${status.version.edition}:${status.version.version}:${status.version.revision}`
       : null
   }
-  const catalog = createBaseCatalog((kind, source, signal) =>
-    commands().listBases(kind, source, signal)
-  )
+  const catalog = createBaseCatalog(model.listBases)
   // A new project starts over: its drafts and lists belong to the old one.
   createEffect(
-    () => state().ownerKey,
+    () => model.ownerKey(),
     () => {
       catalog.clear()
       scrolls.clear()
@@ -208,19 +201,19 @@ export function createFeatureStudio(options: {
     restart(null)
   })
   function loadPins(owner: string | null, fresh: boolean) {
-    const read = commands().readPins
+    const read = model.readPins
     const serial = ++pinRead
     // Pins already shown stay while they are read again.
     if (!fresh) setPinState({ owner, pins: [], ready: false })
     if (!owner || !read) return
     read(owner).then(
       pins => {
-        if (!disposed && serial === pinRead && untrack(state).ownerKey === owner)
+        if (!disposed && serial === pinRead && untrack(model.ownerKey) === owner)
           setPinState({ owner, pins, ready: true })
       },
       // Leave an unreadable file alone.
       () => {
-        if (!disposed && serial === pinRead && untrack(state).ownerKey === owner)
+        if (!disposed && serial === pinRead && untrack(model.ownerKey) === owner)
           setPinState({ owner, pins: [], ready: false })
       }
     )
@@ -230,10 +223,10 @@ export function createFeatureStudio(options: {
   // next activation when its storage could not be read yet, and again when
   // its files change, as a pull may have changed them.
   createEffect(
-    () => `${state().ownerKey}\0${state().activation ?? ''}\0${state().revision}`,
+    () => `${model.ownerKey()}\0${model.activation() ?? ''}\0${model.revision()}`,
     () => {
-      const owner = untrack(state).ownerKey
-      const revision = untrack(state).revision
+      const owner = untrack(model.ownerKey)
+      const revision = untrack(model.revision)
       const current = untrack(pinState)
       const fresh = current.ready && current.owner === owner
       if (fresh && pinRevision === revision) return
@@ -243,7 +236,7 @@ export function createFeatureStudio(options: {
   )
   // "Create Entity…" shows the tab on a kind; an unsaved draft stays open.
   onSettled(() =>
-    commands().onOpen(request => {
+    model.onOpen(request => {
       if (disposed) return
       const known = request.kind && kinds().some(entry => entry.id === request.kind)
       const kind = known ? request.kind : null
@@ -272,9 +265,9 @@ export function createFeatureStudio(options: {
   }
 
   const keys = (): BaseListKeys => ({
-    owner: state().ownerKey,
-    revision: state().revision,
-    vanilla: vanillaKey(state())
+    owner: model.ownerKey(),
+    revision: model.revision(),
+    vanilla: vanillaKey()
   })
   const vanillaMissing = () => view.source === 'vanilla' && !vanillaReady()
   const searching = () => !!view.query.trim() && !view.narrowed
@@ -301,7 +294,7 @@ export function createFeatureStudio(options: {
   const filtered = createMemo(() => filterFeatureBases(bases(), view.narrowed ? view.query : ''))
   const pins = () => {
     const current = pinState()
-    return current.ready && current.owner === state().ownerKey ? current.pins : null
+    return current.ready && current.owner === model.ownerKey() ? current.pins : null
   }
   /** Pinned bases of the kind that still exist, in pin order. */
   const pinned = createMemo(() => {
@@ -353,8 +346,8 @@ export function createFeatureStudio(options: {
   function setPinned(base: FeatureBase, pinned: boolean) {
     const current = untrack(pinState)
     const owner = current.owner
-    const updatePins = commands().updatePins
-    if (!current.ready || !owner || owner !== untrack(state).ownerKey || !updatePins) return
+    const updatePins = model.updatePins
+    if (!current.ready || !owner || owner !== untrack(model.ownerKey) || !updatePins) return
     const list = untrack(() =>
       view.phase === 'browse' && searching()
         ? results().find(match => match.kind.id === base.kind)?.all
@@ -365,12 +358,11 @@ export function createFeatureStudio(options: {
       if (pins.some(pin => refersTo(pin, base)) === pinned) return null
       // Leave hidden pins alone unless adding this one needs space.
       if (pinned && pins.length >= PIN_LIMIT && list && origin && !disposed) {
-        const latest = untrack(() => options.model().state)
         if (
           origin.owner === owner &&
-          latest.ownerKey === owner &&
-          latest.revision === origin.revision &&
-          vanillaKey(latest) === origin.vanilla
+          untrack(model.ownerKey) === owner &&
+          untrack(model.revision) === origin.revision &&
+          untrack(vanillaKey) === origin.vanilla
         ) {
           pins =
             prunePins(
@@ -386,13 +378,13 @@ export function createFeatureStudio(options: {
     const serial = ++pinRead
     updatePins(owner, change).then(
       pins => {
-        if (!disposed && serial === pinRead && untrack(state).ownerKey === owner)
+        if (!disposed && serial === pinRead && untrack(model.ownerKey) === owner)
           setPinState({ owner, pins, ready: true })
       },
       cause => {
         console.error('[salp] Could not save pinned features', cause)
         // An earlier queued change may have succeeded.
-        if (!disposed && serial === pinRead && untrack(state).ownerKey === owner)
+        if (!disposed && serial === pinRead && untrack(model.ownerKey) === owner)
           loadPins(owner, true)
       }
     )
@@ -434,7 +426,7 @@ export function createFeatureStudio(options: {
     if (!ref) return null
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    return commands().inspect(ref, controller.signal)
+    return model.inspect(ref, controller.signal)
   })
   const inspection = inspected.value
   const [inspectionValue, setInspectionValue] = createSignal<FeatureInspection | null>(null)
@@ -472,7 +464,7 @@ export function createFeatureStudio(options: {
     if (!next) return null
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    const promise = commands().plan(next, controller.signal)
+    const promise = model.plan(next, controller.signal)
     const entry = promise.then(
       (result): PlanEntry => ({ request: next, result }),
       (cause): PlanEntry => ({ request: next, result: planFailure(cause) })
@@ -515,7 +507,7 @@ export function createFeatureStudio(options: {
     if (busy()) return
     setRecents(rememberRecent(base))
     if (base.kind !== view.kind) update({ kind: base.kind })
-    setDraft(startDraft(base, state().namespace))
+    setDraft(startDraft(base, model.namespace()))
     setSettled(null)
     update({
       phase: 'configure',
@@ -529,12 +521,12 @@ export function createFeatureStudio(options: {
   async function write(plan: FeaturePlan, overwrite: boolean) {
     const base = untrack(draft)?.base
     if (!base) return
-    const owner = untrack(state).ownerKey
-    const stillCurrent = () => !disposed && untrack(state).ownerKey === owner
+    const owner = untrack(model.ownerKey)
+    const stillCurrent = () => !disposed && untrack(model.ownerKey) === owner
     setSubmitting(true)
     update({ error: null })
     try {
-      const created = await commands().create(plan, overwrite)
+      const created = await model.create(plan, overwrite)
       if (!stillCurrent()) return
       catalog.clear()
       update({ phase: 'success', created: { ...created, base } })
@@ -682,9 +674,9 @@ export function createFeatureStudio(options: {
     rememberScroll(key: string, scroll: CardGridScroll) {
       scrolls.set(key, scroll)
     },
-    openFile: (path: string) => commands().openFile(path),
-    requestVanillaPacks: () => commands().requestVanillaPacks(),
-    refreshVanillaPacks: () => commands().refreshVanillaPacks()
+    openFile: (path: string) => model.openFile(path),
+    requestVanillaPacks: () => void model.vanillaPacks.request(),
+    refreshVanillaPacks: () => void model.vanillaPacks.refresh()
   }
 
   return {
@@ -709,7 +701,7 @@ export function createFeatureStudio(options: {
       scrollFor: (key: string) => scrolls.get(key)
     },
     /** Changes when thumbnails were dropped: shown ones ask again. */
-    thumbnailRevision: () => state().thumbnails ?? state().revision,
+    thumbnailRevision: () => model.thumbnails(),
     /** Whether this project keeps pins; null until they are read. */
     pinsReady: () => pins() !== null,
     isPinned: (base: FeatureBase) => !!pins()?.some(pin => refersTo(pin, base)),
@@ -723,7 +715,7 @@ export function createFeatureStudio(options: {
     /** A draft with anything typed: closing asks first. */
     dirty,
     act,
-    commands
+    model
   }
 }
 

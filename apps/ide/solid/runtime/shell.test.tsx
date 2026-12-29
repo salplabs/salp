@@ -278,7 +278,6 @@ describe('the Solid shell around canonical workbench owners', () => {
       navigation: {
         ...host.state.navigation,
         activePanel: 'editor',
-        activePane: 'explorer',
         regions: { left: 'explorer', right: 'agent' }
       }
     }
@@ -315,7 +314,6 @@ describe('the Solid shell around canonical workbench owners', () => {
       navigation: {
         ...initial.navigation,
         activePanel: 'editor',
-        activePane: 'explorer',
         regions: { left: 'explorer', right: 'agent' },
         primary: [
           {

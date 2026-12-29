@@ -12,7 +12,7 @@ import {
 import { Portal } from '@solidjs/web'
 import { AgentPill, MorphDock, type MorphDockApi, classes } from '@salpland/ui'
 import { threadActivity } from './AgentActivity'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 const AgentSummonPanel = lazy(() =>
   import('./AgentSummonPanel').then(module => ({ default: module.AgentSummonPanel }))
@@ -26,7 +26,7 @@ const AgentSummonPanel = lazy(() =>
 const DOCKED_LIFT = '-translate-y-[7px]'
 
 export function AgentSummon(props: { dock?: HTMLElement | null }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [open, setOpen] = createSignal(false)
   const panelMounted = createMemo<boolean>(prev => prev === true || (open() && ui.state.canEdit))
   // Raised from the window edge while the panel is unfolded. It rises with the open and drops with the close, so the
@@ -42,15 +42,15 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
   /** The Desk, unless the panel shows a single thread. */
   const thread = createMemo(() => {
     const id = ui.state.panelId ?? ui.state.deskId
-    return ui.state.threads.find(entry => entry.id === id)
+    return ui.thread(id)
   })
   // Provider status is an async read seeded idle, so isPending observes the canonical
   // refresh while providers are unknown; the panel expands only once it has landed.
   const [requested, setRequested] = createSignal(false)
   const status = createMemo(() => {
     if (!requested()) return 'idle' as const
-    if (ui.state.providers.length || ui.state.hostError) return 'ready' as const
-    return ui.commands.dispatch(ui.state.owner, { type: 'refresh' }).then(() => 'ready' as const)
+    if (ui.providers().length || ui.state.hostError) return 'ready' as const
+    return ui.run(ui.agent.refreshStatus).then(() => 'ready' as const)
   })
   const connecting = () => isPending(status) && open()
   const reply = createMemo(() =>
@@ -61,9 +61,7 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
       ?.parts.filter(part => part.type === 'error')
       .at(-1)?.text
   /** Threads on screen speak for themselves. */
-  const hidden = createMemo(() =>
-    ui.state.threads.filter(entry => !entry.visible && !entry.archived)
-  )
+  const hidden = createMemo(() => ui.threads().filter(entry => !entry.visible && !entry.archived))
   const waiting = createMemo(() =>
     hidden().filter(entry => entry.run?.approval || entry.run?.question)
   )
@@ -117,28 +115,28 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
       dock?.focus()
       return
     }
-    ui.run({ type: 'captureSelection' })
-    ui.run({ type: 'panel', thread: null })
-    ui.run({ type: 'openDesk' })
+    ui.agent.captureSelection()
+    ui.agent.showInPanel(null)
+    ui.run(ui.agent.openDesk)
     setRequested(true)
     setOpen(true)
   }
   // The dock returns focus to where the summon came from.
   const hide = () => setOpen(false)
   const openThread = () => {
-    if (thread() && !thread()!.desk) ui.run({ type: 'openThread', thread: thread()!.id })
-    else ui.run({ type: 'newThread' })
+    if (thread() && !thread()!.desk) ui.agent.openThread(thread()!.id)
+    else ui.agent.newThread()
     hide()
   }
   createEffect(
-    createMemo(() => ui.state.summon),
+    createMemo(() => ui.state.summonSignal),
     () => {
       untrack(show)
     },
     { defer: true }
   )
   createEffect(
-    createMemo(() => ui.state.owner),
+    createMemo(() => ui.state.projectGeneration),
     () => {
       setOpen(false)
     }

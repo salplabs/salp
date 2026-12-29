@@ -1,14 +1,14 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Button, ToolbarButton } from '@salpland/ui'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 import { AgentRequests } from './AgentRequests'
 
 /** Every question and approval of all threads, one at a time and answered in place. */
 export function AgentInbox(props: { /** Comes first. */ threadId: string | null }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [chosen, setChosen] = createSignal<string | null>(null)
   const waiting = createMemo(() => {
-    const threads = ui.state.threads.filter(thread => thread.run?.approval || thread.run?.question)
+    const threads = ui.threads().filter(thread => thread.run?.approval || thread.run?.question)
     const first = threads.filter(thread => thread.id === props.threadId)
     return [...first, ...threads.filter(thread => thread.id !== props.threadId)]
   })
@@ -32,7 +32,7 @@ export function AgentInbox(props: { /** Comes first. */ threadId: string | null 
                 size="xs"
                 variant="link"
                 class="min-w-0"
-                onClick={() => ui.run({ type: 'panel', thread: thread().id })}
+                onClick={() => ui.agent.showInPanel(thread().id)}
               >
                 <span class="truncate">{thread().title}</span>
               </Button>

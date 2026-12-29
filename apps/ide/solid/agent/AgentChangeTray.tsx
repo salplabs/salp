@@ -1,6 +1,6 @@
 import { AgentFileIcon } from './AgentFileIcon'
 import { LineCounts } from './AgentTurnFiles'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import {
   Badge,
   Button,
@@ -12,14 +12,14 @@ import {
   classes
 } from '@salpland/ui'
 import { browserStorage, readStored, writeStored } from '../../app/utils/persistentStorage'
-import { useAgentUi } from './AgentContext'
+import { useAgent } from './AgentContext'
 
 export function AgentChangeTray(props: { threadId: string; compact?: boolean }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const key = () => `salp-ide-agent-tray-collapsed:${props.compact ? 'bar' : 'tab'}`
   const storage = browserStorage()
   const [collapsed, setCollapsed] = createSignal(readStored(storage, key()) !== '0')
-  const thread = createMemo(() => ui.state.threads.find(entry => entry.id === props.threadId))
+  const thread = () => ui.thread(props.threadId)
   const review = () => thread()?.review
   const running = () => !!thread()?.run
   const total = (side: 'added' | 'removed') => files().reduce((sum, file) => sum + file[side], 0)
@@ -39,13 +39,7 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
     // A take stays, so another can still be picked.
     if (decision !== 'recheck' && !paths && !(decision === 'keep' && thread()?.take)) setLeaving(id)
     try {
-      await ui.commands.dispatch(ui.state.owner, {
-        type: 'review',
-        changeset: id,
-        decision,
-        paths,
-        prefer
-      })
+      await ui.decide(id, decision, paths, prefer)
     } finally {
       if (leaving() === id) setLeaving(null)
     }
@@ -59,13 +53,13 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
       <Show when={ui.state.reviewLoading}>
         <LoadingState variant="inline" label="Restoring changes to review…" />
       </Show>
-      <Show when={ui.state.reviewError}>
+      <Show when={ui.state.reviewStorageError}>
         <div
           role="alert"
           class="flex items-center justify-between gap-2 text-xs text-[var(--salp-warning)]"
         >
-          <span>{ui.state.reviewError}</span>
-          <Button variant="link" size="xs" onClick={() => ui.run({ type: 'retryStorage' })}>
+          <span>{ui.state.reviewStorageError}</span>
+          <Button variant="link" size="xs" onClick={() => ui.run(ui.agent.retryStorage)}>
             Retry review storage
           </Button>
         </div>
@@ -85,7 +79,7 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
                 size="xs"
                 variant="outline"
                 icon="git-commit-horizontal"
-                onClick={() => ui.run({ type: 'openSourceControl' })}
+                onClick={() => ui.agent.openSourceControl()}
               >
                 Commit…
               </Button>
@@ -96,7 +90,7 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
                 size="xs"
                 variant="outline"
                 icon="layers"
-                onClick={() => ui.run({ type: 'openThread', thread: over().id })}
+                onClick={() => ui.agent.openThread(over().id)}
               >
                 Open
               </Button>
@@ -183,13 +177,7 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
                             type="button"
                             aria-label={`Review ${file().path}`}
                             class="flex min-h-7 w-full cursor-pointer items-center gap-2 px-3 ps-7 text-start text-xs hover:bg-[var(--salp-state-hover)]"
-                            onClick={() =>
-                              ui.run({
-                                type: 'openReview',
-                                thread: props.threadId,
-                                path: file().path
-                              })
-                            }
+                            onClick={() => ui.agent.openReview(props.threadId, file().path)}
                           >
                             <AgentFileIcon path={file().path} />
                             <span
@@ -262,14 +250,14 @@ export function AgentChangeTray(props: { threadId: string; compact?: boolean }) 
               >
                 Recheck
               </Button>
-              <Show when={ui.state.native}>
+              <Show when={ui.agent.nativeAgent}>
                 <Button
                   size="xs"
                   variant="ghost"
                   disabled={locked()}
-                  onClick={() => ui.run({ type: 'test', thread: props.threadId })}
+                  onClick={() => ui.run(() => ui.agent.testDraft(props.threadId))}
                 >
-                  {ui.state.testing === props.threadId ? 'Test again' : 'Test'}
+                  {ui.agent.testing() === props.threadId ? 'Test again' : 'Test'}
                 </Button>
               </Show>
             </footer>
