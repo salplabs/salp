@@ -67,3 +67,68 @@ it('keeps extensions separate and small', async () => {
     expect.soft(n, name).toBeLessThan(limit)
   }
 }, 60000)
+
+/** One graph for each scenario. The marginal cost includes private helpers and
+ * the commands that weren't already reached by the editor's basic keymap. */
+async function bundle(entries: string[]) {
+  const id = fileURLToPath(new URL('virtual-budget.ts', import.meta.url))
+  const source = entries
+    .map(
+      (name, i) =>
+        'export * as e' +
+        i +
+        ' from ' +
+        JSON.stringify(fileURLToPath(new URL(name + '.ts', import.meta.url)))
+    )
+    .join('\n')
+  const [{ output }] = (await build({
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'budget',
+        resolveId(key) {
+          if (key === id) return id
+        },
+        load(key) {
+          if (key === id) return source
+        }
+      }
+    ],
+    build: { write: false, minify: true, lib: { entry: id, formats: ['es'], fileName: 'budget' } }
+  })) as unknown as [{ output: { code?: string; moduleIds?: string[] }[] }]
+  return {
+    bytes: gzipSync(output.map(c => c.code ?? '').join('')).length,
+    ids: output.flatMap(c => c.moduleIds ?? [])
+  }
+}
+it('fits the desktop editor and all extension entry points into their combined budgets', async () => {
+  const editor = ['index', 'gpu/index']
+  const common = [
+    ...editor,
+    'commands',
+    ...['guides', 'stickyLines', 'selectionMatches', 'directives', 'search', 'git', 'overview'].map(
+      name => 'extensions/' + name
+    )
+  ]
+  const base = await bundle(editor)
+  const normal = await bundle(common)
+  const all = await bundle([
+    ...editor,
+    'commands',
+    ...Object.keys(limits).map(name => 'extensions/' + name)
+  ])
+  console.log(
+    'Editor',
+    base.bytes,
+    'normal',
+    normal.bytes,
+    'all',
+    all.bytes,
+    'extensions',
+    all.bytes - base.bytes
+  )
+  expect.soft(base.bytes).toBeLessThanOrEqual(51200)
+  expect.soft(normal.bytes).toBeLessThanOrEqual(81920)
+  expect.soft(all.bytes).toBeLessThan(102400)
+}, 60000)

@@ -55,7 +55,13 @@ export class LineChanges {
     return () => this.listeners.delete(listener)
   }
 
-  private notify(): void {
+  /** Only line boundaries, independent of edits within a changed line. */
+  geometry = 0
+  get positions() {
+    return this.hunks.data
+  }
+  private notify(moved = true): void {
+    if (moved) this.geometry++
     for (const listener of this.listeners) listener()
   }
 
@@ -126,6 +132,7 @@ export class LineChanges {
     let gap = 0
     let hunk = 0
     let isLarge = false
+    let moved = false
     for (let index = 0; index < changes.length;) {
       let from = before.lineAt(changes[index]!.from)
       const start = old.indexFrom(from)
@@ -157,6 +164,13 @@ export class LineChanges {
         next.add(oldFrom, oldTo, newFrom, newTo)
         isLarge = true
       } else compareLines(base, oldFrom, oldTo, after, newFrom, newTo, next)
+      if (added || next.length !== hunk) moved = true
+      if (!moved)
+        for (let k = start * FIELDS; k < hunk * FIELDS; k++)
+          if (data[k] !== next.data[k]) {
+            moved = true
+            break
+          }
     }
     next.append(old, hunk, old.length, shift)
     this.hunks = next
@@ -165,7 +179,7 @@ export class LineChanges {
       clearTimeout(this.pause)
       this.pause = window.setTimeout(() => this.refine(), PAUSE_MS)
     }
-    this.notify()
+    this.notify(moved)
   }
 
   /** Compares the lines of large changes, which edits only extend. */

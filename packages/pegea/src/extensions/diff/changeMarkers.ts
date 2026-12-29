@@ -139,6 +139,7 @@ export class ChangeMarkers {
   }
 
   private update(): void {
+    this.view.requestRender()
     this.stripes.refresh()
     const { inserted, insertedMarks, card } = this
     inserted.clear()

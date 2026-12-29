@@ -1,3 +1,4 @@
+import { reserveOverview } from '../../src/features/afterPaint'
 import * as map from '../../src/extensions/minimap'
 import { overview } from '../../src/extensions/overview'
 import { guides } from '../../src/extensions/guides'
@@ -106,7 +107,9 @@ const bench = {
     const loaded = performance.now()
     if (usesGpu && !(await connectGpu())) throw new Error('This browser has no WebGPU')
     const connected = performance.now()
-    view = new EditorView(document.getElementById('editor')!, model)
+    const host = document.getElementById('editor')!
+    if (mode === 'map' || mode === 'marks') reserveOverview(host, mode)
+    view = new EditorView(host, model)
     view.use(guides)
     if (mode === 'map' || mode === 'marks') view.use(overview(mode === 'map' ? map : undefined))
     if (usesGpu) drawWithGpu(view)

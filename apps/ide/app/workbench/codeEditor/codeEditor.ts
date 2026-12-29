@@ -1,3 +1,4 @@
+import { reserveOverview } from '@salpland/pegea/features'
 import { guides } from '@salpland/pegea/extensions/guides'
 import { selectionMatches } from '@salpland/pegea/extensions/selectionMatches'
 import { showDirectives } from '@salpland/pegea/extensions/directives'
@@ -158,6 +159,8 @@ export class CodeEditor {
     // Restoring it before the view exists saves the work for a place that nobody sees.
     if (saved.selection) this.model.select(saved.selection)
     const hasOtherFont = this.applyFontSize(parent)
+    if (!input.isField && !matchMedia('(pointer: coarse)').matches)
+      reserveOverview(parent, this.overviewMode(parent))
     if (reused) {
       this.view = reused
       reused.open(this.model, this.viewOptions(), saved.scroll ?? undefined)
@@ -219,6 +222,7 @@ export class CodeEditor {
         this.cleanups.push(() => {
           resize.disconnect()
           this.overview?.()
+          reserveOverview(parent, '')
         })
         this.updateOverview()
       }
@@ -361,9 +365,9 @@ export class CodeEditor {
 
   private overview?: () => void
   private strip = ''
-  private updateOverview() {
+  private overviewMode(parent: HTMLElement) {
     const { editorScreenReader, editorMinimap, editorScrollbarMarks } = preferenceSnapshot()
-    const width = this.view.dom.parentElement?.clientWidth ?? 0
+    const width = parent.clientWidth
     const strip =
       editorScreenReader || width < 480
         ? ''
@@ -372,9 +376,15 @@ export class CodeEditor {
           : editorScrollbarMarks
             ? 'marks'
             : ''
+    return strip
+  }
+  private updateOverview() {
+    const host = this.view.dom.parentElement!
+    const strip = this.overviewMode(host)
     if (this.strip === strip) return
     this.strip = strip
     this.overview?.()
+    reserveOverview(host, strip)
     if (!strip) return
     void Promise.all([
       import('@salpland/pegea/extensions/overview'),

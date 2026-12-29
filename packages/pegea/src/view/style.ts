@@ -53,7 +53,7 @@ const CSS_TEXT = `
   --salp-code-field-active:light-dark(#2563eb33,#60a5fa40);
 }
 .salp-code{
-  position:relative;overflow:auto;contain:strict;height:100%;
+  position:relative;overflow:auto;contain:strict;height:100%;width:var(--salp-code-width,auto);
   overscroll-behavior:contain;overflow-anchor:none;
   background:var(--salp-code-background);color:var(--salp-code-punctuation);
   font:13px/20px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;

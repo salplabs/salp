@@ -114,7 +114,7 @@ async function check(gpu: boolean) {
     editor.addBlock(2, true, block)
     search.query = { text: '123' }
     editor.flush()
-    await new Promise(resolve => setTimeout(resolve, 80))
+    await new Promise(resolve => setTimeout(resolve, 210))
     const [mini, ruler] = host.querySelectorAll<HTMLCanvasElement>(
       ':scope > [aria-hidden=true] > canvas'
     )
@@ -132,12 +132,20 @@ async function check(gpu: boolean) {
         }
       }
       editor.flush()
+      await new Promise(requestAnimationFrame)
       calls = 0
       editor.scrollToLine(1)
       editor.flush()
+      await new Promise(requestAnimationFrame)
       if (calls > 100) errors.push('minimap redrew window on scroll ' + calls)
+      calls = 0
+      long.edit({ changes: [{ from: 0, to: 0, insert: long.text.create('x') }] })
+      editor.flush()
+      await new Promise(requestAnimationFrame)
+      if (calls > 8) errors.push('minimap redrew window on edit ' + calls)
       editor.scrollToLine(9000)
       editor.flush()
+      await new Promise(requestAnimationFrame)
       if (!painted(mini)) errors.push('empty minimap after jump')
     }
     stop()
