@@ -144,6 +144,22 @@ impl PathTable {
     /// Id of `path`, adding it when new.
     pub fn intern(&mut self, path: impl AsRef<str>) -> FileId {
         let path = canonical_path_str(path.as_ref());
+        // Discovery usually feeds a sorted stream. A small out-of-order
+        // prefix (for example config.json) can remain in the recent run.
+        let key = PathStr::new_unchecked(&path);
+        if self
+            .sorted
+            .last()
+            .is_none_or(|&last| self.cmp_to(last, key).is_lt())
+            && self
+                .recent
+                .first()
+                .is_none_or(|&first| self.cmp_to(first, key).is_gt())
+        {
+            let id = self.push_text(&path);
+            self.sorted.push(id);
+            return id;
+        }
         let position = match self.find(&path) {
             Ok(id) => return id,
             Err(position) => position,
@@ -194,6 +210,54 @@ impl PathTable {
         self.recent.clear();
     }
 
+    /// The two ordered runs each contain at most one range under a
+    /// canonical root. Ordinary updates leave the order and IDs intact.
+    fn subtree(&self, run: &[FileId], root: &PathKey) -> std::ops::Range<usize> {
+        let start = run.partition_point(|&id| self.cmp_to(id, root.as_path_str()).is_lt());
+        let count =
+            run[start..].partition_point(|&id| crate::is_within(self.str(id), root.as_str()));
+        start..start + count
+    }
+
+    /// IDs at or below a canonical root. No ordering between runs.
+    pub fn within(&self, root: &PathKey) -> impl Iterator<Item = FileId> + '_ {
+        self.sorted[self.subtree(&self.sorted, root)]
+            .iter()
+            .chain(&self.recent[self.subtree(&self.recent, root)])
+            .copied()
+    }
+
+    /// Remove a subtree without scanning unrelated IDs. As with [Self::release],
+    /// the caller must retire any references before another insertion.
+    pub fn release_subtree(&mut self, root: &PathKey) {
+        let sorted = self.subtree(&self.sorted, root);
+        let recent = self.subtree(&self.recent, root);
+        for id in self.sorted.drain(sorted).chain(self.recent.drain(recent)) {
+            let (start, end) = std::mem::replace(&mut self.spans[id.index()], FREE);
+            self.garbage += (end - start) as usize;
+            self.free.push(id);
+        }
+        self.compact_if_needed();
+    }
+
+    /// Release just this path, preserving any children. Removing an ID
+    /// shifts the suffix of one run, without inspecting its path strings.
+    pub fn release_path(&mut self, path: &Utf8Path) {
+        let path = canonical_path_str(path.as_str());
+        let key = PathStr::new_unchecked(&path);
+        let id = if let Ok(i) = self.sorted.binary_search_by(|&id| self.cmp_to(id, key)) {
+            self.sorted.remove(i)
+        } else if let Ok(i) = self.recent.binary_search_by(|&id| self.cmp_to(id, key)) {
+            self.recent.remove(i)
+        } else {
+            return;
+        };
+        let (start, end) = std::mem::replace(&mut self.spans[id.index()], FREE);
+        self.garbage += (end - start) as usize;
+        self.free.push(id);
+        self.compact_if_needed();
+    }
+
     /// Forget `ids`, each live and listed once; later paths reuse them. The
     /// caller guarantees that nothing refers to them any more.
     pub fn release(&mut self, ids: &[FileId]) {
@@ -210,6 +274,10 @@ impl PathTable {
         self.sorted.retain(|id| spans[id.index()] != FREE);
         self.recent.retain(|id| spans[id.index()] != FREE);
         self.free.extend_from_slice(ids);
+        self.compact_if_needed();
+    }
+
+    fn compact_if_needed(&mut self) {
         if self.garbage >= MIN_GARBAGE && self.garbage * 2 >= self.text.len() {
             self.compact();
         }
@@ -360,6 +428,39 @@ mod tests {
         assert_eq!(reader.path(old), "BP/000/é-0.json");
         assert_eq!(table.path(reused), "BP/new.json");
         assert_eq!(table.get(&paths[0]), None);
+    }
+
+    #[test]
+    fn subtree_matches_a_scan_across_both_runs_and_recycling() {
+        let (mut table, _) = PathTable::from_paths((0..512).map(|i| format!("BP/é/{i:03}.json")));
+        let sibling = table.intern("BP/é-extra");
+        let nested = table.intern("BP/é/001/a");
+        table.intern("BP/é");
+        let root = PathKey::from("BP/é");
+        assert!(!table.recent.is_empty());
+        for path in ["", "BP", "BP/é", "BP/é/001", "BP/É", "BP/é-"] {
+            let mut ids = table.within(&PathKey::from(path)).collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(
+                ids,
+                table
+                    .ids()
+                    .filter(|&id| crate::is_within(table.str(id), path))
+                    .collect::<Vec<_>>()
+            );
+        }
+        table.release_path(Utf8Path::new("BP/é"));
+        assert!(table.is_live(nested));
+        table.release_subtree(&root);
+        assert_eq!(table.live(), 1);
+        assert_eq!(table.str(sibling), "BP/é-extra");
+        assert_eq!(table.garbage, 0);
+        let length = table.len();
+        for i in 0..513 {
+            table.intern(format!("RP/{i}"));
+        }
+        assert_eq!(table.len(), length);
+        assert_eq!(table.within(&root).count(), 0);
     }
 
     #[test]

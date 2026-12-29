@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{canonical_path_str, remove_subtree, PathKey, PathMapExt, PathStr, PathSubtreeExt};
+use salp_fs::{
+    canonical_path_str, remove_subtree, PathKey, PathMapExt, PathStr, PathSubtreeExt, PathTable,
+};
 use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, SharedSource};
 
 use crate::{SourceContent, SourceExclusions, SourceSnapshot};
@@ -38,6 +40,76 @@ impl From<&SavedMetadata> for FsMetadata {
     }
 }
 
+/// Stamps are live-owner state only. IDs never cross an await or escape
+/// into a snapshot, so releasing a slot cannot change a reader's identity.
+#[derive(Default)]
+struct Stamps {
+    paths: PathTable,
+    rows: Vec<Option<SavedMetadata>>,
+}
+
+impl Stamps {
+    fn get(&self, path: &Utf8Path) -> Option<FsMetadata> {
+        self.rows[self.paths.get(path.as_str())?.index()]
+            .as_ref()
+            .map(FsMetadata::from)
+    }
+
+    fn insert(&mut self, key: &PathKey, metadata: &FsMetadata) {
+        let id = self.paths.intern(key.as_str());
+        let stamp = Some(SavedMetadata::from(metadata));
+        if id.index() == self.rows.len() {
+            self.rows.push(stamp);
+        } else {
+            self.rows[id.index()] = stamp;
+        }
+    }
+
+    fn invalidate(&mut self, root: &PathKey) {
+        if root.as_str().is_empty() {
+            *self = Self::default();
+        } else {
+            for id in self.paths.within(root) {
+                self.rows[id.index()] = None;
+            }
+        }
+    }
+
+    fn forget(&mut self, root: &PathKey) {
+        if !root.as_str().is_empty() {
+            self.paths.release_subtree(root);
+        }
+        if root.as_str().is_empty() || self.paths.live() == 0 {
+            *self = Self::default();
+        }
+    }
+
+    fn remove(&mut self, path: &Utf8Path) {
+        if let Some(id) = self.paths.get(path.as_str()) {
+            self.rows[id.index()] = None;
+        }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&Utf8Path) -> bool) {
+        let gone = self
+            .paths
+            .ids()
+            .filter(|&id| self.paths.is_live(id) && !keep(self.paths.path(id)))
+            .collect::<Vec<_>>();
+        self.paths.release(&gone);
+        if self.paths.live() == 0 {
+            *self = Self::default();
+        }
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.paths
+            .ids()
+            .all(|id| !self.paths.is_live(id) || self.rows[id.index()].is_none())
+    }
+}
+
 #[derive(Default)]
 struct Sources {
     /// Shared saved-source map so `snapshot(None)` is O(1) and edits mutate in
@@ -46,7 +118,7 @@ struct Sources {
     /// Filesystem metadata observed with the current `saved_sources` entry.
     /// Kept separate so metadata invalidation never triggers copy-on-write on
     /// `saved_sources`.
-    saved_meta: BTreeMap<PathKey, SavedMetadata>,
+    saved_meta: Stamps,
     overlays: BTreeMap<String, BTreeMap<PathKey, SourceContent>>,
     revision: u64,
     generation: u64,
@@ -131,7 +203,11 @@ impl WorkspaceSources {
         if excluded {
             return;
         }
-        state.saved_meta.remove_path(&path);
+        if source.is_none() {
+            state.saved_meta.paths.release_path(&path);
+        } else {
+            state.saved_meta.remove(&path);
+        }
         if state.saved_sources.get_path(&path) != source.as_ref() {
             state.revision += 1;
             let saved = Arc::make_mut(&mut state.saved_sources);
@@ -187,7 +263,7 @@ impl WorkspaceSources {
         if !Arc::ptr_eq(saved, text) && saved != text {
             return None;
         }
-        state.saved_meta.get_path(path).map(FsMetadata::from)
+        state.saved_meta.get(path)
     }
 
     /// The editor overlays `owner` published, without saved text.
@@ -218,14 +294,14 @@ impl WorkspaceSources {
         let scope = scope_of(path);
         let mut state = self.lock();
         remove_subtree(&mut state.reads, &scope);
-        remove_subtree(&mut state.saved_meta, &scope);
+        state.saved_meta.invalidate(&scope);
     }
 
     pub fn forget(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
         remove_subtree(&mut state.reads, &scope);
-        remove_subtree(&mut state.saved_meta, &scope);
+        state.saved_meta.forget(&scope);
         if state.saved_sources.any_within(scope.as_str()) {
             remove_subtree(Arc::make_mut(&mut state.saved_sources), &scope);
             state.revision += 1;
@@ -236,7 +312,7 @@ impl WorkspaceSources {
     pub fn retain_saved(&self, keep: impl Fn(&Utf8Path) -> bool) {
         let mut state = self.lock();
         state.reads.retain(|path, _| keep(path));
-        state.saved_meta.retain(|path, _| keep(path));
+        state.saved_meta.retain(&keep);
         if state.saved_sources.keys().any(|path| !keep(path)) {
             Arc::make_mut(&mut state.saved_sources).retain(|path, _| keep(path));
             state.revision += 1;
@@ -250,7 +326,7 @@ impl WorkspaceSources {
         let exclusions = SourceExclusions::from_config(Some(&config));
         state
             .saved_meta
-            .retain(|path, _| !exclusions.contains_path(path));
+            .retain(|path| !exclusions.contains_path(path));
         if state
             .saved_sources
             .keys()
@@ -383,12 +459,11 @@ impl WorkspaceSources {
             let state = self.lock();
             (!excluded && state.reads.get_path(path) == Some(&ticket))
                 .then(|| {
-                    state.saved_sources.get_path(path).cloned().map(|source| {
-                        (
-                            source,
-                            state.saved_meta.get_path(path).map(FsMetadata::from),
-                        )
-                    })
+                    state
+                        .saved_sources
+                        .get_path(path)
+                        .cloned()
+                        .map(|source| (source, state.saved_meta.get(path)))
                 })
                 .flatten()
         };
@@ -475,12 +550,11 @@ impl WorkspaceSources {
                 .map(|((path, ticket), excluded)| {
                     (!excluded && state.reads.get_path(path) == Some(ticket))
                         .then(|| {
-                            state.saved_sources.get_path(path).cloned().map(|source| {
-                                (
-                                    source,
-                                    state.saved_meta.get_path(path).map(FsMetadata::from),
-                                )
-                            })
+                            state
+                                .saved_sources
+                                .get_path(path)
+                                .cloned()
+                                .map(|source| (source, state.saved_meta.get(path)))
                         })
                         .flatten()
                 })
@@ -492,6 +566,7 @@ impl WorkspaceSources {
             .collect::<Vec<_>>();
         let metadata = fs.metadata_batch(&selected_paths(paths, &stamped)).await?;
         let mut results = (0..paths.len()).map(|_| None).collect::<Vec<_>>();
+        let mut refresh_config = false;
         {
             let state = self.lock();
             for (&index, metadata) in stamped.iter().zip(metadata) {
@@ -503,6 +578,7 @@ impl WorkspaceSources {
                         && metadata == held
                         && state.reads.get_path(&paths[index]) == Some(&tickets[index])
                 }) {
+                    refresh_config |= state.config_path.as_ref() == Some(&paths[index]);
                     results[index] = Some(Ok((source.clone(), metadata)));
                 }
             }
@@ -510,6 +586,12 @@ impl WorkspaceSources {
         let unread = (0..paths.len())
             .filter(|&index| results[index].is_none())
             .collect::<Vec<_>>();
+        // Metadata hits already refer to the current saved allocation. If
+        // every ticket matched under the same lock, only retire the tickets.
+        if unread.is_empty() && !refresh_config {
+            drop(pending);
+            return Ok(results.into_iter().map(Option::unwrap).collect());
+        }
         let reads = fs
             .read_batch_with_metadata(&selected_paths(paths, &unread))
             .await?;
@@ -554,26 +636,25 @@ impl WorkspaceSources {
         let canonical = canonical_path_str(path.as_str());
         let lookup = PathStr::new(&canonical);
         if state.reads.get(lookup) == Some(&ticket) {
-            // Transfer the ticket's allocation to metadata. A changed source
-            // also needs its own key for snapshots that outlive the metadata.
+            // Transfer the ticket key to a changed source. Stamps own only
+            // packed path text and do not keep another allocated key.
             let (key, _) = state.reads.remove_entry(lookup).expect("current ticket");
             match result {
                 Ok((source, metadata)) if !excluded => {
+                    state.saved_meta.insert(&key, &metadata);
                     let saved = match state.saved_sources.get(&key) {
                         Some(held) if held == &source => held.clone(),
                         _ => {
                             state.revision += 1;
-                            Arc::make_mut(&mut state.saved_sources)
-                                .insert(key.clone(), source.clone());
+                            Arc::make_mut(&mut state.saved_sources).insert(key, source.clone());
                             source
                         }
                     };
-                    state.saved_meta.insert(key, SavedMetadata::from(&metadata));
                     Self::refresh_config(state, path);
                     return Ok((saved, metadata));
                 }
                 Ok(_) | Err(FsError::NotFound { .. }) if state.saved_sources.contains_key(&key) => {
-                    state.saved_meta.remove(&key);
+                    state.saved_meta.paths.release_path(&key);
                     Arc::make_mut(&mut state.saved_sources).remove(&key);
                     state.revision += 1;
                 }
@@ -1043,6 +1124,24 @@ mod tests {
         assert_ne!(sources.saved_text(to).as_deref(), Some("old"));
         assert_eq!(fs.read(to).await.unwrap(), b"new");
         assert_eq!(before.source(to), Some("old"));
+    }
+
+    #[tokio::test]
+    async fn stamp_recycling_does_not_alias_an_older_snapshot() {
+        let sources = WorkspaceSources::default();
+        let fs = MemFs::with_files([("old", "first"), ("new", "second")]);
+        let old = Utf8Path::new("old");
+        let new = Utf8Path::new("new");
+        sources.read_shared(&fs, old).await.unwrap();
+        let snapshot = sources.snapshot(None);
+        sources.set_saved(old.into(), None);
+        sources.read_shared(&fs, new).await.unwrap();
+        assert_eq!(sources.lock().saved_meta.rows.len(), 1);
+        assert!(sources.lock().saved_meta.get(old).is_none());
+        assert_eq!(sources.lock().saved_meta.get(new).unwrap().len, 6);
+        assert_eq!(snapshot.source(old), Some("first"));
+        assert_eq!(snapshot.source(new), None);
+        assert_eq!(sources.snapshot(None).source(new), Some("second"));
     }
 
     #[tokio::test]

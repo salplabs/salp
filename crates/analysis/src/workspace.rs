@@ -310,52 +310,20 @@ pub async fn capture(
     }
     let total = text_paths.len();
     progress(0, total);
-    // NativeFs resolves each parent once per batch and runs four blocking
-    // tasks per operation. Overlap two batches so I/O can continue while we
-    // publish ordered results. Keep the sliding window for browser handles
-    // and virtual hosts, where each request is an independent future.
-    let mut reads = if fs.native_root().is_some() {
-        stream::iter(text_paths.chunks(256))
-            .map(|paths| async move {
-                match sources.read_shared_batch(fs, paths).await {
-                    Ok(reads) => reads
-                        .into_iter()
-                        .map(|read| read.map(|(source, _)| source))
-                        .collect::<Vec<_>>(),
-                    // A host can fail the batch itself without reporting which
-                    // file failed. Recover per-file errors for strict captures.
-                    Err(_) => {
-                        stream::iter(paths)
-                            .map(|path| sources.read_shared(fs, path))
-                            .buffered(SNAPSHOT_READ_CONCURRENCY)
-                            .collect()
-                            .await
-                    }
-                }
-            })
-            .buffered(2)
-            .flat_map(stream::iter)
-            .left_stream()
-    } else {
-        stream::iter(text_paths.iter())
-            .map(|path| sources.read_shared(fs, path))
-            .buffered(SNAPSHOT_READ_CONCURRENCY)
-            .right_stream()
-    }
-    .zip(stream::iter(&text_paths));
     let mut completed = 0;
-    while let Some((result, path)) = reads.next().await {
+    let mut record = |path: camino::Utf8PathBuf,
+                      result: Result<SourceContent, salp_fs::FsError>| {
         match result {
             Ok(SourceContent::Text(source)) => {
-                files.insert(path.to_string(), source);
+                files.insert(path.into_string(), source);
             }
-            Ok(SourceContent::Binary(_)) if loaders.reads(path) => {
-                files.insert(path.to_string(), Arc::from(""));
+            Ok(SourceContent::Binary(_)) if loaders.reads(&path) => {
+                files.insert(path.into_string(), Arc::from(""));
             }
             Ok(SourceContent::Binary(_)) if best_effort => {}
             Ok(SourceContent::Binary(_)) => {
                 return Err(WorkspaceError::File {
-                    path: path.to_string(),
+                    path: path.into_string(),
                     message: "source is not valid UTF-8".into(),
                 })
             }
@@ -364,7 +332,7 @@ pub async fn capture(
             Err(_) if best_effort => {}
             Err(error) => {
                 return Err(WorkspaceError::File {
-                    path: path.to_string(),
+                    path: path.into_string(),
                     message: error.to_string(),
                 })
             }
@@ -373,7 +341,34 @@ pub async fn capture(
         if completed % SNAPSHOT_READ_CONCURRENCY == 0 || completed == total {
             progress(completed, total);
         }
+
+        Ok::<_, WorkspaceError>(())
+    };
+    // Native batches share parent resolution and perform up to four reads
+    // concurrently. Portable hosts keep a sliding window of independent
+    // requests. A batch error has no path, so retry individually to retain
+    // the same ordered errors and best-effort handling.
+    let native = fs.native_root().is_some();
+    for batch in text_paths.chunks_mut(if native { 256 } else { total.max(1) }) {
+        if native {
+            if let Ok(results) = sources.read_shared_batch(fs, batch).await {
+                for (path, result) in batch.iter_mut().zip(results) {
+                    record(std::mem::take(path), result.map(|(source, _)| source))?;
+                }
+                continue;
+            }
+        }
+        let mut reads = stream::iter(batch.iter_mut())
+            .map(|path| async move {
+                let result = sources.read_shared(fs, path).await;
+                (std::mem::take(path), result)
+            })
+            .buffered(SNAPSHOT_READ_CONCURRENCY);
+        while let Some((path, result)) = reads.next().await {
+            record(path, result)?;
+        }
     }
+    drop(text_paths);
     // Binary files the index reads keep their bytes; one that cannot be
     // read stays a path stub, as every other asset is.
     let mut binaries = std::collections::BTreeMap::new();
