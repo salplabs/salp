@@ -51,15 +51,8 @@ pub async fn load_sources_with_captured(
     let parsed =
         project_source.and_then(|source| salp_project_config::parse_project_config(source).ok());
     let excluded = salp_workspace::SourceExclusions::new(fs, parsed.as_ref()).await;
-    let pruned = excluded.ignore().prune(&[
-        ".git",
-        "target",
-        ".nuxt",
-        ".output",
-        ".cache",
-        ".pnpm",
-        "node_modules",
-    ]);
+    let mut pruned = excluded.ignore().prune_rules();
+    pruned.extend([".nuxt", ".output", ".cache", ".pnpm"]);
     let paths = fs
         .walk_files_filtered(Utf8Path::new(""), &pruned)
         .await
@@ -1432,6 +1425,7 @@ mod tests {
             ("tsconfig.json", br#"{"extends":["./configs/base.json","@tsconfig/strictest/tsconfig.json"]}"#.to_vec()),
             ("configs/base.json", br#"{"compilerOptions":{"strict":true}}"#.to_vec()),
             ("BP/scripts/settings.json", br#"{"value":1}"#.to_vec()),
+            ("BP/scripts/target/salp/main.ts", b"export {};".to_vec()),
             ("generated/dev/main.js", b"const generated = 'skip';".to_vec()),
             ("generated/release/bp/main.ts", b"const generated = 'skip';".to_vec()),
             ("generated/release/rp/main.js", b"const generated = 'skip';".to_vec()),
@@ -1445,6 +1439,7 @@ mod tests {
         ]);
         let sources = load_sources(&fs, None).await.unwrap();
         assert!(sources.files.contains_key("BP/scripts/main.ts"));
+        assert!(sources.files.contains_key("BP/scripts/target/salp/main.ts"));
         assert!(sources.files.contains_key("configs/base.json"));
         assert!(sources.files.contains_key("BP/scripts/settings.json"));
         assert!(sources

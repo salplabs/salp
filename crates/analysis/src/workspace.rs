@@ -235,7 +235,7 @@ pub async fn capture(
                 .map_err(|error| WorkspaceError::Discover(error.to_string())),
             Err(_) => {
                 let ignore = salp_workspace::ProjectIgnore::load(fs, None).await;
-                let pruned = ignore.prune(salp_workspace::IGNORED_ROOT_NAMES);
+                let pruned = ignore.prune_rules();
                 let walked = future::try_join_all(
                     salp_bedrock_data::default_pack_folders()
                         .into_iter()
@@ -712,6 +712,8 @@ mod tests {
         let fs = salp_fs::MemFs::with_files([
             ("BP/entities/a.json", b"{}".as_slice()),
             ("BP/entities/bad.json", b"\xff".as_slice()),
+            ("BP/loot_tables/salp/target/a.json", b"{}".as_slice()),
+            ("BP/loot_tables/node_modules/b.json", b"{}".as_slice()),
         ]);
         let snapshot = capture(
             &WorkspaceSources::default(),
@@ -723,6 +725,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(snapshot.config_source, "{}");
+        assert!(snapshot
+            .files
+            .iter()
+            .any(|file| file.path == "BP/loot_tables/salp/target/a.json"));
+        assert!(!snapshot
+            .files
+            .iter()
+            .any(|file| file.path == "BP/loot_tables/node_modules/b.json"));
         assert!(snapshot
             .files
             .iter()

@@ -564,7 +564,10 @@ impl BuildHost {
         directory: &Utf8Path,
         trust_metadata: bool,
     ) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        let pruned = self.ignore.prune(salp_workspace::IGNORED_ROOT_NAMES);
+        let pruned = self.ignore.prune_rules();
+        if salp_fs::is_pruned_directory(directory, &pruned) {
+            return Ok(Vec::new());
+        }
         let paths = self
             .source_fs
             .walk_files_filtered(directory, &pruned)
@@ -1399,6 +1402,57 @@ mod pending_and_hydrate_tests {
             files.insert(path.to_string(), fs.read(&path).await.unwrap());
         }
         files
+    }
+
+    #[tokio::test]
+    async fn build_and_rescan_keep_nested_tool_names() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]}}}"#,
+        ).unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let source = Arc::new(MemFs::with_files([
+            ("BP/loot_tables/salp/a.json", "{}"),
+            ("BP/loot_tables/other/a.json", "{}"),
+        ]));
+        let output = Arc::new(MemFs::new());
+        let (stats, mut host) = BuildHost::start(
+            source.clone(),
+            output.clone(),
+            &config,
+            BuildOptions {
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            },
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats.files_discovered, 2);
+        for namespace in ["salp", "other"] {
+            let path = format!("out/BP/loot_tables/{namespace}/a.json");
+            assert!(output.exists(Utf8Path::new(&path)).await.unwrap(), "{path}");
+        }
+        let added = Utf8Path::new("BP/loot_tables/salp/target/b.json");
+        source.write(added, b"{}").await.unwrap();
+        for path in [
+            "BP/loot_tables/salp/.git/a.json",
+            "BP/loot_tables/salp/node_modules/a.json",
+            "target/BP/a.json",
+            "salp/a.json",
+        ] {
+            source.write(Utf8Path::new(path), b"{}").await.unwrap();
+        }
+        for root in ["", "BP", "BP/loot_tables/salp"] {
+            assert_eq!(
+                host.directory_changes(Utf8Path::new(root)).await.unwrap(),
+                [added]
+            );
+        }
+        host.rebuild(&[added.to_owned()], &pipeline).await.unwrap();
+        assert!(output
+            .exists(&Utf8Path::new("out").join(added))
+            .await
+            .unwrap());
     }
 
     #[tokio::test]

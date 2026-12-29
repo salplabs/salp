@@ -118,7 +118,7 @@ impl NativeWorkspace {
                     .and_then(SourceContent::text)
                     .and_then(|source| salp_project_config::parse_project_config(source).ok());
                 let excluded = SourceExclusions::new(fs, config.as_ref()).await;
-                let pruned = excluded.ignore().prune(salp_workspace::IGNORED_ROOT_NAMES);
+                let pruned = excluded.ignore().prune_rules();
                 let paths: Vec<_> = changes
                     .iter()
                     .filter_map(|change| {
@@ -131,7 +131,8 @@ impl NativeWorkspace {
                 let created: Vec<_> = paths
                     .iter()
                     .filter(|(path, kind)| {
-                        *kind == Some(1) && !path.split('/').any(|part| pruned.contains(&part))
+                        *kind == Some(1)
+                            && !salp_fs::is_pruned_directory(Utf8Path::new(path), &pruned)
                     })
                     .map(|(path, _)| Utf8PathBuf::from(path))
                     .collect();
@@ -189,6 +190,15 @@ impl NativeWorkspace {
                 // and reads. Apply results in the original change order.
                 let mut planned = Vec::new();
                 for (path, change) in changed {
+                    // A direct file notification bypasses directory traversal.
+                    // Extension manifests and installed types have their own inputs.
+                    if salp_fs::is_pruned_directory(Utf8Path::new(&path), &pruned)
+                        && !salp_project_config::extension::is_manifest_path(&path)
+                        && !(is_installed(&path)
+                            && server.analysis().saved_project_source(&path).is_some())
+                    {
+                        continue;
+                    }
                     let path = Utf8PathBuf::from(path);
                     let kind = match salp_workspace::classify_workspace_path_in(
                         &path,
@@ -803,6 +813,58 @@ mod tests {
             .transformer_catalog()
             .iter()
             .any(|entry| entry.name == "replacement"));
+    }
+
+    #[tokio::test]
+    async fn watched_folders_and_files_follow_project_pruning() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/example.molang"), "1"),
+        )
+        .await;
+        let included = "BP/loot_tables/salp/target/a.json";
+        let excluded = [
+            "salp/a.json",
+            "target/a.json",
+            "BP/.git/a.json",
+            "BP/loot_tables/salp/node_modules/a.json",
+        ];
+        fixture.write(included, "{}");
+        for path in excluded {
+            fixture.write(path, "{}");
+        }
+        let changes = [
+            "BP/loot_tables/salp",
+            excluded[0],
+            excluded[1],
+            excluded[2],
+            excluded[3],
+        ]
+        .map(|path| json!({"uri":fixture.uri(path),"type":1}));
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":changes}}),
+        )
+        .await;
+        assert!(server
+            .analysis()
+            .contains_project_file(&fixture.uri(included)));
+        for path in excluded {
+            assert!(
+                !server.analysis().contains_project_file(&fixture.uri(path)),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
