@@ -129,6 +129,29 @@ it('keeps a card in its place while its name is typed', () => {
   expect(describe(flow)).toEqual(describe(new FlowDocument(flow.document)))
 })
 
+it('continues a partially saved column on the grid after clearing a wider frame', () => {
+  const document = new EditorDocument(
+    '{"component_groups":{"g":{}},"events":{"a":{},"b":{},"c":{},"d":{},"e":{}}}'
+  )
+  const flow = new FlowDocument(document, {
+    places: new Map([
+      ['/component_groups/g', [-120, 275]],
+      ['/events/a', [-111, 91]]
+    ]),
+    collapsed: new Set()
+  })
+  // b fits above g, c must clear it, and each following card starts from the rounded bottom.
+  expect([...flow.positions().places]).toEqual([
+    ['/component_groups/g', [-120, 275]],
+    ['/events/a', [-111, 91]],
+    ['/events/b', [-120, 160]],
+    ['/events/c', [-120, 400]],
+    ['/events/d', [-120, 480]],
+    ['/events/e', [-120, 560]]
+  ])
+  flow.dispose()
+})
+
 it('brings a deleted card back to its place', () => {
   const { document, flow } = open()
   const adult = flow.cardOf('demo:adult', true)

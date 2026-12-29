@@ -1189,13 +1189,36 @@ export class FlowDocument {
       this.arrange()
       return
     }
+    // Include cards still waiting for a place: startOf and putNear see them too.
+    const { box } = graph
+    let lowest = 0
+    if (rest.length > 1 && !nextPlace) {
+      for (let at = 0; at < graph.nodeCount; at++) {
+        const node = graph.order[at]!
+        if (graph.parent[node] === NONE)
+          lowest = Math.max(lowest, box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP)
+      }
+    }
+    let last = NONE
     for (const node of rest) {
       const owner = this.ownerOf(node)
       if (owner !== NONE && graph.isLive(owner)) {
         const at = owner * 4
         this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
       } else if (nextPlace) this.putNear(node, nextPlace.x, nextPlace.y)
-      else this.putNear(node, ...this.startOf(node))
+      else {
+        // A unique lowest card of this kind wins startOf and leaves no obstacles below.
+        if (
+          last !== NONE &&
+          last !== node &&
+          kindOf(graph.look[last * 2]!) === kindOf(graph.look[node * 2]!)
+        )
+          this.putNear(node, box[last * 4]!, lowest, true)
+        else this.putNear(node, ...this.startOf(node))
+      }
+      const bottom = box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP
+      last = bottom > lowest && this.pointers.has(node) ? node : NONE
+      lowest = Math.max(lowest, bottom)
     }
     if (rest.length) this.nextPlace = null
   }
@@ -1221,13 +1244,13 @@ export class FlowDocument {
   }
 
   /** Moves a card down until it covers nothing. */
-  private putNear(node: number, x: number, y: number): void {
+  private putNear(node: number, x: number, y: number, isFree = false): void {
     const { graph } = this
     const { box, order } = graph
     const width = box[node * 4 + 2]!
     const height = Math.max(box[node * 4 + 3]!, FRAME_HEADER)
     x = Math.round(x / 20) * 20
-    for (let isFree = false; !isFree;) {
+    while (!isFree) {
       isFree = true
       for (let at = 0; at < graph.nodeCount; at++) {
         const other = order[at]! * 4
