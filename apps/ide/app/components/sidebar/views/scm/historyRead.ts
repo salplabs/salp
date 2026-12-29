@@ -5,8 +5,7 @@ import {
   isPending,
   onCleanup,
   runWithOwner,
-  until,
-  type Accessor
+  until
 } from '@solidjs/signals'
 import type { GitHistoryEntry, ProjectGit } from '@salpland/ide-runtime/protocol'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
@@ -24,7 +23,6 @@ type HistoryPage = { entries: GitHistoryEntry[]; limit: number; hasMore: boolean
 type HistoryResult = { request: HistoryRequest | null; page: HistoryPage; error: string | null }
 const emptyPage: HistoryPage = { entries: [], limit: HISTORY_PAGE, hasMore: false }
 const emptyResult: HistoryResult = { request: null, page: emptyPage, error: null }
-const port = <T>(read: Accessor<T>) => [read] as const
 
 /** Native history read graph; Git mutations keep their separate command ownership. */
 export function createScmHistory(host: SidebarHost) {
@@ -132,11 +130,11 @@ export function createScmHistory(host: SidebarHost) {
   }
 
   return {
-    history: port(() => view().page.entries),
-    historyLimit: port(() => view().page.limit),
-    historyHasMore: port(() => view().page.hasMore),
-    historyError: port(() => view().error),
-    historyLoading: [loading] as const,
+    history: () => view().page.entries,
+    historyLimit: () => view().page.limit,
+    historyHasMore: () => view().page.hasMore,
+    historyError: () => view().error,
+    historyLoading: loading,
     snapshot: () => ({ historyLoading: current(pending), historyLimit: view().page.limit }),
     loadHistory,
     loadMoreHistory,

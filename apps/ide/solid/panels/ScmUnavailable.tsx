@@ -1,15 +1,12 @@
 import { Show } from 'solid-js'
 import { Button, Empty } from '@salpland/ui'
 import { PanelLoading } from './PanelLoading'
-import type { SourceControlPanelSnapshot, SourceControlPanelCommands } from './contracts'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
-export function ScmUnavailable(props: {
-  state: SourceControlPanelSnapshot
-  commands: SourceControlPanelCommands
-}) {
+export function ScmUnavailable(props: { scm: SourceControl }) {
   return (
     <Show
-      when={props.state.hasGit}
+      when={props.scm.hasGit()}
       fallback={
         <Empty
           variant="sidebar"
@@ -20,10 +17,10 @@ export function ScmUnavailable(props: {
       }
     >
       <Show
-        when={props.state.status}
+        when={props.scm.status()}
         fallback={
           <Show
-            when={!props.state.loading && props.state.error}
+            when={!props.scm.refreshing() && props.scm.error()}
             fallback={<PanelLoading label="Loading source control" />}
           >
             {error => (
@@ -39,19 +36,19 @@ export function ScmUnavailable(props: {
         }
       >
         <Show
-          when={props.state.status?.available && !props.state.status.isRepository}
+          when={props.scm.status()?.available && !props.scm.status()?.isRepository}
           fallback={
             <Empty
               variant="sidebar"
               tone="warning"
               icon="triangle-alert"
               title={
-                props.state.status?.isRepository
+                props.scm.status()?.isRepository
                   ? 'Git repository unavailable'
                   : 'Git is unavailable'
               }
               description={
-                props.state.status?.message ?? 'Source Control cannot operate on this project.'
+                props.scm.status()?.message ?? 'Source Control cannot operate on this project.'
               }
             />
           }
@@ -66,8 +63,8 @@ export function ScmUnavailable(props: {
                 block
                 tone="primary"
                 icon="git-branch-plus"
-                loading={props.state.busy}
-                onClick={() => props.commands.act('init')}
+                loading={props.scm.busy()}
+                onClick={() => props.scm.init()}
               >
                 Initialize Repository
               </Button>

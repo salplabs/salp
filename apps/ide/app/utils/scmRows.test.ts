@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { gitFileStatus as entry } from '../../test/gitFileStatus'
-import { buildScmRows, scmEntriesUnder } from './scmRows'
+import { buildScmRows, scmEntriesUnder, sortScmEntries } from './scmRows'
 
 describe('scmRows', () => {
   const groups = {
@@ -13,6 +13,15 @@ describe('scmRows', () => {
       entry('BP/new/', { directory: true, untracked: true })
     ]
   }
+
+  it('sorts numbers in paths by value', () => {
+    const files = ['BP/a10.json', 'BP/a2.json', 'BP/']
+    expect(sortScmEntries(files.map(path => entry(path))).map(({ path }) => path)).toEqual([
+      'BP/',
+      'BP/a2.json',
+      'BP/a10.json'
+    ])
+  })
 
   it('lists files per group and hides empty groups', () => {
     const rows = buildScmRows(groups, { mode: 'list', collapsed: new Set() })

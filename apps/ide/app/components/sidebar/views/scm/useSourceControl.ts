@@ -19,7 +19,7 @@ import type {
 } from '@salpland/ide-runtime/protocol'
 import { browserStorage, readStored, removeStored, writeStored } from '~/utils/persistentStorage'
 import type { NotificationSink } from '~/utils/notifications'
-import type { ScmGroupId } from '~/utils/scmRows'
+import { sortScmEntries, type ScmGroupId } from '~/utils/scmRows'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 
 import { createScmHistory } from './historyRead'
@@ -96,7 +96,7 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
 
   const status = createMemo(() => host.gitStatus)
   const supported = createMemo(() => !!status()?.supported)
-  const entries = createMemo(() => status()?.entries ?? [])
+  const entries = createMemo(() => sortScmEntries(status()?.entries ?? []))
 
   const groups = createMemo<Record<ScmGroupId, GitFileStatus[]>>(() => {
     const merge: GitFileStatus[] = []
@@ -471,16 +471,16 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     status,
     supported,
     groups,
-    branches,
+    branches: branches[0],
     history,
     historyLimit,
     historyLoading,
     historyError,
     historyHasMore,
-    busy,
-    refreshing,
-    error,
-    message,
+    busy: busy[0],
+    refreshing: refreshing[0],
+    error: error[0],
+    message: message[0],
     setMessage,
     snapshot: () => ({
       busy: operationPending,

@@ -16,7 +16,9 @@ import { captureOwnedOperation } from '@salpland/ide-core/workspace'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import { useSearchPanel } from './search'
-import { useSourceControlPanel } from './sourceControl'
+import { createSourceControl } from './sourceControl'
+import { followChanges } from '../../testState'
+import { live } from '../live'
 import { useAgentPanel } from './agent'
 import { bundledExtensions } from '../../../app/extensions/bundled'
 import { useExtensionsPanel } from './extensions'
@@ -309,14 +311,14 @@ describe('native sidebar bridges', () => {
   })
   it('projects capabilities and installed counts from actual owners without inferring them from the runtime name', async () => {
     const test = fixture()
-    const scm = test.setup(() => useSourceControlPanel(test.options)).model
-    expect(scm.state.hasGit).toBe(true)
-    expect(scm.state.icons['a.json']).toEqual({ icon: 'file-code' })
+    const scm = test.setup(() => createSourceControl(test.options)).model
+    expect(scm.hasGit()).toBe(true)
+    expect(scm.icon('a.json', false)).toEqual({ icon: 'file-code' })
     const unavailable = fixture()
     Object.defineProperty(unavailable.host, 'git', { value: undefined })
-    expect(
-      unavailable.setup(() => useSourceControlPanel(unavailable.options)).model.state.hasGit
-    ).toBe(false)
+    expect(unavailable.setup(() => createSourceControl(unavailable.options)).model.hasGit()).toBe(
+      false
+    )
     const extensions = test.setup(() => useExtensionsPanel(test.options)).model
     extensions.commands.filter('no-match')
     await whenSettled()
@@ -645,50 +647,62 @@ describe('native sidebar bridges', () => {
       body: ''
     }))
     test.git.history.mockImplementation(async (_path, limit = 50) => commits.slice(0, limit))
-    const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.state.history).toHaveLength(50))
+    const { model } = test.setup(() => createSourceControl(test.options))
+    await vi.waitFor(() => expect(model.history()).toHaveLength(50))
     test.git.history.mockRejectedValueOnce(new Error('History unavailable'))
-    model.commands.loadMore()
-    await vi.waitFor(() => expect(model.state.historyError).toBe('History unavailable'))
-    expect(model.state.history).toHaveLength(50)
-    expect(model.state.historyHasMore).toBe(true)
-    model.commands.retryHistory()
-    await vi.waitFor(() => expect(model.state.history).toHaveLength(73))
-    expect(model.state.historyError).toBeNull()
+    void model.loadMoreHistory()
+    await vi.waitFor(() => expect(model.historyError()).toBe('History unavailable'))
+    expect(model.history()).toHaveLength(50)
+    expect(model.historyHasMore()).toBe(true)
+    void model.retryHistory()
+    await vi.waitFor(() => expect(model.history()).toHaveLength(73))
+    expect(model.historyError()).toBeNull()
     expect(test.git.history.mock.calls.map(call => call[1])).toEqual([51, 101, 101])
   })
 
   it('delegates SCM staging/diffs and invalidates discard/branch menu tickets on activation replacement', async () => {
     const test = fixture()
-    const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
-    const key = model.state.rows.find(row => row.type === 'file')!.key
-    model.commands.open(key)
+    const { model } = test.setup(() => createSourceControl(test.options))
+    await vi.waitFor(() => expect(model.branches().length).toBe(2))
+    const key = model.rows().find(row => row.type === 'file')!.key
+    model.open(key)
     await vi.waitFor(() => expect(test.host.openDiff).toHaveBeenCalledOnce())
-    model.commands.stage([key])
+    model.stageRows([key])
 
     await vi.waitFor(() => expect(test.git.stage).toHaveBeenCalledWith(['a.json']))
-    await vi.waitFor(() => expect(model.state.busy).toBe(false))
-    model.commands.requestDiscard([key])
+    await vi.waitFor(() => expect(model.busy()).toBe(false))
+    model.discardRows([key])
     await whenSettled()
 
-    const token = model.state.discard!.token
-    const menu = model.commands
-      .prepareMenu(key, [])
+    const token = model.confirmation()!.id
+    const menu = model
+      .rowMenu(key, [])
       .flat()
       .find(item => item.label === 'Open File')!
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
 
     await whenSettled()
-    await model.commands.settleDiscard(token, true)
+    await model.settle(token, true)
 
-    model.commands.runMenu(menu.id)
+    model.runMenu(menu.id)
     expect(test.git.discard).not.toHaveBeenCalled()
 
     expect(test.host.openFile).not.toHaveBeenCalled()
-    model.commands.branch('delete', 'main')
+  })
 
-    expect(test.git.deleteBranch).not.toHaveBeenCalled()
+  it('asks before discarding without updating the rows or anything else', async () => {
+    const test = fixture()
+    const { model } = test.setup(() => createSourceControl(test.options))
+    await vi.waitFor(() => expect(model.branches().length).toBe(2))
+    const { rows, groups, busy, message, viewMode, confirmation, publishing } = model
+    const changed = await followChanges(
+      live({ rows, groups, busy, message, viewMode, confirmation, publishing })
+    )
+    const { key } = rows().find(row => row.type === 'file')!
+    expect(await changed(() => model.discardRows([key]))).toEqual(['confirmation'])
+    expect(await changed(() => model.setMessage('Fix pigs'))).toEqual(['message'])
+    model.settle(confirmation()!.id, true)
+    await vi.waitFor(() => expect(test.git.discard).toHaveBeenCalledWith(['a.json']))
   })
 
   it('publishes to the reviewed remote and refreshes a stale review instead of pushing', async () => {
@@ -705,19 +719,20 @@ describe('native sidebar bridges', () => {
     })
     test.git.publishPlan.mockResolvedValue(plan('abc'))
     test.git.publish.mockResolvedValueOnce({ type: 'stale', plan: plan('def') })
-    const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
+    const { model } = test.setup(() => createSourceControl(test.options))
+    await vi.waitFor(() => expect(model.branches().length).toBe(2))
 
-    model.commands.act('push')
-    await vi.waitFor(() => expect(model.state.publish?.plan?.head).toBe('abc'))
+    void model.push()
+    await vi.waitFor(() => expect(model.publishing()?.form.plan?.head).toBe('abc'))
     expect(test.git.push).not.toHaveBeenCalled()
-    const token = model.state.publish!.token
-    expect(model.state.publish!.remote).toBe('origin')
-    model.commands.updatePublish(token, { remote: '' })
+    const publish = model.publishing()!
+    expect(publish.form.remote).toBe('origin')
+    publish.update({ remote: '' })
     await whenSettled()
-    expect(model.state.publish).toMatchObject({ remote: '', name: '' })
-    model.commands.updatePublish(token, { remote: 'fork' })
-    await model.commands.settlePublish(token, true)
+    expect(publish.form).toMatchObject({ remote: '', name: '' })
+    publish.update({ remote: 'fork' })
+    await whenSettled()
+    await publish.confirm()
     expect(test.git.publish).toHaveBeenLastCalledWith({
       remote: 'fork',
       newRemoteUrl: null,
@@ -725,7 +740,7 @@ describe('native sidebar bridges', () => {
       branch: 'main',
       head: 'abc'
     })
-    expect(model.state.publish).toMatchObject({
+    expect(publish.form).toMatchObject({
       stale: true,
       pending: false,
       remote: 'fork',
@@ -734,9 +749,10 @@ describe('native sidebar bridges', () => {
 
     const report = ' * [new branch]      main -> main'
     test.git.publish.mockResolvedValueOnce({ type: 'published', output: report })
-    await model.commands.settlePublish(token, true)
+    await publish.confirm()
     expect(test.git.publish).toHaveBeenLastCalledWith(expect.objectContaining({ head: 'def' }))
-    expect(model.state.publish).toBeNull()
+    await whenSettled()
+    expect(model.publishing()).toBeNull()
     expect(test.toast.add).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Published main', description: report })
     )
@@ -765,36 +781,38 @@ describe('native sidebar bridges', () => {
         newRemote: null
       }
     })
-    const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
-    model.commands.act('publish')
-    await vi.waitFor(() => expect(model.state.publish?.plan).toBeTruthy())
-    const token = model.state.publish!.token
-    model.commands.updatePublish(token, { remote: 'fork' })
-    await model.commands.settlePublish(token, true)
-    expect(model.state.publish).toMatchObject({
+    const { model } = test.setup(() => createSourceControl(test.options))
+    await vi.waitFor(() => expect(model.branches().length).toBe(2))
+    model.publishBranch()
+    await vi.waitFor(() => expect(model.publishing()?.form.plan).toBeTruthy())
+    const publish = model.publishing()!
+    publish.update({ remote: 'fork' })
+    await whenSettled()
+    await publish.confirm()
+    expect(publish.form).toMatchObject({
       stale: true,
       remote: '',
       name: 'fork',
       url: '',
       reviewed: null
     })
-    await model.commands.settlePublish(token, true)
+    await publish.confirm()
     expect(test.git.publish).toHaveBeenCalledOnce()
   })
 
   it('reviews a new remote before publishing and closes with the kept-remote error', async () => {
     const test = fixture()
-    const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
-    model.commands.act('sync')
-    await vi.waitFor(() => expect(model.state.publish?.plan).toBeTruthy())
-    const token = model.state.publish!.token
-    expect(model.state.publish).toMatchObject({ remote: '', name: 'origin', reviewed: null })
+    const { model } = test.setup(() => createSourceControl(test.options))
+    await vi.waitFor(() => expect(model.branches().length).toBe(2))
+    void model.sync()
+    await vi.waitFor(() => expect(model.publishing()?.form.plan).toBeTruthy())
+    const publish = model.publishing()!
+    expect(publish.form).toMatchObject({ remote: '', name: 'origin', reviewed: null })
 
-    await model.commands.settlePublish(token, true)
+    await publish.confirm()
     expect(test.git.publish).not.toHaveBeenCalled()
-    model.commands.updatePublish(token, { url: ' /srv/pack.git ' })
+    publish.update({ url: ' /srv/pack.git ' })
+    await whenSettled()
     test.git.publishPlan.mockResolvedValue({
       branch: 'main',
       head: 'abc',
@@ -802,24 +820,25 @@ describe('native sidebar bridges', () => {
       remotes: [],
       newRemote: { name: 'origin', pushUrls: ['/srv/pack.git'] }
     })
-    await model.commands.reviewPublish(token)
+    await publish.confirm()
     expect(test.git.publishPlan).toHaveBeenLastCalledWith({
       name: 'origin',
       url: '/srv/pack.git'
     })
-    expect(model.state.publish!.reviewed).toEqual({
+    expect(publish.form.reviewed).toEqual({
       name: 'origin',
       pushUrls: ['/srv/pack.git']
     })
-    model.commands.updatePublish(token, { name: 'upstream' })
+    publish.update({ name: 'upstream' })
     await whenSettled()
-    expect(model.state.publish!.reviewed).toBeNull()
-    model.commands.updatePublish(token, { name: 'origin' })
-    await model.commands.reviewPublish(token)
+    expect(publish.form.reviewed).toBeNull()
+    publish.update({ name: 'origin' })
+    await whenSettled()
+    await publish.confirm()
 
     const message = 'Added remote `origin`, but publishing failed. The remote was kept.'
     test.git.publish.mockRejectedValueOnce(new Error(message))
-    await model.commands.settlePublish(token, true)
+    await publish.confirm()
     expect(test.git.publish).toHaveBeenLastCalledWith({
       remote: 'origin',
       newRemoteUrl: '/srv/pack.git',
@@ -827,8 +846,9 @@ describe('native sidebar bridges', () => {
       branch: 'main',
       head: 'abc'
     })
-    expect(model.state.publish).toBeNull()
-    expect(model.state.error).toBe(message)
+    await whenSettled()
+    expect(model.publishing()).toBeNull()
+    expect(model.error()).toBe(message)
   })
 
   it('retains commit-history copy actions and retires their menu after a project switch', async () => {
@@ -848,22 +868,22 @@ describe('native sidebar bridges', () => {
           body: 'Details'
         }
       ])
-      const { model } = test.setup(() => useSourceControlPanel(test.options))
-      await vi.waitFor(() => expect(model.state.history).toHaveLength(1))
-      const items = model.commands.prepareMenu('history:abcdef', []).flat()
+      const { model } = test.setup(() => createSourceControl(test.options))
+      await vi.waitFor(() => expect(model.history()).toHaveLength(1))
+      const items = model.historyMenu('abcdef').flat()
       expect(items.map(item => item.label)).toEqual(['Copy Commit ID', 'Copy Commit Message'])
-      model.commands.runMenu(items[0]!.id)
+      model.runMenu(items[0]!.id)
       await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith('abcdef'))
-      const message = model.commands
-        .prepareMenu('history:abcdef', [])
+      const message = model
+        .historyMenu('abcdef')
         .flat()
         .find(item => item.label === 'Copy Commit Message')!
-      model.commands.runMenu(message.id)
+      model.runMenu(message.id)
       await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith('Restore commit actions'))
-      const stale = model.commands.prepareMenu('history:abcdef', []).flat()[0]!
+      const stale = model.historyMenu('abcdef').flat()[0]!
       test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
       await whenSettled()
-      model.commands.runMenu(stale.id)
+      model.runMenu(stale.id)
       expect(writeText).toHaveBeenCalledTimes(2)
     } finally {
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)

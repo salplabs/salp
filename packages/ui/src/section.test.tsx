@@ -289,3 +289,35 @@ it('uses controlled pressed semantics for inline toggle actions without changing
   refresh.click()
   expect(command).toHaveBeenCalledOnce()
 })
+
+it('reads the items of its menu only when it opens, and follows them while open', async () => {
+  const [disabled, setDisabled] = createSignal(false)
+  const read = vi.fn(disabled)
+  const actions: SidebarAction[] = [
+    {
+      id: 'pull',
+      label: 'Pull',
+      icon: 'arrow-down',
+      overflow: true,
+      get disabled() {
+        return read()
+      },
+      run: () => {}
+    }
+  ]
+  const view = render(() => <SectionActions actions={actions} />)
+  flush()
+  setDisabled(true)
+  flush()
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.keyDown(view.getByRole('button', { name: 'More Actions' }), { key: 'ArrowDown' })
+  flush()
+  const pull = await screen.findByRole('menuitem', { name: 'Pull' })
+  expect(pull.getAttribute('aria-disabled')).toBe('true')
+  setDisabled(false)
+  flush()
+  expect(screen.getByRole('menuitem', { name: 'Pull' }).getAttribute('aria-disabled')).not.toBe(
+    'true'
+  )
+  view.unmount()
+})

@@ -11,7 +11,7 @@ import {
 import type { GitHistoryEntry } from '@salpland/ide-runtime/protocol'
 import { formatRelativeTime } from '~/utils/relativeTime'
 import { PanelTree } from './PanelTree'
-import type { SourceControlPanelCommands, SourceControlPanelSnapshot } from './contracts'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
 function CopyCommitId(props: { hash: string }) {
   const feedback = createCopyFeedback()
@@ -74,59 +74,56 @@ function CommitRow(props: { entry: GitHistoryEntry; selected: boolean; focused: 
     />
   )
 }
-export function ScmHistory(props: {
-  state: SourceControlPanelSnapshot
-  commands: SourceControlPanelCommands
-}) {
+export function ScmHistory(props: { scm: SourceControl }) {
   return (
     <>
-      <Show when={props.state.historyError}>
+      <Show when={props.scm.historyError()}>
         <SidebarNotice tone="danger">
-          Could not load commit history: {props.state.historyError}
+          Could not load commit history: {props.scm.historyError()}
         </SidebarNotice>
         <Button
           variant="ghost"
           size="xs"
-          loading={props.state.historyLoading}
-          onClick={() => props.commands.retryHistory()}
+          loading={props.scm.historyLoading()}
+          onClick={() => props.scm.retryHistory()}
         >
           Retry history
         </Button>
       </Show>
       <Show
-        when={props.state.history.length}
+        when={props.scm.history().length}
         fallback={
-          <Show when={!props.state.historyError}>
+          <Show when={!props.scm.historyError()}>
             <Empty
               variant="sidebar"
               compact
               icon="git-commit-horizontal"
-              title={props.state.historyLoading ? 'Loading history…' : 'No commits yet'}
+              title={props.scm.historyLoading() ? 'Loading history…' : 'No commits yet'}
             />
           </Show>
         }
       >
         <PanelTree
-          items={props.state.history}
+          items={props.scm.history()}
           itemKey={entry => entry.hash}
           label="Git history"
-          revision={props.state.revision}
+          revision={props.scm.revision()}
           rowHeight={42}
           typeAheadLabel={entry => entry.subject}
           rowTooltip={entry => entry.subject}
-          prepareMenu={key => props.commands.prepareMenu(key ? `history:${key}` : null, [])}
-          runMenu={id => props.commands.runMenu(id)}
+          prepareMenu={key => props.scm.historyMenu(key)}
+          runMenu={id => props.scm.runMenu(id)}
           renderRow={context => (
             <CommitRow entry={context.item} selected={context.selected} focused={context.focused} />
           )}
         />
       </Show>
-      <Show when={props.state.historyHasMore && !props.state.historyError}>
+      <Show when={props.scm.historyHasMore() && !props.scm.historyError()}>
         <Button
           variant="ghost"
           size="xs"
-          loading={props.state.historyLoading}
-          onClick={() => props.commands.loadMore()}
+          loading={props.scm.historyLoading()}
+          onClick={() => props.scm.loadMoreHistory()}
         >
           Load more commits
         </Button>

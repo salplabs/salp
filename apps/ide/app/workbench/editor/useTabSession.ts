@@ -10,7 +10,6 @@ export function useTabSession(
 ) {
   const [acquired, setAcquired] = createSignal<TabInstance | null>(null)
   const hosts = new WeakMap<TabInstance, TabHost>()
-  const [preparing, setPreparing] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   const attempt = createSignal(0)
   const selection = createMemo(
@@ -41,7 +40,6 @@ export function useTabSession(
       let cancelled = false
       setAcquired(null)
       setError(null)
-      setPreparing(false)
       if (!tab) return
       const acquire = () => {
         if (cancelled) return
@@ -54,20 +52,17 @@ export function useTabSession(
         }
       }
       if (host.hasDefinition(tab.kind)) acquire()
-      else {
-        setPreparing(true)
+      else
         void host
           .prepare(tab)
           .then(isCurrent => {
-            if (!cancelled && isCurrent()) acquire()
+            if (cancelled) return
+            if (isCurrent()) acquire()
+            else setError('Editor tab closed while loading.')
           })
           .catch((cause: unknown) => {
             if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
           })
-          .finally(() => {
-            if (!cancelled) setPreparing(false)
-          })
-      }
       return () => {
         cancelled = true
       }
@@ -83,7 +78,7 @@ export function useTabSession(
     hosts.set(current, host)
     return current
   })
-  const loading = createMemo(() => preparing() || (!!selection().tab && !session() && !error()))
+  const loading = createMemo(() => !!selection().tab && !session() && !error())
   return {
     session,
     loading,

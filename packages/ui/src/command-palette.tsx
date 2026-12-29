@@ -142,17 +142,20 @@ export function CommandRoot<TItem extends CommandItem>(props: CommandRootProps<T
       if (viewport) viewport.scrollTop = 0
     }
   )
+  let announcing = false
   createEffect(
     () => ({ typed: query().trim(), count: items().length, loading: !!props.loading }),
     ({ typed, count, loading }, before) => {
-      if (!typed || (typed === before?.typed && loading === before.loading)) return
-      const timer = setTimeout(
-        () =>
-          announce(
-            loading ? 'Loading results' : count === 1 ? '1 result' : `${count || 'No'} results`
-          ),
-        ANNOUNCE_DELAY
-      )
+      const asked = typed !== before?.typed || loading !== before.loading
+      // A change of the count alone is announced only in place of one that is still to come.
+      announcing = !!typed && (asked || announcing)
+      if (!announcing) return
+      const timer = setTimeout(() => {
+        announcing = false
+        announce(
+          loading ? 'Loading results' : count === 1 ? '1 result' : `${count || 'No'} results`
+        )
+      }, ANNOUNCE_DELAY)
       return () => clearTimeout(timer)
     }
   )
@@ -179,10 +182,18 @@ export function CommandRoot<TItem extends CommandItem>(props: CommandRootProps<T
           const from = current()
           const target = from + step
           const isPage = Math.abs(step) > 1
-          let next = isPage
-            ? enabledFrom(Math.max(0, Math.min(length - 1, target)), step > 0 ? 1 : -1)
-            : enabledFrom(from < 0 && step < 0 ? length - 1 : target, step > 0 ? 1 : -1)
-          if (next < 0 && !isPage) next = enabledFrom(step > 0 ? 0 : length - 1, step > 0 ? 1 : -1)
+          const direction = step > 0 ? 1 : -1
+          let next: number
+          if (isPage) {
+            const edge = Math.max(0, Math.min(length - 1, target))
+            next = enabledFrom(edge, direction)
+            // Nothing enabled up to the end: the last one before it, but never backwards.
+            if (next < 0) next = enabledFrom(edge, step > 0 ? -1 : 1)
+            if (from >= 0 && (next - from) * direction <= 0) return
+          } else {
+            next = enabledFrom(from < 0 && step < 0 ? length - 1 : target, direction)
+            if (next < 0) next = enabledFrom(step > 0 ? 0 : length - 1, direction)
+          }
           if (next < 0) return
           setCurrent(next)
           reveal(next)

@@ -71,6 +71,14 @@ async function controlled(
 }
 
 describe('VirtualTree', () => {
+  it('reveals a row by the real height before the observer reports one', async () => {
+    const result = await controlled(items(1000))
+    Object.defineProperty(result.tree, 'clientHeight', { value: 150 })
+    result.api.reveal('row-500', { align: 'center' })
+    await settled()
+    const top = 500 * 24 + 4 - result.tree.scrollTop
+    expect(top).toBe((150 - 24) / 2)
+  })
   it('windows thousands of rows and keeps the focused offscreen row mounted with its position', async () => {
     const result = await controlled(items(1000))
     expect(result.getAllByRole('treeitem').length).toBeLessThan(40)

@@ -229,6 +229,28 @@ describe('native pane resource ownership', () => {
     await host.clear()
   })
 
+  it('offers a retry when its tab changed while the editor loaded', async () => {
+    const host = createHost()
+    vi.spyOn(host, 'hasDefinition').mockReturnValue(false)
+    vi.spyOn(host, 'prepare').mockResolvedValueOnce(() => false)
+    const owner = createLifetime()
+    owners.push(owner)
+    const tab = createFileTab({ id: 'late', path: 'a.json', documentId: 'a', preview: false })
+    const pane = owner.run(() =>
+      useTabSession(
+        () => tab,
+        () => host
+      )
+    )!
+    await vi.waitFor(() => expect(pane.error()).toBe('Editor tab closed while loading.'))
+    expect(pane.loading()).toBe(false)
+    vi.spyOn(host, 'prepare').mockResolvedValueOnce(() => true)
+    pane.retry()
+    await vi.waitFor(() => expect(pane.session()?.tab.id).toBe('late'))
+    expect([pane.loading(), pane.error()]).toEqual([false, null])
+    await host.clear()
+  })
+
   it('persists transient native state when the active tab changes', async () => {
     const persist = vi.fn()
     const host = createHost(createDefinition(persist))

@@ -223,7 +223,7 @@ it('attributes real SCM history reads while retaining rows and responsive contro
           Refresh history
         </button>
         <button
-          disabled={!read.historyHasMore[0]() || read.historyLoading[0]()}
+          disabled={!read.historyHasMore() || read.historyLoading()}
           onClick={() => {
             pending = read.loadMoreHistory()
           }}
@@ -240,10 +240,10 @@ it('attributes real SCM history reads while retaining rows and responsive contro
         <button onClick={() => setControls(value => value + 1)}>History control</button>
         <output aria-label="History control count">{controls()}</output>
         <output aria-label="History status">
-          {read.historyLoading[0]() ? 'Loading history' : 'Ready'}
+          {read.historyLoading() ? 'Loading history' : 'Ready'}
         </output>
-        <Show when={read.historyError[0]()}>
-          <p role="alert">{read.historyError[0]()}</p>
+        <Show when={read.historyError()}>
+          <p role="alert">{read.historyError()}</p>
           <button
             onClick={() => {
               pending = read.retryHistory()
@@ -253,7 +253,7 @@ it('attributes real SCM history reads while retaining rows and responsive contro
           </button>
         </Show>
         <ul>
-          <For each={read.history[0]()}>{entry => <li>{entry.subject}</li>}</For>
+          <For each={read.history()}>{entry => <li>{entry.subject}</li>}</For>
         </ul>
       </section>
     )

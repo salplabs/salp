@@ -96,10 +96,7 @@ export function NativePanels(props: {
         <SearchPanel state={props.state.search} commands={props.commands.search} />
       </Match>
       <Match when={props.pane === 'sourceControl'}>
-        <SourceControlPanel
-          state={props.state.sourceControl}
-          commands={props.commands.sourceControl}
-        />
+        <SourceControlPanel scm={props.state.sourceControl} />
       </Match>
       <Match when={props.pane === 'agent'}>
         <AgentPanel state={props.state.agent} commands={props.commands.agent} />

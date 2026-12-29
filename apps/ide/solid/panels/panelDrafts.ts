@@ -23,7 +23,9 @@ export const SEARCH_DRAFT_DEFAULTS: SearchSettings = {
   showReplace: false,
   showDetails: false
 }
-const DEFINITIONS: Record<NativePanelId, Definition> = {
+/** Source Control keeps its commit message itself. */
+type DraftPane = Exclude<NativePanelId, 'sourceControl'>
+const DEFINITIONS: Record<DraftPane, Definition> = {
   search: {
     defaults: SEARCH_DRAFT_DEFAULTS,
     read: ({ search }) =>
@@ -31,12 +33,6 @@ const DEFINITIONS: Record<NativePanelId, Definition> = {
         Object.keys(SEARCH_DRAFT_DEFAULTS).map(key => [key, search[key as keyof SearchSettings]])
       ),
     restore: (commands, value) => commands.search.restore(value as SearchSettings)
-  },
-  sourceControl: {
-    // View mode already has its canonical global preference; commit drafts are project-local.
-    defaults: { message: '' },
-    read: state => ({ message: state.sourceControl.message }),
-    restore: (commands, value) => commands.sourceControl.setMessage(String(value.message))
   },
   agent: {
     defaults: { filter: '' },
@@ -60,13 +56,13 @@ export function usePanelDraft(props: {
   state: NativePanelsSnapshot
   commands: NativePanelsCommands
 }) {
-  const definition = createMemo(() => DEFINITIONS[props.pane])
+  const pane = createMemo(() => (props.pane === 'sourceControl' ? null : props.pane))
   useLocalPanelDraft({
-    scope: () => props.workspaceKey ?? null,
-    epoch: () => props.state[props.pane].revision,
+    scope: () => (pane() && props.workspaceKey) ?? null,
+    epoch: () => (pane() ? props.state[pane()!].revision : 0),
     pane: () => props.pane,
-    defaults: () => definition().defaults,
-    read: () => definition().read(props.state),
-    restore: value => untrack(() => definition().restore(props.commands, value))
+    defaults: () => (pane() ? DEFINITIONS[pane()!].defaults : {}),
+    read: () => (pane() ? DEFINITIONS[pane()!].read(props.state) : {}),
+    restore: value => untrack(() => pane() && DEFINITIONS[pane()!].restore(props.commands, value))
   })
 }

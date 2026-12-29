@@ -1,9 +1,9 @@
-import { Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { TreeActionButton, TreeRow } from '@salpland/ui'
 import type { ScmRow } from '~/utils/scmRows'
 import { baseName, gitDecorationFor, parentPath } from '~/utils/fileTree'
 import { gitDecorationColor } from '../sidebar/decorations'
-import type { SourceControlPanelCommands, SourceControlPanelSnapshot } from './contracts'
+import type { SourceControl } from '../runtime/panels/sourceControl'
 
 export const scmRowPath = (row: ScmRow) =>
   row.type === 'file' ? row.entry.path.replace(/\/$/, '') : row.type === 'folder' ? row.path : ''
@@ -12,12 +12,11 @@ export function ScmChangeRow(props: {
   row: ScmRow
   selected: boolean
   focused: boolean
-  state: SourceControlPanelSnapshot
-  commands: SourceControlPanelCommands
+  scm: SourceControl
 }) {
   const path = () => scmRowPath(props.row)
   const decoration = () => (props.row.type === 'file' ? gitDecorationFor(props.row.entry) : null)
-  const icon = () =>
+  const icon = createMemo(() =>
     props.row.type === 'group'
       ? {
           icon:
@@ -27,9 +26,12 @@ export function ScmChangeRow(props: {
                 ? 'archive'
                 : 'file-pen'
         }
-      : (props.state.icons[path()] ?? {
-          icon: props.row.type === 'folder' || props.row.entry.directory ? 'folder' : 'file'
-        })
+      : props.scm.icon(
+          path(),
+          props.row.type === 'folder' || props.row.entry.directory,
+          props.row.type === 'folder' && props.row.expanded
+        )
+  )
   return (
     <TreeRow
       label={
@@ -38,15 +40,15 @@ export function ScmChangeRow(props: {
           : props.row.label
       }
       description={
-        props.row.type === 'file' && props.state.viewMode === 'list'
+        props.row.type === 'file' && props.scm.viewMode() === 'list'
           ? parentPath(path())
           : undefined
       }
       icon={icon().icon}
       iconColor={icon().color}
       directory={props.row.type !== 'file'}
-      depth={props.row.type === 'group' ? 0 : props.state.viewMode === 'tree' ? props.row.depth : 0}
-      flat={props.row.type === 'file' && props.state.viewMode === 'list'}
+      depth={props.row.type === 'group' ? 0 : props.scm.viewMode() === 'tree' ? props.row.depth : 0}
+      flat={props.row.type === 'file' && props.scm.viewMode() === 'list'}
       expanded={props.row.type !== 'file' && props.row.expanded}
       selected={props.selected}
       focused={props.focused}
@@ -74,7 +76,7 @@ export function ScmChangeRow(props: {
             <TreeActionButton
               icon="file-symlink"
               label="Open File"
-              onClick={() => props.commands.openFile(props.row.key)}
+              onClick={() => props.scm.openFile(path())}
             />
           </Show>
           <Show when={props.row.group === 'changes'}>
@@ -85,8 +87,8 @@ export function ScmChangeRow(props: {
                   ? 'Delete Untracked File'
                   : 'Discard Changes…'
               }
-              disabled={props.state.busy}
-              onClick={() => props.commands.requestDiscard([props.row.key])}
+              disabled={props.scm.busy()}
+              onClick={() => props.scm.discardRows([props.row.key])}
             />
           </Show>
           <TreeActionButton
@@ -98,8 +100,8 @@ export function ScmChangeRow(props: {
                   ? 'Mark as Resolved'
                   : 'Stage Changes'
             }
-            disabled={props.state.busy}
-            onClick={() => props.commands.stage([props.row.key])}
+            disabled={props.scm.busy()}
+            onClick={() => props.scm.stageRows([props.row.key])}
           />
         </>
       }
