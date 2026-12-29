@@ -64,12 +64,24 @@ export function normalizeDialogueDocument(value: unknown): DialogueDocument {
 
 type CommandSpan = { start: number; end: number }
 
+/** An argument that ends at the next space, because nothing in it can hold one. */
+const PLAIN = /\s*([^\s"[\]]+)(?!\S)/y
+
 /** Split a command into tokens, respecting double-quoted arguments. */
 export function tokenizeCommand(input: string, spans?: CommandSpan[]): string[] {
   const tokens: string[] = []
   let index = input.length - input.trimStart().length
   if (input[index] === '/') index++
   while (index < input.length) {
+    PLAIN.lastIndex = index
+    const plain = PLAIN.exec(input)
+    if (plain) {
+      const token = plain[1]!
+      index = PLAIN.lastIndex
+      spans?.push({ start: index - token.length, end: index })
+      tokens.push(token)
+      continue
+    }
     while (index < input.length && /\s/.test(input[index]!)) index++
     if (index >= input.length) break
     const start = index
