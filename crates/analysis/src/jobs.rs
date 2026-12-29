@@ -654,7 +654,6 @@ pub fn run_index(job: IndexJob) -> IndexResult {
 
 pub struct SemanticJob {
     context: JobContext,
-    key: String,
     document: Document,
     file: Option<SourceFile>,
     range: Option<crate::SourceRange>,
@@ -668,7 +667,6 @@ impl SemanticJob {
 }
 
 pub struct SemanticResult {
-    pub key: String,
     pub version: i32,
     pub tokens: Option<Box<[u32]>>,
     /// Retained through delivery, including results completed before cancellation.
@@ -689,7 +687,6 @@ pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
             None
         };
         return SemanticResult {
-            key: job.key,
             version,
             tokens: tokens.filter(|_| !job.cancelled.load(Ordering::Acquire)),
             cancelled: job.cancelled,
@@ -712,7 +709,6 @@ pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
         )
     });
     SemanticResult {
-        key: job.key,
         version,
         tokens: tokens.filter(|_| !job.cancelled.load(Ordering::Acquire)),
         cancelled: job.cancelled,
@@ -791,13 +787,11 @@ impl Analysis {
     pub fn prepare_semantic_tokens(
         &self,
         uri: &str,
-        key: String,
         range: Option<crate::SourceRange>,
         cancelled: Arc<AtomicBool>,
     ) -> Option<SemanticJob> {
         Some(SemanticJob {
             context: JobContext::new(self, Some(uri), false),
-            key,
             document: self.documents.get(uri)?.clone(),
             file: self.source_file(uri),
             range,

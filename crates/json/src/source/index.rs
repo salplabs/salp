@@ -184,6 +184,11 @@ impl JsonSourceIndex {
 
         // What follows moves by `delta`, which wraps for a shorter text.
         let delta = inserted_len.wrapping_sub(removed_len);
+        // The rescan proved the kind and boundaries still match. A scalar
+        // replacement of equal width leaves even the absolute offsets intact.
+        if delta == 0 && self.tokens.source.is_none() {
+            return Some(self.clone());
+        }
         let mut tokens = self.tokens().to_vec();
         tokens[token_index].range.end = new_token_end;
         for token in &mut tokens[token_index + 1..] {

@@ -1,0 +1,131 @@
+//! Run with cargo run --profile fast-release -p salp_lsp --example revision_cost.
+//! Counters include the dispatcher and any workers in this process.
+use salp_lsp::Dispatcher;
+use serde_json::json;
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    time::{Duration, Instant},
+};
+
+struct Meter;
+#[global_allocator]
+static METER: Meter = Meter;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static BYTES: AtomicUsize = AtomicUsize::new(0);
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+// SAFETY: forward the same pointers and layouts to System without allocating in the counters.
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(l) };
+        if !p.is_null() {
+            LIVE.fetch_add(l.size(), Relaxed);
+            BYTES.fetch_add(l.size(), Relaxed);
+            CALLS.fetch_add(1, Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Relaxed);
+        unsafe { System.dealloc(p, l) }
+    }
+}
+
+fn sample(name: &str, n: usize, mut f: impl FnMut(usize)) -> usize {
+    let mut times = Vec::with_capacity(n);
+    let bytes = BYTES.load(Relaxed);
+    let calls = CALLS.load(Relaxed);
+    for i in 0..n {
+        let t = Instant::now();
+        f(i);
+        times.push(t.elapsed().as_nanos());
+    }
+    let allocated = (BYTES.load(Relaxed) - bytes) / n;
+    times.sort_unstable();
+    println!(
+        "{name} ns p50={} p95={} max={} bytes={} calls={} live={}",
+        times[n / 2],
+        times[(n - 1) * 95 / 100],
+        times[n - 1],
+        allocated,
+        (CALLS.load(Relaxed) - calls) / n,
+        LIVE.load(Relaxed)
+    );
+    allocated
+}
+
+fn main() {
+    let uri = "file:///workspace/bench.txt";
+    let mut s = None;
+    sample("cold", 1, |_| s = Some(Dispatcher::try_new().unwrap()));
+    let mut s = s.unwrap();
+    let text = "    texture_10000: { textures: textures/texture_10000 },\n".repeat(100_000);
+    let opened = sample("open", 5, |_| {
+        s.handle_deferred(json!({
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "languageId": "plaintext", "version": 1, "text": text}}
+        }));
+    });
+    let bytes = sample("edit", 100, |i| {
+        s.handle_deferred(json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": {"uri": uri, "version": i + 2},
+                "contentChanges": [{
+                    "range": {
+                        "start": {"line": 0, "character": 4},
+                        "end": {"line": 0, "character": 4 + i % 2}
+                    },
+                    "text": if i % 2 == 0 { "x" } else { "" }
+                }]
+            }
+        }));
+    });
+    assert_eq!(s.analysis().document_info(uri).unwrap().text.as_ref(), text);
+    s.handle_deferred(
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+    );
+    drop(text);
+    let uri = "file:///workspace/bench.json";
+    let source = format!("[{}0]", "{\"name\":\"😀\",\"number\":123},\n".repeat(4000));
+    s.handle(json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "languageId": "json", "version": 1, "text": source}}
+    }));
+    let tokens = sample("tokens", 20, |_| {
+        for id in 0..4 {
+            s.handle_deferred_encoded(json!({
+                "id": id, "method": "textDocument/semanticTokens/full",
+                "params": {"textDocument": {"uri": uri}}
+            }));
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut count = 0;
+        while count < 4 {
+            for r in s.poll_encoded_diagnostics_with_budget(true, None) {
+                let body = r.into_json();
+                assert!(body.contains("\"resultId\""));
+                count += 1;
+            }
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        assert_eq!(count, 4);
+    });
+    assert!(!s.has_deferred_work());
+    assert_eq!(
+        sample("idle", 1000, |_| assert!(s.until_next_wake().is_none())),
+        0
+    );
+    let t = Instant::now();
+    drop(s);
+    println!("drop {:?} live={}", t.elapsed(), LIVE.load(Relaxed));
+    // Requested bytes, including JSON-RPC envelopes. A single splice can
+    // afford one final source and a page directory, never a second source.
+    assert!(opened < 14_000_000, "open allocated {opened} bytes");
+    assert!(bytes < 6_000_000, "one splice allocated {bytes} bytes");
+    assert!(
+        tokens < 4_000_000,
+        "four token replies allocated {tokens} bytes"
+    );
+}

@@ -54,12 +54,7 @@ fn embedded_json_semantic_range(c: &mut Criterion) {
         b.iter_batched(
             || {
                 analysis
-                    .prepare_semantic_tokens(
-                        uri,
-                        "full".into(),
-                        None,
-                        Arc::new(AtomicBool::new(false)),
-                    )
+                    .prepare_semantic_tokens(uri, None, Arc::new(AtomicBool::new(false)))
                     .expect("job")
             },
             |job| black_box(run_semantic_tokens(job)),
@@ -71,12 +66,7 @@ fn embedded_json_semantic_range(c: &mut Criterion) {
         b.iter_batched(
             || {
                 analysis
-                    .prepare_semantic_tokens(
-                        uri,
-                        "range".into(),
-                        Some(viewport),
-                        Arc::new(AtomicBool::new(false)),
-                    )
+                    .prepare_semantic_tokens(uri, Some(viewport), Arc::new(AtomicBool::new(false)))
                     .expect("job")
             },
             |job| black_box(run_semantic_tokens(job)),
@@ -126,12 +116,7 @@ fn json_semantic_full(c: &mut Criterion) {
         b.iter_batched(
             || {
                 analysis
-                    .prepare_semantic_tokens(
-                        uri,
-                        "full".into(),
-                        None,
-                        Arc::new(AtomicBool::new(false)),
-                    )
+                    .prepare_semantic_tokens(uri, None, Arc::new(AtomicBool::new(false)))
                     .expect("job")
             },
             |job| black_box(run_semantic_tokens(job)),

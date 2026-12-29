@@ -658,3 +658,13 @@ fn minify_drops_comments_and_whitespace_but_keeps_values() {
         crate::JsonDocument::parse(source).root_value()
     );
 }
+
+#[test]
+fn same_width_scalar_edits_share_the_token_stream() {
+    let source = r#"{"k":"old","n":1}"#;
+    let index = JsonSourceIndex::scan(source);
+    let next = index
+        .try_apply_replace(&source.replace("old", "new"), 6..9, 3)
+        .unwrap();
+    assert!(std::ptr::eq(index.tokens(), next.tokens()));
+}

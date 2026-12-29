@@ -2,6 +2,7 @@
 use crate::analysis::IncrementalSnapshotState;
 use crate::{Analysis, Language, LineIndex};
 use lsp_types::Position;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// UTF-16 line/character position shared by editor hosts.
@@ -24,9 +25,28 @@ pub struct DocumentChange {
     version: i32,
     previous_version: i32,
     previous_source: Arc<str>,
-    text: String,
+    text: Arc<str>,
     incremental: IncrementalSnapshotState,
 }
+
+/// Concatenate valid UTF-8 directly in its final shared allocation.
+fn join_revision(prefix: &str, inserted: &str, suffix: &str) -> Arc<str> {
+    let len = prefix
+        .len()
+        .checked_add(inserted.len())
+        .and_then(|n| n.checked_add(suffix.len()))
+        .expect("document length overflow");
+    let mut bytes = Arc::<[u8]>::new_uninit_slice(len);
+    let (left, rest) = Arc::get_mut(&mut bytes).unwrap().split_at_mut(prefix.len());
+    let (middle, right) = rest.split_at_mut(inserted.len());
+    left.write_copy_of_slice(prefix.as_bytes());
+    middle.write_copy_of_slice(inserted.as_bytes());
+    right.write_copy_of_slice(suffix.as_bytes());
+    // SAFETY: the three disjoint slices cover the allocation, each filled
+    // from a str. str and [u8] have identical layout and length metadata.
+    unsafe { Arc::from_raw(Arc::into_raw(bytes.assume_init()) as *const str) }
+}
+
 impl Analysis {
     pub fn open_document(
         &mut self,
@@ -36,7 +56,7 @@ impl Analysis {
         text: String,
         defer: bool,
     ) {
-        self.install_document(uri, language_id, version, text, None, defer);
+        self.install_document(uri, language_id, version, text.into(), None, defer);
     }
     /// Apply ordered edits. Stale versions and invalid byte boundaries leave the document intact.
     pub fn prepare_document_change(
@@ -49,11 +69,12 @@ impl Analysis {
         if version <= document.version {
             return None;
         }
-        // Hosts send ranged changes in order. Reuse the existing line index
-        // for the first edit and prefer single-line incremental updates so
-        // a didChange batch clones the document at most once.
+        // A single splice writes directly into the next immutable revision.
+        // For ordered batches keep one mutable buffer across intermediate edits.
         let editor = document.effective_snapshot();
-        let mut text = String::from(document.text.as_ref());
+        let mut text = Cow::Borrowed(document.text.as_ref());
+        let single = changes.len() == 1;
+        let mut spliced = None;
         let mut line_index = editor.line_index.clone();
         let mut json_index = editor.json_index().cloned();
         for change in changes {
@@ -66,14 +87,19 @@ impl Analysis {
                 }
                 let replacement = change.text;
                 let inserted_len = replacement.len();
-                line_index.apply_replace(&text, start, end, &replacement);
-                text.replace_range(start..end, &replacement);
+                let updated: &str = if single {
+                    spliced.insert(join_revision(&text[..start], &replacement, &text[end..]))
+                } else {
+                    text.to_mut().replace_range(start..end, &replacement);
+                    text.as_ref()
+                };
+                line_index.update_after_replace(updated, start, end, inserted_len);
                 json_index = json_index
-                    .and_then(|index| index.try_apply_replace(&text, start..end, inserted_len));
+                    .and_then(|index| index.try_apply_replace(updated, start..end, inserted_len));
             } else if change.text != text {
                 // Hosts may resend an unchanged full document to advance the
                 // version; keep both indexes in that case.
-                text = change.text;
+                text = Cow::Owned(change.text);
                 line_index = LineIndex::new(&text);
                 json_index = None;
             }
@@ -89,7 +115,7 @@ impl Analysis {
             version,
             previous_version: document.version,
             previous_source: Arc::clone(&document.text),
-            text,
+            text: spliced.unwrap_or_else(|| Arc::from(text.as_ref())),
             incremental,
         })
     }
@@ -118,7 +144,7 @@ impl Analysis {
         uri: String,
         language_id: String,
         version: i32,
-        text: String,
+        text: Arc<str>,
         incremental: Option<IncrementalSnapshotState>,
         defer: bool,
     ) {
@@ -142,7 +168,6 @@ impl Analysis {
         // One input per resource: inside the project this is the overlay of
         // the project's input, so the index and this view share its parse.
         // The document and the input share this version's one allocation.
-        let text: Arc<str> = Arc::from(text);
         let input =
             self.write_document_input(&uri, Arc::clone(&text), base, Self::overlay_due(defer));
         // A JSON view whose tokens could not be updated in place takes them

@@ -13,9 +13,7 @@ use crate::capabilities::initialize_result;
 use crate::completion::{CompletionRequestOrigin, ScriptCompletionOrigin};
 use crate::outbound::{Encoding, Outbound};
 use crate::rpc::decode;
-use crate::rpc::{
-    encoded_response, error_response, invalid_params, request_key, response, typed_response,
-};
+use crate::rpc::{encoded_response, error_response, invalid_params, response, typed_response};
 use crate::schedulers::{DiagnosticScheduler, SemanticScheduler, WorkspaceDiagnosticScheduler};
 use crate::AnalysisError;
 use salp_analysis::Analysis;
@@ -100,8 +98,8 @@ pub struct Dispatcher {
     /// The same for scripts. These outlive edits: clients keep filtering one
     /// list while its word is typed, and resolve items of it afterwards.
     pub(crate) script_completions: BTreeMap<u64, ScriptCompletionOrigin>,
-    /// Prior full semantic-token data by result id, for delta responses.
-    pub(crate) semantic_token_results: BTreeMap<String, (i32, Vec<u32>)>,
+    /// Prior full semantic-token data by document, for delta responses.
+    pub(crate) semantic_token_results: BTreeMap<String, Vec<crate::semantic_tokens::TokenRevision>>,
     pub(crate) pending_responses: Vec<Value>,
     pub(crate) defer_diagnostics: bool,
     pub(crate) exiting: bool,
@@ -512,30 +510,7 @@ impl Dispatcher {
         self.forget_completions(uri);
         self.script_completions
             .retain(|_, origin| origin.uri != uri);
-        self.semantic_token_results
-            .retain(|result_id, _| !crate::semantic_tokens::result_id_belongs_to(result_id, uri));
-    }
-
-    /// Record a full token result for later deltas. A few recent results are
-    /// kept per document because a client may still diff against an older id
-    /// when responses cross an edit.
-    pub(crate) fn remember_semantic_tokens(&mut self, uri: &str, version: i32, data: Vec<u32>) {
-        const RESULTS_PER_DOCUMENT: usize = 4;
-        let mut versions = self
-            .semantic_token_results
-            .iter()
-            .filter(|(result_id, _)| crate::semantic_tokens::result_id_belongs_to(result_id, uri))
-            .map(|(result_id, (version, _))| (*version, result_id.clone()))
-            .collect::<Vec<_>>();
-        versions.sort();
-        let excess = (versions.len() + 1).saturating_sub(RESULTS_PER_DOCUMENT);
-        for (_, result_id) in versions.into_iter().take(excess) {
-            self.semantic_token_results.remove(&result_id);
-        }
-        self.semantic_token_results.insert(
-            crate::semantic_tokens::semantic_tokens_result_id(uri, version),
-            (version, data),
-        );
+        self.semantic_token_results.remove(uri);
     }
 
     pub(crate) fn next_completion_handle(&mut self) -> u64 {
@@ -690,16 +665,7 @@ impl Dispatcher {
         let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(errors.into_iter().map(Outbound::value));
         for done in completed {
-            let tokens = self.finish_semantic_tokens(
-                Some(done.id),
-                &done.uri,
-                done.version,
-                done.tokens,
-                done.range,
-                done.previous_result_id,
-                encoding,
-            );
-            responses.extend(tokens);
+            responses.extend(self.finish_semantic_tokens(done, encoding));
         }
         responses
     }
@@ -782,7 +748,7 @@ impl Dispatcher {
                 // Synchronous requests have already completed by the time a
                 // cancellation can arrive. Unknown IDs must not become
                 // tombstones that accumulate or cancel a later reused ID.
-                return outbound(self.semantic_tokens.cancel(&request_key(cancelled_id)));
+                return outbound(self.semantic_tokens.cancel(cancelled_id));
             }
             return Vec::new();
         }
