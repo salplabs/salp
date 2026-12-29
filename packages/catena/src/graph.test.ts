@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { nodeAt, nodesIn, pinAt, wireAt } from './geometry'
+import { neighbour, nodeAt, nodesIn, pinAt, wireAt } from './geometry'
 import { Scene } from './scene'
 import {
   FRAME,
@@ -7,6 +7,7 @@ import {
   HIDDEN,
   heightOf,
   isRight,
+  kindOf,
   leftPin,
   LEFT_WIRED,
   NONE,
@@ -145,4 +146,24 @@ it('reports every change once', () => {
   changes.clear()
   graph.moveNode(node, 5, 5)
   expect(changes.isEmpty).toBe(true)
+})
+
+it('finds the next card in a direction', () => {
+  const graph = new Graph()
+  const [a, b, c] = [addCard(graph, 1), addCard(graph, 1, 400, 20), addCard(graph, 1, 300, 500)]
+  expect(neighbour(graph, a, 'right')).toBe(b)
+  expect(neighbour(graph, a, 'down')).toBe(c)
+  expect(neighbour(graph, a, 'left')).toBe(NONE)
+})
+
+it('gives a card another kind and a wire another style without changing anything else', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1)
+  const wire = graph.connect(right(graph, a), left(graph, a), 1)
+  graph.setFlag(a, SELECTED, true)
+  graph.setKind(a, 9)
+  graph.setWireStyle(wire, 2)
+  expect(kindOf(graph.look[a * 2]!)).toBe(9)
+  expect(graph.hasFlag(a, SELECTED)).toBe(true)
+  expect([graph.wireFrom(wire), graph.wireStyle(wire)]).toEqual([right(graph, a), 2])
 })

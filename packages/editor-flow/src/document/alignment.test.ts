@@ -1,7 +1,7 @@
-import { NONE, SELECTED } from '@salpland/catena/graph'
+import { SELECTED } from '@salpland/catena/graph'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
-import { align, neighbour } from './alignment'
+import { align } from './alignment'
 import { FlowDocument } from './flowDocument'
 
 function open(source: object) {
@@ -25,14 +25,6 @@ it('aligns and distributes the selected cards', () => {
   expect(at(b)[1]).toBe(300)
   flow.graph.setFlag(c, SELECTED, false)
   expect(align(flow, 'distribute-vertical')).toBe(false)
-})
-
-it('finds the next card in a direction', () => {
-  const { flow, place } = open({ events: { a: {}, b: {}, c: {} } })
-  const [a, b, c] = [place('a', 0, 0), place('b', 400, 20), place('c', 300, 500)]
-  expect(neighbour(flow, a, 'right')).toBe(b)
-  expect(neighbour(flow, a, 'down')).toBe(c)
-  expect(neighbour(flow, a, 'left')).toBe(NONE)
 })
 
 it('puts the components of a large frame side by side', () => {

@@ -57,35 +57,3 @@ export function align(flow: FlowDocument, alignment: FlowAlignment): boolean {
   for (const node of nodes) put(node, first + (last - first - size(node)) * part)
   return true
 }
-
-/** The card that an arrow key leads to: the nearest one, much rather straight ahead than aside. */
-export function neighbour(
-  flow: FlowDocument,
-  from: number,
-  direction: 'left' | 'right' | 'up' | 'down'
-): number {
-  const { graph } = flow
-  const { box, order } = graph
-  const isX = direction === 'left' || direction === 'right'
-  const sign = direction === 'left' || direction === 'up' ? -1 : 1
-  const middle = (node: number, side: number) =>
-    box[node * 4 + side]! + (side ? Math.min(box[node * 4 + 3]!, 30) : box[node * 4 + 2]!) / 2
-  let best = NONE
-  let least = Infinity
-  for (let at = 0; at < graph.nodeCount; at++) {
-    const node = order[at]!
-    if (node === from || graph.visibleNode(node) !== node) continue
-    const dx = middle(node, 0) - middle(from, 0)
-    const dy = middle(node, 1) - middle(from, 1)
-    const ahead = (isX ? dx : dy) * sign
-    const aside = Math.abs(isX ? dy : dx)
-    // What is rather beside than ahead is in another direction.
-    if (ahead < 4 || aside > ahead * 2) continue
-    const distance = ahead + aside * 3
-    if (distance < least) {
-      least = distance
-      best = node
-    }
-  }
-  return best
-}

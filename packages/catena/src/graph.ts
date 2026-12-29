@@ -228,6 +228,14 @@ export class Graph {
     this.markNode(node)
   }
 
+  setKind(node: number, kind: number): void {
+    const look = this.look[node * 2]!
+    const next = (look & ~(KIND_MASK << SLOT_BITS)) | (kind << SLOT_BITS)
+    if (next === look) return
+    this.look[node * 2] = next
+    this.markNode(node)
+  }
+
   hasFlag(node: number, flag: number): boolean {
     return (this.look[node * 2]! & flag) !== 0
   }
@@ -402,6 +410,12 @@ export class Graph {
 
   wireStyle(wire: number): number {
     return this.wire[wire * 2]! >> PIN_BITS
+  }
+
+  setWireStyle(wire: number, style: number): void {
+    if (this.wireStyle(wire) === style) return
+    this.wire[wire * 2] = this.wireFrom(wire) | (style << PIN_BITS)
+    this.markWire(wire)
   }
 
   /** The wire between two pins, or {@link NONE}. */

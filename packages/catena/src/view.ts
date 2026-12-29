@@ -90,6 +90,8 @@ export class GraphView {
   corner = { width: 0, height: 0 }
   /** Shows all nodes as soon as there are some and the view has a size. */
   shouldFit = false
+  /** The smallest scale to start with. If not everything fits then, the view starts at the top left. */
+  startScale = 0
   private surface: Surface
   private wantsGpu = false
   private densityQuery: MediaQueryList | undefined
@@ -243,7 +245,7 @@ export class GraphView {
     if (!this.scene.width || !this.scene.height) return
     if (this.shouldFit && this.graph.nodeCount) {
       this.shouldFit = false
-      this.fit(false, false)
+      this.fit(false, false, this.startScale)
     }
     this.glide()
     this.forget()
@@ -368,7 +370,7 @@ export class GraphView {
   }
 
   /** Shows all nodes, or those that are selected. */
-  fit(onlySelected = false, isGliding = true): void {
+  fit(onlySelected = false, isGliding = true, smallest = 0): void {
     const { graph, scene } = this
     let left = Infinity
     let top = Infinity
@@ -386,17 +388,14 @@ export class GraphView {
     if (left > right) return
     // The largest of three: ignoring the corner if nothing gets there, or staying left of or above it.
     const { width: cornerWidth, height: cornerHeight } = this.corner
+    const margin = Math.min(FIT_MARGIN, scene.height / 10)
     let best = { x: 0, y: 0, scale: 0 }
     for (let way = 0; way < 3; way++) {
       const width = scene.width - (way === 1 ? cornerWidth : 0)
       const height = scene.height - (way === 2 ? cornerHeight : 0)
       const scale = Math.max(
         SMALLEST_SCALE,
-        Math.min(
-          (width - FIT_MARGIN * 2) / (right - left),
-          (height - FIT_MARGIN * 2) / (bottom - top),
-          1
-        )
+        Math.min((width - margin * 2) / (right - left), (height - margin * 2) / (bottom - top), 1)
       )
       if (scale <= best.scale) continue
       const x = (left + right - width / scale) / 2
@@ -411,6 +410,8 @@ export class GraphView {
       }
       best = { x, y, scale }
     }
+    if (best.scale < smallest)
+      best = { x: left - margin / smallest, y: top - margin / smallest, scale: smallest }
     if (isGliding) this.glideTo(best.x, best.y, best.scale)
     else this.lookAt(best.x, best.y, best.scale)
   }
