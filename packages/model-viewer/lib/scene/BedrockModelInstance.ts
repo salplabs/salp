@@ -480,7 +480,8 @@ export class BedrockModelInstance {
     if (!result) return null
     if (this.localGeometryEligible === undefined) {
       this.localGeometryEligible =
-        finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals)
+        this.compiled.axisBoxes ||
+        (finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals))
     }
     if (!this.localGeometryEligible) return null
     this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
@@ -494,30 +495,24 @@ export class BedrockModelInstance {
     for (let element = 0; element < result.targets.length; element++) {
       const current = result.targets[element]!
       const layout = this.compiled.elements
-      for (let face = 0; face < layout.faceCount[current]!; face++) {
-        const target = layout.firstFace[current]! + face
-        const source = result.data.elements.firstFace[element]! + face
-        const targetStart = faces.vertexStart[target]!
-        const sourceStart = sourceFaces.vertexStart[source]!
-        const vertexCount = faces.vertexCount[target]!
-        const start = targetStart * 3
-        const count = vertexCount * 3
-        const src = sourceStart * 3
-        for (let i = 0; i < count; i++) {
-          this.compiled.positions[start + i] = result.data.positions[src + i]!
-          this.compiled.normals[start + i] = result.data.normals[src + i]!
+      // Every cube emits a contiguous run of quads. Copy the complete
+      // run once and queue one dirty span per attribute, even for custom UVs.
+      const count = layout.faceCount[current]!
+      if (count) {
+        const first = layout.firstFace[current]!,
+          from = result.data.elements.firstFace[element]!
+        const v = faces.vertexStart[first]!,
+          src = sourceFaces.vertexStart[from]!
+        for (let i = 0; i < count * 12; i++) {
+          this.compiled.positions[v * 3 + i] = result.data.positions[src * 3 + i]!
+          this.compiled.normals[v * 3 + i] = result.data.normals[src * 3 + i]!
         }
-        if (position) appendUpdateRange(position, start, count)
-        if (normal) appendUpdateRange(normal, start, count)
-        const uvStart = targetStart * 2
-        for (let offset = 0; offset < vertexCount * 2; offset += 2) {
-          const sourceOffset = sourceStart * 2 + offset
-          const u = result.data.uvs[sourceOffset]!
-          const v = result.data.uvs[sourceOffset + 1]!
-          this.compiled.uvs[uvStart + offset] = u
-          this.compiled.uvs[uvStart + offset + 1] = v
-        }
-        faces.uvRotation[target] = sourceFaces.uvRotation[source]!
+        for (let i = 0; i < count * 8; i++)
+          this.compiled.uvs[v * 2 + i] = result.data.uvs[src * 2 + i]!
+        for (let i = 0; i < count; i++)
+          faces.uvRotation[first + i] = sourceFaces.uvRotation[from + i]!
+        if (position) appendUpdateRange(position, v * 3, count * 12)
+        if (normal) appendUpdateRange(normal, v * 3, count * 12)
       }
       if (uv) this.patchUvs(uv, current)
       for (let axis = 0; axis < 6; axis++)

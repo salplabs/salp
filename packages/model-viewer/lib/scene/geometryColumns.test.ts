@@ -156,3 +156,11 @@ it('promotes compact data to indexed geometry on material splits and exposed UV 
     if (!split) expect(draw().uvs[0]).toBe(42)
   }
 })
+
+it('withholds the box proof if a finite authored coordinate overflows the device column', () => {
+  const source = boxes(0)
+  source.bones![0]!.cubes![0]!.origin![0] = 1e40
+  const compiled = compileBedrockGeometry(source)
+  expect(compiled.positions.some(v => !Number.isFinite(v))).toBe(true)
+  expect(compiled.axisBoxes).toBe(false)
+})
