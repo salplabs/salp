@@ -381,7 +381,7 @@ describe('overlay semantics', () => {
     render(() => (
       <Tooltip
         content="Save all files"
-        open
+        delay={0}
         trigger={attributes => (
           <button {...attributes} type="button">
             Save all
@@ -390,15 +390,14 @@ describe('overlay semantics', () => {
       />
     ))
     flush()
-    const tooltip = await screen.findByRole('tooltip')
     const trigger = screen.getByRole('button', { name: 'Save all' })
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
+    const tooltip = await screen.findByRole('tooltip')
     expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id)
     expect(document.querySelectorAll('button').length).toBe(1)
   })
 
-  it('mounts a hint on its first opening, unless the hint names its trigger', async () => {
-    const mounted = () =>
-      [...document.querySelectorAll('[role="tooltip"]')].map(hint => hint.textContent)
+  it('shares one hint between all triggers and names a trigger only on request', async () => {
     render(() => (
       <>
         <Tooltip
@@ -407,97 +406,51 @@ describe('overlay semantics', () => {
           trigger={attributes => <IconButton {...attributes} icon="save" label="Save all" />}
         />
         <Tooltip
+          type="label"
           content="Color swatch"
           delay={0}
-          closeDelay={0}
           trigger={attributes => <button {...attributes} />}
         />
       </>
     ))
-    await waitFor(() => expect(mounted()).toEqual(['Color swatch']))
+    flush()
     const swatch = screen.getByRole('button', { name: 'Color swatch' })
-    const hint = document.querySelector('[role="tooltip"]')!
-    fireEvent.pointerEnter(swatch, { pointerType: 'mouse' })
-    expect(await screen.findByRole('tooltip')).toBe(hint)
-    fireEvent.pointerLeave(swatch, { pointerType: 'mouse', clientX: 500, clientY: 500 })
+    const save = screen.getByRole('button', { name: 'Save all' })
+    fireEvent.pointerOver(swatch, { pointerType: 'mouse' })
+    const hint = await screen.findByRole('tooltip')
+    expect(hint.textContent).toBe('Color swatch')
+    expect(swatch.hasAttribute('aria-describedby')).toBe(false)
+    fireEvent.pointerOver(save, { pointerType: 'mouse' })
+    flush()
+    expect(screen.getByRole('tooltip')).toBe(hint)
+    expect(hint.textContent).toBe('Save all files')
+    expect(save.getAttribute('aria-describedby')).toBe(hint.id)
+    fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 500 })
     await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
-    fireEvent.pointerEnter(screen.getByRole('button', { name: 'Save all' }), {
-      pointerType: 'mouse'
-    })
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Save all files')
+    expect(save.hasAttribute('aria-describedby')).toBe(false)
   })
 
   it('retains its native icon button across hover tooltip opening and closing', async () => {
-    const changed = vi.fn()
     render(() => (
       <Tooltip
         content="Save all files"
         delay={0}
         closeDelay={0}
-        onOpenChange={changed}
         trigger={attributes => <IconButton {...attributes} icon="save" label="Save all" />}
       />
     ))
     flush()
     const trigger = screen.getByRole('button', { name: 'Save all' })
     for (let cycle = 0; cycle < 3; cycle++) {
-      fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+      fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
       flush()
       expect(screen.getByRole('button', { name: 'Save all' })).toBe(trigger)
       expect(trigger.getAttribute('aria-describedby')).toBe((await screen.findByRole('tooltip')).id)
       // Leave away from the hint; ui-sdk keeps it open while the pointer heads for it.
-      fireEvent.pointerLeave(trigger, { pointerType: 'mouse', clientX: 500, clientY: 500 })
+      fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 500 })
       flush()
       expect(screen.getByRole('button', { name: 'Save all' })).toBe(trigger)
       await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
-    }
-    expect(changed.mock.calls.map(([open]) => open)).toEqual([
-      true,
-      false,
-      true,
-      false,
-      true,
-      false
-    ])
-  })
-
-  it('reads JSX tooltip content inside its render owner while hover handlers and state updates run', () => {
-    vi.useFakeTimers()
-    const warnings = vi.spyOn(console, 'warn')
-    try {
-      let update!: (value: number) => unknown
-      render(() => {
-        const [revision, setRevision] = createSignal(0)
-        update = setRevision
-        return (
-          <Tooltip
-            content={
-              <span>
-                Build status <span>{revision()}</span>
-              </span>
-            }
-            delay={100}
-            trigger={attributes => (
-              <IconButton {...attributes} icon="hammer" label="Build status" />
-            )}
-          />
-        )
-      })
-      flush()
-      const trigger = screen.getByRole('button', { name: 'Build status' })
-      fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
-      vi.advanceTimersByTime(101)
-      flush()
-      update(1)
-      flush()
-      expect(screen.getByRole('tooltip').textContent).toBe('Build status 1')
-      expect(screen.getByRole('button', { name: 'Build status' })).toBe(trigger)
-      expect(warnings.mock.calls.flat().join(' ')).not.toMatch(
-        /NO_OWNER_EFFECT|STRICT_READ_UNTRACKED/
-      )
-    } finally {
-      warnings.mockRestore()
-      vi.useRealTimers()
     }
   })
 

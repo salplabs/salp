@@ -9,8 +9,8 @@ import {
   onSettled,
   untrack
 } from 'solid-js'
-import { spread, type JSX } from '@solidjs/web'
-import { Tooltip } from './overlays/tooltip'
+import type { JSX } from '@solidjs/web'
+import { hintRef } from './overlays/hint'
 import { keyboardPlatform, type KeyboardPlatform } from './keyboard-key'
 import { createRowPool } from './row-pool'
 import { virtualTree, type TreeAgentItem } from './virtual-tree.primitive'
@@ -83,7 +83,7 @@ export type VirtualTreeProps<T> = {
   allowInteractiveContextMenu?: boolean
   renderRow: (context: VirtualTreeRow<T>) => JSX.Element
   /** A hint on the row's tree item, like a full path the row truncates. */
-  rowTooltip?: (item: T) => JSX.Element
+  rowTooltip?: (item: T) => string | undefined
   ref?: (handle: VirtualTreeHandle<T>) => void
   class?: JSX.ClassValue
   rowClass?: JSX.ClassValue
@@ -669,7 +669,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     })
   }
 
-  function Row(row: { slot: number; tooltip?: JSX.HTMLAttributes<HTMLDivElement> }) {
+  function Row(row: { slot: number }) {
     const index = createMemo(() => pool.rowAt(row.slot))
     const shown = () => index() >= 0
     // A hidden row keeps what it showed last.
@@ -680,8 +680,16 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     const isTabStop = createMemo(() => (look() & TAB_STOP) !== 0)
     const isSelected = createMemo(() => (look() & SELECTED) !== 0)
     const isFocused = createMemo(() => (look() & FOCUSED) !== 0)
-    const node = (
+    const hint = props.rowTooltip
+      ? hintRef({
+          get content() {
+            return shown() ? props.rowTooltip?.(item()) : undefined
+          }
+        })
+      : undefined
+    return (
       <div
+        ref={hint ?? (() => {})}
         role="treeitem"
         hidden={!shown()}
         tabindex={isTabStop() ? 0 : -1}
@@ -718,25 +726,6 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
           }
         })}
       </div>
-    )
-    // A spread in the template would apply every attribute again whenever one changes.
-    if (row.tooltip) spread(node as HTMLDivElement, row.tooltip, true)
-    return node
-  }
-
-  function HintedRow(row: { slot: number }) {
-    const hint = createMemo(() => {
-      const item = props.items[pool.rowAt(row.slot)]
-      return item === undefined ? undefined : props.rowTooltip!(item)
-    })
-    return (
-      <Tooltip
-        content={hint()}
-        disabled={hint() == null || hint() === ''}
-        trigger={attributes => (
-          <Row slot={row.slot} tooltip={attributes as JSX.HTMLAttributes<HTMLDivElement>} />
-        )}
-      />
     )
   }
 
@@ -784,9 +773,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         class="relative min-w-full"
         style={{ height: `${props.items.length * height() + 8}px` }}
       >
-        <For each={pool.slots()}>
-          {slot => (props.rowTooltip ? <HintedRow slot={slot} /> : <Row slot={slot} />)}
-        </For>
+        <For each={pool.slots()}>{slot => <Row slot={slot} />}</For>
       </div>
     </Root>
   )

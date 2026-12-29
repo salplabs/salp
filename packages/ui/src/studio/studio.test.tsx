@@ -151,7 +151,7 @@ function fakeLayout() {
 }
 
 const hint = (element: HTMLElement) => {
-  fireEvent.pointerEnter(element, { pointerType: 'mouse' })
+  fireEvent.pointerOver(element, { pointerType: 'mouse' })
   fireEvent.pointerMove(element, { pointerType: 'mouse' })
   vi.advanceTimersByTime(500)
   flush()

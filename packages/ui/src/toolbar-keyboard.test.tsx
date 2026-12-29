@@ -2,9 +2,11 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createAgent } from '@ui-sdk/solid/agent'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
+import { exposeButtonsToAgents } from './agent-buttons'
 import { ToggleButton } from './toggle-button'
 import { Toolbar, ToolbarButton, ToolbarToggleButton } from './toolbar'
 
+exposeButtonsToAgents()
 const agent = createAgent()
 
 function Fixture(props: { saved: () => void }) {

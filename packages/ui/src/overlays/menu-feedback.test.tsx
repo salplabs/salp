@@ -144,3 +144,26 @@ it('shows a disabled empty submenu as a submenu, with its description', async ()
   expect(empty.querySelector('.salp-menu-submenu-indicator')).toBeNull()
   view.unmount()
 })
+
+it('asks for its items only while it is open', async () => {
+  const [label, setLabel] = createSignal('One')
+  let asked = 0
+  const view = render(() => (
+    <Menu label="Actions" groups={(asked++, [[{ id: 'item', label: label() }]])} />
+  ))
+  setLabel('Two')
+  flush()
+  expect(asked).toBe(0)
+  const trigger = screen.getByRole('button', { name: 'Actions' })
+  fireEvent.click(trigger)
+  flush()
+  await screen.findByRole('menuitem', { name: 'Two' })
+  const whileOpen = asked
+  fireEvent.click(trigger)
+  flush()
+  await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull())
+  setLabel('Three')
+  flush()
+  expect(asked).toBe(whileOpen)
+  view.unmount()
+})

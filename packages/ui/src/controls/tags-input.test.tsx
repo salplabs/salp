@@ -72,12 +72,11 @@ it('names truncated chip text by its tooltip without a browser title', () => {
     flush()
     const label = view.getByRole('img', { name: tag })
     expect(label.hasAttribute('title')).toBe(false)
-    fireEvent.pointerEnter(label, { pointerType: 'mouse' })
+    fireEvent.pointerOver(label, { pointerType: 'mouse' })
     vi.advanceTimersByTime(401)
     flush()
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toBe(tag)
-    expect(label.getAttribute('aria-labelledby')).toBe(tooltip.id)
     expect(view.getByRole('button', { name: `Remove ${tag}` }).getAttribute('title')).toBeNull()
     view.unmount()
   } finally {

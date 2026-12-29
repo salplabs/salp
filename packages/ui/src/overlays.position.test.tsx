@@ -275,11 +275,12 @@ describe('floating overlay positioning', () => {
     expect([...keys].map(kbd => kbd.textContent)).toEqual(['Ctrl+Enter'])
     result.unmount()
     render(() => (
-      <Tooltip open content="Save file" shortcuts={['Ctrl', 'S']}>
+      <Tooltip delay={0} content="Save file" shortcuts={['Ctrl', 'S']}>
         Save
       </Tooltip>
     ))
     flush()
+    fireEvent.pointerOver(screen.getByRole('button', { name: 'Save' }), { pointerType: 'mouse' })
     const tooltip = await screen.findByRole('tooltip')
     expect([...tooltip.querySelectorAll('kbd.salp-kbd')].map(kbd => kbd.textContent)).toEqual([
       'Ctrl+S'
@@ -308,7 +309,7 @@ it('keeps tooltip and popover anchors on a composed toolbar trigger', async () =
   const button = screen.getByRole('button', { name: 'Resource actions' })
   await settled()
   // ui-sdk shows a popover trigger's tooltip on hover; pressing opens the popover.
-  fireEvent.pointerEnter(button, { pointerType: 'mouse' })
+  fireEvent.pointerOver(button, { pointerType: 'mouse' })
   const hint = await screen.findByRole('tooltip', {}, { timeout: 1500 })
   await waitFor(() => expect(hint.style.getPropertyValue('--anchor-width')).toBe('24px'))
   fireEvent.click(button)

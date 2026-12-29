@@ -1,6 +1,5 @@
-import { children, createMemo, createSignal, createUniqueId, omit, onSettled, Show } from 'solid-js'
+import { children, createEffect, createMemo, createUniqueId, omit, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button as UiButton } from '@ui-sdk/solid/button'
 import { Progress as UiProgress, ProgressIndicator, ProgressTrack } from '@ui-sdk/solid/progress'
 import { callEvent } from './events'
 import { useIsTooltipTrigger } from './overlays/tooltip-trigger'
@@ -9,6 +8,7 @@ import { keyboardCombo, keyboardKey, type KeyboardPlatform } from './keyboard-ke
 import { builtinIcon, normalizeIconName, type IconData } from './icons'
 import { useIconRegistry } from './icon-registry'
 import { classes } from './classes'
+import { applyRest, ownProps } from './rest'
 
 export type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 export type Tone = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
@@ -31,53 +31,45 @@ const ICON_SIZE: Record<Size, string> = {
   xl: '1.5rem'
 }
 
+const ICON_PROPS = ownProps(
+  'name',
+  'size',
+  'label',
+  'class',
+  'children',
+  'role',
+  'style',
+  'aria-label',
+  'aria-hidden'
+)
+const SQUARE = builtinIcon('square')!
+const viewBox = (icon: Readonly<IconData>) =>
+  `${icon.left ?? 0} ${icon.top ?? 0} ${icon.width ?? 24} ${icon.height ?? 24}`
+
+function iconSize(size: IconProps['size']): { name?: Size; value?: string } {
+  if (typeof size === 'number')
+    return { value: Number.isFinite(size) ? `${Math.max(0, size)}px` : undefined }
+  if (size === undefined) return {}
+  const name = size.trim().toLowerCase()
+  return Object.hasOwn(ICON_SIZE, name)
+    ? { name: name as Size, value: ICON_SIZE[name as Size] }
+    : { value: size.trim() }
+}
+
 export function Icon(props: IconProps) {
-  const rest = omit(
-    props,
-    'name',
-    'size',
-    'label',
-    'class',
-    'children',
-    'role',
-    'style',
-    'aria-label',
-    'aria-hidden'
-  )
   const registry = useIconRegistry()
-  const [revision, setRevision] = createSignal(0)
-  onSettled(() => registry?.subscribe(() => setRevision(value => value + 1)))
-  const name = () => normalizeIconName(props.name)
-  const requested = createMemo<{ name: string; icon: Readonly<IconData> | undefined }>(
-    () => {
-      revision()
-      const key = name()
-      const icon = registry?.resolve(key) ?? builtinIcon(key)
-      if (icon || !registry?.load) return { name: key, icon }
-      return registry.load(key).then(
-        icon => ({ name: key, icon }),
-        () => ({ name: key, icon: undefined })
-      )
-    },
-    { loadingValue: { name: '', icon: undefined } }
-  )
-  // A superseded request must never paint the previous name's SVG.
-  const glyph = createMemo(() => (requested().name === name() ? requested().icon : undefined))
-  const missing = () => !glyph()
+  const name = createMemo(() => normalizeIconName(props.name))
+  const glyph = createMemo(() => (registry ? registry.resolve(name()) : builtinIcon(name())))
+  if (registry?.load)
+    createEffect(
+      () => (glyph() ? null : name()),
+      missing => {
+        if (missing) registry.load!(missing).catch(() => {})
+      }
+    )
   const label = () => props.label ?? props['aria-label']
-  const semanticSize = () =>
-    typeof props.size === 'string' && Object.hasOwn(ICON_SIZE, props.size.trim().toLowerCase())
-      ? (props.size.trim().toLowerCase() as Size)
-      : undefined
   const iconStyle = (): JSX.HTMLAttributes<HTMLSpanElement>['style'] => {
-    const value =
-      typeof props.size === 'number'
-        ? Number.isFinite(props.size)
-          ? `${Math.max(0, props.size)}px`
-          : undefined
-        : typeof props.size === 'string'
-          ? (ICON_SIZE[semanticSize()!] ?? props.size.trim())
-          : undefined
+    const { value } = iconSize(props.size)
     if (!value) return props.style
     if (typeof props.style === 'string')
       return `--salp-icon-size:${value};width:var(--salp-icon-size);height:var(--salp-icon-size);${props.style}`
@@ -85,18 +77,17 @@ export function Icon(props: IconProps) {
       '--salp-icon-size': value,
       width: 'var(--salp-icon-size)',
       height: 'var(--salp-icon-size)',
-      ...(typeof props.style === 'object' ? props.style : {})
+      ...props.style
     }
   }
-  return (
+  const element = (
     <span
-      {...rest}
       class={classes(primitiveStyles.ICON, props.class)}
       style={iconStyle()}
       data-slot="icon"
       data-icon={name()}
-      data-size={semanticSize()}
-      data-missing={missing() || undefined}
+      data-size={iconSize(props.size).name}
+      data-missing={glyph() ? undefined : true}
       role={props.role ?? (label() ? 'img' : undefined)}
       aria-label={label()}
       aria-hidden={props['aria-hidden'] ?? (label() ? undefined : 'true')}
@@ -104,17 +95,19 @@ export function Icon(props: IconProps) {
       <svg
         width="100%"
         height="100%"
-        viewBox={`${glyph()?.left ?? 0} ${glyph()?.top ?? 0} ${glyph()?.width ?? 24} ${glyph()?.height ?? 24}`}
+        viewBox={viewBox(glyph() ?? SQUARE)}
         fill="none"
         stroke={glyph()?.isLine ? 'currentColor' : undefined}
         stroke-linecap="round"
         stroke-linejoin="round"
         stroke-width="2"
         aria-hidden="true"
-        innerHTML={(glyph() ?? builtinIcon('square'))!.body}
+        innerHTML={(glyph() ?? SQUARE).body}
       />
     </span>
   )
+  applyRest(element as HTMLSpanElement, props, ICON_PROPS)
+  return element
 }
 
 export interface SpinnerProps extends JSX.HTMLAttributes<HTMLSpanElement> {
@@ -122,21 +115,19 @@ export interface SpinnerProps extends JSX.HTMLAttributes<HTMLSpanElement> {
   label?: string
 }
 
+const SPINNER_PROPS = ownProps(
+  'size',
+  'label',
+  'class',
+  'children',
+  'role',
+  'aria-label',
+  'aria-hidden'
+)
 export function Spinner(props: SpinnerProps) {
-  const rest = omit(
-    props,
-    'size',
-    'label',
-    'class',
-    'children',
-    'role',
-    'aria-label',
-    'aria-hidden'
-  )
   const label = () => props.label ?? props['aria-label']
-  return (
+  const element = (
     <span
-      {...rest}
       class={classes(primitiveStyles.SPINNER, props.class)}
       data-slot="spinner"
       data-size={props.size ?? 'sm'}
@@ -155,6 +146,8 @@ export function Spinner(props: SpinnerProps) {
       </svg>
     </span>
   )
+  applyRest(element as HTMLSpanElement, props, SPINNER_PROPS)
+  return element
 }
 
 export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -179,87 +172,160 @@ export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement>
   focusableWhenDisabled?: boolean
 }
 
+export const LOOK_PROPS = [
+  'variant',
+  'tone',
+  'size',
+  'label',
+  'loading',
+  'loadingLabel',
+  'loadingIcon',
+  'icon',
+  'leadingIcon',
+  'trailingIcon',
+  'leading',
+  'trailing',
+  'square',
+  'block',
+  'active',
+  'class',
+  'children',
+  'focusableWhenDisabled',
+  'type',
+  'aria-busy',
+  'aria-label',
+  'title'
+]
+const FRAME_PROPS = ownProps(...LOOK_PROPS)
+const BUTTON_PROPS = ownProps(...LOOK_PROPS, 'onClick', 'disabled', 'aria-disabled')
+
+type ButtonConnection = {
+  disabled: () => boolean
+  focusable: () => boolean
+  pressed?: () => boolean
+  onPressedChange?: (pressed: boolean) => void
+}
+let connect: ((element: HTMLButtonElement, button: ButtonConnection) => void) | undefined
+/** For `exposeButtonsToAgents`: runs for every button that is created from now on. */
+export function connectButtons(run: typeof connect) {
+  connect = run
+}
+
+/** What a kind of button adds to the shared element. Everything is read when it is needed. */
+export type ButtonKind = {
+  /** `label` is the button's accessible name, and only its icon shows. */
+  iconOnly?: boolean
+  class?: string
+  variant?: ButtonVariant
+  tone?: () => Tone
+  /** A disabled button that has a hint stays focusable, because the hint can say why. */
+  focusable?: boolean
+  /** Called once with the element, like a `ref`. */
+  attach?: (element: HTMLButtonElement) => void
+  /** Whether it is pressed, for a toggle. */
+  pressed?: () => boolean
+  onPressedChange?: (pressed: boolean) => void
+  /** Runs instead of `onClick`. */
+  press?: (event: MouseEvent) => void
+  /** More of the caller's properties that aren't attributes. */
+  own?: Readonly<Record<string, true>>
+}
+
 /**
- * The styled button element without behavior, for parts that bring their own, like a toggle.
- * Disabling comes from the caller: pass `disabled` or the part's attributes.
+ * The classes of each look, joined once. They are long and most buttons add none of their own, so
+ * those share one string instead of making a new one with every button.
  */
-export function ButtonFrame(props: ButtonProps) {
-  const rest = omit(
-    props,
-    'variant',
-    'tone',
-    'size',
-    'label',
-    'loading',
-    'loadingLabel',
-    'loadingIcon',
-    'icon',
-    'leadingIcon',
-    'trailingIcon',
-    'leading',
-    'trailing',
-    'square',
-    'block',
-    'active',
-    'class',
-    'children',
-    'focusableWhenDisabled',
-    'type',
-    'aria-busy',
-    'title'
-  )
-  const label = children(() =>
-    props.loading && props.loadingLabel ? props.loadingLabel : (props.label ?? props.children)
-  )
-  const leading = children(() => props.leading)
-  const trailing = children(() => props.trailing)
+const buttonLooks: Record<string, Record<string, Partial<Record<ButtonSize, string>>>> = {}
+
+function buttonLook(variant: ButtonVariant, tone: Tone, size: ButtonSize): string {
+  const sizes = ((buttonLooks[variant] ??= {})[tone] ??= {})
+  return (sizes[size] ??= classes(
+    primitiveStyles.BUTTON,
+    primitiveStyles.CONTROL_SIZE[size],
+    primitiveStyles.TONE[tone],
+    primitiveStyles.BUTTON_VARIANT[variant]
+  ))
+}
+
+/**
+ * The one element behind every button. Kinds of buttons call it instead of wrapping each other, so
+ * a page with hundreds of them has one component and one set of effects for each.
+ */
+export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
+  const given = (key: keyof ButtonProps) => key in props
+  const has = untrack(() => ({
+    label: !kind?.iconOnly && (given('label') || given('children') || given('loadingLabel')),
+    leading: given('icon') || given('leadingIcon') || given('leading') || given('loading'),
+    trailing: given('trailing') || given('trailingIcon'),
+    // Content that a caller passed as an element may only be read once.
+    leadingSlot: given('leading'),
+    trailingSlot: given('trailing')
+  }))
+  const label = has.label
+    ? children(() =>
+        props.loading && props.loadingLabel ? props.loadingLabel : (props.label ?? props.children)
+      )
+    : () => undefined
+  const leading = has.leadingSlot ? children(() => props.leading) : () => undefined
+  const trailing = has.trailingSlot ? children(() => props.trailing) : () => undefined
   const hasLabel = () => label() !== undefined && label() !== null && label() !== false
-  const hasLeading = () =>
-    props.loading || leading() != null || Boolean(props.leadingIcon ?? props.icon)
-  const hasTrailing = () => trailing() != null || Boolean(props.trailingIcon)
-  return (
+  const leadingIcon = () => props.leadingIcon ?? props.icon
+  const unavailable = () =>
+    Boolean(props.disabled || props.loading) ||
+    (!!kind?.pressed && String(props['aria-disabled']) === 'true')
+  const tone = () => props.tone ?? kind?.tone?.() ?? 'default'
+  const focusable = () => props.focusableWhenDisabled ?? kind?.focusable ?? false
+  const element = (
     <button
-      {...rest}
       type={props.type || 'button'}
+      disabled={kind ? unavailable() && !focusable() : undefined}
+      aria-disabled={
+        kind ? (unavailable() && focusable() ? 'true' : props['aria-disabled']) : undefined
+      }
+      data-disabled={kind && unavailable() ? '' : undefined}
       aria-busy={props.loading ? 'true' : props['aria-busy']}
+      aria-label={kind?.iconOnly ? props.label : props['aria-label']}
+      aria-pressed={kind?.pressed ? (kind.pressed() ? 'true' : 'false') : undefined}
+      data-pressed={kind?.pressed?.() ? '' : undefined}
       class={classes(
-        primitiveStyles.BUTTON,
-        primitiveStyles.CONTROL_SIZE[props.size ?? 'sm'],
-        primitiveStyles.TONE[props.tone ?? 'default'],
-        primitiveStyles.BUTTON_VARIANT[props.variant ?? 'soft'],
+        buttonLook(props.variant ?? kind?.variant ?? 'soft', tone(), props.size ?? 'sm'),
+        kind?.class,
         props.class
       )}
-      data-variant={props.variant ?? 'soft'}
-      data-tone={props.tone ?? 'default'}
+      data-variant={props.variant ?? kind?.variant ?? 'soft'}
+      data-tone={tone()}
       data-size={props.size ?? 'sm'}
       data-loading={props.loading || undefined}
-      data-active={props.active || undefined}
+      data-active={(kind?.pressed?.() ?? props.active) || undefined}
       data-square={(props.square ?? !hasLabel()) ? '' : undefined}
       data-block={props.block || undefined}
     >
-      {hasLeading() && (
-        <span
-          class={classes('salp-button-leading', primitiveStyles.BUTTON_ADORNMENT)}
-          data-slot="leading"
-        >
-          {props.loading ? (
-            props.loadingIcon ? (
-              <Icon name={props.loadingIcon} class={primitiveStyles.LOADING_ICON} />
-            ) : (
-              <Spinner size={props.size === '2xs' ? 'xs' : props.size} />
-            )
-          ) : (
-            (leading() ?? <Icon name={props.leadingIcon ?? props.icon!} />)
-          )}
-        </span>
+      {has.leading && (
+        <Show when={props.loading || leading() != null || leadingIcon()}>
+          <span
+            class={classes('salp-button-leading', primitiveStyles.BUTTON_ADORNMENT)}
+            data-slot="leading"
+          >
+            <Show when={props.loading} fallback={leading() ?? <Icon name={leadingIcon()!} />}>
+              <Show
+                when={props.loadingIcon}
+                fallback={<Spinner size={props.size === '2xs' ? 'xs' : props.size} />}
+              >
+                {icon => <Icon name={icon()} class={primitiveStyles.LOADING_ICON} />}
+              </Show>
+            </Show>
+          </span>
+        </Show>
       )}
-      {hasLabel() && (
-        <span class="salp-button-label min-w-0 truncate" data-slot="label">
-          {label()}
-        </span>
+      {has.label && (
+        <Show when={hasLabel()}>
+          <span class="salp-button-label min-w-0 truncate" data-slot="label">
+            {label()}
+          </span>
+        </Show>
       )}
-      {hasTrailing() && (
-        <>
+      {has.trailing && (
+        <Show when={trailing() != null || props.trailingIcon}>
           {' '}
           <span
             class={classes('salp-button-trailing', primitiveStyles.BUTTON_ADORNMENT)}
@@ -267,43 +333,46 @@ export function ButtonFrame(props: ButtonProps) {
           >
             {trailing() ?? <Icon name={props.trailingIcon!} />}
           </span>
-        </>
+        </Show>
       )}
     </button>
-  )
+  ) as HTMLButtonElement
+  if (kind) {
+    // On the element itself, so a handler that stops the event also stops it for native listeners
+    // around the button.
+    element.addEventListener('click', event =>
+      untrack(() => {
+        if (unavailable()) event.preventDefault()
+        else if (kind.press) kind.press(event)
+        else
+          callEvent(
+            props.onClick,
+            event as unknown as MouseEvent & { currentTarget: HTMLButtonElement }
+          )
+      })
+    )
+    kind.attach?.(element)
+    connect?.(element, {
+      disabled: unavailable,
+      focusable,
+      pressed: kind.pressed,
+      onPressedChange: kind.onPressedChange
+    })
+  }
+  applyRest(element, props, kind ? (kind.own ?? BUTTON_PROPS) : FRAME_PROPS)
+  return element
+}
+
+/**
+ * The styled button element without behavior, for parts that bring their own, like a toggle.
+ * Disabling comes from the caller: pass `disabled` or the part's attributes.
+ */
+export function ButtonFrame(props: ButtonProps) {
+  return buttonElement(props)
 }
 
 export function Button(props: ButtonProps) {
-  const tooltipTrigger = useIsTooltipTrigger()
-  // Read optimistic loading directly so the spinner and disabled state settle together.
-  const frame = omit(
-    props,
-    'disabled',
-    'focusableWhenDisabled',
-    'type',
-    'onClick',
-    'style',
-    'loading'
-  )
-  return (
-    <UiButton
-      {...(frame as Omit<typeof frame, 'value'>)}
-      style={props.style || undefined}
-      type={(props.type || 'button') as 'button' | 'submit' | 'reset'}
-      disabled={Boolean(props.disabled || props.loading)}
-      focusableWhenDisabled={props.focusableWhenDisabled ?? tooltipTrigger}
-      // `loading` owns the pending state, so a returned promise is not tracked.
-      onClick={event => {
-        callEvent(
-          props.onClick,
-          event as unknown as MouseEvent & { currentTarget: HTMLButtonElement }
-        )
-      }}
-      render={attributes => (
-        <ButtonFrame {...(attributes as ButtonProps)} loading={props.loading} />
-      )}
-    />
-  )
+  return buttonElement(props, { focusable: useIsTooltipTrigger() })
 }
 
 export interface IconButtonProps extends Omit<
@@ -322,16 +391,11 @@ export interface IconButtonProps extends Omit<
 }
 
 export function IconButton(props: IconButtonProps) {
-  const rest = omit(props, 'icon', 'label', 'class')
-  return (
-    <Button
-      {...rest}
-      icon={props.icon}
-      square
-      class={classes('salp-icon-button', props.class)}
-      aria-label={props.label}
-    />
-  )
+  return buttonElement(props, {
+    iconOnly: true,
+    class: 'salp-icon-button',
+    focusable: useIsTooltipTrigger()
+  })
 }
 
 export type BadgeVariant = 'solid' | 'soft' | 'outline' | 'subtle'

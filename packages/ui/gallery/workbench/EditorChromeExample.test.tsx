@@ -113,7 +113,7 @@ it('keeps expanded and collapsed tab paths in accessible metadata instead of hov
         anchor && anchor.getAttribute('role') !== 'tablist';
         anchor = anchor.parentElement
       ) {
-        fireEvent.pointerEnter(anchor, { pointerType: 'mouse' })
+        fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
       }
       vi.advanceTimersByTime(1000)
       flush()

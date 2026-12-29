@@ -31,7 +31,7 @@ it('searches nested paths, keeps multiselect gestures separate from opening, and
     const row = first.querySelector('[data-slot="row"]')!
     expect(row.hasAttribute('title')).toBe(false)
     expect(row.hasAttribute('tabindex')).toBe(false)
-    fireEvent.pointerEnter(first, { pointerType: 'mouse' })
+    fireEvent.pointerOver(first, { pointerType: 'mouse' })
     const hint = await screen.findByRole('tooltip')
     expect(hint.textContent).toBe(entries[0]!.path)
     expect(first.getAttribute('aria-describedby')).toBe(hint.id)

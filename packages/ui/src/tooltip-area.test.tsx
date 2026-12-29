@@ -34,11 +34,12 @@ it('names passive content by its hint and shows it to keyboard and pointer users
     flush()
     expect(screen.queryByRole('tooltip')).toBeNull()
 
-    fireEvent.pointerEnter(anchor, { pointerType: 'mouse' })
+    fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
     vi.advanceTimersByTime(401)
     flush()
     expect(screen.getByRole('tooltip').textContent).toContain('RP/entities/example.json')
     view.unmount()
+    flush()
     expect(screen.queryByRole('tooltip')).toBeNull()
   } finally {
     vi.useRealTimers()
@@ -52,6 +53,6 @@ it('keeps a hint on an aria-hidden pointer affordance out of the tab order', () 
     </TooltipArea>
   ))
   flush()
-  const handle = document.querySelector<HTMLElement>('[data-slot="tooltip-trigger"]')!
+  const handle = document.querySelector<HTMLElement>('[aria-label="Drag to reorder"]')!
   expect(handle.hasAttribute('tabindex')).toBe(false)
 })
