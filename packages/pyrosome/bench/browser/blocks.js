@@ -10,7 +10,7 @@ export function blocks(pass) {
   const buffer = packBlockModel({
     ...geo,
     slots: new Uint16Array(n),
-    colors: new Uint8Array(4 * n).fill(255),
+    colors: new Uint8Array(new Uint32Array(n).fill(0xff2880ff).buffer),
     opaqueCount: geo.indices.length,
     blendedCount: 0
   })

@@ -26,13 +26,13 @@ export function install(backend) {
     const start = performance.now()
     post.call(this, message, ...rest)
     const dispatch = performance.now() - start
-    this.addEventListener(
-      'message',
-      ({ data }) => {
-        if (data.id === message.id && data.ok) compilation = { packed, dispatch }
-      },
-      { once: true }
-    )
+    // Record before the worker callback resolves the model creation promise.
+    const receive = this.onmessage
+    this.onmessage = event => {
+      this.onmessage = receive
+      if (event.data.id === message.id && event.data.ok) compilation = { packed, dispatch }
+      receive.call(this, event)
+    }
   }
   if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
   else if (window.GPUAdapter) {
