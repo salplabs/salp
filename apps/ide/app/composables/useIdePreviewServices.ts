@@ -60,6 +60,11 @@ import {
   type TexturePaletteStore
 } from '~/shared/assets/texturePalettes'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
+import {
+  createDocumentFrames,
+  createDraftReader,
+  draftChange
+} from '~/shared/preview/documentFrames'
 import { createAssetKindResolver } from '~/shared/preview/assetKinds'
 import {
   parseVanillaResourcePath,
@@ -136,7 +141,25 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   const featureImportsState = createSignal<'not-built' | 'stale' | 'ready'>('not-built')
   let featureGroupsRequest = 0
   let releasePreviewAssets: (() => void) | undefined
+  const readDraft = createDraftReader()
+  const frames = createDocumentFrames(
+    path => documents.getResource(path),
+    (path, snapshot) => {
+      const document = documents.getResource(path)
+      assetChanges.emit(
+        draftChange(
+          path,
+          ++assetRevision,
+          snapshot,
+          assetKindForPath,
+          parseJsonc,
+          document && /\.jsonc?$/i.test(path) ? () => readDraft(document, snapshot) : undefined
+        )
+      )
+    }
+  )
   const retireProject = () => {
+    frames.clear()
     featureGroupsRequest++
     featureImportsState[1](() => 'not-built')
     releasePreviewAssets?.()
@@ -157,6 +180,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       { defer: true }
     )
   onCleanup(() => {
+    frames.clear()
     stopProject?.()
     stopActivation?.()
     releasePreviewAssets?.()
@@ -361,12 +385,19 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     ) => {
       if (!operation?.isCurrent()) return
       if (notificationOptions.emitAssetChange !== false) operation.sources.invalidate(path)
+      const draft =
+        notificationOptions.overlay &&
+        source != null &&
+        notificationOptions.emitAssetChange !== false &&
+        typeof requestAnimationFrame === 'function' &&
+        frames.queueOverlay(path)
       try {
         await notifyLsp(path, source, notificationOptions.revision)
       } catch (error) {
         if (operation.isCurrent()) throw error
       }
       if (!operation.isCurrent() || notificationOptions.emitAssetChange === false) return
+      if (draft) return
       const kind = assetKindForPath(path, source)
       emitAssetChange({
         path,
@@ -507,6 +538,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     const subscribeAssetChanges = (listener: Parameters<typeof assetChanges.subscribe>[0]) =>
       assetChanges.subscribe(listener)
     return {
+      previewEdit(path, document) {
+        if (isCurrent() && typeof requestAnimationFrame === 'function') frames.edit(path, document)
+      },
       authoredProject: { id: opened.id, fs: opened.fs },
       formatText: (path, source) => projectFormatter(opened.fs)(path, source),
       readText: readers.readText,

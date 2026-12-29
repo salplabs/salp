@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import type { EditableGeometry } from '@salpland/editor-model'
 import {
   useModelElementCommands,
@@ -108,15 +108,14 @@ it('ignores a keyboard draft blurred while replacing its geometry', async () => 
 })
 
 it('keeps the active controller exits and condition results current', () => {
-  vi.useFakeTimers()
   const [state, setState] = createSignal('default')
+  const [fires, setFires] = createSignal(0)
   let target = 'walking'
-  let fires = 0
   const preview = {
     exposed: {
       blockDocument: () => null,
       controllerStates: () => ({ controller: state() }),
-      controllerTransitions: () => [{ target, condition: 'q.is_moving', value: fires }]
+      controllerTransitions: () => [{ target, condition: 'q.is_moving', value: fires() }]
     }
   }
   const api = { studioFocus: [() => 'behaviour'], currentCube: () => null, currentBone: () => null }
@@ -135,19 +134,16 @@ it('keeps the active controller exits and condition results current', () => {
     expect(exits.textContent).toContain('walking')
     target = 'idle'
     setState('walking')
-    vi.advanceTimersByTime(150)
     flush()
     expect(exits.textContent).toContain('idle')
     expect(exits.textContent).toContain('waits')
     const trigger = view.getByRole('img', { name: 'q.is_moving' })
     trigger.focus()
-    fires = 1
-    vi.advanceTimersByTime(150)
+    setFires(1)
     flush()
     expect(exits.textContent).toContain('fires')
     expect(document.activeElement === trigger).toBe(true)
   } finally {
     view.unmount()
-    vi.useRealTimers()
   }
 })

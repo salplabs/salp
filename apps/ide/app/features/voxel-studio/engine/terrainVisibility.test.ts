@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ALL_FACES_CONNECTED,
+  DistanceOrder,
   buildSectionGrid,
   facePairBit,
   walkVisibleSections
@@ -140,4 +141,42 @@ describe('section occlusion walk', () => {
     sections[capId] = { at: [0, 1, 0], visibility: 1 << facePairBit(2, 3) }
     expect(walk(sections, [0, 5, 0])).toContain(undergroundId)
   })
+})
+
+it('avoids creating a giant mostly empty walk grid during a teleport', () => {
+  expect(buildSectionGrid([0, 1], id => [id * 100000, 0, 0])).toBeNull()
+})
+
+it('uses one packed queue word per visit and reuses the allocation', () => {
+  const grid = buildSectionGrid([0], () => [0, 0, 0])!
+  const scratch = { visited: new Uint8Array(0), queue: new Int32Array(0) }
+  const visible: number[] = []
+  const run = () =>
+    walkVisibleSections(
+      grid,
+      [0, 0, 4],
+      () => 0,
+      () => true,
+      id => visible.push(id),
+      scratch
+    )
+  run()
+  const queue = scratch.queue
+  expect(queue.length).toBe(27 + 5)
+  run()
+  expect(scratch.queue).toBe(queue)
+  expect(visible).toEqual([0, 0])
+})
+
+it('orders sparse section ids stably across capacity growth and shrinking frames', () => {
+  const order = new DistanceOrder()
+  for (const n of [0, 1, 16, 17, 64, 65, 1237, 49, 3]) {
+    order.length = 0
+    const list = Array.from({ length: n }, (_, i) => ({ id: 900000 - i, key: (i * 17) % 37 }))
+    for (const entry of list) order.push(entry.id, entry.key)
+    order.sort()
+    expect(Array.from({ length: n }, (_, i) => order.at(i))).toEqual(
+      list.sort((a, b) => a.key - b.key).map(item => item.id)
+    )
+  }
 })

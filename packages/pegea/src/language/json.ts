@@ -1,3 +1,4 @@
+import { withContext } from './context'
 import type { Language } from './language'
 import { createTableLexer } from './table'
 import { COMMENT, KEYWORD, NUMBER, PROPERTY, STRING, type TokenRuns } from './tokens'
@@ -81,7 +82,9 @@ function tokenize(text: string, state: number, runs: TokenRuns): number {
       at = length
       runs.add(0, at, COMMENT)
     } else if (state !== SLASH || first === ASTERISK) {
-      const end = state === STAR && first === SLASH_CHAR ? 1 : endOfComment(text, 0)
+      // A star completing an opener cannot also start the closing delimiter.
+      const end =
+        state === STAR && first === SLASH_CHAR ? 1 : endOfComment(text, state === SLASH ? 1 : 0)
       at = end < 0 ? length : end
       runs.add(0, at, COMMENT)
       if (end < 0) return BLOCK_COMMENT
@@ -126,7 +129,7 @@ export const json: Language = {
   lineComment: '//',
   blockComment: ['/*', '*/'],
   pairs: '{}[]""',
-  tokenize
+  tokenize: withContext(tokenize)
 }
 
 /** The state after `text`, for tests and callers without a text tree. */

@@ -1298,3 +1298,15 @@ describe('keyframe clipboard', () => {
     expect(pasted.bones.head?.rotation).toMatchObject({ 1: [10, 0, 0] })
   })
 })
+
+it('shares untouched bones, channels and keys when editing a vector', () => {
+  const keys = { '0': [1, 2, 3], '1': [4, 5, 6] }
+  const clip: AnimationClip = {
+    bones: { arm: { position: keys, scale: keys }, head: { rotation: keys } }
+  }
+  const next = setBoneKeyframeChannelValue(clip, 'arm', 0, 'position', [2, 3, 4])
+  expect(next.bones.head).toBe(clip.bones.head)
+  expect(next.bones.arm!.scale).toBe(keys)
+  expect((next.bones.arm!.position as typeof keys)['1']).toBe(keys['1'])
+  expect(keys['0']).toEqual([1, 2, 3])
+})

@@ -3,7 +3,6 @@ import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
 import {
   isDialogueText,
   type DialogueButton,
-  type DialogueDocument,
   type DialogueScene,
   type DialogueText
 } from '../model'
@@ -14,7 +13,8 @@ type PlainTextRequest =
 
 type Context = {
   updateScene: (
-    mutator: (scene: DialogueScene, document: DialogueDocument) => void,
+    field: 'npc_name' | 'text',
+    value: DialogueText | undefined,
     change?: RowChange
   ) => void
   updateButton: (
@@ -32,9 +32,7 @@ export function createDialogueRichCommands(bindings: Context) {
     try {
       const parsedValue = JSON.parse(value) as DialogueText
       if (!isDialogueText(parsedValue)) return
-      bindings.updateScene(scene => {
-        scene.text = parsedValue
-      })
+      bindings.updateScene('text', parsedValue)
     } catch {
       // Keep the raw editor permissive until the user finishes typing.
     }
@@ -45,17 +43,7 @@ export function createDialogueRichCommands(bindings: Context) {
     value: DialogueText | undefined,
     change?: RowChange
   ) {
-    bindings.updateScene(scene => {
-      if (value === undefined) {
-        if (field === 'npc_name') {
-          if (typeof scene.npc_name === 'string') Reflect.deleteProperty(scene, 'npc_name')
-        } else if (typeof scene.text === 'string') {
-          Reflect.deleteProperty(scene, 'text')
-        }
-      } else {
-        scene[field] = value
-      }
-    }, change)
+    bindings.updateScene(field, value, change)
   }
 
   function setButtonField(

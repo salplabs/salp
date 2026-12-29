@@ -1,6 +1,6 @@
+import { grown } from '@salpland/columns'
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
-import { grown } from '../graph'
 
 const WIDTH = 1024
 const LARGEST_HEIGHT = 4096
@@ -24,8 +24,8 @@ export class Atlas {
   private data = new Int32Array(512 * PLACE)
   private left = 0
   private top = 0
-  private readonly context: OffscreenCanvasRenderingContext2D
-  private readonly baseline: number
+  private readonly context: CanvasRenderingContext2D
+  readonly baseline: number
   private weight = -1
 
   /** `size` is the size of the font in device pixels. */
@@ -35,17 +35,14 @@ export class Atlas {
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
-    const canvas = new OffscreenCanvas(WIDTH, this.height)
+    const canvas = document.createElement('canvas')
+    canvas.width = WIDTH
+    canvas.height = this.height
     this.context = canvas.getContext('2d', { willReadFrequently: true })!
     this.context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.createTexture(256)
     this.places = this.createPlaces()
-  }
-
-  /** From the top of the line to where the letters stand, in units of the font size. */
-  get ascent(): number {
-    return this.baseline / this.size
   }
 
   get isComplete(): boolean {

@@ -5,7 +5,6 @@ import solid from '@solidjs/vite-plugin'
 import { vueFreeIdeGraph } from './build/vueFreeGraph.mjs'
 import tailwindcss from '@tailwindcss/vite'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
@@ -13,8 +12,6 @@ import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
-const threeRoot = join(dirname(require.resolve('three')), '..')
 const packages = join(root, '../../packages')
 const workspacePackages = readdirSync(packages)
   .filter(name => existsSync(join(packages, name, 'package.json')))
@@ -89,6 +86,29 @@ export default defineConfig(({ mode, command }) => ({
     }),
     tailwindcss(),
     vueFreeIdeGraph(),
+    {
+      name: 'salp-check-production-chunks',
+      apply: 'build',
+      generateBundle(_, bundle) {
+        const shared = new Set<string>()
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== 'chunk') continue
+          for (const id of chunk.moduleIds) {
+            if (
+              !desktopBuild &&
+              /\/packages\/pegea\/src\/(text|view|extensions\/diff)\//.test(id)
+            ) {
+              if (shared.has(id)) this.error('Duplicate Pegea module in web build: ' + id)
+              shared.add(id)
+            }
+            if (id.includes('/node_modules/three/'))
+              this.error(
+                'Three.js entered the IDE bundle. Use Pyrosome and model-viewer primitives.'
+              )
+          }
+        }
+      }
+    },
     agentServer(),
     inlineStartupScripts({ root }),
     !desktopBuild && bootChunkPreloads(),
@@ -99,6 +119,8 @@ export default defineConfig(({ mode, command }) => ({
         if (error) return
         const target = desktopBuild ? 'desktop' : 'web'
         for (const id of this.getModuleIds()) {
+          if (/pegea\/src\/extensions\/(peek|suggestions)\.ts/.test(id))
+            this.error('Demo-only code in the IDE: ' + id)
           const host = id
             .replaceAll('\\', '/')
             .match(/\/solid\/host\/(desktop|web|development)\//)?.[1]
@@ -125,11 +147,13 @@ export default defineConfig(({ mode, command }) => ({
         ? [...defaultClientConditions, desktopBuild ? 'salp-desktop' : 'salp-web']
         : undefined,
     alias: {
+      // A module dependency makes the compiler ready before the first
+      // synchronous expression, including in ES workers.
+      './previewCompilerModule': join(packages, 'molang/src/streamCompiler.ts'),
       '~': join(root, 'app'),
-      '@': join(root, 'app'),
-      three: threeRoot
+      '@': join(root, 'app')
     },
-    dedupe: ['three', 'solid-js', '@solidjs/web', '@solidjs/signals']
+    dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals']
   },
   server: { strictPort: true },
   build: {
@@ -167,7 +191,18 @@ export default defineConfig(({ mode, command }) => ({
                     test: /\/solid\/loadWorkbench\.static\.ts$/
                   }
                 ]
-              : []),
+              : [
+                  // Keep one copy of the editor across startup, recovery, panels
+                  // and the lazy code editor. Share diff internals only between
+                  // Git and split diff. Keep their UI and the language helpers separate.
+                  { name: 'pegea', test: /\/packages\/pegea\/src\/index\.ts$/, priority: 2 },
+                  {
+                    name: 'lineChanges',
+                    test: /\/packages\/pegea\/src\/extensions\/diff\/(?!index\.|diffView\.)[^/]+\.ts$/,
+                    includeDependenciesRecursively: false,
+                    priority: 1
+                  }
+                ]),
             // Collapse dozens of tiny icon modules into one chunk.
             { name: 'salp-icons', test: /virtual:salp-solid-glyph\// },
             { name: 'markdown', test: /\/node_modules\/marked\// }
@@ -188,9 +223,7 @@ export default defineConfig(({ mode, command }) => ({
       'vscode-languageserver-protocol',
       '@tauri-apps/api/core',
       '@tauri-apps/api/event',
-      '@tauri-apps/api/window',
-      'three',
-      'three/examples/jsm/controls/OrbitControls.js'
+      '@tauri-apps/api/window'
     ]
   }
 }))

@@ -36,7 +36,7 @@ it('keeps uniforms, packed channels and normal maps in material input', () => {
   expect(result.input.mers?.imageData).toBe(state.images.metalness_emissive_roughness_subsurface)
   expect(result.input.color?.imageData).toBe(state.images.color)
 })
-it('extracts the same animation slot for every map and reports incompatible linked map dimensions', () => {
+it('borrows strips at the same animation slot for every map and reports incompatible linked map dimensions', () => {
   const state = material()
   const pixels = image(2, 4)
   const resolved = buildResolvedFlipbook(
@@ -54,9 +54,10 @@ it('extracts the same animation slot for every map and reports incompatible link
   state.images = { color: pixels, normal: pixels, metalness_emissive_roughness_subsurface: pixels }
   const result = textureMaterialPreview(state)
   expect(result.animated).toBe(true)
-  expect(result.input.color?.imageData?.height).toBe(2)
-  expect(result.input.normal?.imageData?.height).toBe(2)
-  expect(result.input.mers?.imageData?.height).toBe(2)
+  expect(result.input.frame).toBe(1)
+  expect(result.input.color?.imageData).toBe(pixels)
+  expect(result.input.normal?.imageData).toBe(pixels)
+  expect(result.input.mers?.imageData).toBe(pixels)
   state.images = { ...state.images, normal: image(3, 4) }
   const invalid = textureMaterialPreview(state)
   expect(invalid.animated).toBe(false)

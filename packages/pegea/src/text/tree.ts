@@ -54,17 +54,42 @@ export type MaybeTree = Tree | null
 
 export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
-/** Collects the newlines of a chunk before they are copied to an array of their size. */
-const found = new Uint16Array(CHUNK_SIZE)
+const none = new Uint16Array(0)
+// Small edits always fit. A weak reference lets neighbouring chunks and repeated opens
+// share the large scratch within a job without keeping it alive across collections.
+const small = new Uint16Array(MERGE_SIZE)
+let large: WeakRef<Uint16Array> | undefined
 
-function createChunk(text: string): Chunk {
+function createChunk(text: string, previous: Uint16Array = none): Chunk {
+  return { text, breaks: newlineOffsets(text, previous), index: undefined }
+}
+
+function newlineOffsets(text: string, previous: Uint16Array): Uint16Array {
+  let at = text.indexOf('\n')
+  if (at < 0) return none
+  // Check neighbouring line-aligned chunks as we scan. With fixed-width
+  // records the entire break table often matches, even when the text differs.
   let count = 0
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
-  return { text, breaks: found.slice(0, count), index: undefined }
+  while (at === previous[count]) {
+    count++
+    at = text.indexOf('\n', at + 1)
+  }
+  if (at < 0) return count === previous.length ? previous : previous.slice(0, count)
+  // Even if every remaining character is a newline, a short tail fits in the small buffer.
+  let found = count + text.length - at <= MERGE_SIZE ? small : large?.deref()
+  if (!found) {
+    found = new Uint16Array(CHUNK_SIZE)
+    large = new WeakRef(found)
+  }
+  if (count) found.set(previous.subarray(0, count))
+  for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
+  return found.slice(0, count)
 }
 
 /** Number of newlines in `chunk` before `offset`. */
 export function breaksBefore(chunk: Chunk, offset: number): number {
+  if (!offset) return 0
+  if (offset === chunk.text.length) return chunk.breaks.length
   let low = 0
   let high = chunk.breaks.length
   while (low < high) {
@@ -75,12 +100,18 @@ export function breaksBefore(chunk: Chunk, offset: number): number {
   return low
 }
 
-function cutLeaf(chunk: Chunk, from: number, length: number, lexer: Lexer): Leaf {
+function cutLeaf(
+  chunk: Chunk,
+  from: number,
+  length: number,
+  lexer: Lexer,
+  flow = lexer.scan ? lexer.scan(chunk.text.slice(from, from + length)) : UNCHANGED
+): Leaf {
   return {
     height: 0,
     length,
     breaks: breaksBefore(chunk, from + length) - breaksBefore(chunk, from),
-    flow: lexer.scan ? lexer.scan(chunk.text.slice(from, from + length)) : UNCHANGED,
+    flow,
     chunk,
     from,
     entered: -1,
@@ -202,18 +233,30 @@ export function editLeaf(
   tree: Tree,
   from: number,
   to: number,
-  insert: string,
+  insert: MaybeTree,
   lexer: Lexer
 ): Tree | null {
   if (isLeaf(tree)) {
-    const length = tree.length - (to - from) + insert.length
+    const length = tree.length - (to - from) + (insert?.length ?? 0)
     if (tree.length > MERGE_SIZE || length > MERGE_SIZE || length === 0) return null
     const { text } = tree.chunk
     const edited =
       text.slice(tree.from, tree.from + from) +
-      insert +
+      (insert ? sliceTree(insert, 0, insert.length) : '') +
       text.slice(tree.from + to, tree.from + tree.length)
-    return cutLeaf(createChunk(edited), 0, length, lexer)
+    // Typing extends the small leaf just before the caret. Both flows are
+    // already known, and a pair of single-line fragments needs no break scan.
+    const chunk =
+      tree.breaks || insert?.breaks
+        ? createChunk(edited)
+        : { text: edited, breaks: none, index: undefined }
+    return cutLeaf(
+      chunk,
+      0,
+      length,
+      lexer,
+      from === tree.length && insert ? composeFlow(tree.flow, insert.flow) : undefined
+    )
   }
   const { left, right } = tree
   if (to <= left.length) {
@@ -235,18 +278,45 @@ function buildTree(leaves: readonly Tree[], from: number, to: number): MaybeTree
 }
 
 export function treeOf(text: string, lexer: Lexer): MaybeTree {
+  if (text.length <= CHUNK_SIZE)
+    return text ? cutLeaf(createChunk(text), 0, text.length, lexer) : null
   const leaves: Leaf[] = []
-  for (let from = 0; from < text.length; from += CHUNK_SIZE) {
-    const chunk = createChunk(text.slice(from, from + CHUNK_SIZE))
-    leaves.push(cutLeaf(chunk, 0, chunk.text.length, lexer))
+  let previous: Leaf | undefined
+  for (let from = 0; from < text.length;) {
+    // Prefer a line boundary. This also aligns repeated records so they can
+    // share both indexes and the lexer transition. Never search an unbounded line.
+    let to = from + CHUNK_SIZE
+    if (to < text.length) {
+      const end = text.slice(to - 512, to).lastIndexOf('\n')
+      if (end >= 0) to += end - 511
+    }
+    const part = text.slice(from, to)
+    // Each occurrence needs its own bracket sums: it can enter in a different state.
+    previous =
+      previous?.chunk.text === part
+        ? { ...previous }
+        : cutLeaf(createChunk(part, previous?.chunk.breaks), 0, part.length, lexer)
+    leaves.push(previous)
+    from += part.length
   }
   return buildTree(leaves, 0, leaves.length)
 }
 
-export function rescanTree(tree: Tree, lexer: Lexer): Tree {
-  return isLeaf(tree)
-    ? cutLeaf(tree.chunk, tree.from, tree.length, lexer)
-    : branch(rescanTree(tree.left, lexer), rescanTree(tree.right, lexer))
+/** A new lexer reuses characters. A same-size reload instead reuses
+ * summaries, binding them to the new source so no old slices survive.
+ * Only original, uncut snapshots can be reloaded this way. */
+export function rescanTree(tree: Tree, lexer: Lexer, source?: string, at = 0): Tree {
+  if (!isLeaf(tree))
+    return branch(
+      rescanTree(tree.left, lexer, source, at),
+      rescanTree(tree.right, lexer, source, at + tree.left.length)
+    )
+  const { chunk, length } = tree
+  if (!source) return cutLeaf(chunk, tree.from, length, lexer)
+  const text = source.slice(at, at + length)
+  return text === chunk.text
+    ? { ...tree, chunk: { ...chunk, text } }
+    : cutLeaf(createChunk(text, chunk.breaks), 0, length, lexer)
 }
 
 /** The state of the lexer after a tree that starts in `state`. */

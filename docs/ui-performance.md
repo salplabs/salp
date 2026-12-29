@@ -36,7 +36,7 @@ The brief for Pegea, applied to Solid:
 | `work`     | All main-thread time, with everything that follows                        | see below         |
 | `memory`   | What scripts allocate, because the garbage collector stops the app for it | only what changed |
 
-It also limits what the app downloads to start and what it keeps in memory with a project open.
+It also limits what the app downloads to start, what it keeps in memory with a project open, and the main-thread time per second while nobody uses it.
 
 The rest of this section is where we started: main-thread milliseconds of `work` per action on `main` (`9e420c8`), including the browser's own work. Measured with a real project of about 2,000 files and 8 tabs, in headless Chromium on an M1 that was kept busy so that its clock stays high. Most actions were measured in two runs, and the tab switch inside one folder in one. The targets are goals, not predictions.
 
@@ -61,7 +61,7 @@ On a computer whose clock has slowed down between actions, everything takes abou
 Read the numbers with care:
 
 - WebKit, the desktop app and a computer with a busy graphics card are **not measured yet**.
-- With the caret in the editor, the app used about 20 ms per second before we typed anything. That is subtracted from the typing row. We don't know yet where it comes from.
+- With the caret in the editor, the app used about 20 ms per second before we typed anything. That is subtracted from the typing row. Today it is about 4 ms, for a caret that blinks twice per second and for the garbage collector.
 
 ## Why it is slow
 
@@ -84,6 +84,9 @@ These move to [Solid rules](solid-frontend.md) as the work lands.
 - **No spreads in rows.** A component that appears many times names its attributes. `omit`, `merge` and `{...rest}` are fine in a dialog.
 - **Windowed lists reuse their rows.** Scrolling gives a row new data; it doesn't create a new row.
 - **One per list, not one per row.** Listeners, tooltips, menus and hover buttons belong to the list.
+- **Hidden views wait.** Read what changes often through `whileShown` where it enters a view. Only for what the view shows: a command reads the state itself.
+- **Draw when something changed.** A canvas asks for one frame when what it shows changes, and for the next one only while something moves. An outside object that changes with each frame reports the frame, and memos read it then. No polling.
+- **A portal's `mount` reads one memo.** The portal takes its content out of the page and puts it back whenever something that `mount` reads changes, even if the target is the same.
 - **Read layout once per frame, before writing.** Fixed-size rows and panels use `contain`, so the browser can skip the rest of the page.
 
 ## The work
@@ -153,22 +156,26 @@ Two parts are left. JSON forms still use `useNativeFeatureModel`, and so does th
 
 Moving the caret updates only the caret position, and a build tick only the elapsed time. `session/state.test.ts` checks both.
 
-### 6. Panels and long content
+### 6. Panels and long content — done
 
-- Keep sidebar panels alive after their first use, but stop their updates while hidden.
-- Agent chats: new text updates only the last block.
+- A sidebar view stays after its first use, parked in a hidden element. `SidebarPane` moves it, and tells it through `ViewShown` whether the user can see it. What enters a view and changes often goes through `whileShown`, which keeps the last value while the view is hidden: the items of every `VirtualTree`, the marks of explorer rows, what an agent thread does, and the text of a reply in the closed ⌘I panel.
+- The explorer follows the active tab only while it shows. Going back to it for the same tab leaves it where it was scrolled.
+- Agent replies: a token of the text is told apart by its place, so the block at the end grows in place and the ones before it are not touched.
 - Logs and chats keep all their rows in the page. Measured in WebKit and Chromium with 2,000 log lines and 500 chat turns, a new line costs 1 ms or less and scrolling about nothing, so rendering only the visible rows would add code for no gain. It would also break searching and selecting text.
-- Timelines and curves move the playhead without updating their keys.
+- Timelines and curves of the model studio read the playhead from a getter of its own. Before, each step of it built all rows again and compared them.
+- Playheads and clocks move ten times per second. A change of the page costs more than a millisecond per frame, wherever it is, so moving them with every frame would double the cost of playing. A transform on a layer of its own did not make it cheaper.
 
-**Done when** switching the sidebar view updates nothing in the hidden ones.
+Switching the sidebar view moves the two views and updates nothing in the hidden ones. Typing and opening files changes nothing in a hidden explorer but the number next to Open Editors.
 
-### 7. Quiet when idle
+### 7. Quiet when idle — done, except for WebKit
 
-- No timers or animations while nothing changes or the window is hidden. Start with the polling in the model editor, which runs every 150 ms while its inspector is open.
-- One frame scheduler for previews, Pegea and the new 3D renderer. Typing and dragging come first, hidden views don't draw.
-- Replace blurred backgrounds over moving content.
+- The particle studio and the material preview draw when something they show changed, and each frame only while something plays or the camera glides on. Pegea and the model viewer already did.
+- The entity runtime of the model studio changes while the viewer draws, without a signal. The viewer reports its frames (`onRender`), and the panels read the runtime in memos that follow them. Five timers did that before, whether something moved or not.
+- Toolbars and labels over a 3D view are a little more opaque instead of blurred. Dialogs and the palette still blur what is behind them, as they only exist while they are open.
 
-**Done when** an idle window uses no measurable main-thread time.
+An idle window uses less than half a millisecond of main-thread time per second, and `bench:ui` limits it to one. A shared frame scheduler would have nothing to do: no view asks for frames on its own any more, and a hidden one is not asked.
+
+Still open: the same measurement in the desktop app.
 
 ## Order
 
@@ -179,7 +186,7 @@ Moving the caret updates only the caret position, and a build tick only the elap
 | Done  | 3         | Makes every screen cheaper to create                         |
 | Done  | 4         | Pegea's own changes have landed                              |
 | Done  | 5         | Largest change; the count tests from step 0 protect it       |
-| 6     | 6 and 7   | Build on all of the above                                    |
+| Done  | 6 and 7   | Build on all of the above                                    |
 
 Steps 2 and 3 change the same components, so do them one after the other.
 

@@ -1,16 +1,11 @@
+import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 import {
-  type Camera,
-  Group,
-  InstancedBufferAttribute,
-  InstancedMesh,
-  Matrix4,
-  Object3D,
-  PlaneGeometry,
+  type WorldTransform as Camera,
+  worldMatrix,
+  Affine,
   Quaternion,
-  ShaderMaterial,
-  Texture,
   Vector3
-} from 'three'
+} from '@salpland/pyrosome/spatial'
 import {
   Molang,
   molangRandomBuiltins,
@@ -29,6 +24,7 @@ import type {
   ParticleDocument,
   ParticleEffectEvent,
   ParticleInspection,
+  ParticleBoundsVisitor,
   ParticleAttachmentOptions,
   ParticlePreviewSpawner,
   ParticleRuntimeOptions,
@@ -62,10 +58,11 @@ import {
   isSpawnConstantExpression
 } from './particleEvaluation'
 import { type ResolvedColor, resolveParticleColor, writeParticleColor } from './particleColors'
-import { type RendererBundle, createRenderer, disposeRendererBundle } from './particleRendering'
+import { type RendererBundle, commitBatch, growBatch, createRenderer } from './particleRendering'
 import { profileNow, spawnParticles } from './emitter/spawn'
 import { ParticleRenderOrder } from './particleRenderOrder'
 import {
+  type SweepScratch,
   type ResolvedCurve,
   type TravelDistanceEventEntry,
   normalizeBlockName,
@@ -110,12 +107,6 @@ type ResolvedCollision = {
 const maxEventVisits = 1024
 const emptyQueuedEffects: QueuedParticleEffect[] = []
 
-function copy3(source: Float64Array, offset: number, target: Float64Array) {
-  target[offset] = source[offset]!
-  target[offset + 1] = source[offset + 1]!
-  target[offset + 2] = source[offset + 2]!
-}
-
 function writeUvRect(
   target: Float64Array,
   width: number,
@@ -156,9 +147,11 @@ function resolveTimeline(timeline: Record<string, unknown>): TimelineEntry[] {
 }
 
 export class ParticleEffectInstance {
-  readonly node = new Group()
-  /** Render batch root. `node` remains the attachment anchor for callers. */
-  readonly renderNode = new Group()
+  /** Host visibility survives reloads, independently of sprite readiness. */
+  hidden = false
+  get visible() {
+    return !this.hidden && this.renderer !== null
+  }
   readonly diagnostics: ParticleDiagnostic[] = []
   readonly path?: string
   readonly clock?: ParticleClock
@@ -174,7 +167,6 @@ export class ParticleEffectInstance {
   private readonly uvRandom = new SeededRandom()
   private expressionRandom: SeededRandom
   private readonly seed: number
-  private readonly renderRoot: Object3D
   readonly attachment?: ParticleAttachment
   private readonly eventStack: {
     definition: unknown
@@ -308,12 +300,11 @@ export class ParticleEffectInstance {
   private readonly slotValues = new Float64Array(PARTICLE_SLOT_COUNT)
   private readonly tempRenderQuaternion = new Quaternion()
   readonly tempOrientation = new Quaternion()
-  private texture: Texture | null = null
-  private material: ShaderMaterial | null = null
-  private geometry: PlaneGeometry | null = null
-  private mesh: InstancedMesh<PlaneGeometry, ShaderMaterial> | null = null
-  private instanceColor: InstancedBufferAttribute | null = null
-  private instanceUv: InstancedBufferAttribute | null = null
+  private renderer: RendererBundle | null = null
+  /** Borrowed until the next texture commit or disposal. */
+  get billboardBatch() {
+    return this.renderer
+  }
   private time = 0
   private elapsedTime = 0
   private spawnAccumulator = 0
@@ -340,9 +331,6 @@ export class ParticleEffectInstance {
    * clone the particle variable tree for every scalar expression. */
   private activeParticle: ParticleState | null = null
   private variableEpoch = 0
-  private readonly rootInverse = new Matrix4()
-  private readonly rootQuaternion = new Quaternion()
-  private readonly inverseRootQuaternion = new Quaternion()
   readonly cameraQuaternion = new Quaternion()
   /** World position of `camera`, read once per step rather than per particle. */
   readonly cameraPosition = new Vector3()
@@ -365,15 +353,17 @@ export class ParticleEffectInstance {
   readonly tempEmitterPosition = new Vector3()
   readonly tempKillOrigin = new Vector3()
   readonly tempKillPosition = new Vector3()
-  readonly tempCollisionInverse = new Matrix4()
+  readonly tempCollisionInverse = new Affine()
   readonly tempSpawnPoint: Vec3 = [0, 0, 0]
   readonly tempSpawnOffset: Vec3 = [0, 0, 0]
   readonly tempSpawnHalf: Vec3 = [0, 0, 0]
   readonly tempSpawnDirection: Vec3 = [0, 0, 0]
   readonly tempSpawnVelocityBedrock: Vec3 = [0, 0, 0]
+  sweepScratch?: SweepScratch
+  readonly tempCollisionFrom: Vec3 = [0, 0, 0]
   readonly tempParticleBedrockPosition: Vec3 = [0, 0, 0]
   readonly tempKillPlaneCoefficients: Vec4 = [0, 0, 0, 0]
-  private readonly cachedAttachmentMatrix = new Matrix4()
+  private readonly cachedAttachmentMatrix = new Affine()
   private readonly attachmentRotation = new Quaternion()
   private attachmentMatrixReady = false
   profileSpawnMs = 0
@@ -387,7 +377,7 @@ export class ParticleEffectInstance {
   readonly tempUp = new Vector3(0, 1, 0)
   readonly tempRight = new Vector3()
   readonly tempNormal = new Vector3()
-  readonly tempBasis = new Matrix4()
+  readonly tempBasis = new Affine()
 
   private staticNumber(expression: string | number): number | undefined {
     const cached = compileExpression(this.molang, expression)
@@ -711,8 +701,7 @@ export class ParticleEffectInstance {
   constructor(
     document: ParticleDocument | Record<string, unknown>,
     options: ParticleAttachmentOptions = {},
-    runtimeOptions: ParticleRuntimeOptions = {},
-    renderRoot?: Object3D
+    runtimeOptions: ParticleRuntimeOptions = {}
   ) {
     this.path =
       options.path ??
@@ -786,11 +775,9 @@ export class ParticleEffectInstance {
     })
     this.preEffectExpression = options.preEffectExpression
     this.rebuildConfigState()
-    this.renderRoot = renderRoot ?? new Group()
     // An attached instance may be rendered before its caller gets a chance to
     // start it. Keep the anchor hidden until a completed texture handoff makes
     // the render batch visible.
-    this.renderNode.visible = false
     this.attachment = options.attachment
     this.eventHandler = runtimeOptions.onEffectEvent
     this.soundHandler = runtimeOptions.onSoundEvent
@@ -799,10 +786,34 @@ export class ParticleEffectInstance {
     const staticSteadyMaximum = this.config.rateMode === 'steady' ? (this.staticMaximum ?? 0) : 0
     const initialCapacity = Math.min(
       this.maxParticleCapacity,
-      Math.max(256, Math.floor(staticBurst), Math.floor(staticSteadyMaximum), 1)
+      Math.max(1, Math.floor(staticBurst) || Math.floor(staticSteadyMaximum) || 32)
     )
     this.arena = new ParticleArena(this.maxParticleCapacity, initialCapacity)
     if (options.autoStart !== false) void this.play()
+  }
+
+  get activeParticleCount() {
+    return this.arena.activeCount
+  }
+
+  visitParticleBounds(visit: ParticleBoundsVisitor) {
+    const { activeParticles, columns } = this.arena
+    const { worldPosition, size } = columns
+    for (let i = 0; i < activeParticles.length; i++) {
+      const { id, slot } = activeParticles[i]!
+      const offset = slot * 3
+      visit(
+        id,
+        worldPosition[offset]!,
+        worldPosition[offset + 1]!,
+        worldPosition[offset + 2]!,
+        Math.max(size[slot * 2]!, size[slot * 2 + 1]!)
+      )
+    }
+  }
+
+  inspectParticle(id: number) {
+    return this.arena.inspectParticle(id)
   }
 
   get particles() {
@@ -845,13 +856,7 @@ export class ParticleEffectInstance {
     replayChildren?: (time: number) => void
   ) {
     if (this.disposed) return
-    const hasRenderer =
-      this.texture !== null &&
-      this.mesh !== null &&
-      this.material !== null &&
-      this.geometry !== null &&
-      this.instanceColor !== null &&
-      this.instanceUv !== null
+    const hasRenderer = this.renderer !== null
     const reuseRenderer =
       !reloadTexture && hasRenderer && this.textureStatusValue.state !== 'loading'
     // A real texture reload keeps the old batch alive while the replacement is
@@ -890,13 +895,11 @@ export class ParticleEffectInstance {
       if (!hasRenderer) {
         // Keep the simulation alive while the source is being resolved, but do
         // not create a fallback render batch that could leak into a frame.
-        this.renderNode.visible = false
         this.disposeRenderer()
       } else {
         // A current texture is a safe visual handoff while a replacement source
         // is loading. The new texture is committed atomically below.
-        this.renderNode.visible = true
-        if (reuseRenderer) this.mesh!.visible = false
+        if (reuseRenderer) commitBatch(this.renderer!, 0)
       }
       this.emitterVariables = cloneVariables(this.baseVariables)
       this.environment.variable = this.emitterVariables
@@ -967,7 +970,6 @@ export class ParticleEffectInstance {
       generation !== this.playGeneration ||
       textureGeneration !== this.textureGeneration
     ) {
-      if (loaded.texture !== this.texture) loaded.texture.dispose()
       return
     }
     this.commitLoadedTexture(loaded)
@@ -1004,9 +1006,8 @@ export class ParticleEffectInstance {
     this.completed = false
     if (clearParticles) {
       this.arena.clear()
-      if (this.mesh && !preserveRenderBatch) {
-        this.mesh.count = 0
-        this.mesh.visible = false
+      if (this.renderer && !preserveRenderBatch) {
+        commitBatch(this.renderer, 0)
       }
     }
   }
@@ -1076,7 +1077,7 @@ export class ParticleEffectInstance {
     const wasEnabled = this.enabled
     const oldTextureReference = this.config.texture
     const oldMaterial = this.config.material
-    const hadRenderer = this.texture !== null && this.mesh !== null && this.material !== null
+    const hadRenderer = this.renderer !== null
     this.stop(true, hadRenderer)
     this.config = parseParticleDocument(document)
     this.diagnostics.length = 0
@@ -1103,25 +1104,17 @@ export class ParticleEffectInstance {
   async updateTexture(source?: TextureSource) {
     if (this.disposed) return
     const generation = ++this.textureGeneration
-    const hasRenderer =
-      this.texture !== null &&
-      this.mesh !== null &&
-      this.material !== null &&
-      this.geometry !== null &&
-      this.instanceColor !== null &&
-      this.instanceUv !== null
+    const hasRenderer = this.renderer !== null
     this.textureStatusValue = {
       state: 'loading',
       reference: this.config.texture,
       sourcePath: this.path
     }
     if (!hasRenderer) {
-      this.renderNode.visible = false
       this.disposeRenderer()
     }
     const loaded = await this.loadTextureSource(source)
     if (this.disposed || generation !== this.textureGeneration) {
-      if (loaded.texture !== this.texture) loaded.texture.dispose()
       return
     }
     this.commitLoadedTexture(loaded)
@@ -1234,7 +1227,11 @@ export class ParticleEffectInstance {
       const particle = this.arena.activeParticles[particleIndex]!
       const slot = particle.slot
       const offset = slot * 3
-      copy3(columns.worldPosition, offset, columns.previousWorldPosition)
+      // Only a sweep or travel trigger needs the previous point, and only
+      // until the end of this iteration. No persistent history column.
+      const prevX = hasWorldInteractions ? columns.worldPosition[offset]! : 0
+      const prevY = hasWorldInteractions ? columns.worldPosition[offset + 1]! : 0
+      const prevZ = hasWorldInteractions ? columns.worldPosition[offset + 2]! : 0
       const age = columns.age[slot]! + delta
       columns.age[slot] = age
       const previousParticle = this.enterParticleContext(particle)
@@ -1294,7 +1291,6 @@ export class ParticleEffectInstance {
           }
           const drag =
             staticDrag ?? Math.max(0, this.evaluateCompiledParticle(particle, this.compiledDrag))
-          const accelerations = columns.acceleration
           const velocities = localPosition ? columns.localVelocity : columns.worldVelocity
           const positions = localPosition ? columns.localPosition : columns.worldPosition
           const inherited = columns.inheritedLocalVelocity
@@ -1302,7 +1298,6 @@ export class ParticleEffectInstance {
           const v0 = velocities[offset]!
           const a0 = ax + v0 * negDrag
           const nv0 = v0 + a0 * delta
-          accelerations[offset] = a0
           velocities[offset] = nv0
           positions[offset] =
             positions[offset]! + nv0 * delta + (localPosition ? inherited[offset]! * delta : 0)
@@ -1310,7 +1305,6 @@ export class ParticleEffectInstance {
           const v1 = velocities[offset + 1]!
           const a1 = ay + v1 * negDrag
           const nv1 = v1 + a1 * delta
-          accelerations[offset + 1] = a1
           velocities[offset + 1] = nv1
           positions[offset + 1] =
             positions[offset + 1]! +
@@ -1320,7 +1314,6 @@ export class ParticleEffectInstance {
           const v2 = velocities[offset + 2]!
           const a2 = az + v2 * negDrag
           const nv2 = v2 + a2 * delta
-          accelerations[offset + 2] = a2
           velocities[offset + 2] = nv2
           positions[offset + 2] =
             positions[offset + 2]! +
@@ -1377,7 +1370,10 @@ export class ParticleEffectInstance {
         if (!parametricRotation)
           columns.rotation[slot] = columns.rotation[slot]! + columns.rotationRate[slot]! * delta
         this.updateWorldPosition(particle)
-        if (hasWorldInteractions && simulateWorldInteractions(this, particle, delta)) {
+        if (
+          hasWorldInteractions &&
+          simulateWorldInteractions(this, particle, delta, prevX, prevY, prevZ)
+        ) {
           this.triggerEvents(this.config.particleExpirationEvents, particle)
           this.removeParticle(particle)
           removed = true
@@ -1514,14 +1510,18 @@ export class ParticleEffectInstance {
 
   /** Publish simulation changes after a sequence of batched advance steps. */
   flushRenderBatch() {
-    this.updateRenderBatch(this.currentRenderer(), this.uvHasAssignments)
+    this.updateRenderBatch(this.renderer, this.uvHasAssignments)
+  }
+
+  /** A simulation step updates each particle itself. Only capture camera state here. */
+  prepareCamera(camera: Camera) {
+    this.camera = camera
+    this.cameraQuaternion.setFromRotationMatrix(worldMatrix(camera), true)
   }
 
   updateFacingRotation(camera: Camera, updateBatch = true) {
     if (this.disposed) return
-    this.camera = camera
-    camera.updateWorldMatrix(true, false)
-    camera.getWorldQuaternion(this.cameraQuaternion)
+    this.prepareCamera(camera)
     this.refreshFrameTransforms()
     const rotateWithCamera = this.facingMode === 'rotate_xyz'
     const columns = this.arena.columns
@@ -1550,54 +1550,17 @@ export class ParticleEffectInstance {
     for (const release of this.pendingTextureReleases) release()
     this.pendingTextureReleases.clear()
     this.disposeRenderer()
-    this.node.parent?.remove(this.node)
-    this.renderNode.parent?.remove(this.renderNode)
-  }
-
-  private installRenderer(bundle: RendererBundle) {
-    this.texture = bundle.texture
-    this.material = bundle.material
-    this.geometry = bundle.geometry
-    this.mesh = bundle.mesh
-    this.instanceColor = bundle.instanceColor
-    this.instanceUv = bundle.instanceUv
-  }
-
-  private currentRenderer(): RendererBundle | null {
-    if (
-      !this.texture ||
-      !this.material ||
-      !this.geometry ||
-      !this.mesh ||
-      !this.instanceColor ||
-      !this.instanceUv
-    )
-      return null
-    return {
-      texture: this.texture,
-      material: this.material,
-      geometry: this.geometry,
-      mesh: this.mesh,
-      instanceColor: this.instanceColor,
-      instanceUv: this.instanceUv
-    }
   }
 
   /** Commit a completed texture only after the replacement batch is prepared. */
   private commitLoadedTexture(loaded: TextureLoadResult) {
-    const previous = this.currentRenderer()
-    const next = createRenderer(loaded.texture, this.maxParticleCapacity, this.config.material)
+    const next = createRenderer(loaded.texture, this.arena.capacity, this.config.material)
 
-    // Populate the staged instance range before it is attached to the scene.
-    // The old material, texture, and batch remain untouched until this point.
+    // Populate the new stream before swapping it into the draw list.
     this.prepareTextureRenderData(next)
-    this.renderNode.add(next.mesh)
-    this.installRenderer(next)
+    this.renderer = next
     this.textureStatusValue = loaded.status
     this.recordTextureStatus(loaded.status)
-    this.renderNode.visible = true
-    next.mesh.visible = this.arena.activeCount > 0
-    if (previous) disposeRendererBundle(previous)
   }
 
   private prepareTextureRenderData(bundle: RendererBundle) {
@@ -1608,7 +1571,7 @@ export class ParticleEffectInstance {
         (rawX || rawY) &&
         (this.config.textureUvEnabled || this.config.textureMode === 'animated')
       ) {
-        const image = bundle.texture.image as { width?: unknown; height?: unknown } | undefined
+        const image = bundle.texture
         const width = Math.max(1, number(image?.width, 1))
         const height = Math.max(1, number(image?.height, 1))
         const rect = this.uvRect
@@ -1642,15 +1605,15 @@ export class ParticleEffectInstance {
     this.updateRenderBatch(bundle)
   }
 
-  private trackTextureSource(source: TextureSource | null | undefined): () => void {
+  private trackTextureSource(source: TextureSource | null | undefined): (() => void) | undefined {
     if (
       !source ||
       typeof source === 'string' ||
       source instanceof Uint8Array ||
-      source instanceof Texture ||
+      'image' in source ||
       !source.release
     ) {
-      return () => undefined
+      return undefined
     }
     let released = false
     const release = () => {
@@ -1678,19 +1641,12 @@ export class ParticleEffectInstance {
     try {
       return await loadTexture(resolvedSource, this.config.texture, this.path)
     } finally {
-      releaseSource()
+      releaseSource?.()
     }
   }
 
   private disposeRenderer() {
-    const renderer = this.currentRenderer()
-    if (renderer) disposeRendererBundle(renderer)
-    this.mesh = null
-    this.material = null
-    this.geometry = null
-    this.instanceColor = null
-    this.instanceUv = null
-    this.texture = null
+    this.renderer = null
   }
 
   updateWorldPosition(particle: ParticleState) {
@@ -1733,20 +1689,21 @@ export class ParticleEffectInstance {
   private refreshFrameTransforms() {
     this.attachmentMatrixReady = false
     this.currentAttachmentMatrix()
-    this.camera?.getWorldPosition(this.cameraPosition)
+    if (this.camera) this.cameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
   }
 
-  currentAttachmentMatrix(): Matrix4 {
+  currentAttachmentMatrix(): Affine {
     if (this.attachmentMatrixReady) return this.cachedAttachmentMatrix
     const transform = this.attachment?.transform
     if (!transform) this.cachedAttachmentMatrix.identity()
     else {
-      transform.updateWorldMatrix(true, false)
-      this.cachedAttachmentMatrix.copy(transform.matrixWorld)
+      this.cachedAttachmentMatrix.copy(worldMatrix(transform))
     }
     this.attachmentRotation.setFromRotationMatrix(this.cachedAttachmentMatrix)
     if (transform && this.facingPlane)
-      transform.getWorldQuaternion(this.emitterPlaneRotation).multiply(this.facingPlane)
+      this.emitterPlaneRotation
+        .setFromRotationMatrix(this.cachedAttachmentMatrix, true)
+        .multiply(this.facingPlane)
     this.attachmentMatrixReady = true
     return this.cachedAttachmentMatrix
   }
@@ -2284,17 +2241,19 @@ export class ParticleEffectInstance {
     const offset = particle.slot * 3
     if (this.needsParticlePosition) {
       const position = columns.worldPosition
-      particle.particlePositionVariable[0] = position[offset]! / BEDROCK_MODEL_UNITS_PER_BLOCK
-      particle.particlePositionVariable[1] = position[offset + 1]! / BEDROCK_MODEL_UNITS_PER_BLOCK
-      particle.particlePositionVariable[2] = position[offset + 2]! / BEDROCK_MODEL_UNITS_PER_BLOCK
-      variables.particle_position = particle.particlePositionVariable
+      const values = particle.particlePositionVariable
+      values[0] = position[offset]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+      values[1] = position[offset + 1]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+      values[2] = position[offset + 2]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+      variables.particle_position = values
     }
     if (this.needsParticleDirection) {
       const velocity = columns.worldVelocity
-      particle.particleDirectionVariable[0] = velocity[offset]! / BEDROCK_MODEL_UNITS_PER_BLOCK
-      particle.particleDirectionVariable[1] = velocity[offset + 1]! / BEDROCK_MODEL_UNITS_PER_BLOCK
-      particle.particleDirectionVariable[2] = velocity[offset + 2]! / BEDROCK_MODEL_UNITS_PER_BLOCK
-      variables.particle_direction = particle.particleDirectionVariable
+      const values = particle.particleDirectionVariable
+      values[0] = velocity[offset]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+      values[1] = velocity[offset + 1]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+      values[2] = velocity[offset + 2]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+      variables.particle_direction = values
     }
   }
 
@@ -2352,7 +2311,7 @@ export class ParticleEffectInstance {
     updateParticleOrientation(this, particle)
   }
 
-  private updateRenderBatch(bundle = this.currentRenderer(), reuseUv = false) {
+  private updateRenderBatch(bundle = this.renderer, reuseUv = false) {
     if (this.pendingUvUpload) return
     if (this.stepping) return this.writeRenderBatch(bundle, reuseUv)
     // A texture upload or a camera redraw may run Molang outside advance().
@@ -2366,9 +2325,8 @@ export class ParticleEffectInstance {
   }
 
   private writeRenderBatch(bundle: RendererBundle | null, reuseUv: boolean) {
-    const texture = bundle?.texture ?? this.texture
-    if (!texture && !this.pendingUvUpload) return
-    const image = texture?.image as { width?: unknown; height?: unknown } | undefined
+    const image = bundle?.texture ?? this.renderer?.texture
+    if (!image && !this.pendingUvUpload) return
     const imageWidth = Math.max(1, number(image?.width, 1))
     const imageHeight = Math.max(1, number(image?.height, 1))
     const fullTexture =
@@ -2385,14 +2343,11 @@ export class ParticleEffectInstance {
         )
       return
     }
-    // Texture commits and initial effect playback can happen between scene
-    // graph updates. The instance matrix below is expressed in renderRoot
-    // space, so use the root's current world transform rather than relying on
-    // the host having refreshed it in the same tick.
-    this.renderRoot.updateWorldMatrix(true, false)
+    // The shader consumes world coordinates directly, including locator poses.
     let renderParticles: readonly ParticleState[] = this.arena.activeParticles
     if (this.requiresTransparencySort) {
-      const cameraPosition = this.camera?.getWorldPosition(this.tempCameraPosition)
+      const cameraPosition =
+        this.camera && this.tempCameraPosition.setFromMatrixPosition(worldMatrix(this.camera))
       if (cameraPosition) {
         renderParticles = this.renderOrder.sort(
           this.arena.activeParticles,
@@ -2402,12 +2357,9 @@ export class ParticleEffectInstance {
         )
       }
     }
-    this.rootInverse.copy(this.renderRoot.matrixWorld).invert()
-    this.renderRoot.getWorldQuaternion(this.rootQuaternion)
-    this.inverseRootQuaternion.copy(this.rootQuaternion).invert()
-    const matrixArray = bundle.mesh.instanceMatrix.array as Float32Array
-    const colorArray = bundle.instanceColor.array as Float32Array
-    const uvArray = bundle.instanceUv.array as Float32Array
+    if (renderParticles.length * BILLBOARD_STRIDE > bundle.data.length)
+      growBatch(bundle, this.arena.capacity)
+    const stream = bundle.data
     const columns = this.arena.columns
     const worldPositions = columns.worldPosition
     const worldQuaternions = columns.worldQuaternion
@@ -2430,115 +2382,27 @@ export class ParticleEffectInstance {
     }
     const uv = this.constantUvRect
     const uvConstantPerParticle = this.uvConstantPerParticle || reuseUv
-    const r = this.rootInverse.elements
-    const r0 = r[0]!,
-      r1 = r[1]!,
-      r2 = r[2]!,
-      r3 = r[3]!,
-      r4 = r[4]!,
-      r5 = r[5]!,
-      r6 = r[6]!,
-      r7 = r[7]!,
-      r8 = r[8]!,
-      r9 = r[9]!,
-      r10 = r[10]!,
-      r11 = r[11]!,
-      r12 = r[12]!,
-      r13 = r[13]!,
-      r14 = r[14]!,
-      r15 = r[15]!
-    const identityRoot =
-      r0 === 1 &&
-      r1 === 0 &&
-      r2 === 0 &&
-      r3 === 0 &&
-      r4 === 0 &&
-      r5 === 1 &&
-      r6 === 0 &&
-      r7 === 0 &&
-      r8 === 0 &&
-      r9 === 0 &&
-      r10 === 1 &&
-      r11 === 0 &&
-      r12 === 0 &&
-      r13 === 0 &&
-      r14 === 0 &&
-      r15 === 1
-    const iqx = this.inverseRootQuaternion.x
-    const iqy = this.inverseRootQuaternion.y
-    const iqz = this.inverseRootQuaternion.z
-    const iqw = this.inverseRootQuaternion.w
     const count = renderParticles.length
     for (let index = 0; index < count; index++) {
       const particle = renderParticles[index]!
       const slot = particle.slot
-      const offset = index * 4
+      const offset = index * BILLBOARD_STRIDE
       const slot2 = slot * 2
       const slot3 = slot * 3
       const slot4 = slot * 4
-      const wx = worldPositions[slot3]!
-      const wy = worldPositions[slot3 + 1]!
-      const wz = worldPositions[slot3 + 2]!
-      let px: number
-      let py: number
-      let pz: number
-      let qx = worldQuaternions[slot4]!
-      let qy = worldQuaternions[slot4 + 1]!
-      let qz = worldQuaternions[slot4 + 2]!
-      let qw = worldQuaternions[slot4 + 3]!
-      if (identityRoot) {
-        px = wx
-        py = wy
-        pz = wz
-      } else {
-        const invW = 1 / (r3 * wx + r7 * wy + r11 * wz + r15)
-        px = (r0 * wx + r4 * wy + r8 * wz + r12) * invW
-        py = (r1 * wx + r5 * wy + r9 * wz + r13) * invW
-        pz = (r2 * wx + r6 * wy + r10 * wz + r14) * invW
-        const bqx = qx
-        const bqy = qy
-        const bqz = qz
-        const bqw = qw
-        qx = iqx * bqw + iqw * bqx + iqy * bqz - iqz * bqy
-        qy = iqy * bqw + iqw * bqy + iqz * bqx - iqx * bqz
-        qz = iqz * bqw + iqw * bqz + iqx * bqy - iqy * bqx
-        qw = iqw * bqw - iqx * bqx - iqy * bqy - iqz * bqz
-      }
-      const sx = sizes[slot2]!
-      const sy = sizes[slot2 + 1]!
-      const x2 = qx + qx
-      const y2 = qy + qy
-      const z2 = qz + qz
-      const xx = qx * x2
-      const xy = qx * y2
-      const xz = qx * z2
-      const yy = qy * y2
-      const yz = qy * z2
-      const zz = qz * z2
-      const wx2 = qw * x2
-      const wy2 = qw * y2
-      const wz2 = qw * z2
-      const m = index * 16
-      matrixArray[m] = (1 - (yy + zz)) * sx
-      matrixArray[m + 1] = (xy + wz2) * sx
-      matrixArray[m + 2] = (xz - wy2) * sx
-      matrixArray[m + 3] = 0
-      matrixArray[m + 4] = (xy - wz2) * sy
-      matrixArray[m + 5] = (1 - (xx + zz)) * sy
-      matrixArray[m + 6] = (yz + wx2) * sy
-      matrixArray[m + 7] = 0
-      matrixArray[m + 8] = xz + wy2
-      matrixArray[m + 9] = yz - wx2
-      matrixArray[m + 10] = 1 - (xx + yy)
-      matrixArray[m + 11] = 0
-      matrixArray[m + 12] = px
-      matrixArray[m + 13] = py
-      matrixArray[m + 14] = pz
-      matrixArray[m + 15] = 1
-      colorArray[offset] = colors[slot4]!
-      colorArray[offset + 1] = colors[slot4 + 1]!
-      colorArray[offset + 2] = colors[slot4 + 2]!
-      colorArray[offset + 3] = colors[slot4 + 3]!
+      stream[offset + 0] = worldPositions[slot3 + 0]!
+      stream[offset + 1] = worldPositions[slot3 + 1]!
+      stream[offset + 2] = worldPositions[slot3 + 2]!
+      stream[offset + 3] = worldQuaternions[slot4 + 0]!
+      stream[offset + 4] = worldQuaternions[slot4 + 1]!
+      stream[offset + 5] = worldQuaternions[slot4 + 2]!
+      stream[offset + 6] = worldQuaternions[slot4 + 3]!
+      stream[offset + 7] = sizes[slot2]!
+      stream[offset + 8] = sizes[slot2 + 1]!
+      stream[offset + 9] = colors[slot4]!
+      stream[offset + 10] = colors[slot4 + 1]!
+      stream[offset + 11] = colors[slot4 + 2]!
+      stream[offset + 12] = colors[slot4 + 3]!
       if (constantUv) {
         uvXs[slot] = uv[0]!
         uvYs[slot] = uv[1]!
@@ -2548,19 +2412,12 @@ export class ParticleEffectInstance {
       } else if (!uvConstantPerParticle || uvReady[slot] === 0) {
         this.sampleParticleUv(particle, imageWidth, imageHeight, fullTexture)
       }
-      uvArray[offset] = uvXs[slot]!
-      uvArray[offset + 1] = uvYs[slot]!
-      uvArray[offset + 2] = uvWidths[slot]!
-      uvArray[offset + 3] = uvHeights[slot]!
+      stream[offset + 13] = uvXs[slot]!
+      stream[offset + 14] = uvYs[slot]!
+      stream[offset + 15] = uvWidths[slot]!
+      stream[offset + 16] = uvHeights[slot]!
     }
-    bundle.mesh.count = count
-    // The arena is packed and may release/reuse a slot between render ticks.
-    // Visibility must follow the committed active range as well as `count`, so
-    // a reset or swap-removal can never expose stale instance data for a frame.
-    bundle.mesh.visible = count > 0
-    bundle.mesh.instanceMatrix.needsUpdate = true
-    bundle.instanceColor.needsUpdate = true
-    bundle.instanceUv.needsUpdate = true
+    commitBatch(bundle, count)
   }
 
   private readonly renderOrder = new ParticleRenderOrder()
@@ -2600,7 +2457,7 @@ export class ParticleEffectInstance {
   ) {
     // Camera moves and texture loads can redraw a frame, and seeks can skip it.
     // Sample UV randomness by particle and age, independent of simulation draws.
-    const seed = Math.floor(particle.randomValues[0]! * 0x100000000)
+    const seed = Math.floor(this.arena.columns.randomValues[particle.slot * 4]! * 0x100000000)
     this.expressionRandom = this.uvRandom.reset(seed ^ Math.round(particle.age * 1e6))
     try {
       this.updateParticleUv(particle, imageWidth, imageHeight, fullTexture)
@@ -2765,7 +2622,7 @@ export class ParticleEffectInstance {
   onParticleRemoved?: (particle: ParticleInspection) => void
 
   private removeParticle(particle: ParticleState) {
-    this.onParticleRemoved?.(this.particles[particle.activeIndex]!)
+    this.onParticleRemoved?.(particle)
     this.arena.release(particle)
   }
 }

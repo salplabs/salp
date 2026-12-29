@@ -1,7 +1,9 @@
+import { rgba } from './fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
-import { DataTexture, DoubleSide, FrontSide, RGBAFormat, UnsignedByteType } from 'three'
+import { DoubleSide, FrontSide } from '@salpland/scene'
 import {
   advanceEntityMaterialTime,
+  entityTime,
   createEntityTextureMaterial,
   setEntityTextureLighting,
   setEntityTextureTraits,
@@ -13,8 +15,7 @@ import { ELEMENT_CUBE } from './core/types'
 
 function rgbaTexture(pixels: number[], width = 2, height = 2) {
   const data = new Uint8Array(pixels)
-  const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType)
-  texture.needsUpdate = true
+  const texture = rgba(width, height, data)
   return texture
 }
 
@@ -26,53 +27,49 @@ describe('createEntityTextureMaterial', () => {
     expect(material.transparent).toBe(false)
     expect(material.depthWrite).toBe(true)
     expect(material.side).toBe(DoubleSide)
-    expect(material.uniforms.ALPHABLEND.value).toBe(false)
-    expect(material.fragmentShader).toContain('if (!ALPHABLEND)')
-    expect(material.fragmentShader).toContain('if (color.a < 0.01) discard')
-
+    expect(Boolean(material.params[20]! & 128)).toBe(false)
+    expect(material.userData.entityBlendMode).toBe('cutout')
+    expect(material.textures[0]).toBe(texture)
     material.dispose()
-    texture.dispose()
   })
 
   it('draws material traits: one-sided culling, colour masks and a shared glint clock', () => {
     const texture = rgbaTexture([255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     const leather = createEntityTextureMaterial(texture, 'cutout', { colorMask: true, glint: true })
     const plain = createEntityTextureMaterial(texture, 'cutout', { doubleSided: false })
-    expect(leather.uniforms.COLORMASK.value).toBe(true)
-    expect(leather.uniforms.GLINT.value).toBe(true)
+    expect(Boolean(leather.params[20]! & 4)).toBe(true)
+    expect(Boolean(leather.params[20]! & 64)).toBe(true)
     expect(plain.side).toBe(FrontSide)
-    const before = plain.uniforms.TIME.value as number
+    const before = entityTime
     advanceEntityMaterialTime(0.5)
-    expect(leather.uniforms.TIME.value).toBeCloseTo(before + 0.5)
+    expect(entityTime).toBeCloseTo(before + 0.5)
     setEntityTextureTraits(plain, { emissive: true })
     expect(plain.side).toBe(DoubleSide)
-    expect(plain.uniforms.EMISSIVE.value).toBe(true)
+    expect(Boolean(plain.params[20]! & 8)).toBe(true)
     setEntityTextureTraits(leather)
-    expect(leather.uniforms.COLORMASK.value).toBe(false)
-    expect(leather.uniforms.GLINT.value).toBe(false)
+    expect(Boolean(leather.params[20]! & 4)).toBe(false)
+    expect(Boolean(leather.params[20]! & 64)).toBe(false)
     leather.dispose()
     plain.dispose()
-    texture.dispose()
   })
 
   it('lights as a render controller asks, and never shades an unshaded block face', () => {
     const texture = rgbaTexture([255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     const entity = createEntityTextureMaterial(texture, 'cutout')
     setEntityTextureLighting(entity, { ignore: false, multiplier: 0.5 })
-    expect(entity.uniforms.SHADE.value).toBe(true)
-    expect(entity.uniforms.LIGHTCOLOR.value).toMatchObject({ r: 0.5, g: 0.5, b: 0.5 })
+    expect(Boolean(entity.params[20]! & 1)).toBe(true)
+    expect(Array.from(entity.params.slice(4, 7))).toEqual([0.5, 0.5, 0.5])
     setEntityTextureLighting(entity, { ignore: true, multiplier: 0.5 })
-    expect(entity.uniforms.SHADE.value).toBe(false)
-    expect(entity.uniforms.LIGHTCOLOR.value).toMatchObject({ r: 1, g: 1, b: 1 })
+    expect(Boolean(entity.params[20]! & 1)).toBe(false)
+    expect(Array.from(entity.params.slice(4, 7))).toEqual([1, 1, 1])
     setEntityTextureLighting(entity, null)
-    expect(entity.uniforms.SHADE.value).toBe(true)
+    expect(Boolean(entity.params[20]! & 1)).toBe(true)
 
     const block = createEntityTextureMaterial(texture, 'cutout', { unshaded: true })
     setEntityTextureLighting(block, null)
-    expect(block.uniforms.SHADE.value).toBe(false)
+    expect(Boolean(block.params[20]! & 1)).toBe(false)
     entity.dispose()
     block.dispose()
-    texture.dispose()
   })
 
   it('creates blend materials without depth write', () => {
@@ -82,35 +79,33 @@ describe('createEntityTextureMaterial', () => {
     expect(material.transparent).toBe(true)
     expect(material.depthWrite).toBe(false)
     expect(material.side).toBe(DoubleSide)
-    expect(material.uniforms.ALPHABLEND.value).toBe(true)
-    expect(material.uniforms.map.value).toBe(texture)
+    expect(Boolean(material.params[20]! & 128)).toBe(true)
+    expect(material.textures[0]).toBe(texture)
     expect(material.map).toBe(texture)
 
     const next = rgbaTexture([0, 255, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     setEntityTextureMap(material, next)
     expect(material.map).toBe(next)
-    expect(material.uniforms.map.value).toBe(next)
+    expect(material.textures[0]).toBe(next)
     setEntityTextureTint(material, [0.25, 0.5, 0.75])
-    expect(material.uniforms.TINTCOLOR.value).toMatchObject({ r: 0.25, g: 0.5, b: 0.75 })
-    expect(material.uniforms.TINTNORMAL.value).toBe(true)
-    expect(material.uniforms.TINTCOLORABLE.value).toBe(true)
+    expect(Array.from(material.params.slice(8, 11))).toEqual([0.25, 0.5, 0.75])
+    expect(Boolean(material.params[20]! & 32)).toBe(true)
+    expect(Boolean(material.params[20]! & 16)).toBe(true)
 
     setEntityTextureTint(material, [0.75, 0.5, 0.25], { normal: false, colorable: true })
-    expect(material.uniforms.TINTNORMAL.value).toBe(false)
-    expect(material.uniforms.TINTCOLORABLE.value).toBe(true)
+    expect(Boolean(material.params[20]! & 32)).toBe(false)
+    expect(Boolean(material.params[20]! & 16)).toBe(true)
     setEntityTextureTint(material, null)
-    expect(material.uniforms.TINTNORMAL.value).toBe(false)
-    expect(material.uniforms.TINTCOLORABLE.value).toBe(false)
+    expect(Boolean(material.params[20]! & 32)).toBe(false)
+    expect(Boolean(material.params[20]! & 16)).toBe(false)
 
     material.dispose()
-    texture.dispose()
-    next.dispose()
   })
 })
 
 /** Whether one cube face covering the rectangle (texture pixels, V down) counts as translucent. */
 function faceHasTranslucency(
-  texture: DataTexture,
+  texture: ReturnType<typeof rgba>,
   left: number,
   top: number,
   right: number,
@@ -138,13 +133,11 @@ describe('elementHasTranslucency', () => {
     const texture = rgbaTexture([0, 0, 255, 128, 255, 0, 0, 255, 0, 0, 0, 0, 0, 255, 0, 255])
     expect(faceHasTranslucency(texture, 0, 0, 1, 1)).toBe(true)
     expect(faceHasTranslucency(texture, 1, 0, 2, 2)).toBe(false)
-    texture.dispose()
   })
 
   it('ignores fully opaque and fully transparent texels', () => {
     const texture = rgbaTexture([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255])
     expect(faceHasTranslucency(texture, 0, 0, 2, 2)).toBe(false)
-    texture.dispose()
   })
 
   it('preserves UV rectangle queries when the first mid-alpha texel follows empty rows', () => {
@@ -161,7 +154,6 @@ describe('elementHasTranslucency', () => {
     expect(faceHasTranslucency(texture, 1, 1, 2, 2)).toBe(true)
     expect(faceHasTranslucency(texture, 0, 2, 1, 3)).toBe(true)
     expect(faceHasTranslucency(texture, 2, 0, 4, 4)).toBe(false)
-    texture.dispose()
   })
 
   it('repaints a dirty rectangle to the index a fresh read builds', () => {
@@ -188,6 +180,5 @@ describe('elementHasTranslucency', () => {
       )
       expect(result.changed).toBe(String(before ?? '') !== String(pixels?.translucency ?? ''))
     }
-    texture.dispose()
   })
 })

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { Model } from '@salpland/model-viewer/three'
+import { Model } from '@salpland/model-viewer/scene'
 import { renderAgentModel } from './agentModelPreview'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 
@@ -17,6 +17,7 @@ it('samples canonical animation poses in an isolated model and releases its owne
   const dispose = vi.spyOn(Model.prototype, 'dispose')
   const positions: number[] = []
   vi.mocked(renderAgentFrames).mockImplementationOnce(async input => {
+    if (!input.root) throw new Error('Expected a model scene')
     for (const frame of input.frames) {
       await input.beforeFrame(frame.time, {} as never)
       const bone = input.root.getObjectByName('#pivot.root') ?? input.root.getObjectByName('root')
@@ -60,6 +61,7 @@ it('does not approximate random or implicit-variable animations and still releas
 it('resolves a legacy parent another file defines, as thumbnails and Model Studio do', async () => {
   const bones: string[] = []
   vi.mocked(renderAgentFrames).mockImplementationOnce(async input => {
+    if (!input.root) throw new Error('Expected a model scene')
     for (const name of ['body', 'wool'])
       if (input.root.getObjectByName(`#pivot.${name}`) ?? input.root.getObjectByName(name))
         bones.push(name)

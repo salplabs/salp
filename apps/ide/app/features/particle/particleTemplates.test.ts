@@ -1,6 +1,6 @@
 import Ajv2020 from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import { jsoncNodeValue } from '@salpland/json-source'
 import templates from '../../../../../crates/bedrock/bedrock_data/studio/particle/templates.json'
 import templatesSchema from '../../../../../crates/bedrock/bedrock_data/studio/particle/schemas/templates.schema.json'
@@ -9,7 +9,7 @@ import {
   applyParticleEffectEdit
 } from '@salpland/editor-particle'
 import { parseParticleDocument } from '@salpland/particle-renderer/core'
-import { Group } from 'three'
+import { Group } from '@salpland/scene'
 import { createParticleStageRun } from './runtime/particleStageScene'
 import {
   PARTICLE_MATERIALS,

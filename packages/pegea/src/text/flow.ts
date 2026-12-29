@@ -1,32 +1,37 @@
 /**
  * How a piece of text moves a language's lexer from one state to another, for every state it
- * could start in. Up to eight states, three bits each, packed into one integer.
+ * could start in. Nine base-nine digits fit one small integer (9⁹ < 2²⁹).
  *
  * Composing the flows of two neighbours gives the flow of both, so a text tree can answer
  * "which state is the lexer in at this position?" without lexing what comes before it.
  */
 export type Flow = number
 
-const STATES = 8
+export const STATES = 9
 
 /** Text that leaves every state as it was. */
-export const UNCHANGED: Flow = packFlow([0, 1, 2, 3, 4, 5, 6, 7])
+export const UNCHANGED: Flow = packFlow([])
 
 export function packFlow(ends: ArrayLike<number>): Flow {
   let flow = 0
-  for (let state = 0; state < STATES; state++) flow |= (ends[state] ?? state) << (state * 3)
+  for (let state = STATES - 1; state >= 0; state--) flow = flow * STATES + (ends[state] ?? state)
   return flow
 }
 
+// A tree edit composes these digits at every level. Compute the divisors only once.
+const places = Array.from({ length: STATES }, (_, i) => STATES ** i)
+
 export function stateAfter(flow: Flow, state: number): number {
-  return (flow >> (state * 3)) & 7
+  return ((flow / places[state]!) | 0) % STATES
 }
 
 export function composeFlow(first: Flow, second: Flow): Flow {
   if (second === UNCHANGED) return first
   if (first === UNCHANGED) return second
   let flow = 0
-  for (let shift = 0; shift < STATES * 3; shift += 3)
-    flow |= ((second >> (((first >> shift) & 7) * 3)) & 7) << shift
+  for (let place = 1; place < STATES ** STATES; place *= STATES) {
+    flow += place * stateAfter(second, first % STATES)
+    first = (first / STATES) | 0
+  }
   return flow
 }

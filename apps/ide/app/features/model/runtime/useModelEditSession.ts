@@ -1,22 +1,17 @@
+import { geometryDraft, plainGeometry, type FieldChange } from './geometryDraft'
 import type { Accessor, Signal } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
 import { onCleanup as onScopeDispose, createSignal as ref, createEffect } from '@solidjs/signals'
 import {
-  animationEditorDataPath,
-  cloneAnimationDocument,
-  cloneGeometryDocument,
   parseAnimationDocument,
   parseGeometryDocument,
-  serializeAnimationEditorData,
-  serializeGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
 } from '@salpland/editor-model'
 import type { GeometryChange } from '@salpland/model-viewer/editor'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
-import { jsonEquals } from '@salpland/json-source/jsonEquals'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { readAnimationEditorData } from '../animationEditorData'
 import {
@@ -150,9 +145,13 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   let geometryAssetRequest = 0
   let phase: ModelEditSessionPhase = 'active'
   let publishTimer: ReturnType<typeof setTimeout> | null = null
+  let draft: ReturnType<typeof geometryDraft> | null = null
+  function install(geometry: GeometryDocument | null) {
+    draft = geometry ? geometryDraft(geometry) : null
+    document[1](draft?.view ?? null)
+  }
   let gesture: {
     before: ModelResourceState
-    source: string
     label: string
     published: boolean
   } | null = null
@@ -171,10 +170,11 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     captureOptions: Parameters<typeof capture.captureResourceState>[0] = {}
   ) {
     return capture.captureResourceState({
-      ...(acceptedState?.geometrySourceSnapshot != null
+      geometryDocument: draft?.base,
+      ...(acceptedState
         ? {
-            geometrySourceSnapshot: acceptedState.geometrySourceSnapshot,
-            animationDirty: acceptedState.animationDirty
+            animationDirty: acceptedState.animationDirty,
+            animationDocument: acceptedState.animation
           }
         : {}),
       ...captureOptions
@@ -240,23 +240,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       // to the current canonical model, even when its value never republished.
       const acceptedSource =
         mayHavePublished &&
-        (
-          [
-            [state.geometryPath, state.geometrySourceSnapshot, current.geometrySourceSnapshot],
-            [state.animationPath, state.animationSourceSnapshot, current.animationSourceSnapshot],
-            [
-              state.animationPath ? animationEditorDataPath(state.animationPath) : null,
-              serializeAnimationEditorData(state.animation) ?? '',
-              serializeAnimationEditorData(current.animation) ?? ''
-            ]
-          ] as const
-        ).some(
-          ([path, source, previous]) =>
-            path &&
-            source !== null &&
-            source !== previous &&
-            resource.sourceDocument(path)?.snapshot().source === source
-        )
+        state.geometry === current.geometry &&
+        state.animation === current.animation
       if (!acceptedSource) restoreResourceState(current)
     }
     return task
@@ -279,67 +264,56 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     return true
   }
 
-  function commitTransition(before: ModelResourceState, after: ModelResourceState, label: string) {
-    return submit(after, resource => commitModelResourceTransition(resource, before, after, label))
+  function commitTransition(
+    before: ModelResourceState,
+    after: ModelResourceState,
+    label: string,
+    fields: FieldChange[] = []
+  ) {
+    return submit(after, resource =>
+      commitModelResourceTransition(resource, before, after, label, fields)
+    )
   }
-
   function beginGesture(label = 'Edit model') {
-    const documentValue1 = document[0]()
-    if (phase !== 'active' || gesture || !documentValue1) return
+    if (phase !== 'active' || gesture || !draft) return
     const before = captureResourceState()
-    if (before)
-      gesture = {
-        before,
-        source: serializeGeometryDocument(documentValue1),
-        label,
-        published: false
-      }
+    if (before) gesture = { before, label, published: false }
   }
-
   function finishGesture(label?: string) {
     const current = gesture
     gesture = null
-    const documentValue2 = document[0]()
-    if (!current || !documentValue2) return
-    if (current.source === serializeGeometryDocument(documentValue2)) {
+    if (!current || !draft) return false
+    const fields = draft.finish()
+    if (!fields.length) {
       if (current.published)
         trackPreviewPublication(current.before, options.modelResource()?.dirty.value ?? false)
-      return
+      return false
     }
-    const after = captureResourceState({
-      geometrySourceSnapshot: serializeGeometryDocument(documentValue2)
-    })
-    if (after) void commitTransition(current.before, after, label ?? current.label)
+    const after = captureResourceState()
+    if (after) void commitTransition(current.before, after, label ?? current.label, fields)
+    return true
   }
-
   function hasPendingEdits() {
-    const documentValue3 = document[0]()
-    return Boolean(
-      gesture && documentValue3 && gesture.source !== serializeGeometryDocument(documentValue3)
-    )
+    return !!(gesture && draft?.changes().length)
   }
-
   function publishPreview() {
     cancelDeferredPublish()
-    const documentValue4 = document[0]()
-    if (phase !== 'active' || !hasPendingEdits() || !documentValue4) return
-    const state = captureResourceState({
-      geometrySourceSnapshot: serializeGeometryDocument(documentValue4)
-    })
-    // Source overlays are live during a held gesture; its single history entry
-    // is accepted on pointer-up or at an explicit save/undo boundary.
-    if (state) {
-      gesture!.published = true
-      trackPreviewPublication(state, true)
-    }
+    if (phase !== 'active' || !gesture || !draft) return
+    if (!draft.changes().length) return
+    gesture.published = true
+    trackPreviewPublication(gesture.before, true, plainGeometry(draft.view))
     status[1]('Unsaved model changes')
   }
 
-  function trackPreviewPublication(state: ModelResourceState, dirty: boolean) {
+  function trackPreviewPublication(
+    state: ModelResourceState,
+    dirty: boolean,
+    geometry?: GeometryDocument
+  ) {
     const resource = options.modelResource()
     if (!resource) return
     const sequence = ++publicationSequence
-    const task = resource.publish(state, dirty)
+    const task = resource.publish(state, dirty, geometry)
     pendingTasks.add(task)
     void task.then(
       () => {
@@ -368,23 +342,14 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   }
 
   function mutate(action: () => void, label = 'Edit model', change?: () => GeometryChange | null) {
-    const documentValue5 = document[0]()
-    if (phase !== 'active' || !documentValue5) return
-    if (gesture) {
-      action()
-      document[1](documentValue5)
-      options.applyPreviewChange(change?.() ?? null)
-      return
-    }
-    const beforeSource = serializeGeometryDocument(documentValue5)
-    const before = captureResourceState()
+    if (phase !== 'active' || !draft) return
+    const standalone = !gesture
+    if (standalone) beginGesture(label)
     action()
-    const afterSource = serializeGeometryDocument(documentValue5)
-    if (beforeSource === afterSource) return
-    document[1](documentValue5)
+    if (standalone && !finishGesture()) return
+    document[1](draft.view)
     options.applyPreviewChange(change?.() ?? null)
-    const after = captureResourceState({ geometrySourceSnapshot: afterSource })
-    if (before && after) void commitTransition(before, after, label)
+    if (!standalone) return
     status[1]('Unsaved model changes')
   }
 
@@ -404,7 +369,11 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     const request = documentLoadRequest
     endGesture()
     await flush()
-    if (phase !== 'active' || resource !== modelResourceValue6 || request !== documentLoadRequest)
+    if (
+      phase !== 'active' ||
+      resource !== options.modelResource() ||
+      request !== documentLoadRequest
+    )
       return
     options.animationDocument[1](next)
     options.activeAnimationPath[1](path)
@@ -470,7 +439,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (phase !== 'active' || !resource || resource !== modelResourceValue7) return
     if (!(await resource[direction]())) return
     if (phase !== 'active' || resource !== modelResourceValue7) return
-    const state = resource.value.value
+    const state = resource.snapshot().value
     if (state) restoreResourceState(state)
     options.persistViewState()
     options.emitState()
@@ -481,6 +450,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     // The workbench has already saved or discarded. Stop deferred publication
     // before teardown so the discarded local projection cannot be revived.
     options.persistViewState()
+    if (gesture) install(gesture.before.geometry)
     phase = assertModelEditPhase(phase, 'closing', 'before-close')
     cancelDeferredPublish()
     gesture = null
@@ -562,11 +532,11 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   )
 
   function restoreResourceState(state: ModelResourceState) {
-    document[1](state.geometry ? cloneGeometryDocument(state.geometry) : null)
+    install(state.geometry)
     activeGeometryPath[1](state.geometryPath)
     options.lockedElements[1]({ ...state.locks })
     options.restoreSelection(state.selection)
-    const animation = state.animation ? cloneAnimationDocument(state.animation) : null
+    const animation = state.animation
     options.animationDocument[1](animation)
     options.activeAnimationPath[1](state.animationPath)
     const animationIds = animation ? Object.keys(animation.animations) : []
@@ -596,13 +566,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         // overwrite the queued local edit before the matching acknowledgement.
         if (pendingStates.size) return
         const documentValue12 = document[0]()
-        const geometrySourceMatches = documentValue12
-          ? jsonEquals(documentValue12, state.geometry)
-          : false
-        const animationDocumentValue13 = options.animationDocument[0]()
-        const animationSourceMatches = animationDocumentValue13
-          ? jsonEquals(animationDocumentValue13, state.animation)
-          : state.animation === null
+        const geometrySourceMatches = draft?.base === state.geometry
+        const animationSourceMatches = options.animationDocument[0]() === state.animation
         const lockKeys = new Set([
           ...Object.keys(options.lockedElements[0]()),
           ...Object.keys(state.locks)
@@ -793,7 +758,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
         // before switching tabs.
         restoreResourceState(existingState)
       } else {
-        document[1](next)
+        install(next)
         options.seedSelectionFromGeometry(
           geometryIndexOf(next, untrack(selectedSeedGeometryId[0])),
           next.geometries.length
@@ -948,7 +913,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       activeGeometryPath[1](entry.geometryPath)
       options.texturePaths[1]([...entry.texturePaths])
       options.texturePath[1](entry.texturePaths[0] ?? null)
-      document[1](next)
+      install(next)
       options.seedSelectionFromGeometry(geometryIndexOf(next, geometryId), next.geometries.length)
       const nextState = captureResourceState({
         geometrySourceSnapshot: text,

@@ -1060,6 +1060,7 @@ impl ExtensionFiles {
         let mut suffixes: Vec<String> = manifests
             .inspect(|manifest| loaders.add(manifest))
             .flat_map(|manifest| &manifest.contributes.languages)
+            .filter(|language| language.path.is_some())
             .flat_map(|language| &language.extensions)
             .map(|suffix| suffix.to_ascii_lowercase())
             .collect();
@@ -1169,9 +1170,9 @@ impl CapturedExtensionManifest {
         let manifest = self.manifest.iter();
         manifest
             .flat_map(|manifest| &manifest.contributes.languages)
-            .map(|language| {
-                let path = root.join(language.path.trim_start_matches("./"));
-                (language, path)
+            .filter_map(|language| {
+                let path = root.join(language.path.as_deref()?.trim_start_matches("./"));
+                Some((language, path))
             })
             .collect()
     }

@@ -3,28 +3,21 @@
  * page says where each one stands and how finished it is; this draws that moment.
  */
 import {
-  BufferAttribute,
-  BufferGeometry,
-  DataTexture,
-  DataUtils,
-  HalfFloatType,
+  Color,
   Group,
-  LinearFilter,
-  type Material,
   MathUtils,
-  Mesh,
+  Matrix4,
   type Object3D,
   PerspectiveCamera,
-  Points,
-  PointsMaterial,
-  Scene,
-  Sprite,
-  SpriteMaterial,
-  Vector2,
-  Vector3,
-  WebGLRenderer
-} from 'three'
-import { Model } from '@salpland/model-viewer/three'
+  Vector3
+} from '@salpland/scene'
+import { Model, EntityDrawList, RigidMesh } from '@salpland/model-viewer/scene'
+import { openEntity, type EntityDraw } from '@salpland/pyrosome/entity'
+import {
+  BILLBOARD_STRIDE,
+  type BillboardDraw,
+  type BillboardSurface
+} from '@salpland/pyrosome/billboards'
 import type { StageEffect } from './effect'
 import type { Tracks } from './schema'
 import { valueAt } from './tracks'
@@ -84,227 +77,176 @@ export type Placement<Name extends string = string> = {
 
 const VIEW_HEIGHT = 100
 const FIELD_OF_VIEW = 24
-/** Makes a spark exactly one model pixel wide; three ignores the field of view for points. */
-const POINT_SCALE = 1 / Math.tan(MathUtils.degToRad(FIELD_OF_VIEW / 2))
 const SPARKS = 26
 /** Width of a glowing part's light, in model units. */
 const GLOW_SIZE = 26
-const CLAY = [122, 124, 132, 255]
-
 const smooth = (value: number) => value * value * (3 - 2 * value)
-
-async function readTexture(url: string): Promise<ImageData> {
-  const image = new Image()
-  image.src = url
-  await image.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = image.width
-  canvas.height = image.height
-  const context = canvas.getContext('2d')!
-  context.drawImage(image, 0, 0)
-  return context.getImageData(0, 0, image.width, image.height)
+const WHITE = { width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) }
+const updatePose = (part: Object3D) => {
+  if (part instanceof RigidMesh) part.updatePose()
 }
 
-/** Repaints a model from grey clay to its finished texture, part by part. */
-async function createPainter(model: Model, url: string) {
-  const finished = await readTexture(url)
-  const image = new ImageData(finished.width, finished.height)
-  const texels: number[] = []
-  for (let at = 0; at < finished.data.length; at += 4) if (finished.data[at + 3]) texels.push(at)
-  let shown = -1
-  return (amount: number) => {
-    const count = Math.round(amount * texels.length)
-    if (count === shown) return
-    shown = count
-    for (const [order, at] of texels.entries())
-      image.data.set(order < count ? finished.data.subarray(at, at + 4) : CLAY, at)
-    model.setTextureImage(image)
+class StageBody extends Model {
+  /** Painting reveals nonempty texels in scanline order. Keep only the
+   * offsets so scrolling changes one uniform and never uploads pixels. */
+  paintOrder() {
+    const image = this.texture!.image as HTMLImageElement
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const { data } = context.getImageData(0, 0, image.width, image.height)
+    let count = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i]) count++
+    const offsets = data.length <= 262144 ? new Uint16Array(count) : new Uint32Array(count)
+    count = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i]) offsets[count++] = i >>> 2
+    return offsets
   }
 }
 
-/** Added before the last brace of a shader's `main`. */
-const append = (shader: string, code: string) => {
-  const end = shader.lastIndexOf('}')
-  return `${shader.slice(0, end)}${code}\n${shader.slice(end)}`
-}
-
-/** Lets the water on the page show through what is below the surface, more with every unit. */
-function sink(material: Material, waterline: number) {
-  material.onBeforeCompile = shader => {
-    shader.uniforms.waterline = { value: waterline }
-    shader.vertexShader = `uniform float waterline;\nvarying float depth;\n${append(
-      shader.vertexShader,
-      'depth = waterline - transformed.y;'
-    )}`
-    // The canvas has premultiplied colours, so this fades both colour and coverage.
-    shader.fragmentShader = `varying float depth;\n${append(
-      shader.fragmentShader,
-      'if (depth > 0.0) gl_FragColor *= mix(0.6, 0.3, min(1.0, depth / 24.0));'
-    )}`
+/** Camera looks down -Z. Spark positions are transformed from their parent
+ * once. The shared billboard pass handles expansion and scene depth. */
+function createLight(parent: Object3D, y: number, color: string, sparks: boolean) {
+  const values = new Float32Array((sparks ? SPARKS : 1) * BILLBOARD_STRIDE)
+  const glow = new Float32Array(BILLBOARD_STRIDE)
+  const tint = new Color(color).convertLinearToSRGB()
+  glow.set([0, 0, 0, 0, 0, 0, 1, 1, 1, tint.r, tint.g, tint.b, 1, 0, 0, 1, 1])
+  const seeds = new Float32Array(sparks ? SPARKS * 5 : 0)
+  for (let i = 0; i < seeds.length; i += 5) {
+    seeds[i] = Math.random() * Math.PI * 2
+    seeds[i + 1] = 2 + Math.random() * 8
+    seeds[i + 2] = 8 + Math.random() * 14
+    seeds[i + 3] = 1.4 + Math.random() * 1.8
+    seeds[i + 4] = Math.random() * 3
   }
-}
-
-/**
- * A soft light in one fixed colour. Only its opacity changes, in full precision,
- * and a little grain hides the steps an 8-bit screen would show in the dark.
- */
-function createGlow(color: string) {
-  const size = 64
-  // Half floats, because phones cannot smooth full ones and would draw a black square.
-  const texels = new Uint16Array(size * size * 4).fill(DataUtils.toHalfFloat(1))
-  for (let index = 0; index < size * size; index++) {
-    const x = (index % size) - (size - 1) / 2
-    const y = Math.floor(index / size) - (size - 1) / 2
-    const light = 0.36 * Math.max(0, 1 - Math.hypot(x, y) / (size / 2 - 1)) ** 2
-    texels[index * 4 + 3] = DataUtils.toHalfFloat(light)
-  }
-  const map = new DataTexture(texels, size, size, undefined, HalfFloatType)
-  map.magFilter = map.minFilter = LinearFilter
-  map.needsUpdate = true
-  const material = new SpriteMaterial({
-    map,
-    color,
-    transparent: true,
-    depthWrite: false,
-    depthTest: false
-  })
-  material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `#include <opaque_fragment>
-      float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      gl_FragColor.a = max(0.0, gl_FragColor.a + grain * min(gl_FragColor.a, 0.012));`
-    )
-  }
-  return material
-}
-
-/** A flame's glow and the sparks above it. Each spark's place follows from the time alone. */
-function createSparks(parent: Object3D) {
-  const seeds = Array.from({ length: SPARKS }, () => ({
-    angle: Math.random() * Math.PI * 2,
-    reach: 2 + Math.random() * 8,
-    rise: 8 + Math.random() * 14,
-    life: 1.4 + Math.random() * 1.8,
-    offset: Math.random() * 3
-  }))
-  const places = new BufferAttribute(new Float32Array(SPARKS * 3), 3)
-  const colors = new BufferAttribute(new Float32Array(SPARKS * 4), 4)
-  const points = new Points(
-    new BufferGeometry().setAttribute('position', places).setAttribute('color', colors),
-    new PointsMaterial({ vertexColors: true, transparent: true, depthWrite: false })
-  )
-  points.frustumCulled = false
-
-  const glow = new Sprite(createGlow('#ff8a2a'))
-  glow.renderOrder = -1
-  glow.position.y = 3
-  parent.add(points, glow)
-
-  return (time: number, amount: number, share: number) => {
-    points.visible = glow.visible = amount > 0
-    glow.scale.setScalar(Math.max(0.01, amount * (52 + Math.sin(time * 7) + Math.sin(time * 11))))
-    // Points are sized by the canvas, which may show only a share of the screen.
-    points.material.size = (parent.getWorldScale(new Vector3()).x * POINT_SCALE) / share
-    for (const [index, seed] of seeds.entries()) {
-      const age = ((time + seed.offset) % seed.life) / seed.life
-      places.setXYZ(
-        index,
-        Math.cos(seed.angle + age) * seed.reach * age,
-        4 + seed.rise * age,
-        Math.sin(seed.angle + age) * seed.reach * age
-      )
-      const strength = index / SPARKS < amount ? (1 - age) * Math.min(1, age * 8) : 0
-      colors.setXYZW(index, 1, 0.78 - age * 0.45, 0.36 - age * 0.3, strength)
+  const point = new Vector3()
+  let halo: BillboardDraw | undefined, points: BillboardDraw | undefined
+  return (
+    surface: BillboardSurface,
+    clip: Float32Array<ArrayBuffer>,
+    time: number,
+    amount: number
+  ) => {
+    if (amount <= 0) return
+    const m = parent.matrixWorld
+    const scale = point.setFromMatrixColumn(m, 0).length()
+    point.set(0, y, 0).applyMatrix4(m).toArray(glow, 0)
+    glow[7] = glow[8] =
+      scale * amount * (sparks ? 52 + Math.sin(time * 7) + Math.sin(time * 11) : GLOW_SIZE) * 0.5
+    halo ??= surface.batch(WHITE, 1, 'glow')
+    halo.draw(clip, glow, 1)
+    if (!sparks) return
+    const n = Math.min(SPARKS, Math.ceil(amount * SPARKS))
+    for (let i = 0; i < n; i++) {
+      const j = i * 5,
+        k = i * BILLBOARD_STRIDE
+      const age = ((time + seeds[j + 4]!) % seeds[j + 3]!) / seeds[j + 3]!
+      const angle = seeds[j]! + age,
+        r = seeds[j + 1]! * age
+      point
+        .set(Math.cos(angle) * r, 4 + seeds[j + 2]! * age, Math.sin(angle) * r)
+        .applyMatrix4(m)
+        .toArray(values, k)
+      values[k + 6] = 1
+      values[k + 7] = values[k + 8] = scale * 0.5
+      values[k + 9] = 1
+      values[k + 10] = 1.055 * (0.78 - age * 0.45) ** (1 / 2.4) - 0.055
+      values[k + 11] = 1.055 * (0.36 - age * 0.3) ** (1 / 2.4) - 0.055
+      values[k + 12] = (1 - age) * Math.min(1, age * 8)
     }
-    places.needsUpdate = true
-    colors.needsUpdate = true
+    points ??= surface.batch(WHITE, SPARKS, 'blend')
+    points.draw(clip, values, n)
   }
 }
 
 async function createMob(source: StageModel) {
   const { clip, texture, anchor, glow, apart: distance } = source
   const geometry = source.geometry as Geometry
-  const model = new Model(geometry, texture)
+  const model = new StageBody(geometry, texture, undefined, 'off')
   await model.create()
   if (clip) {
     model.animator.addAnimation('clip', clip as never)
     model.animator.play('clip')
   }
   model.getGroup().position.y = -anchor
-  if (source.waterline !== undefined)
-    model.getGroup().traverse(part => {
-      if (part instanceof Mesh)
-        for (const material of [part.material].flat()) sink(material, source.waterline!)
-    })
+  const list = new EntityDrawList()
+  list.waterline = source.waterline
   const body = new Group()
   body.rotation.order = 'ZXY'
   body.add(model.getGroup())
 
   const bones = model.getBoneMap()
-  const paint = source.paintable ? await createPainter(model, texture) : undefined
+  const paint = source.paintable ? model.paintOrder() : null
   const candle = bones.get('tall')
-  const burn = candle && createSparks(candle)
-  const shine = glow && new Sprite(createGlow(glow.color))
-  if (shine) {
-    const bone = bones.get(glow.bone)
-    if (!bone) throw new Error(`The model has no bone ${glow.bone}`)
-    shine.renderOrder = -1
-    shine.position.y = glow.y
-    bone.add(shine)
-  }
-  // Loaded only where it is used, so scenes without an effect stay as light as before.
+  const flame = bones.get('flame')
+  const burn = candle && createLight(candle, 3, '#ff8a2a', true)
+  const shine = glow && createLight(bones.get(glow.bone)!, glow.y, glow.color, false)
   const effect =
     source.effect && (await (await import('./effect')).createEffect(source.effect, bones))
+  const parts = Object.entries(source.parts ?? {}).map(([name, track]) => ({
+    part: bones.get(name)!,
+    track
+  }))
   // Unbuilt parts hang away from the body, each in the direction it belongs.
   const first = geometry.bones?.[0]?.name
-  const scatter = [...bones].map(([bone, { position }]) => {
+  const scatter = [...bones].map(([bone, part]) => {
+    const { position } = part
     const parent = geometry.bones?.find(({ name }) => name === bone)?.parent
-    if (distance && bone === first) return [bone, new Vector3()] as const
+    if (distance && bone === first) return [part, new Vector3()] as const
     if (distance) {
       // A part without a parent belongs to the first one.
       const joint = parent ? position : position.clone().sub(bones.get(first!)!.position)
-      return [bone, joint.clone().setLength(distance)] as const
+      return [part, joint.clone().setLength(distance)] as const
     }
-    if (!parent) return [bone, new Vector3(0, 6, 0)] as const
-    return [bone, new Vector3(position.x * 0.8, -7, position.z * 0.45)] as const
+    if (!parent) return [part, new Vector3(0, 6, 0)] as const
+    return [part, new Vector3(position.x * 0.8, -7, position.z * 0.45)] as const
   })
-  let time = 0
+  let time = 0,
+    lit = 1
 
   return {
     body,
     effect,
-    pose(placement: Placement, delta: number, aspect: number, share: number) {
+    at: 0,
+    collect(camera: PerspectiveCamera) {
+      body.updateMatrixWorld(true)
+      body.traverseVisible(updatePose)
+      return list.collect(body, camera)
+    },
+    light(surface: BillboardSurface, clip: Float32Array<ArrayBuffer>) {
+      shine?.(surface, clip, time, lit)
+      burn?.(surface, clip, time, lit)
+    },
+    pose(placement: Placement, delta: number, aspect: number, lag: number) {
       time += delta
       if (placement.time === undefined) model.tick(delta * placement.alive)
       else model.animator.seek('clip', placement.time)
       const apart = 1 - smooth(placement.built ?? 1)
       if (apart > 0)
-        for (const [bone, away] of scatter) bones.get(bone)?.position.addScaledVector(away, apart)
-      for (const [bone, track] of Object.entries(source.parts ?? {})) {
-        const part = bones.get(bone)
-        if (!part) throw new Error(`The model has no bone ${bone}`)
-        // All parts share one mesh, so a missing one is only too small to see.
+        for (let i = 0; i < scatter.length; i++) {
+          const pair = scatter[i]!
+          pair[0].position.addScaledVector(pair[1], apart)
+        }
+      for (let i = 0; i < parts.length; i++) {
+        const { part, track } = parts[i]!
         part.scale.setScalar(Math.max(0.0001, valueAt(track, placement.at ?? 0)))
       }
-      paint?.(placement.painted ?? 1)
+      if (paint) list.paintedTexels = paint[Math.round((placement.painted ?? 1) * paint.length)]
       source.pose?.(bones, placement)
       const scale = placement.unit * VIEW_HEIGHT
       body.scale.setScalar(scale)
       body.position.set(
         (placement.x - 0.5) * VIEW_HEIGHT * aspect,
-        (0.5 - placement.y) * VIEW_HEIGHT,
+        (0.5 - placement.y - lag) * VIEW_HEIGHT,
         0
       )
       body.rotation.set(placement.tilt, placement.turn, placement.roll ?? 0)
-      if (shine) shine.scale.setScalar(Math.max(0.01, (placement.lit ?? 1) * GLOW_SIZE))
-      if (burn) {
-        const lit = placement.lit ?? 1
-        const flame = bones.get('flame')!
-        // The flame is a flat plane, so it always turns to the viewer.
+      lit = placement.lit ?? 1
+      if (burn && flame) {
         flame.rotation.y = -placement.turn
         flame.scale.setScalar(Math.max(0.001, Math.min(1, lit * 2)))
-        burn(time, lit, share)
       }
     }
   }
@@ -322,64 +264,84 @@ export async function createMobStage<Name extends string>(
   canvas: HTMLCanvasElement,
   models: Readonly<Record<Name, StageModel>>
 ) {
-  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true })
-  const scene = new Scene()
   const camera = new PerspectiveCamera(FIELD_OF_VIEW, 1, 1, 2000)
   camera.position.z = VIEW_HEIGHT / (2 * Math.tan(MathUtils.degToRad(FIELD_OF_VIEW / 2)))
-
-  const mobs = new Map(
-    await Promise.all(
-      Object.entries<StageModel>(models).map(
-        async ([name, model]) => [name, await createMob(model)] as const
-      )
-    )
+  camera.updateMatrixWorld()
+  const entries = Object.entries<StageModel>(models)
+  const sprites = entries.some(
+    ([, m]) => m.effect || m.glow || (m.geometry as Geometry).bones?.some(b => b.name === 'tall')
   )
-  for (const { body } of mobs.values()) scene.add(body)
-
-  // Phones run out of graphics memory and then stop painting the page itself, so
-  // a canvas only holds full-size buffers while it is on screen.
-  const size = new Vector2()
-  const fit = (width: number, height: number) => {
-    // Zooming or moving the window to another screen changes the ratio.
-    const ratio = Math.min(2, devicePixelRatio || 1)
-    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio)
-    renderer.getSize(size)
-    if (size.x !== width || size.y !== height) renderer.setSize(width, height, false)
-  }
-  /** Where the canvas seems to be on screen, which decides the angle its mobs are seen from. */
+  let lost = false
+  const [renderer, bodies] = await Promise.all([
+    openEntity(
+      canvas,
+      true,
+      () => {
+        lost = true
+        delete canvas.dataset.drawn
+      },
+      true,
+      sprites
+    ),
+    Promise.all(entries.map(async ([name, model]) => [name, await createMob(model)] as const))
+  ])
+  const mobs = new Map(bodies)
+  const active: Awaited<ReturnType<typeof createMob>>[] = []
+  const list: EntityDraw[] = []
+  const clip = new Float32Array(16)
+  const matrix = new Matrix4()
+  let elapsed = 0
   let seen: number | undefined
   const rest = () => {
-    fit(1, 1)
+    if (seen !== undefined || canvas.width !== 1 || canvas.height !== 1) {
+      canvas.width = canvas.height = 1
+      if (!lost) renderer.draw([])
+    }
     seen = undefined
   }
   rest()
-  // Shaders and textures load now instead of in the middle of a scroll.
-  renderer.render(scene, camera)
-
+  function after(surface: BillboardSurface) {
+    surface.begin()
+    for (let i = 0; i < active.length; i++) active[i]!.light(surface, clip)
+    surface.end()
+    for (let i = 0; i < active.length; i++) {
+      const mob = active[i]!
+      mob.effect?.(surface, camera, mob.body, mob.at, elapsed)
+    }
+  }
   const draw = (
     placements: Placement<Name>[],
     delta: number,
     bounds: DOMRect,
     { width, height }: Viewport
   ) => {
-    fit(canvas.clientWidth, canvas.clientHeight)
-    for (const { body } of mobs.values()) body.visible = false
-    camera.aspect = width / height
-    // Phones scroll more often than they let a page draw. The angle glides to hide
-    // those steps; the mob itself stays exactly where the page has it.
+    if (lost || !width || !height || !bounds.width || !bounds.height) return
+    const ratio = Math.min(2, devicePixelRatio || 1)
+    const w = Math.max(1, Math.floor(canvas.clientWidth * ratio)),
+      h = Math.max(1, Math.floor(canvas.clientHeight * ratio))
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
     seen = MathUtils.damp(seen ?? bounds.top, bounds.top, 10, delta)
     const lag = (seen - bounds.top) / height
     camera.setViewOffset(width, height, bounds.left, seen, bounds.width, bounds.height)
-    for (const placement of placements) {
-      const mob = mobs.get(placement.mob)!
-      mob.body.visible = true
-      mob.pose({ ...placement, y: placement.y + lag }, delta, camera.aspect, bounds.height / height)
+    matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray(clip)
+    elapsed = delta
+    active.length = placements.length
+    let count = 0
+    for (let i = 0; i < placements.length; i++) {
+      const placement = placements[i]!
+      const mob = (active[i] = mobs.get(placement.mob)!)
+      mob.at = placement.at ?? 0
+      mob.pose(placement, delta, camera.aspect, lag)
+      const draws = mob.collect(camera)
+      for (let j = 0; j < draws.length; j++) list[count++] = draws[j]!
     }
-    renderer.render(scene, camera)
-    for (const { mob, at = 0 } of placements) {
-      const { body, effect } = mobs.get(mob)!
-      effect?.(renderer, camera, body, at, delta)
-    }
+    list.length = count
+    if (count > 1) list.sort(byPass)
+    renderer.draw(list, undefined, undefined, sprites ? after : undefined)
   }
   return { draw, rest }
+}
+function byPass(a: EntityDraw, b: EntityDraw) {
+  return Number(a.blend) - Number(b.blend)
 }

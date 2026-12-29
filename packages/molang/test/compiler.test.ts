@@ -18,6 +18,18 @@ describe('shared Rust compiler and JavaScript instruction linker', () => {
     }
   })
 
+  it('links decimal source spans with native preview semantics', () => {
+    const runtime = new Molang()
+    for (const [source, value] of [
+      ['. 25F', 0.25],
+      ['-001.5f', -1.5],
+      ['(0.12345678901234567)', Number('0.12345678901234567')],
+      ['true + false + null', 1],
+      ['1.2.3', 0]
+    ] as const)
+      expect(runtime.execute(source), source).toEqual(value)
+  })
+
   it('identifies only host variable write targets from linked instructions', () => {
     const molang = new Molang()
     const first = molang.compile(

@@ -1,5 +1,11 @@
-import { DataTexture, Group, RGBAFormat, UnsignedByteType } from 'three'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { Matrix4 } from '@salpland/scene'
+import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
+import { VisualPreviewError } from '~/workbench/agent/visualToolkit'
+import {
+  ParticleDrawList,
+  ParticleRuntime,
+  expandBillboardBounds
+} from '@salpland/particle-renderer'
 import { SeededRandom } from '@salpland/particle-renderer/core'
 import { DEFAULT_PARTICLE_PREVIEW_SETTINGS, readParticleEffect } from '@salpland/editor-particle'
 import type { ParticleRecipeReport, ParticleToolkit } from '~/workbench/agent/visualToolkit'
@@ -53,11 +59,12 @@ async function describe(input: Input, find: ReturnType<typeof linkedEffects>) {
     curves: effect.curves.map(({ name, type, input }) => ({ name, type, input })),
     unknownComponents: effect.unknownComponents
   }
-  for (const reference of effect.chains)
-    report.linked.push({
+  report.linked = await Promise.all(
+    effect.chains.map(async reference => ({
       effect: reference,
       path: (await find(reference, input.path))?.path ?? null
-    })
+    }))
+  )
   return report
 }
 
@@ -85,20 +92,24 @@ function linkedEffects(sources: Input['sources']) {
 
 export async function previewAgentParticle(input: Input) {
   const pixels = input.texture
-  const texture = new DataTexture(
-    pixels ? new Uint8Array(pixels.data) : new Uint8Array([255, 255, 255, 255]),
-    pixels?.width ?? 1,
-    pixels?.height ?? 1,
-    RGBAFormat,
-    UnsignedByteType
-  )
-  texture.needsUpdate = true
-  const blank = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-  blank.needsUpdate = true
+  const blank = { imageData: { data: new Uint8Array([255, 255, 255, 255]), width: 1, height: 1 } }
+  const texture = pixels
+    ? {
+        imageData: {
+          data: new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength),
+          width: pixels.width,
+          height: pixels.height
+        }
+      }
+    : blank
   const find = linkedEffects(input.sources)
   const { world } = createParticleStageRun(DEFAULT_PARTICLE_PREVIEW_SETTINGS).runtime
-  const root = new Group()
   let runtime: ParticleRuntime | undefined
+  let surface: BillboardSurface | null = null
+  let lost = false
+  const list = new ParticleDrawList()
+  const transform = new Matrix4()
+  const matrix = new Float32Array(16)
   const counts: number[] = []
   const diagnostics: { code: string; message: string }[] = []
   try {
@@ -117,7 +128,41 @@ export async function previewAgentParticle(input: Input) {
           'No explicit texture supplied; using the isolated white fallback rather than resolving project texture aliases.'
       })
     const frames = await renderAgentFrames({
-      root,
+      direct: {
+        expandBounds(box) {
+          for (const effect of runtime!.effects) {
+            const batch = effect.billboardBatch
+            if (batch) expandBillboardBounds(box, batch.data, batch.count)
+          }
+        },
+        async draw(camera, size) {
+          if (!surface) {
+            try {
+              surface = await openBillboardSurface(
+                size,
+                size,
+                () => {
+                  lost = true
+                },
+                [37 / 255, 42 / 255, 51 / 255, 1]
+              )
+            } catch {
+              surface = null
+            }
+          }
+          if (!surface || lost)
+            throw new VisualPreviewError(
+              'PREVIEW_UNAVAILABLE',
+              'Particle preview rendering is unavailable.'
+            )
+          if (!input.isCurrent()) throw new Error('The preview request was retired.')
+          matrix.set(
+            transform.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements
+          )
+          list.render(surface, runtime!, matrix)
+          return surface.canvas
+        }
+      },
       isCurrent: input.isCurrent,
       frames: input.times.map(time => ({
         time,
@@ -128,7 +173,6 @@ export async function previewAgentParticle(input: Input) {
       async beforeFrame(time, camera) {
         // Restart each sample: adding a contact-sheet time cannot change another sample.
         runtime?.dispose()
-        runtime?.renderRoot.removeFromParent()
         const random = new SeededRandom(input.seed)
         const number = (value: unknown) => Number(value) || 0
         const between = (low: unknown, high: unknown) =>
@@ -166,11 +210,12 @@ export async function previewAgentParticle(input: Input) {
             resolveParticle: find
           }
         })
-        root.add(runtime.renderRoot)
         runtime.setCamera(camera)
         await runtime.loadEffect({ path: input.path, source }, { retainOnCompletion: true })
         await runtime.seek(time, input.isCurrent)
-        counts.push([...runtime.effects].reduce((sum, effect) => sum + effect.particles.length, 0))
+        let total = 0
+        for (const effect of runtime.effects) total += effect.activeParticleCount
+        counts.push(total)
         diagnostics.push(...runtime.diagnostics.map(({ code, message }) => ({ code, message })))
       }
     })
@@ -184,9 +229,9 @@ export async function previewAgentParticle(input: Input) {
     }
   } finally {
     releaseAll([
-      { release: () => runtime?.dispose() },
-      { release: () => texture.dispose() },
-      { release: () => blank.dispose() }
+      { release: () => list.dispose() },
+      { release: () => surface?.dispose() },
+      { release: () => runtime?.dispose() }
     ])
   }
 }

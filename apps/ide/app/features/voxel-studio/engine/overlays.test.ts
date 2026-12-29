@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import * as three from 'three'
+import * as three from '@salpland/scene'
 import { createOverlays, type StudioAnnotation } from './overlays'
 import type { VoxelRenderer } from './voxelRenderer'
 
@@ -74,10 +74,10 @@ describe('studio annotations', () => {
     const color = fill!.geometry.getAttribute('color')
     expect([color.getX(0), color.getY(0), color.getW(0)]).toEqual([1, 0, 0.25])
     const matrix = new three.Matrix4()
-    fill!.getMatrixAt(0, matrix)
+    matrix.fromArray(fill!.instanceMatrix.array, 0)
     expect(new three.Vector3().setFromMatrixPosition(matrix).toArray()).toEqual([11, 0.5, 1.5])
     expect(new three.Vector3().setFromMatrixScale(matrix).x).toBeCloseTo(2.02)
-    head!.getMatrixAt(0, matrix)
+    matrix.fromArray(head!.instanceMatrix.array, 0)
     const up = new three.Vector3(0, 1, 0).transformDirection(matrix)
     expect(up.toArray().map(value => Math.round(value) + 0)).toEqual([0, 0, -1])
     overlays.dispose()
@@ -96,8 +96,10 @@ describe('ghost preview', () => {
     const [ghost] = instances(root)
     expect(ghost!.count).toBe(2)
     const matrix = new three.Matrix4()
-    ghost!.getMatrixAt(1, matrix)
-    expect(matrix).toEqual(new three.Matrix4().makeTranslation(-3.5, 0.5, 0.5))
+    matrix.fromArray(ghost!.instanceMatrix.array, 16)
+    expect(matrix).toEqual(
+      new three.Matrix4().fromArray([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -3.5, 0.5, 0.5, 1])
+    )
     const color = ghost!.geometry.getAttribute('color')
     expect([...color.array.slice(0, 6)]).toEqual([1, 0, 0, 0, 0, 1])
     overlays.setGhost(cells, 0x00ff00)

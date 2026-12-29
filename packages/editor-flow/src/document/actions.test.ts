@@ -80,7 +80,7 @@ describe('connecting', () => {
     )
     expect(
       apply(actions.connect(rightPin(pin('a:two')), leftPin(pin('a:x')), { removes: true }))
-    ).toContain('"trigger": "a:one", "remove": {')
+    ).toContain('"trigger": "a:one",\n        "remove": {')
   })
 
   it('changes the step that the wire starts at', () => {
@@ -103,7 +103,7 @@ describe('connecting', () => {
       '"trigger": "a:three"'
     )
     expect(apply(actions.connect(rightPin(pin('a:two')), leftPin(pin('a:three'))))).toMatch(
-      /"trigger": "a:one", "sequence": \[\s*\{\s*"trigger": "a:three"\s*\}\s*\]/
+      /"trigger": "a:one",\n {8}"sequence": \[\s*\{\s*"trigger": "a:three"\s*\}\s*\]/
     )
   })
 
@@ -113,10 +113,13 @@ describe('connecting', () => {
     const question = actions.connect(rightPin(pin(timer)), leftPin(pin('a:one'))) as Question
     expect(question).toEqual({ kind: 'slot', node: timer, event: 'a:one' })
     expect(apply(actions.answer(question, timer, slot(['time_down_event']))))
-      .toContain(`"minecraft:timer": { "time": 5, "time_down_event": {
-        "event": "a:one",
-        "target": "self"
-      } } // often`)
+      .toContain(`"minecraft:timer": {
+        "time": 5,
+        "time_down_event": {
+          "event": "a:one",
+          "target": "self"
+        }
+      } // often`)
   })
 
   it('creates the event between a component and a group', () => {
@@ -355,7 +358,7 @@ describe('forms', () => {
       apply(
         actions.edit({ kind: 'set', pointer: `${timer}/time_down_event/event`, value: 'a:one' })
       )
-    ).toContain('"time": 5, "time_down_event": {')
+    ).toContain('"time": 5,\n        "time_down_event": {')
     apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 1 }))
     expect(apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 2 }))).toContain(
       '"list": [1, 2]'

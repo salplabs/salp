@@ -79,21 +79,23 @@ function locatorToSchema(locator: EditableLocator) {
 
 /** Preserve unaffected preview objects between known non-topology edits. */
 export function createEditableGeometryPreview() {
-  let source: EditableGeometry | null = null
+  let source: object | null = null
   let preview: GeometryEntry | null = null
   let names = new Map<string, number>()
   return {
     build(
       geometry: EditableGeometry,
-      changes: readonly GeometryChange[] = [{ kind: 'topology' }]
+      changes: readonly GeometryChange[] = [{ kind: 'topology' }],
+      /** What stays the same while copies of the geometry replace each other. */
+      identity: object = geometry
     ): GeometryEntry {
       if (
-        source !== geometry ||
+        source !== identity ||
         !preview ||
         names.size !== geometry.bones.length ||
         changes.some(change => change.kind === 'topology' || change.kind === 'bone-hierarchy')
       ) {
-        source = geometry
+        source = identity
         names = new Map(geometry.bones.map((bone, index) => [bone.name, index]))
         preview = {
           ...geometry.extras,
@@ -108,7 +110,7 @@ export function createEditableGeometryPreview() {
         const index = names.get(change.bone)
         if (index === undefined || geometry.bones[index]?.name !== change.bone) {
           source = null
-          return this.build(geometry)
+          return this.build(geometry, undefined, identity)
         }
         const bone = geometry.bones[index]!
         const previous = bones[index]!
@@ -116,7 +118,7 @@ export function createEditableGeometryPreview() {
           const cube = bone.cubes[change.cube]
           if (!cube || previous.cubes.length !== bone.cubes.length) {
             source = null
-            return this.build(geometry)
+            return this.build(geometry, undefined, identity)
           }
           const cubes = previous.cubes.slice()
           cubes[change.cube] = cubeToSchema(cube)

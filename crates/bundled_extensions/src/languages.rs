@@ -10,6 +10,7 @@ pub fn languages() -> &'static [Arc<LanguageDefinition>] {
     static LANGUAGES: LazyLock<Vec<Arc<LanguageDefinition>>> = LazyLock::new(|| {
         super::language_contributions()
             .iter()
+            .filter(|(_, contribution)| contribution.path.is_some())
             .map(|(extension, contribution)| {
                 Arc::new(LanguageDefinition {
                     extension: extension.clone(),

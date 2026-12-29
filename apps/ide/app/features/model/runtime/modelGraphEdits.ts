@@ -121,8 +121,8 @@ export function createModelGraphEdits(bindings: Context) {
     const result = edit(clip, bone)
     bindings.animateStatus[1](result.error)
     if (result.clip === clip || result.error) return
-    const hasCurves = Object.values(result.clip.bones).some(channel =>
-      Object.values(channel.editorBezier ?? {}).some(keys => Object.keys(keys).length > 0)
+    const hasCurves = Object.values(result.clip.bones[bone]?.editorBezier ?? {}).some(
+      keys => Object.keys(keys).length > 0
     )
     bindings.applyAnimationDocument({
       ...doc,

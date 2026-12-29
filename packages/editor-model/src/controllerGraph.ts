@@ -14,10 +14,12 @@ import {
   childPointer,
   jsoncNodeValue,
   hasJsoncValue,
-  moveJsoncArrayItem,
+  moveJsoncItem,
   removeJsoncNode,
   renameJsoncProperty,
-  replaceJsoncValue
+  replaceJsoncValue,
+  lastPointerSegmentOf,
+  parentPointerOf
 } from '@salpland/json-source'
 
 type ControllerTransition = { target: string; condition: string }
@@ -277,7 +279,8 @@ export function controllerEdits(root: string, id: string) {
       const located = transitionPointer(source, from, index)
       const neighbor = located?.neighbor(delta)
       if (!located?.single || !isObject(neighbor) || Object.keys(neighbor).length !== 1) return null
-      return moveJsoncArrayItem(source, located.item, delta)?.source ?? null
+      const at = Number(lastPointerSegmentOf(located.item))
+      return moveJsoncItem(source, parentPointerOf(located.item), at, at + delta)
     },
 
     setInitialState,

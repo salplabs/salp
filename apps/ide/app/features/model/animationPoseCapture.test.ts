@@ -1,11 +1,10 @@
-import { Texture } from 'three'
 import { describe, expect, it } from 'vitest'
-import { Model } from '@salpland/model-viewer/three'
+import { Model } from '@salpland/model-viewer/scene'
 import { createAnimationPoseCommands } from './runtime/animationPoseCommands'
 
 class TestModel extends Model {
   protected override async loadTexture() {
-    return new Texture()
+    return { image: { data: new Uint8Array(4), width: 1, height: 1 }, version: 0 }
   }
 }
 

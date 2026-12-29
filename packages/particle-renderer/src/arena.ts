@@ -1,5 +1,5 @@
 import type { MolangValue } from '@salpland/molang'
-import { Matrix4, Quaternion, Vector2, Vector3, Vector4 } from 'three'
+import { Affine, Quaternion, Vector2, Vector3, Vector4 } from '@salpland/pyrosome/spatial'
 import { SeededRandom } from './prng'
 import type { ParticleInspection } from './types'
 
@@ -12,79 +12,79 @@ import type { ParticleInspection } from './types'
  * this object after any operation that can acquire a particle instead of
  * holding the array across spawns.
  */
+// Wide columns first so even odd capacities keep every view aligned.
+// One backing allocation for simulation, UVs and the slot stack.
+const SLOT_BYTES = 338
 class ParticleColumns {
-  age = new Float64Array(0)
-  lifetime = new Float64Array(0)
-  rotation = new Float64Array(0)
-  rotationRate = new Float64Array(0)
-  rotationDrag = new Float64Array(0)
-  travelledDistance = new Float64Array(0)
-  previousPlaneValue = new Float64Array(0)
-  hasPreviousPlaneValue = new Uint8Array(0)
-  uvX = new Float32Array(0)
-  uvY = new Float32Array(0)
-  uvWidth = new Float32Array(0)
-  uvHeight = new Float32Array(0)
-  uvReady = new Uint8Array(0)
-  uvFrame = new Int32Array(0)
-  /** Four values per slot. */
-  randomValues = new Float64Array(0)
-  /** Three values per slot. */
-  localPosition = new Float64Array(0)
-  worldPosition = new Float64Array(0)
-  localVelocity = new Float64Array(0)
-  worldVelocity = new Float64Array(0)
-  inheritedVelocity = new Float64Array(0)
-  inheritedLocalVelocity = new Float64Array(0)
-  acceleration = new Float64Array(0)
-  previousWorldPosition = new Float64Array(0)
-  /** Two values per slot. */
-  size = new Float64Array(0)
-  /** Four values per slot (x, y, z, w). */
-  color = new Float64Array(0)
-  /** Four values per slot (x, y, z, w). */
-  worldQuaternion = new Float64Array(0)
+  age!: Float64Array
+  lifetime!: Float64Array
+  rotation!: Float64Array
+  rotationRate!: Float64Array
+  rotationDrag!: Float64Array
+  travelledDistance!: Float64Array
+  previousPlaneValue!: Float64Array
+  randomValues!: Float64Array
+  localPosition!: Float64Array
+  worldPosition!: Float64Array
+  localVelocity!: Float64Array
+  worldVelocity!: Float64Array
+  inheritedVelocity!: Float64Array
+  inheritedLocalVelocity!: Float64Array
+  size!: Float64Array
+  color!: Float64Array
+  worldQuaternion!: Float64Array
+  uvX!: Float32Array
+  uvY!: Float32Array
+  uvWidth!: Float32Array
+  uvHeight!: Float32Array
+  uvFrame!: Int32Array
+  freeSlots!: Uint32Array
+  hasPreviousPlaneValue!: Uint8Array
+  uvReady!: Uint8Array
 
   grow(capacity: number) {
-    this.age = grown(this.age, capacity)
-    this.lifetime = grown(this.lifetime, capacity)
-    this.rotation = grown(this.rotation, capacity)
-    this.rotationRate = grown(this.rotationRate, capacity)
-    this.rotationDrag = grown(this.rotationDrag, capacity)
-    this.travelledDistance = grown(this.travelledDistance, capacity)
-    this.previousPlaneValue = grown(this.previousPlaneValue, capacity)
-    this.hasPreviousPlaneValue = grown(this.hasPreviousPlaneValue, capacity)
-    this.uvX = grown(this.uvX, capacity)
-    this.uvY = grown(this.uvY, capacity)
-    this.uvWidth = grown(this.uvWidth, capacity)
-    this.uvHeight = grown(this.uvHeight, capacity)
-    this.uvReady = grown(this.uvReady, capacity)
-    this.uvFrame = grown(this.uvFrame, capacity)
-    this.randomValues = grown(this.randomValues, capacity * 4)
-    this.localPosition = grown(this.localPosition, capacity * 3)
-    this.worldPosition = grown(this.worldPosition, capacity * 3)
-    this.localVelocity = grown(this.localVelocity, capacity * 3)
-    this.worldVelocity = grown(this.worldVelocity, capacity * 3)
-    this.inheritedVelocity = grown(this.inheritedVelocity, capacity * 3)
-    this.inheritedLocalVelocity = grown(this.inheritedLocalVelocity, capacity * 3)
-    this.acceleration = grown(this.acceleration, capacity * 3)
-    this.previousWorldPosition = grown(this.previousWorldPosition, capacity * 3)
-    this.size = grown(this.size, capacity * 2)
-    this.color = grown(this.color, capacity * 4)
-    this.worldQuaternion = grown(this.worldQuaternion, capacity * 4)
+    const buffer = new ArrayBuffer(capacity * SLOT_BYTES)
+    let offset = 0
+    function column<T extends Float64Array | Float32Array | Uint8Array | Int32Array | Uint32Array>(
+      type: new (buffer: ArrayBuffer, offset: number, size: number) => T,
+      previous: T | undefined,
+      components = 1
+    ) {
+      const next = new type(buffer, offset, capacity * components)
+      if (previous) next.set(previous)
+      offset += next.byteLength
+      return next
+    }
+    this.age = column(Float64Array, this.age)
+    this.lifetime = column(Float64Array, this.lifetime)
+    this.rotation = column(Float64Array, this.rotation)
+    this.rotationRate = column(Float64Array, this.rotationRate)
+    this.rotationDrag = column(Float64Array, this.rotationDrag)
+    this.travelledDistance = column(Float64Array, this.travelledDistance)
+    this.previousPlaneValue = column(Float64Array, this.previousPlaneValue)
+    this.randomValues = column(Float64Array, this.randomValues, 4)
+    this.localPosition = column(Float64Array, this.localPosition, 3)
+    this.worldPosition = column(Float64Array, this.worldPosition, 3)
+    this.localVelocity = column(Float64Array, this.localVelocity, 3)
+    this.worldVelocity = column(Float64Array, this.worldVelocity, 3)
+    this.inheritedVelocity = column(Float64Array, this.inheritedVelocity, 3)
+    this.inheritedLocalVelocity = column(Float64Array, this.inheritedLocalVelocity, 3)
+    this.size = column(Float64Array, this.size, 2)
+    this.color = column(Float64Array, this.color, 4)
+    this.worldQuaternion = column(Float64Array, this.worldQuaternion, 4)
+    this.uvX = column(Float32Array, this.uvX)
+    this.uvY = column(Float32Array, this.uvY)
+    this.uvWidth = column(Float32Array, this.uvWidth)
+    this.uvHeight = column(Float32Array, this.uvHeight)
+    this.uvFrame = column(Int32Array, this.uvFrame)
+    this.freeSlots = column(Uint32Array, this.freeSlots)
+    this.hasPreviousPlaneValue = column(Uint8Array, this.hasPreviousPlaneValue)
+    this.uvReady = column(Uint8Array, this.uvReady)
   }
 }
 
-type NumericArray = Float32Array | Float64Array | Int32Array | Uint8Array | Uint32Array
-
-function grown<T extends NumericArray>(array: T, length: number): T {
-  const result = new (array.constructor as { new (length: number): T })(length)
-  result.set(array as never)
-  return result
-}
-
 /**
- * Three.js views over one column entry. They exist for non-hot callers such
+ * Numeric views over one column entry. They exist for non-hot callers such
  * as spawning, events, collisions and inspection; all instances of a view
  * class share one hidden class, unlike per-object `defineProperty` accessors.
  * The backing array is rebound when the arena grows.
@@ -98,11 +98,6 @@ class ColumnVector3 extends Vector3 {
     this.array = array
     this.offset = offset
   }
-
-  /** Detached copies are plain vectors. */
-  override clone(): this {
-    return new Vector3(this.x, this.y, this.z) as this
-  }
 }
 
 class ColumnVector2 extends Vector2 {
@@ -113,10 +108,6 @@ class ColumnVector2 extends Vector2 {
     super()
     this.array = array
     this.offset = offset
-  }
-
-  override clone(): this {
-    return new Vector2(this.x, this.y) as this
   }
 }
 
@@ -129,10 +120,6 @@ class ColumnVector4 extends Vector4 {
     this.array = array
     this.offset = offset
   }
-
-  override clone(): this {
-    return new Vector4(this.x, this.y, this.z, this.w) as this
-  }
 }
 
 class ColumnQuaternion extends Quaternion {
@@ -143,10 +130,6 @@ class ColumnQuaternion extends Quaternion {
     super()
     this.array = array
     this.offset = offset
-  }
-
-  override clone(): this {
-    return new Quaternion(this.x, this.y, this.z, this.w) as this
   }
 }
 
@@ -174,9 +157,7 @@ function defineComponents(prototype: object, names: readonly string[]) {
 defineComponents(ColumnVector3.prototype, ['x', 'y', 'z'])
 defineComponents(ColumnVector2.prototype, ['x', 'y'])
 defineComponents(ColumnVector4.prototype, ['x', 'y', 'z', 'w'])
-// Quaternion keeps its components in `_x`..`_w`; the public accessors and the
-// change callback remain the base class implementation.
-defineComponents(ColumnQuaternion.prototype, ['_x', '_y', '_z', '_w'])
+defineComponents(ColumnQuaternion.prototype, ['x', 'y', 'z', 'w'])
 
 /**
  * A stable per-slot handle. Scalars and vectors are views over the arena's
@@ -189,61 +170,85 @@ export class ParticleState {
   id = -1
   /** Absolute effect time at birth, in seconds. */
   bornAt = 0
-  readonly localPosition: ColumnVector3
-  readonly worldPosition: ColumnVector3
-  readonly localVelocity: ColumnVector3
-  readonly worldVelocity: ColumnVector3
-  readonly inheritedVelocity: ColumnVector3
-  readonly inheritedLocalVelocity: ColumnVector3
-  readonly acceleration: ColumnVector3
-  readonly previousWorldPosition: ColumnVector3
-  readonly size: ColumnVector2
-  readonly color: ColumnVector4
-  readonly worldQuaternion: ColumnQuaternion
+  // Only inspection, collisions and a subset of facing modes need object views.
+  private _localPosition?: ColumnVector3
+  get localPosition() {
+    return (this._localPosition ??= new ColumnVector3(this.columns.localPosition, this.slot * 3))
+  }
+  private _worldPosition?: ColumnVector3
+  get worldPosition() {
+    return (this._worldPosition ??= new ColumnVector3(this.columns.worldPosition, this.slot * 3))
+  }
+  private _localVelocity?: ColumnVector3
+  get localVelocity() {
+    return (this._localVelocity ??= new ColumnVector3(this.columns.localVelocity, this.slot * 3))
+  }
+  private _worldVelocity?: ColumnVector3
+  get worldVelocity() {
+    return (this._worldVelocity ??= new ColumnVector3(this.columns.worldVelocity, this.slot * 3))
+  }
+  private _inheritedVelocity?: ColumnVector3
+  get inheritedVelocity() {
+    return (this._inheritedVelocity ??= new ColumnVector3(
+      this.columns.inheritedVelocity,
+      this.slot * 3
+    ))
+  }
+  private _inheritedLocalVelocity?: ColumnVector3
+  get inheritedLocalVelocity() {
+    return (this._inheritedLocalVelocity ??= new ColumnVector3(
+      this.columns.inheritedLocalVelocity,
+      this.slot * 3
+    ))
+  }
+  private _size?: ColumnVector2
+  get size() {
+    return (this._size ??= new ColumnVector2(this.columns.size, this.slot * 2))
+  }
+  private _color?: ColumnVector4
+  get color() {
+    return (this._color ??= new ColumnVector4(this.columns.color, this.slot * 4))
+  }
+  private _worldQuaternion?: ColumnQuaternion
+  get worldQuaternion() {
+    return (this._worldQuaternion ??= new ColumnQuaternion(
+      this.columns.worldQuaternion,
+      this.slot * 4
+    ))
+  }
   readonly random = new SeededRandom()
-  randomValues: Float64Array
   variables: Record<string, MolangValue> = Object.create(null) as Record<string, MolangValue>
   variablesShared = false
   variablesEpoch = -1
-  spawnMatrix: Matrix4 = identityMatrix
+  spawnMatrix: Affine = identityMatrix
   readonly spawnRotation = new Quaternion()
-  readonly particlePositionVariable: [number, number, number] = [0, 0, 0]
-  readonly particleDirectionVariable: [number, number, number] = [0, 0, 0]
+  private positionVariable?: [number, number, number]
+  private directionVariable?: [number, number, number]
+  get particlePositionVariable() {
+    return (this.positionVariable ??= [0, 0, 0])
+  }
+  get particleDirectionVariable() {
+    return (this.directionVariable ??= [0, 0, 0])
+  }
   private readonly columns: ParticleColumns
 
   constructor(columns: ParticleColumns, slot: number) {
     this.columns = columns
     this.slot = slot
-    const offset3 = slot * 3
-    this.localPosition = new ColumnVector3(columns.localPosition, offset3)
-    this.worldPosition = new ColumnVector3(columns.worldPosition, offset3)
-    this.localVelocity = new ColumnVector3(columns.localVelocity, offset3)
-    this.worldVelocity = new ColumnVector3(columns.worldVelocity, offset3)
-    this.inheritedVelocity = new ColumnVector3(columns.inheritedVelocity, offset3)
-    this.inheritedLocalVelocity = new ColumnVector3(columns.inheritedLocalVelocity, offset3)
-    this.acceleration = new ColumnVector3(columns.acceleration, offset3)
-    this.previousWorldPosition = new ColumnVector3(columns.previousWorldPosition, offset3)
-    this.size = new ColumnVector2(columns.size, slot * 2)
-    this.color = new ColumnVector4(columns.color, slot * 4)
-    this.worldQuaternion = new ColumnQuaternion(columns.worldQuaternion, slot * 4)
-    this.randomValues = columns.randomValues.subarray(slot * 4, slot * 4 + 4)
   }
 
-  /** Point the views at the arrays installed by the latest arena growth. */
+  /** Rebind only views that have actually escaped. */
   rebind() {
-    const columns = this.columns
-    this.localPosition.array = columns.localPosition
-    this.worldPosition.array = columns.worldPosition
-    this.localVelocity.array = columns.localVelocity
-    this.worldVelocity.array = columns.worldVelocity
-    this.inheritedVelocity.array = columns.inheritedVelocity
-    this.inheritedLocalVelocity.array = columns.inheritedLocalVelocity
-    this.acceleration.array = columns.acceleration
-    this.previousWorldPosition.array = columns.previousWorldPosition
-    this.size.array = columns.size
-    this.color.array = columns.color
-    this.worldQuaternion.array = columns.worldQuaternion
-    this.randomValues = columns.randomValues.subarray(this.slot * 4, this.slot * 4 + 4)
+    if (this._localPosition) this._localPosition.array = this.columns.localPosition
+    if (this._worldPosition) this._worldPosition.array = this.columns.worldPosition
+    if (this._localVelocity) this._localVelocity.array = this.columns.localVelocity
+    if (this._worldVelocity) this._worldVelocity.array = this.columns.worldVelocity
+    if (this._inheritedVelocity) this._inheritedVelocity.array = this.columns.inheritedVelocity
+    if (this._inheritedLocalVelocity)
+      this._inheritedLocalVelocity.array = this.columns.inheritedLocalVelocity
+    if (this._size) this._size.array = this.columns.size
+    if (this._color) this._color.array = this.columns.color
+    if (this._worldQuaternion) this._worldQuaternion.array = this.columns.worldQuaternion
   }
 
   get age() {
@@ -339,7 +344,7 @@ type ParticleArenaStats = {
   poolMisses: number
 }
 
-const identityMatrix = new Matrix4()
+export const identityMatrix = new Affine()
 
 /**
  * Reusable particle slots over structure-of-arrays columns, with stable
@@ -348,10 +353,31 @@ const identityMatrix = new Matrix4()
 export class ParticleArena {
   readonly maxCapacity: number
   readonly activeParticles: ParticleState[]
-  readonly activeInspections: ParticleInspection[]
+  private views?: ParticleInspection[]
+  get activeInspections(): ParticleInspection[] {
+    if (this.views) return this.views
+    const views: ParticleInspection[] = []
+    for (const particle of this.activeParticles) views.push(this.inspect(particle))
+    return (this.views = views)
+  }
+  private inspectedSlot = -1
+  inspectParticle(id: number) {
+    const previous = this.states[this.inspectedSlot]
+    if (previous && previous.activeIndex >= 0 && previous.id === id) return this.inspect(previous)
+    const active = this.activeParticles
+    for (let i = 0; i < active.length; i++) {
+      const state = active[i]!
+      if (state.id === id) {
+        this.inspectedSlot = state.slot
+        return this.inspect(state)
+      }
+    }
+  }
+  private inspect(particle: ParticleState) {
+    return (this.inspections[particle.slot] ??= new Inspection(particle))
+  }
   readonly columns = new ParticleColumns()
 
-  private freeSlotArray = new Uint32Array(0)
   private readonly states: ParticleState[] = []
   private _capacity = 0
   private _activeCount = 0
@@ -362,7 +388,6 @@ export class ParticleArena {
   constructor(maxCapacity: number, initialCapacity: number) {
     this.maxCapacity = Math.max(1, Math.floor(maxCapacity))
     this.activeParticles = []
-    this.activeInspections = []
     this.grow(Math.min(this.maxCapacity, Math.max(1, Math.floor(initialCapacity))))
   }
 
@@ -389,14 +414,12 @@ export class ParticleArena {
       this._poolMisses++
       this.grow(Math.min(this.maxCapacity, Math.max(this._capacity * 2, this._capacity + 1)))
     }
-    const slot = this.freeSlotArray[--this.freeCount]!
-    const particle = this.states[slot]!
+    const slot = this.columns.freeSlots[--this.freeCount]!
+    const particle = (this.states[slot] ??= new ParticleState(this.columns, slot))
     particle.activeIndex = this._activeCount
     this.activeParticles[this._activeCount] = particle
-    this.activeInspections[this._activeCount] = this.inspections[slot]!
+    if (this.views) this.views[this._activeCount] = this.inspect(particle)
     this._activeCount++
-    this.activeParticles.length = this._activeCount
-    this.activeInspections.length = this._activeCount
     return particle
   }
 
@@ -407,14 +430,14 @@ export class ParticleArena {
     if (index !== lastIndex) {
       const replacement = this.activeParticles[lastIndex]!
       this.activeParticles[index] = replacement
-      this.activeInspections[index] = this.inspections[replacement.slot]!
+      if (this.views) this.views[index] = this.views[lastIndex]!
       replacement.activeIndex = index
     }
     this._activeCount = lastIndex
     this.activeParticles.length = this._activeCount
-    this.activeInspections.length = this._activeCount
+    if (this.views) this.views.length = this._activeCount
     particle.activeIndex = -1
-    this.freeSlotArray[this.freeCount++] = particle.slot
+    this.columns.freeSlots[this.freeCount++] = particle.slot
   }
 
   clear() {
@@ -424,7 +447,7 @@ export class ParticleArena {
   /** Drop scopes inherited from an earlier definition, including inactive slots. */
   resetVariables() {
     for (const particle of this.states) {
-      if (particle.id < 0) continue
+      if (!particle || particle.id < 0) continue
       particle.variables = Object.create(null)
       particle.variablesShared = false
     }
@@ -433,81 +456,79 @@ export class ParticleArena {
   private grow(nextCapacity: number) {
     const oldCapacity = this._capacity
     if (nextCapacity <= oldCapacity) return
-    this.freeSlotArray = grown(this.freeSlotArray, nextCapacity)
     const columns = this.columns
     columns.grow(nextCapacity)
-    for (let slot = 0; slot < oldCapacity; slot++) this.states[slot]!.rebind()
+    for (let slot = 0; slot < oldCapacity; slot++) this.states[slot]?.rebind()
 
+    columns.lifetime.fill(1, oldCapacity)
+    columns.uvWidth.fill(1, oldCapacity)
+    columns.uvHeight.fill(1, oldCapacity)
+    columns.uvFrame.fill(-1, oldCapacity)
+    columns.size.fill(0.2, oldCapacity * 2)
+    columns.color.fill(1, oldCapacity * 4)
     for (let slot = oldCapacity; slot < nextCapacity; slot++) {
-      const state = new ParticleState(columns, slot)
-      columns.lifetime[slot] = 1
-      columns.uvWidth[slot] = 1
-      columns.uvHeight[slot] = 1
-      columns.uvFrame[slot] = -1
-      columns.size[slot * 2] = 0.2
-      columns.size[slot * 2 + 1] = 0.2
-      columns.color.fill(1, slot * 4, slot * 4 + 4)
       columns.worldQuaternion[slot * 4 + 3] = 1
-      this.states[slot] = state
-      this.inspections[slot] = this.createInspection(state)
-      this.freeSlotArray[this.freeCount++] = slot
+      columns.freeSlots[this.freeCount++] = slot
     }
     this._capacity = nextCapacity
     if (oldCapacity > 0) this._growths++
   }
 
   private readonly inspections: ParticleInspection[] = []
+}
 
-  private createInspection(state: ParticleState): ParticleInspection {
-    return {
-      get id() {
-        return state.id
-      },
-      get bornAt() {
-        return state.bornAt
-      },
-      get worldPosition() {
-        return state.worldPosition
-      },
-      get localPosition() {
-        return state.localPosition
-      },
-      get worldVelocity() {
-        return state.worldVelocity
-      },
-      get localVelocity() {
-        return state.localVelocity
-      },
-      get worldQuaternion() {
-        return state.worldQuaternion
-      },
-      get size() {
-        return state.size
-      },
-      get color() {
-        return state.color
-      },
-      get lifetime() {
-        return state.lifetime
-      },
-      get age() {
-        return state.age
-      },
-      get uvX() {
-        return state.uvX
-      },
-      get uvY() {
-        return state.uvY
-      },
-      get uvWidth() {
-        return state.uvWidth
-      },
-      get uvHeight() {
-        return state.uvHeight
-      },
-      get variables() {
-        return state.variables
-      }
-    }
+/** Shared accessors keep inspection optional without exposing mutable simulation handles. */
+class Inspection implements ParticleInspection {
+  readonly #state: ParticleState
+  constructor(state: ParticleState) {
+    this.#state = state
+  }
+  get id() {
+    return this.#state.id
+  }
+  get bornAt() {
+    return this.#state.bornAt
+  }
+  get worldPosition() {
+    return this.#state.worldPosition
+  }
+  get localPosition() {
+    return this.#state.localPosition
+  }
+  get worldVelocity() {
+    return this.#state.worldVelocity
+  }
+  get localVelocity() {
+    return this.#state.localVelocity
+  }
+  get worldQuaternion() {
+    return this.#state.worldQuaternion
+  }
+  get size() {
+    return this.#state.size
+  }
+  get color() {
+    return this.#state.color
+  }
+  get lifetime() {
+    return this.#state.lifetime
+  }
+  get age() {
+    return this.#state.age
+  }
+  get uvX() {
+    return this.#state.uvX
+  }
+  get uvY() {
+    return this.#state.uvY
+  }
+  get uvWidth() {
+    return this.#state.uvWidth
+  }
+  get uvHeight() {
+    return this.#state.uvHeight
+  }
+  get variables() {
+    return this.#state.variables
   }
 }

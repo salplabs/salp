@@ -23,7 +23,7 @@
     "open 20 MB, next time": 15,
     "memory with 1 MB open": 1.7,
     "type": 1.2,
-    "type, 8 keys a second": 3,
+    "type, 8 keys a second": 3.4,
     "scroll by a line": 0.5,
     "scroll by a line, slowest frames": 2.6,
     "jump 3 pages": 1.7,

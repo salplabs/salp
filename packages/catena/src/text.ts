@@ -1,5 +1,5 @@
+import { grown } from '@salpland/columns'
 import { FONT_SIZE } from './scene'
-import { grown } from './graph'
 
 /** Letters that change with their neighbors, so a text can only be drawn as a whole. */
 const JOINED = /[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/

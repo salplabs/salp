@@ -49,14 +49,34 @@ export function locatorScaleCompensation(scale: Vec3): Vec3 {
 
 /** Right-handed ZYX Euler (degrees) as a column-major matrix. */
 export function rotationMat4([x, y, z]: Vec3): Mat4 {
-  const [rx, ry, rz] = [x, y, z].map(value => (value * Math.PI) / 180)
-  const [sx, cx] = [Math.sin(rx!), Math.cos(rx!)]
-  const [sy, cy] = [Math.sin(ry!), Math.cos(ry!)]
-  const [sz, cz] = [Math.sin(rz!), Math.cos(rz!)]
-  const mx: Mat4 = [1, 0, 0, 0, 0, cx!, sx!, 0, 0, -sx!, cx!, 0, 0, 0, 0, 1]
-  const my: Mat4 = [cy!, 0, -sy!, 0, 0, 1, 0, 0, sy!, 0, cy!, 0, 0, 0, 0, 1]
-  const mz: Mat4 = [cz!, sz!, 0, 0, -sz!, cz!, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-  return multiplyMat4(mz, multiplyMat4(my, mx))
+  const rx = (x * Math.PI) / 180,
+    ry = (y * Math.PI) / 180,
+    rz = (z * Math.PI) / 180
+  const sx = Math.sin(rx),
+    cx = Math.cos(rx),
+    sy = Math.sin(ry),
+    cy = Math.cos(ry),
+    sz = Math.sin(rz),
+    cz = Math.cos(rz)
+  // Rz * Ry * Rx, column major. No intermediate axis matrices.
+  return [
+    cz * cy,
+    sz * cy,
+    -sy,
+    0,
+    cz * sy * sx - sz * cx,
+    sz * sy * sx + cz * cx,
+    cy * sx,
+    0,
+    cz * sy * cx + sz * sx,
+    sz * sy * cx - cz * sx,
+    cy * cx,
+    0,
+    0,
+    0,
+    0,
+    1
+  ]
 }
 
 export function pivotRotationMat4(pivot: Vec3, rotation: Vec3): Mat4 {

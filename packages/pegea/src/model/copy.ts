@@ -53,9 +53,28 @@ export function pasteText(model: EditorModel, pasted: string): void {
   const starts = ranges.map(({ head }) => text.lineStart(text.lineAt(head)))
   const isAbove =
     insert === copiedLines && ranges.every(isCaret) && new Set(starts).size === starts.length
-  replaceSelections(model, ({ head }, index) => {
+  replaceSelections(model, (range, index) => {
+    const { head } = range
     const from = starts[index]!
     const line = lines.length === ranges.length ? lines[index]! + (isAbove ? '\n' : '') : insert
+    if (!isAbove && line.includes('\n')) {
+      const at = rangeFrom(range)
+      const start = text.lineStart(text.lineAt(at))
+      if (at > start && at - start < 10000) {
+        const prefix = text.slice(start, at)
+        if (!prefix.trim()) {
+          const indent = /^[ \t]*/.exec(line)![0]
+          const body = line.slice(indent.length)
+          return {
+            insert: body.replace(
+              /\n([ \t]*)(?=\S)/g,
+              (_, space: string) =>
+                '\n' + prefix + (space.startsWith(indent) ? space.slice(indent.length) : space)
+            )
+          }
+        }
+      }
+    }
     return isAbove
       ? { from, to: from, insert: line, caret: line.length + head - from }
       : { insert: line }
