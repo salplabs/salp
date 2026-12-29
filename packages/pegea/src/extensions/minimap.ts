@@ -6,7 +6,8 @@ export const width = 80
  * The backing store is also the scroll buffer. Never read a frame back from the GPU. */
 export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: string[]) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-  canvas.style.cssText = 'height:100%;image-rendering:pixelated;opacity:.72'
+  canvas.style.cssText =
+    'image-rendering:pixelated;opacity:.8;mask:repeating-linear-gradient(#000 0 1px,#0002 1px 2px)'
   const { model, layout } = view
   const preview = new PreviewRows()
   let first = 0,
@@ -53,9 +54,7 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
       }
       const until =
         last >= after.lines ? rows : Math.ceil(layout.topOf(last) / view.lineHeight) - first
-      if (until > startRow) {
-        dirty.fill(1, startRow, until)
-      }
+      if (until > startRow) dirty.fill(1, startRow, until)
     }
   })
   function shift(at: number, by: number) {
@@ -71,6 +70,7 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     const { lineHeight, tabSize } = view
     if (reset) {
       rows = canvas.height = Math.max(1, view.height >> 1)
+      canvas.style.height = 2 * rows + 'px'
       palette = preview.palette(ctx, colors)
       image = ctx.createImageData(width, rows)
       pixels = new Uint32Array(image.data.buffer)
@@ -88,10 +88,10 @@ export function minimap(view: EditorView, canvas: HTMLCanvasElement, colors: str
     geometry = layout.version
     language = model.language
     const start = moved ? 0 : dirty.indexOf(1)
+    if (start < 0) return
     const end = moved ? rows : dirty.lastIndexOf(1) + 1
     let changed = Number(moved || reset)
     moved = false
-    if (start < 0) return
     for (let row = dirty.indexOf(1, start); row >= 0; row = dirty.indexOf(1, row + 1)) {
       const base = row * width
       const y = (top + row) * lineHeight

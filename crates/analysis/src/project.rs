@@ -1141,6 +1141,12 @@ impl Project {
         self.sources.disk(relative_path)
     }
 
+    /// Without build outputs every indexed span already points into an
+    /// authored file. Counts can then use the cached file list directly.
+    pub(crate) fn has_build_outputs(&self) -> bool {
+        !self.effective.built_from.is_empty()
+    }
+
     pub(crate) fn file(&self, relative_path: &str) -> Option<SourceFile> {
         self.sources.file(relative_path)
     }

@@ -469,3 +469,19 @@ it('colors an already open file on local discovery and keeps its edits without a
   }
   expect(editor.document.language.name).toBe('Plain text')
 })
+
+it('reserves software keyboard space only for files on touch screens', () => {
+  const input = { modelValue: 'text\n'.repeat(100) }
+  const { view } = openEditor(input).editor
+  view.flush()
+  expect(view.vertical.elementSize).toBe(view.layout.height)
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+    ...media(query),
+    matches: query === '(pointer: coarse)'
+  }))
+  const touch = openEditor(input).editor.view
+  touch.flush()
+  expect(touch.vertical.elementSize).toBe(touch.layout.height + touch.height - touch.lineHeight)
+  expect(openEditor({ isField: true }).editor.view.options.scrollBeyondLastLine).toBe(false)
+})
