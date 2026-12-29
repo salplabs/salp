@@ -201,3 +201,50 @@ it('counts zero-width edges once, never escaping the scope or read-only mode', (
   search.dispose()
   view.dispose()
 })
+
+it('cancels stale dense replacement work and commits the live one as a single undo', async () => {
+  vi.useFakeTimers()
+  const source = 'ab '.repeat(40000)
+  const { model, view } = createEditor(source)
+  model.select(singleSelection(0, source.length))
+  const search = new Search(view)
+  const clock = vi.spyOn(performance, 'now')
+  let tick = 0
+  clock.mockImplementation(() => (tick += 5))
+  try {
+    search.query = { text: '(a)b', isRegex: true, inSelection: true, replacement: '$1' }
+    const stale = search.replaceAll()
+    search.query = { ...search.query, replacement: '$1!' }
+    await vi.runAllTimersAsync()
+    expect(await stale).toBe(0)
+    expect(model.text.toString()).toBe(source)
+    const live = search.replaceAll()
+    await vi.runAllTimersAsync()
+    expect(await live).toBe(40000)
+    expect(model.text.toString()).toBe('a! '.repeat(40000))
+    expect(model.undo()).toBe(true)
+    expect(model.text.toString()).toBe(source)
+  } finally {
+    clock.mockRestore()
+    search.dispose()
+    view.dispose()
+  }
+})
+
+it('keeps dense disjoint scopes separate across a replacement', () => {
+  const { model, view } = createEditor('a'.repeat(800) + 'gap' + 'a'.repeat(800))
+  model.select({
+    ranges: [
+      { anchor: 0, head: 800 },
+      { anchor: 803, head: 1603 }
+    ],
+    main: 0
+  })
+  const search = new Search(view)
+  search.query = { text: 'a', inSelection: true, replacement: 'xx' }
+  expect(search.replaceAll()).toBe(1600)
+  search.query = { text: 'gap', inSelection: true }
+  expect(search.count).toBe(0)
+  search.dispose()
+  view.dispose()
+})
