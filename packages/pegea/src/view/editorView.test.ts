@@ -6,7 +6,7 @@ import { MarkSet } from '../marks/markSet'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
-import { createEditor, stubPage } from '../testPage'
+import { createEditor, rowTokens, stubPage } from '../testPage'
 import { EditorView } from './editorView'
 import { editorCommands, runCommand } from './keymap'
 import { LabelSet } from './labels'
@@ -243,7 +243,7 @@ it('draws marks, colors and labels that move with the text', () => {
   view.showColors(colors)
   view.flush()
   expect(boxes('test')).toEqual([[2, 5]])
-  expect(view.content.querySelector('.salp-code-type')?.textContent).toBe('12 ')
+  expect(rowTokens(view.rows.all[0]!)).toContainEqual(['type', '12 '])
 
   const labels = new LabelSet()
   labels.setLabels([0, 9], [{ text: 'ab' }, { text: 'n: ' }])

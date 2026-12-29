@@ -73,6 +73,7 @@ const CSS_TEXT = `
   resize:none;overflow:hidden;white-space:pre;contain:strict;font:inherit;caret-color:transparent;pointer-events:none
 }
 .salp-code-row{position:absolute;width:100%;height:1lh;white-space:pre;contain:layout size style}
+.salp-code-gradient{color:transparent;background-clip:text}
 .salp-code-content ::selection{background:transparent}
 .salp-code-box{position:absolute;text-align:left;white-space:pre;contain:layout style;color:var(--salp-code-paint)}
 .salp-code-box:empty{background:var(--salp-code-paint)}

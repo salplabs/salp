@@ -237,7 +237,7 @@ export class EditorView {
       if (isUrgent) this.flush()
     })
     this.createBoxes()
-    this.painter = new SpanPainter()
+    this.painter = new SpanPainter(!this.nativeSelection)
     this.rows = new Rows(this.content, this.painter, {
       language: () => this.shownModel.language,
       tabSize: () => this.tabSize,
@@ -353,7 +353,7 @@ export class EditorView {
     this.dom.classList.toggle('salp-code-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.createBoxes()
-    const dom = new SpanPainter()
+    const dom = new SpanPainter(!this.nativeSelection)
     this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
     clearTimeout(this.blinkTimer)

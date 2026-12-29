@@ -1,14 +1,24 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
-import { runEnd, runRole, TOKEN_ROLES, TokenRuns } from '../language/tokens'
+import {
+  COMMENT,
+  NUMBER,
+  PLAIN,
+  PROPERTY,
+  runEnd,
+  runRole,
+  TOKEN_ROLES,
+  TokenRuns,
+  type TokenRole
+} from '../language/tokens'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { SpanPainter } from './painter'
-import { RowPlan } from './row'
+import { Row, RowPlan } from './row'
 import { Rows } from './rows'
 
-/** What a line has to look like, rendered from scratch. */
+/** What a line has to look like, rendered from scratch as elements. */
 function expectedRow(source: string, line: number): string {
   const lines = source.split('\n')
   const text = lines[line]!
@@ -41,7 +51,54 @@ it('needs no elements of their own for spaces', () => {
   expect(htmlOf('   ')).toBe('   ')
 })
 
-it('shows the same as a new page through random edits, scrolling and selections', () => {
+/** The same with a gradient, which has to start each color where the element would. */
+function expectedGradient(source: string, line: number): string {
+  const row = new Row(0)
+  const template = document.createElement('div')
+  template.innerHTML = expectedRow(source, line)
+  row.setText(source.split('\n')[line]!)
+  const runs = new TokenRuns()
+  let end = 0
+  for (const node of template.childNodes) {
+    if (!node.textContent) continue
+    end += node.textContent.length
+    const role = node instanceof HTMLElement ? node.className.slice(10) : 'plain'
+    runs.push(end, TOKEN_ROLES.indexOf(role as TokenRole))
+  }
+  new SpanPainter(true).paint(row, runs)
+  return row.element.outerHTML.replace(' style=""', '')
+}
+
+it('colors a row without elements if all characters are equally wide', () => {
+  const painter = new SpanPainter(true)
+  const row = new Row(0)
+  const paint = (text: string, ...tokens: (readonly [number, number])[]) => {
+    row.setText(text)
+    const runs = new TokenRuns()
+    for (const [end, role] of tokens) runs.push(end, role)
+    painter.paint(row, runs)
+    return [row.element.className, row.element.innerHTML, row.element.style.backgroundImage]
+  }
+  const image =
+    'linear-gradient(90deg,var(--salp-code-property) 0 3ch,var(--salp-code-punctuation) 0 5ch,var(--salp-code-number) 0)'
+  const colored = paint('"a": 1', [3, PROPERTY], [5, PLAIN], [6, NUMBER])
+  expect(colored.slice(0, 2)).toEqual(['salp-code-row salp-code-gradient', '"a": 1'])
+  expect(colored[2]!.replaceAll(', ', ',')).toBe(image)
+  const node = row.element.firstChild
+  // The end of the last token does not matter.
+  expect(paint('"a": 12', [3, PROPERTY], [5, PLAIN], [7, NUMBER])[2]).toBe(colored[2])
+  expect(paint('// a', [4, COMMENT])).toEqual(['salp-code-row salp-code-comment', '// a', ''])
+  expect(row.element.firstChild).toBe(node)
+  const span = '<span class="salp-code-comment">\t// a</span>'
+  expect(paint('\t// a', [5, COMMENT])).toEqual(['salp-code-row', span, ''])
+  expect(paint('{', [1, PLAIN])).toEqual(['salp-code-row salp-code-plain', '{', ''])
+  expect(paint('')).toEqual(['salp-code-row', '<br>', ''])
+})
+
+it.each([
+  ['elements', false],
+  ['gradients', true]
+])('shows the same as a new page through random edits, with %s', (_, usesGradients) => {
   let seed = 7
   const next = (limit: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -50,7 +107,7 @@ it('shows the same as a new page through random edits, scrolling and selections'
   const pieces = ['x', '1', '"', '/*', '*/', '\n', '\n\n\n', '"key": true,\n', '// a\n', '']
   const model = new EditorModel(new EditorDocument('{ "a": [1, 2], "b": "c" },\n'.repeat(60), json))
   const container = document.createElement('div')
-  const rows = new Rows(container, new SpanPainter(), {
+  const rows = new Rows(container, new SpanPainter(usesGradients), {
     language: () => json,
     tabSize: () => 4,
     colorsBrackets: () => false
@@ -87,9 +144,11 @@ it('shows the same as a new page through random edits, scrolling and selections'
     expect(rows.all.map(row => row.line)).toEqual(expected)
     expect(rows.all.map(row => row.from)).toEqual(expected.map(line => model.text.lineStart(line)))
     const source = model.text.toString()
-    expect([...container.children].map(row => row.innerHTML)).toEqual(
-      expected.map(line => expectedRow(source, line))
-    )
+    expect(
+      [...container.children].map(row =>
+        usesGradients ? row.outerHTML.replace(' style=""', '') : row.innerHTML
+      )
+    ).toEqual(expected.map(line => (usesGradients ? expectedGradient : expectedRow)(source, line)))
     for (const line of expected) expect(rows.get(line)?.line).toBe(line)
     expect(rows.get(lines)).toBeUndefined()
   }

@@ -11,7 +11,7 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 | Marks       | `src/marks`              | Ranges that move with the text, millions if needed. An edit touches only those next to it                                                                |
 | Line layout | `src/layout`             | Heights of wrapped, folded and separated lines. All other lines are arithmetic                                                                           |
 | Rows        | `src/view/rows.ts`       | Renders visible rows and reuses their elements. A wrapped line has several                                                                               |
-| Painter     | `src/view/painter.ts`    | Colors tokens with spans                                                                                                                                 |
+| Painter     | `src/view/painter.ts`    | Writes a row as one text and colors it with a gradient                                                                                                   |
 | Scrolling   | `src/view/scrollAxis.ts` | Native scrolling, also for documents larger than the largest element a browser can show                                                                  |
 | Input       | `src/view/input.ts`      | Turns events into edits. What an IME writes into the field, or on touch devices into a row, is read back                                                 |
 | Input field | `src/view/inputField.ts` | Has the keyboard except on touch devices, with the text around the caret for IMEs, screen readers and menus                                              |
@@ -22,7 +22,7 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 - While the DOM renderer scrolls, rows are added a dozen at a time, and nothing is written in between.
 - The colors of brackets depend on everything above them. After a jump in a file of more than 2 MB, they can follow a moment later.
 - After a jump, only the rows on the screen are drawn. Those around them follow once nothing moves.
-- Tokens are spans, not custom highlights. With those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.
+- A row in the DOM is a single text, and a gradient that only shows through its letters has the colors. Rows with tabs, labels or characters of other widths use spans, and so do all rows on touch devices. Custom highlights are no alternative: with those, browsers go through all highlighted ranges again when one changes, and Chromium works out highlight styles for every element.
 - Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
 - Code that runs per keystroke or frame avoids allocations: it reuses rows, buffers and the window object, and keeps numbers in typed arrays. Measure with Chromium's allocation profiler before and after you change it.
 - Touch devices keep the browser's own caret, selection handles and magnifier.
