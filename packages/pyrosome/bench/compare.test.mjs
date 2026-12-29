@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { compare, plan } from './compare.mjs'
+import { compare, plan, structuralFailures } from './compare.mjs'
 const row = (cpu, gpu = 3, after = 2) => ({
   stats: { cpu: [0, cpu], gpu: [0, gpu] },
   before: 1,
@@ -23,4 +23,20 @@ it('fails on a changed frame, a missing timer or an incomplete control', () => {
     'pixels'
   ])
   expect(() => compare(base, base, base, [])).toThrow('complete pairs')
+})
+it('checks structural budgets independently of the paired CPU and GPU comparisons', () => {
+  const report = {
+    spec: 'particles:50000',
+    backend: 'gpu',
+    stats: { cpu: [5, 9], gpu: [3, 7], bytes: [0, 0, 1800384], sort: [1, 2] },
+    sampledBytesPerFrame: 90000
+  }
+  expect(structuralFailures(report)).toEqual([])
+  report.stats.bytes[2] = 3400000
+  expect(structuralFailures(report)).toEqual(['particle stream'])
+  report.backend = 'gl'
+  expect(structuralFailures(report)).toEqual([])
+  expect(structuralFailures({ ...report, spec: 'worker:50000', opening: { post: 5 } })).toEqual([
+    'worker dispatch'
+  ])
 })

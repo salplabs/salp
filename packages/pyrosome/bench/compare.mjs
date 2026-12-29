@@ -17,6 +17,23 @@ export function plan(random = Math.random) {
   return order
 }
 
+export function structuralFailures(report) {
+  const { backend, spec, stats } = report
+  const [kind, size] = spec.split(':')
+  const failures = []
+  if (spec === 'particles:50000' && stats.bytes[2] > (backend === 'gpu' ? 1850000 : 3400000))
+    failures.push('particle stream')
+  if (spec === 'sparse:50000' && (stats.bytes[2] > 1024 || stats.cpu[1] > 1))
+    failures.push('sparse pose')
+  if (spec === 'particles:50000' && (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000))
+    failures.push('blend sort')
+  if (kind === 'worker' && Number(size) <= 50000 && report.opening.post > 4)
+    failures.push('worker dispatch')
+  if (stats.controller?.[1] > 0.5) failures.push('controller evaluation')
+  if (!stats.gpu) failures.push('missing GPU timing')
+  return failures
+}
+
 export function compare(before, after, controlA, controlB) {
   const arms = [before, after, controlA, controlB]
   if (arms.some(arm => arm.length !== 3)) throw Error('Expected three complete pairs and controls')
@@ -58,8 +75,7 @@ export function paired(root, baseline, args) {
   for (const arm of plan()) {
     const current = arm === 1
     const flags = args.filter(
-      a =>
-        !a.startsWith('--rounds=') && !a.startsWith('--baseline=') && (current || a !== '--guard')
+      a => !a.startsWith('--rounds=') && !a.startsWith('--baseline=') && a !== '--guard'
     )
     const started = Date.now()
     const output = execFileSync(process.execPath, ['bench/browser.mjs', ...flags], {
@@ -78,6 +94,7 @@ export function paired(root, baseline, args) {
   }
   for (const [key, arms] of runs) {
     const { results, failures } = compare(...arms)
+    for (const reason of new Set(arms[1].flatMap(structuralFailures))) failures.push(reason)
     console.log(JSON.stringify({ key, results, failures }))
     if (failures.length) process.exitCode = 1
   }
