@@ -48,3 +48,9 @@ export function offsetAt(
   }
   return to
 }
+
+let segmenter: Intl.Segmenter | undefined
+export function graphemes(line: string) {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  return segmenter.segment(line)
+}

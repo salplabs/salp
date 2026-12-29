@@ -1,3 +1,4 @@
+import { graphemes } from '../text/columns'
 import type { Text } from '../text/text'
 import type { Change } from './changes'
 import type { EditorModel } from './editorModel'
@@ -14,12 +15,6 @@ import {
 
 /** How far around a position movement looks at a time. */
 const WINDOW = 256
-
-let segmenter: Intl.Segmenter | undefined
-export function graphemes(line: string) {
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  return segmenter.segment(line)
-}
 
 const PLAIN = /^[\x20-\x7e]*$/
 const SPACE = /\s/

@@ -1,5 +1,4 @@
-import { graphemes } from '../model/commands'
-import { characterColumns, columnAt } from '../text/columns'
+import { characterColumns, columnAt, graphemes } from '../text/columns'
 
 /** Shared by all the rows of a line. An empty array describes fixed-width cuts. */
 export type Breaks = Int32Array & { indent?: number }

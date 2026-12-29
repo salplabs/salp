@@ -1,5 +1,5 @@
 import { returnScreen, takeScreen, type Screen } from '@salpland/gpu'
-import { graphemes } from '../model/commands'
+import { graphemes } from '../text/columns'
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
 import { BoxList, drawFrame, SurfacePainter } from '../view/drawn'
 import { labelColumns, type Label } from '../view/labels'

@@ -61,13 +61,17 @@ const found = new Uint16Array(CHUNK_SIZE)
 function createChunk(text: string, previous: Uint16Array = none): Chunk {
   let at = text.indexOf('\n')
   if (at < 0) return { text, breaks: none, index: undefined }
+  // Check neighbouring line-aligned chunks as we scan. With fixed-width
+  // records the entire break table often matches, even when the text differs.
   let count = 0
+  while (at !== -1 && at === previous[count]) {
+    count++
+    at = text.indexOf('\n', at + 1)
+  }
+  if (at === -1 && count === previous.length) return { text, breaks: previous, index: undefined }
+  if (count) found.set(previous.subarray(0, count))
   for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
-  // Line-aligned chunks of fixed-width records often have different text
-  // but identical break tables. Confirm every offset before sharing one.
-  let same = count === previous.length
-  for (let i = 0; same && i < count; i++) same = previous[i] === found[i]
-  return { text, breaks: same ? previous : found.slice(0, count), index: undefined }
+  return { text, breaks: found.slice(0, count), index: undefined }
 }
 
 /** Number of newlines in `chunk` before `offset`. */
