@@ -14,7 +14,7 @@ const SELECTED = markValue(
 )
 
 /** How long a part of the search may take before the page gets its turn. */
-const SLICE_MS = 4
+const SLICE_MS = 1
 /** After an edit during a search, it starts over once typing pauses for this long. */
 const RESTART_MS = 150
 /** More matches than this are only looked for where the user goes. */
@@ -310,7 +310,8 @@ export class Search {
     const { text } = this.view.model
     const { pending } = this
     // Leave the first frame to visible matches on large documents.
-    const end = isFirst && text.length > 1 << 20 ? 0 : performance.now() + SLICE_MS
+    const opening = isFirst && text.length > WINDOW * 4
+    const end = opening ? 0 : performance.now() + SLICE_MS
     do this.scannedTo = this.matcher.find(text, this.scannedTo, this.scannedTo + WINDOW, pending)
     while (
       this.scannedTo <= text.length &&
@@ -318,7 +319,8 @@ export class Search {
       performance.now() < end
     )
     if (this.scannedTo <= text.length && pending.length < MOST_MATCHES)
-      this.timer = setTimeout(this.scan)
+      // A zero-delay task can run before the browser paints the first matches.
+      this.timer = setTimeout(this.scan, opening ? 16 : 0)
     else {
       this.knownTo = this.scannedTo > text.length ? Infinity : this.scannedTo
       const { length } = pending

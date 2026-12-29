@@ -114,6 +114,26 @@ it('replaces thousands of matches with few changes', () => {
   expect(search.count).toBe(5000)
 })
 
+it('lets the first frame paint before scanning the rest of a large file', async () => {
+  vi.useFakeTimers()
+  const { model, view } = createEditor('start\n' + 'a'.repeat(1 << 20) + 'tail')
+  const search = new Search(view)
+  try {
+    search.query = { text: 'tail' }
+    await vi.advanceTimersByTimeAsync(8)
+    expect(search.isComplete).toBe(false)
+    search.query = { text: 'start' }
+    await vi.advanceTimersByTimeAsync(100)
+    expect(search.count).toBe(1)
+    expect(search.go(1)).toBe(true)
+    expect(mainRange(model.selection).head).toBe(5)
+  } finally {
+    search.dispose()
+    view.dispose()
+    model.dispose()
+  }
+})
+
 it('shows visible matches before it has gone through a large text', async () => {
   vi.spyOn(performance, 'now').mockImplementation(
     (
