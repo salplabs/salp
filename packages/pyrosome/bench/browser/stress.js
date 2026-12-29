@@ -414,8 +414,18 @@ window.checkConsumers = async function (backend, aa) {
     source.bones[0].cubes[1].origin[0]++
     rig.updateGeometry(source, [{ ...changes[0], cube: 1 }])
     if (draw(1) !== draw(0)) throw Error('Stale geometry after skipped revision')
+    // A formerly solid texture can acquire holes through a local brush edit.
+    for (let i = 3; i < data.length; i += 4) data[i] = 255
+    markPaint(texture)
+    const solid = draw(0)
+    if (draw(1) !== solid) throw Error('Solid paint differs')
+    for (let i = 3; i < data.length / 2; i += 8) data[i] = 0
+    markPaint(texture, { left: 0, top: 0, right: 16, bottom: 8 })
+    const cutout = draw(0)
+    if (cutout === solid || cutout !== draw(1) || cutout !== draw(2))
+      throw Error('Stale cutout coverage')
     if (warnings !== +fail) throw Error('Unexpected fallback reports ' + warnings)
-    return [first, painted, clipped]
+    return [first, painted, clipped, solid, cutout]
   } finally {
     console.warn = warn
     for (const renderer of renderers) renderer.dispose()

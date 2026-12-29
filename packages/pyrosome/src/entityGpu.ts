@@ -4,7 +4,24 @@ import { createBillboardSurface } from './gpu'
 import { gpuGround } from './ground'
 import { acquireDevice, paintTexture, spriteTexture } from './device'
 import { createTarget } from './target'
-const shader = `
+// Source-over layers can only increase alpha. Prove coverage from the
+// uploaded base pixels, and invalidate that proof before the next draw.
+function covered(image: EntityImage, rect?: import('./entity').PixelRect) {
+  if (!('data' in image)) return false
+  const x = rect?.left ?? 0,
+    y = rect?.top ?? 0,
+    r = rect?.right ?? image.width,
+    b = rect?.bottom ?? image.height
+  if (image.data.length < image.width * image.height * 4 || (r - x) * (b - y) > 65536) return false
+  for (let j = y; j < b; j++) {
+    const end = (j * image.width + r) * 4
+    for (let i = (j * image.width + x) * 4 + 3; i < end; i += 4)
+      if (image.data[i]! < 3) return false
+  }
+  return true
+}
+const shader = (solid = false) => `
+
 struct Draw {clip:mat4x4f,world:mat4x4f,anim:vec4f,light:vec4f,tint:vec4f,dye:vec4f,overlay:vec4f,options:vec4f}
 @group(0) @binding(0) var<uniform> u:Draw;
 @group(0) @binding(1) var<storage,read> bones:array<u32>;
@@ -35,10 +52,11 @@ fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));
 @fragment fn fragment(in:Out)->@location(0) vec4f{
  let tex=in.tex;
  let shade=in.shade;let depth=in.depth;
- ${entityFragment(true)}
+ ${entityFragment(true, solid)}
 }`
 async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
-  const module = device.createShaderModule({ code: shader })
+  const module = device.createShaderModule({ code: shader() })
+  const solid = device.createShaderModule({ code: shader(true) })
   const layout = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: 3, buffer: { type: 'uniform' } },
@@ -58,7 +76,7 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
   const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
   const pipelines = await Promise.all(
-    Array.from({ length: 6 }, (_, i) =>
+    Array.from({ length: 9 }, (_, i) =>
       device.createRenderPipelineAsync({
         layout: pipelineLayout,
         multisample: { count: sampleCount },
@@ -83,14 +101,14 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
           }))
         },
         fragment: {
-          module,
+          module: i >= 6 ? solid : module,
           entryPoint: 'fragment',
-          targets: [{ format, blend: i >= 3 ? { color: blend, alpha: blend } : undefined }]
+          targets: [{ format, blend: i >= 3 && i < 6 ? { color: blend, alpha: blend } : undefined }]
         },
         primitive: { cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front' },
         depthStencil: {
           format: 'depth24plus',
-          depthWriteEnabled: i < 3,
+          depthWriteEnabled: i < 3 || i >= 6,
           depthCompare: 'less-equal'
         }
       })
@@ -141,12 +159,15 @@ export async function gpuEntity(
     sprites?.dispose()
     return null
   }
-  const images = new Map<EntityImage, { texture: GPUTexture; view: GPUTextureView }>()
+  const images = new Map<
+    EntityImage,
+    { texture: GPUTexture; view: GPUTextureView; solid: boolean }
+  >()
   function image(img: EntityImage) {
     let view = images.get(img)
     if (!view) {
       const t = spriteTexture(device, img)
-      images.set(img, (view = { texture: t, view: t.createView() }))
+      images.set(img, (view = { texture: t, view: t.createView(), solid: covered(img) }))
     }
     return view.view
   }
@@ -320,7 +341,9 @@ export async function gpuEntity(
           })
           slots[i] = slot = { mesh: m, images: maps.slice(), group }
         }
-        const next = (item.blend ? 3 : 0) + (item.cull ? (item.mirrored ? 2 : 1) : 0)
+        const next =
+          (item.blend ? 3 : images.get(maps[0]!)?.solid ? 6 : 0) +
+          (item.cull ? (item.mirrored ? 2 : 1) : 0)
         if (next !== pipeline) pass.setPipeline(pipelines[(pipeline = next)]!)
         pass.setBindGroup(0, slot.group)
         if (bound !== m) {
@@ -344,8 +367,11 @@ export async function gpuEntity(
       target.end(pass)
     },
     repaint(img, rect) {
-      const texture = images.get(img)?.texture
-      if (texture) paintTexture(device, img, texture, rect)
+      const entry = images.get(img)
+      if (entry) {
+        entry.solid = (!rect || entry.solid) && covered(img, rect)
+        paintTexture(device, img, entry.texture, rect)
+      }
     },
     releaseModels,
     dispose() {

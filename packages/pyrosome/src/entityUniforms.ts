@@ -23,7 +23,7 @@ export class EntityUniforms {
 
 // Scalar and vector declarations are the only syntax we lower. Keep the
 // overlay, tint, transparency and paint rules identical in both passes.
-export function entityFragment(gpu: boolean) {
+export function entityFragment(gpu: boolean, solid = false) {
   const body = `
  vec2 uv=select(tex,vec2(fract(tex.x),1.-fract(1.-tex.y)),flag(2));
  vec4 p=sampleAt(base,uv);
@@ -37,7 +37,7 @@ export function entityFragment(gpu: boolean) {
  if(options.y>2.){p=over(p,sampleAt(layer3,uv));}
  float mask=select(1.,p.a,flag(4));
  if(flag(4)){p.a=1.;}
- if(p.a<0.01){discard;}
+ ${solid ? '' : 'if(p.a<0.01){discard;}'}
  vec3 rgb=p.rgb*mix(vec3(1.),light.rgb*shade,select(1.,p.a,flag(8)));
  bool partial=p.a<0.999;
  if(select(flag(32),flag(16),partial)){rgb*=mix(vec3(1.),tint.rgb,select(1.,p.a,partial));}
