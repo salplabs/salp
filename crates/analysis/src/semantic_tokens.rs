@@ -63,18 +63,15 @@ pub(crate) fn document_tokens(
         Language::Molang | Language::Lang | Language::Other => {
             let data = file
                 .zip(db)
-                .and_then(|(file, db)| {
-                    salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                        crate::queries::semantic_token_data(
-                            db.borrow(),
-                            file,
-                            services.requires,
-                            Some(services.catalog),
-                        )
-                        .data
-                        .clone()
-                    }))
-                    .ok()
+                .map(|(file, db)| {
+                    crate::queries::semantic_token_data(
+                        db.borrow(),
+                        file,
+                        services.requires,
+                        Some(services.catalog),
+                    )
+                    .data
+                    .clone()
                 })
                 .unwrap_or_default();
             match range {
