@@ -546,7 +546,7 @@ export function StudioCanvas(props: {
         </Show>
       </ViewportSlot>
       <div
-        class="pointer-events-none absolute bottom-2 left-12 flex items-center gap-2 rounded-md bg-[var(--salp-surface)]/80 px-2 py-1 font-mono text-3xs tabular-nums text-[var(--salp-text-muted)] backdrop-blur-sm"
+        class="pointer-events-none absolute bottom-2 left-12 flex items-center gap-2 rounded-md bg-[var(--salp-surface)]/90 px-2 py-1 font-mono text-3xs tabular-nums text-[var(--salp-text-muted)]"
         aria-live="off"
       >
         <Show when={hover()} fallback={<span>{sizeLabel(studio)}</span>}>
@@ -571,7 +571,7 @@ export function StudioCanvas(props: {
           {selected => <span>{`sel ${selected().bounds.width}×${selected().bounds.height}`}</span>}
         </Show>
       </div>
-      <div class="pointer-events-none absolute right-2 bottom-2 grid min-h-14 min-w-14 place-items-center rounded-lg border border-[var(--salp-border)]/60 bg-[var(--salp-surface)]/85 p-2 shadow-[0_4px_16px_-6px_rgb(0_0_0/0.35)] backdrop-blur-md">
+      <div class="pointer-events-none absolute right-2 bottom-2 grid min-h-14 min-w-14 place-items-center rounded-lg border border-[var(--salp-border)]/60 bg-[var(--salp-surface)]/94 p-2 shadow-[0_4px_16px_-6px_rgb(0_0_0/0.35)]">
         <canvas
           ref={element => {
             preview = element

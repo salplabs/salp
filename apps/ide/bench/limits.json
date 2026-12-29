@@ -96,5 +96,6 @@
     "memory": 950
   },
   "download": 920,
-  "heap": 34
+  "heap": 34,
+  "idle": 1
 }

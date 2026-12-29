@@ -44,7 +44,7 @@ export type ParticlePreviewPanelInput = {
   /** Whether an effect is drawn: linked effects can be soloed and muted. */
   isShown?(path: string): boolean
   /** The entity standing on the stage with the effect. */
-  entity?: Pick<ParticleStageEntity, 'locator' | 'follow' | 'bounds'>
+  entity?: Pick<ParticleStageEntity, 'locator' | 'follow' | 'bounds' | 'shown'>
   /** Effect time worth showing, when known better than the file's own times. */
   effectDuration?: number | null
   /** When a one-shot effect has nothing left to show and starts over. */

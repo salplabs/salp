@@ -13,6 +13,8 @@ type Context = {
   seekController: ReturnType<typeof createParticleSeekController>
   error: StudioCell<string | null>
   pendingPlayback: { time: number; playing: boolean } | null
+  /** Draws what the runtime holds now, which a paused stage does not do by itself. */
+  requestFrame: () => void
 }
 /** Shared particle preview playback algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewPlayback(bindings: Context) {
@@ -38,6 +40,7 @@ export function createParticlePreviewPlayback(bindings: Context) {
     else active.pause()
     bindings.playing[1](wasPlaying)
     bindings.previewTime[1](0)
+    bindings.requestFrame()
   }
 
   /** Start over without a visible stop, for a one-shot effect on repeat. */
@@ -62,6 +65,7 @@ export function createParticlePreviewPlayback(bindings: Context) {
     active.pause()
     bindings.playing[1](false)
     bindings.previewTime[1](0)
+    bindings.requestFrame()
   }
 
   async function seekPlayback(time: number, clampToDuration = true) {
