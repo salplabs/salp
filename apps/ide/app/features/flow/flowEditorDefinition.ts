@@ -1,3 +1,4 @@
+import { isGenerationPath } from './flowFileOpeners'
 import { createFlowTab, type FlowEditorCapabilities } from './flowContracts'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
 import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
@@ -46,7 +47,14 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
   ) => sourceResource(path, 'json', parseJson, options?.load, options?.revert, false, true)
   return {
     resources: [
-      acquireFlowResource(context.tab.path, context.resources, acquireDocument, readOptionalLayout)
+      acquireFlowResource(
+        context.tab.path,
+        context.resources,
+        acquireDocument,
+        readOptionalLayout,
+        FLOW_LAYOUT_FILE,
+        context.services
+      )
     ]
   }
 }
@@ -56,7 +64,11 @@ export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {
   writeState: (viewState, state) => void Object.assign(viewState, state),
   createSettingsGroups: () => createFlowActionGroups(),
   createGroups: context =>
-    createFlowActionGroups(context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined)
+    context.session.tab.kind === 'flow' && isGenerationPath(context.session.tab.path)
+      ? []
+      : createFlowActionGroups(
+          context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined
+        )
 }
 
 export const flowEditorDefinition: EditorPaneDefinition = {
@@ -88,6 +100,10 @@ export const flowEditorDefinition: EditorPaneDefinition = {
       flow?.sourceDocuments.value.layout ??
       documents.find(resource => resource.sourcePaths?.some(path => path === FLOW_LAYOUT_FILE))
     return {
+      overview: tab?.overview,
+      generationServices: flow?.generationServices,
+      generationResource: flow,
+      onOpenRelated: (path: string) => context.actions.emit({ type: 'open-source', path }),
       documentKey: tab?.id ?? '',
       viewState: context.viewState,
       sourceResource: source,

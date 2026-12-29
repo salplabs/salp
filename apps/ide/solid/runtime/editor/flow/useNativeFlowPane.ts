@@ -1,3 +1,9 @@
+import { GenerationPane } from '../../../../app/features/flow/generationPane'
+import { isGenerationPath } from '../../../../app/features/flow/flowFileOpeners'
+import type {
+  FlowResource,
+  GenerationServices
+} from '../../../../app/features/flow/flowEditorResource'
 import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import { FlowPane } from '../../../../app/features/flow/flowPane'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
@@ -12,6 +18,10 @@ import { codeOptionsOf } from '../json-form/codeOptions'
 import { jsonRowCommandForKey } from '../json-form/rowCommands'
 
 type FlowProps = {
+  overview?: boolean
+  generationServices?: GenerationServices
+  generationResource?: FlowResource
+  onOpenRelated?(path: string): void
   documentKey?: string
   filePath?: string
   viewState?: Record<string, unknown>
@@ -29,7 +39,7 @@ type FlowProps = {
 export function useNativeFlowPane(input: NativePaneAdapterInput) {
   const [pane, setPane] = createSignal<NativePane | null>(null)
   const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null)
-  const [flow, setFlow] = createSignal<FlowPane | null>(null)
+  const [flow, setFlow] = createSignal<FlowPane | GenerationPane | null>(null)
   const props = () => input.props() as FlowProps
   const admission = createMemo(
     () => {
@@ -59,21 +69,33 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       return () => setPane(null)
     }
     const isCurrent = () => input.isCurrent(session, key)
-    const current = untrack(
-      () =>
-        new FlowPane({
+    const current = untrack(() => {
+      const { generationServices, generationResource } = props()
+      if (isGenerationPath(filePath) && generationResource)
+        return new GenerationPane({
           filePath,
           source,
           layout,
-          viewState: { ...props().viewState },
-          openSource: () => {
-            if (isCurrent()) untrack(props).onOpenSource?.()
-          },
-          saveState: state => {
-            if (isCurrent()) untrack(props).onStateChange?.(state)
+          services: generationServices ?? {},
+          resource: generationResource,
+          overview: props().overview,
+          openRelated: path => {
+            if (isCurrent()) untrack(props).onOpenRelated?.(path)
           }
         })
-    )
+      return new FlowPane({
+        filePath,
+        source,
+        layout,
+        viewState: { ...props().viewState },
+        openSource: () => {
+          if (isCurrent()) untrack(props).onOpenSource?.()
+        },
+        saveState: state => {
+          if (isCurrent()) untrack(props).onStateChange?.(state)
+        }
+      })
+    })
     const services: FlowServices = {
       identity: key,
       filePath,
@@ -90,7 +112,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       model: { getSnapshot: () => current, subscribe: () => () => {}, commands: services }
     })
     return () => {
-      void current.flush().catch(() => undefined)
+      if (current instanceof FlowPane) void current.flush().catch(() => undefined)
       current.dispose()
       setFlow(null)
       setHandle(null)
@@ -108,7 +130,8 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
     },
     ({ current, isReadonly, server }) => {
       current?.setReadonly(isReadonly)
-      current?.catalogs.connect(server)
+      if (current instanceof GenerationPane) current.server.set(server)
+      else current?.catalogs.connect(server)
     }
   )
   return { pane, handle }

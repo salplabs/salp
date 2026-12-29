@@ -5,12 +5,14 @@ export interface IdeFlowTab extends IdeTabBase {
   kind: 'flow'
   path: string
   documentId: string
+  overview?: boolean
 }
 
 type IdeFlowTabInput = {
   id?: string
   path: string
   documentId: string
+  overview?: boolean
   title?: string
   preview?: boolean
 }
@@ -22,6 +24,7 @@ export function createFlowTab(input: IdeFlowTabInput): IdeFlowTab {
     presentation: { icon: 'i-lucide-git-branch', primary: true, titlePrefix: 'Flow' },
     path: input.path,
     documentId: input.documentId,
+    ...(input.overview ? { overview: true } : {}),
     title: input.title ?? `Flow · ${titleFromPath(input.path)}`,
     preview: input.preview ?? false
   }
