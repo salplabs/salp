@@ -1,13 +1,13 @@
 <p>
   <a href="#try-it">
-    <img src="images/hero.webp" width="100%" alt="Pegea: Open a gigabyte. Keep typing. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
+    <img src="images/hero.webp" width="100%" alt="Pegea: Where the typing happens. A glowing chain of salps rises from a sea of code that reaches to the horizon.">
   </a>
 </p>
 
 # Pegea
 
-**The code editor that never makes you wait.**\
-Open twelve million lines, jump to the middle and start typing. It feels like an empty file, down to the last color.
+**It draws, colors and edits the text.**\
+Files, language servers and everything else come from the app around it, like Salp.
 
 [**Try it**](#try-it) ·
 [How fast](#faster-than-the-editors-you-know) ·

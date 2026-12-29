@@ -87,6 +87,7 @@ export const FLOW_SHORTCUT_GROUPS: ReadonlyArray<{
     label: 'View',
     items: [
       { id: 'flow.pan', label: 'Move the canvas', keys: ['Right-drag'] },
+      { id: 'flow.pinch', label: 'Zoom at the pointer', keys: ['Pinch'] },
       { id: 'flow.search', label: 'Find a card', keybind: FLOW_KEYBINDS.search },
       {
         id: 'flow.nextSearch',

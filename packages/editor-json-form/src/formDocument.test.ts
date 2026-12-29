@@ -103,6 +103,48 @@ describe('listing', () => {
     expect(single.value(0)).toBe(20)
   })
 
+  it('widens to the groups around that part', () => {
+    const components = '/minecraft:entity/components'
+    const root = `${components}/minecraft:health`
+    const { form: it } = form(SOURCE, { root, outermost: '/minecraft:entity' })
+    expect(lines(it)).toEqual(['Health', ' Value', ' Max'])
+    it.activate(2)
+    expect(it.isRemovable(it.root)).toBe(false)
+    expect(it.widen()).toBe(true)
+    expect(lines(it)).toEqual([
+      'Components',
+      ' Health',
+      '  Value',
+      '  Max',
+      ' Scale',
+      ' Type family'
+    ])
+    // Everything stays as it is, and what was the root is a member like any other now.
+    expect(it.label(it.active)).toBe('Max')
+    expect(it.isRemovable(it.rows.entry[1]!)).toBe(true)
+    expect(it.widen()).toBe(true)
+    expect(it.label(0)).toBe('Entity')
+    expect(it.canWiden).toBe(false)
+    expect(it.widen()).toBe(false)
+    it.addMember(it.tape.find(components), 'minecraft:rideable', {})
+    expect(it.label(it.active)).toBe('Rideable')
+    expect(it.tape.find(`${components}/minecraft:rideable`)).not.toBe(NONE)
+  })
+
+  it('widens from an item or a simple value, and only where it may', () => {
+    const list = { list: [{ a: 1 }, { a: 2 }], pair: [1, 2] }
+    const item = form(list, { root: '/list/1', outermost: '' }).form
+    expect(lines(item)).toEqual(['2', ' A'])
+    item.widen()
+    expect(lines(item)).toEqual(['List', ' 1', ' 2', '  A'])
+    const single = form(list, { root: '/list/1/a', outermost: '/list' }).form
+    expect(lines(single)).toEqual(['A'])
+    single.widen()
+    expect(lines(single)).toEqual(['2', ' A'])
+    expect(form(list, { root: '/pair', outermost: '/list' }).form.canWiden).toBe(false)
+    expect(form(list, { root: '/pair' }).form.canWiden).toBe(false)
+  })
+
   it('shows one group at a time on a page', () => {
     const { form: paged, document } = form(SOURCE, { isPaged: true })
     expect(lines(paged)).toEqual(['Format version', 'Entity'])
@@ -483,6 +525,11 @@ const ISSUES = new Map([
   ['/minecraft:entity/description', [{ message: 'C', severity: 'error' as const }]]
 ])
 
+const PART = {
+  root: '/minecraft:entity/components/minecraft:type_family',
+  outermost: '/minecraft:entity'
+}
+
 describe('any order of edits', () => {
   const pair = { types: ['array' as const], constraints: { minItems: 2, maxItems: 2 } }
   const inner = schema({ value: pair, max: { required: true }, a: pair, key_1: { required: true } })
@@ -490,10 +537,12 @@ describe('any order of edits', () => {
   const kinds = [inner, outer, null]
 
   it.each([
-    ['as it is', 7, false],
-    ['with schemas and problems', 11, true]
-  ])('shows the same as a form that has just been opened, %s', (_, seed, hasSchemas) => {
-    const { form: view, document } = form()
+    ['as it is', 7, false, {}],
+    ['with schemas and problems', 11, true, {}],
+    ['from a part that widens', 13, false, PART],
+    ['from a part that widens, with schemas and problems', 17, true, PART]
+  ])('shows the same as a form that has just been opened, %s', (_, seed, hasSchemas, options) => {
+    const { form: view, document } = form(SOURCE, options)
     const next = random(seed)
     for (let step = 0; step < 1500; step++) {
       const at = view.rows.count ? next(view.rows.count) : 0
@@ -554,15 +603,24 @@ describe('any order of edits', () => {
               ][next(3)]
             )
       }
+      if ('outermost' in options && (step === 500 || step === 1000)) {
+        view.setQuery('')
+        expect(view.widen()).toBe(true)
+      }
       const { active } = view
       const changed = columns(view)
       view.refresh()
       expect(changed).toEqual(columns(view))
       expect(view.active).toBe(active)
       if (!hasSchemas) {
+        const { root } = view
         const fresh = new FormDocument(new EditorDocument(document.text), {
+          ...options,
+          root: root === NONE ? '/nothing' : view.tape.pointer(root),
           open: view.openPointers()
         })
+        // A form that starts somewhere has that open.
+        if (root !== NONE && !view.isOpen(root)) fresh.setOpen(fresh.root, false)
         fresh.setQuery(view.query)
         expect(lines(view)).toEqual(lines(fresh))
         fresh.dispose()

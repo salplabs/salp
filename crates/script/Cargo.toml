@@ -27,7 +27,7 @@ thiserror = { workspace = true }
 miette = { workspace = true }
 base64 = { workspace = true }
 oxc_sourcemap = "11.0.0"
-oxc = { version = "0.164.0", default-features = false, features = ["ast_visit", "semantic"] }
+oxc = { workspace = true, features = ["ast_visit", "semantic"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

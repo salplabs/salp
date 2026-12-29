@@ -51,13 +51,14 @@ export async function openFlowPane(
     entity.dispose()
     layout.dispose()
   })
-  /** The card with a name. There can be an event and a group with the same one. */
+  /** The card with a name, or with the component of that name. There can be an event and a group with the same one. */
   const card = (title: string, kind?: number): number => {
     const { graph } = pane.flow
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
       const isKind = kind === undefined || kindOf(graph.look[node * 2]!) === kind
-      if (isKind && pane.title(node) === title) return node
+      const isNamed = pane.title(node) === title || pane.keyOf(node) === `minecraft:${title}`
+      if (isKind && isNamed) return node
     }
     return NONE
   }

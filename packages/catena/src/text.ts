@@ -20,18 +20,15 @@ export class Glyphs {
   advances = new Float32Array(512)
   readonly clusters = ['']
   readonly weights = [0]
-  private readonly ascii = new Int32Array(256)
-  private readonly others = new Map<string, number>()
-  private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
-  private segmenter: Intl.Segmenter | undefined
+  readonly #ascii = new Int32Array(256)
+  readonly #others = new Map<string, number>()
+  readonly #context: CanvasRenderingContext2D | null
+  #segmenter: Intl.Segmenter | undefined
 
   constructor(readonly family: string) {
-    this.context =
-      typeof OffscreenCanvas === 'undefined'
-        ? document.createElement('canvas').getContext('2d')
-        : new OffscreenCanvas(1, 1).getContext('2d')
+    this.#context = document.createElement('canvas').getContext('2d')
     // Some browsers round the widths of small text otherwise.
-    if (this.context) this.context.textRendering = 'geometricPrecision'
+    if (this.#context) this.#context.textRendering = 'geometricPrecision'
   }
 
   get count(): number {
@@ -42,25 +39,25 @@ export class Glyphs {
     const code = cluster.length === 1 ? cluster.charCodeAt(0) : 128
     if (code < 128)
       return (
-        this.ascii[code * 2 + weight]! ||
-        (this.ascii[code * 2 + weight] = this.add(cluster, weight))
+        this.#ascii[code * 2 + weight]! ||
+        (this.#ascii[code * 2 + weight] = this.#add(cluster, weight))
       )
     const key = weight ? `*${cluster}` : cluster
-    let glyph = this.others.get(key)
-    if (glyph === undefined) this.others.set(key, (glyph = this.add(cluster, weight)))
+    let glyph = this.#others.get(key)
+    if (glyph === undefined) this.#others.set(key, (glyph = this.#add(cluster, weight)))
     return glyph
   }
 
-  private add(cluster: string, weight: number): number {
+  #add(cluster: string, weight: number): number {
     const glyph = this.clusters.length
     this.clusters.push(cluster)
     this.weights.push(weight)
     if (glyph >= this.advances.length) this.advances = grown(this.advances, glyph + 1)
     let width = cluster.length * FONT_SIZE * 0.55
-    if (this.context) {
+    if (this.#context) {
       // System fonts are wider in small sizes, so a large text would tell a wrong width.
-      this.context.font = fontOf(this.family, weight, FONT_SIZE)
-      width = this.context.measureText(cluster).width
+      this.#context.font = fontOf(this.family, weight, FONT_SIZE)
+      width = this.#context.measureText(cluster).width
     }
     this.advances[glyph] = width
     return glyph
@@ -80,8 +77,8 @@ export class Glyphs {
     }
     const end = Math.min(text.length, into.length - 1)
     if (COMBINED.test(text)) {
-      this.segmenter ??= new Intl.Segmenter()
-      for (const { segment } of this.segmenter.segment(text)) {
+      this.#segmenter ??= new Intl.Segmenter()
+      for (const { segment } of this.#segmenter.segment(text)) {
         if (count >= end) break
         into[count++] = this.glyph(segment, weight)
       }
