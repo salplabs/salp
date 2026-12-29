@@ -1,0 +1,367 @@
+// @vitest-environment jsdom
+import { NONE } from '@salpland/json-source/tape'
+import { EditorDocument } from '@salpland/pegea/document'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { FormDocument, type FormOptions } from '../formDocument'
+import { emptyFormSchema, type FormSchema } from '../formSchema'
+import { menuOf } from './commands'
+import { FormView, type FormHost } from './formView'
+
+const ENTITY = {
+  name: 'Cow',
+  health: 20,
+  is_baby: false,
+  size: [1, 2, 3],
+  loot: { table: 'cow', count: 1 },
+  tags: ['a', 'b', 'c']
+}
+
+let view: FormView
+let document_: EditorDocument
+
+function open(
+  value: unknown = ENTITY,
+  {
+    host = {},
+    shape,
+    ...options
+  }: FormOptions & { host?: FormHost; shape?: Record<string, Partial<FormSchema>> } = {}
+) {
+  document_ = new EditorDocument(JSON.stringify(value, null, 2))
+  const form = new FormDocument(document_, options)
+  if (shape) {
+    const schema = emptyFormSchema({
+      types: ['object'],
+      properties: Object.entries(shape).map(([name, overrides]) => ({
+        name,
+        required: false,
+        schema: emptyFormSchema(overrides)
+      }))
+    })
+    const [id] = form.wanted(0, 0)
+    form.setModels([id!], [schema], document_.version)
+  }
+  view = new FormView(form, host)
+  document.body.append(view.element)
+  view.flush()
+  view.focus()
+  return view
+}
+
+afterEach(() => {
+  view.dispose()
+  document.body.replaceChildren()
+})
+
+const value = () => JSON.parse(document_.text.toString())
+const row = (name: string) => view.form.rows.of(view.form.tape.find(`/${name}`))
+const line = (name: string) => {
+  view.flush()
+  return [...view.rowsElement.querySelectorAll<HTMLElement>('.form-row')].find(
+    element => view.rowOf(element) === row(name)
+  )!
+}
+const names = () => {
+  view.flush()
+  return [...view.rowsElement.querySelectorAll<HTMLElement>('.form-row')]
+    .filter(element => view.rowOf(element) !== NONE)
+    .sort((a, b) => view.rowOf(a) - view.rowOf(b))
+    .map(element => element.firstElementChild!.textContent)
+}
+const press = (key: string, options: KeyboardEventInit = {}) =>
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+  )
+const type = (text: string) => {
+  const field = document.activeElement as HTMLTextAreaElement
+  field.value = text
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+const click = (element: Element, options: MouseEventInit = {}) =>
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true, ...options }))
+const pointer = (element: Element, kind: string, x: number, y: number, extra = {}) => {
+  const event = new MouseEvent(kind, { bubbles: true, clientX: x, clientY: y, ...extra })
+  Object.assign(event, { pointerId: 1, pointerType: 'mouse', ...extra })
+  element.dispatchEvent(event)
+}
+const isTyping = () => document.activeElement?.className === 'form-field'
+
+describe('rows', () => {
+  it('shows names and values', () => {
+    open()
+    expect(names()).toEqual([
+      'Name',
+      'Health',
+      'Is baby',
+      'Size',
+      '1',
+      '2',
+      '3',
+      'Loot',
+      'Table',
+      'Count',
+      'Tags',
+      '1',
+      '2',
+      '3'
+    ])
+    expect(line('name').textContent).toBe('NameCow')
+    expect(line('is_baby').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('uses few elements for many rows, and the same ones while it scrolls', () => {
+    open(Object.fromEntries(Array.from({ length: 20_000 }, (_, at) => [`key_${at}`, at])))
+    const count = document.querySelectorAll('*').length
+    expect(count).toBeLessThan(450)
+    view.element.scrollTop = 300_000
+    view.element.dispatchEvent(new Event('scroll'))
+    expect(document.querySelectorAll('*').length).toBe(count)
+    expect(names()).toContain('Key 10720')
+  })
+
+  it('keeps the groups around the first visible row in sight', () => {
+    open({ list: Array.from({ length: 50 }, (_, at) => ({ at })) }, { open: ['/list', '/list/20'] })
+    view.element.scrollTop = 28 * 21
+    view.element.dispatchEvent(new Event('scroll'))
+    const pins = [...view.element.querySelectorAll('.form-pins .form-row')]
+    expect(pins.map(pin => pin.firstElementChild!.textContent)).toEqual(['List', '21'])
+  })
+})
+
+describe('the keyboard', () => {
+  it('moves, opens and closes', () => {
+    open()
+    press('ArrowDown')
+    expect(view.form.active).toBe(0)
+    press('End')
+    press('ArrowLeft')
+    expect(view.form.active).toBe(row('tags'))
+    press('ArrowLeft')
+    expect(names()).toHaveLength(11)
+    press('ArrowRight')
+    press('ArrowRight')
+    expect(view.form.active).toBe(row('tags/0'))
+  })
+
+  it('replaces a value by typing, and goes on with Tab', () => {
+    open()
+    view.go(row('name'))
+    press('S')
+    expect(isTyping()).toBe(true)
+    type('Sheep')
+    press('Tab')
+    expect(value().name).toBe('Sheep')
+    type('16/2')
+    press('Tab')
+    expect(value().health).toBe(8)
+    // The switch takes the space bar, and Tab goes on from there.
+    press(' ')
+    expect(value().is_baby).toBe(true)
+    press('Tab')
+    expect(isTyping()).toBe(true)
+    press('Escape')
+    expect(document.activeElement).toBe(view.element)
+  })
+
+  it('changes numbers in steps, which are one step for undo', () => {
+    open()
+    view.go(row('health'))
+    press('Enter')
+    press('ArrowUp')
+    press('ArrowUp', { shiftKey: true })
+    expect(value().health).toBe(31)
+    press('Enter')
+    view.form.undo()
+    expect(value().health).toBe(20)
+  })
+
+  it('takes back what was tried out when somebody leaves with Escape', () => {
+    open()
+    view.go(row('health'))
+    press('Enter')
+    press('ArrowUp')
+    press('Escape')
+    expect(value().health).toBe(20)
+  })
+
+  it('does not take a number that is none', () => {
+    open()
+    view.go(row('health'))
+    press('Enter')
+    type('many')
+    press('Enter')
+    expect(document.activeElement!.getAttribute('aria-invalid')).toBe('true')
+    expect(value().health).toBe(20)
+  })
+
+  it('edits everything that is selected', () => {
+    open()
+    view.go(row('tags/0'))
+    press('ArrowDown', { shiftKey: true })
+    press('ArrowDown', { shiftKey: true })
+    expect(view.form.selectedCount).toBe(3)
+    press('x')
+    type('x')
+    press('Enter')
+    expect(value().tags).toEqual(['x', 'x', 'x'])
+  })
+
+  it('renames, and refuses a name that exists', () => {
+    open()
+    view.go(row('health'))
+    press('F2')
+    type('name')
+    press('Enter')
+    expect(isTyping()).toBe(true)
+    type('hearts')
+    press('Enter')
+    expect(Object.keys(value())[1]).toBe('hearts')
+  })
+
+  it('selects what is around the active row, and then what is around that', () => {
+    open()
+    view.go(row('loot/table'))
+    press('a', { metaKey: true })
+    expect(view.form.selectedCount).toBe(2)
+    press('a', { metaKey: true })
+    expect(view.form.selectedCount).toBe(6)
+  })
+})
+
+describe('the pointer', () => {
+  it('edits, flips and opens with one click', () => {
+    open()
+    click(line('name').children[1]!)
+    expect(isTyping()).toBe(true)
+    type('Pig')
+    click(line('is_baby').children[1]!)
+    document.activeElement!.dispatchEvent(new FocusEvent('blur'))
+    expect(value()).toMatchObject({ name: 'Pig', is_baby: true })
+    click(line('loot').children[0]!)
+    expect(view.form.showsMembers(row('loot'))).toBe(false)
+    expect(line('loot').textContent).toContain('Table cow')
+  })
+
+  it('drags a number', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    open()
+    const target = line('health').children[1]!
+    pointer(target, 'pointerdown', 100, 10)
+    pointer(target, 'pointermove', 120, 10)
+    vi.advanceTimersToNextFrame()
+    expect(value().health).toBe(25)
+    pointer(target, 'pointermove', 140, 10)
+    pointer(target, 'pointerup', 140, 10)
+    click(target)
+    expect(value().health).toBe(30)
+    expect(isTyping()).toBe(false)
+    view.form.undo()
+    expect(value().health).toBe(20)
+    vi.useRealTimers()
+  })
+
+  it('drags an item to another place', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    open()
+    const target = line('tags/0').children[0]!
+    const y = row('tags/0') * 28 + 14
+    pointer(target, 'pointerdown', 10, y)
+    pointer(target, 'pointermove', 10, y + 60)
+    pointer(target, 'pointerup', 10, y + 60)
+    expect(value().tags).toEqual(['b', 'c', 'a'])
+    vi.useRealTimers()
+  })
+})
+
+describe('choosing', () => {
+  it('offers what the schema knows, and what the project knows', async () => {
+    open(
+      { block: 'stone' },
+      {
+        shape: { block: { types: ['string'], options: [{ value: 'stone' }, { value: 'dirt' }] } },
+        host: { options: () => Promise.resolve([{ value: 'salp:lamp' }]) }
+      }
+    )
+    view.go(0)
+    press('Enter')
+    await Promise.resolve()
+    type('lam')
+    press('ArrowDown')
+    press('Enter')
+    expect(value().block).toBe('salp:lamp')
+    press('Enter')
+    type('anything')
+    press('Enter')
+    expect(value().block).toBe('anything')
+  })
+
+  it('adds a setting and goes on with its value', () => {
+    open({ name: 'Cow' }, { shape: { name: { types: ['string'] }, legs: { types: ['integer'] } } })
+    view.go(0)
+    press('Enter', { metaKey: true })
+    const input = document.activeElement as HTMLInputElement
+    expect(input.placeholder).toBe('Find a setting')
+    input.value = 'leg'
+    input.dispatchEvent(new Event('input'))
+    press('Enter')
+    expect(value()).toEqual({ name: 'Cow', legs: 0 })
+    expect(isTyping()).toBe(true)
+    type('4')
+    press('Enter')
+    expect(value().legs).toBe(4)
+  })
+
+  it('takes any name where every name is fine', () => {
+    open({ a: 1 })
+    view.go(0)
+    press('Enter', { metaKey: true })
+    const input = document.activeElement as HTMLInputElement
+    input.value = 'b'
+    input.dispatchEvent(new Event('input'))
+    press('Enter')
+    expect(value()).toEqual({ a: 1, b: 0 })
+  })
+})
+
+describe('a phone', () => {
+  it('shows one group at a time', () => {
+    open()
+    view.setLayout(true, true)
+    expect(names()).toEqual(['Name', 'Health', 'Is baby', 'Size', 'Loot', 'Tags'])
+    click(line('loot').children[0]!)
+    expect(names()).toEqual(['Table', 'Count'])
+    view.leave()
+    expect(view.form.active).toBe(row('loot'))
+  })
+
+  it('removes a row with a swipe', () => {
+    open()
+    view.setLayout(true, true)
+    const target = line('health').children[0]!
+    Object.defineProperty(view.element, 'clientWidth', { value: 300 })
+    pointer(target, 'pointerdown', 250, 10, { pointerType: 'touch' })
+    pointer(target, 'pointermove', 60, 12, { pointerType: 'touch' })
+    pointer(target, 'pointerup', 60, 12, { pointerType: 'touch' })
+    expect(value()).not.toHaveProperty('health')
+  })
+})
+
+it('says what can be done with a row', () => {
+  open(ENTITY, { shape: { name: { types: ['string', 'object'] } } })
+  view.go(row('name'))
+  const items = menuOf(view).flat()
+  expect(items.map(({ label }) => label)).toContain('Change to a group')
+  items.find(({ id }) => id === 'type-object')!.run()
+  expect(value().name).toEqual({})
+})
+
+it('opens the menu of a row with its items', () => {
+  const menu = vi.fn()
+  open(ENTITY, { host: { menu } })
+  click(line('health').children[0]!)
+  const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+  line('name').dispatchEvent(event)
+  expect(menu).toHaveBeenCalledOnce()
+  expect(view.form.active).toBe(row('name'))
+  expect(event.defaultPrevented).toBe(false)
+})

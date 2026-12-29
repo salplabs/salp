@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vite-plus/test'
 import type { JsonEditorProperty } from '@salpland/protocol'
-import { formSchemaFromEditorModel, formSchemaFromEditorProperty } from './formSchema'
+import {
+  emptyFormSchema,
+  formSchemaFromEditorModel,
+  withItemMembers,
+  formSchemaFromEditorProperty,
+  propertyOf
+} from './formSchema'
 
 function property(name: string, overrides: Partial<JsonEditorProperty> = {}): JsonEditorProperty {
   return {
@@ -36,7 +42,6 @@ describe('language-server schemas', () => {
     })
     const schema = formSchemaFromEditorProperty(health)
     expect(schema.types).toEqual(['object'])
-    expect(schema.partial).toBe(false)
     expect(schema.properties.map(entry => [entry.name, entry.required])).toEqual([
       ['value', true],
       ['max', false]
@@ -65,10 +70,21 @@ describe('language-server schemas', () => {
     expect(command.items?.embeddedLanguages.map(rule => rule.language)).toEqual(['mcfunction'])
   })
 
-  it('marks objects without resolved members as lazily loadable', () => {
-    expect(
-      formSchemaFromEditorProperty(property('components', { types: ['object'] })).partial
-    ).toBe(true)
+  it('reads the schema of a member only once, and shares lists between models', () => {
+    const properties = [property('components', { types: ['object'] })]
+    const model = {
+      fileType: 'entity',
+      pointer: '',
+      properties,
+      allowsDynamicProperties: false,
+      dynamicProperties: null,
+      valid: true,
+      diagnostics: []
+    }
+    const schema = formSchemaFromEditorModel(model)
+    expect(propertyOf(schema, 'components')!.schema).toBe(schema.properties[0]!.schema)
+    expect(propertyOf(schema, 'other')).toBeUndefined()
+    expect(formSchemaFromEditorModel({ ...model, pointer: '/other' })).toBe(schema)
   })
 
   it('turns a model into an object schema with dynamic keys', () => {
@@ -96,5 +112,46 @@ describe('language-server schemas', () => {
       keySuggestions: ['minecraft:entity_spawned']
     })
     expect(schema.dynamic!.schema.types).toEqual(['object'])
+  })
+
+  it('tells models apart that share one empty list of members', () => {
+    const model = {
+      fileType: 'entity',
+      pointer: '',
+      properties: [],
+      allowsDynamicProperties: false,
+      dynamicProperties: null,
+      valid: true,
+      diagnostics: []
+    }
+    const dynamicProperties = {
+      key_patterns: ['.+'],
+      key_pattern_required: false,
+      property_name_patterns: [],
+      property_name_values: [],
+      value_types: ['string'],
+      values: [],
+      default_snippets: []
+    }
+    const open = { ...model, allowsDynamicProperties: true, dynamicProperties }
+    expect(formSchemaFromEditorModel(open).dynamic).not.toBeNull()
+    expect(formSchemaFromEditorModel(model).dynamic).toBeNull()
+  })
+
+  it('keeps what items can be when only their members come from elsewhere', () => {
+    const declared = emptyFormSchema({
+      types: ['array'],
+      items: emptyFormSchema({ types: ['string', 'object'], options: [{ value: 'walk' }] })
+    })
+    const members = emptyFormSchema({
+      items: emptyFormSchema({
+        types: ['object'],
+        properties: [{ name: 'speed', required: false, schema: emptyFormSchema() }]
+      })
+    })
+    const { items } = withItemMembers(declared, members)
+    expect(items!.options).toEqual([{ value: 'walk' }])
+    expect(items!.properties[0]!.name).toBe('speed')
+    expect(withItemMembers(declared, members).items).toBe(items)
   })
 })

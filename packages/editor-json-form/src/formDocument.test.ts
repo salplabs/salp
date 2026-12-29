@@ -1,0 +1,384 @@
+import { NONE } from '@salpland/json-source/tape'
+import { EditorDocument, singleSelection } from '@salpland/pegea/document'
+import { describe, expect, it } from 'vite-plus/test'
+import { FormDocument, type FormOptions } from './formDocument'
+import { emptyFormSchema, type FormSchema } from './formSchema'
+import { ABSENT, PROBLEM } from './rows'
+
+const SOURCE = `{
+  // The file format
+  "format_version": "1.21.0",
+  "minecraft:entity": {
+    "description": { "identifier": "salp:test", "is_summonable": true },
+    "components": {
+      "minecraft:health": { "value": 20, "max": 20 },
+      "minecraft:scale": { "value": 1.5 },
+      "minecraft:type_family": { "family": ["mob", "animal"] }
+    }
+  }
+}`
+
+function form(source: string | object = SOURCE, options?: FormOptions) {
+  const text = typeof source === 'string' ? source : JSON.stringify(source, null, 2)
+  const document = new EditorDocument(text)
+  return { document, form: new FormDocument(document, options) }
+}
+
+const NOWHERE = singleSelection(0)
+const undo = (document: EditorDocument) => document.history.undo(document, NOWHERE)
+const redo = (document: EditorDocument) => document.history.redo(document, NOWHERE)
+
+/** The rows as somebody would read them. */
+function lines(form: FormDocument): string[] {
+  return Array.from({ length: form.rows.count }, (_, row) => {
+    const indent = ' '.repeat(form.rows.depth[row]!)
+    const kind = form.rows.kind[row]
+    if (kind === PROBLEM) return `${indent}! ${form.problems[form.rows.detail[row]!]!.message}`
+    return `${indent}${kind === ABSENT ? '+' : ''}${form.label(row)}`
+  })
+}
+
+const row = (form: FormDocument, pointer: string) => form.rows.of(form.tape.find(pointer))
+
+function activate(form: FormDocument, pointer: string) {
+  form.reveal(form.tape.find(pointer))
+}
+
+function schema(properties: Record<string, Partial<FormSchema> & { required?: boolean }>) {
+  return emptyFormSchema({
+    types: ['object'],
+    properties: Object.entries(properties).map(([name, { required = false, ...overrides }]) => ({
+      name,
+      required,
+      schema: emptyFormSchema(overrides)
+    }))
+  })
+}
+
+function setModel(form: FormDocument, pointer: string, model: FormSchema) {
+  const ids = form.wanted(0, form.rows.count - 1)
+  const id = ids.find(id => form.entryOf(id) === form.tape.find(pointer))
+  form.setModels([id!], [model], form.document.version)
+}
+
+describe('listing', () => {
+  it('opens a small file by itself', () => {
+    expect(lines(form().form)).toEqual([
+      'Format version',
+      'Entity',
+      ' Description',
+      '  Identifier',
+      '  Is summonable',
+      ' Components',
+      '  Health',
+      '   Value',
+      '   Max',
+      '  Scale',
+      '   Value',
+      '  Type family',
+      '   Family',
+      '    1',
+      '    2'
+    ])
+  })
+
+  it('keeps a large file closed where it would fill more than a screen', () => {
+    const items = Array.from({ length: 500 }, (_, index) => ({ index }))
+    expect(lines(form({ name: 'a', items }).form)).toEqual(['Name', 'Items'])
+  })
+
+  it('opens what was open the last time', () => {
+    const first = form().form
+    first.setOpen(first.tape.find('/minecraft:entity/components'), false)
+    const open = first.openPointers()
+    expect(lines(form(SOURCE, { open }).form)).toEqual(lines(first))
+  })
+
+  it('shows a part of a file', () => {
+    const root = '/minecraft:entity/components/minecraft:health'
+    expect(lines(form(SOURCE, { root }).form)).toEqual(['Value', 'Max'])
+    const { form: single } = form(SOURCE, { root: `${root}/value` })
+    expect(lines(single)).toEqual(['Value'])
+    expect(single.value(0)).toBe(20)
+  })
+
+  it('shows one group at a time on a page', () => {
+    const { form: paged, document } = form(SOURCE, { isPaged: true })
+    expect(lines(paged)).toEqual(['Format version', 'Entity'])
+    paged.enter(paged.tape.find('/minecraft:entity/components'))
+    expect(lines(paged)).toEqual(['Health', 'Scale', 'Type family'])
+    expect(paged.leave()).toBe(true)
+    expect(paged.label(paged.active)).toBe('Components')
+    paged.enter(paged.tape.find('/minecraft:entity/components/minecraft:health'))
+    // The page goes to what is left when somebody removes it in the text.
+    const text = document.text.toString()
+    const from = text.indexOf('"minecraft:health"')
+    const to = text.indexOf('"minecraft:scale"')
+    document.edit({ changes: [{ from, to, insert: document.text.create('') }] })
+    expect(paged.pagePointer).toBe('/minecraft:entity/components')
+  })
+})
+
+describe('schemas', () => {
+  it('lists what is missing, and everything on request', () => {
+    const { form: view } = form({ a: 1 })
+    setModel(
+      view,
+      '',
+      schema({ a: { title: 'First' }, b: { required: true }, c: {}, d: { hidden: true } })
+    )
+    expect(lines(view)).toEqual(['First', '+B'])
+    view.showsAll = true
+    view.setQuery('c')
+    expect(lines(view)).toEqual(['+C'])
+    view.setQuery('')
+    expect(lines(view)).toEqual(['First', '+B', '+C'])
+    expect(view.candidates(0).map(({ name }) => name)).toEqual(['b', 'c'])
+  })
+
+  it('asks again after an edit, but only for what is visible', () => {
+    const { form: view } = form({ a: { b: 1 }, c: { d: 1 } })
+    view.setOpen(view.tape.find('/c'), false)
+    const ids = view.wanted(0, 10)
+    expect(ids.map(id => view.tape.pointer(view.entryOf(id))).sort()).toEqual(['', '/a'])
+    view.setModels(ids, [null, null], view.document.version)
+    expect(view.wanted(0, 10)).toEqual([])
+    view.commit(row(view, '/a/b'), 2)
+    expect(view.wanted(0, 10)).toHaveLength(2)
+  })
+
+  it('writes a missing setting when it gets a value', () => {
+    const { form: view, document } = form('{\n  "a": 1\n}')
+    setModel(view, '', schema({ b: { required: true, types: ['string'] } }))
+    view.activate(1)
+    expect(view.commit(1, 'x')).toBe(true)
+    expect(document.text.toString()).toBe('{\n  "a": 1,\n  "b": "x"\n}')
+    expect(view.nameOf(view.active)).toBe('b')
+  })
+
+  it('keeps small lists of numbers in one row', () => {
+    const { form: view } = form({ size: [1, 2, 3] })
+    const three = { minItems: 3, maxItems: 3 }
+    setModel(view, '', schema({ size: { types: ['array'], constraints: three } }))
+    expect(lines(view)).toEqual(['Size'])
+  })
+})
+
+describe('problems', () => {
+  it('lists them below the row, and counts those in closed groups', () => {
+    const { form: view } = form()
+    const issue = (message: string) => [{ message, severity: 'error' as const }]
+    const health = '/minecraft:entity/components/minecraft:health'
+    view.setIssues(
+      new Map([
+        [`${health}/value`, issue('Too low')],
+        [`${health}/min`, issue('Missing')]
+      ])
+    )
+    expect(lines(view).slice(6, 11)).toEqual([
+      '  Health',
+      '  ! Missing',
+      '   Value',
+      '   ! Too low',
+      '   Max'
+    ])
+    expect(view.problemsInside(view.tape.find('/minecraft:entity'))).toBe(2)
+    expect(view.tape.pointer(view.nextProblem())).toBe(health)
+  })
+})
+
+describe('search', () => {
+  it('finds names as they look and as they are, and values', () => {
+    const { form: view } = form()
+    view.setQuery('type fam')
+    expect(lines(view)).toEqual([
+      'Entity',
+      ' Components',
+      '  Type family',
+      '   Family',
+      '    1',
+      '    2'
+    ])
+    view.setQuery('type_fam')
+    expect(lines(view)).toHaveLength(6)
+    view.setQuery('ANIMAL')
+    expect(lines(view).at(-1)).toBe('    2')
+    view.setQuery('the file format')
+    expect(lines(view)).toEqual([])
+    view.setQuery('')
+    expect(lines(view)).toHaveLength(15)
+  })
+
+  it('lists only the matches on a page', () => {
+    const { form: view } = form(SOURCE, { isPaged: true })
+    view.setQuery('value')
+    expect(lines(view)).toEqual(['Value', 'Value'])
+    view.reveal(view.rows.entry[0]!)
+  })
+})
+
+describe('edits', () => {
+  it('leaves every row where it is when only a value changes', () => {
+    const { form: view, document } = form()
+    const shapes: boolean[] = []
+    view.subscribe(isSameShape => shapes.push(isSameShape))
+    view.commit(row(view, '/format_version'), '1.21.50')
+    expect(shapes).toEqual([true])
+    expect(document.text.toString()).toBe(SOURCE.replace('1.21.0', '1.21.50'))
+  })
+
+  it('writes into everything that is selected, as one step', () => {
+    const { form: view, document } = form()
+    const value = view.tape.find('/minecraft:entity/components/minecraft:health/value')
+    view.setSelected(value, true)
+    view.setSelected(view.tape.find('/minecraft:entity/components/minecraft:health/max'), true)
+    view.commit(view.rows.of(value), 40)
+    expect(document.text.toString()).toBe(
+      SOURCE.replace('"value": 20, "max": 20', '"value": 40, "max": 40')
+    )
+    undo(document)
+    expect(document.text.toString()).toBe(SOURCE)
+  })
+
+  it('selects the same setting everywhere', () => {
+    const { form: view } = form([{ at: { x: 1 } }, { at: { x: 2 } }, { to: { x: 3 } }])
+    expect(view.selectAlike(view.tape.find('/0/at/x'))).toBe(2)
+  })
+
+  it('moves what is open along with a value', () => {
+    const { form: view, document } = form()
+    const components = '/minecraft:entity/components'
+    view.setOpen(view.tape.find(`${components}/minecraft:scale`), false)
+    activate(view, `${components}/minecraft:health`)
+    expect(view.move(1)).toBe(true)
+    expect(view.label(view.active)).toBe('Health')
+    expect(lines(view).slice(5, 10)).toEqual([
+      ' Components',
+      '  Scale',
+      '  Health',
+      '   Value',
+      '   Max'
+    ])
+    expect(JSON.parse(document.text.toString().replace(/\/\/.*/g, ''))).toEqual(
+      JSON.parse(SOURCE.replace(/\/\/.*/g, ''))
+    )
+  })
+
+  it('makes the next row active when one is removed', () => {
+    const { form: view } = form()
+    activate(view, '/minecraft:entity/components/minecraft:health')
+    view.remove()
+    expect(view.label(view.active)).toBe('Scale')
+  })
+
+  it('duplicates, renames and adds', () => {
+    const { form: view, document } = form('{\n  "a": 1,\n  "list": [1]\n}')
+    activate(view, '/a')
+    view.duplicate()
+    view.rename(view.tape.find('/a_2'), 'b')
+    expect(view.rename(view.tape.find('/b'), 'a')).toBe(false)
+    const list = view.tape.find('/list')
+    view.addMember(list, null, view.itemStarter(list))
+    expect(view.nameOf(view.active)).toBe('1')
+    expect(document.text.toString()).toBe('{\n  "a": 1,\n  "b": 1,\n  "list": [1, 0]\n}')
+  })
+
+  it('takes copies back', () => {
+    const { form: view, document } = form('{\n  "a": { "x": 1 },\n  "b": {}\n}')
+    activate(view, '/a/x')
+    expect(view.copy()).toBe('1')
+    activate(view, '/a')
+    const copy = view.copy()!
+    expect(JSON.parse(copy)).toEqual({ a: { x: 1 } })
+    activate(view, '/b')
+    view.paste(copy)
+    expect(JSON.parse(document.text.toString()).b).toEqual({ a: { x: 1 } })
+  })
+
+  it('keeps fixed members at the root', () => {
+    const { form: view } = form({ a: { b: 1 } }, { isRootFixed: true })
+    expect(view.isRemovable(view.tape.find('/a'))).toBe(false)
+    expect(view.isRemovable(view.tape.find('/a/b'))).toBe(true)
+    expect(view.canAdd(0)).toBe(false)
+  })
+
+  it('waits while the text is broken', () => {
+    const { form: view, document } = form('{"a": 1}')
+    document.edit({ changes: [{ from: 7, to: 8, insert: document.text.create('') }] })
+    expect(view.isBroken).toBe(true)
+    expect(view.canEdit).toBe(false)
+    expect(lines(view)).toEqual(['A'])
+    undo(document)
+    expect(view.canEdit).toBe(true)
+  })
+})
+
+/** Always the same numbers, so that a failure can be repeated. */
+function random(seed: number) {
+  return (below: number) => {
+    seed = (seed * 48_271) % 2_147_483_647
+    return seed % below
+  }
+}
+
+describe('any order of edits', () => {
+  it('shows the same as a form that has just been opened', () => {
+    const { form: view, document } = form()
+    const next = random(7)
+    for (let step = 0; step < 1500; step++) {
+      const at = view.rows.count ? next(view.rows.count) : 0
+      view.activate(at)
+      const entry = view.rows.count ? view.rows.entry[at]! : 0
+      const isGroup = view.tape.kind(entry) <= 2
+      switch (next(11)) {
+        case 0:
+          if (view.rows.count > 12) view.remove()
+          break
+        case 1:
+          view.duplicate()
+          break
+        case 2:
+          view.move(next(2) ? 1 : -1)
+          break
+        case 3:
+          view.setOpen(entry, !view.isOpen(entry))
+          break
+        case 4:
+          if (!isGroup) view.commit(at, next(100))
+          break
+        case 5:
+          if (!isGroup) view.commit(at, next(2) ? { a: [1, { b: 2 }] } : ['x', 'y'])
+          break
+        case 6:
+          undo(document)
+          break
+        case 7:
+          redo(document)
+          break
+        case 8:
+          view.setSelected(entry, !!next(2))
+          break
+        case 9:
+          view.rename(entry, `key_${next(20)}`)
+          break
+        case 10:
+          view.setQuery(['', '', 'a', '1'][next(4)]!)
+      }
+      const fresh = new FormDocument(new EditorDocument(document.text), {
+        open: view.openPointers()
+      })
+      fresh.setQuery(view.query)
+      expect(lines(view)).toEqual(lines(fresh))
+      if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
+      let selected = 0
+      for (let at = 0; at < view.tape.count; at++) {
+        const id = view.tape.node(at)
+        if (id === NONE) continue
+        expect(view.entryOf(id)).toBe(at)
+        if (view.isMarked(at)) selected++
+      }
+      expect(view.selectedCount).toBe(selected)
+      fresh.dispose()
+    }
+  })
+})
