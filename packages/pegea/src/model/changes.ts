@@ -56,35 +56,39 @@ export function mapPosition(position: number, changes: Changes, side: -1 | 1): n
 }
 
 /**
- * The change that turns a text into a string: everything between what both start and end with.
- * Whole chunks are compared at once, and only the two that differ character by character.
+ * Common prefix or suffix, bounded by the shorter interval. Only the piece
+ * that differs needs a character walk. Both strings and trees can supply it.
  */
-export function changesTo(text: Text, next: string): Changes {
-  const chunks = [...text.chunks()]
-  const shorter = Math.min(text.length, next.length)
-  let start = 0
-  let index = 0
-  while (index < chunks.length && next.startsWith(chunks[index]!, start))
-    start += chunks[index++]!.length
-  if (start === text.length && start === next.length) return []
-  const first = chunks[index]
-  for (let at = 0; first && start < shorter && next[start] === first[at]; at++) start++
+export function common(
+  a: Text,
+  left: number,
+  b: Text | string,
+  right: number,
+  length: number,
+  backwards = false
+) {
+  let same = 0
+  while (same < length) {
+    const n = Math.min(32768, length - same)
+    const offset = backwards ? -same - n : same
+    const x = a.slice(left + offset, left + offset + n)
+    const y = b.slice(right + offset, right + offset + n)
+    if (x !== y) {
+      let i = backwards ? n - 1 : 0
+      while (x.charCodeAt(i) === y.charCodeAt(i)) i += backwards ? -1 : 1
+      return same + (backwards ? n - 1 - i : i)
+    }
+    same += n
+  }
+  return same
+}
 
-  let end = 0
-  index = chunks.length - 1
-  while (
-    index >= 0 &&
-    chunks[index]!.length <= shorter - start - end &&
-    next.endsWith(chunks[index]!, next.length - end)
-  )
-    end += chunks[index--]!.length
-  const last = chunks[index]
-  for (
-    let at = 1;
-    last && end < shorter - start && next[next.length - 1 - end] === last.at(-at);
-    at++
-  )
-    end++
+/** The one edit between a text and a string. */
+export function changesTo(text: Text, next: string): Changes {
+  const shorter = Math.min(text.length, next.length)
+  let start = common(text, 0, next, 0, shorter)
+  if (start === text.length && start === next.length) return []
+  let end = common(text, text.length, next, next.length, shorter - start, true)
   // Characters that take two units are only replaced as a whole.
   if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
   if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--

@@ -73,8 +73,6 @@ export class Hunks {
  * once, which is fast and reads well. What is between those is compared edit by edit.
  */
 export class SequenceDiff {
-  private readonly oldCount: Uint8Array
-  private readonly newCount: Uint8Array
   private readonly oldIndex: Int32Array
 
   constructor(
@@ -86,8 +84,6 @@ export class SequenceDiff {
     private readonly oldStart = 0,
     private readonly newStart = 0
   ) {
-    this.oldCount = new Uint8Array(ids)
-    this.newCount = new Uint8Array(ids)
     this.oldIndex = new Int32Array(ids)
   }
 
@@ -106,7 +102,7 @@ export class SequenceDiff {
     const anchors = this.findAnchors(oldFrom, oldTo, newFrom, newTo)
     if (!anchors.length) return this.search(oldFrom, oldTo, newFrom, newTo)
     for (const at of anchors) {
-      const oldAt = this.oldIndex[next[at]!]!
+      const oldAt = -this.oldIndex[next[at]!]! - 1
       // The one before may have taken in this one already.
       if (oldAt < oldFrom || at < newFrom) continue
       this.compare(oldFrom, oldAt, newFrom, at)
@@ -128,34 +124,40 @@ export class SequenceDiff {
 
   /** Elements that both sides have once, as far as their order is the same. Indices are new ones. */
   private findAnchors(oldFrom: number, oldTo: number, newFrom: number, newTo: number): number[] {
-    const { old, next, oldCount, newCount, oldIndex } = this
+    const { old, next, oldIndex } = this
+    for (let at = oldFrom; at < oldTo; at++) oldIndex[old[at]!] = 0
     for (let at = oldFrom; at < oldTo; at++) {
       const id = old[at]!
-      if (oldCount[id]! < 2) oldCount[id]!++
-      oldIndex[id] = at
+      // Zero is absent, a positive value is the one-based position, -1 repeats.
+      oldIndex[id] = oldIndex[id] ? -1 : at + 1
     }
-    for (let at = newFrom; at < newTo; at++) if (newCount[next[at]!]! < 2) newCount[next[at]!]!++
+    // Only a unique match on *both* sides survives as a negative position.
+    // An index from a parent range cannot name a position in this range
+    // unless that id was reset by the first loop.
+    for (let at = newFrom; at < newTo; at++) {
+      const id = next[at]!
+      const position = oldIndex[id]!
+      oldIndex[id] = position > oldFrom && position <= oldTo ? -position : 0
+    }
     /** By length of the longest increasing row: the last element of the one that ends lowest. */
     const ends: number[] = []
     const candidates: number[] = []
     const before: number[] = []
     for (let at = newFrom; at < newTo; at++) {
       const id = next[at]!
-      if (oldCount[id] !== 1 || newCount[id] !== 1) continue
+      if (oldIndex[id]! >= 0) continue
       const index = oldIndex[id]!
       let low = 0
       let high = ends.length
       while (low < high) {
         const middle = (low + high) >> 1
-        if (oldIndex[next[candidates[ends[middle]!]!]!]! < index) low = middle + 1
+        if (oldIndex[next[candidates[ends[middle]!]!]!]! > index) low = middle + 1
         else high = middle
       }
       before.push(low ? ends[low - 1]! : -1)
       ends[low] = candidates.length
       candidates.push(at)
     }
-    for (let at = oldFrom; at < oldTo; at++) oldCount[old[at]!] = 0
-    for (let at = newFrom; at < newTo; at++) newCount[next[at]!] = 0
     const anchors: number[] = Array.from({ length: ends.length })
     for (let at = ends.at(-1) ?? -1, index = ends.length - 1; at >= 0; at = before[at]!)
       anchors[index--] = candidates[at]!
