@@ -102,8 +102,11 @@ const COMPANION =
 
 /** A single measured surface owns both shapes. Panels keep their fixed natural width during the morph. */
 export function MorphSurface(props: MorphSurfaceProps) {
-  const [phase, setPhase] = createSignal<MorphPhase>('collapsed')
-  const [displayExpanded, setDisplayExpanded] = createSignal(false)
+  // A surface that opens as it mounts makes its panel at once: one render and one layout, not a
+  // compact shape first.
+  const opens = untrack(() => props.expanded && props.visible !== false && props.ready !== false)
+  const [phase, setPhase] = createSignal<MorphPhase>(opens ? 'opening-main' : 'collapsed')
+  const [displayExpanded, setDisplayExpanded] = createSignal(opens)
   const fits = new Set<() => void>()
   const state: MorphSurfaceState = {
     get phase() {
@@ -127,7 +130,7 @@ export function MorphSurface(props: MorphSurfaceProps) {
       <MorphFitContext value={fit}>
         <MorphSurfaceContent
           {...props}
-          controller={{ phase, setPhase, displayExpanded, setDisplayExpanded, fits }}
+          controller={{ opens, phase, setPhase, displayExpanded, setDisplayExpanded, fits }}
         />
       </MorphFitContext>
     </MorphContext>
@@ -135,6 +138,7 @@ export function MorphSurface(props: MorphSurfaceProps) {
 }
 
 type Controller = {
+  opens: boolean
   phase: () => MorphPhase
   setPhase: (value: MorphPhase) => unknown
   displayExpanded: () => boolean
@@ -142,10 +146,10 @@ type Controller = {
   fits: ReadonlySet<() => void>
 }
 function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller }) {
-  const { phase, setPhase, displayExpanded, setDisplayExpanded, fits } = untrack(
+  const { opens, phase, setPhase, displayExpanded, setDisplayExpanded, fits } = untrack(
     () => props.controller
   )
-  const [panelPresent, setPanelPresent] = createSignal(false)
+  const [panelPresent, setPanelPresent] = createSignal(opens)
   const [prepared, setPrepared] = createSignal(false)
   const [panelTop, setPanelTop] = createSignal(0)
   let lastCollapsed: JSX.Element
@@ -167,6 +171,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
   let companionElement: HTMLElement | undefined
   // Header height in its compact form; the fold targets it while the expanded header stays laid out.
   let collapsedHeader = 0
+  let isFirst = opens
   let revision = 0
   let resizeRevision = 0
   let resizing = false
@@ -186,6 +191,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         mutations?.observe(element, { childList: true, subtree: true, characterData: true })
   }
   const presence = createMorphPresence({
+    opens,
     expanded: () => props.expanded,
     enabled: () => props.ready !== false,
     active: () => phase() !== 'collapsed',
@@ -273,10 +279,13 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     })
   async function transition(expanded: boolean, preset: MorphPreset, hasActions: boolean) {
     const current = ++revision
-    const previousPhase = untrack(phase)
+    const mounting = isFirst
+    isFirst = false
+    const previousPhase = mounting ? 'collapsed' : untrack(phase)
     const reversing = previousPhase !== 'collapsed' && previousPhase !== 'expanded'
+    // Only an interrupted motion has frames to go on from. Settled shapes are known without a read.
     const visual = (element: HTMLElement | undefined) =>
-      element
+      element && reversing
         ? {
             opacity: Number(getComputedStyle(element).opacity || 1),
             transform: getComputedStyle(element).transform || 'none'
@@ -289,7 +298,9 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     compactBox = undefined
     if (!untrack(displayExpanded)) collapsedHeader = headerElement?.offsetHeight ?? 0
     const from =
-      surface && (untrack(phase) !== 'collapsed' || untrack(hasCollapsed) || untrack(header))
+      surface &&
+      !mounting &&
+      (untrack(phase) !== 'collapsed' || untrack(hasCollapsed) || untrack(header))
         ? measureMorphBox(surface)
         : undefined
     resizeRevision++
@@ -318,6 +329,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     }
     await Promise.resolve()
     if (!valid() || !surface) return
+    if (mounting) collapsedHeader = headerElement?.offsetHeight ?? 0
     // Absolute flex children otherwise use the container's static position,
     // overlapping the header until they return to flow at the end of the morph.
     if (expanded) setPanelTop(headerElement?.offsetHeight ?? 0)

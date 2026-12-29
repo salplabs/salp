@@ -5,6 +5,8 @@ import { morphOriginFrame, type MorphOrigin } from './origin'
 
 export type MorphPresenceStage = 'hidden' | 'entering' | 'present' | 'leaving'
 type Options = {
+  /** The surface mounts open, so there is no entry to wait for. */
+  opens: boolean
   expanded: () => boolean
   enabled: () => boolean
   active: () => boolean
@@ -19,12 +21,12 @@ type Options = {
 
 /** Entry must finish before expansion; exit starts only after the main has settled back into its pill. */
 export function createMorphPresence(options: Options) {
-  const [present, setPresent] = createSignal(false)
-  const [entered, setEntered] = createSignal(false)
-  const [stage, setStage] = createSignal<MorphPresenceStage>('hidden')
+  const [present, setPresent] = createSignal(options.opens)
+  const [entered, setEntered] = createSignal(options.opens)
+  const [stage, setStage] = createSignal<MorphPresenceStage>(options.opens ? 'present' : 'hidden')
   let revision = 0
   let disposed = false
-  let target = false
+  let target = options.opens
   let timer: ReturnType<typeof setTimeout> | undefined
   let release: (() => void) | undefined
   const cancel = () => {

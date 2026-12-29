@@ -631,6 +631,14 @@ function byTitle(left: IdeAction, right: IdeAction): number {
   return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
 }
 
+/** Sorts a copy, resolving each title once. */
+function sortedByTitle(actions: readonly IdeAction[]): IdeAction[] {
+  return actions
+    .map(action => ({ action, title: resolveActionValue(action.title, '') }))
+    .sort((left, right) => titleOrder.compare(left.title, right.title))
+    .map(entry => entry.action)
+}
+
 /** The commands of every source's actions, walked once per change of those actions. */
 type CommandIndex = {
   /** Every command, with those the menus keep from the palette; the first with an ID wins. */
@@ -696,6 +704,9 @@ export function createActionRegistry() {
     return { byId, commands, menus, strokes: undefined }
   })
 
+  /** Follows the titles that change with the state of an editor. */
+  const sorted = createMemo(() => sortedByTitle(index().commands))
+
   function registerSource(id: string, source: IdeActionSource) {
     if (sources.has(id)) throw new Error(`Action source already registered: ${id}`)
     sources.set(id, source)
@@ -734,14 +745,15 @@ export function createActionRegistry() {
   }
 
   function list(): IdeAction[] {
-    const commands = [...index().commands]
+    const commands = [...sorted()]
     const seen = new Set(commands.map(action => action.id))
     visitGroupLeaves(action => {
       if (action.surfaces?.command === false || seen.has(action.id)) return
       seen.add(action.id)
       commands.push(action)
     })
-    return commands.sort(byTitle)
+    // Already in order but for what the focused editor adds.
+    return commands.length > sorted().length ? commands.sort(byTitle) : commands
   }
 
   function enabled(ctx: ActionContext): IdeAction[] {
@@ -779,7 +791,9 @@ export function createActionRegistry() {
 
   function match(query: string, ctx: ActionContext): ActionMatch[] {
     const q = query.trim().toLowerCase()
-    return enabled(ctx)
+    const actions = enabled(ctx)
+    if (!q) return actions.map(action => ({ action, score: 2 }))
+    return actions
       .filter(action =>
         [
           resolveActionValue(action.title, ''),
@@ -795,13 +809,7 @@ export function createActionRegistry() {
         action,
         score: resolveActionValue(action.title, '').toLowerCase().startsWith(q) ? 2 : 0
       }))
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          resolveActionValue(a.action.title, '').localeCompare(
-            resolveActionValue(b.action.title, '')
-          )
-      )
+      .sort((a, b) => b.score - a.score)
   }
 
   async function run(id: string, ctx: ActionContext): Promise<boolean> {

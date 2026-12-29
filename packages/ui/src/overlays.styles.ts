@@ -1,7 +1,7 @@
 const focus =
   'outline-none focus-visible:bg-[var(--salp-state-focus)] focus-visible:text-[var(--salp-state-text)] focus-visible:shadow-[var(--salp-shadow-raised)]'
 const floating =
-  'z-[110] max-w-[min(30rem,var(--available-width,calc(100vw-1rem)))] max-h-[var(--available-height,calc(100dvh-1rem))] rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] p-1 text-ui leading-5 text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] outline-none origin-[var(--transform-origin,center)] motion-safe:animate-[salp-overlay-in_var(--salp-motion-normal)_var(--salp-ease-out)]'
+  'z-[110] max-w-[min(30rem,var(--available-width,calc(100vw-1rem)))] max-h-[var(--available-height,calc(100dvh-1rem))] rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] p-1 text-ui leading-5 text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] outline-none motion-safe:animate-[salp-overlay-in_var(--salp-motion-normal)_var(--salp-ease-out)]'
 
 export const overlayStyles = {
   dialogLayer:
@@ -26,7 +26,7 @@ export const overlayStyles = {
   popoverTrigger: 'salp-popover-trigger',
   popover: `salp-popover ${floating} motion-safe:data-[closed]:animate-[salp-overlay-out_var(--salp-motion-fast)_var(--salp-ease)_forwards] data-[closed]:pointer-events-none flex min-w-[min(15rem,var(--available-width,calc(100vw-1rem)))] flex-col p-4`,
   popoverBare:
-    'salp-popover z-[110] min-h-0 max-h-[var(--available-height,calc(100dvh-1rem))] bg-transparent outline-none origin-[var(--transform-origin,center)]',
+    'salp-popover z-[110] min-h-0 max-h-[var(--available-height,calc(100dvh-1rem))] bg-transparent outline-none',
   popoverHeader: 'salp-popover-header mb-3.5 flex-none empty:hidden',
   popoverTitle: 'salp-popover-title mb-1.5 font-semibold text-[var(--salp-text-highlighted)]',
   popoverDescription:
@@ -34,7 +34,7 @@ export const overlayStyles = {
   popoverBody: 'salp-popover-body min-h-0 overflow-auto',
   tooltipTrigger: 'salp-tooltip-trigger',
   tooltip:
-    'salp-tooltip fixed inset-auto m-0 w-max max-w-[min(20rem,var(--available-width,calc(100vw-1rem)))] rounded-md border border-[var(--salp-border)] bg-[var(--salp-surface)] px-2.5 py-1.5 text-xs font-medium leading-[1.125rem] text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] origin-(--transform-origin) motion-safe:animate-[salp-overlay-in_var(--salp-motion-fast)_var(--salp-ease-out)]',
+    'salp-tooltip fixed inset-auto m-0 w-max max-w-[min(20rem,var(--available-width,calc(100vw-1rem)))] rounded-md border border-[var(--salp-border)] bg-[var(--salp-surface)] px-2.5 py-1.5 text-xs font-medium leading-[1.125rem] text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] motion-safe:animate-[salp-overlay-in_var(--salp-motion-fast)_var(--salp-ease-out)]',
   tooltipText: 'salp-tooltip-text',
   tooltipShortcuts: 'salp-tooltip-shortcuts ms-2 inline-flex gap-0.5',
   // Menu bars sit in tight chrome, so compact triggers are a little shorter than an xs button.

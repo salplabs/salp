@@ -49,7 +49,6 @@ export function TabAction(
     'onMouseDown',
     'onClick',
     'onDblClick',
-    'onKeyDown',
     'disabled',
     'title'
   )
@@ -71,10 +70,6 @@ export function TabAction(
     onDblClick: event => {
       event.stopPropagation()
       callEvent(props.onDblClick, event)
-    },
-    onKeyDown: event => {
-      event.stopPropagation()
-      callEvent(props.onKeyDown, event)
     }
   }
   const button = merge(rest, events)

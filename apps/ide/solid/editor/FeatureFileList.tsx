@@ -94,12 +94,16 @@ export function FeatureFileList(props: FeatureFileListProps) {
   onSettled(() => {
     input?.focus({ preventScroll: true })
   })
-  createEffect(resetKey, () => {
-    setFocused(null)
-    setContextOpen(false)
-    setContextTarget(null)
-    tree?.scrollToIndex(0)
-  })
+  createEffect(
+    resetKey,
+    () => {
+      setFocused(null)
+      setContextOpen(false)
+      setContextTarget(null)
+      tree?.scrollToIndex(0)
+    },
+    { defer: true }
+  )
   const focusRow = (last = false) => {
     const current = last
       ? allItems().at(-1)

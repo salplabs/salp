@@ -10,41 +10,68 @@ export type PopupPlacement = ReturnType<typeof placementSide> & { offset: number
 const EDGE = 8
 const OPPOSITE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' } as const
 
+const boxOf = (anchor: PopupAnchor) => {
+  // At a point there is no side to keep clear, so the popup slides instead.
+  const point = !('getBoundingClientRect' in anchor)
+  const { x, y, width, height } = point
+    ? { x: anchor.x, y: anchor.y, width: 0, height: 0 }
+    : anchor.getBoundingClientRect()
+  return { point, left: x, right: x + width, top: y, bottom: y + height, width }
+}
+type Box = ReturnType<typeof boxOf>
+
+/** What is between the anchor and the edge of the window. */
+const roomAround = (box: Box, offset: number) => ({
+  top: box.top - offset - EDGE,
+  bottom: window.innerHeight - box.bottom - offset - EDGE,
+  left: box.left - offset - EDGE,
+  right: window.innerWidth - box.right - offset - EDGE
+})
+const isVertical = (side: PopupPlacement['side']) => side === 'top' || side === 'bottom'
+const heightAt = (box: Box, side: PopupPlacement['side'], offset: number) =>
+  Math.max(
+    0,
+    isVertical(side) && !box.point ? roomAround(box, offset)[side] : window.innerHeight - 2 * EDGE
+  )
+
+/**
+ * Tells the styles of a popup what room it has. Everything inside inherits these, so a change
+ * restyles all of it: before the popup shows for the first time that costs nothing.
+ */
+function limitPopup({ style }: HTMLElement, box: Box, available: number) {
+  const limits = {
+    '--anchor-width': `${box.width}px`,
+    '--available-width': `${window.innerWidth - 2 * EDGE}px`,
+    '--available-height': `${available}px`
+  }
+  for (const [name, value] of Object.entries(limits))
+    if (style.getPropertyValue(name) !== value) style.setProperty(name, value)
+}
+
 /**
  * Puts a fixed popup beside its anchor: on the other side when there is more room, and always
  * within the window. Reads the layout once, so call it when the popup is complete.
  */
-export function placePopup(popup: HTMLElement, anchor: PopupAnchor, placement: PopupPlacement) {
-  // At a point there is no side to keep clear, so the popup slides instead.
-  const point = !('getBoundingClientRect' in anchor)
-  const box = point
-    ? { x: anchor.x, y: anchor.y, width: 0, height: 0 }
-    : anchor.getBoundingClientRect()
-  const from = {
-    left: box.x,
-    right: box.x + box.width,
-    top: box.y,
-    bottom: box.y + box.height,
-    width: box.width
-  }
+export function placePopup(
+  popup: HTMLElement,
+  anchor: PopupAnchor,
+  placement: PopupPlacement,
+  from = boxOf(anchor)
+) {
+  const { point } = from
   const view = { width: window.innerWidth, height: window.innerHeight }
   const rtl = getComputedStyle(popup).direction === 'rtl'
-  const vertical = placement.side === 'top' || placement.side === 'bottom'
+  const vertical = isVertical(placement.side)
   // Its size without the scale of an opening animation.
   const width = Math.min(popup.offsetWidth, view.width - 2 * EDGE)
   const height = popup.offsetHeight
   const { offset } = placement
-  const room = {
-    top: from.top - offset - EDGE,
-    bottom: view.height - from.bottom - offset - EDGE,
-    left: from.left - offset - EDGE,
-    right: view.width - from.right - offset - EDGE
-  }
+  const room = roomAround(from, offset)
   let side = placement.side
   if (!vertical && rtl) side = OPPOSITE[side]
   const needed = vertical ? height : width
   if (!point && room[side] < needed && room[OPPOSITE[side]] > room[side]) side = OPPOSITE[side]
-  const available = Math.max(0, vertical && !point ? room[side] : view.height - 2 * EDGE)
+  const available = heightAt(from, side, offset)
   const shown = Math.min(height, available)
   const align = (start: number, end: number, size: number, mirrored: boolean) =>
     placement.align === 'center'
@@ -66,17 +93,12 @@ export function placePopup(popup: HTMLElement, anchor: PopupAnchor, placement: P
     : align(from.top, from.bottom, shown, false)
   const x = clamp(left, width, view.width)
   const y = clamp(top, shown, view.height)
+  limitPopup(popup, from, available)
   const { style } = popup
   style.left = `${x}px`
   style.top = `${y}px`
-  style.setProperty('--anchor-width', `${from.width}px`)
-  style.setProperty('--available-width', `${view.width - 2 * EDGE}px`)
-  style.setProperty('--available-height', `${available}px`)
   // It opens out of its anchor.
-  style.setProperty(
-    '--transform-origin',
-    `${Math.round((from.left + from.right) / 2 - x)}px ${Math.round((from.top + from.bottom) / 2 - y)}px`
-  )
+  style.transformOrigin = `${Math.round((from.left + from.right) / 2 - x)}px ${Math.round((from.top + from.bottom) / 2 - y)}px`
 }
 
 /** Shows a popup in the top layer and keeps it beside its anchor. Returns what ends that. */
@@ -85,12 +107,18 @@ export function openPopup(
   anchor: () => PopupAnchor | undefined,
   placement: () => PopupPlacement
 ) {
-  popup.showPopover()
-  const place = () => {
+  const place = (box?: Box) => {
     const beside = anchor()
-    if (beside && popup.isConnected) placePopup(popup, beside, placement())
+    if (beside && popup.isConnected) placePopup(popup, beside, placement(), box)
   }
-  place()
+  const beside = anchor()
+  const box = beside && boxOf(beside)
+  if (box) {
+    const { side, offset } = placement()
+    limitPopup(popup, box, heightAt(box, side, offset))
+  }
+  popup.showPopover()
+  place(box)
   let frame = 0
   // What moves the anchor also moves the page in the same frame.
   const follow = (event: Event) => {
@@ -101,7 +129,6 @@ export function openPopup(
     })
   }
   const events = ['resize', 'scroll']
-  const beside = anchor()
   // Something drawn, like a key on a timeline, moves without a scroll event.
   if (beside && !(beside instanceof Element)) events.push('pointermove', 'wheel', 'keydown')
   for (const type of events) window.addEventListener(type, follow, { capture: true, passive: true })

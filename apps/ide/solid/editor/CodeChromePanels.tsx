@@ -20,8 +20,8 @@ export function CodeChromePanels(props: {
       if (!panels) return
       const sync = () => panels.setInset(node ? node.offsetTop + node.offsetHeight : 0)
       const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync)
-      if (node) observer?.observe(node)
-      sync()
+      if (node && observer) observer.observe(node)
+      else sync()
       return () => {
         observer?.disconnect()
         panels.setInset(0)

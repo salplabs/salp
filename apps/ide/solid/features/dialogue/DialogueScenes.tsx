@@ -66,9 +66,9 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
     const resize = () => {
       if (list.clientHeight) setHeight(list.clientHeight)
     }
-    resize()
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resize)
-    observer?.observe(list)
+    if (observer) observer.observe(list)
+    else resize()
     return () => {
       observer?.disconnect()
       cancel?.()

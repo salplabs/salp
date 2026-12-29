@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
 import { MenuToolbar } from './menu-toolbar'
 
@@ -16,7 +16,29 @@ const groups = [
 ]
 
 describe('MenuToolbar', () => {
-  afterEach(() => vi.restoreAllMocks())
+  // A browser reports a newly observed size in the next frame.
+  beforeEach(() =>
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        #frame = 0
+        #report: () => void
+        constructor(report: () => void) {
+          this.#report = report
+        }
+        observe() {
+          this.#frame = requestAnimationFrame(this.#report)
+        }
+        disconnect() {
+          cancelAnimationFrame(this.#frame)
+        }
+      }
+    )
+  )
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
 
   it('shows every action as a one-click icon when they fit', () => {
     const selected = vi.fn()

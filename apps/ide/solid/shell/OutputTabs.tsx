@@ -21,7 +21,8 @@ export function OutputTabs(props: {
   }
   createEffect(
     createMemo(() => props.active),
-    reveal
+    reveal,
+    { defer: true }
   )
   onSettled(() => {
     if (typeof ResizeObserver === 'undefined') return

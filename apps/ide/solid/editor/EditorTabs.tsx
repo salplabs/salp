@@ -51,7 +51,7 @@ function EditorTab(props: { tab: Tab; group: EditorGroup; panelId: string }) {
       onContextMenu={openActions}
       onKeyDown={event => {
         if (opensMenu(event)) openActions(event)
-        else props.group.onTabKeyDown(props.tab.id, event)
+        else if (event.target === event.currentTarget) props.group.onTabKeyDown(props.tab.id, event)
       }}
       renderLeading={content => (
         <EditorFeatureMenu
