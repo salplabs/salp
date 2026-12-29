@@ -8,8 +8,8 @@ import { waitFor } from '@testing-library/dom'
 describe('shell presentation replacement', () => {
   it('rebuilds one open popover with its current trigger after presentation replacement', async () => {
     const host = createWorkbenchHost()
-    const snapshot = host.getSnapshot()
-    host.publish({
+    const snapshot = host.state
+    host.show({
       ...snapshot,
       ready: true,
       hasEditor: true,
@@ -106,8 +106,8 @@ describe('shell presentation replacement', () => {
 
   it('retains canonical navigation and borrowed outlet DOM across an entry refresh', async () => {
     const host = createWorkbenchHost()
-    const snapshot = host.getSnapshot()
-    host.publish({
+    const snapshot = host.state
+    host.show({
       ...snapshot,
       ready: true,
       hasEditor: true,
@@ -140,7 +140,7 @@ describe('shell presentation replacement', () => {
       const currentSection = root.querySelector<HTMLElement>('[aria-label="Editor workspace"]')!
       expect(currentSection).not.toBe(originalSection)
       expect(currentSection.hidden).toBe(false)
-      expect(host.getSnapshot().navigation.activePanel).toBe('editor')
+      expect(host.state.navigation.activePanel).toBe('editor')
       expect(currentSection.contains(outlets.editor)).toBe(true)
       expect(outlets.editor.querySelector('input')).toBe(retained)
       expect(retained.value).toBe('unsaved feature state')
@@ -153,7 +153,7 @@ describe('shell presentation replacement', () => {
 
 it('treats mobile Output as a selected content destination and keeps its navigation node stable', () => {
   const host = createWorkbenchHost()
-  const base = host.getSnapshot()
+  const base = host.state
   const items = (active: string) => [
     {
       id: 'editor',
@@ -172,7 +172,7 @@ it('treats mobile Output as a selected content destination and keeps its navigat
       kbds: []
     }
   ]
-  host.publish({
+  host.show({
     ...base,
     ready: true,
     hasEditor: true,
@@ -187,8 +187,8 @@ it('treats mobile Output as a selected content destination and keeps its navigat
   host.attach({
     ...host.commands,
     selectNavigation: id => {
-      const current = host.getSnapshot()
-      host.publish({
+      const current = host.state
+      host.show({
         ...current,
         navigation: { ...current.navigation, activePanel: id, mobile: items(id) }
       })
@@ -213,7 +213,7 @@ it('treats mobile Output as a selected content destination and keeps its navigat
     flush()
     output.click()
     flush()
-    expect(host.getSnapshot().navigation.activePanel).toBe('build')
+    expect(host.state.navigation.activePanel).toBe('build')
     expect(nav.querySelector('[aria-label="Output"]')).toBe(output)
     expect(output.getAttribute('aria-pressed')).toBe('true')
   } finally {

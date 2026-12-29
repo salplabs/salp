@@ -1,18 +1,5 @@
 import { createEffect, createSignal, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 
-/**
- * Plain protocol data only: no refs, reactive containers or session owners escape.
- * Copies everything, so keep it off streams: log entries are plain and frozen where
- * they are logged, and pass through as they are.
- */
-export function outputData<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(outputData) as T
-  if (value && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, outputData(entry)])
-    ) as T
-  return value
-}
 export function createOutputScope(
   owner: () => unknown,
   reportError: (cause: unknown) => void,

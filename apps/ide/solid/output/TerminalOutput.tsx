@@ -141,8 +141,7 @@ export function TerminalOutput() {
     }
   )
 
-  // The snapshot is a reconciled store: the session object keeps its identity while its fields change,
-  // so the effect must read the fields it mirrors (output, cwd, state) to be re-run by them.
+  // The session may be updated in place, so the effect reads the fields it mirrors.
   createEffect(() => {
     revision()
     const selected = session()

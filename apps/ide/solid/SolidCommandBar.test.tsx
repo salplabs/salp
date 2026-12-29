@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SolidCommandBar } from './SolidCommandBar'
 import { commandBarScope } from '../app/components/commandBarText'
 import {
-  initialWorkbenchSnapshot,
+  initialWorkbenchState,
   type WorkbenchCommandBarSnapshot,
   type WorkbenchCommands,
   type WorkbenchHost
@@ -65,7 +65,7 @@ function fixture(overrides: Partial<WorkbenchCommandBarSnapshot> = {}) {
   let publish!: (next: WorkbenchCommandBarSnapshot) => void
   const calls: Array<[string, ...unknown[]]> = []
   const host: WorkbenchHost = {
-    getSnapshot: () => ({ ...initialWorkbenchSnapshot(), commandBar: current }),
+    getSnapshot: () => ({ ...initialWorkbenchState(), commandBar: current }),
     subscribe: () => () => {},
     commands: new Proxy({} as WorkbenchCommands, {
       get:

@@ -17,7 +17,6 @@ import { createEditorPanelLayout } from '../../app/workbench/panels/createEditor
 import type { EditorPanelDescriptor } from '../../app/workbench/panels/editorPanels'
 import { TextDiff } from '../features/diff/TextDiff'
 import { TextureComparison } from '../features/diff/TextureComparison'
-import { useNativeFeatureModel } from '../editor/useNativeFeatureModel'
 import type { AgentReviewFile, AgentReviewPaneModel } from './contracts'
 import { AgentScope, useAgentUi } from './AgentContext'
 import { AgentFileIcon } from './AgentFileIcon'
@@ -56,10 +55,9 @@ const ACTION_TONE = { created: 'success', edited: 'warning', deleted: 'danger' }
 
 /** Agent change review as an editor tab: a changeset overview beside the selected file's comparison. */
 export function AgentReviewEditor(props: { model: AgentReviewPaneModel }) {
-  const { state, commands } = useNativeFeatureModel(() => props.model)
   return (
-    <AgentScope state={state().agent} commands={commands()}>
-      <AgentReview threadId={state().threadId} file={state().file} />
+    <AgentScope state={props.model.state.agent} commands={props.model.commands}>
+      <AgentReview threadId={props.model.state.threadId} file={props.model.state.file} />
     </AgentScope>
   )
 }

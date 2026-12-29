@@ -32,16 +32,8 @@ function useAgentPresentation(input: NativePaneAdapterInput, kind: 'agent' | 'ag
       equals: (before, next) => before?.every((value, index) => value === next[index]) ?? false
     }
   )
-  // The review tab switches files in place; listeners hear about it like any agent change.
+  // The review tab switches files in place.
   const file = createMemo(() => (kind === 'agent-review' ? String(input.props().file ?? '') : ''))
-  const listeners = new Set<() => void>()
-  createEffect(
-    file,
-    () => {
-      for (const listener of [...listeners]) listener()
-    },
-    { defer: true }
-  )
   createEffect(admission, ([key, session, ready]) =>
     untrack(() => {
       setPane(null)
@@ -64,16 +56,11 @@ function useAgentPresentation(input: NativePaneAdapterInput, kind: 'agent' | 'ag
         key,
         connectionId: Symbol(`${kind}-pane`),
         model: {
-          getSnapshot: () =>
-            kind === 'agent-review'
-              ? { agent: agent.getSnapshot(), threadId: tab.threadId, file: untrack(file) }
-              : { agent: agent.getSnapshot(), threadId: tab.threadId },
-          subscribe: (listener: () => void) => {
-            const stop = agent.subscribe(listener)
-            listeners.add(listener)
-            return () => {
-              listeners.delete(listener)
-              stop()
+          state: {
+            agent: agent.state,
+            threadId: tab.threadId,
+            get file() {
+              return file()
             }
           },
           commands: {
@@ -104,7 +91,6 @@ function useAgentPresentation(input: NativePaneAdapterInput, kind: 'agent' | 'ag
   onCleanup(() => {
     setPane(null)
     setHandle(null)
-    listeners.clear()
   })
   return { pane, handle }
 }

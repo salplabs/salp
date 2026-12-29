@@ -29,11 +29,7 @@ function show(overrides: Partial<LiveReloadSnapshot> = {}) {
     },
     ...overrides
   }
-  return render(() => (
-    <ConnectMinecraftWindow
-      model={{ getSnapshot: () => snapshot, subscribe: () => () => {}, commands }}
-    />
-  ))
+  return render(() => <ConnectMinecraftWindow model={{ state: snapshot, commands }} />)
 }
 
 it('shows the one-time setting, the command for an open world and the way to its setting', () => {

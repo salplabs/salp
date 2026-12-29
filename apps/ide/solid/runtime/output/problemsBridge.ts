@@ -1,26 +1,9 @@
-import { $PROXY, createMemo } from '@solidjs/signals'
+import { createMemo } from '@solidjs/signals'
 
 import type { PanelHost } from '../../../app/components/panel/panelHost'
-import {
-  groupProblems,
-  type ProblemDiagnostic,
-  type ProblemItem
-} from '../../../app/utils/problems'
+import { groupProblems, type ProblemItem } from '../../../app/utils/problems'
 import type { NativeOutputCommands, ProblemsSnapshot } from '../../output/contracts'
-import { outputData, type OutputScope } from './scope'
-
-function plainDiagnostics(diagnostics: readonly ProblemDiagnostic[]): ProblemDiagnostic[] {
-  const result: ProblemDiagnostic[] = new Array(diagnostics.length)
-  for (let i = 0; i < diagnostics.length; i++) {
-    const item = diagnostics[i]!
-    result[i] =
-      Reflect.get(item, $PROXY) !== undefined ||
-      (item.lint && Reflect.get(item.lint, $PROXY) !== undefined)
-        ? outputData(item)
-        : item
-  }
-  return result
-}
+import type { OutputScope } from './scope'
 
 function sameProblemItem(left: ProblemItem, right: ProblemItem): boolean {
   if (
@@ -53,25 +36,41 @@ function sameProblemItem(left: ProblemItem, right: ProblemItem): boolean {
 }
 
 export function useOutputProblems(host: PanelHost, scope: OutputScope) {
-  const snapshot = createMemo<ProblemsSnapshot>(() => {
-    const log = host.diagnostics.contentLog
-    return {
-      entries: [...host.diagnostics.problems].map(([path, diagnostics]) => [
-        path,
-        plainDiagnostics(diagnostics)
-      ]),
-      contentLog: {
-        rawText: log.rawText,
-        paths: [...log.paths],
-        path: log.path,
-        selectedPath: log.selectedPath,
-        error: log.error,
-        truncated: log.truncated,
-        following: log.following,
-        native: log.native
+  const log = () => host.diagnostics.contentLog
+  const entries = createMemo<ProblemsSnapshot['entries']>(() => [...host.diagnostics.problems], {
+    lazy: true
+  })
+  const state: ProblemsSnapshot = {
+    get entries() {
+      return entries()
+    },
+    contentLog: {
+      get rawText() {
+        return log().rawText
+      },
+      get paths() {
+        return log().paths
+      },
+      get path() {
+        return log().path
+      },
+      get selectedPath() {
+        return log().selectedPath
+      },
+      get error() {
+        return log().error
+      },
+      get truncated() {
+        return log().truncated
+      },
+      get following() {
+        return log().following
+      },
+      get native() {
+        return log().native
       }
     }
-  })
+  }
   const currentItem = (path: string, item: ProblemItem) => {
     const diagnostics = host.diagnostics.problems.get(path)
     if (!diagnostics) return undefined
@@ -108,5 +107,5 @@ export function useOutputProblems(host: PanelHost, scope: OutputScope) {
         if (host.diagnostics.contentLog.native) host.diagnostics.contentLog.toggleFollowing()
       })
   }
-  return { snapshot, commands }
+  return { state, commands }
 }

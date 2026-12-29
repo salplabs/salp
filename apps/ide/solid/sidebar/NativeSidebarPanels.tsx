@@ -3,7 +3,7 @@ import { useLocalPanelDraft } from './useLocalPanelDraft'
 import { ExtensionSurfaces } from '../extensions/ExtensionSurfaces'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import type { WorkbenchHost, WorkbenchOutlets, WorkbenchShellSnapshot } from '../runtime/host'
+import type { WorkbenchHost, WorkbenchOutlets, WorkbenchState } from '../runtime/host'
 import { SolidExplorer } from '../explorer/SolidExplorer'
 import { NativePanels } from '../panels/NativePanels'
 import type { NativePanelId } from '../panels/contracts'
@@ -11,7 +11,7 @@ import type { NativePanelId } from '../panels/contracts'
 const PANES: NativePanelId[] = ['search', 'sourceControl', 'agent', 'worlds', 'extensions']
 /** Moving a portal retains the panel's focus controller and local presentation state. */
 export function NativeSidebarPanels(props: {
-  state: WorkbenchShellSnapshot
+  state: WorkbenchState
   host: WorkbenchHost
   outlets: WorkbenchOutlets
 }) {

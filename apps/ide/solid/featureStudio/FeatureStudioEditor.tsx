@@ -5,7 +5,6 @@
  */
 import { createSignal, Match, onSettled, Switch as SwitchCase, untrack } from 'solid-js'
 import { ConfirmationDialog } from '@salpland/ui'
-import { useWindowModel } from '../windows/useWindowModel'
 import { BrowseView } from './BrowseView'
 import { ConfigureView } from './ConfigureView'
 import { createFeatureStudio } from './createFeatureStudio'
@@ -28,7 +27,7 @@ const FOCUS_TARGETS = [
 ]
 
 export function FeatureStudioEditor(props: { model: FeatureStudioModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const studio = createFeatureStudio({ model: () => props.model, state })
   const [compact, setCompact] = createSignal(true)
   let root: HTMLDivElement | undefined

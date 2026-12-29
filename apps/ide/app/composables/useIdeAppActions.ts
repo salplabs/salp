@@ -113,7 +113,8 @@ export type IdeAppActionsOptions = {
   clipboardTarget?: Accessor<SidebarClipboardTarget | null>
   workspaceHistory?: (direction: 'undo' | 'redo') => HistoryController | undefined
   dirtyCount: Accessor<number>
-  menuActionRevision: Accessor<number>
+  /** Changes when an editor may answer differently whether an action is available. */
+  editorRevision: Accessor<number>
   discoveredWorlds: Accessor<WorldEntry[]>
   toast: NotificationSink
   withDirtyGuard: (
@@ -324,7 +325,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     workspace,
     editor: editorRef,
     dirtyCount,
-    menuActionRevision,
+    editorRevision,
     discoveredWorlds,
     toast,
     withDirtyGuard,
@@ -460,7 +461,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
       return dirtyCount()
     },
     get actionRevision() {
-      return menuActionRevision()
+      return editorRevision()
     },
     get editorGroupId() {
       return options.focusedGroupId?.() ?? undefined

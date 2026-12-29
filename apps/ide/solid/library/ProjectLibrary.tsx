@@ -35,7 +35,6 @@ import {
 } from '../../app/utils/libraryCatalog'
 import type { LibraryCreateRequest } from '../../app/utils/libraryTypes'
 import type { LibraryModel } from './contracts'
-import { useWindowModel } from '../windows/useWindowModel'
 import { LibraryWelcome } from './LibraryWelcome'
 import { LibraryRename } from './LibraryRename'
 import { LibraryFolderDrop } from './LibraryFolderDrop'
@@ -44,7 +43,7 @@ import { NewProjectWindow } from './NewProjectWindow'
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
 export function ProjectLibrary(props: { model: LibraryModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const [query, setQuery] = createSignal('')
   const [createOpen, setCreateOpen] = createSignal(false)
   const [intent, setIntent] = createSignal<{
@@ -126,13 +125,15 @@ export function ProjectLibrary(props: { model: LibraryModel }) {
     }
   })
   createEffect(
-    () => [state().createRequest, state().loading, state().visible] as const,
+    createMemo(() => [state().createRequest, state().loading, state().visible] as const, {
+      equals: (before, next) => before.every((value, index) => value === next[index])
+    }),
     ([request, loading, visible]) => {
       if (request && !loading && visible) openCreate(request)
     }
   )
   createEffect(
-    () => state().visible,
+    createMemo(() => state().visible),
     visible => {
       if (!visible) {
         serial++

@@ -127,7 +127,7 @@ it.each([false, true])(
     )
     const history = resource.history.undoSize
     const view = render(() => (
-      <SolidEditorWorkspace snapshot={f.bridge.snapshot[0]()} services={f.bridge.services} />
+      <SolidEditorWorkspace snapshot={f.bridge.state()} services={f.bridge.services} />
     ))
     disposers.push(view.unmount)
     for (const [label, kind] of [

@@ -76,7 +76,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
   })
   try {
     await settled()
-    expect(bridge.snapshot().rows).toEqual([])
+    expect(bridge.state.rows).toEqual([])
     const activation = documents.controller.revision
     workspace.select({
       id: 'new-project',
@@ -84,7 +84,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
       fs: { list }
     } as unknown as OpenedProject)
     await vi.waitFor(() =>
-      expect(bridge.snapshot().rows.map(row => row.key)).toEqual(['BP', 'config.json'])
+      expect(bridge.state.rows.map(row => row.key)).toEqual(['BP', 'config.json'])
     )
     expect(list).toHaveBeenCalledOnce()
     expect(list).toHaveBeenCalledWith('')

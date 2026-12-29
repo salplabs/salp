@@ -24,7 +24,7 @@ import { useWorkbenchOutput } from '../output'
 import { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { WorkbenchHostController } from '../host'
 import { attachSessionCommands } from './commands'
-import { publishSession } from './snapshot'
+import { createSessionState } from './state'
 
 export function useWorkbenchSession(host: WorkbenchHostController) {
   // One session owns every island, including their provide/inject ancestry.
@@ -134,10 +134,14 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   })
   const windows = {
     about: windowModel(
-      createMemo(() => ({
-        open: page.shell.aboutOpen,
-        native: page.library.workspace.runtimeKind() === 'tauri'
-      })),
+      {
+        get open() {
+          return page.shell.aboutOpen
+        },
+        get native() {
+          return page.library.workspace.runtimeKind() === 'tauri'
+        }
+      },
       {
         close: () => {
           page.shell.aboutOpen = false
@@ -172,11 +176,8 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     safely,
     buildTick
   }
-  const detach = attachSessionCommands(context)
-
-  publishSession(context)
-
-  onCleanup(detach)
+  host.show(createSessionState(context))
+  onCleanup(attachSessionCommands(context))
 
   return { page, editorBridge }
 }

@@ -96,6 +96,8 @@ function bumpWorldsList(state: WorldsPanelMachine): { state: WorldsPanelMachine;
 const shownName = (world: Pick<WorldEntry, 'name' | 'displayName'>) =>
   world.displayName ?? world.name
 
+const NO_ROOTS: WorldsPanelSnapshot['minecraftRoots'] = []
+
 export function useWorldsPanel(options: PanelDependencies & { active?: () => boolean }) {
   const host = options.host
   const owner = usePanelOwner(options)
@@ -559,48 +561,86 @@ export function useWorldsPanel(options: PanelDependencies & { active?: () => boo
 
     revoke()
   })
-  const snapshot = createMemo<WorldsPanelSnapshot>(() => {
-    const pending = read().confirmation
-    return {
-      revision: owner.revision[0](),
-      loading: read().loading,
-      error: read().error,
-      available: available(),
-      desktop: host.runtimeKind === 'tauri',
-      listed: read().listing !== null,
-      total:
-        (read().listing?.projectWorlds.length ?? 0) +
-        (read().listing?.minecraftWorlds.length ?? 0) +
-        (read().listing?.server?.worlds.length ?? 0),
-      projectRoot: host.worldRoots[0] ?? null,
-      minecraftRoots: [...(read().listing?.minecraftRoots ?? [])],
-      filter: read().filter,
-      rows: rows(),
-      canCreate: available() && !!host.worldRoots[0],
-      canSync: canSync(),
-      busy: !!read().busy,
-      serverAvailable: serverAvailable(),
-      confirmation: pending
-        ? {
-            token: pending.handle.id,
-            kind: pending.kind,
-            name: shownName(pending.row),
-            plan: pending.plan,
-            action:
-              pending.kind === 'pushServer'
-                ? 'Push'
-                : pending.plan
-                  ? syncActionLabel(pending.plan)
-                  : 'Delete',
-            description:
-              pending.kind === 'pushServer'
-                ? 'Copies the world to the dedicated server. A server world with the same name is replaced; a running server on that world restarts.'
-                : pending.plan
-                  ? `${pending.plan.source} → ${pending.plan.destination}.${pending.plan.destinationExists ? ' The destination will be overwritten.' : ''}${pending.backup ? ' A timestamped backup is kept.' : ''}`
-                  : 'This permanently removes the world and its files.'
-          }
-        : null
-    }
+  const total = createMemo(() => {
+    const { listing } = read()
+    return listing
+      ? listing.projectWorlds.length +
+          listing.minecraftWorlds.length +
+          (listing.server?.worlds.length ?? 0)
+      : 0
   })
-  return { snapshot, commands }
+  const confirmation = createMemo<WorldsPanelSnapshot['confirmation']>(() => {
+    const pending = read().confirmation
+    return pending
+      ? {
+          token: pending.handle.id,
+          kind: pending.kind,
+          name: shownName(pending.row),
+          plan: pending.plan,
+          action:
+            pending.kind === 'pushServer'
+              ? 'Push'
+              : pending.plan
+                ? syncActionLabel(pending.plan)
+                : 'Delete',
+          description:
+            pending.kind === 'pushServer'
+              ? 'Copies the world to the dedicated server. A server world with the same name is replaced; a running server on that world restarts.'
+              : pending.plan
+                ? `${pending.plan.source} → ${pending.plan.destination}.${pending.plan.destinationExists ? ' The destination will be overwritten.' : ''}${pending.backup ? ' A timestamped backup is kept.' : ''}`
+                : 'This permanently removes the world and its files.'
+        }
+      : null
+  })
+  const state: WorldsPanelSnapshot = {
+    get revision() {
+      return owner.revision[0]()
+    },
+    get loading() {
+      return read().loading
+    },
+    get error() {
+      return read().error
+    },
+    get available() {
+      return available()
+    },
+    get desktop() {
+      return host.runtimeKind === 'tauri'
+    },
+    get listed() {
+      return read().listing !== null
+    },
+    get total() {
+      return total()
+    },
+    get projectRoot() {
+      return host.worldRoots[0] ?? null
+    },
+    get minecraftRoots() {
+      return read().listing?.minecraftRoots ?? NO_ROOTS
+    },
+    get filter() {
+      return read().filter
+    },
+    get rows() {
+      return rows()
+    },
+    get canCreate() {
+      return available() && !!host.worldRoots[0]
+    },
+    get canSync() {
+      return canSync()
+    },
+    get busy() {
+      return !!read().busy
+    },
+    get serverAvailable() {
+      return serverAvailable()
+    },
+    get confirmation() {
+      return confirmation()
+    }
+  }
+  return { state, commands }
 }

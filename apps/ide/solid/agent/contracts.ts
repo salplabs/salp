@@ -16,7 +16,7 @@ import type { ThreadStatus } from '../../app/workbench/agent/threadStatus'
 import type { OutcomePart, ToolActivity } from '../../app/workbench/agent/outcomes'
 import type { ThreadMenuItem } from '../../app/workbench/agent/threadMenu'
 import type { ProjectSkill } from '../../app/workbench/agent/projectGuides'
-import type { NativeFeatureModel } from '../editor/nativePane'
+import type { LiveModel } from '../editor/nativePane'
 
 export type AgentSettings = {
   provider: AgentProviderId
@@ -94,6 +94,8 @@ export type AgentThreadView = {
   resumeAt: number | null
   suggestion: string | null
   settings: AgentSettings
+  /** Has messages. Unlike reading those, this does not prepare them for display. */
+  started: boolean
   messages: AgentMessageView[]
   draft: string
   mentions: string[]
@@ -239,12 +241,9 @@ export type AgentCommands = {
   /** Null for files that are not attachments. */
   readAttachment(owner: number, path: string): Promise<Uint8Array | null>
 }
-export type AgentServices = NativeFeatureModel<AgentSnapshot, AgentCommands>
-export type AgentPaneModel = NativeFeatureModel<
-  { agent: AgentSnapshot; threadId: string },
-  AgentCommands
->
-export type AgentReviewPaneModel = NativeFeatureModel<
+export type AgentServices = LiveModel<AgentSnapshot, AgentCommands>
+export type AgentPaneModel = LiveModel<{ agent: AgentSnapshot; threadId: string }, AgentCommands>
+export type AgentReviewPaneModel = LiveModel<
   { agent: AgentSnapshot; threadId: string; file: string },
   AgentCommands
 >

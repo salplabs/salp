@@ -1,4 +1,4 @@
-import { createMemo, onCleanup, setContext } from '@solidjs/signals'
+import { onCleanup, setContext } from '@solidjs/signals'
 import { NativeFeatureStudioKey } from './featureStudioPane'
 
 import type { FeatureStudioDependencies } from './serviceContracts'
@@ -24,16 +24,37 @@ const THUMBNAIL_URLS = 400
 export function useNativeFeatureStudio(page: FeatureStudioDependencies) {
   const { featureStudio, library } = page
   const { studio } = featureStudio
-  const snapshot = createMemo<FeatureStudioSnapshot>(() => ({
-    ownerKey: library.workspace.project()?.id ?? null,
-    kinds: studio.kinds(),
-    busy: featureStudio.creating,
-    namespace: studio.namespace(),
-    revision: featureStudio.indexRevision(),
-    thumbnails: `${featureStudio.indexRevision()}:${studio.thumbnailRevision()}`,
-    ...(featureStudio.pins ? { activation: featureStudio.pins.activation() } : {}),
-    vanilla: { state: vanillaPacks.state(), canDownload: vanillaPacks.canDownload() }
-  }))
+  const state: FeatureStudioSnapshot = {
+    get ownerKey() {
+      return library.workspace.project()?.id ?? null
+    },
+    get kinds() {
+      return studio.kinds()
+    },
+    get busy() {
+      return featureStudio.creating
+    },
+    get namespace() {
+      return studio.namespace()
+    },
+    get revision() {
+      return featureStudio.indexRevision()
+    },
+    get thumbnails() {
+      return `${featureStudio.indexRevision()}:${studio.thumbnailRevision()}`
+    },
+    get activation() {
+      return featureStudio.pins?.activation()
+    },
+    vanilla: {
+      get state() {
+        return vanillaPacks.state()
+      },
+      get canDownload() {
+        return vanillaPacks.canDownload()
+      }
+    }
+  }
   const urls = createObjectUrlCache(THUMBNAIL_URLS)
   onCleanup(() => urls.clear())
 
@@ -113,7 +134,7 @@ export function useNativeFeatureStudio(page: FeatureStudioDependencies) {
       : {})
   }
   void vanillaPacks.ensure()
-  const model = windowModel(snapshot, commands)
+  const model = windowModel(state, commands)
   setContext(NativeFeatureStudioKey, model)
   return model
 }

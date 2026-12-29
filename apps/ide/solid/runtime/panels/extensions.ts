@@ -201,87 +201,108 @@ export function useExtensionsPanel(options: PanelDependencies) {
     },
     runMenu: owner.runMenu
   }
-  const snapshot = createMemo<ExtensionsPanelSnapshot>(() => {
+  const filter = createMemo(() => read().filter)
+  const rows = createMemo<ExtensionsPanelSnapshot['rows']>(() => {
+    const query = filter().toLowerCase()
+    return [
+      ...bundledBuildExtensions
+        .filter(manifest =>
+          [manifest.name, manifest.id, manifest.description].some(value =>
+            value?.toLowerCase().includes(query)
+          )
+        )
+        .map(manifest => ({
+          key: `bundled-build:${manifest.id}`,
+          scope: 'bundled' as const,
+          name: manifest.name,
+          description: manifest.description ?? '',
+          icon: 'puzzle',
+          version: manifest.version,
+          enabled: true,
+          controllable: false,
+          valid: true,
+          errors: []
+        })),
+      ...(uiState()?.extensions ?? [])
+        .filter(
+          entry => !query || `${entry.name} ${entry.description}`.toLowerCase().includes(query)
+        )
+        .map(entry => ({
+          key: `bundled:${entry.id}`,
+          scope: 'bundled' as const,
+          name: entry.name,
+          description: entry.description ?? '',
+          icon: entry.icon ?? 'puzzle',
+          version: entry.version,
+          enabled: entry.enabled,
+          valid: true,
+          errors: entry.error ? [entry.error] : []
+        })),
+      ...(host.extensionHost?.records() ?? [])
+        .filter(
+          record =>
+            !query ||
+            [name(record), record.manifest?.id, record.manifest?.description].some(value =>
+              value?.toLowerCase().includes(query)
+            )
+        )
+        .sort((a, b) => name(a).localeCompare(name(b)))
+        .map(record => ({
+          key: key(record),
+          scope: record.scope,
+          name: name(record),
+          description:
+            record.manifest?.description ||
+            (record.manifest
+              ? record.themes.length
+                ? `${record.themes.length} color theme${record.themes.length === 1 ? '' : 's'}`
+                : record.manifest.id
+              : 'Invalid manifest — check extension.json'),
+          icon: record.manifest?.icon || 'puzzle',
+          version: record.manifest?.version,
+          enabled: record.enabled,
+          controllable: canSetEnabled(record, false),
+          valid: !!record.manifest,
+          errors: record.errors.map(entry => entry.message)
+        }))
+    ]
+  })
+  const confirmation = createMemo<ExtensionsPanelSnapshot['confirmation']>(() => {
     const pending = read().confirmation
-    return {
-      revision: owner.revision[0](),
-      loading: host.extensionHost?.loading[0]() ?? false,
-      error: host.extensionHost?.error[0]() ?? null,
-      available: !!host.extensionHost || !!ui,
-      installedCount:
+    return pending ? { token: pending.token, name: name(pending.record) } : null
+  })
+  const state: ExtensionsPanelSnapshot = {
+    get revision() {
+      return owner.revision[0]()
+    },
+    get loading() {
+      return host.extensionHost?.loading[0]() ?? false
+    },
+    get error() {
+      return host.extensionHost?.error[0]() ?? null
+    },
+    get available() {
+      return !!host.extensionHost || !!ui
+    },
+    get installedCount() {
+      return (
         (host.extensionHost?.records().length ?? 0) +
         (uiState()?.extensions.length ?? 0) +
-        bundledBuildExtensions.length,
-      filter: read().filter,
-      busy: read().busy,
-      confirmation: pending ? { token: pending.token, name: name(pending.record) } : null,
-      rows: [
-        ...bundledBuildExtensions
-          .filter(manifest =>
-            [manifest.name, manifest.id, manifest.description].some(value =>
-              value?.toLowerCase().includes(read().filter.toLowerCase())
-            )
-          )
-          .map(manifest => ({
-            key: `bundled-build:${manifest.id}`,
-            scope: 'bundled' as const,
-            name: manifest.name,
-            description: manifest.description ?? '',
-            icon: 'puzzle',
-            version: manifest.version,
-            enabled: true,
-            controllable: false,
-            valid: true,
-            errors: []
-          })),
-        ...(uiState()?.extensions ?? [])
-          .filter(
-            entry =>
-              !read().filter ||
-              `${entry.name} ${entry.description}`
-                .toLowerCase()
-                .includes(read().filter.toLowerCase())
-          )
-          .map(entry => ({
-            key: `bundled:${entry.id}`,
-            scope: 'bundled' as const,
-            name: entry.name,
-            description: entry.description ?? '',
-            icon: entry.icon ?? 'puzzle',
-            version: entry.version,
-            enabled: entry.enabled,
-            valid: true,
-            errors: entry.error ? [entry.error] : []
-          })),
-        ...(host.extensionHost?.records() ?? [])
-          .filter(
-            record =>
-              !read().filter ||
-              [name(record), record.manifest?.id, record.manifest?.description].some(value =>
-                value?.toLowerCase().includes(read().filter.toLowerCase())
-              )
-          )
-          .sort((a, b) => name(a).localeCompare(name(b)))
-          .map(record => ({
-            key: key(record),
-            scope: record.scope,
-            name: name(record),
-            description:
-              record.manifest?.description ||
-              (record.manifest
-                ? record.themes.length
-                  ? `${record.themes.length} color theme${record.themes.length === 1 ? '' : 's'}`
-                  : record.manifest.id
-                : 'Invalid manifest — check extension.json'),
-            icon: record.manifest?.icon || 'puzzle',
-            version: record.manifest?.version,
-            enabled: record.enabled,
-            controllable: canSetEnabled(record, false),
-            valid: !!record.manifest,
-            errors: record.errors.map(entry => entry.message)
-          }))
-      ]
+        bundledBuildExtensions.length
+      )
+    },
+    get filter() {
+      return filter()
+    },
+    get busy() {
+      return read().busy
+    },
+    get confirmation() {
+      return confirmation()
+    },
+    get rows() {
+      return rows()
     }
-  })
-  return { snapshot, commands }
+  }
+  return { state, commands }
 }

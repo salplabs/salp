@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createMemo, createEffect, createSignal, Show } from 'solid-js'
 import { attachmentName } from '../../app/workbench/agent/attachmentPaths'
 import { useAgentUi } from './AgentContext'
 
@@ -10,7 +10,7 @@ export function AgentAttachmentThumb(props: { path: string }) {
   const ui = useAgentUi()
   const [url, setUrl] = createSignal<string | null>(null)
   createEffect(
-    () => props.path,
+    createMemo(() => props.path),
     path => {
       let active = true
       let made: string | null = null

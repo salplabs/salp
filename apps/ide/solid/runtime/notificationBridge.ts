@@ -1,6 +1,14 @@
-import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import type { ToastAction, ToastView } from '@salpland/ui'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  mapArray,
+  onCleanup,
+  untrack
+} from '@solidjs/signals'
 
-import type { useToast } from '~/composables/useToast'
+import type { Toast, useToast } from '~/composables/useToast'
 import type { NotificationServices } from '../notifications/contracts'
 import { createToastTimers } from './toastTimers'
 import { windowModel } from './windows/model'
@@ -34,6 +42,8 @@ export function useNativeNotifications(
     tick[1](previous => previous + 1)
   })
   const versions = new Map<string | number, string>()
+  /** Moves the progress of the notifications that show; an idle app wakes for nothing. */
+  let interval: ReturnType<typeof setInterval> | undefined
   createEffect(
     () =>
       toast.toasts().map(item => ({
@@ -64,12 +74,13 @@ export function useNativeNotifications(
           timers.set(item.id, item.duration ?? 5000)
         }
       }
+      if (!versions.size) {
+        clearInterval(interval)
+        interval = undefined
+      } else interval ??= setInterval(() => tick[1](previous => previous + 1), 200)
       tick[1](previous => previous + 1)
     }
   )
-  const interval = setInterval(() => {
-    if (versions.size) tick[1](previous => previous + 1)
-  }, 200)
   onCleanup(() => {
     active = false
     clearInterval(interval)
@@ -77,34 +88,58 @@ export function useNativeNotifications(
     versions.clear()
     nativeIds.clear()
   })
-  const snapshot = createMemo(() => {
-    void tick[0]()
+  const liveToast = (item: () => Toast): ToastView => {
+    const id = untrack(item).id
+    const actions = createMemo<ToastView['actions']>(() => {
+      const actions: ToastAction[] = (item().actions ?? []).map((action, index) => ({
+        id: `${index}:${action.label ?? 'Action'}`,
+        label: String(action.label ?? 'Action'),
+        icon: typeof action.icon === 'string' ? action.icon : undefined,
+        disabled: action.disabled,
+        loading: action.loading
+      }))
+      if (item().onClick) actions.push({ id: '__open', label: 'Open' })
+      return actions
+    })
     return {
-      items: toast
-        .toasts()
-        .filter(item => item.open !== false)
-        .map(item => ({
-          id: item.id,
-          title: typeof item.title === 'string' ? item.title : 'Notification',
-          description: typeof item.description === 'string' ? item.description : undefined,
-          tone: toastTone(item.color),
-          icon: typeof item.icon === 'string' ? item.icon : undefined,
-          duration: item.duration,
-          progress: item.progress === false ? undefined : timers.progress(item.id),
-          actions: [
-            ...(item.actions ?? []).map((action, index) => ({
-              id: `${index}:${action.label ?? 'Action'}`,
-              label: String(action.label ?? 'Action'),
-              icon: typeof action.icon === 'string' ? action.icon : undefined,
-              disabled: action.disabled,
-              loading: action.loading
-            })),
-            ...(item.onClick ? [{ id: '__open', label: 'Open' }] : [])
-          ]
-        }))
+      id,
+      get title() {
+        const { title } = item()
+        return typeof title === 'string' ? title : 'Notification'
+      },
+      get description() {
+        const { description } = item()
+        return typeof description === 'string' ? description : undefined
+      },
+      get tone() {
+        return toastTone(item().color)
+      },
+      get icon() {
+        const { icon } = item()
+        return typeof icon === 'string' ? icon : undefined
+      },
+      get duration() {
+        return item().duration
+      },
+      get progress() {
+        if (item().progress === false) return undefined
+        tick[0]()
+        return timers.progress(id)
+      },
+      get actions() {
+        return actions()
+      }
     }
+  }
+  const items = mapArray(() => toast.toasts().filter(item => item.open !== false), liveToast, {
+    keyed: item => item.id
   })
-  return windowModel(snapshot, {
+  const state = {
+    get items() {
+      return items()
+    }
+  }
+  return windowModel(state, {
     add(input) {
       const id = ++nextId
       if (!active) return id

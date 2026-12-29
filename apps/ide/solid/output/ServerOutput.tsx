@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createMemo, createEffect, createSignal, For, Show } from 'solid-js'
 import type { BdsServerState } from '@salpland/ide-runtime/protocol'
 import {
   Button,
@@ -62,7 +62,7 @@ export function ServerOutput() {
   })
 
   createEffect(
-    () => state().revision,
+    createMemo(() => state().revision),
     () => {
       setCommand('')
       history = []

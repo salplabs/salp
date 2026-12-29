@@ -75,7 +75,7 @@ it('loads the windows when the jigsaw structure is the first one opened', async 
     world: { ...idle, directory: '', target: 'project' },
     setup: { ...idle, kind: 'animation', path: '', width: 0, height: 0 }
   }
-  const model = { getSnapshot: () => state, subscribe: () => () => {}, commands: commands() }
+  const model = { state: state, commands: commands() }
   render(() => <CreationWindowsGate model={model} />)
   const name = await screen.findByRole('textbox', { name: 'Name' })
   await waitFor(() => expect(document.activeElement).toBe(name))

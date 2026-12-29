@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from '@solidjs/signals'
+import { createEffect } from '@solidjs/signals'
 
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import type { NativePanelsCommands, NativePanelsSnapshot } from '../../panels/contracts'
@@ -42,12 +42,12 @@ export function useWorkbenchPanels(
     worlds: worlds.commands,
     extensions: extensions.commands
   }
-  const snapshot = createMemo<NativePanelsSnapshot>(() => ({
-    search: search.snapshot(),
-    sourceControl: sourceControl.snapshot(),
-    agent: agent.snapshot(),
-    worlds: worlds.snapshot(),
-    extensions: extensions.snapshot()
-  }))
-  return { snapshot, commands }
+  const state: NativePanelsSnapshot = {
+    search: search.state,
+    sourceControl: sourceControl.state,
+    agent: agent.state,
+    worlds: worlds.state,
+    extensions: extensions.state
+  }
+  return { state, commands }
 }

@@ -74,7 +74,7 @@ export function ServerSettings(props: {
     }
   })
   createEffect(
-    () => props.server.settings?.edition,
+    createMemo(() => props.server.settings?.edition),
     edition => {
       if (edition && props.server.versions?.edition !== edition)
         props.commands.loadVersions(edition)

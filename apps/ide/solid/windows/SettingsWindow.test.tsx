@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import {
   createPreferenceStore,
@@ -9,6 +9,7 @@ import {
   UPDATES_SETTINGS_SECTION
 } from '../../app/utils/idePreferences'
 import { editorPanelLayoutCache } from '../../app/workbench/panels/editorPanelLayoutCache'
+import { testState } from '../testState'
 import type { SettingsField, SettingsModel, SettingsSnapshot } from './contracts'
 import { SettingFieldRow } from './SettingsFields'
 import { SettingsWindow } from './SettingsWindow'
@@ -164,7 +165,7 @@ it('offers an explicit editor cache clear action without closing settings or tou
   const close = vi.fn()
   const clear = vi.fn(() => cache.clear())
   const model: SettingsModel = {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: false,
       colorMode: 'system',
@@ -178,8 +179,7 @@ it('offers an explicit editor cache clear action without closing settings or tou
       themes: [],
       globalThemes: { light: null, dark: null },
       workspaceThemes: { light: null, dark: null }
-    }),
-    subscribe: () => () => {},
+    },
     commands: commandStubs({ close, clearEditorPanelCache: clear })
   }
   const view = render(() => <SettingsWindow model={model} />)
@@ -200,7 +200,7 @@ it('offers an explicit editor cache clear action without closing settings or tou
 })
 
 it('closes Settings before navigating to server worlds', async () => {
-  let snapshot: SettingsSnapshot = {
+  const snapshot: SettingsSnapshot = {
     open: true,
     hasProject: true,
     colorMode: 'system',
@@ -232,21 +232,16 @@ it('closes Settings before navigating to server worlds', async () => {
       }
     }
   }
-  let notify = () => {}
+  const live = testState(snapshot)
   const manageWorlds = vi.fn(() =>
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
   )
   const close = vi.fn(() => {
-    snapshot = { ...snapshot, open: false }
-    notify()
+    live.update({ open: false })
   })
   const model: SettingsModel = {
-    getSnapshot: () => snapshot,
-    subscribe: listener => {
-      notify = listener
-      return () => {
-        notify = () => {}
-      }
+    get state() {
+      return live.state
     },
     commands: commandStubs({
       close,
@@ -298,7 +293,7 @@ it('searches every page, shows live controls in results and reveals bespoke sett
     }
   ]
   const model: SettingsModel = {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: true,
       colorMode: 'system',
@@ -312,8 +307,7 @@ it('searches every page, shows live controls in results and reveals bespoke sett
       themes: [],
       globalThemes: { light: null, dark: null },
       workspaceThemes: { light: null, dark: null }
-    }),
-    subscribe: () => () => {},
+    },
     commands: commandStubs({ preference })
   }
   const view = render(() => <SettingsWindow model={model} />)
@@ -376,7 +370,7 @@ it('collects modified settings and resets one or all of them', async () => {
     }
   ]
   const model: SettingsModel = {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: false,
       colorMode: 'system',
@@ -390,8 +384,7 @@ it('collects modified settings and resets one or all of them', async () => {
       themes: [],
       globalThemes: { light: null, dark: null },
       workspaceThemes: { light: null, dark: null }
-    }),
-    subscribe: () => () => {},
+    },
     commands: commandStubs({ resetPreference })
   }
   const view = render(() => <SettingsWindow model={model} />)
@@ -432,7 +425,7 @@ it('shows the workflow presets above a per-file-type editor table and searches f
     }
   ]
   const model: SettingsModel = {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: false,
       colorMode: 'system',
@@ -458,8 +451,7 @@ it('shows the workflow presets above a per-file-type editor table and searches f
           ]
         }
       ]
-    }),
-    subscribe: () => () => {},
+    },
     commands: commandStubs({ editorDefault, preference })
   }
   const view = render(() => <SettingsWindow model={model} />)
@@ -484,6 +476,7 @@ it('shows the workflow presets above a per-file-type editor table and searches f
 
 it('edits, persists, searches and resets a text preference', async () => {
   const saved = new Map<string, string>()
+  const changes = createSignal(0)
   const store = createPreferenceStore({
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => {
@@ -494,8 +487,9 @@ it('edits, persists, searches and resets a text preference', async () => {
     if (id === 'previewLocale') store.update('previewLocale', String(value))
   })
   const resetPreference = vi.fn(() => store.reset('previewLocale'))
+  store.subscribe(() => changes[1](count => count + 1))
   const model: SettingsModel = {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: true,
       colorMode: 'system',
@@ -509,14 +503,16 @@ it('edits, persists, searches and resets a text preference', async () => {
         {
           id: 'previewLocale',
           ...IDE_PREFERENCES.previewLocale,
-          value: store.snapshot().previewLocale
+          get value() {
+            changes[0]()
+            return store.snapshot().previewLocale
+          }
         }
       ],
       themes: [],
       globalThemes: { light: null, dark: null },
       workspaceThemes: { light: null, dark: null }
-    }),
-    subscribe: listener => store.subscribe(() => listener()),
+    },
     commands: commandStubs({ preference, resetPreference })
   }
   const view = render(() => <SettingsWindow model={model} />)
@@ -577,8 +573,7 @@ it('confirms a downgrade before downloading an older release', async () => {
     error: null
   })
   const model: SettingsModel = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => {},
+    state: snapshot,
     commands: commandStubs({
       updates: { check() {}, download, installVersion() {}, openReleases() {}, restart() {} }
     })
@@ -612,8 +607,7 @@ it('keeps the version picker collapsed and confirms before installing', async ()
     error: null
   })
   const model: SettingsModel = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => {},
+    state: snapshot,
     commands: commandStubs({
       updates: { check() {}, download() {}, installVersion, openReleases() {}, restart() {} }
     })
@@ -643,7 +637,7 @@ it('keeps the version picker collapsed and confirms before installing', async ()
 
 it('marks a linked setting only briefly', async () => {
   const model: SettingsModel = {
-    getSnapshot: () => ({
+    state: {
       open: true,
       hasProject: true,
       colorMode: 'system',
@@ -658,8 +652,7 @@ it('marks a linked setting only briefly', async () => {
       themes: [],
       globalThemes: { light: null, dark: null },
       workspaceThemes: { light: null, dark: null }
-    }),
-    subscribe: () => () => {},
+    },
     commands: commandStubs()
   }
   const view = render(() => <SettingsWindow model={model} />)

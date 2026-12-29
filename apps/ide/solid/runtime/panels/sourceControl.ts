@@ -1,11 +1,7 @@
 import { createEffect, createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 
 import { resolveDirectoryIcon } from '~/utils/packAppearance'
-import type {
-  GitFileStatus,
-  GitPublishPlan,
-  GitPublishRemote
-} from '@salpland/ide-runtime/protocol'
+import type { GitFileStatus, GitPublishPlan } from '@salpland/ide-runtime/protocol'
 import { useSourceControl } from '~/components/sidebar/views/scm/useSourceControl'
 import { buildScmRows, scmEntriesUnder, type ScmRow } from '~/utils/scmRows'
 import { gitDecorationFor } from '~/utils/fileTree'
@@ -462,71 +458,89 @@ export function useSourceControlPanel(options: PanelDependencies) {
     },
     runMenu: owner.runMenu
   }
-  const snapshot = createMemo<SourceControlPanelSnapshot>(() => {
-    const status = scm.status(),
-      discard = read().discard
-    return {
-      revision: owner.revision[0](),
-      loading: scm.refreshing[0](),
-      error: scm.error[0](),
-      hasGit: !!host.git,
-      icons: Object.fromEntries(
-        rows().flatMap(row => {
-          if (row.type === 'group') return []
-          const path = row.type === 'file' ? row.entry.path.replace(/\/$/, '') : row.path
-          const icon =
-            row.type === 'folder' || row.entry.directory
-              ? resolveDirectoryIcon(path, row.type === 'folder' && row.expanded, host.packRoots)
-              : host.resolveFileIcon(path)
-          return [[path, { ...icon }]]
-        })
-      ),
-      supported: scm.supported(),
-      busy: scm.busy[0](),
-      status: status ? { ...status, entries: status.entries.map(entry => ({ ...entry })) } : null,
-      rows: rows().map(row =>
-        row.type === 'file' ? { ...row, entry: { ...row.entry } } : { ...row }
-      ),
-      history: scm.history[0]().map(entry => ({ ...entry })),
-      branches: scm.branches[0]().map(branch => ({ ...branch })),
-      historyLoading: scm.historyLoading[0](),
-      historyError: scm.historyError[0](),
-      historyHasMore: scm.historyHasMore[0](),
-      message: scm.message[0](),
-      canCommit: scm.canCommit(),
-      viewMode: read().viewMode,
-      discard: discard
-        ? {
-            token: discard.token,
-            paths: discard.entries.map(entry => entry.path),
-            untracked: discard.entries.filter(entry => entry.untracked).length
-          }
-        : null,
-      abortToken: read().abort?.token ?? null,
-      publish: publishSnapshot(read().publish)
+  const icons = createMemo<SourceControlPanelSnapshot['icons']>(() => {
+    const icons: SourceControlPanelSnapshot['icons'] = {}
+    for (const row of rows()) {
+      if (row.type === 'group') continue
+      const path = row.type === 'file' ? row.entry.path.replace(/\/$/, '') : row.path
+      icons[path] =
+        row.type === 'folder' || row.entry.directory
+          ? resolveDirectoryIcon(path, row.type === 'folder' && row.expanded, host.packRoots)
+          : host.resolveFileIcon(path)
     }
+    return icons
   })
-  return { snapshot, commands }
-}
-
-function publishSnapshot(
-  publish: (ScmPublishState & { admission: unknown }) | null
-): ScmPublishState | null {
-  if (!publish) return null
-  const { admission: _admission, ...state } = publish
-  return {
-    ...state,
-    plan: state.plan
+  const discard = createMemo<SourceControlPanelSnapshot['discard']>(() => {
+    const { discard } = read()
+    return discard
       ? {
-          ...state.plan,
-          remotes: state.plan.remotes.map(copyRemote),
-          newRemote: state.plan.newRemote ? copyRemote(state.plan.newRemote) : null
+          token: discard.token,
+          paths: discard.entries.map(entry => entry.path),
+          untracked: discard.entries.filter(entry => entry.untracked).length
         }
-      : null,
-    reviewed: state.reviewed ? copyRemote(state.reviewed) : null
+      : null
+  })
+  const state: SourceControlPanelSnapshot = {
+    get revision() {
+      return owner.revision[0]()
+    },
+    get loading() {
+      return scm.refreshing[0]()
+    },
+    get error() {
+      return scm.error[0]()
+    },
+    get hasGit() {
+      return !!host.git
+    },
+    get icons() {
+      return icons()
+    },
+    get supported() {
+      return scm.supported()
+    },
+    get busy() {
+      return scm.busy[0]()
+    },
+    get status() {
+      return scm.status()
+    },
+    get rows() {
+      return rows()
+    },
+    get history() {
+      return scm.history[0]()
+    },
+    get branches() {
+      return scm.branches[0]()
+    },
+    get historyLoading() {
+      return scm.historyLoading[0]()
+    },
+    get historyError() {
+      return scm.historyError[0]()
+    },
+    get historyHasMore() {
+      return scm.historyHasMore[0]()
+    },
+    get message() {
+      return scm.message[0]()
+    },
+    get canCommit() {
+      return scm.canCommit()
+    },
+    get viewMode() {
+      return read().viewMode
+    },
+    get discard() {
+      return discard()
+    },
+    get abortToken() {
+      return read().abort?.token ?? null
+    },
+    get publish() {
+      return read().publish
+    }
   }
-}
-
-function copyRemote(remote: GitPublishRemote): GitPublishRemote {
-  return { ...remote, pushUrls: [...remote.pushUrls] }
+  return { state, commands }
 }

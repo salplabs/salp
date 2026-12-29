@@ -110,7 +110,7 @@ function setup(
       } as unknown as IdeAppActionsOptions['workspace'],
       editor: editor[0],
       dirtyCount: createMemo(() => 0),
-      menuActionRevision: createSignal(0)[0],
+      editorRevision: createSignal(0)[0],
       discoveredWorlds: createSignal([])[0],
       toast: { add: vi.fn() },
       withDirtyGuard: vi.fn(async () => true),

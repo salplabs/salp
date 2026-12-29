@@ -1,9 +1,20 @@
-import { createEffect, createMemo, createSignal, getContext, onCleanup } from '@solidjs/signals'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  getContext,
+  mapArray,
+  onCleanup
+} from '@solidjs/signals'
 import type {
   useSalpEditorGroup,
   SalpEditorGroupInput
 } from '../../../app/workbench/editor/useSalpEditorGroup'
-import type { EditorGroupSnapshot, EditorTabSnapshot } from '../../editor/contracts'
+import type {
+  EditorGroupSnapshot,
+  EditorTabSection,
+  EditorTabSnapshot
+} from '../../editor/contracts'
 import type { WorkbenchEditorWorkspaceBridge } from './bridge'
 import { createEditorChrome } from './chrome'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
@@ -23,7 +34,7 @@ export function useWorkbenchEditorGroupBridge(
 ) {
   const chrome = createEditorChrome(() => ({
     hasProject: true,
-    dirtyCount: props.tabs.filter(tab => 'dirty' in tab && tab.dirty).length,
+    dirtyCount: props.tabs.reduce((count, tab) => count + ('dirty' in tab && tab.dirty ? 1 : 0), 0),
     editorFocused: !!props.focused,
     editorGroupId: props.group.id
   }))
@@ -232,117 +243,200 @@ export function useWorkbenchEditorGroupBridge(
         [...next].every(([id, status]) => before.get(id)?.kind === status?.kind)
     }
   )
-  const captureTab = (entry: SalpEditorGroupInput['tabs'][number]): EditorTabSnapshot => {
-    const icon = api.tabIcon(entry)
-    const record = api.tabGroup(entry)
-    const status = entry.kind === 'agent' ? threadStatuses().get(entry.threadId) : null
+  type Tab = SalpEditorGroupInput['tabs'][number]
+  type Section = ReturnType<typeof api.tabSections>[number]
+  /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
+  const liveTab = (entry: () => Tab): EditorTabSnapshot => {
+    const icon = createMemo(() => api.tabIcon(entry()))
+    const record = createMemo(() => api.tabGroup(entry()))
+    const status = createMemo<EditorTabSnapshot['status']>(
+      () => {
+        const tab = entry()
+        const status = tab.kind === 'agent' ? threadStatuses().get(tab.threadId) : null
+        return status
+          ? {
+              label: status.label,
+              tone: THREAD_TONES[status.kind],
+              busy: status.kind === 'working'
+            }
+          : null
+      },
+      { equals: (before, next) => before?.label === next?.label && before?.tone === next?.tone }
+    )
     return {
-      id: entry.id,
-      label: api.tabLabel(entry),
-      kind: api.tabKind(entry),
-      title: entry.title,
-      path: api.tabPath(entry),
-      icon: icon.name,
-      color: icon.style?.color,
-      backIcon: api.tabBackIcon(entry)?.name,
-      preview: !!entry.preview,
-      dirty: api.tabDirty(entry),
-      saving: props.isSaving?.(api.tabDocumentId(entry)) ?? false,
-      status: status
-        ? { label: status.label, tone: THREAD_TONES[status.kind], busy: status.kind === 'working' }
-        : null,
-      selected: props.group.activeTabId === entry.id,
-      menu: api.featureNavigation.available(entry) || !!record,
-      collapsed: api.tabGroupCollapsed(entry),
-      count: record?.tabIds.length ?? 1
+      get id() {
+        return entry().id
+      },
+      get label() {
+        return api.tabLabel(entry())
+      },
+      get kind() {
+        return api.tabKind(entry())
+      },
+      get title() {
+        return entry().title
+      },
+      get path() {
+        return api.tabPath(entry())
+      },
+      get icon() {
+        return icon().name
+      },
+      get color() {
+        return icon().style?.color
+      },
+      get backIcon() {
+        return api.tabBackIcon(entry())?.name
+      },
+      get preview() {
+        return !!entry().preview
+      },
+      get dirty() {
+        return api.tabDirty(entry())
+      },
+      get saving() {
+        return props.isSaving?.(api.tabDocumentId(entry())) ?? false
+      },
+      get status() {
+        return status()
+      },
+      get selected() {
+        return props.group.activeTabId === entry().id
+      },
+      get menu() {
+        return api.featureNavigation.available(entry()) || !!record()
+      },
+      get collapsed() {
+        const group = record()
+        return !!group && !group.expanded
+      },
+      get count() {
+        return record()?.tabIds.length ?? 1
+      }
     }
   }
-  createEffect<EditorGroupSnapshot>(
-    () => {
+  const liveSection = (section: () => Section): EditorTabSection => {
+    const tabs = mapArray(() => section().tabs, liveTab, { keyed: tab => tab.id })
+    const grouped = createMemo(() => !!section().group)
+    // Read only while the section is a group.
+    const group: NonNullable<EditorTabSection['group']> = {
+      get id() {
+        return section().group?.id ?? ''
+      },
+      get label() {
+        return section().group?.label ?? ''
+      },
+      get expanded() {
+        return section().group?.expanded ?? false
+      },
+      get count() {
+        return section().group?.tabIds.length ?? 0
+      },
+      get dirty() {
+        return api.tabGroupDirty(section().group?.tabIds ?? [])
+      },
+      get color() {
+        return tabs()[0]?.color
+      }
+    }
+    return {
+      get id() {
+        return section().key
+      },
+      get tabs() {
+        return tabs()
+      },
+      get group() {
+        return grouped() ? group : null
+      }
+    }
+  }
+  const sections = mapArray(() => api.tabSections(), liveSection, { keyed: section => section.key })
+  const toolbar = createMemo(() => chrome.toolbar(api.localActionGroups()))
+  const controls = createMemo<EditorGroupSnapshot['controls']>(() => api.toolbarControls())
+  const featureMenu = createMemo<EditorGroupSnapshot['featureMenu']>(() => {
+    const menuTab = api.featureNavigation.tab()
+    const header = !!api.headerMenuGroupId[0]()
+    return menuTab
+      ? {
+          open: api.featureNavigation.openTabId() === menuTab.id,
+          tabId: menuTab.id,
+          group: header,
+          // A regular group's panel is about the group, whichever member opened it.
+          title:
+            header || api.tabMenuMode(menuTab) === 'add-files'
+              ? (api.tabGroup(menuTab)?.label ?? menuTab.title)
+              : api.tabLabel(menuTab),
+          path: api.tabPath(menuTab),
+          icon: api.tabIcon(menuTab).name,
+          color: api.tabIcon(menuTab).style?.color,
+          mode: header
+            ? api.tabGroup(menuTab)?.featureKey
+              ? 'features'
+              : 'add-files'
+            : api.tabMenuMode(menuTab),
+          groups: api.featureNavigation.groups(),
+          selectedGroupId: api.featureNavigation.selectedGroupId(),
+          sections: api.featureNavigation.sections(),
+          actions: menuAdmission.capture(menuTab, header),
+          loading: api.featureNavigation.loading(),
+          error: api.featureNavigation.error(),
+          status: api.featureNavigation.status(),
+          fileItems: fileItems(),
+          members: groupMembers(menuTab),
+          fileIcons: fileIcons(),
+          query: api.fileQuery[0](),
+          filesLoading: api.addFilesLoading(),
+          filesError: api.addFilesError()
+        }
+      : null
+  })
+  binding.show({
+    get id() {
+      return props.group.id
+    },
+    get activeTabId() {
+      return props.group.activeTabId
+    },
+    get focused() {
+      return props.focused
+    },
+    get sections() {
+      return sections()
+    },
+    get canSplit() {
+      return props.canSplit ?? false
+    },
+    get toolbar() {
+      return toolbar()
+    },
+    get controls() {
+      return controls()
+    },
+    get rename() {
+      return api.renameGroup[0]()
+    },
+    get dropHint() {
+      return api.dropHint()
+    },
+    get pane() {
       nativeRevision[0]()
       const current = api.activeTab()
-      const menuTab = api.featureNavigation.tab()
-      const header = !!api.headerMenuGroupId[0]()
-      const rename = api.renameGroup[0]()
-      const sections = api.tabSections().map(section => ({
-        id: section.key,
-        tabs: section.tabs.map(captureTab),
-        group: section.group
-          ? {
-              id: section.group.id,
-              label: section.group.label,
-              expanded: section.group.expanded,
-              count: section.group.tabIds.length,
-              dirty: api.tabGroupDirty(section.group.tabIds),
-              color: section.tabs[0] ? api.tabIcon(section.tabs[0]).style?.color : undefined
-            }
-          : null
-      }))
-      return {
-        id: props.group.id,
-        activeTabId: props.group.activeTabId,
-        focused: props.focused,
-        sections,
-        canSplit: props.canSplit ?? false,
-        toolbar: chrome.toolbar(api.localActionGroups()),
-        controls: api.toolbarControls().map(({ id, label, value, items }) => ({
-          id,
-          label,
-          value,
-          items: items.map(item => ({ ...item }))
-        })),
-        rename: rename ? { ...rename } : null,
-        dropHint: api.dropHint(),
-        pane:
-          current?.kind === 'file'
-            ? 'file'
-            : current && registrations().hasAdapter(current.kind)
-              ? 'feature'
-              : current
-                ? 'unsupported'
-                : 'empty',
-        paneKey: current ? `${current.id}:${props.tabHost.identity(current)}` : 'empty',
-        fontSize: props.fontSize ?? 13,
-        featureMenu: menuTab
-          ? {
-              open: api.featureNavigation.openTabId() === menuTab.id,
-              tabId: menuTab.id,
-              group: header,
-              // A regular group's panel is about the group, whichever member opened it.
-              title:
-                header || api.tabMenuMode(menuTab) === 'add-files'
-                  ? (api.tabGroup(menuTab)?.label ?? menuTab.title)
-                  : api.tabLabel(menuTab),
-              path: api.tabPath(menuTab),
-              icon: api.tabIcon(menuTab).name,
-              color: api.tabIcon(menuTab).style?.color,
-              mode: header
-                ? api.tabGroup(menuTab)?.featureKey
-                  ? 'features'
-                  : 'add-files'
-                : api.tabMenuMode(menuTab),
-              groups: api.featureNavigation.groups().map(item => ({ ...item })),
-              selectedGroupId: api.featureNavigation.selectedGroupId(),
-              sections: api.featureNavigation.sections().map(section => ({
-                ...section,
-                members: section.members.map(item => ({ ...item }))
-              })),
-              actions: menuAdmission.capture(menuTab, header),
-              loading: api.featureNavigation.loading(),
-              error: api.featureNavigation.error(),
-              status: api.featureNavigation.status(),
-              fileItems: fileItems(),
-              members: groupMembers(menuTab),
-              fileIcons: fileIcons(),
-              query: api.fileQuery[0](),
-              filesLoading: api.addFilesLoading(),
-              filesError: api.addFilesError()
-            }
-          : null
-      }
+      if (!current) return 'empty'
+      if (current.kind === 'file') return 'file'
+      return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
     },
-    snapshot => binding.publish(snapshot as EditorGroupSnapshot)
-  )
+    get paneKey() {
+      const current = api.activeTab()
+      return current ? `${current.id}:${props.tabHost.identity(current)}` : 'empty'
+    },
+    get fontSize() {
+      return props.fontSize ?? 13
+    },
+    get featureMenu() {
+      return featureMenu()
+    }
+  })
   onCleanup(() => {
     api.tablistEl[1](() => null)
     api.tabInsertLineEl[1](() => null)

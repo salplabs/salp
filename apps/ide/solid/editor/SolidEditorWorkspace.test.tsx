@@ -215,8 +215,8 @@ describe('native editor workspace presentation', () => {
       bind: vi.fn(() => release),
       select,
       close: id => {
-        const previous = host.getSnapshot()
-        host.publish({
+        const previous = host.state
+        host.show({
           ...previous,
           editor: {
             ...previous.editor!,
@@ -239,8 +239,8 @@ describe('native editor workspace presentation', () => {
     })
     const shell = mountSolidShell(root, host)
     const publish = (groups: EditorGroupSnapshot[]) => {
-      host.publish({
-        ...host.getSnapshot(),
+      host.show({
+        ...host.state,
         ready: true,
         hasEditor: true,
         hasProject: true,
@@ -278,7 +278,7 @@ describe('native editor workspace presentation', () => {
       expect(root.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain(
         'one.json'
       )
-      expect(host.getSnapshot().editor!.groups[0]!.sections).toHaveLength(1)
+      expect(host.state.editor!.groups[0]!.sections).toHaveLength(1)
       publish([group('main'), { ...main, id: 'beside' }])
       fireEvent.click(
         root.querySelector<HTMLButtonElement>(

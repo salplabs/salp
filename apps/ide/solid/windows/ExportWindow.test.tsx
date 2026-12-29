@@ -25,8 +25,7 @@ function model(snapshot: Partial<ExportSnapshot> = {}) {
     ...snapshot
   }
   const exportModel: ExportModel = {
-    getSnapshot: () => value,
-    subscribe: () => () => {},
+    state: value,
     commands
   }
   return { exportModel, commands }

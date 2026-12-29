@@ -1,3 +1,4 @@
+import { testState } from '../testState'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { entityBase as base } from '../../test/featureFixtures'
 import { flush } from 'solid-js'
@@ -123,7 +124,7 @@ type PinFiles = Map<string, FeatureBaseRef[]>
 const refOf = ({ kind, source, path }: FeatureBase): FeatureBaseRef => ({ kind, source, path })
 
 function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFiles = new Map()) {
-  let state: FeatureStudioSnapshot = {
+  const live = testState<FeatureStudioSnapshot>({
     ownerKey: 'project',
     kinds,
     busy: false,
@@ -140,8 +141,7 @@ function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFil
       canDownload: true
     },
     ...snapshot
-  }
-  const listeners = new Set<() => void>()
+  })
   const openListeners = new Set<(request: { kind: string | null }) => void>()
   let handle: EditorPaneHandle | null = null
   const commands: FeatureStudioCommands = {
@@ -188,10 +188,8 @@ function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFil
     })
   }
   const model: FeatureStudioModel = {
-    getSnapshot: () => state,
-    subscribe: listener => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
+    get state() {
+      return live.state
     },
     commands
   }
@@ -200,8 +198,7 @@ function harness(snapshot: Partial<FeatureStudioSnapshot> = {}, pinFiles: PinFil
     commands,
     handle: () => handle,
     setState(patch: Partial<FeatureStudioSnapshot>) {
-      state = { ...state, ...patch }
-      for (const listener of listeners) listener()
+      live.update(patch)
     },
     open(kind: string | null) {
       for (const listener of openListeners) listener({ kind })

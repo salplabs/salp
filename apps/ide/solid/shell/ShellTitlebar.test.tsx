@@ -6,7 +6,7 @@ import { ShellTitlebar } from './ShellTitlebar'
 it('names the draft builds use and offers the way back to the project', () => {
   const host = createWorkbenchHost()
   const stopTesting = vi.fn()
-  const snapshot = host.getSnapshot()
+  const snapshot = host.state
   const state = {
     ...snapshot,
     hasProject: true,

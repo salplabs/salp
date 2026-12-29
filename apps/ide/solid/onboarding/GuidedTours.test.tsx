@@ -1,3 +1,4 @@
+import { testState } from '../testState'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -16,24 +17,22 @@ const environment: TourEnvironment = {
 }
 
 function model(id: GuidedTourId, step = 0) {
-  let state = { tour: { id, step } as { id: GuidedTourId; step: number } | null, environment }
-  const listeners = new Set<() => void>()
+  const live = testState({
+    tour: { id, step } as { id: GuidedTourId; step: number } | null,
+    environment
+  })
   const commands = {
     setStep: vi.fn((next: number) => {
-      state = { ...state, tour: state.tour && { ...state.tour, step: next } }
-      listeners.forEach(listener => listener())
+      live.update({ tour: { id, step: next } })
     }),
     close: vi.fn(() => {
-      state = { ...state, tour: null }
-      listeners.forEach(listener => listener())
+      live.update({ tour: null })
     }),
     run: vi.fn()
   }
   const value: GuidedToursModel = {
-    getSnapshot: () => state,
-    subscribe: listener => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
+    get state() {
+      return live.state
     },
     commands
   }

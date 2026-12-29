@@ -53,7 +53,7 @@ export function DeleteDialog(
   let cancelButton: HTMLButtonElement | undefined
 
   createEffect(
-    () => dialog().targets,
+    createMemo(() => dialog().targets),
     () => {
       setQuery('')
       setPage(0)

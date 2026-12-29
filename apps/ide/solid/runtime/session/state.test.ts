@@ -1,11 +1,11 @@
-import { createSignal } from '@solidjs/signals'
+import { createEffect, createRoot, createSignal, untrack } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { EditorWorkspaceSnapshot } from '../../editor/contracts'
 import { RESTORE_PLAN_KEY, restorePlanFromEditor, saveRestorePlan } from './restorePlan'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
-import { createWorkbenchHost } from '../host'
-import { publishSession } from './snapshot'
+import { createWorkbenchHost, type WorkbenchState } from '../host'
+import { createSessionState } from './state'
 import type { SessionContext } from './types'
 
 const disposers: Array<() => void> = []
@@ -105,7 +105,6 @@ function fixture(
         }
       },
       liveReload: { attention: () => null, canLeaveWorld: () => false },
-      command: { revision: 0 },
       status: {
         path: 'file.json',
         language: 'json',
@@ -123,24 +122,55 @@ function fixture(
       buildTick: tick,
       activeSidebarPane: () => null,
       safely: vi.fn(),
-      commandBridge: { snapshot: () => ({}) },
-      explorerBridge: { snapshot: () => null },
-      sidebarBridge: { snapshot: () => null },
-      workflows: { snapshot: () => [] },
-      panels: { snapshot: () => null },
-      editorBridge: { snapshot: [editorSnapshot] },
-      outputBridge: { snapshot: () => null },
-      notices: { snapshot: () => null }
+      commandBridge: { state: {} },
+      explorerBridge: { state: null },
+      sidebarBridge: { state: null },
+      workflows: { requests: () => [] },
+      panels: { state: null },
+      editorBridge: { state: editorSnapshot },
+      outputBridge: { state: null },
+      notices: { state: null }
     } as unknown as SessionContext
-    publishSession(context)
+    host.show(createSessionState(context))
     return { host, tick, dirty, cursor, menus, catalog, editorSnapshot, context }
   })
 }
 
-it('build elapsed-time updates preserve unrelated projections and do not reconstruct menus or sort projects', async () => {
+/** Follows every value of the state on its own, as components do, and names those that changed. */
+function followAll(state: WorkbenchState) {
+  let changed: string[] = []
+  const stop = createRoot(dispose => {
+    const follow = (owner: object, path: string) => {
+      for (const key of Object.keys(owner)) {
+        const name = path ? `${path}.${key}` : key
+        const read = () => Reflect.get(owner, key) as unknown
+        const value = untrack(read)
+        // The parts of the state are objects of getters; anything else is one value.
+        const part =
+          !!value &&
+          typeof value === 'object' &&
+          Object.values(Object.getOwnPropertyDescriptors(value)).some(field => field.get)
+        if (part) follow(value, name)
+        else createEffect(read, () => void changed.push(name), { defer: true })
+      }
+    }
+    follow(state, '')
+    return dispose
+  })
+  disposers.push(stop)
+  return () => {
+    const names = changed
+    changed = []
+    return names
+  }
+}
+
+it('a build tick changes the elapsed time and nothing else', async () => {
   const f = fixture()
   await whenSettled()
-  const first = f.host.getSnapshot()
+  const changes = followAll(f.host.state)
+  await whenSettled()
+  changes()
   const calls = {
     catalog: f.catalog.mock.calls.length,
     editor: f.editorSnapshot.mock.calls.length
@@ -148,45 +178,35 @@ it('build elapsed-time updates preserve unrelated projections and do not reconst
   for (const time of [1300, 1400, 1500]) {
     f.tick[1](time)
     await whenSettled()
-    const next = f.host.getSnapshot()
-    expect(next.build.elapsedMs).toBe(time - 1000)
-    for (const key of [
-      'menus',
-      'navigation',
-      'recentProjects',
-      'editor',
-      'status',
-      'outputContent'
-    ] as const)
-      expect(next[key]).toBe(first[key])
+    expect(changes()).toEqual(['build.elapsedMs'])
+    expect(f.host.state.build.elapsedMs).toBe(time - 1000)
   }
   expect(f.menus).not.toHaveBeenCalled()
   expect(f.catalog).toHaveBeenCalledTimes(calls.catalog)
   expect(f.editorSnapshot).toHaveBeenCalledTimes(calls.editor)
 })
 
-it('diagnostics and action availability update their own slices without republishing navigation or editor state', async () => {
+it('moving the caret changes the caret position and nothing else', async () => {
   const f = fixture()
   await whenSettled()
-  const first = f.host.getSnapshot()
+  const changes = followAll(f.host.state)
+  await whenSettled()
+  changes()
   f.cursor[1]({ line: 3, column: 4 })
   await whenSettled()
-  const moved = f.host.getSnapshot()
-  expect(moved.status.cursor).toEqual({ line: 3, column: 4 })
-  expect(moved.status.problems).toBe(first.status.problems)
-  expect(moved.status.hints).toBe(first.status.hints)
-  expect(moved.menus).toBe(first.menus)
-  expect(moved.navigation).toBe(first.navigation)
+  expect(changes()).toEqual(['status.cursor'])
+  expect(f.host.state.status.cursor).toEqual({ line: 3, column: 4 })
+})
+
+it('makes a menu when it opens, with what its actions may do by then', async () => {
+  const f = fixture()
+  await whenSettled()
+  const { menus } = f.host.state
   f.dirty[1](1)
   await whenSettled()
-  const edited = f.host.getSnapshot()
-  // A menu is made when it opens, with what its actions may do by then.
-  expect(edited.menus).toBe(first.menus)
+  expect(f.host.state.menus).toBe(menus)
   expect(f.menus).not.toHaveBeenCalled()
-  expect(edited.status).toBe(moved.status)
-  expect(edited.navigation).toBe(first.navigation)
-  expect(edited.editor).toBe(first.editor)
-  expect(edited.menus[0]!.items()[0]![0]).toMatchObject({ id: 'save', label: 'Save 1' })
+  expect(menus[0]!.items()[0]![0]).toMatchObject({ id: 'save', label: 'Save 1' })
 })
 
 function liveEditor(tabIds: string[]): EditorWorkspaceSnapshot {
@@ -241,7 +261,7 @@ it('renders the saved project and tabs in place while the initial restore runs',
   const editor = createSignal<EditorWorkspaceSnapshot | null>(liveEditor([]))
   const f = fixture({ restorePhase: phase[0], project: project[0], editor: editor[0] })
   await whenSettled()
-  let snapshot = f.host.getSnapshot()
+  const snapshot = f.host.state
   expect(snapshot.restore).toEqual({
     phase: 'opening',
     project: { id: 'current', name: 'Current' }
@@ -254,23 +274,22 @@ it('renders the saved project and tabs in place while the initial restore runs',
   project[1]({ id: 'current', name: 'Current' })
   phase[1]('tabs')
   await whenSettled()
-  snapshot = f.host.getSnapshot()
   expect(snapshot.restore.phase).toBe('tabs')
   expect(snapshot.editor?.groups[0]?.pane).toBe('restoring')
   // The restored (or a user-opened) layout replaces the placeholder as soon as it has tabs.
   editor[1](liveEditor(['a.json']))
   await whenSettled()
-  expect(f.host.getSnapshot().editor?.groups[0]?.pane).toBe('file')
+  expect(f.host.state.editor?.groups[0]?.pane).toBe('file')
   phase[1]('idle')
   await whenSettled()
-  expect(f.host.getSnapshot().restore).toEqual({ phase: 'idle', project: null })
+  expect(f.host.state.restore).toEqual({ phase: 'idle', project: null })
 })
 
 it('ignores a saved plan for another project', async () => {
   saveRestorePlan(restorePlanFromEditor({ id: 'other', name: 'Other' }, liveEditor(['x.json'])))
   const f = fixture({ restorePhase: () => 'opening', project: () => null })
   await whenSettled()
-  const snapshot = f.host.getSnapshot()
+  const snapshot = f.host.state
   expect(snapshot.restore).toEqual({ phase: 'opening', project: null })
   expect(snapshot.editor).toBeNull()
 })

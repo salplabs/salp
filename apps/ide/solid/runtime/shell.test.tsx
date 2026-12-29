@@ -36,9 +36,9 @@ function mountedShell() {
       (...args: unknown[]) => {
         calls.push([name, ...args])
         if (name === 'selectOutputTab')
-          host.publish({
-            ...host.getSnapshot(),
-            output: { ...host.getSnapshot().output, activeTab: String(args[0]) }
+          host.show({
+            ...host.state,
+            output: { ...host.state.output, activeTab: String(args[0]) }
           })
       }
   })
@@ -56,8 +56,8 @@ function mountedShell() {
 function mountBothSidebars() {
   const shell = mountedShell()
   const { host } = shell
-  const initial = host.getSnapshot()
-  host.publish({
+  const initial = host.state
+  host.show({
     ...initial,
     ready: true,
     hasEditor: true,
@@ -71,7 +71,7 @@ function mountBothSidebars() {
 describe('the Solid shell around canonical workbench owners', () => {
   it('restores the saved workspace in place without a splash or a library flash', () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
+    const initial = host.state
     const restoringGroup = {
       id: 'main',
       activeTabId: 'b',
@@ -106,7 +106,7 @@ describe('the Solid shell around canonical workbench owners', () => {
       paneKey: 'restoring',
       fontSize: 13
     }
-    host.publish({
+    host.show({
       ...initial,
       ready: true,
       restore: { phase: 'opening', project: { id: 'p', name: 'Pack' } },
@@ -129,8 +129,8 @@ describe('the Solid shell around canonical workbench owners', () => {
     expect(editor.textContent).toContain('b.json')
     expect(editor.querySelector('[aria-label="Restoring editor…"]')).not.toBeNull()
 
-    host.publish({
-      ...host.getSnapshot(),
+    host.show({
+      ...host.state,
       restore: { phase: 'tabs', project: { id: 'p', name: 'Pack' } },
       hasProject: true,
       hasEditor: true,
@@ -139,8 +139,8 @@ describe('the Solid shell around canonical workbench owners', () => {
     flush()
     expect(sidebar.querySelector('[aria-label="Opening project…"]')).toBeNull()
 
-    host.publish({
-      ...host.getSnapshot(),
+    host.show({
+      ...host.state,
       restore: { phase: 'idle', project: null },
       library: { ...initial.library, visible: false },
       editor: {
@@ -157,7 +157,7 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('paints the restored editor before building the explorer tree', async () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
+    const initial = host.state
     const restoring = {
       ...initial,
       ready: true,
@@ -168,11 +168,11 @@ describe('the Solid shell around canonical workbench owners', () => {
       navigation: { ...initial.navigation, regions: { left: 'explorer', right: null } },
       explorer: explorerState()
     }
-    host.publish({ ...restoring, restore: { phase: 'tabs', project: { id: 'p', name: 'Pack' } } })
+    host.show({ ...restoring, restore: { phase: 'tabs', project: { id: 'p', name: 'Pack' } } })
     flush()
     const sidebar = root.querySelector('[aria-label="Primary Sidebar"]') as HTMLElement
     expect(sidebar.textContent).not.toContain('manifest.json')
-    host.publish({ ...restoring, restore: { phase: 'idle', project: null } })
+    host.show({ ...restoring, restore: { phase: 'idle', project: null } })
     flush()
     await vi.waitFor(() => {
       flush()
@@ -182,7 +182,7 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('defers a cold explorer until paint but honors an early focus request and keeps its tree', async () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
+    const initial = host.state
     const ready = {
       ...initial,
       ready: true,
@@ -191,11 +191,11 @@ describe('the Solid shell around canonical workbench owners', () => {
       navigation: { ...initial.navigation, regions: { left: 'explorer', right: null } },
       explorer: explorerState()
     }
-    host.publish(ready)
+    host.show(ready)
     flush()
     const sidebar = root.querySelector('[aria-label="Primary Sidebar"]')!
     expect(sidebar.textContent).not.toContain('manifest.json')
-    host.publish({
+    host.show({
       ...ready,
       sidebar: { focusRequest: { pane: 'explorer', serial: 1 } } as NonNullable<
         typeof ready.sidebar
@@ -206,12 +206,12 @@ describe('the Solid shell around canonical workbench owners', () => {
     const tree = sidebar.querySelector('[role="tree"][aria-label="Project files"]')
     expect(tree).not.toBeNull()
     expect(tree!.contains(document.activeElement)).toBe(true)
-    host.publish({
+    host.show({
       ...ready,
       navigation: { ...ready.navigation, regions: { left: null, right: null } }
     })
     flush()
-    host.publish(ready)
+    host.show(ready)
     flush()
     expect(sidebar.querySelector('[role="tree"][aria-label="Project files"]')).toBe(tree)
   })
@@ -225,8 +225,8 @@ describe('the Solid shell around canonical workbench owners', () => {
           return library()
         }
       }) as never
-    const initial = host.getSnapshot()
-    host.publish({
+    const initial = host.state
+    host.show({
       ...initial,
       ready: true,
       restore: { phase: 'opening', project: { id: 'p', name: 'Pack' } },
@@ -238,8 +238,8 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('shows the library at once when there is nothing to restore', () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
-    host.publish({ ...initial, ready: true, library: { ...initial.library, visible: true } })
+    const initial = host.state
+    host.show({ ...initial, ready: true, library: { ...initial.library, visible: true } })
     flush()
     expect((root.querySelector('[aria-label="Project library"]') as HTMLElement).hidden).toBe(false)
     expect((root.querySelector('[aria-label="Primary Sidebar"]') as HTMLElement).hidden).toBe(true)
@@ -247,7 +247,7 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('mirrors the activity rail and groups navigation around the preferred sidebar side', () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
+    const initial = host.state
     const item = (id: string, region: 'left' | 'right') => ({
       id,
       label: id,
@@ -256,7 +256,7 @@ describe('the Solid shell around canonical workbench owners', () => {
       active: false,
       kbds: []
     })
-    host.publish({
+    host.show({
       ...initial,
       ready: true,
       navigation: {
@@ -277,9 +277,9 @@ describe('the Solid shell around canonical workbench owners', () => {
       )
     ).toEqual(['Explorer', 'Agent'])
     expect(rail.querySelectorAll('.salp-shell-rail-divider')).toHaveLength(1)
-    host.publish({
-      ...host.getSnapshot(),
-      navigation: { ...host.getSnapshot().navigation, railSide: 'left' }
+    host.show({
+      ...host.state,
+      navigation: { ...host.state.navigation, railSide: 'left' }
     })
     flush()
     expect(root.querySelector('[aria-label="Activity bar"]')).toBe(rail)
@@ -298,26 +298,26 @@ describe('the Solid shell around canonical workbench owners', () => {
     shell.outlets.editor.append(editorMarker)
     const original = { ...shell.outlets }
     const ready = {
-      ...host.getSnapshot(),
+      ...host.state,
       ready: true,
       hasEditor: true,
       hasProject: true,
       project: { id: 'project', name: 'Demo' },
       library: { visible: false, loading: false, error: null },
       navigation: {
-        ...host.getSnapshot().navigation,
+        ...host.state.navigation,
         activePanel: 'editor',
         activePane: 'explorer',
         regions: { left: 'explorer', right: 'agent' }
       }
     }
-    host.publish(ready)
+    host.show(ready)
     flush()
-    host.publish({ ...ready, library: { ...ready.library, visible: true } })
+    host.show({ ...ready, library: { ...ready.library, visible: true } })
     flush()
-    host.publish({ ...ready, output: { ...ready.output, open: true, maximized: true } })
+    host.show({ ...ready, output: { ...ready.output, open: true, maximized: true } })
     flush()
-    host.publish({
+    host.show({
       ...ready,
       navigation: { ...ready.navigation, mobileViewport: true, mobilePane: 'explorer' }
     })
@@ -332,8 +332,8 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('delegates navigation, keyboard panel selection and native controls to the current session', () => {
     const { host, calls, root } = mountedShell()
-    const initial = host.getSnapshot()
-    host.publish({
+    const initial = host.state
+    host.show({
       ...initial,
       ready: true,
       hasEditor: true,
@@ -383,8 +383,8 @@ describe('the Solid shell around canonical workbench owners', () => {
   it('connects application menus for hover switching without replacing their triggers', async () => {
     const { host, root, calls } = mountedShell()
     const entry = (id: string, label: string) => ({ id, label })
-    host.publish({
-      ...host.getSnapshot(),
+    host.show({
+      ...host.state,
       ready: true,
       menus: [
         { id: 'file', label: 'File', items: () => [[entry('new', 'New file')]] },
@@ -432,7 +432,7 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('keeps the hovered activity button and focus while replacement navigation records update', () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
+    const initial = host.state
     const item = {
       id: 'explorer',
       label: 'Explorer',
@@ -443,7 +443,7 @@ describe('the Solid shell around canonical workbench owners', () => {
       region: 'left' as const,
       badge: 1
     }
-    host.publish({
+    host.show({
       ...initial,
       ready: true,
       hasEditor: true,
@@ -460,13 +460,13 @@ describe('the Solid shell around canonical workbench owners', () => {
     button.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }))
     button.focus()
     for (let badge = 2; badge <= 12; badge++) {
-      host.publish({
-        ...host.getSnapshot(),
+      host.show({
+        ...host.state,
         navigation: {
-          ...host.getSnapshot().navigation,
+          ...host.state.navigation,
           primary: [{ ...item, badge, active: badge % 2 === 0 }]
         },
-        build: { ...host.getSnapshot().build, elapsedMs: badge * 100 }
+        build: { ...host.state.build, elapsedMs: badge * 100 }
       })
       flush()
       expect(rail.querySelector('[aria-label="Explorer"]')).toBe(button)
@@ -478,7 +478,7 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('separates primary and secondary activity groups as panes move between regions', () => {
     const { host, root } = mountedShell()
-    const initial = host.getSnapshot()
+    const initial = { ...host.state }
     const item = (id: string, region?: 'left' | 'right') => ({
       id,
       label: id,
@@ -489,12 +489,12 @@ describe('the Solid shell around canonical workbench owners', () => {
       region
     })
     const publish = (primary: ReturnType<typeof item>[]) => {
-      host.publish({
-        ...host.getSnapshot(),
+      host.show({
+        ...host.state,
         ready: true,
         hasEditor: true,
         hasProject: true,
-        navigation: { ...host.getSnapshot().navigation, primary }
+        navigation: { ...host.state.navigation, primary }
       })
       flush()
     }
@@ -537,7 +537,7 @@ describe('the Solid shell around canonical workbench owners', () => {
     expect(boundaries()).toHaveLength(0)
     publish([item('Agent', 'right'), item('Preview', 'right')])
     expect(boundaries()).toHaveLength(0)
-    host.publish(initial)
+    host.show(initial)
     flush()
     expect(boundaries()).toHaveLength(0)
   })
@@ -546,7 +546,7 @@ describe('the Solid shell around canonical workbench owners', () => {
     const { host, shell, root } = mountedShell()
     const left = shell.outlets.sidebar
     const right = shell.outlets.sidebarRight
-    const initial = host.getSnapshot()
+    const initial = host.state
     const ready = {
       ...initial,
       ready: true,
@@ -555,13 +555,13 @@ describe('the Solid shell around canonical workbench owners', () => {
       library: { ...initial.library, visible: false },
       navigation: { ...initial.navigation, regions: { left: 'explorer', right: 'agent' } }
     }
-    host.publish(ready)
+    host.show(ready)
     flush()
     expect(root.querySelector('[aria-label="Primary Sidebar"]')?.hasAttribute('hidden')).toBe(false)
     expect(root.querySelector('[aria-label="Secondary Sidebar"]')?.hasAttribute('hidden')).toBe(
       false
     )
-    host.publish({
+    host.show({
       ...ready,
       navigation: { ...ready.navigation, regions: { left: null, right: 'explorer' } }
     })
@@ -615,16 +615,16 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('uses actual build cancellation and island commands from the titlebar', () => {
     const { host, root, calls } = mountedShell()
-    host.publish({ ...host.getSnapshot(), ready: true, hasEditor: true, hasProject: true })
+    host.show({ ...host.state, ready: true, hasEditor: true, hasProject: true })
     flush()
     // The agent is summoned from its footer pill, not the titlebar.
     expect(root.querySelector('header [aria-label="Ask the agent"]')).toBeNull()
     root.querySelector<HTMLButtonElement>('[aria-label="Build project"]')!.click()
     root.querySelector<HTMLButtonElement>('[aria-label="Toggle Secondary Sidebar"]')!.click()
-    host.publish({
-      ...host.getSnapshot(),
+    host.show({
+      ...host.state,
       build: {
-        ...host.getSnapshot().build,
+        ...host.state.build,
         busy: true,
         phase: 'building',
         elapsedMs: 1200,
@@ -645,31 +645,31 @@ describe('the Solid shell around canonical workbench owners', () => {
     const warnings = vi.spyOn(console, 'warn')
     try {
       const { host, root, shell } = mountedShell()
-      host.publish({ ...host.getSnapshot(), ready: true, hasEditor: true, hasProject: true })
+      host.show({ ...host.state, ready: true, hasEditor: true, hasProject: true })
       flush()
       for (const [elapsedMs, label] of [
         [250, 'Building'],
         [1250, '1.3s'],
         [2350, '2.4s']
       ] as const) {
-        host.publish({
-          ...host.getSnapshot(),
-          build: { ...host.getSnapshot().build, busy: true, phase: 'building', elapsedMs }
+        host.show({
+          ...host.state,
+          build: { ...host.state.build, busy: true, phase: 'building', elapsedMs }
         })
         flush()
         await Promise.resolve()
         expect(root.querySelector('[aria-label="Cancel build"]')?.textContent).toContain(label)
       }
-      host.publish({
-        ...host.getSnapshot(),
-        build: { ...host.getSnapshot().build, busy: false, phase: 'success' }
+      host.show({
+        ...host.state,
+        build: { ...host.state.build, busy: false, phase: 'success' }
       })
       flush()
       expect(root.querySelector('[aria-label="Build project"]')?.textContent).toContain('Build')
       shell.dispose()
-      host.publish({
-        ...host.getSnapshot(),
-        build: { ...host.getSnapshot().build, busy: true, elapsedMs: 3000 }
+      host.show({
+        ...host.state,
+        build: { ...host.state.build, busy: true, elapsedMs: 3000 }
       })
       flush()
       expect(root.childElementCount).toBe(0)
@@ -684,7 +684,7 @@ describe('the Solid shell around canonical workbench owners', () => {
   it('unsubscribes and releases all island targets when the shell disposes', () => {
     const { host, shell, root } = mountedShell()
     shell.dispose()
-    host.publish({ ...host.getSnapshot(), ready: true, dirtyCount: 9 })
+    host.show({ ...host.state, ready: true, dirtyCount: 9 })
     flush()
     expect(root.childElementCount).toBe(0)
     expect(shell.outlets.editor.isConnected).toBe(false)

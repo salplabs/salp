@@ -1,10 +1,6 @@
 import { createMemo, For, Show } from 'solid-js'
 import { Badge, ContextMenu, Divider, Icon, Tooltip, ToolbarButton, classes } from '@salpland/ui'
-import type {
-  WorkbenchHost,
-  WorkbenchNavigationItem,
-  WorkbenchShellSnapshot
-} from '../runtime/host'
+import type { WorkbenchHost, WorkbenchNavigationItem, WorkbenchState } from '../runtime/host'
 import { shellStyles as s } from './shell.styles'
 
 const railTooltipPlacement = (side?: 'left' | 'right') => (side === 'right' ? 'left' : 'right')
@@ -77,7 +73,7 @@ function ActivityItem(props: {
     </Show>
   )
 }
-export function ActivityBar(props: { state: WorkbenchShellSnapshot; host: WorkbenchHost }) {
+export function ActivityBar(props: { state: WorkbenchState; host: WorkbenchHost }) {
   const ordered = createMemo(() => {
     const items = props.state.navigation.primary
     const side = props.state.navigation.railSide ?? 'left'

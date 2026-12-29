@@ -43,10 +43,10 @@ it('reuses immutable catalog and icon snapshots across unrelated library updates
     return { model: useNativeLibrary(page), setLoading }
   })
   await settled()
-  const first = f.model.getSnapshot()
+  const first = f.model.state
   f.setLoading(true)
   await settled()
-  const next = f.model.getSnapshot()
+  const next = f.model.state
   expect(next.loading).toBe(true)
   expect(next.projects).toBe(first.projects)
   expect(next.libraries).toBe(first.libraries)

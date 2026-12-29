@@ -14,7 +14,6 @@ import type { ShellRegionId } from '@salpland/ide-core/layout'
 import type { SidebarHostSnapshot, SidebarServices } from '../sidebar/contracts'
 import type { ExplorerSnapshot, ExplorerCommands } from '../explorer/contracts'
 import type { WorkflowChoice, WorkflowRequest } from '../workflows/contracts'
-/** Plain, observable boundary between the Solid shell and the canonical session. */
 export type WorkbenchNavigationItem = IdeNavigationItem
 
 /** A menu of the menu bar. Its items are made when it opens, and follow their state while it is. */
@@ -64,7 +63,8 @@ export type WorkbenchRestoreSnapshot = {
   project: { id: string; name: string } | null
 }
 
-export type WorkbenchShellSnapshot = {
+/** Everything the shell shows. The session implements it with getters over its own signals. */
+export type WorkbenchState = {
   ready: boolean
   restore: WorkbenchRestoreSnapshot
   hasEditor: boolean
@@ -189,9 +189,8 @@ export type WorkbenchOutlets = Record<
 > & { outputActions?: HTMLElement }
 
 export type WorkbenchHost = {
-  getSnapshot(): WorkbenchShellSnapshot
-  /** Listeners get the parts that changed, or nothing if any of them may have. */
-  subscribe(listener: (changed?: Partial<WorkbenchShellSnapshot>) => void): () => void
+  /** Reads the session directly, so whoever reads a field follows that field alone. */
+  readonly state: WorkbenchState
   commands: WorkbenchCommands
   getSidebarServices?(): SidebarServices | null
   getPanelCommands?(): NativePanelsCommands | null
@@ -212,12 +211,11 @@ export type WorkbenchSessionServices = {
   output?: NativeOutputCommands
 }
 
-/** Only the canonical session bridge publishes state and installs command implementations. */
+/** Only the canonical session bridge provides the state and installs command implementations. */
 export type WorkbenchHostController = WorkbenchHost & {
   configureUiExtensions?(runtime: UiExtensionHost): void
-  publish(snapshot: WorkbenchShellSnapshot): void
-  /** Replaces some parts, so that what changes with every key does not touch the others. */
-  update(changed: Partial<WorkbenchShellSnapshot>): void
+  /** Has `state` read from here on. */
+  show(state: WorkbenchState): void
   attach(
     commands: WorkbenchCommands,
     sidebarServices?: SidebarServices,

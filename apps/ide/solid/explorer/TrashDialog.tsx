@@ -51,7 +51,7 @@ export function TrashDialog(
   const [page, setPage] = createSignal(0)
   const pageCount = createMemo(() => Math.max(1, Math.ceil(entries().length / PAGE_SIZE)))
   createEffect(
-    () => trash()?.open,
+    createMemo(() => trash()?.open),
     open => {
       if (!open) {
         setPurgeId(null)

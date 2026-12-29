@@ -230,12 +230,12 @@ describe('native output bridge', () => {
     const line = Object.freeze({ seq: 1, text: 'Server started.', level: 'info' as const })
     f.serverLog[1]([line])
     await whenSettled()
-    const before = f.bridge.snapshot()
+    const before = f.bridge.state
     expect(before.server.log[0]).toBe(line)
 
     f.serverLog[1]([line, Object.freeze({ seq: 2, text: 'Player joined.', level: 'info' })])
     await whenSettled()
-    const after = f.bridge.snapshot()
+    const after = f.bridge.state
     expect(after.server.log.map(entry => entry.seq)).toEqual([1, 2])
     expect(after.server.log[0]).toBe(line)
     expect(after.server.settings).toBe(before.server.settings)
@@ -244,14 +244,14 @@ describe('native output bridge', () => {
     const event = Object.freeze({ id: 1, time: 0, level: 'info' as const, message: 'Connected' })
     f.languageLog[1]([event])
     await whenSettled()
-    expect(f.bridge.snapshot().language.log[0]).toBe(event)
-    expect(f.bridge.snapshot().server).toBe(after.server)
+    expect(f.bridge.state.language.log[0]).toBe(event)
+    expect(f.bridge.state.server).toBe(after.server)
   })
   it('uses the canonical terminal owner and rejects stale project/retired commands', async () => {
     const f = fixture()
     await f.terminal.createSession()
     await whenSettled()
-    const ticket = f.bridge.snapshot().revision
+    const ticket = f.bridge.state.revision
     const commands = f.bridge.commands
     commands.server.manageWorlds(ticket)
     expect(f.host.server.manageWorlds).toHaveBeenCalledOnce()
@@ -259,7 +259,7 @@ describe('native output bridge', () => {
     commands.terminal.send(ticket, 'terminal-one', 'echo hello')
     await whenSettled()
     expect(native.write).toHaveBeenCalledExactlyOnceWith('echo hello\npwd\n')
-    expect(f.bridge.snapshot().terminal.sessions[0]!.output).toContain('$ echo hello')
+    expect(f.bridge.state.terminal.sessions[0]!.output).toContain('$ echo hello')
     commands.terminal.write(ticket, 'terminal-one', '\u0003')
     await whenSettled()
     expect(native.write).toHaveBeenLastCalledWith('\u0003')
@@ -267,13 +267,13 @@ describe('native output bridge', () => {
     commands.terminal.interrupt(ticket, 'terminal-one')
     await whenSettled()
     expect(native.interrupt).toHaveBeenCalledOnce()
-    expect(Reflect.get(f.bridge.snapshot().terminal.sessions[0]!, $PROXY)).toBeUndefined()
+    expect(Reflect.get(f.bridge.state.terminal.sessions[0]!, $PROXY)).toBeUndefined()
     commands.terminal.rename(ticket, 'terminal-one', 'Build shell')
     await whenSettled()
-    expect(f.bridge.snapshot().terminal.sessions[0]!.label).toBe('Build shell')
+    expect(f.bridge.state.terminal.sessions[0]!.label).toBe('Build shell')
     commands.terminal.clear(ticket, 'terminal-one')
     await whenSettled()
-    expect(f.bridge.snapshot().terminal.sessions[0]!.output).toBe('')
+    expect(f.bridge.state.terminal.sessions[0]!.output).toBe('')
     commands.terminal.close(ticket, 'terminal-one')
     await vi.waitFor(() => expect(f.terminal.sessions[0]()).toHaveLength(0))
     expect(native.close).toHaveBeenCalledOnce()
@@ -286,7 +286,7 @@ describe('native output bridge', () => {
     expect(f.build.run).not.toHaveBeenCalled()
     expect(native.write).toHaveBeenCalledTimes(writesBeforeStale)
     await whenSettled()
-    const next = f.bridge.snapshot().revision
+    const next = f.bridge.state.revision
     commands.build.run(next)
     expect(f.build.run).toHaveBeenCalledOnce()
     f.scope.dispose()
@@ -308,8 +308,8 @@ describe('native output bridge', () => {
         new Map([['BP/a.txt', [{ provider: 'lint', severity: 2, message: lint.message, lint }]]])
     )
     await whenSettled()
-    const ticket = f.bridge.snapshot().revision
-    const item = groupProblems(new Map(f.bridge.snapshot().problems.entries))[0]!.items[0]!
+    const ticket = f.bridge.state.revision
+    const item = groupProblems(new Map(f.bridge.state.problems.entries))[0]!.items[0]!
     f.bridge.commands.problems.fix(ticket, 'BP/a.txt', item, 'Forged fix')
     expect(f.lintFix).not.toHaveBeenCalled()
     f.bridge.commands.problems.fix(ticket, 'BP/a.txt', item, 'Replace TODO')
@@ -339,8 +339,8 @@ describe('native output bridge', () => {
     await whenSettled()
     const select = vi.spyOn(f.debug, 'selectFrame').mockResolvedValue(undefined)
     const stop = vi.spyOn(f.debug, 'dispose').mockResolvedValue(undefined)
-    const ticket = f.bridge.snapshot().revision
-    const inspection = f.bridge.snapshot().debugger.inspection
+    const ticket = f.bridge.state.revision
+    const inspection = f.bridge.state.debugger.inspection
     f.bridge.commands.debugger.selectFrame(ticket, inspection, frame.id)
     expect(select).toHaveBeenCalledWith(frame)
     live.inspectionVersion++
@@ -359,7 +359,7 @@ describe('native output bridge', () => {
   })
   it('rejects busy build mutations and ignores duplicate mounted icon requests', async () => {
     const f = fixture(),
-      ticket = f.bridge.snapshot().revision
+      ticket = f.bridge.state.revision
     f.setBuild(draft => {
       draft.isBuilding = true
     })
@@ -388,7 +388,7 @@ describe('native output bridge', () => {
     f.bridge.commands.requestIcon(ticket, 'BP/a.json')
     f.bridge.commands.requestIcon(ticket, 'BP/a.json')
     await whenSettled()
-    expect(f.bridge.snapshot().fileIcons['BP/a.json']).toEqual({ icon: 'file', color: 'green' })
+    expect(f.bridge.state.fileIcons['BP/a.json']).toEqual({ icon: 'file', color: 'green' })
     expect(f.host.resolveFileIcon).toHaveBeenCalledOnce()
   })
 })

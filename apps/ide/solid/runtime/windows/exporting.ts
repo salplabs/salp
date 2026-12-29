@@ -1,20 +1,32 @@
-import { createMemo } from '@solidjs/signals'
-
 import type { ExportDependencies } from '../serviceContracts'
 import type { ExportCommands, ExportSnapshot } from '../../windows/exportContracts'
 import { windowModel } from './model'
 
 export function useNativeExport(page: ExportDependencies) {
   const dialog = page.exportDialog
-  const snapshot = createMemo<ExportSnapshot>(() => ({
-    open: dialog.open,
-    busy: dialog.busy,
-    error: dialog.error,
-    packs: [...dialog.packs],
-    worlds: dialog.worlds.map(world => ({ ...world })),
-    worldDiscovery: dialog.worldDiscovery,
-    channels: { ...dialog.channels }
-  }))
+  const state: ExportSnapshot = {
+    get open() {
+      return dialog.open
+    },
+    get busy() {
+      return dialog.busy
+    },
+    get error() {
+      return dialog.error
+    },
+    get packs() {
+      return dialog.packs
+    },
+    get worlds() {
+      return dialog.worlds
+    },
+    get worldDiscovery() {
+      return dialog.worldDiscovery
+    },
+    get channels() {
+      return dialog.channels
+    }
+  }
   const commands: ExportCommands = {
     close() {
       if (!dialog.busy) dialog.open = false
@@ -23,5 +35,5 @@ export function useNativeExport(page: ExportDependencies) {
       if (!dialog.busy && dialog.open) void dialog.run(input)
     }
   }
-  return windowModel(snapshot, commands)
+  return windowModel(state, commands)
 }

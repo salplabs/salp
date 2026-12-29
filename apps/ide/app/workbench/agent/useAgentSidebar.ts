@@ -1,7 +1,8 @@
-import { createContext, createMemo } from '@solidjs/signals'
+import { createContext } from '@solidjs/signals'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { ToolImageStore } from './toolImageStore'
 import type { ThreadStore } from './threadStore'
+import { splitPublication } from './agentState'
 import type { AgentProject } from './workspace'
 import {
   NEW_THREAD_KEY,
@@ -30,22 +31,23 @@ export function createAgentController(
 ) {
   const session: AgentSession = createAgentSession(host, bridge, project, imageStore, threadStore)
   const read = session.read
+  const state = splitPublication(read)
 
   return {
-    threads: createMemo(() => read().threads),
-    activeId: createMemo(() => read().activeId),
+    threads: () => state.threads,
+    activeId: () => state.activeId,
     activateThread: session.activateThread,
     /** Whether the active thread runs. */
-    running: createMemo(() => read().running),
-    hostError: createMemo(() => read().hostError),
+    running: () => state.running,
+    hostError: () => state.hostError,
     nativeAgent: session.nativeAgent,
     signIn: session.signIn,
     submitSignInCode: session.submitSignInCode,
     modelChoices: session.modelChoices,
     modelEfforts: session.modelEfforts,
     answerQuestion: session.answerQuestion,
-    canEdit: createMemo(() => read().canEdit),
-    description: createMemo(() => read().description),
+    canEdit: () => state.canEdit,
+    description: () => state.description,
     draftOf: session.draftOf,
     setDraft: session.setDraft,
     setQuestionAnswers: session.setQuestionAnswers,
@@ -67,7 +69,7 @@ export function createAgentController(
     openThread: session.openThread,
     newThread: session.newThread,
     deleteThread: session.deleteThread,
-    undoText: createMemo(() => read().undoText),
+    undoText: () => state.undoText,
     undo: session.undo,
     archiveThread: session.archiveThread,
     unarchiveThread: session.unarchiveThread,
@@ -96,10 +98,10 @@ export function createAgentController(
     showPane: session.showPane,
     paneVisible: session.paneVisible,
     stop: session.stop,
-    changesets: createMemo(() => read().changesets),
-    reviewLoading: createMemo(() => read().reviewLoading),
-    reviewStorageError: createMemo(() => read().reviewStorageError),
-    threadStorageError: createMemo(() => read().threadStorageError),
+    changesets: () => state.changesets,
+    reviewLoading: () => state.reviewLoading,
+    reviewStorageError: () => state.reviewStorageError,
+    threadStorageError: () => state.threadStorageError,
     retryStorage: session.retryStorage,
     changesetFor: session.changesetFor,
     acceptChanges: session.acceptChanges,
@@ -115,7 +117,7 @@ export function createAgentController(
     cancelSignIn: session.cancelSignIn,
     submitNow: session.submitNow,
     readAttachment: session.readAttachment,
-    touchedPaths: createMemo(() => read().touchedPaths),
+    touchedPaths: () => state.touchedPaths,
     queuedEntriesOf: session.queuedEntriesOf,
     canSteer: session.canSteer,
     steer: session.steer,
@@ -126,6 +128,8 @@ export function createAgentController(
     useSuggestion: session.useSuggestion,
     refreshStatus: session.refreshStatus,
     read,
+    /** `read()`, field by field. */
+    state,
     snapshot: session.snapshot,
     setRenameDraft: session.setRenameDraft,
     observeHostStatus: session.observeHostStatus,

@@ -140,20 +140,18 @@ The items of an open menu are still ui-sdk's, which is most of what opening one 
 - A new size of the editor no longer reads fonts and colors, or draws characters again.
 - Visual editors leave the page along with their tab, and stop drawing. That was already so.
 
-### 5. State without snapshots
+### 5. State without snapshots — done, except for JSON forms and the page
 
-The largest step. Move one part at a time, and keep the app working after each:
+- `host.state` is one object of getters over the session's own signals. Nothing is published, copied or compared any more, so a component that reads a field follows that field alone.
+- Explorer, sidebar panels, output, editor groups, agent, notifications and windows give their state the same way. A memo is only used where something is worked out.
+- Rows and tabs live as long as what they show, and update in place. A changed tab reaches only that tab.
+- The agent session still publishes everything at once. `splitPublication` turns that into one value per field. Text that streams in changes the messages of its own thread, where it used to rebuild all threads and compare them twice. A thread's messages are prepared for display when something first shows them.
+- `menuActionRevision` is gone. Actions follow the revision of the open editors directly.
+- Commands keep their check that the project and file are still the same.
 
-1. Status bar and build progress, as the small first example
-2. Menus and navigation, including the Mac menu; remove `menuActionRevision`
-3. Editor tabs and toolbar
-4. Explorer and sidebar panels
-5. Agent
-6. Windows and dialogs
+Two parts are left. JSON forms still use `useNativeFeatureModel`, and so does the flow editor, which is being rewritten. `useIdeIndexPage.ts` is as long as before: splitting it changes nothing for the user, so it belongs in a pull request of its own.
 
-Commands keep their check that the project and file are still the same. Once nothing uses them, delete `publishSession`, `useShellState`, `useWindowModel`, `useNativeFeatureModel` and `outputData`. Split `useIdeIndexPage.ts` (3,587 lines) along the same parts.
-
-**Done when** moving the caret updates only the caret position, and a build tick updates only the build status.
+Moving the caret updates only the caret position, and a build tick only the elapsed time. `session/state.test.ts` checks both.
 
 ### 6. Panels and long content
 
@@ -180,7 +178,7 @@ Commands keep their check that the project and file are still the same. Once not
 | Done  | 2         | Biggest gain for tab switches, sidebar and explorer together |
 | Done  | 3         | Makes every screen cheaper to create                         |
 | Done  | 4         | Pegea's own changes have landed                              |
-| 5     | 5         | Largest change; the count tests from step 0 protect it       |
+| Done  | 5         | Largest change; the count tests from step 0 protect it       |
 | 6     | 6 and 7   | Build on all of the above                                    |
 
 Steps 2 and 3 change the same components, so do them one after the other.
@@ -197,5 +195,5 @@ Steps 2 and 3 change the same components, so do them one after the other.
 ## Risks
 
 - **Focus and screen readers** in reused rows. Rows tell their position, but their order in the page differs from what you see once the tree has scrolled. Test with VoiceOver before a release.
-- **Stale actions.** Snapshots also protect against acting on a closed project. Every moved command needs its test for that.
+- **Stale actions.** Live state always shows the current project, so only the check inside each command protects against acting on a closed one.
 - **Chromium misleads.** Typing in a large file once cost far more in WebKit than Chromium suggested. Check each step in the Mac app.

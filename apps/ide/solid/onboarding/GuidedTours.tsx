@@ -2,7 +2,6 @@ import { createMemo, For, Match, Switch } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { GuidedTour, type GuidedTourStep } from '@salpland/ui'
 import { guidedTour, type TourBlock, type TourStepSpec } from '~/shared/guidedTours'
-import { useWindowModel } from '../windows/useWindowModel'
 import type { GuidedToursModel } from '../windows/contracts'
 
 type Run = { text: string; kind: 'plain' | 'strong' | 'code' }
@@ -86,7 +85,7 @@ function stepView(spec: TourStepSpec, model: GuidedToursModel): GuidedTourStep {
 
 /** The tour the session has on screen, rendered from the shared tour catalog. */
 export function GuidedTours(props: { model: GuidedToursModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const definition = createMemo(() => {
     const id = state().tour?.id
     return id ? guidedTour(id) : undefined

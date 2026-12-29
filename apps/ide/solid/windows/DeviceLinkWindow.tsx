@@ -3,11 +3,10 @@ import { Button, SidebarNotice, Window } from '@salpland/ui'
 import type { DeviceQr } from '@salpland/protocol'
 import type { DeviceModel } from './deviceContracts'
 import { CopyLine } from './CopyLine'
-import { useWindowModel } from './useWindowModel'
 
 /** Send to Device: the page phones download the Development Export from. */
 export function DeviceLinkWindow(props: { model: DeviceModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const commands = () => props.model.commands
   const status = () => state().status
   return (

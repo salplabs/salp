@@ -1,3 +1,4 @@
+import { splitPublication } from '~/workbench/agent/agentState'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
@@ -38,7 +39,7 @@ it('lists built-in UI extensions in Extensions and controls their existing lifet
   await ui.enable('vanilla')
   const { model } = test.setup(() => useExtensionsPanel({ ...test.options, uiExtensions: ui }))
   await whenSettled()
-  expect(model.snapshot().rows).toContainEqual(
+  expect(model.state.rows).toContainEqual(
     expect.objectContaining({
       key: 'bundled:vanilla',
       scope: 'bundled',
@@ -286,7 +287,7 @@ describe('native sidebar bridges', () => {
       }))
       const { model } = test.setup(() => useSearchPanel(test.options))
       await whenSettled()
-      const row = model.snapshot().rows.find(row => row.type === 'match')!
+      const row = model.state.rows.find(row => row.type === 'match')!
       const copy = () =>
         model.commands
           .prepareMenu(row.key)
@@ -309,17 +310,17 @@ describe('native sidebar bridges', () => {
   it('projects capabilities and installed counts from actual owners without inferring them from the runtime name', async () => {
     const test = fixture()
     const scm = test.setup(() => useSourceControlPanel(test.options)).model
-    expect(scm.snapshot().hasGit).toBe(true)
-    expect(scm.snapshot().icons['a.json']).toEqual({ icon: 'file-code' })
+    expect(scm.state.hasGit).toBe(true)
+    expect(scm.state.icons['a.json']).toEqual({ icon: 'file-code' })
     const unavailable = fixture()
     Object.defineProperty(unavailable.host, 'git', { value: undefined })
     expect(
-      unavailable.setup(() => useSourceControlPanel(unavailable.options)).model.snapshot().hasGit
+      unavailable.setup(() => useSourceControlPanel(unavailable.options)).model.state.hasGit
     ).toBe(false)
     const extensions = test.setup(() => useExtensionsPanel(test.options)).model
     extensions.commands.filter('no-match')
     await whenSettled()
-    expect(extensions.snapshot()).toMatchObject({
+    expect(extensions.state).toMatchObject({
       available: true,
       installedCount: 1 + bundledExtensions.filter(manifest => !manifest.contributes?.ui).length,
       rows: []
@@ -333,8 +334,8 @@ describe('native sidebar bridges', () => {
       minecraftWorlds: []
     })
     const worlds = test.setup(() => useWorldsPanel(test.options)).model
-    await vi.waitFor(() => expect(worlds.snapshot().listed).toBe(true))
-    expect(worlds.snapshot()).toMatchObject({
+    await vi.waitFor(() => expect(worlds.state.listed).toBe(true))
+    expect(worlds.state).toMatchObject({
       desktop: true,
       listed: true,
       total: 1,
@@ -342,7 +343,7 @@ describe('native sidebar bridges', () => {
       minecraftRoots: ['/minecraft'],
       canSync: true
     })
-    expect(worlds.snapshot().rows[0]!.subtitle).toBe('worlds/World')
+    expect(worlds.state.rows[0]!.subtitle).toBe('worlds/World')
   })
   it('offers theme selection but no Disable action when build hooks keep running', async () => {
     const test = fixture()
@@ -352,7 +353,7 @@ describe('native sidebar bridges', () => {
     const { model } = test.setup(() => useExtensionsPanel(test.options))
     await whenSettled()
     const id = 'workspace:ext'
-    expect(model.snapshot().rows.find(row => row.key === id)?.controllable).toBe(false)
+    expect(model.state.rows.find(row => row.key === id)?.controllable).toBe(false)
     const labels = model.commands
       .prepareMenu(id)
       .flat()
@@ -389,15 +390,15 @@ describe('native sidebar bridges', () => {
     const pending = deferred<void>()
     vi.mocked(test.host.exportWorld).mockReturnValueOnce(pending.promise)
     const { model } = test.setup(() => useWorldsPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().rows[0]?.path).toBe('/first/worlds/Demo'))
+    await vi.waitFor(() => expect(model.state.rows[0]?.path).toBe('/first/worlds/Demo'))
     model.commands.act('project:/first/worlds/Demo', 'export')
-    await vi.waitFor(() => expect(model.snapshot().busy).toBe(true))
+    await vi.waitFor(() => expect(model.state.busy).toBe(true))
     test.workspace.select(previous => ({ ...previous, revision: 1, projectPath: '/second' }))
-    await vi.waitFor(() => expect(model.snapshot().rows[0]?.path).toBe('/second/worlds/Demo'))
+    await vi.waitFor(() => expect(model.state.rows[0]?.path).toBe('/second/worlds/Demo'))
     model.commands.act('project:/second/worlds/Demo', 'delete')
     pending.resolve()
     await whenSettled()
-    const confirmation = model.snapshot().confirmation!
+    const confirmation = model.state.confirmation!
     await model.commands.settle(confirmation.token, true)
     expect(runtime.deleteWorld).toHaveBeenCalledExactlyOnceWith('/second', '/second/worlds/Demo')
   })
@@ -423,12 +424,12 @@ describe('native sidebar bridges', () => {
     const { model } = test.setup(() => useWorldsPanel(test.options))
     await vi.waitFor(() => expect(runtime.bds.worlds).toHaveBeenCalledOnce())
     model.commands.refresh()
-    await vi.waitFor(() => expect(model.snapshot().rows[0]?.active).toBe(true))
+    await vi.waitFor(() => expect(model.state.rows[0]?.active).toBe(true))
     older.resolve({ worlds: [{ ...world, active: false }], sources: [] })
     await older.promise
     await new Promise(resolve => setTimeout(resolve, 0))
     await whenSettled()
-    expect(model.snapshot().rows[0]?.active).toBe(true)
+    expect(model.state.rows[0]?.active).toBe(true)
   })
 
   it('retires server worlds when listing the replacement project fails', async () => {
@@ -447,7 +448,7 @@ describe('native sidebar bridges', () => {
     })
     const { model } = test.setup(() => useWorldsPanel(test.options))
     const key = 'server:/first/server/Flat'
-    await vi.waitFor(() => expect(model.snapshot().rows[0]?.key).toBe(key))
+    await vi.waitFor(() => expect(model.state.rows[0]?.key).toBe(key))
 
     const pending = deferred<void>()
     runtime.list.mockImplementation(async () => {
@@ -460,15 +461,15 @@ describe('native sidebar bridges', () => {
       revision: previous.revision + 1
     }))
     model.commands.act(key, 'open')
-    await vi.waitFor(() => expect(model.snapshot().loading).toBe(true))
+    await vi.waitFor(() => expect(model.state.loading).toBe(true))
     expect.soft(runtime.bds.selectWorld).not.toHaveBeenCalled()
-    expect.soft(model.snapshot().rows).toEqual([])
+    expect.soft(model.state.rows).toEqual([])
     pending.resolve()
-    await vi.waitFor(() => expect(model.snapshot().error).toBe('Cannot read world roots'))
+    await vi.waitFor(() => expect(model.state.error).toBe('Cannot read world roots'))
     model.commands.act(key, 'delete')
     await whenSettled()
-    expect(model.snapshot().confirmation).toBeNull()
-    expect(model.snapshot().rows).toEqual([])
+    expect(model.state.confirmation).toBeNull()
+    expect(model.state.rows).toEqual([])
   })
 
   it('lists dedicated server worlds and pushes, selects and deletes them through the server', async () => {
@@ -490,12 +491,12 @@ describe('native sidebar bridges', () => {
     })
     const worlds = test.setup(() => useWorldsPanel(test.options)).model
     await vi.waitFor(() =>
-      expect(worlds.snapshot().rows.some(row => row.location === 'server')).toBe(true)
+      expect(worlds.state.rows.some(row => row.location === 'server')).toBe(true)
     )
-    expect(worlds.snapshot()).toMatchObject({ serverAvailable: true, total: 3 })
+    expect(worlds.state).toMatchObject({ serverAvailable: true, total: 3 })
     worlds.commands.openServer()
     expect(test.options.host.openServerPanel).toHaveBeenCalledOnce()
-    const server = worlds.snapshot().rows.filter(row => row.location === 'server')
+    const server = worlds.state.rows.filter(row => row.location === 'server')
     expect(server.map(row => [row.name, row.active, row.subtitle])).toEqual([
       ['Test', true, 'Server world'],
       ['Flat', false, 'Flat Land']
@@ -506,7 +507,7 @@ describe('native sidebar bridges', () => {
 
     worlds.commands.act('project:/project/worlds/World', 'pushServer')
     await whenSettled()
-    const push = worlds.snapshot().confirmation!
+    const push = worlds.state.confirmation!
     expect(push).toMatchObject({ kind: 'pushServer', action: 'Push' })
     await worlds.commands.settle(push.token, true)
     expect(runtime.bds.pushWorld).toHaveBeenCalledWith('/project', '/project/worlds/World', {
@@ -515,7 +516,7 @@ describe('native sidebar bridges', () => {
 
     worlds.commands.act('server:/bds/worlds/Flat', 'delete')
     await whenSettled()
-    await worlds.commands.settle(worlds.snapshot().confirmation!.token, true)
+    await worlds.commands.settle(worlds.state.confirmation!.token, true)
     expect(runtime.bds.deleteWorld).toHaveBeenCalledWith('/project', 'Flat')
     expect(runtime.deleteWorld).not.toHaveBeenCalled()
     runtime.bds.worlds.mockResolvedValue({ worlds: [], sources: [] })
@@ -531,12 +532,12 @@ describe('native sidebar bridges', () => {
     model.commands.requestReplaceAll()
     model.commands.replaceFile('a.json')
     await whenSettled()
-    expect.soft(model.snapshot().confirmReplace).toBeNull()
+    expect.soft(model.state.confirmReplace).toBeNull()
     expect(test.host.replace).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(280)
     model.commands.requestReplaceAll()
     await whenSettled()
-    const token = model.snapshot().confirmReplace!.token
+    const token = model.state.confirmReplace!.token
     model.commands.update({ caseSensitive: true })
     await model.commands.settleReplace(token, true)
     expect(test.host.replace).not.toHaveBeenCalled()
@@ -566,13 +567,13 @@ describe('native sidebar bridges', () => {
     await whenSettled()
     model.commands.requestReplaceAll()
     await whenSettled()
-    expect(model.snapshot().confirmReplace).toBeNull()
+    expect(model.state.confirmReplace).toBeNull()
     expect(test.host.replace).not.toHaveBeenCalled()
     test.search[1](previous => ({ ...previous, loading: false }))
     await whenSettled()
     model.commands.requestReplaceAll()
     await whenSettled()
-    expect(model.snapshot().confirmReplace?.count).toBe(1)
+    expect(model.state.confirmReplace?.count).toBe(1)
   })
   it('debounces Search, keeps exact replacement admission, and rejects project-switched confirmations and menus', async () => {
     vi.useFakeTimers()
@@ -598,7 +599,7 @@ describe('native sidebar bridges', () => {
     )
     model.commands.requestReplaceAll()
     await whenSettled()
-    const token = model.snapshot().confirmReplace!.token
+    const token = model.state.confirmReplace!.token
     model.commands.update({ replacement: 'later' })
     await model.commands.settleReplace(token, true)
     expect(test.host.replace).toHaveBeenCalledWith(
@@ -608,9 +609,9 @@ describe('native sidebar bridges', () => {
     )
     model.commands.requestReplaceAll()
     await whenSettled()
-    const stale = model.snapshot().confirmReplace!.token
+    const stale = model.state.confirmReplace!.token
     const menu = model.commands
-      .prepareMenu(model.snapshot().rows[0]!.key)
+      .prepareMenu(model.state.rows[0]!.key)
       .flat()
       .find(item => item.label === 'Open')!
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
@@ -645,33 +646,33 @@ describe('native sidebar bridges', () => {
     }))
     test.git.history.mockImplementation(async (_path, limit = 50) => commits.slice(0, limit))
     const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().history).toHaveLength(50))
+    await vi.waitFor(() => expect(model.state.history).toHaveLength(50))
     test.git.history.mockRejectedValueOnce(new Error('History unavailable'))
     model.commands.loadMore()
-    await vi.waitFor(() => expect(model.snapshot().historyError).toBe('History unavailable'))
-    expect(model.snapshot().history).toHaveLength(50)
-    expect(model.snapshot().historyHasMore).toBe(true)
+    await vi.waitFor(() => expect(model.state.historyError).toBe('History unavailable'))
+    expect(model.state.history).toHaveLength(50)
+    expect(model.state.historyHasMore).toBe(true)
     model.commands.retryHistory()
-    await vi.waitFor(() => expect(model.snapshot().history).toHaveLength(73))
-    expect(model.snapshot().historyError).toBeNull()
+    await vi.waitFor(() => expect(model.state.history).toHaveLength(73))
+    expect(model.state.historyError).toBeNull()
     expect(test.git.history.mock.calls.map(call => call[1])).toEqual([51, 101, 101])
   })
 
   it('delegates SCM staging/diffs and invalidates discard/branch menu tickets on activation replacement', async () => {
     const test = fixture()
     const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().branches.length).toBe(2))
-    const key = model.snapshot().rows.find(row => row.type === 'file')!.key
+    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
+    const key = model.state.rows.find(row => row.type === 'file')!.key
     model.commands.open(key)
     await vi.waitFor(() => expect(test.host.openDiff).toHaveBeenCalledOnce())
     model.commands.stage([key])
 
     await vi.waitFor(() => expect(test.git.stage).toHaveBeenCalledWith(['a.json']))
-    await vi.waitFor(() => expect(model.snapshot().busy).toBe(false))
+    await vi.waitFor(() => expect(model.state.busy).toBe(false))
     model.commands.requestDiscard([key])
     await whenSettled()
 
-    const token = model.snapshot().discard!.token
+    const token = model.state.discard!.token
     const menu = model.commands
       .prepareMenu(key, [])
       .flat()
@@ -705,16 +706,16 @@ describe('native sidebar bridges', () => {
     test.git.publishPlan.mockResolvedValue(plan('abc'))
     test.git.publish.mockResolvedValueOnce({ type: 'stale', plan: plan('def') })
     const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().branches.length).toBe(2))
+    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
 
     model.commands.act('push')
-    await vi.waitFor(() => expect(model.snapshot().publish?.plan?.head).toBe('abc'))
+    await vi.waitFor(() => expect(model.state.publish?.plan?.head).toBe('abc'))
     expect(test.git.push).not.toHaveBeenCalled()
-    const token = model.snapshot().publish!.token
-    expect(model.snapshot().publish!.remote).toBe('origin')
+    const token = model.state.publish!.token
+    expect(model.state.publish!.remote).toBe('origin')
     model.commands.updatePublish(token, { remote: '' })
     await whenSettled()
-    expect(model.snapshot().publish).toMatchObject({ remote: '', name: '' })
+    expect(model.state.publish).toMatchObject({ remote: '', name: '' })
     model.commands.updatePublish(token, { remote: 'fork' })
     await model.commands.settlePublish(token, true)
     expect(test.git.publish).toHaveBeenLastCalledWith({
@@ -724,7 +725,7 @@ describe('native sidebar bridges', () => {
       branch: 'main',
       head: 'abc'
     })
-    expect(model.snapshot().publish).toMatchObject({
+    expect(model.state.publish).toMatchObject({
       stale: true,
       pending: false,
       remote: 'fork',
@@ -735,7 +736,7 @@ describe('native sidebar bridges', () => {
     test.git.publish.mockResolvedValueOnce({ type: 'published', output: report })
     await model.commands.settlePublish(token, true)
     expect(test.git.publish).toHaveBeenLastCalledWith(expect.objectContaining({ head: 'def' }))
-    expect(model.snapshot().publish).toBeNull()
+    expect(model.state.publish).toBeNull()
     expect(test.toast.add).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Published main', description: report })
     )
@@ -765,13 +766,13 @@ describe('native sidebar bridges', () => {
       }
     })
     const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().branches.length).toBe(2))
+    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
     model.commands.act('publish')
-    await vi.waitFor(() => expect(model.snapshot().publish?.plan).toBeTruthy())
-    const token = model.snapshot().publish!.token
+    await vi.waitFor(() => expect(model.state.publish?.plan).toBeTruthy())
+    const token = model.state.publish!.token
     model.commands.updatePublish(token, { remote: 'fork' })
     await model.commands.settlePublish(token, true)
-    expect(model.snapshot().publish).toMatchObject({
+    expect(model.state.publish).toMatchObject({
       stale: true,
       remote: '',
       name: 'fork',
@@ -785,11 +786,11 @@ describe('native sidebar bridges', () => {
   it('reviews a new remote before publishing and closes with the kept-remote error', async () => {
     const test = fixture()
     const { model } = test.setup(() => useSourceControlPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().branches.length).toBe(2))
+    await vi.waitFor(() => expect(model.state.branches.length).toBe(2))
     model.commands.act('sync')
-    await vi.waitFor(() => expect(model.snapshot().publish?.plan).toBeTruthy())
-    const token = model.snapshot().publish!.token
-    expect(model.snapshot().publish).toMatchObject({ remote: '', name: 'origin', reviewed: null })
+    await vi.waitFor(() => expect(model.state.publish?.plan).toBeTruthy())
+    const token = model.state.publish!.token
+    expect(model.state.publish).toMatchObject({ remote: '', name: 'origin', reviewed: null })
 
     await model.commands.settlePublish(token, true)
     expect(test.git.publish).not.toHaveBeenCalled()
@@ -806,13 +807,13 @@ describe('native sidebar bridges', () => {
       name: 'origin',
       url: '/srv/pack.git'
     })
-    expect(model.snapshot().publish!.reviewed).toEqual({
+    expect(model.state.publish!.reviewed).toEqual({
       name: 'origin',
       pushUrls: ['/srv/pack.git']
     })
     model.commands.updatePublish(token, { name: 'upstream' })
     await whenSettled()
-    expect(model.snapshot().publish!.reviewed).toBeNull()
+    expect(model.state.publish!.reviewed).toBeNull()
     model.commands.updatePublish(token, { name: 'origin' })
     await model.commands.reviewPublish(token)
 
@@ -826,8 +827,8 @@ describe('native sidebar bridges', () => {
       branch: 'main',
       head: 'abc'
     })
-    expect(model.snapshot().publish).toBeNull()
-    expect(model.snapshot().error).toBe(message)
+    expect(model.state.publish).toBeNull()
+    expect(model.state.error).toBe(message)
   })
 
   it('retains commit-history copy actions and retires their menu after a project switch', async () => {
@@ -848,7 +849,7 @@ describe('native sidebar bridges', () => {
         }
       ])
       const { model } = test.setup(() => useSourceControlPanel(test.options))
-      await vi.waitFor(() => expect(model.snapshot().history).toHaveLength(1))
+      await vi.waitFor(() => expect(model.state.history).toHaveLength(1))
       const items = model.commands.prepareMenu('history:abcdef', []).flat()
       expect(items.map(item => item.label)).toEqual(['Copy Commit ID', 'Copy Commit Message'])
       model.commands.runMenu(items[0]!.id)
@@ -924,6 +925,7 @@ describe('native sidebar bridges', () => {
       renamingId: renamingId[0],
       renameDraft: () => '',
       read: state,
+      state: splitPublication(state),
       snapshot: state,
       setRenameDraft: vi.fn(),
       changesetFor: vi.fn(() => null),
@@ -940,7 +942,7 @@ describe('native sidebar bridges', () => {
       requestSummon: vi.fn()
     } as unknown as AgentController
     const { model, scope } = test.setup(() => useAgentPanel({ ...test.options, agent: controller }))
-    expect(model.snapshot().done[0]).toMatchObject({
+    expect(model.state.done[0]).toMatchObject({
       title: 'Thread',
       outcome: 'Finished.',
       active: true
@@ -956,7 +958,7 @@ describe('native sidebar bridges', () => {
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
 
     await whenSettled()
-    expect(model.snapshot().rename).toBeNull()
+    expect(model.state.rename).toBeNull()
     scope.dispose()
 
     model.commands.summon()
@@ -979,7 +981,7 @@ describe('native sidebar bridges', () => {
     model.commands.requestDelete('workspace:ext')
     await whenSettled()
 
-    const token = model.snapshot().confirmation!.token
+    const token = model.state.confirmation!.token
     const pending = model.commands.settleDelete(token, true)
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
 
@@ -992,7 +994,7 @@ describe('native sidebar bridges', () => {
     await pending
     expect(test.extensions.deleteExtension).not.toHaveBeenCalled()
 
-    expect(model.snapshot().busy).toBe(false)
+    expect(model.state.busy).toBe(false)
   })
 
   it.each(['push', 'pull'] as const)(
@@ -1020,7 +1022,7 @@ describe('native sidebar bridges', () => {
       }
       runtime.plan.mockResolvedValue(plan)
       const { model } = test.setup(() => useWorldsPanel(test.options))
-      await vi.waitFor(() => expect(model.snapshot().listed).toBe(true))
+      await vi.waitFor(() => expect(model.state.listed).toBe(true))
       model.commands.act(
         push ? 'project:' + project.path : 'minecraft:' + installed.path,
         direction
@@ -1028,17 +1030,17 @@ describe('native sidebar bridges', () => {
       await vi.waitFor(() => expect(runtime.plan).toHaveBeenCalled())
       await whenSettled()
       expect(test.toast.add).not.toHaveBeenCalled()
-      expect(model.snapshot().confirmation).toMatchObject({
+      expect(model.state.confirmation).toMatchObject({
         kind: 'sync',
         action: 'Overwrite',
         plan
       })
       expect(runtime.execute).not.toHaveBeenCalled()
-      expect(model.snapshot().busy).toBe(false)
-      await model.commands.settle(model.snapshot().confirmation!.token, true)
+      expect(model.state.busy).toBe(false)
+      await model.commands.settle(model.state.confirmation!.token, true)
       // The host gets what the user saw, so it can refuse other folders.
       expect(runtime.execute).toHaveBeenCalledExactlyOnceWith('/project', plan)
-      expect(model.snapshot().confirmation).toBeNull()
+      expect(model.state.confirmation).toBeNull()
     }
   )
 
@@ -1059,8 +1061,8 @@ describe('native sidebar bridges', () => {
       minecraftWorlds: [installed('a=', 'Zoo', 'stable'), installed('b=', 'Arena', 'preview')]
     })
     const { model } = test.setup(() => useWorldsPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().listed).toBe(true))
-    const rows = () => model.snapshot().rows.map(row => [row.displayName, row.subtitle])
+    await vi.waitFor(() => expect(model.state.listed).toBe(true))
+    const rows = () => model.state.rows.map(row => [row.displayName, row.subtitle])
     expect(rows()).toEqual([
       ['Arena', 'b='],
       ['Zoo', 'a=']
@@ -1086,8 +1088,8 @@ describe('native sidebar bridges', () => {
 
     runtime.plan.mockReturnValue(plan.promise)
     const { model, scope } = test.setup(() => useWorldsPanel(test.options))
-    await vi.waitFor(() => expect(model.snapshot().rows.length).toBe(1))
-    model.commands.act(model.snapshot().rows[0]!.key, 'push')
+    await vi.waitFor(() => expect(model.state.rows.length).toBe(1))
+    model.commands.act(model.state.rows[0]!.key, 'push')
     await vi.waitFor(() =>
       expect(runtime.plan).toHaveBeenCalledWith(
         '/first',
@@ -1108,7 +1110,7 @@ describe('native sidebar bridges', () => {
     await Promise.resolve()
 
     await whenSettled()
-    expect(model.snapshot().confirmation).toBeNull()
+    expect(model.state.confirmation).toBeNull()
 
     expect(runtime.execute).not.toHaveBeenCalled()
     scope.dispose()
@@ -1130,9 +1132,9 @@ describe('native sidebar bridges', () => {
     test.workspace.currentProject().fs.exists = vi.fn(async () => true)
     try {
       const { model, scope } = test.setup(() => useWorldsPanel(test.options))
-      await vi.waitFor(() => expect(model.snapshot().rows[0]?.preview).toBe('blob:world-1'))
+      await vi.waitFor(() => expect(model.state.rows[0]?.preview).toBe('blob:world-1'))
       model.commands.refresh()
-      await vi.waitFor(() => expect(model.snapshot().rows[0]?.preview).toBe('blob:world-2'))
+      await vi.waitFor(() => expect(model.state.rows[0]?.preview).toBe('blob:world-2'))
       expect(revoke).toHaveBeenCalledWith('blob:world-1')
       scope.dispose()
       expect(revoke).toHaveBeenCalledWith('blob:world-2')
@@ -1180,13 +1182,13 @@ describe('native sidebar bridges', () => {
     })
     configured.resolve([{ name: 'Project', path: '/project/worlds/Project' }])
     native.resolve({ projectWorlds: [], minecraftRoots: ['/minecraft'], minecraftWorlds: [] })
-    await vi.waitFor(() => expect(worlds.snapshot().listed).toBe(true))
-    expect(worlds.snapshot()).toMatchObject({
+    await vi.waitFor(() => expect(worlds.state.listed).toBe(true))
+    expect(worlds.state).toMatchObject({
       total: 2,
       minecraftRoots: ['/minecraft'],
       serverAvailable: true
     })
-    expect(worlds.snapshot().rows.map(row => [row.location, row.name])).toEqual([
+    expect(worlds.state.rows.map(row => [row.location, row.name])).toEqual([
       ['project', 'Project'],
       ['server', 'Server']
     ])
@@ -1212,7 +1214,7 @@ it('restores Search drafts without executing searches or retaining replace admis
   await whenSettled()
   await vi.advanceTimersByTimeAsync(500)
   expect(test.host.find).not.toHaveBeenCalled()
-  expect(model.snapshot()).toMatchObject({
+  expect(model.state).toMatchObject({
     query: 'remembered',
     replacement: 'draft',
     searched: false,
@@ -1220,7 +1222,7 @@ it('restores Search drafts without executing searches or retaining replace admis
   })
   model.commands.requestReplaceAll()
   await whenSettled()
-  expect(model.snapshot().confirmReplace).toBeNull()
+  expect(model.state.confirmReplace).toBeNull()
   model.commands.update({ query: 'intentional' })
   await vi.advanceTimersByTimeAsync(280)
   expect(test.host.find).toHaveBeenCalledExactlyOnceWith(
@@ -1230,7 +1232,7 @@ it('restores Search drafts without executing searches or retaining replace admis
   model.commands.clear()
   await vi.advanceTimersByTimeAsync(500)
   expect(test.host.find).toHaveBeenCalledOnce()
-  expect(model.snapshot().query).toBe('')
+  expect(model.state.query).toBe('')
   scope.dispose()
   model.commands.restore({
     query: 'retired',
@@ -1243,5 +1245,5 @@ it('restores Search drafts without executing searches or retaining replace admis
     showReplace: false,
     showDetails: false
   })
-  expect(model.snapshot().query).toBe('')
+  expect(model.state.query).toBe('')
 })

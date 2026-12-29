@@ -1,12 +1,11 @@
 import { createSignal } from 'solid-js'
 import { Button, Window } from '@salpland/ui'
 import type { SettingsModel } from './contracts'
-import { useWindowModel } from './useWindowModel'
 import { WorkflowPicker, WorkflowPreview } from './EditorDefaultSettings'
 
 /** First-run choice of default editors. Closing keeps the current workflow. */
 export function WorkflowWelcome(props: { model: SettingsModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const current = () =>
     String(state().fields.find(field => field.id === 'editorWorkflow')?.value ?? 'balanced')
   const [choice, setChoice] = createSignal<string | null>(null)

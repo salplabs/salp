@@ -13,7 +13,7 @@ export function ExplorerDialogs(
   const [name, setName] = createSignal('')
   const [featureQuery, setFeatureQuery] = createSignal('')
   createEffect(
-    () => props.state.featureGroupPicker?.path,
+    createMemo(() => props.state.featureGroupPicker?.path),
     () => {
       setFeatureQuery('')
     }

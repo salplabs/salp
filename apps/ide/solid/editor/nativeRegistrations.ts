@@ -1,14 +1,14 @@
 import type { Component } from 'solid-js'
-import type { NativeFeatureModel } from './nativePane'
+import type { NativeEditorModel } from './nativePane'
 import type { NativeEditorAdapter } from '../runtime/editor/nativeAdapterRegistry'
 
-export type NativeEditorRenderer = Component<{ model: NativeFeatureModel }>
+export type NativeEditorRenderer = Component<{ model: NativeEditorModel }>
 export type NativeEditorContribution = {
   adapters?: Readonly<Record<string, NativeEditorAdapter>>
   renderers?: Readonly<Record<string, NativeEditorRenderer>>
 }
-export function nativeRenderer<S, C>(
-  renderer: Component<{ model: NativeFeatureModel<S, C> }>
+export function nativeRenderer<Model extends NativeEditorModel>(
+  renderer: Component<{ model: Model }>
 ): NativeEditorRenderer {
   return renderer as NativeEditorRenderer
 }

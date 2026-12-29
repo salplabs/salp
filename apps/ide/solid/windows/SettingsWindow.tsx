@@ -21,7 +21,6 @@ import {
   SidebarWindow
 } from '@salpland/ui'
 import type { EditorDefaultRow, SettingsField, SettingsModel, SettingsSection } from './contracts'
-import { useWindowModel } from './useWindowModel'
 import { SettingFieldRow } from './SettingsFields'
 import { ThemeSettings } from './ThemeSettings'
 import { KeybindingSettings } from './KeybindingSettings'
@@ -49,7 +48,7 @@ const HIGHLIGHT_MS = 1800
 type ResetTicket = { id: string; title: string; description: string; ids: string[] }
 
 export function SettingsWindow(props: { model: SettingsModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const commands = () => props.model.commands
   const [selected, setSelected] = createSignal('appearance')
   const [query, setQuery] = createSignal('')
@@ -74,7 +73,9 @@ export function SettingsWindow(props: { model: SettingsModel }) {
     }, 30)
   }
   createEffect(
-    () => ({ open: state().open, target: state().initialSection }),
+    createMemo(() => ({ open: state().open, target: state().initialSection }), {
+      equals: (before, next) => before.open === next.open && before.target === next.target
+    }),
     ({ open, target }) => {
       if (!open) return
       const [section, setting] = (target ?? 'appearance').split('#')

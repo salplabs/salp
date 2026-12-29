@@ -31,7 +31,7 @@ export function useWorkbenchWorkflows(source: WorkflowSource) {
     }
     return value
   }
-  const snapshot = createMemo<WorkflowRequest[]>(() => {
+  const requests = createMemo<WorkflowRequest[]>(() => {
     const dirty = source.dirty()
     const close = source.close()
     const setup = source.setup()
@@ -131,5 +131,5 @@ export function useWorkbenchWorkflows(source: WorkflowSource) {
     disposed = true
     activeClose.clear()
   })
-  return { snapshot, commands: { resolveWorkflow } }
+  return { requests, commands: { resolveWorkflow } }
 }

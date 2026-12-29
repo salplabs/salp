@@ -365,7 +365,7 @@ export function createFeatureStudio(options: {
       if (pins.some(pin => refersTo(pin, base)) === pinned) return null
       // Leave hidden pins alone unless adding this one needs space.
       if (pinned && pins.length >= PIN_LIMIT && list && origin && !disposed) {
-        const latest = untrack(() => options.model().getSnapshot())
+        const latest = untrack(() => options.model().state)
         if (
           origin.owner === owner &&
           latest.ownerKey === owner &&

@@ -1,12 +1,9 @@
 import type { MinecraftEdition, BdsSettings, ReloadPolicy } from '@salpland/ide-runtime/protocol'
+import type { LiveModel } from '../editor/nativePane'
 import type { ServerOutputSnapshot } from '../output/contracts'
 
 /** Presentation models contain values only; commands retain the canonical session owner. */
-export type WindowModel<S, C> = {
-  getSnapshot(): S
-  subscribe(listener: () => void): () => void
-  commands: C
-}
+export type WindowModel<S, C> = LiveModel<S, C>
 export type SettingsField = {
   disabled?: boolean
   /** Why the last change could not be saved. */

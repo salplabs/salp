@@ -1,29 +1,22 @@
-import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, mapArray, untrack } from '@solidjs/signals'
 
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import { restLabel } from '~/workbench/agent/threadStatus'
 import { threadList, type ThreadNode } from '~/workbench/agent/threadTree'
+import type { AgentThread } from '~/workbench/agent/threads'
 import { runThreadMenu, threadMenu } from '~/workbench/agent/threadMenu'
 import { providerLabel } from '~/workbench/agent/models'
 import { activityLine } from '~/workbench/agent/outcomes'
-import { createTranscripts, projectReview } from '../agent/projection'
+import { createTranscript, onFirstRead, projectReview } from '../agent/projection'
 import type { AgentPanelCommands, AgentPanelSnapshot, AgentThreadRow } from '../../panels/contracts'
 import { usePanelOwner, type PanelDependencies } from './owner'
 
-/** A row shows one line, and every row is built again while any thread streams. */
+/** A row shows one line. */
 const OUTCOME_SOURCE = 2000
 
 type Messages = readonly { role: string; text: string }[]
-const outcomes = new WeakMap<Messages, string>()
 
-/** Transcripts are replaced, never mutated: only the threads that changed are read again. */
-function outcome(messages: Messages): string {
-  let text = outcomes.get(messages)
-  if (text === undefined) outcomes.set(messages, (text = readOutcome(messages)))
-  return text
-}
-
-function readOutcome(messages: Messages): string {
+function outcomeOf(messages: Messages): string {
   const reply = messages.findLast(message => message.role === 'assistant' && message.text.trim())
   if (reply) {
     const plain = reply.text
@@ -130,77 +123,176 @@ export function useAgentPanel(options: PanelDependencies & { agent: AgentControl
       }),
     { defer: true }
   )
-  const transcripts = createTranscripts()
-  const snapshot = createMemo<AgentPanelSnapshot>(() => {
-    const state = agent.read()
-    // The Desk lives in the ⌘I panel.
-    const threads = state.threads.filter(thread => !thread.desk)
-    const messagesOf = transcripts(threads.filter(thread => state.runs[thread.id]))
-    const row = ({
-      thread,
-      level,
-      children
-    }: ThreadNode<(typeof state.threads)[number]>): AgentThreadRow => {
-      const run = state.runs[thread.id]
-      const changeset = agent.changesetFor(thread.id)
-      return {
-        id: thread.id,
-        title: thread.title,
-        status: state.statuses[thread.id] ?? null,
-        run: run ? { activity: activity(thread.id), startedAt: run.startedAt } : null,
-        updatedAt: thread.updatedAt,
-        active: state.activeId === thread.id,
-        level,
-        expanded: children ? !collapsed[0]().has(thread.id) : null,
-        side: !!thread.side,
-        job: !!thread.job,
-        aside: restLabel(thread, id => threads.find(entry => entry.id === id)?.title),
-        outcome: outcome(thread.messages),
-        review: changeset
-          ? {
-              id: changeset.id,
-              label: `${projectReview(changeset).title} · ${projectReview(changeset).verification.label}`,
-              added: changeset.entries.reduce((sum, entry) => sum + entry.added, 0),
-              removed: changeset.entries.reduce((sum, entry) => sum + entry.removed, 0),
-              busy: state.reviewLoading || state.reviewing.includes(thread.id)
-            }
-          : null
-      }
-    }
+  const session = agent.state
+  // The Desk lives in the ⌘I panel.
+  const threads = createMemo(() => session.threads.filter(thread => !thread.desk))
+  const reviews = createMemo(
+    () => new Map(session.changesets.map(change => [change.threadId, change]))
+  )
+  const titleOf = (id: string) => threads().find(thread => thread.id === id)?.title
+  const list = createMemo(() => {
     const query = filter[0]().toLowerCase()
-    const activity = (id: string) => {
-      const run = state.runs[id]
-      if (run?.approval) return 'Waiting for your approval'
-      if (run?.question) return 'Waiting for your answer'
-      return activityLine(messagesOf(id).at(-1)?.parts ?? []) ?? 'Thinking'
-    }
-    const matches = (thread: (typeof state.threads)[number]) =>
-      `${thread.title} ${providerLabel(thread.provider)}`.toLowerCase().includes(query)
     // A search looks through every thread, also those that are folded away.
-    const list = threadList(
-      query ? threads.filter(matches) : threads,
-      thread => state.sections[thread.id] ?? 'done',
+    return threadList(
+      query
+        ? threads().filter(thread =>
+            `${thread.title} ${providerLabel(thread.provider)}`.toLowerCase().includes(query)
+          )
+        : threads(),
+      thread => session.sections[thread.id] ?? 'done',
       query ? undefined : collapsed[0]()
     )
-    return {
-      revision: owner.revision[0](),
-      loading: agent.reviewLoading(),
-      error: agent.hostError(),
-      threadCount: threads.length,
-      description: agent.description(),
-      canEdit: agent.canEdit(),
-      running: threads.filter(thread => state.runs[thread.id]).length,
-      storageError: agent.reviewStorageError() ?? agent.threadStorageError(),
-      undo: state.undoText,
-      filter: filter[0](),
-      rename: state.renamingId ? { id: state.renamingId, value: state.renameDraft } : null,
-      pinned: list.pinned.map(row),
-      needsYou: list.needsYou.map(row),
-      working: list.working.map(row),
-      snoozed: list.snoozed.map(row),
-      done: list.done.map(row),
-      archived: list.archived.map(row)
-    }
   })
-  return { snapshot, commands }
+  /** Lives as long as its row, which updates in place. */
+  const liveRow = (node: () => ThreadNode<AgentThread>): AgentThreadRow => {
+    const thread = () => node().thread
+    const id = untrack(thread).id
+    const run = () => session.runs[id]
+    const running = createMemo(() => !!run())
+    const activity = onFirstRead(() => {
+      const transcript = createTranscript()
+      return createMemo(() => {
+        const { approval, question } = run() ?? {}
+        if (approval) return 'Waiting for your approval'
+        if (question) return 'Waiting for your answer'
+        return activityLine(transcript(thread().messages).at(-1)?.parts ?? []) ?? 'Thinking'
+      })
+    })
+    // Read only while the thread runs.
+    const liveRun: NonNullable<AgentThreadRow['run']> = {
+      get activity() {
+        return activity()
+      },
+      get startedAt() {
+        return run()?.startedAt ?? 0
+      }
+    }
+    const aside = onFirstRead(() => createMemo(() => restLabel(thread(), titleOf)))
+    const outcome = onFirstRead(() => createMemo(() => outcomeOf(thread().messages)))
+    const review = createMemo<AgentThreadRow['review']>(() => {
+      const change = reviews().get(id)
+      if (!change) return null
+      const { title, verification } = projectReview(change)
+      let added = 0
+      let removed = 0
+      for (const entry of change.entries) {
+        added += entry.added
+        removed += entry.removed
+      }
+      return {
+        id: change.id,
+        label: `${title} · ${verification.label}`,
+        added,
+        removed,
+        busy: session.reviewLoading || session.reviewing.includes(id)
+      }
+    })
+    return {
+      id,
+      get title() {
+        return thread().title
+      },
+      get status() {
+        return session.statuses[id] ?? null
+      },
+      get run() {
+        return running() ? liveRun : null
+      },
+      get updatedAt() {
+        return thread().updatedAt
+      },
+      get active() {
+        return session.activeId === id
+      },
+      get level() {
+        return node().level
+      },
+      get expanded() {
+        return node().children ? !collapsed[0]().has(id) : null
+      },
+      get side() {
+        return !!thread().side
+      },
+      get job() {
+        return !!thread().job
+      },
+      get aside() {
+        return aside()
+      },
+      get outcome() {
+        return outcome()
+      },
+      get review() {
+        return review()
+      }
+    }
+  }
+  const rowsOf = (section: keyof ReturnType<typeof list>) =>
+    mapArray(() => list()[section], liveRow, { keyed: node => node.thread.id })
+  const pinned = rowsOf('pinned')
+  const needsYou = rowsOf('needsYou')
+  const working = rowsOf('working')
+  const snoozed = rowsOf('snoozed')
+  const done = rowsOf('done')
+  const archived = rowsOf('archived')
+  const running = createMemo(() =>
+    threads().reduce((count, thread) => count + (session.runs[thread.id] ? 1 : 0), 0)
+  )
+  const rename = createMemo(() =>
+    session.renamingId ? { id: session.renamingId, value: session.renameDraft } : null
+  )
+  const state: AgentPanelSnapshot = {
+    get revision() {
+      return owner.revision[0]()
+    },
+    get loading() {
+      return session.reviewLoading
+    },
+    get error() {
+      return session.hostError
+    },
+    get threadCount() {
+      return threads().length
+    },
+    get description() {
+      return session.description
+    },
+    get canEdit() {
+      return session.canEdit
+    },
+    get running() {
+      return running()
+    },
+    get storageError() {
+      return session.reviewStorageError ?? session.threadStorageError
+    },
+    get undo() {
+      return session.undoText
+    },
+    get filter() {
+      return filter[0]()
+    },
+    get rename() {
+      return rename()
+    },
+    get pinned() {
+      return pinned()
+    },
+    get needsYou() {
+      return needsYou()
+    },
+    get working() {
+      return working()
+    },
+    get snoozed() {
+      return snoozed()
+    },
+    get done() {
+      return done()
+    },
+    get archived() {
+      return archived()
+    }
+  }
+  return { state, commands }
 }

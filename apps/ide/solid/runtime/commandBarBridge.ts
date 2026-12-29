@@ -5,14 +5,7 @@ import {
 import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
 import { whenSettled } from '~/runtime/settled'
 import { vanillaPacks } from '~/shared/vanillaPacks'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  markRaw,
-  onCleanup,
-  untrack
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 
 import type { CommandBarDependencies } from './serviceContracts'
 import {
@@ -97,7 +90,8 @@ export function useWorkbenchCommandBar(
   const results = createMemo((): CommandBarResults => {
     // A closed palette must not follow the files, the caret or anything else.
     if (!page.command.open) return NO_RESULTS
-    void page.command.revision
+    // Some actions ask the editor itself whether they are available.
+    void page.shell.actionContext().actionRevision
     if (scope() === 'files') {
       if (!page.shell.hasProject) return NO_RESULTS
       return joinResults(
@@ -286,22 +280,45 @@ export function useWorkbenchCommandBar(
       })
     }
   }
-  const snapshot = createMemo<WorkbenchCommandBarSnapshot>(() => ({
-    open: page.command.open,
-    fileSource: fileSource(),
-    mode: page.command.mode,
-    query: query[0](),
-    scope: scope(),
-    featureTypes:
-      scope() === 'features' && page.shell.hasProject
-        ? featureTypes().map(type => ({ ...type, selected: selectedTypes().includes(type.kind) }))
-        : [],
-    loading: loading(),
-    error: scope() === 'features' ? page.command.featureGroupsError : null,
-    hasProject: page.shell.hasProject,
-    // A list that makes its rows on demand must not be wrapped or compared item by item.
-    items: markRaw(results()),
-    fileIcon: page.command.resolveProjectFileIcon
-  }))
-  return { snapshot, commands }
+  const featureFilters = createMemo(() =>
+    scope() === 'features' && page.shell.hasProject
+      ? featureTypes().map(type => ({ ...type, selected: selectedTypes().includes(type.kind) }))
+      : []
+  )
+  const state: WorkbenchCommandBarSnapshot = {
+    get open() {
+      return page.command.open
+    },
+    get fileSource() {
+      return fileSource()
+    },
+    get mode() {
+      return page.command.mode
+    },
+    get query() {
+      return query[0]()
+    },
+    get scope() {
+      return scope()
+    },
+    get featureTypes() {
+      return featureFilters()
+    },
+    get loading() {
+      return loading()
+    },
+    get error() {
+      return scope() === 'features' ? page.command.featureGroupsError : null
+    },
+    get hasProject() {
+      return page.shell.hasProject
+    },
+    get items() {
+      return results()
+    },
+    get fileIcon() {
+      return page.command.resolveProjectFileIcon
+    }
+  }
+  return { state, commands }
 }

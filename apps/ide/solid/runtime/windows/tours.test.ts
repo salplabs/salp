@@ -152,7 +152,7 @@ describe('useGuidedTours', () => {
     expect(view.active()?.stepId).toBe('world-sync')
     view.setEnvironment({ server: 'unsupported' })
     flush()
-    expect(view.model.getSnapshot().tour).toEqual({ id: 'first-mob', step: 6 })
+    expect(view.model.state.tour).toEqual({ id: 'first-mob', step: 6 })
     view.dispose()
   })
 

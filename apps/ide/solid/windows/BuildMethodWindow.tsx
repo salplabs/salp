@@ -3,11 +3,10 @@ import { Button, Checkbox, ChoiceCards, Window } from '@salpland/ui'
 import { BUILD_METHODS, type BuildMethod } from '~/composables/useBuildMethod'
 import { AboutMinecraftConnection } from '../minecraft/AboutMinecraftConnection'
 import type { DeviceModel } from './deviceContracts'
-import { useWindowModel } from './useWindowModel'
 
 /** The first build asks where to test it; Settings and the Build menu change it later. */
 export function BuildMethodWindow(props: { model: DeviceModel }) {
-  const state = useWindowModel(() => props.model)
+  const state = () => props.model.state
   const commands = () => props.model.commands
   const [method, setMethod] = createSignal<BuildMethod>('dev')
   const [chosen, setChosen] = createSignal<boolean | null>(null)

@@ -2,7 +2,7 @@ import { TaskProgress } from './TaskProgress'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { Button, Icon, Kbd, Spinner, ToolbarButton, Tooltip } from '@salpland/ui'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
-import type { WorkbenchHost, WorkbenchShellSnapshot } from '../runtime/host'
+import type { WorkbenchHost, WorkbenchState } from '../runtime/host'
 import { ControlsDialog } from './ControlsDialog'
 import { relativeAge, serverPort } from './statusFormat'
 import { shellStyles as s } from './shell.styles'
@@ -13,7 +13,7 @@ const serverBusyLabel = {
   stopping: 'Stopping…'
 } as const
 
-function languageLabel(snapshot: WorkbenchShellSnapshot): string {
+function languageLabel(snapshot: WorkbenchState): string {
   if (snapshot.status.indexing?.label) return snapshot.status.indexing.label
   if (snapshot.status.indexing)
     return snapshot.status.indexing.percentage == null
@@ -30,7 +30,7 @@ function languageLabel(snapshot: WorkbenchShellSnapshot): string {
 
 /** `agentDock` receives the slot the agent activity pill morphs out of. */
 export function ShellStatusBar(props: {
-  state: WorkbenchShellSnapshot
+  state: WorkbenchState
   host: WorkbenchHost
   agentDock?: (element: HTMLElement) => void
 }) {
