@@ -11,6 +11,7 @@ import {
   kindOf,
   leftPin,
   LEFT_WIRED,
+  MOST_WIRES_SHOWN,
   NONE,
   rightPin,
   RIGHT_WIRED,
@@ -433,6 +434,7 @@ it('keeps incoming order and dirty ranges when unlinking and reusing slots acros
     const list: number[] = []
     let wire = graph.firstWire[left(graph, node)]!
     while (wire !== NONE) {
+      if (list.length >= graph.wireCount) throw new Error('Cycle in incoming wires')
       list.push(wire)
       wire = graph.nextWire[wire * 2 + 1]!
     }
@@ -449,10 +451,25 @@ it('keeps incoming order and dirty ranges when unlinking and reusing slots acros
     expect(changes.firstWire).toBe(wire)
     expect(changes.rows.has(graph.firstRow[sources]! + wire)).toBe(true)
     expect(incoming(hub)).toEqual(wires)
-    if (wires.length) expect(graph.isBusy(wires[0]!)).toBe(wires.length > 8)
+    if (wires.length) expect(graph.isBusy(wires[0]!)).toBe(wires.length > MOST_WIRES_SHOWN)
     expect(graph.connect(right(graph, sources, wire), left(graph, other))).toBe(wire)
     moved.unshift(wire)
   }
   expect(incoming(other)).toEqual(moved)
+  // Shrinking the source disconnects reused slots in row order, independent of incoming order.
+  graph.setRowCount(sources, 10)
+  const remaining = moved.filter(wire => wire < 10)
+  expect(incoming(other)).toEqual(remaining)
+  expect(graph.wireCount).toBe(10)
+  graph.removeNode(other)
+  expect(graph.wireCount).toBe(0)
+  for (let row = 0; row < 10; row++) {
+    expect(graph.firstWire[right(graph, sources, row)]).toBe(NONE)
+    graph.connect(right(graph, sources, row), left(graph, hub))
+  }
+  expect(incoming(hub)).toEqual(remaining)
+  graph.removeNode(sources)
+  expect(incoming(hub)).toEqual([])
+  expect(graph.wireCount).toBe(0)
   graph.unwatch(changes)
 })

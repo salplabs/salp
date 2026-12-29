@@ -69,6 +69,8 @@ const GROUPS = 1
 const REFERENCE = 8
 const NODE = 0
 const ROW_STYLE = 1
+/** A larger style would overwrite the row index. */
+type ReferenceStyle = 0 | 1 | 2 | 3
 const NAME = 2
 const PREVIOUS_OF_NAME = 3
 const ENTRY = 4
@@ -628,7 +630,7 @@ export class FlowDocument {
     return list === NONE ? entry : list
   }
 
-  private mentionGroup(node: number, row: number, entry: number, style: number): void {
+  private mentionGroup(node: number, row: number, entry: number, style: ReferenceStyle): void {
     const name = this.tape.string(entry)
     if (name !== null)
       this.mention(node, row, this.graph.strings.id(name) * 2 + GROUPS, style, entry)
@@ -874,7 +876,7 @@ export class FlowDocument {
     node: number,
     row: number,
     name: number,
-    style: number,
+    style: ReferenceStyle,
     entry: number
   ): number {
     const reference = this.freeReferences.pop() ?? this.referenceEnd++
@@ -892,7 +894,13 @@ export class FlowDocument {
     return reference
   }
 
-  private mention(node: number, row: number, name: number, style: number, entry: number): void {
+  private mention(
+    node: number,
+    row: number,
+    name: number,
+    style: ReferenceStyle,
+    entry: number
+  ): void {
     const reference = this.addReference(node, row, name, style, entry)
     this.fitName(name)
     const head = this.firstMention[name]!
