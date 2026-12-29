@@ -46,7 +46,7 @@ function attach(view: EditorView, to: TextGpu): void {
   } catch (error) {
     views.delete(view)
     view.setSurface()
-    console.warn('The DOM draws this code editor, because the GPU could not.', error)
+    console.warn('WebGPU unavailable.', error)
   }
 }
 

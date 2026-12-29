@@ -15,9 +15,9 @@ const fits = (size: number, needed: number) => size >= needed && size < needed +
 /** A canvas that may be larger than what is visible. It stays invisible while it could flicker. */
 export class Screen {
   readonly canvas = document.createElement('canvas')
-  private readonly context: GPUCanvasContext
-  private texture: GPUTexture | undefined
-  private emptyBuffers = BUFFERS
+  readonly #context: GPUCanvasContext
+  #texture: GPUTexture | undefined
+  #emptyBuffers = BUFFERS
 
   /** The size is in device pixels. */
   constructor({ device, format }: Gpu, width: number, height: number) {
@@ -27,7 +27,7 @@ export class Screen {
     canvas.style.cssText = `position:absolute;top:0;left:0;opacity:${+this.isFilled}`
     const context = canvas.getContext('webgpu')
     if (!context) throw new Error('WebGPU unavailable.')
-    this.context = context
+    this.#context = context
     // The DOM draws the background, because an opaque canvas is black before its first frame.
     context.configure({ device, format, alphaMode: 'premultiplied' })
   }
@@ -39,16 +39,16 @@ export class Screen {
 
   /** Whether it had something to show in all buffers. */
   get isFilled(): boolean {
-    return !this.emptyBuffers
+    return !this.#emptyBuffers
   }
 
   /** What the next frame is drawn to. */
   nextTexture(): GPUTexture {
-    const texture = this.context.getCurrentTexture()
+    const texture = this.#context.getCurrentTexture()
     // Two frames in the same task go to the same buffer.
-    if (this.emptyBuffers && texture !== this.texture) {
-      this.emptyBuffers--
-      this.texture = texture
+    if (this.#emptyBuffers && texture !== this.#texture) {
+      this.#emptyBuffers--
+      this.#texture = texture
     }
     return texture
   }
@@ -59,7 +59,7 @@ export class Screen {
 
   dispose(): void {
     this.canvas.remove()
-    this.context.unconfigure()
+    this.#context.unconfigure()
   }
 }
 

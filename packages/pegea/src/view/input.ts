@@ -126,12 +126,13 @@ export function attachInput(view: EditorView): InputHandler {
 
   /** The text the browser wants to replace, when that is not the selection. */
   const targetOf = (event: InputEvent): SelectionRange | undefined => {
+    if (model.selection.ranges.length > 1) return
     if (field) {
       const { selected } = field
-      return selected === 'all' || model.selection.ranges.length > 1 ? undefined : selected
+      return selected === 'all' ? undefined : selected
     }
-    const [range] = event.getTargetRanges()
-    if (!range || model.selection.ranges.length > 1) return undefined
+    const range = event.getTargetRanges()[0]
+    if (!range) return
     const anchor = view.positionFromDom(range.startContainer, range.startOffset)
     const head = view.positionFromDom(range.endContainer, range.endOffset)
     if (anchor === null || head === null) return undefined
@@ -173,16 +174,15 @@ export function attachInput(view: EditorView): InputHandler {
       })
       if (isTyped) view.onTyped?.(insert)
     } else if (inputType.startsWith('delete')) {
-      const direction = inputType.endsWith('Forward') ? 1 : -1
       run(() => {
-        const main = mainRange(model.selection)
-        if (target && !isCaret(target) && isCaret(main))
+        if (target && !isCaret(target) && isCaret(mainRange(model.selection)))
           replaceSelections(
             model,
             () => ({ from: rangeFrom(target), to: rangeTo(target), insert: '' }),
             'delete'
           )
-        else if (direction < 0) deleteBackward(model, view.options.closeBrackets !== false)
+        else if (!inputType.endsWith('Forward'))
+          deleteBackward(model, view.options.closeBrackets !== false)
         else deleteTo(model, head => moveByCharacter(model.text, head, 1))
       })
     } else if (inputType === 'historyUndo') run(() => model.undo())

@@ -357,9 +357,7 @@ export class EditorView {
     const dom = new SpanPainter(!this.nativeSelection)
     this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
-    clock.cancelAnimationFrame(this.#caretFrame)
-    clearTimeout(this.#blinkTimer)
-    this.#blinkTimer = 0
+    // The timer belongs to the view and will draw its current surface.
     for (const row of this.rows.all) row.gap = row.left = NaN
     this.#configureSurface()
     // Waiting for the next frame would show an empty one, unless there was none yet.
@@ -1173,7 +1171,7 @@ export class EditorView {
     this.#keepPlace()
     if (!this.surface) {
       clearTimeout(this.#ahead)
-      if (this.#isFar) this.#ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
+      if (this.#isFar) this.#ahead = window.setTimeout(this.requestRender, AHEAD_DELAY_MS)
     }
     this.#placeRows()
     this.#renderBoxes()
@@ -1733,30 +1731,28 @@ export class EditorView {
   #blink(): void {
     this.#showCaret(this.input.focused)
     this.#caretShownAt = performance.now()
-    this.#blinkTimer ||= window.setTimeout(this.#wakeCaret, CARET_BLINK_MS)
+    this.#blinkTimer ||= window.setTimeout(this.#blinkAgain, CARET_BLINK_MS)
   }
 
   #caretFrame = 0
-  // Leave the timer marked active until the callback runs. Typing in
-  // between only resets the deadline and does not enqueue a second blink.
-  readonly #wakeCaret = () => {
-    if (this.surface) this.#caretFrame = clock.requestAnimationFrame(this.#blinkAgain)
-    else this.#blinkAgain()
-  }
 
-  /** Keys come faster than this, so they do not start a timer each. */
+  /** Only a surface needs a frame. Keep the timer marked active until
+   * then so typing just moves the deadline. */
   readonly #blinkAgain = (): void => {
-    this.#caretFrame = 0
-    this.#blinkTimer = 0
+    if (this.surface && !this.#caretFrame) {
+      this.#caretFrame = clock.requestAnimationFrame(this.#blinkAgain)
+      return
+    }
+    this.#caretFrame = this.#blinkTimer = 0
     if (!this.input.focused) return
-    const rest = this.#caretShownAt + CARET_BLINK_MS - performance.now()
+    const now = performance.now()
+    const rest = this.#caretShownAt + CARET_BLINK_MS - now
     if (rest <= 1) {
-      this.#caretShownAt = performance.now()
+      this.#caretShownAt = now
       this.#showCaret(!this.#isCaretShown)
-      // Nothing else changed, unless a frame is on its way already.
       if (!this.frame) this.drawSurface()
     }
-    this.#blinkTimer = window.setTimeout(this.#wakeCaret, rest > 1 ? rest : CARET_BLINK_MS)
+    this.#blinkTimer = window.setTimeout(this.#blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }
 
   /** An animation in CSS would keep the page busy with every frame. */
