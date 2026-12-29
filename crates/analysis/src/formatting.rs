@@ -8,8 +8,9 @@ pub enum FormatError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Json(#[from] salp_json::JsonParseError),
-    #[error("{0}")]
-    Script(String),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Script(Box<salp_typescript::ScriptFormatError>),
 }
 
 pub(crate) fn format_script(
@@ -20,8 +21,18 @@ pub(crate) fn format_script(
 ) -> Result<String, FormatError> {
     // Let Oxfmt wrap calls based on the final lengths of their string arguments.
     let text = embedded::script(path, source);
-    salp_typescript::format_script(path, &text, tab_size, insert_spaces)
-        .map_err(FormatError::Script)
+    salp_typescript::format_script(path, &text, tab_size, insert_spaces).map_err(|error| {
+        // Embedded edits can change byte offsets and collapse line continuations.
+        // Report errors against the original buffer, never the temporary text.
+        if matches!(text, std::borrow::Cow::Owned(_)) {
+            if let Err(original) =
+                salp_typescript::format_script(path, source, tab_size, insert_spaces)
+            {
+                return FormatError::Script(original);
+            }
+        }
+        FormatError::Script(error)
+    })
 }
 
 /// Format a supported source without creating a project or language server.

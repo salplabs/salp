@@ -100,8 +100,12 @@ pub(crate) fn script_edits(
     let mut scratch = String::new();
     let mut molang = salp_molang::parser::ExpressionFormatter::default();
     let mut copied = 0;
+    let ignored = salp_typescript::ignored_script_ranges(path, source);
     script_format_literals(path, source, |language, value, range| {
-        if range.start <= copied || !rewrite(&mut molang, language, value, &mut scratch) {
+        if range.start <= copied
+            || ignored.iter().any(|span| span.contains(&range.start))
+            || !rewrite(&mut molang, language, value, &mut scratch)
+        {
             return;
         }
         let quote = source.as_bytes()[range.start - 1];
@@ -218,6 +222,33 @@ function tick(){player.runCommand('tag  @s add demo');player.playAnimation('demo
                 "{pretty}"
             );
         }
+    }
+
+    #[test]
+    fn ignore_markers_protect_only_the_targeted_script_nodes() {
+        let source = r#"// oxfmt-ignore
+function skip(){player.runCommand("tag  @s add skip")}
+/* prettier-ignore */
+player.playAnimation("test", {stopExpression:"q.life_time>2"});
+player.runCommand("tag  @s add change");
+"#;
+        let pretty = check("main.ts", source);
+        assert!(pretty.contains("tag  @s add skip"), "{pretty}");
+        assert!(pretty.contains("q.life_time>2"), "{pretty}");
+        assert!(pretty.contains("tag @s add change"), "{pretty}");
+        let mut edits = Vec::new();
+        super::script_edits("main.ts", source, |_, text| edits.push(text.to_owned()));
+        assert_eq!(edits, ["tag @s add change"]);
+    }
+
+    #[test]
+    fn escaped_tellraw_strings_round_trip_through_oxfmt() {
+        let source = r#"p.runCommand('tellraw   @a   {"rawtext":[{"text":"it\'s  fine"}]}')"#;
+        let pretty = check("main.js", source);
+        assert!(
+            pretty.contains(r#"tellraw @a {"rawtext":[{"text":"it\'s  fine"}]}"#),
+            "{pretty}"
+        );
     }
 
     #[test]

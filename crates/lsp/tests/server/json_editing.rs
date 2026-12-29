@@ -249,3 +249,39 @@ fn embedded_range_keeps_adjacent_expressions_on_the_same_line() {
         "{text}"
     );
 }
+
+#[test]
+fn script_formatting_uses_untitled_language_and_skips_invalid_buffers() {
+    let mut server = Dispatcher::try_new().unwrap();
+    for (language, source) in [
+        ("javascript", "function f(){return <div/>}"),
+        ("javascriptreact", "function f(){return <div/>}"),
+        ("typescriptreact", "function f(n:number){return <div/>}"),
+        (
+            "typescript",
+            "player.runCommand('tag  @s add demo'); const n: = 1",
+        ),
+    ] {
+        let uri = format!("untitled:{language}");
+        server.handle(notification(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"languageId":language,"version":1,"text":source}}),
+        ));
+        let result = server.handle(request(
+            2,
+            "textDocument/formatting",
+            json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true}}),
+        ));
+        let edits = &result[0]["result"];
+        if language == "typescript" {
+            assert_eq!(edits, &json!([]));
+        } else {
+            assert!(
+                edits[0]["newText"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("  return <div />;")),
+                "{language}: {result:?}"
+            );
+        }
+    }
+}

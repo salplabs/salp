@@ -330,8 +330,15 @@ async fn sources_are_formatted_with_the_indent_of_their_project() {
         text.as_deref(),
         Some("function f(): number {\n  return 1;\n}\n")
     );
-    let failure = format("main.ts", "const x: = 1", None).await.unwrap_err();
+    let invalid = "player.runCommand('tag  @s \\\n add demo');\n// 🦀\nconst x: = 1";
+    let failure = format("main.ts", invalid, None).await.unwrap_err();
     assert_eq!(failure.code, ErrorCode::InvalidInput);
+    assert!(failure.message.contains("line 4:"), "{failure:?}");
+    let diagnostic = failure.diagnostic.unwrap();
+    let source = diagnostic.source.unwrap();
+    assert_eq!(source.name.as_deref(), Some("main.ts"));
+    assert_eq!(source.text, invalid);
+    assert_eq!(diagnostic.labels[0].offset, invalid.find('=').unwrap());
     let failure = format("a.json", "{", None).await.unwrap_err();
     assert_eq!(failure.code, ErrorCode::InvalidInput);
 }

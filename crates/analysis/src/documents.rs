@@ -235,7 +235,33 @@ pub(crate) struct ScriptCommands {
     commands: std::sync::OnceLock<Arc<[ParsedEmbeddedMcfunction]>>,
 }
 
+fn script_extension(language_id: &str) -> Option<&'static str> {
+    [
+        ("javascript", ".js"),
+        ("javascriptreact", ".jsx"),
+        ("typescript", ".ts"),
+        ("typescriptreact", ".tsx"),
+    ]
+    .into_iter()
+    .find(|(id, _)| language_id.eq_ignore_ascii_case(id))
+    .map(|(_, ext)| ext)
+}
+
 impl ScriptCommands {
+    fn new(uri: &str, language_id: &str) -> Self {
+        let mut path = uri_path_string(uri);
+        // Untitled buffers have no extension from which Oxc can infer JSX.
+        if !salp_typescript::is_script(&path) {
+            if let Some(ext) = script_extension(language_id) {
+                path.push_str(ext);
+            }
+        }
+        Self {
+            path: path.into(),
+            ..Self::default()
+        }
+    }
+
     fn get(&self, source: &str) -> &Arc<[ParsedEmbeddedMcfunction]> {
         self.commands
             .get_or_init(|| script_commands(&self.path, source).into())
@@ -832,10 +858,7 @@ impl Language {
             Self::Mcfunction
         } else if is("lang", &[".lang"]) {
             Self::Lang
-        } else if salp_typescript::is_script(path)
-            || language_id.eq_ignore_ascii_case("typescript")
-            || language_id.eq_ignore_ascii_case("javascript")
-        {
+        } else if salp_typescript::is_script(path) || script_extension(language_id).is_some() {
             Self::Script
         } else if is("json", &[".json", ".jsonc", ".material"])
             || language_id.eq_ignore_ascii_case("jsonc")
@@ -919,7 +942,9 @@ impl DocumentSnapshot {
                     _ => Arc::new(CommandDocument::parse(Arc::clone(source))),
                 }))
             }
-            Language::Script => DocumentPayload::Script(Arc::default()),
+            Language::Script => {
+                DocumentPayload::Script(Arc::new(ScriptCommands::new(uri, language_id)))
+            }
             Language::Other => DocumentPayload::Other,
         };
         Self::with_payload(version, Arc::clone(source), line_index, payload)
@@ -956,7 +981,9 @@ impl DocumentSnapshot {
             Language::Molang => DocumentPayload::Molang(ParsedState::Deferred),
             Language::Lang => DocumentPayload::Lang(ParsedState::Deferred),
             Language::Mcfunction => DocumentPayload::Mcfunction(ParsedState::Deferred),
-            Language::Script => DocumentPayload::Script(Arc::default()),
+            Language::Script => {
+                DocumentPayload::Script(Arc::new(ScriptCommands::new(uri, language_id)))
+            }
             Language::Other => DocumentPayload::Other,
         };
         Self::with_payload(version, source, line_index, payload)
@@ -1224,15 +1251,13 @@ impl DocumentSnapshot {
         }
     }
 
-    /// Name the script at `path`, whose commands are found on first use.
-    pub(crate) fn set_script_path(&mut self, path: &str) {
-        if let DocumentPayload::Script(commands) = &mut self.payload {
-            *commands = Arc::new(ScriptCommands {
-                path: path.into(),
-                commands: std::sync::OnceLock::new(),
-            });
+    pub(crate) fn script_path(&self) -> Option<&str> {
+        match &self.payload {
+            DocumentPayload::Script(script) => Some(&script.path),
+            _ => None,
         }
     }
+
     pub fn schema_context(&self) -> Option<&str> {
         self.json()?.schema_context.as_deref()
     }

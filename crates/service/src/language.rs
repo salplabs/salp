@@ -67,7 +67,7 @@ pub(crate) async fn handle<H: Host>(
             // demand instead of receiving a serialized value tree.
             let document = salp_json::JsonDocument::parse(req.source);
             if let Some(syntax) = salp_json::JsonParseError::from_document(&document, None) {
-                return Err(error::jsonc(syntax));
+                return Err(error::syntax(syntax));
             }
             Ok(LanguageResponse::JsonBuffer {
                 buffer: document.to_buffer(false).into(),
@@ -80,13 +80,8 @@ pub(crate) async fn handle<H: Host>(
                 .config
                 .and_then(|config| salp_project_config::parse_indent(&config).ok())
                 .unwrap_or_default();
-            let text =
-                salp_analysis::format_source(&req.path, &req.source, indent).map_err(|error| {
-                    match error {
-                        salp_analysis::FormatError::Json(error) => error::jsonc(error),
-                        salp_analysis::FormatError::Script(error) => error::invalid(error),
-                    }
-                })?;
+            let text = salp_analysis::format_source(&req.path, &req.source, indent)
+                .map_err(error::syntax)?;
             Ok(LanguageResponse::Formatted { text })
         }
         LanguageRequest::ParseTextureSet(req) => {

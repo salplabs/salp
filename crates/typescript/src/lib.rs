@@ -34,7 +34,7 @@ pub use acquisition::{
     AcquisitionFuture, AcquisitionMemo, AcquisitionReport, GameBuild, TypeAcquisitionHost,
     ACQUIRED_SOURCES_PATH, NPM_PARTITION, SCRIPT_TYPES_CACHE,
 };
-pub use formatting::format_script;
+pub use formatting::{format_script, ignored_script_ranges, ScriptFormatError};
 pub use sources::{
     affects_input_selection, load_sources, load_sources_with_captured, load_sources_with_config,
     select_inputs, InputSelection,

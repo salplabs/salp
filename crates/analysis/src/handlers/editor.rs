@@ -91,12 +91,16 @@ impl Analysis {
         {
             let snapshot = d.effective_snapshot();
             let position = |offset| snapshot.line_index.position(&d.text, offset);
-            crate::formatting::embedded::script_edits(uri, &d.text, |span, text| {
-                let range = lsp_types::Range::new(position(span.start), position(span.end));
-                if selection.start <= range.start && range.end <= selection.end {
-                    edits.push(TextEdit::new(range, text.to_owned()));
-                }
-            });
+            crate::formatting::embedded::script_edits(
+                snapshot.script_path().unwrap_or(uri),
+                &d.text,
+                |span, text| {
+                    let range = lsp_types::Range::new(position(span.start), position(span.end));
+                    if selection.start <= range.start && range.end <= selection.end {
+                        edits.push(TextEdit::new(range, text.to_owned()));
+                    }
+                },
+            );
         }
         edits
     }
