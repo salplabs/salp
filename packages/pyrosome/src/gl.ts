@@ -3,6 +3,7 @@ import { glPrimitives } from './primitive'
 import { glGround } from './ground'
 import { linkProgram } from './program'
 import {
+  SpriteStream,
   BILLBOARD_FIELDS,
   BILLBOARD_STRIDE,
   spriteShader,
@@ -103,14 +104,8 @@ export function createGlSurface(
       const vao = gl.createVertexArray()
       gl.bindVertexArray(vao)
       const buffer = gl.createBuffer()
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-      gl.bufferData(gl.ARRAY_BUFFER, capacity * BILLBOARD_STRIDE * 4, gl.DYNAMIC_DRAW)
-      for (let i = 0; i < BILLBOARD_FIELDS.length; i++) {
-        const [, size, offset] = BILLBOARD_FIELDS[i]!
-        gl.enableVertexAttribArray(i)
-        gl.vertexAttribPointer(i, size, gl.FLOAT, false, BILLBOARD_STRIDE * 4, offset * 4)
-        gl.vertexAttribDivisor(i, 1)
-      }
+      const packed = new SpriteStream()
+      let previous: boolean | undefined
       const transparent = mode === 'add' || mode === 'blend' || mode === 'glow'
       return {
         draw(matrix, stream, count) {
@@ -118,11 +113,36 @@ export function createGlSurface(
           gl.useProgram(program)
           gl.bindVertexArray(vao)
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-          if (count > capacity) {
-            capacity = stream.length / BILLBOARD_STRIDE
-            gl.bufferData(gl.ARRAY_BUFFER, stream.byteLength, gl.DYNAMIC_DRAW)
+          const compact = packed.pack(stream, count)
+          if (count > capacity || previous !== compact) {
+            previous = compact
+            capacity = Math.max(capacity, count)
+            const stride = 4 * (compact ? 9 : BILLBOARD_STRIDE)
+            gl.bufferData(gl.ARRAY_BUFFER, capacity * stride, gl.DYNAMIC_DRAW)
+            for (let i = 0; i < 5; i++) {
+              const [, size, offset] = BILLBOARD_FIELDS[i]!
+              if (compact && (i === 1 || i === 4)) {
+                gl.disableVertexAttribArray(i)
+                continue
+              }
+              gl.enableVertexAttribArray(i)
+              gl.vertexAttribPointer(
+                i,
+                size,
+                gl.FLOAT,
+                false,
+                stride,
+                (compact && i ? offset - 4 : offset) * 4
+              )
+              gl.vertexAttribDivisor(i, 1)
+            }
           }
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, stream, 0, count * BILLBOARD_STRIDE)
+          if (compact) {
+            const d = packed.data
+            gl.vertexAttrib4f(1, d[0]!, d[1]!, d[2]!, d[3]!)
+            gl.vertexAttrib4f(4, d[4]!, d[5]!, d[6]!, d[7]!)
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 8, count * 9)
+          } else gl.bufferSubData(gl.ARRAY_BUFFER, 0, stream, 0, count * BILLBOARD_STRIDE)
           gl.bindTexture(gl.TEXTURE_2D, texture)
           gl.uniformMatrix4fv(transform, false, matrix)
           gl.uniform1i(

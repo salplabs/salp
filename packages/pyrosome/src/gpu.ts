@@ -4,7 +4,13 @@ import { gpuGround } from './ground'
 import { createTarget } from './target'
 import { acquireDevice } from './device'
 import type { BillboardSurface } from './billboards'
-import { spriteShader, BILLBOARD_FIELDS, BILLBOARD_STRIDE, type BillboardMode } from './billboards'
+import {
+  SpriteStream,
+  spriteShader,
+  BILLBOARD_FIELDS,
+  BILLBOARD_STRIDE,
+  type BillboardMode
+} from './billboards'
 
 const body = spriteShader(true)
 const shader = /* wgsl */ `
@@ -49,7 +55,7 @@ async function compile(connection: Connection, samples: number) {
     offset: offset * 4,
     format: `float32x${size}` as GPUVertexFormat
   }))
-  function pipeline(mode: BillboardMode | 'glow') {
+  function pipeline(mode: BillboardMode | 'glow', packed = false) {
     const blend = mode === 'add' || mode === 'blend' || mode === 'glow'
     const dstFactor = mode === 'add' ? 'one' : 'one-minus-src-alpha'
     return device.createRenderPipelineAsync({
@@ -57,7 +63,27 @@ async function compile(connection: Connection, samples: number) {
       vertex: {
         module,
         entryPoint: 'vertex',
-        buffers: [{ arrayStride: BILLBOARD_STRIDE * 4, stepMode: 'instance', attributes }]
+        buffers: packed
+          ? [
+              {
+                arrayStride: 36,
+                stepMode: 'instance',
+                attributes: [
+                  attributes[0]!,
+                  { ...attributes[2]!, offset: 12 },
+                  { ...attributes[3]!, offset: 20 }
+                ]
+              },
+              {
+                arrayStride: 0,
+                stepMode: 'instance',
+                attributes: [
+                  { ...attributes[1]!, offset: 0 },
+                  { ...attributes[4]!, offset: 16 }
+                ]
+              }
+            ]
+          : [{ arrayStride: BILLBOARD_STRIDE * 4, stepMode: 'instance', attributes }]
       },
       primitive: { topology: 'triangle-strip' },
       depthStencil: {
@@ -84,19 +110,17 @@ async function compile(connection: Connection, samples: number) {
       }
     })
   }
-  const [alpha, opaque, add, blend, glow] = await Promise.all([
-    pipeline('alpha'),
-    pipeline('opaque'),
-    pipeline('add'),
-    pipeline('blend'),
-    pipeline('glow')
-  ])
+  const pipelines = await Promise.all(
+    (['alpha', 'opaque', 'add', 'blend', 'glow'] as const).map(
+      async mode => [mode, await Promise.all([pipeline(mode), pipeline(mode, true)])] as const
+    )
+  )
   return {
     listeners: connection.listeners,
     device,
     format,
     layout,
-    pipelines: { alpha, opaque, add, blend, glow },
+    pipelines: Object.fromEntries(pipelines),
     sampler: device.createSampler()
   }
 }
@@ -160,12 +184,8 @@ export async function createBillboardSurface(
   ) {
     const texture = sprites.acquire(image)
     let disposed = false
-    const vertexBuffer = () =>
-      device.createBuffer({
-        size: capacity * BILLBOARD_STRIDE * 4,
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-      })
-    let vertices = vertexBuffer()
+    const packed = new SpriteStream()
+    let vertices: GPUBuffer | undefined
     const transform = device.createBuffer({
       size: 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
@@ -181,23 +201,29 @@ export async function createBillboardSurface(
     return {
       draw(matrix: Float32Array<ArrayBuffer>, stream: Float32Array<ArrayBuffer>, count: number) {
         if (!count) return
-        if (count > capacity) {
-          capacity = stream.length / BILLBOARD_STRIDE
-          vertices.destroy()
-          vertices = vertexBuffer()
+        const compact = packed.pack(stream, count)
+        const length = compact ? 9 * count + 8 : count * BILLBOARD_STRIDE
+        if (!vertices || vertices.size < length * 4) {
+          capacity = Math.max(capacity, count)
+          vertices?.destroy()
+          vertices = device.createBuffer({
+            size: 4 * (compact ? capacity * 9 + 8 : capacity * BILLBOARD_STRIDE),
+            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+          })
         }
         device.queue.writeBuffer(transform, 0, matrix)
-        device.queue.writeBuffer(vertices, 0, stream, 0, count * BILLBOARD_STRIDE)
-        pass.setPipeline(pipelines[mode])
+        device.queue.writeBuffer(vertices, 0, compact ? packed.data : stream, 0, length)
+        pass.setPipeline(pipelines[mode]![compact ? 1 : 0])
         pass.setBindGroup(0, bindings)
-        pass.setVertexBuffer(0, vertices)
+        pass.setVertexBuffer(0, vertices, compact ? 32 : 0)
+        if (compact) pass.setVertexBuffer(1, vertices, 0, 32)
         pass.draw(4, count)
       },
       dispose() {
         if (disposed) return
         disposed = true
         sprites.release(image)
-        vertices.destroy()
+        vertices?.destroy()
         transform.destroy()
       }
     }

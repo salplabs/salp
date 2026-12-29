@@ -83,3 +83,27 @@ export async function openBillboardSurface(
   const gl = await import('./gl')
   return gl.createGlSurface(width, height, onLost, background, canvas)
 }
+
+// Camera-facing, single-frame effects often share orientation and UVs.
+// Never quantize HDR tint, size or position. A varying lane cancels packing.
+export class SpriteStream {
+  data = new Float32Array(0)
+  pack(src: Float32Array, count: number) {
+    if (count < 32) return false
+    if (this.data.length < 9 * count + 8) this.data = new Float32Array(9 * (src.length / 17) + 8)
+    const out = this.data
+    for (let k = 0; k < 4; k++) {
+      out[k] = src[k + 3]!
+      out[k + 4] = src[k + 13]!
+    }
+    for (let i = 0, j = 8; i < count * 17; i += 17, j += 9) {
+      for (let k = 0; k < 4; k++)
+        if (src[i + 3 + k] !== out[k] || src[i + 13 + k] !== out[k + 4]) return false
+      out[j] = src[i]!
+      out[j + 1] = src[i + 1]!
+      out[j + 2] = src[i + 2]!
+      for (let k = 3; k < 9; k++) out[j + k] = src[i + k + 4]!
+    }
+    return true
+  }
+}
