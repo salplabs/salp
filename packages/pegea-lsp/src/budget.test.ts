@@ -76,3 +76,16 @@ it('uses one score array besides the supplied order and keeps ties stable when f
     if (query === 'ride') expect(list(matcher)).toEqual([0, 3, 2, 1])
   }
 })
+
+it('preserves preselection when the largest completion key exceeds 32 bits', () => {
+  // At this length an ordinary empty-query score would wrap to zero.
+  const length = 1 << 19
+  const names = new Array<string>(length).fill('item')
+  const order = new Int32Array(length)
+  for (let i = 0; i < length; i++) order[i] = i
+  const matcher = new Matcher(names, order, length - 1)
+  matcher.filter('')
+  expect(matcher.at(0)).toBe(length - 1)
+  expect(matcher.at(1)).toBe(0)
+  expect(matcher.at(length - 1)).toBe(length - 2)
+})
