@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { guides } from './extensions/guides'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { beforeAll, expect, it } from 'vite-plus/test'
@@ -87,6 +88,7 @@ function typicalTime(runs: number, run: (index: number) => void): number {
 function open(text: string) {
   const model = new EditorModel(new EditorDocument(text, json))
   const view = new EditorView(document.body, model, { wraps: true })
+  view.use(guides)
   view.setSurface(createSurface())
   view.flush()
   return { model, view }
@@ -186,4 +188,17 @@ it('needs little more memory than the text', () => {
   expect(size).toBeGreaterThan(0.5)
   expect(size).toBeLessThan(LARGEST_HEAP_MB)
   view.dispose()
+})
+
+it('keeps scratch storage proportional to typical mark and token counts', () => {
+  const { view, model } = open(MEGABYTE)
+  try {
+    expect(view.rows.all.length).toBeGreaterThan(10)
+    const bytes = view.rows.all.reduce((sum, row) => sum + row.painted.data.byteLength, 0)
+    expect(bytes / view.rows.all.length).toBeLessThanOrEqual(192)
+    expect(view['marks'].from.byteLength).toBeLessThanOrEqual(64)
+  } finally {
+    view.dispose()
+    model.dispose()
+  }
 })

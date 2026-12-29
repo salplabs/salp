@@ -9,7 +9,7 @@ import {
   type Text,
   type Update
 } from '@salpland/pegea'
-import { escapeForSearch, Search, type SearchQuery } from '@salpland/pegea/features'
+import { escapeForSearch, Search, type SearchQuery } from '@salpland/pegea/extensions/search'
 
 export type EditorPanelAction = {
   title: string
@@ -124,6 +124,7 @@ let lastId = 0
 
 /** The search, dialogs and messages of one editor. The IDE renders them. */
 export class EditorPanels {
+  private stopSearch?: () => void
   private search: Search | null = null
   /** Replaces in the background without a panel. */
   private replacing: Search | null = null
@@ -159,7 +160,7 @@ export class EditorPanels {
     this.unsubscribe()
     cancelAnimationFrame(this.frame)
     for (const timer of this.timers) clearTimeout(timer)
-    this.search?.dispose()
+    this.stopSearch?.()
     this.replacing?.dispose()
     this.replacing = null
     settle(this.dialog)
@@ -254,7 +255,8 @@ export class EditorPanels {
     }
     if (search) search.query = this.query
     else {
-      this.search = new Search(view)
+      const search = (this.search = new Search(view))
+      this.stopSearch = view.use(() => () => search.dispose())
       this.search.query = this.query
       this.search.onChange = this.refresh
     }
@@ -270,7 +272,8 @@ export class EditorPanels {
 
   closeSearch(): boolean {
     if (!this.search) return false
-    this.search.dispose()
+    this.stopSearch?.()
+    this.stopSearch = undefined
     this.search = null
     this.query = { ...this.query, inSelection: false }
     this.show()

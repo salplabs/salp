@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "./src/*/**",
+    "./demo/**",
+    "./bench/**"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./commands": "./src/commands.ts",
@@ -13,7 +18,8 @@
     "./lexer/test": "./src/lexer/test.ts",
     "./files": "./src/files/files.ts",
     "./features": "./src/features/index.ts",
-    "./diff": "./src/diff/index.ts",
+    "./extensions/diff": "./src/extensions/diff/index.ts",
+    "./extensions/*": "./src/extensions/*.ts",
     "./gpu": "./src/gpu/index.ts",
     "./bench": "./bench/chromium.mjs"
   },

@@ -36,7 +36,7 @@ const ROLES = new Map<string, TokenRole>([
 /** Asks for the colors of what is visible, and keeps those of what was. */
 export class SemanticColors {
   readonly colors = new MarkSet()
-  private readonly roles: Int32Array
+  private readonly roles: Uint8Array
   private readonly found = new MarkBuffer()
   private readonly refreshWindow: AfterPause<{ data: number[] } | null>
   private readonly hide: () => void
@@ -47,7 +47,7 @@ export class SemanticColors {
     connection: LspConnection,
     types: readonly string[]
   ) {
-    this.roles = Int32Array.from(types, type => TOKEN_ROLES.indexOf(ROLES.get(type) ?? 'plain'))
+    this.roles = Uint8Array.from(types, type => TOKEN_ROLES.indexOf(ROLES.get(type) ?? 'plain'))
     this.hide = view.showColors(this.colors)
     this.refreshWindow = new AfterPause(
       file,
@@ -79,7 +79,7 @@ export class SemanticColors {
     const { found, roles } = this
     found.clear()
     let line = 0
-    let start = text.lineStart(0)
+    let start = 0
     let end = text.lineEnd(0)
     let character = 0
     for (let at = 0; at + 4 < data.length; at += 5) {
@@ -87,7 +87,7 @@ export class SemanticColors {
       if (lines) {
         line += lines
         if (line >= text.lines) return
-        start = text.lineStart(line)
+        start = lines === 1 ? end + 1 : text.lineStart(line)
         end = text.lineEnd(line)
         character = 0
       }

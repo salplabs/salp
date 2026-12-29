@@ -1,8 +1,13 @@
-import type { Text } from '../text/text'
+import { CHUNK_SIZE, type Text } from '../text/text'
 
-export interface Change {
+/** Mapping positions needs only the length of the inserted text. */
+export interface ChangeRange {
   readonly from: number
   readonly to: number
+  readonly insert: Pick<Text, 'length'>
+}
+
+export interface Change extends ChangeRange {
   readonly insert: Text
 }
 
@@ -22,8 +27,19 @@ export function sortChanges(changes: Changes): Changes {
 
 export function applyChanges(text: Text, changes: Changes): Text {
   for (let index = changes.length - 1; index >= 0; index--) {
-    const { from, to, insert } = changes[index]!
-    text = text.replace(from, to, insert)
+    let { from, to, insert } = changes[index]!
+    // Limit both the gap copied per edit and the string built per batch.
+    // Large pastes keep their own trees. Reversed ranges go to replace for validation.
+    let tail = ''
+    while (index && tail.length < CHUNK_SIZE) {
+      const { from: start, to: end, insert: value } = changes[index - 1]!
+      if (from > to || start > end || Math.max(from - end, insert.length, value.length) > 64) break
+      tail = text.slice(end, from) + insert.toString() + tail
+      from = start
+      insert = value
+      index--
+    }
+    text = text.replace(from, to, tail ? text.create(insert.toString() + tail) : insert)
   }
   return text
 }
@@ -42,10 +58,24 @@ export function invertChanges(before: Text, changes: Changes): Changes {
  * Where a position ends up. At an insertion, `side` keeps it before (-1) or moves it after (1)
  * the new text.
  */
-export function mapPosition(position: number, changes: Changes, side: -1 | 1): number {
-  let shift = 0
+export function mapPosition(
+  position: number,
+  changes: readonly ChangeRange[],
+  side: -1 | 1
+): number {
+  return mapPositionFrom(position, changes, side, 0, 0)
+}
+
+/** Map from the first change still in range, with earlier changes already counted. */
+export function mapPositionFrom(
+  position: number,
+  changes: readonly ChangeRange[],
+  side: -1 | 1,
+  index: number,
+  shift: number
+): number {
   // Runs for every mark near an edit, too rarely for an iterator to be optimized away.
-  for (let index = 0; index < changes.length; index++) {
+  for (; index < changes.length; index++) {
     const { from, to, insert } = changes[index]!
     if (from > position || (from === position && to > from)) break
     if (to > position || (to === position && side < 0))
@@ -55,36 +85,12 @@ export function mapPosition(position: number, changes: Changes, side: -1 | 1): n
   return position + shift
 }
 
-/**
- * The change that turns a text into a string: everything between what both start and end with.
- * Whole chunks are compared at once, and only the two that differ character by character.
- */
+/** The one edit between a text and a string. */
 export function changesTo(text: Text, next: string): Changes {
-  const chunks = [...text.chunks()]
   const shorter = Math.min(text.length, next.length)
-  let start = 0
-  let index = 0
-  while (index < chunks.length && next.startsWith(chunks[index]!, start))
-    start += chunks[index++]!.length
+  let start = text.common(0, next, 0, shorter)
   if (start === text.length && start === next.length) return []
-  const first = chunks[index]
-  for (let at = 0; first && start < shorter && next[start] === first[at]; at++) start++
-
-  let end = 0
-  index = chunks.length - 1
-  while (
-    index >= 0 &&
-    chunks[index]!.length <= shorter - start - end &&
-    next.endsWith(chunks[index]!, next.length - end)
-  )
-    end += chunks[index--]!.length
-  const last = chunks[index]
-  for (
-    let at = 1;
-    last && end < shorter - start && next[next.length - 1 - end] === last.at(-at);
-    at++
-  )
-    end++
+  let end = text.common(text.length, next, next.length, shorter - start, true)
   // Characters that take two units are only replaced as a whole.
   if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
   if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--

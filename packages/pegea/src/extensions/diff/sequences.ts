@@ -1,3 +1,4 @@
+import { empty, grow } from '../../buffers'
 /** Numbers per hunk: what it replaces in the old sequence, and what with in the new one. */
 export const FIELDS = 4
 
@@ -19,10 +20,7 @@ export class Hunks {
       return
     }
     const at = length * FIELDS
-    if (at === data.length) {
-      this.data = new Int32Array(at * 2)
-      this.data.set(data)
-    }
+    if (at === data.length) this.data = grow(data)
     this.data[at] = oldFrom
     this.data[at + 1] = oldTo
     this.data[at + 2] = newFrom
@@ -36,11 +34,8 @@ export class Hunks {
     if (count <= 0) return
     const at = this.length * FIELDS
     this.length += count
-    if (this.length * FIELDS > this.data.length) {
-      const larger = new Int32Array(this.length * 2 * FIELDS)
-      larger.set(this.data)
-      this.data = larger
-    }
+    if (this.length * FIELDS > this.data.length)
+      this.data = grow(this.data, this.length * 2 * FIELDS)
     const own = this.data
     own.set(data.subarray(first * FIELDS, end * FIELDS), at)
     if (!shift) return
@@ -73,8 +68,7 @@ export class Hunks {
  * once, which is fast and reads well. What is between those is compared edit by edit.
  */
 export class SequenceDiff {
-  private readonly oldCount: Uint8Array
-  private readonly newCount: Uint8Array
+  private reached = empty
   private readonly oldIndex: Int32Array
 
   constructor(
@@ -86,8 +80,6 @@ export class SequenceDiff {
     private readonly oldStart = 0,
     private readonly newStart = 0
   ) {
-    this.oldCount = new Uint8Array(ids)
-    this.newCount = new Uint8Array(ids)
     this.oldIndex = new Int32Array(ids)
   }
 
@@ -104,9 +96,10 @@ export class SequenceDiff {
     if (oldFrom === oldTo && newFrom === newTo) return
     if (oldFrom === oldTo || newFrom === newTo) return this.add(oldFrom, oldTo, newFrom, newTo)
     const anchors = this.findAnchors(oldFrom, oldTo, newFrom, newTo)
+    if (!anchors) return this.add(oldFrom, oldTo, newFrom, newTo)
     if (!anchors.length) return this.search(oldFrom, oldTo, newFrom, newTo)
     for (const at of anchors) {
-      const oldAt = this.oldIndex[next[at]!]!
+      const oldAt = -this.oldIndex[next[at]!]! - 1
       // The one before may have taken in this one already.
       if (oldAt < oldFrom || at < newFrom) continue
       this.compare(oldFrom, oldAt, newFrom, at)
@@ -126,40 +119,53 @@ export class SequenceDiff {
     this.hunks.add(oldFrom + oldStart, oldTo + oldStart, newFrom + newStart, newTo + newStart)
   }
 
-  /** Elements that both sides have once, as far as their order is the same. Indices are new ones. */
-  private findAnchors(oldFrom: number, oldTo: number, newFrom: number, newTo: number): number[] {
-    const { old, next, oldCount, newCount, oldIndex } = this
+  /** Elements that both sides have once, as far as their order is the same. Returns new indices, or undefined if there is no match at all. */
+  private findAnchors(
+    oldFrom: number,
+    oldTo: number,
+    newFrom: number,
+    newTo: number
+  ): number[] | undefined {
+    const { old, next, oldIndex } = this
+    // Only IDs in next are looked up. A parent anchor is unique and outside both ranges.
+    for (let at = newFrom; at < newTo; at++) oldIndex[next[at]!] = 0
     for (let at = oldFrom; at < oldTo; at++) {
       const id = old[at]!
-      if (oldCount[id]! < 2) oldCount[id]!++
-      oldIndex[id] = at
+      // Zero is absent, a positive value is the one-based position, -1 repeats.
+      oldIndex[id] = oldIndex[id] ? -1 : at + 1
     }
-    for (let at = newFrom; at < newTo; at++) if (newCount[next[at]!]! < 2) newCount[next[at]!]!++
+    let shared = false
+    // Only a unique match on *both* sides survives as a negative position.
+    for (let at = newFrom; at < newTo; at++) {
+      const id = next[at]!
+      const position = oldIndex[id]!
+      if (position) shared = true
+      oldIndex[id] = position > 0 ? -position : 0
+    }
+    if (!shared) return
     /** By length of the longest increasing row: the last element of the one that ends lowest. */
     const ends: number[] = []
     const candidates: number[] = []
     const before: number[] = []
     for (let at = newFrom; at < newTo; at++) {
       const id = next[at]!
-      if (oldCount[id] !== 1 || newCount[id] !== 1) continue
+      if (oldIndex[id]! >= 0) continue
       const index = oldIndex[id]!
       let low = 0
       let high = ends.length
       while (low < high) {
         const middle = (low + high) >> 1
-        if (oldIndex[next[candidates[ends[middle]!]!]!]! < index) low = middle + 1
+        if (oldIndex[next[candidates[ends[middle]!]!]!]! > index) low = middle + 1
         else high = middle
       }
       before.push(low ? ends[low - 1]! : -1)
       ends[low] = candidates.length
       candidates.push(at)
     }
-    for (let at = oldFrom; at < oldTo; at++) oldCount[old[at]!] = 0
-    for (let at = newFrom; at < newTo; at++) newCount[next[at]!] = 0
-    const anchors: number[] = Array.from({ length: ends.length })
-    for (let at = ends.at(-1) ?? -1, index = ends.length - 1; at >= 0; at = before[at]!)
-      anchors[index--] = candidates[at]!
-    return anchors
+    // The tails are no longer needed. Reuse their slots for the chosen anchors.
+    for (let at = ends.at(-1)!, index = ends.length - 1; index >= 0; at = before[at]!)
+      ends[index--] = candidates[at]!
+    return ends
   }
 
   /** Finds the fewest edits, as described by Myers. */
@@ -167,59 +173,60 @@ export class SequenceDiff {
     const { old, next } = this
     const oldLength = oldTo - oldFrom
     const newLength = newTo - newFrom
-    const most = Math.min(MOST_EDITS, oldLength + newLength)
-    /** How far each diagonal gets, by number of edits. Row `d` starts at `d * d`. */
-    const reached = new Int32Array((most + 1) ** 2)
-    let edits = 0
-    let isDone = false
-    for (; edits <= most; edits++) {
-      const row = edits * edits + edits
-      const above = (edits - 1) * (edits - 1) + edits - 1
-      for (let diagonal = -edits; diagonal <= edits; diagonal += 2) {
-        let x = 0
-        if (edits) {
-          const isDown =
-            diagonal === -edits ||
-            (diagonal !== edits && reached[above + diagonal - 1]! < reached[above + diagonal + 1]!)
-          x = isDown ? reached[above + diagonal + 1]! : reached[above + diagonal - 1]! + 1
-        }
-        let y = x - diagonal
+    // Row d has d + 1 entries. Column k follows diagonal 2k - d.
+    // compare trimmed the common prefix, so row zero always stays at zero.
+    // Sibling searches overwrite all other rows before reading them.
+    let reached = this.reached
+    let row = 1
+    let edits = 1
+    search: for (; edits <= MOST_EDITS; edits++) {
+      // Start with rows 0–7, then roughly double the edit distance.
+      // At least one match exists, so n inputs need at most n - 2 edits
+      // and (n - 1) * n / 2 slots. Also bound growth by the edit limit
+      // when an earlier short range set an uneven starting capacity.
+      if (row + edits >= reached.length)
+        this.reached = reached = grow(
+          reached,
+          Math.min(
+            4 * reached.length || 36,
+            Math.min(oldLength + newLength, MOST_EDITS + 2) ** 2 / 2
+          )
+        )
+      for (let k = 0; k <= edits; k++) {
+        const above = row - edits + k
+        let x = down(reached, above, k, edits) ? reached[above]! : reached[above - 1]! + 1
+        let y = x - (2 * k - edits)
         while (x < oldLength && y < newLength && old[oldFrom + x] === next[newFrom + y]) {
           x++
           y++
         }
-        reached[row + diagonal] = x
-        if (x >= oldLength && y >= newLength) {
-          isDone = true
-          break
-        }
+        reached[row + k] = x
+        if (x >= oldLength && y >= newLength) break search
       }
-      if (isDone) break
+      row += edits + 1
     }
     // So different that a list of all edits would help nobody.
-    if (!isDone) return this.add(oldFrom, oldTo, newFrom, newTo)
+    if (edits > MOST_EDITS) return this.add(oldFrom, oldTo, newFrom, newTo)
     const steps: number[] = []
-    let x = oldLength
-    let y = newLength
+    let k = (oldLength - newLength + edits) / 2
     for (; edits > 0; edits--) {
-      const diagonal = x - y
-      const above = (edits - 1) * (edits - 1) + edits - 1
-      const isDown =
-        diagonal === -edits ||
-        (diagonal !== edits && reached[above + diagonal - 1]! < reached[above + diagonal + 1]!)
-      const before = isDown ? diagonal + 1 : diagonal - 1
-      const fromX = reached[above + before]!
-      const fromY = fromX - before
-      steps.push(fromX, isDown ? fromX : fromX + 1, fromY, isDown ? fromY + 1 : fromY)
-      x = fromX
-      y = fromY
-    }
-    for (let at = steps.length - FIELDS; at >= 0; at -= FIELDS)
-      this.add(
-        oldFrom + steps[at]!,
-        oldFrom + steps[at + 1]!,
-        newFrom + steps[at + 2]!,
-        newFrom + steps[at + 3]!
+      row -= edits
+      const isDown = down(reached, row + k, k, edits)
+      if (!isDown) k--
+      const x = reached[row + k]!
+      const y = x - (2 * k - edits + 1)
+      // Store fields backwards so popping restores both hunk and field order.
+      steps.push(
+        newFrom + y + Number(isDown),
+        newFrom + y,
+        oldFrom + x + Number(!isDown),
+        oldFrom + x
       )
+    }
+    while (steps.length) this.add(steps.pop()!, steps.pop()!, steps.pop()!, steps.pop()!)
   }
+}
+
+function down(reached: Int32Array, above: number, k: number, edits: number) {
+  return !k || (k !== edits && reached[above - 1]! < reached[above]!)
 }

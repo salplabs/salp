@@ -280,15 +280,18 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     view.dispose()
   })
 
-  it('composes where the text is now if the document changes elsewhere', () => {
+  it.each(['separate', 'batched'])('tracks composition across %s edits around it', mode => {
     const { view, change, compose, model, text } = open('"": 1', singleSelection(1))
     compose('compositionstart')
     compose('compositionupdate', 'k')
     change(1, 1, 'k', 'insertCompositionText')
-    const insert = (at: number, added: string) =>
-      model.document.edit({ changes: [{ from: at, to: at, insert: model.text.create(added) }] })
-    insert(0, 'xyz')
-    insert(text().length, '2')
+    const end = text().length
+    const changes = [
+      { from: 0, to: 0, insert: model.text.create('xyz') },
+      { from: end, to: end, insert: model.text.create('2') }
+    ]
+    if (mode === 'batched') model.document.edit({ changes })
+    else for (const change of changes.reverse()) model.document.edit({ changes: [change] })
     compose('compositionupdate', 'か')
     change(1, 2, 'か', 'insertCompositionText')
     expect(view.input.composed).toEqual({ from: 4, to: 5 })

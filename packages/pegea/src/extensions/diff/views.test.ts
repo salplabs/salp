@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeAll, expect, it, vi } from 'vite-plus/test'
-import { json } from '../language/json'
-import { singleSelection } from '../model/selection'
-import { createEditor, stubPage } from '../testPage'
-import { Text } from '../text/text'
+import { json } from '../../language/json'
+import { singleSelection } from '../../model/selection'
+import { createEditor, stubPage } from '../../testPage'
+import { Text } from '../../text/text'
 import { ChangeMarkers } from './changeMarkers'
 import { DiffView } from './diffView'
 import { LineChanges } from './lineChanges'
@@ -140,4 +140,46 @@ it('takes comments on lines', () => {
   diff.view.flush()
   expect(field()).toBeNull()
   diff.dispose()
+})
+
+it('edits the shared document and keeps its history across both comparisons', async () => {
+  vi.useFakeTimers()
+  const { view, model } = createEditor('a\nb\nc\nd')
+  const diff = new DiffView(document.body, 'a\nc\nd', model.document, { language: json })
+  try {
+    expect(diff.view.options.readOnly).toBe(false)
+    diff.sideBySide(true)
+    const left = diff.split!.left
+    expect(left.options.readOnly).toBe(true)
+    expect(left.layout.blocks.length).toBe(1)
+    expect(left.layout.height).toBe(diff.view.layout.height)
+    diff.view.model.edit({ changes: [{ from: 2, to: 3, insert: Text.of('new') }] })
+    expect(model.text.toString()).toBe('a\nnew\nc\nd')
+    diff.update('a\nc\nd', 'stale snapshot')
+    expect(model.text.toString()).toBe('a\nnew\nc\nd')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(left.layout.height).toBe(diff.view.layout.height)
+    diff.sideBySide(false)
+    model.undo()
+    expect(diff.view.model.text.toString()).toBe('a\nb\nc\nd')
+  } finally {
+    diff.dispose()
+    model.dispose()
+    view.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('restores the original wrapping choice when leaving a split comparison', () => {
+  for (const wraps of [false, true]) {
+    const diff = new DiffView(document.body, 'a', 'b', { language: json, wraps })
+    try {
+      diff.sideBySide(true)
+      expect(diff.view.options.wraps).toBe(false)
+      diff.sideBySide(false)
+      expect(diff.view.options.wraps).toBe(wraps)
+    } finally {
+      diff.dispose()
+    }
+  }
 })

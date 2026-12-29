@@ -1,6 +1,6 @@
 import { EditorDocument, Text } from '@salpland/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { changesFrom, LspConnection, LspDocuments, type LspError } from '.'
+import { changesFrom, Diagnostics, LspConnection, LspDocuments, type LspError } from '.'
 import { TestServer } from './testServer'
 
 beforeEach(() => void vi.useFakeTimers())
@@ -111,6 +111,84 @@ describe('LspDocuments', () => {
     })
   })
 
+  it('replays distant groups with different UTF-16 length changes as separate ranges', async () => {
+    const group = '😀x\n'.repeat(10)
+    const gap = '-'.repeat(4000)
+    const { server, document, documents, edit } = await open(group + gap + group)
+    const changes: [number, number, string][] = []
+    for (const base of [0, group.length + gap.length])
+      for (let i = 0; i < 10; i++) {
+        const from = base + i * 4 + 2
+        changes.push([from, from + 1, base ? '' : '🌱\n'])
+      }
+    edit(...changes)
+    documents.flush()
+    expect(server.last('textDocument/didChange').contentChanges).toHaveLength(2)
+    expect(server.texts.get('file:///a.json')).toBe(document.text.toString())
+  })
+
+  it.each([
+    // The last edit forces a wide span unless the whole batch qualifies as dense.
+    { count: 16, gap: 0, span: 4000, ranges: 16 },
+    { count: 17, gap: 0, span: 17 * 128 - 1, ranges: 1 },
+    { count: 17, gap: 0, span: 17 * 128, ranges: 2 },
+    { count: 17, gap: 12, span: 4000, ranges: 2 },
+    { count: 17, gap: 13, span: 4000, ranges: 17 },
+    { count: 17, gap: 249, span: 4001, ranges: 17 }
+  ])(
+    'replays $count edits across $span units with gaps of $gap',
+    async ({ count, gap, span, ranges }) => {
+      const source = '0123456789\n'.repeat(400).slice(0, span)
+      const { server, document, documents, edit } = await open(source)
+      const changes: [number, number, string][] = []
+      let expected = ''
+      let cursor = 0
+      for (let i = 0; i < count; i++) {
+        const from = i === count - 1 ? span - 1 : i * (gap + 1)
+        const insert = ['🌱\n', '', String(i)][i % 3]!
+        changes.push([from, from + 1, insert])
+        expected += source.slice(cursor, from) + insert
+        cursor = from + 1
+      }
+      edit(...changes)
+      documents.flush()
+      expect(server.last('textDocument/didChange').contentChanges).toHaveLength(ranges)
+      expect(server.texts.get('file:///a.json')).toBe(expected)
+      expect(document.text.toString()).toBe(expected)
+    }
+  )
+
+  it('keeps coincident edits and typing in order across pending batches', async () => {
+    const gap = '-'.repeat(4000)
+    const { server, document, documents, edit } = await open('x\n' + gap)
+    edit([0, 0, 'a'])
+    edit([1, 1, 'b'])
+    for (const [prefix, replaced] of [
+      ['😀', 'x'],
+      ['🌱', '😀']
+    ] as const) {
+      const end = document.text.length
+      const tail: [number, number, string][] = Array.from({ length: 14 }, (_, i) => [
+        end,
+        end,
+        String(i)
+      ])
+      edit([2, 2, prefix], [2, 2, '\n'], [2, 2 + replaced.length, 'X'], ...tail)
+    }
+    edit([2, 2, 'c'])
+    edit([3, 3, 'd'])
+    expect(server.methods()).not.toContain('textDocument/didChange')
+    documents.flush()
+    const sent = server.last('textDocument/didChange')
+    expect(sent.textDocument.version).toBe(6)
+    expect(sent.contentChanges).toHaveLength(6)
+    expect(sent.contentChanges[0].text).toBe('ab')
+    expect(sent.contentChanges[5].text).toBe('cd')
+    const expected = 'abcd🌱\nX\nX\n' + gap + '012345678910111213'.repeat(2)
+    expect(server.texts.get('file:///a.json')).toBe(expected)
+    expect(document.text.toString()).toBe(expected)
+  })
+
   it('keeps the server at the same text through random edits', async () => {
     const { server, document, edit } = await open('0123456789\n'.repeat(40))
     let seed = 7
@@ -142,8 +220,100 @@ describe('LspDocuments', () => {
     expect(opened.offsetAt(asked, { line: 1, character: 1 })).toBe(8)
     expect(opened.takeSent(1)!.text.toString()).toBe('new\none\ntwo')
     expect(opened.takeSent(0)).toBeNull()
-    for (let count = 0; count < 1025; count++) edit([0, 0, 'x'])
-    expect(opened.offsetAt(asked, { line: 0, character: 0 })).toBe(-1)
+  })
+
+  it('maps both sides through exactly 1024 edits after the sent text expires', async () => {
+    const { opened, documents, edit } = await open('one\ntwo')
+    const asked = opened.snapshot()
+    const position = { line: 1, character: 0 }
+    edit([0, 3, '😀'], [4, 4, 'x'.repeat(4096)])
+    const second = opened.snapshot()
+    for (let count = 1; count < 1024; count++) edit([0, 0, 'x'])
+    documents.flush()
+    opened.takeSent(undefined)
+    expect(opened.takeSent(asked.version)).toBeNull()
+    expect(opened.offsetAt(asked, position, -1)).toBe(1023 + 3)
+    expect(opened.offsetAt(asked, position, 1)).toBe(1023 + 3 + 4096)
+    edit([0, 0, 'x'])
+    expect(opened.offsetAt(asked, position)).toBe(-1)
+    expect(opened.offsetAt(second, position)).toBe(1024 + 3)
+  })
+
+  it('ignores diagnostics once even one edit of the required mapping has expired', async () => {
+    const { opened, documents, document } = await open('abc')
+    const diagnostics = new Diagnostics(documents)
+    const listener = vi.fn()
+    diagnostics.subscribe(listener)
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+    const report = { uri: opened.uri, version: 0, diagnostics: [{ range, message: 'b' }] }
+    const prepend = () => document.apply([{ from: 0, to: 0, insert: Text.of('x') }])
+    for (let i = 0; i < 1024; i++) prepend()
+    diagnostics.receive(report)
+    const problems = diagnostics.of(opened)
+    expect(problems.next(0, 1)).toMatchObject({ from: 1025, to: 1026 })
+    prepend()
+    diagnostics.receive(report)
+    diagnostics.receive({ ...report, version: undefined, diagnostics: [] })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(problems.next(0, 1)).toMatchObject({ from: 1026, to: 1027 })
+    documents.flush()
+    diagnostics.receive({ ...report, version: document.version, diagnostics: [] })
+    expect(problems.next(0, 1)).toBeNull()
+  })
+
+  it('maps diagnostics through reused slots that grow and shrink across full log rotations', async () => {
+    const { opened, documents, document } = await open('abc')
+    const diagnostics = new Diagnostics(documents)
+    const problems = diagnostics.of(opened)
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+    const report = (version: number, message: string) =>
+      diagnostics.receive({ uri: opened.uri, version, diagnostics: [{ range, message }] })
+    const replace = (from: number, to: number, text: string) => ({
+      from,
+      to,
+      insert: Text.of(text)
+    })
+    for (let i = 0; i < 1024; i++) document.apply([replace(0, 1, 'a')])
+    documents.flush()
+    const asked = opened.snapshot()
+    for (let i = 0; i < 1024; i++) {
+      const end = document.text.length
+      document.apply([replace(0, 0, '😀'), replace(end, end, '!')])
+    }
+    documents.flush()
+    report(asked.version, 'b')
+    expect(problems.next(0, 1)).toMatchObject({ from: 2049, to: 2050 })
+    expect(opened.offsetAt(asked, range.end)).toBe(2050)
+    const middle = opened.snapshot()
+    for (let i = 0; i < 1024; i++) document.apply([replace(0, 2, '')])
+    expect(opened.offsetAt(middle, { line: 0, character: 2050 })).toBe(2)
+    expect(problems.next(0, 1)).toMatchObject({ from: 1, to: 2 })
+    documents.flush()
+    report(document.version, 'current')
+    report(middle.version, 'late')
+    expect(problems.next(0, 1)?.diagnostic.message).toBe('current')
+  })
+
+  it('keeps eight sent texts and maps an outstanding request independently of acknowledgments', async () => {
+    const { opened, documents, edit } = await open('abc')
+    const asked = opened.snapshot()
+    for (let i = 1; i <= 9; i++) {
+      edit([0, 0, String(i)])
+      documents.flush()
+    }
+    expect(opened.takeSent(1)).toBeNull()
+    const oldest = opened.takeSent(2)!
+    expect(oldest.text.toString()).toBe('21abc')
+    expect(opened.takeSent(10)).toBeNull()
+    expect(opened.takeSent(8)!.text.toString()).toBe('87654321abc')
+    expect(opened.takeSent(7)).toBeNull()
+    edit([0, 0, 'pending'])
+    expect(opened.takeSent(undefined)!.text.toString()).toBe('987654321abc')
+    expect(opened.offsetAt(asked, { line: 0, character: 1 })).toBe(17)
+    documents.release(opened)
+    expect(opened.takeSent(undefined)).toBeNull()
+    expect(oldest.text.toString()).toBe('21abc')
+    expect(asked.text.toString()).toBe('abc')
   })
 
   it('keeps what was typed right behind the range of an edit', async () => {

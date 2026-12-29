@@ -1,5 +1,5 @@
-import type { Change, Changes } from '../model/changes'
-import type { Text } from '../text/text'
+import type { Change, Changes } from '../../model/changes'
+import type { Text } from '../../text/text'
 import { FIELDS, Hunks, SequenceDiff } from './sequences'
 
 /** Compares lines, in ranges of line numbers. Adds hunks of line numbers to `hunks`. */
@@ -20,15 +20,25 @@ export function compareLines(
   const newStart = next.lineStart(newFrom)
   const oldEnd = endOf(old, oldTo)
   const newEnd = endOf(next, newTo)
+  // The entire comparison on an ordinary key. Differing lengths alone
+  // establish the hunk, even for a single line several megabytes long.
+  if (oldTo - oldFrom === 1 && newTo - newFrom === 1 && oldEnd - oldStart !== newEnd - newStart)
+    return hunks.add(oldFrom, oldTo, newFrom, newTo)
   // Most of a file is the same as before, so that is skipped a chunk at a time.
-  const same = sameStart(old, oldStart, oldEnd, next, newStart, newEnd)
+  const same = old.common(oldStart, next, newStart, Math.min(oldEnd - oldStart, newEnd - newStart))
   let first = old.lineAt(oldStart + same)
   // A line that only one of them ends here is not the same.
   if (oldStart + same === oldEnd && newStart + same === newEnd) return
   const skipped = first - oldFrom
   first = newFrom + skipped
   oldFrom += skipped
-  const end = sameEnd(old, old.lineStart(oldFrom), oldEnd, next, next.lineStart(first), newEnd)
+  const end = old.common(
+    oldEnd,
+    next,
+    newEnd,
+    Math.min(oldEnd - old.lineStart(oldFrom), newEnd - next.lineStart(first)),
+    true
+  )
   const oldLast = old.lineAt(oldEnd - end)
   const newLast = next.lineAt(newEnd - end)
   // The line in which the end begins is only the same if all of it is.
@@ -37,7 +47,12 @@ export function compareLines(
   const kept = end ? Math.min(oldTo - oldLast, newTo - newLast) - Number(!isWhole) : 0
   const oldRest = Math.max(oldFrom, oldTo - kept)
   const newRest = Math.max(first, newTo - kept)
-  if (oldFrom === oldRest || first === newRest) return hunks.add(oldFrom, oldRest, first, newRest)
+  if (
+    oldFrom === oldRest ||
+    first === newRest ||
+    (oldRest - oldFrom === 1 && newRest - first === 1)
+  )
+    return hunks.add(oldFrom, oldRest, first, newRest)
 
   const names = new LineNames(oldRest - oldFrom + newRest - first)
   const oldIds = names.read(old, oldFrom, oldRest)
@@ -81,48 +96,6 @@ export function changeOf(text: Text, next: Text, data: Int32Array, at: number): 
 /** Where a range of lines ends, without the break behind the last one. */
 const endOf = (text: Text, line: number) => text.lineEnd(line - 1)
 
-const PIECE = 1 << 15
-
-/** Characters that two ranges have in common at their start. */
-function sameStart(
-  a: Text,
-  aFrom: number,
-  aTo: number,
-  b: Text,
-  bFrom: number,
-  bTo: number
-): number {
-  const most = Math.min(aTo - aFrom, bTo - bFrom)
-  for (let same = 0; same < most;) {
-    const size = Math.min(PIECE, most - same)
-    const left = a.slice(aFrom + same, aFrom + same + size)
-    const right = b.slice(bFrom + same, bFrom + same + size)
-    if (left !== right) {
-      let at = 0
-      while (left.charCodeAt(at) === right.charCodeAt(at)) at++
-      return same + at
-    }
-    same += size
-  }
-  return most
-}
-
-function sameEnd(a: Text, aFrom: number, aTo: number, b: Text, bFrom: number, bTo: number): number {
-  const most = Math.min(aTo - aFrom, bTo - bFrom)
-  for (let same = 0; same < most;) {
-    const size = Math.min(PIECE, most - same)
-    const left = a.slice(aTo - same - size, aTo - same)
-    const right = b.slice(bTo - same - size, bTo - same)
-    if (left !== right) {
-      let at = size
-      while (left.charCodeAt(at - 1) === right.charCodeAt(at - 1)) at--
-      return same + size - at
-    }
-    same += size
-  }
-  return most
-}
-
 /** Gives the same number to lines with the same text, in a table without any objects. */
 class LineNames {
   /** By slot: the number of the line there plus one, or 0. */
@@ -131,8 +104,6 @@ class LineNames {
   /** The first line of each number. */
   private readonly sources: string[] = []
   private readonly starts: Int32Array
-  private readonly lengths: Int32Array
-  private readonly sourceOf: Int32Array
   count = 0
 
   constructor(lines: number) {
@@ -141,8 +112,6 @@ class LineNames {
     this.slots = new Int32Array(size)
     this.hashes = new Int32Array(lines)
     this.starts = new Int32Array(lines)
-    this.lengths = new Int32Array(lines)
-    this.sourceOf = new Int32Array(lines)
   }
 
   read(text: Text, from: number, to: number): Int32Array {
@@ -162,24 +131,27 @@ class LineNames {
   }
 
   private name(source: string, sourceId: number, start: number, length: number, hash: number) {
-    const { slots, hashes, lengths, starts, sourceOf, sources } = this
+    const { slots, hashes, starts, sources } = this
     const mask = slots.length - 1
     let slot = Math.imul(hash ^ (hash >>> 15), 0x9e3779b1) >>> 0
     for (slot &= mask; slots[slot]; slot = (slot + 1) & mask) {
       const id = slots[slot]! - 1
+      if (hashes[id] !== hash) continue
+      const position = starts[id]!
+      const other = sources[position >>> 31]!
+      const at = position & 0x7fffffff
       if (
-        hashes[id] === hash &&
-        lengths[id] === length &&
-        isSame(sources[sourceOf[id]!]!, starts[id]!, source, start, length)
+        (at + length === other.length || other.charCodeAt(at + length) === 10) &&
+        isSame(other, at, source, start, length)
       )
         return id
     }
     const id = this.count++
     slots[slot] = id + 1
     hashes[id] = hash
-    lengths[id] = length
-    starts[id] = start
-    sourceOf[id] = sourceId
+    // Strings are shorter than 2^31. The high bit selects one of the
+    // two inputs. The following newline or end of input proves the length.
+    starts[id] = start | (sourceId << 31)
     return id
   }
 }

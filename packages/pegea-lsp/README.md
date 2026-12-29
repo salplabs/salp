@@ -31,3 +31,8 @@ The document color request stays independent because it has no range.
 For dense replies conversion examines at most 4,096 hints per window and 128 parts
 per label. Labels clear when a file crosses the four-million-unit server cutoff.
 Run `node bench/hints.mjs` to measure publication and retained heap in Chromium.
+
+Snippet choices appear as a native list. Tap a value or use Alt+Up/Down
+in the editor, then Tab to continue. Repeated stops change together.
+`TM_FILENAME` and `TM_FILENAME_BASE` come from the attached file URI.
+No snippet variable reads the clipboard.

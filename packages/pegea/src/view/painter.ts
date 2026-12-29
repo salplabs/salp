@@ -1,11 +1,4 @@
-import {
-  AFTER_LABEL,
-  PLAIN,
-  runEnd,
-  runRole,
-  TOKEN_ROLES,
-  type TokenRuns
-} from '../language/tokens'
+import { AFTER_LABEL, PLAIN, runEnd, runRole, TOKEN_ROLES, TokenRuns } from '../language/tokens'
 import { colorVariable } from './palette'
 import type { Row } from './row'
 
@@ -27,8 +20,28 @@ const ROLE_CLASSES = TOKEN_ROLES.map(role => `salp-code-${role}`)
 const ROLE_COLORS = TOKEN_ROLES.map((_, role) => `var(${colorVariable(role)})`)
 
 export const TOKEN_CSS = ROLE_CLASSES.map(
-  (name, role) => `.${name}{color:${ROLE_COLORS[role]!}}`
+  (name, role) =>
+    `.${name}{color:${ROLE_COLORS[role]!};font-style:var(--${name}-style,normal);font-weight:var(--${name}-weight,normal);letter-spacing:calc(var(--salp-code-cell,1ch) - 1ch)}`
 ).join('')
+
+/** Bits used by both painters. A glyph atlas only needs tables for the faces it sees. */
+export function readFaces(style: CSSStyleDeclaration, faces: Uint8Array): number {
+  let styled = 0
+  for (let i = 1; i < ROLE_CLASSES.length; i++) {
+    const name = '--' + ROLE_CLASSES[i]
+    const weight = style.getPropertyValue(name + '-weight').trim()
+    faces[i] =
+      Number(weight === 'bold' || weight === '700') |
+      (style.getPropertyValue(name + '-style').trim() === 'italic' ? 2 : 0)
+    if (faces[i]) styled |= 1 << i
+  }
+  return styled
+}
+
+function usesFace(mask: number, runs: TokenRuns) {
+  for (let i = 0; i < runs.length; i++) if (mask & (1 << runRole(runs.data[i]!))) return true
+  return false
+}
 
 /**
  * Writes rows to the DOM. A row whose characters are all equally wide stays a single text node, and
@@ -43,7 +56,10 @@ export class SpanPainter implements Painter {
   readonly inPage = true
 
   /** Touch devices show their own selection, which needs letters that have their color themselves. */
-  constructor(private readonly usesGradients: boolean) {}
+  constructor(
+    private readonly usesGradients: boolean,
+    private readonly fonts?: { styled: number }
+  ) {}
 
   paint(row: Row, runs: TokenRuns): void {
     runs.joinSpaces(row.text)
@@ -55,7 +71,10 @@ export class SpanPainter implements Painter {
     }
     const look = row.labels.length
       ? LABELED
-      : this.usesGradients && row.measurable && !row.hasTabs
+      : this.usesGradients &&
+          row.measurable &&
+          !row.hasTabs &&
+          (!this.fonts?.styled || !usesFace(this.fonts.styled, runs))
         ? GRADIENT
         : SPANS
     if (look !== row.look || look === LABELED) {
@@ -78,6 +97,11 @@ export class SpanPainter implements Painter {
   }
 }
 
+// Adjacent rows often differ only in the characters. Share the latest
+// gradient declaration without retaining a row, its text or resolved colors.
+const pattern = new TokenRuns()
+let gradient = ''
+
 function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs: TokenRuns): void {
   if (!painted.length) {
     element.textContent = text
@@ -90,10 +114,17 @@ function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs
   let isSame = painted.length === length && runRole(painted.data[last]!) === runRole(data[last]!)
   for (let index = 0; isSame && index < last; index++) isSame = painted.data[index] === data[index]
   if (isSame) return
-  let image = 'linear-gradient(90deg,'
-  for (let index = 0; index < last; index++)
-    image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
-  image += `${color} 0,${color} 0)`
+  let image = gradient
+  if (!pattern.equals(runs)) {
+    image = 'linear-gradient(90deg,'
+    for (let index = 0; index < last; index++)
+      image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
+    image += `${color} 0,${color} 0)`
+    if (length <= 64) {
+      gradient = image
+      pattern.copy(runs)
+    }
+  }
   // Identical inline declarations can share the browser's parsed style on new rows.
   if (!element.hasAttribute('style'))
     element.setAttribute('style', `margin: 0px; background-image: ${image};`)

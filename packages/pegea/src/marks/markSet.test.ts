@@ -52,6 +52,35 @@ it('moves, grows and drops marks with the text', () => {
   expect(find(plain, 0, 99)).toEqual([[2, 5, 1]])
 })
 
+it('maps touching edits across an emptied chunk without notifying listeners', () => {
+  for (const grows of [false, true]) {
+    const set = new MarkSet({ grows })
+    const marks = Array.from({ length: 256 }, (_, i): Mark => [i, Math.min(i + 1, 255), i])
+    marks.push([256, 256, 1], [256, 264, 2], [257, 259, 3], [260, 260, 4], [262, 262, 5])
+    setAll(set, marks)
+    const version = set.version
+    let calls = 0
+    set.listeners.push(() => calls++)
+    set.apply([
+      change(0, 0, 'a'),
+      change(0, 256, ''),
+      change(256, 256, 'bc'),
+      change(256, 256, 'd'),
+      change(259, 259, 'ef'),
+      change(259, 262, 'g')
+    ])
+    expect(find(set, 0, 20)).toEqual([
+      [4, 4, 1],
+      [4, 12, 2],
+      [5, grows ? 9 : 7, 3],
+      [10, 10, 5]
+    ])
+    expect(set.startOf(0)).toBe(1)
+    expect(set.version).toBe(version)
+    expect(calls).toBe(0)
+  }
+})
+
 it('equals mapping every mark on its own through random edits', () => {
   const next = random(3)
   for (const grows of [false, true]) {
@@ -137,4 +166,20 @@ it('equals replacing marks in a list, along with edits', () => {
     expect(countBefore(set, at)).toBe(expected.filter(mark => mark[0] < at).length)
     if (round % 20 === 0) expect(find(set, 0, length + 99)).toEqual(expected)
   }
+})
+
+it('gives empty and sparse overlays storage proportional to their contents', () => {
+  const buffer = new MarkBuffer()
+  expect(buffer.value.byteLength + buffer.from.byteLength + buffer.to.byteLength).toBe(0)
+  const marks = new MarkSet()
+  buffer.push(12, 14, 7)
+  marks.replace(0, 20, buffer)
+  expect(marks.marks.byteLength).toBe(12)
+  expect(find(marks, 0, 20)).toEqual([[12, 14, 7]])
+  const positions = Int32Array.from({ length: 600 }, (_, i) => i * 2)
+  marks.set(positions, positions, undefined, 511)
+  expect(find(marks, 1018, 1200)).toEqual([
+    [1018, 1018, 509],
+    [1020, 1020, 510]
+  ])
 })

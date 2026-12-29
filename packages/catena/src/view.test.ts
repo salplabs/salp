@@ -179,6 +179,34 @@ it('pans with one finger and zooms with two', () => {
   expect(view.scene.x + 550 / view.scene.scale).toBeCloseTo(middle)
 })
 
+it('zooms at the pointer with two fingers on a trackpad', () => {
+  const { view, send } = open()
+  const gesture = (type: string, scale: number) => {
+    const event = new MouseEvent(type, { clientX: 500, clientY: 300, cancelable: true })
+    view.element.dispatchEvent(Object.assign(event, { scale }))
+    // Or else the browser zooms the whole page.
+    expect(event.defaultPrevented).toBe(true)
+  }
+  const place = () => [500, 300].map((at, i) => view.scene[i ? 'y' : 'x'] + at / view.scene.scale)
+  const before = place()
+  gesture('gesturestart', 1)
+  gesture('gesturechange', 1.2)
+  gesture('gesturechange', 1.5)
+  expect(view.scene.scale).toBeCloseTo(1.5)
+  place().forEach((at, i) => expect(at).toBeCloseTo(before[i]!))
+  // The next one goes on from there.
+  gesture('gesturestart', 1)
+  gesture('gesturechange', 0.5)
+  expect(view.scene.scale).toBeCloseTo(0.75)
+  // Fingers on a screen send these events as well.
+  const touch = (pointerId: number) => ({ pointerId, pointerType: 'touch' })
+  send('pointerdown', 400, 400, touch(1))
+  send('pointerdown', 550, 400, touch(2))
+  const { scale } = view.scene
+  gesture('gesturechange', 2)
+  expect(view.scene.scale).toBe(scale)
+})
+
 it('lets go of a wire whose card disappears', () => {
   const { graph, view, card, calls, send } = open()
   const node = card(100, 100)
@@ -314,4 +342,43 @@ it('says where it is after the canvas was dragged, and undoes a rectangle with i
   view.cancel()
   expect(graph.hasFlag(node, SELECTED)).toBe(false)
   expect(selected).toHaveBeenCalled()
+})
+
+it('builds only visible DOM rows and restores changed labels after zooming in', () => {
+  const { view, card, graph } = open()
+  const node = card(0, 0)
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  const rows = () => view.element.querySelectorAll('.catena-card > div')
+  view.lookAt(0, 0, 0.1)
+  view.draw()
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]!.childElementCount).toBe(0)
+  graph.setRow(graph.firstRow[node]! + 1, graph.strings.id('updated'), 0, rowBits(0, OUT))
+  view.draw()
+  view.lookAt(0, 0, 1)
+  view.draw()
+  expect(rows()).toHaveLength(2)
+  expect(rows()[1]!.textContent).toBe('updated')
+})
+
+it('keeps the DOM camera aligned through fractional pans, zoom and layer boundaries', () => {
+  const { view, card } = open()
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  card(0, 0)
+  view.draw()
+  const world = view.element.querySelector<HTMLElement>('.catena-world')!
+  const layer = world.parentElement!
+  const start = world.style.transform
+  view.pan(30.25, 10.5)
+  view.draw()
+  expect(world.style.transform).toBe(start)
+  expect(layer.style.transform).toContain('translate(-30.25px, -10.5px)')
+  view.zoom(1.1, 200, 200)
+  view.draw()
+  expect(layer.style.transform).toContain('scale(1.1)')
+  view.pan(300, -230)
+  view.draw()
+  expect(layer.style.transform).toBe('')
+  const { x, y, scale } = view.scene
+  expect(world.style.transform).toBe(`translate(${-x * scale}px, ${-y * scale}px) scale(${scale})`)
 })

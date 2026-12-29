@@ -72,7 +72,7 @@ export class FileDiagnostics {
 
   /** @internal */
   set(text: Text, version: number, items: readonly lsp.Diagnostic[]): void {
-    if (!items.length && !this.marks.length) return
+    if (!items.length) return this.clear()
     this.items = items
     const count = items.length
     const from = new Int32Array(count)
@@ -94,6 +94,13 @@ export class FileDiagnostics {
     }
     this.marks.set(from, to, value)
     this.file.catchUp(version, this.marks)
+  }
+
+  /** @internal */
+  clear(): void {
+    // Mark listeners may read the previous diagnostics synchronously.
+    this.marks.clear()
+    if (this.items.length) this.items = []
   }
 
   /** @internal */
@@ -129,8 +136,8 @@ export class Diagnostics {
     const file = this.documents.get(uri)
     if (file) {
       const about = file.takeSent(version ?? undefined)
-      // The server examined a text from so long ago that it is going to examine a newer one.
-      if (!about) return
+      // A sent text can outlast its mapping when many edits share one flush.
+      if (!about || !file.canCatchUp(about.version)) return
       this.of(file).set(about.text, about.version, diagnostics)
     }
     for (const listener of this.listeners) listener(uri, diagnostics)
@@ -138,6 +145,6 @@ export class Diagnostics {
 
   /** Takes all problems away, once there is no server that could correct them. */
   clear(): void {
-    for (const file of this.documents.values()) this.files.get(file)?.marks.clear()
+    for (const file of this.documents.values()) this.files.get(file)?.clear()
   }
 }

@@ -2,6 +2,7 @@ import {
   FRAME,
   Graph,
   GraphView,
+  Minimap,
   heightOf,
   leftPin,
   NONE,
@@ -33,6 +34,9 @@ const GROUP = 2
 let graph: Graph
 let view: GraphView
 let cards: number[] = []
+let map: Minimap | undefined
+let expected = 0
+let moved = 0
 
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
@@ -93,6 +97,7 @@ const screenOf = (node: number): [number, number] => [
 let grabbed: [number, number] = [0, 0]
 const actions: Record<string, (frame: number) => void> = {
   work,
+  overview: frame => view.pan(frame % 10 < 5 ? 2 : -2, 0),
   pan: frame => view.pan(frame % 200 < 100 ? 7 : -7, frame % 200 < 100 ? 5 : -5),
   zoom: frame => view.zoom(frame % 60 < 30 ? 1.02 : 1 / 1.02, 700, 500),
   drag: frame =>
@@ -164,7 +169,16 @@ const bench = {
       const type = graph.pinType(rightPin(row))
       if (type) graph.connect(rightPin(row), leftPin(graph.firstRow[to]!), index % 4)
     }
-    view = new GraphView(graph, { legalTypes: () => 1 << TRIGGER, connect() {} })
+    view = new GraphView(graph, {
+      legalTypes: () => 1 << TRIGGER,
+      connect() {},
+      drawn() {
+        map?.update()
+      },
+      moved(_, count) {
+        moved = count
+      }
+    })
     view.setTheme(theme)
     element.append(view.element)
     if (usesGpu && !(await view.useGpu())) throw new Error('This browser has no WebGPU')
@@ -174,18 +188,67 @@ const bench = {
     view.lookAt(x, y, scale)
   },
   fit: () => view.fit(false, false),
+  // The original tall fixture reaches minimum zoom before all its frames fit. Keep it
+  // for the original limits and also measure an overview with every card on screen.
+  overview(): void {
+    const { frameCount, order, nodeCount, box } = graph
+    for (let i = 0; i < frameCount; i++) {
+      const frame = order[i]!
+      const x = -340 * (1 + Math.floor(i / 32))
+      const y = (i % 32) * 420
+      graph.moveNode(frame, x, y)
+      for (let child = 1; child <= 4; child++)
+        graph.moveNode(frame + child, x + 20, y + 50 + (child - 1) * 80)
+    }
+    let event = 0
+    for (let i = frameCount; i < nodeCount; i++) {
+      const card = order[i]!
+      if (graph.parent[card] !== NONE) continue
+      graph.moveNode(card, (event % 64) * 320, Math.floor(event++ / 64) * 220)
+    }
+    view.fit(false, false)
+    const { x, y, scale, width, height } = view.scene
+    for (let i = 0; i < nodeCount; i++) {
+      const at = order[i]! * 4
+      if (
+        box[at]! < x ||
+        box[at + 1]! < y ||
+        (box[at]! + box[at + 2]! - x) * scale > width - 10 ||
+        (box[at + 1]! + box[at + 3]! - y) * scale > height
+      )
+        throw new Error('Overview does not fit')
+    }
+    map = new Minimap(view, theme)
+    map.element.style.position = 'absolute'
+    map.element.style.inset = 'auto 10px 10px auto'
+    element.append(map.element)
+  },
   grab(count: number): void {
     const node = cards.find(card => {
       const [x, y] = screenOf(card)
       return x > 100 && y > 60 && x < 1000 && y < 800 && graph.parent[card] === NONE
     })!
-    for (const card of cards.slice(-count)) graph.setFlag(card, SELECTED, true)
+    expected = count
+    moved = 0
+    view.selectNone()
+    // Include the pressed card exactly once, even when it is among the last cards.
+    for (let at = cards.length - 1; count > 1; at--) {
+      const card = cards[at]!
+      if (card === node) continue
+      graph.setFlag(card, SELECTED, true)
+      count--
+    }
     graph.setFlag(node, SELECTED, true)
     grabbed = screenOf(node)
     pointer('pointermove', ...grabbed)
     pointer('pointerdown', ...grabbed)
   },
-  drop: () => void pointer('pointerup', ...grabbed),
+  drop(): void {
+    pointer('pointerup', ...grabbed)
+    if (expected && moved !== expected)
+      throw new Error(`Dragged ${moved} cards instead of ${expected}`)
+    expected = 0
+  },
   pull(): void {
     const node = cards.find(card => {
       const [x, y] = screenOf(card)
@@ -203,6 +266,18 @@ const bench = {
       await nextFrame()
     }
   },
+  // Count backing pixels separately from the JS heap. This excludes the minimap.
+  async checkOverview(): Promise<void> {
+    if (view.isGpu) return
+    const canvases = view.element.querySelectorAll('canvas')
+    if (view.scene.scale > 0.2 || !canvases[0]?.width) throw new Error('Expected a DOM overview')
+    if (canvases[1]?.width) throw new Error('Empty overlay still owns a bitmap')
+    view.lookAt(-760, -40, 1)
+    await nextFrame()
+    if (canvases[1]?.width !== canvases[0].width || canvases[1]?.height !== canvases[0].height)
+      throw new Error('Zooming back in did not restore the pin bitmap')
+  },
+  cardCount: () => cards.length,
   counts: () => ({
     nodes: graph.nodeCount,
     wires: graph.wireCount,
@@ -210,6 +285,8 @@ const bench = {
     isGpu: view.isGpu
   }),
   close(): void {
+    map?.dispose()
+    map = undefined
     view.dispose()
     cards = []
     // Whatever is still in memory now is a leak.

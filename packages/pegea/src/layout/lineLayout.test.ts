@@ -114,3 +114,25 @@ it('restores nested folds after resizing without saving wrap measurements', () =
   expect(layout.rowsOf(5)).toBe(1)
   expect(layout.hiddenBelow(21)).toBe(3)
 })
+
+it('reserves ten thousand fixed blocks without mounting any and changes only the missing row', () => {
+  const layout = new LineLayout(20, 30000)
+  const lines = Int32Array.from({ length: 10000 }, (_, i) => i * 3)
+  layout.fixedBlocks(0, 30000, lines, 18)
+  expect(layout.height).toBe(780000)
+  expect(layout['data'].byteLength).toBeLessThan(281000)
+  expect(layout.topOf(15000)).toBe(390018)
+  expect(layout.blocks).toHaveLength(0)
+  const before = layout.version
+  lines[5000] = 15001
+  layout.fixedBlocks(0, 30000, lines, 18)
+  expect(layout.version - before).toBe(2)
+  expect(layout.topOf(15000)).toBe(390000)
+  layout.setRows(15000, 3)
+  layout.fold(1, 15100)
+  expect(layout.isHidden(15001)).toBe(true)
+  layout.unfold(1)
+  expect(layout.topOf(15001)).toBe(390078)
+  layout.fixedBlocks(0, 30000, new Int32Array(), 0)
+  expect(layout.height).toBe(600040)
+})

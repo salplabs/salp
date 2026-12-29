@@ -1,7 +1,8 @@
-import { renderLine } from '../features/staticCode'
-import type { Language } from '../language/language'
-import type { Text } from '../text/text'
-import { installStyle } from '../view/style'
+import { part } from '../../view/element'
+import { renderLine } from '../../features/staticCode'
+import type { Language } from '../../language/language'
+import type { Text } from '../../text/text'
+import { installStyle } from '../../view/style'
 
 const CSS_TEXT = `
 :where(.salp-code){
@@ -66,15 +67,13 @@ export class RemovedLines {
     const end = Math.min(to, from + mostLines)
     let state = base.stateAt(base.lineStart(from))
     for (let line = from; line < end; line++) {
-      const row = document.createElement('div')
-      row.className = 'salp-code-removed-line'
+      const row = part('removed-line')
       state = renderLine(row, base.slice(base.lineStart(line), base.lineEnd(line)), language, state)
       this.rows.push(row)
       this.element.append(row)
     }
     if (end === to) return
-    const more = document.createElement('div')
-    more.className = 'salp-code-removed-more'
+    const more = part('removed-more')
     more.textContent = `${to - end} more removed lines`
     this.element.append(more)
   }
@@ -99,8 +98,7 @@ export class RemovedLines {
         lineEnd = base.lineEnd(from + row)
         line = base.slice(lineStart, lineEnd)
         shown = 0
-        marks = document.createElement('div')
-        marks.className = 'salp-code-removed-marks'
+        marks = part('removed-marks')
         marks.setAttribute('aria-hidden', 'true')
         rows[row]!.style.isolation = 'isolate'
         rows[row]!.append(marks)

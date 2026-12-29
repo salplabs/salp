@@ -311,6 +311,43 @@ it('puts problems where they are now, and gives them back to the server there', 
   expect(listener).toHaveBeenCalledWith(URI, diagnostics)
 })
 
+it('releases diagnostics on disconnect and on an empty report after edits removed the marks', async () => {
+  const { client, server, features, model } = await open('abc')
+  const problems = client.diagnostics.of(features.file)
+  const { marks } = problems
+  const listener = vi.fn()
+  client.diagnostics.subscribe(listener)
+  const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+  const method = 'textDocument/publishDiagnostics'
+  const report = { uri: URI, version: 0, diagnostics: [{ range, message: 'old' }] }
+  server.notify(method, report)
+  expect(marks.length).toBe(1)
+  const duringClear = vi.fn(() => problems.next(0, 1)?.diagnostic.message)
+  marks.listeners.push(duringClear)
+  client.disconnect()
+  marks.listeners.pop()
+  expect(duringClear).toHaveReturnedWith('old')
+  expect(marks.length).toBe(0)
+  // Queries alone cannot detect diagnostic objects retained without marks.
+  expect(problems).toMatchObject({ items: [] })
+  server.notify(method, report)
+  expect(listener).toHaveBeenCalledTimes(1)
+
+  const next = new TestServer()
+  await client.connect(next)
+  next.notify(method, { ...report, diagnostics: [{ range, message: 'new' }] })
+  expect(problems.next(0, 1)?.diagnostic.message).toBe('new')
+  model.edit({ changes: [{ from: 0, to: 3, insert: model.text.create('') }] })
+  client.documents.flush()
+  expect(marks.length).toBe(0)
+  const version = marks.version
+  next.notify(method, { uri: URI, version: 1, diagnostics: [] })
+  expect(problems).toMatchObject({ items: [] })
+  expect(marks.version).toBe(version)
+  expect(listener).toHaveBeenCalledTimes(3)
+  expect(listener).toHaveBeenLastCalledWith(URI, [])
+})
+
 it('colors what is visible, and moves the colors until there are new ones', async () => {
   const { server, model, view, features } = await open('one\n'.repeat(1000), {
     languageId: 'javascript',
@@ -547,7 +584,11 @@ it('keeps its rows while the browser scrolls beyond the ends', async () => {
 
 it('says a problem and its help once, and stays while the pointer comes to it', async () => {
   const quickFix = vi.fn()
-  const { features, server, view } = await open(`{ "a": 1 }${'\n'.repeat(99)}`, { quickFix })
+  const { features, server, view } = await open(`{ "a": 1 }${'\n'.repeat(99)}`, {
+    quickFix,
+    caret: 3,
+    capabilities: { codeActionProvider: true }
+  })
   const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
   server.notify('textDocument/publishDiagnostics', {
     uri: URI,
@@ -555,6 +596,11 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
       { range, message: 'Expected `,` here.', code: 'std/json/syntax', data: { help: 'Add `,`.' } }
     ]
   })
+  await vi.advanceTimersByTimeAsync(200)
+  server.answer('textDocument/codeAction', [
+    { title: 'Fix', kind: 'quickfix', command: { title: 'Fix', command: 'fix' } }
+  ])
+  await vi.advanceTimersByTimeAsync(1)
   const show = async () => {
     const isShown = features.hover.showAt(3)
     server.answer('textDocument/hover', null)
@@ -771,4 +817,111 @@ it('asks again for hints that there was no room for', async () => {
   expect(asked()).toBe(before)
   await scrollTo(1030)
   expect(asked()).toBe(before + 1)
+})
+
+it('cycles mirrored snippet choices and resolves only local filename variables', async () => {
+  const { model, features, press } = await open('')
+  features.snippets.insert(
+    [{ from: 0, to: 0 }],
+    '${1|foo,bar|} $1 $TM_FILENAME ${TM_FILENAME_BASE} $CLIPBOARD'
+  )
+  expect(model.text.toString()).toBe('foo foo a.json a ')
+  expect(press('ArrowDown', { altKey: true })).toBe(true)
+  expect(model.text.toString()).toBe('bar bar a.json a ')
+  expect(press('Tab')).toBe(true)
+  features.dispose()
+})
+
+it('mirrors a temporary name in a single notification, tracks the second caret and undoes both', async () => {
+  const { model, server, press } = await open('t.foo=1;return t.foo;', {
+    caret: 20,
+    linkedEditing: true,
+    capabilities: { linkedEditingRangeProvider: true }
+  })
+  const link = async () => {
+    await vi.advanceTimersByTimeAsync(200)
+    server.answer('textDocument/linkedEditingRange', {
+      ranges: [2, 17].map(character => ({
+        start: { line: 0, character },
+        end: { line: 0, character: character + 3 }
+      }))
+    })
+    await vi.advanceTimersByTimeAsync(1)
+  }
+  await link()
+  typeText(model, 'x')
+  expect(model.text.toString()).toBe('t.foox=1;return t.foox;')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(mainRange(model.selection).head).toBe(22)
+  expect(server.texts.get(URI)).toBe(model.text.toString())
+  expect(server.methods().filter(m => m === 'textDocument/didChange')).toHaveLength(1)
+  model.undo()
+  expect(model.text.toString()).toBe('t.foo=1;return t.foo;')
+  await link()
+  expect(press('Escape')).toBe(true)
+  typeText(model, 'y')
+  expect(model.text.toString()).toBe('t.foo=1;return t.fooy;')
+})
+
+it('keeps collapsed ranges when refreshing and cancels a stale highlight', async () => {
+  const { model, view, server } = await open('foo\na\nb\nc', {
+    caret: 1,
+    capabilities: { foldingRangeProvider: true, documentHighlightProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(190)
+  server.answer('textDocument/foldingRange', [{ startLine: 0, endLine: 2 }])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(view.foldableBelow(0)).toBe(2)
+  view.toggleFold(0)
+  const id = server.sent.find(m => m.method === 'textDocument/documentHighlight')!.id
+  model.select(singleSelection(2))
+  expect(server.last('$/cancelRequest')).toEqual({ id })
+  typeText(model, 'z')
+  await vi.advanceTimersByTimeAsync(460)
+  server.answer('textDocument/foldingRange', [])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(view.layout.hiddenBelow(0)).toBe(2)
+})
+
+it('offers no fix when a server returns disabled actions, refactors or empty edits', async () => {
+  const { features, server } = await open('a', {
+    caret: 0,
+    quickFix: vi.fn(),
+    capabilities: { codeActionProvider: true }
+  })
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+  server.notify('textDocument/publishDiagnostics', {
+    uri: URI,
+    diagnostics: [{ range, message: 'Oops' }]
+  })
+  await vi.advanceTimersByTimeAsync(200)
+  server.answer('textDocument/codeAction', [
+    {
+      title: 'Fix',
+      disabled: { reason: 'unavailable' },
+      command: { title: 'Fix', command: 'fix' }
+    },
+    { title: 'Refactor', kind: 'refactor', command: { title: 'Extract', command: 'extract' } },
+    { title: 'Empty', kind: 'quickfix', edit: { changes: { [URI]: [] } } }
+  ])
+  const shown = features.hover.showAt(0)
+  server.answer('textDocument/hover', null)
+  await shown
+  expect(document.querySelector('.salp-hover')!.textContent).not.toContain('Quick fix')
+})
+
+it('expands a selection then restores its direction and exact range', async () => {
+  const { features, model, server } = await open('abc d', {
+    capabilities: { selectionRangeProvider: true }
+  })
+  await vi.advanceTimersByTimeAsync(1)
+  model.select(singleSelection(2, 1))
+  const selected = features.local!.select(true)
+  server.answer('textDocument/selectionRange', [
+    { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } }
+  ])
+  await selected
+  expect(model.selection).toEqual(singleSelection(0, 3))
+  await features.local!.select(false)
+  expect(model.selection).toEqual(singleSelection(2, 1))
 })

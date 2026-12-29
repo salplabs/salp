@@ -24,7 +24,7 @@ interface LineBlock {
 /** Lines longer than this are not read to their end. */
 const LONGEST_PREFIX = 10_000
 
-function selectedBlocks({ text, selection }: EditorModel): LineBlock[] {
+export function selectedBlocks({ text, selection }: EditorModel): LineBlock[] {
   const blocks: LineBlock[] = []
   for (const range of selection.ranges) {
     const first = text.lineAt(rangeFrom(range))

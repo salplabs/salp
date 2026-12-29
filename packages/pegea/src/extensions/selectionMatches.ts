@@ -1,10 +1,10 @@
+import { selectedText } from './overviewSources'
 import type { MarkBuffer } from '../marks/markSet'
-import type { Update } from '../model/document'
 import { findText } from '../model/occurrences'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
 import type { EditorView } from '../view/editorView'
 import { defineColor, defineMark, markValue, paintOf } from '../view/palette'
-import { VisibleMarks } from './visibleMarks'
+import { VisibleMarks } from '../features/visibleMarks'
 
 const SAME = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('same-text')) }), 0)
 /** Longer selections are for something else than looking for the same text. */
@@ -18,15 +18,16 @@ export class SelectionMatches {
 
   constructor(private readonly view: EditorView) {
     this.shown = new VisibleMarks(view, (from, to, found) => this.find(from, to, found))
-    this.unsubscribe = view.model.subscribe(update => this.updated(update))
+    this.unsubscribe = view.model.subscribe(() => this.updated())
   }
 
   dispose(): void {
     this.unsubscribe()
+    selectedText.delete(this.view)
     this.shown.dispose()
   }
 
-  private updated({ changes }: Update): void {
+  private updated(): void {
     const { text, selection } = this.view.model
     const range = mainRange(selection)
     const from = rangeFrom(range)
@@ -34,8 +35,10 @@ export class SelectionMatches {
     const isWanted = selection.ranges.length === 1 && !isCaret(range) && to - from <= LONGEST
     let wanted = isWanted ? text.slice(from, to) : ''
     if (!wanted.trim() || wanted.includes('\n')) wanted = ''
-    if (wanted === this.wanted && (!wanted || !changes.length)) return
+    // Moving to an identical occurrence changes which match is excluded.
+    if (!wanted && !this.wanted) return
     this.wanted = wanted
+    selectedText.set(this.view, wanted)
     this.shown.refresh()
   }
 
@@ -44,9 +47,14 @@ export class SelectionMatches {
     if (!wanted) return
     const { text, selection } = this.view.model
     const selected = rangeFrom(mainRange(selection))
-    let at = findText(text, wanted, from, to)
-    for (; at >= 0; at = findText(text, wanted, at + wanted.length, to))
-      if (at !== selected && at + wanted.length <= text.length)
-        found.push(at, at + wanted.length, SAME)
+    findText(text, wanted, from, to, (anchor, head) => {
+      if (anchor !== selected) found.push(anchor, head, SAME)
+      return false
+    })
   }
+}
+
+export function selectionMatches(view: EditorView) {
+  const matches = new SelectionMatches(view)
+  return () => matches.dispose()
 }

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
+import { DomSurface } from './dom/domSurface'
+import { Scene, type Theme } from './scene'
 import { Graph } from './graph'
 import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
 import { GraphView } from './view'
@@ -71,4 +73,26 @@ it('draws with the DOM when the GPU has no room for another canvas', async () =>
   })
   expect(await view.useGpu()).toBe(false)
   expect(view.isGpu).toBe(false)
+})
+
+it('moves the canvas with a stationary camera change inside the same visible list', () => {
+  const clearRect = vi.fn()
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+    canvas: { width: 400, height: 400 },
+    setTransform: vi.fn(),
+    clearRect,
+    fillRect: vi.fn(),
+    createPattern: () => null
+  } as unknown as CanvasRenderingContext2D)
+  const scene = new Scene(new Graph())
+  scene.width = scene.height = 400
+  const surface = new DomSurface(scene.graph)
+  surface.resize(400, 400, 1)
+  surface.setTheme({} as Theme)
+  surface.draw(scene)
+  scene.x = 20
+  surface.draw(scene)
+  surface.draw(scene)
+  expect(clearRect).toHaveBeenCalledTimes(2)
+  surface.dispose()
 })

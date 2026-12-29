@@ -1,6 +1,6 @@
-import { grown } from '@salpland/columns'
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
+import { grown } from '../graph'
 
 const WIDTH = 1024
 const LARGEST_HEIGHT = 4096
@@ -21,12 +21,12 @@ export class Atlas {
   /** Glyphs up to this one are drawn. */
   ready = 1
   readonly height: number
-  private data = new Uint32Array(512 * PLACE)
-  private left = 0
-  private top = 0
-  private readonly context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
+  #data = new Int32Array(512 * PLACE)
+  #left = 0
+  #top = 0
+  readonly #context: CanvasRenderingContext2D
   readonly baseline: number
-  private weight = -1
+  #weight = -1
 
   /** `size` is the size of the font in device pixels. */
   constructor(
@@ -35,15 +35,11 @@ export class Atlas {
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
-    const canvas =
-      typeof OffscreenCanvas === 'undefined'
-        ? Object.assign(document.createElement('canvas'), { width: WIDTH, height: this.height })
-        : new OffscreenCanvas(WIDTH, this.height)
-    this.context = canvas.getContext('2d', { willReadFrequently: true }) as typeof this.context
-    this.context.fillStyle = '#fff'
+    this.#context = readback(WIDTH, this.height)
+    this.#context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
-    this.texture = this.createTexture(256)
-    this.places = this.createPlaces()
+    this.texture = this.#createTexture(this.height)
+    this.places = this.#createPlaces()
   }
 
   get isComplete(): boolean {
@@ -52,51 +48,61 @@ export class Atlas {
 
   /** Draws some of the missing glyphs, or all of them if the text could not be shown otherwise. */
   fill(all: boolean): void {
-    const { glyphs, context, height, device } = this
+    const { glyphs, height, device } = this
+    const context = this.#context
     const end = all ? glyphs.count : Math.min(glyphs.count, this.ready + PER_FRAME)
     if (this.ready === end) return
-    if (end * PLACE > this.data.length) {
-      this.data = grown(this.data, end * PLACE)
+    if (end * PLACE > this.#data.length) {
+      this.#data = grown(this.#data, end * PLACE)
       this.places.destroy()
-      this.places = this.createPlaces()
+      this.places = this.#createPlaces()
+      device.queue.writeBuffer(this.places, 0, this.#data, 0, this.ready * PLACE)
       this.revision++
     }
-    let start = this.left
+    let start = this.#left
     for (let glyph = this.ready; glyph < end; glyph++) {
       const width = Math.min(
         WIDTH,
         Math.ceil((glyphs.advances[glyph]! / FONT_SIZE) * this.size) + PADDING * 2 + 2
       )
-      if (this.left + width > WIDTH) {
-        this.send(start)
-        this.left = start = 0
-        this.top += height
+      if (this.#left + width > WIDTH) {
+        this.#send(start)
+        this.#left = start = 0
+        this.#top += height
       }
-      if (this.top + height > LARGEST_HEIGHT) break
+      if (this.#top + height > LARGEST_HEIGHT) break
       const weight = glyphs.weights[glyph]!
-      if (weight !== this.weight) {
+      if (weight !== this.#weight) {
         context.font = fontOf(glyphs.family, weight, this.size)
-        this.weight = weight
+        this.#weight = weight
       }
-      context.clearRect(this.left, 0, width, height)
-      context.fillText(glyphs.clusters[glyph]!, this.left + PADDING, this.baseline)
-      this.data[glyph * PLACE] = this.left | (this.top << 16)
-      this.data[glyph * PLACE + 1] = width | (height << 16)
-      this.left += width
+      context.clearRect(this.#left, 0, width, height)
+      context.fillText(glyphs.clusters[glyph]!, this.#left + PADDING, this.baseline)
+      this.#data[glyph * PLACE] = this.#left | (this.#top << 16)
+      this.#data[glyph * PLACE + 1] = width | (height << 16)
+      this.#left += width
     }
-    this.send(start)
-    device.queue.writeBuffer(this.places, 0, this.data)
+    this.#send(start)
+    device.queue.writeBuffer(
+      this.places,
+      this.ready * PLACE * 4,
+      this.#data,
+      this.ready * PLACE,
+      (end - this.ready) * PLACE
+    )
     this.ready = end
   }
 
-  private send(left: number): void {
-    const { device, height, top } = this
-    const width = this.left - left
+  #send(left: number): void {
+    const { device, height } = this
+    const top = this.#top
+    const width = this.#left - left
     if (!width) return
-    if (top + height > this.texture.height) this.enlarge(top + height)
-    const { data } = this.context.getImageData(left, 0, width, height)
+    if (top + height > this.texture.height) this.#enlarge(top + height)
+    const { data } = this.#context.getImageData(left, 0, width, height)
     // Only how much of a pixel is covered matters, and a quarter of the memory holds that.
-    const coverage = new Uint8Array(width * height)
+    // Compact into the pixels just read. Each source byte is ahead of its destination.
+    const coverage = new Uint8Array(data.buffer, data.byteOffset, width * height)
     for (let at = 0; at < coverage.length; at++) coverage[at] = data[at * 4 + 3]!
     device.queue.writeTexture(
       { texture: this.texture, origin: [left, top] },
@@ -106,9 +112,9 @@ export class Atlas {
     )
   }
 
-  private enlarge(height: number): void {
+  #enlarge(height: number): void {
     const { device, texture } = this
-    this.texture = this.createTexture(
+    this.texture = this.#createTexture(
       Math.min(LARGEST_HEIGHT, Math.max(height, texture.height * 2))
     )
     const encoder = device.createCommandEncoder()
@@ -118,7 +124,7 @@ export class Atlas {
     this.revision++
   }
 
-  private createTexture(height: number): GPUTexture {
+  #createTexture(height: number): GPUTexture {
     const { TEXTURE_BINDING, COPY_DST, COPY_SRC } = GPUTextureUsage
     return this.device.createTexture({
       size: [WIDTH, height],
@@ -127,9 +133,9 @@ export class Atlas {
     })
   }
 
-  private createPlaces(): GPUBuffer {
+  #createPlaces(): GPUBuffer {
     return this.device.createBuffer({
-      size: this.data.byteLength,
+      size: this.#data.byteLength,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     })
   }
@@ -138,4 +144,12 @@ export class Atlas {
     this.texture.destroy()
     this.places.destroy()
   }
+}
+
+/** A CPU canvas for pixels that will be read back and uploaded. */
+export function readback(width: number, height: number): CanvasRenderingContext2D {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return canvas.getContext('2d', { willReadFrequently: true })!
 }
