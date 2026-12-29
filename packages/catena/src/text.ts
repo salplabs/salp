@@ -1,4 +1,5 @@
 import { FONT_SIZE } from './scene'
+import { grown } from './slots'
 
 /** Letters that change with their neighbors, so a text can only be drawn as a whole. */
 const JOINED = /[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/
@@ -21,14 +22,11 @@ export class Glyphs {
   readonly weights = [0]
   private readonly ascii = new Int32Array(256)
   private readonly others = new Map<string, number>()
-  private readonly context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+  private readonly context: CanvasRenderingContext2D | null
   private segmenter: Intl.Segmenter | undefined
 
   constructor(readonly family: string) {
-    this.context =
-      typeof OffscreenCanvas === 'undefined'
-        ? document.createElement('canvas').getContext('2d')
-        : new OffscreenCanvas(1, 1).getContext('2d')
+    this.context = document.createElement('canvas').getContext('2d')
     // Some browsers round the widths of small text otherwise.
     if (this.context) this.context.textRendering = 'geometricPrecision'
   }
@@ -54,11 +52,7 @@ export class Glyphs {
     const glyph = this.clusters.length
     this.clusters.push(cluster)
     this.weights.push(weight)
-    if (glyph >= this.advances.length) {
-      const next = new Float32Array(this.advances.length * 2)
-      next.set(this.advances)
-      this.advances = next
-    }
+    if (glyph >= this.advances.length) this.advances = grown(this.advances, glyph + 1)
     let width = cluster.length * FONT_SIZE * 0.55
     if (this.context) {
       // System fonts are wider in small sizes, so a large text would tell a wrong width.

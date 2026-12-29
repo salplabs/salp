@@ -250,7 +250,6 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   result.color = color;
   result.half_ = half_;
   result.isDashed = isDashed;
-  result.ends = 0;
   return result;
 }
 @vertex fn wireVertex(
@@ -273,8 +272,7 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   var result = curve(index, start.at, end.at, scene.colors[${WIRES} + style] * strength, width,
     (scene.dashedWires >> style) & 1);
   if (isBusy && !isActive) {
-    let delta = pixel(end.at) - pixel(start.at);
-    result.ends = length(delta) + length(delta) * 0.1;
+    result.ends = length(pixel(end.at) - pixel(start.at)) * 1.1;
   }
   return result;
 }
@@ -288,8 +286,7 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   return curve(index, other, own, color, 2.5, 0);
 }
 @fragment fn wireColor(curve: Curve) -> @location(0) vec4f {
-  let dash = select(1.0, step(fract(curve.along / (10 * scene.density)), 0.6), curve.isDashed == 1);
-  var strength = dash;
+  var strength = select(1.0, step(fract(curve.along / (10 * scene.density)), 0.6), curve.isDashed == 1);
   if (curve.ends > 0) {
     let distance = min(curve.along, curve.ends - curve.along) / max(scene.scale, 0.001);
     strength *= 1 - smoothstep(16, 56, distance);

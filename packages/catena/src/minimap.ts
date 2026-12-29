@@ -1,4 +1,5 @@
 import { type Changes, FRAME, type Graph, HIDDEN, kindOf, SELECTED } from './graph'
+import { boundsOf } from './geometry'
 import type { Theme } from './scene'
 import type { GraphView } from './view'
 
@@ -91,21 +92,11 @@ export class Minimap {
     const { graph, context, canvas, theme } = this
     if (!context) return
     const { box, order, look, nodeCount } = graph
-    let left = Infinity
-    let top = Infinity
-    let right = -Infinity
-    let bottom = -Infinity
-    for (let at = 0; at < nodeCount; at++) {
-      const place = order[at]! * 4
-      left = Math.min(left, box[place]!)
-      top = Math.min(top, box[place + 1]!)
-      right = Math.max(right, box[place]! + box[place + 2]!)
-      bottom = Math.max(bottom, box[place + 1]! + box[place + 3]!)
-    }
+    const { left, top, right, bottom } = boundsOf(graph)
     const density = devicePixelRatio || 1
     canvas.width = this.width * density
     canvas.height = this.height * density
-    if (!nodeCount) return
+    if (left > right) return
     const scale = Math.min(
       (this.width - MARGIN * 2) / (right - left || 1),
       (this.height - MARGIN * 2) / (bottom - top || 1)

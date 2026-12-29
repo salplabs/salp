@@ -3,7 +3,6 @@ import {
   FRAME,
   FRAME_HEADER,
   type Graph,
-  HIDDEN,
   isRight,
   leftPin,
   NONE,
@@ -11,7 +10,7 @@ import {
   PIN_TYPES,
   SELECTED
 } from './graph'
-import { nodeAt, nodesIn, pinAt, rowAt, wireAt } from './geometry'
+import { boundsOf, nodeAt, nodesIn, pinAt, rowAt, wireAt } from './geometry'
 import { DomSurface } from './dom/domSurface'
 import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
 import { Scene, type Surface, type Theme } from './scene'
@@ -67,6 +66,12 @@ export interface Host {
   rested?(): void
   /** Runs after every frame, so it should do next to nothing. */
   drawn?(): void
+}
+
+/** What Safari and the Mac app send for two fingers on a trackpad, instead of a wheel with Ctrl. */
+interface TrackpadEvent extends MouseEvent {
+  /** How far apart the fingers are, compared to the start. */
+  readonly scale: number
 }
 
 const enum Gesture {
@@ -152,6 +157,8 @@ export class GraphView {
     element.addEventListener('pointercancel', this.onCancel)
     element.addEventListener('pointerleave', this.onLeave)
     element.addEventListener('wheel', this.onWheel, { passive: false })
+    element.addEventListener('gesturestart', this.onTrackpad)
+    element.addEventListener('gesturechange', this.onTrackpad)
     element.addEventListener('dblclick', this.onDoubleClick)
     element.addEventListener('contextmenu', this.onMenu)
     if (typeof ResizeObserver !== 'undefined') {
@@ -380,19 +387,7 @@ export class GraphView {
   /** Shows all nodes, or those that are selected. */
   fit(onlySelected = false, isGliding = true, smallest = 0): void {
     const { graph, scene } = this
-    let left = Infinity
-    let top = Infinity
-    let right = -Infinity
-    let bottom = -Infinity
-    for (let at = 0; at < graph.nodeCount; at++) {
-      const node = graph.order[at]!
-      if (graph.hasFlag(node, HIDDEN) || (onlySelected && !graph.hasFlag(node, SELECTED))) continue
-      const place = node * 4
-      left = Math.min(left, graph.box[place]!)
-      top = Math.min(top, graph.box[place + 1]!)
-      right = Math.max(right, graph.box[place]! + graph.box[place + 2]!)
-      bottom = Math.max(bottom, graph.box[place + 1]! + graph.box[place + 3]!)
-    }
+    const { left, top, right, bottom } = boundsOf(graph, onlySelected)
     if (left > right) return
     // The largest of three: ignoring the corner if nothing gets there, or staying left of or above it.
     const { width: cornerWidth, height: cornerHeight } = this.corner
@@ -515,14 +510,13 @@ export class GraphView {
   }
 
   private pinch(): void {
-    const { second, scene } = this
+    const { second } = this
     const spread = Math.hypot(second.x - this.pointerX, second.y - this.pointerY)
     const x = (second.x + this.pointerX) / 2
     const y = (second.y + this.pointerY) / 2
     if (this.spread) {
       this.zoom(spread / this.spread, this.startX, this.startY)
-      scene.x += (this.startX - x) / scene.scale
-      scene.y += (this.startY - y) / scene.scale
+      this.pan(this.startX - x, this.startY - y)
     }
     this.spread = spread
     this.startX = x
@@ -660,11 +654,29 @@ export class GraphView {
     event.preventDefault()
     const unit = event.deltaMode ? 16 : 1
     if (event.ctrlKey || event.metaKey) {
-      const rect = this.element.getBoundingClientRect()
       const step = Math.min(Math.max(event.deltaY * unit, -60), 60)
-      this.zoom(Math.exp(-step * 0.01), event.clientX - rect.left, event.clientY - rect.top)
+      this.zoomAt(event, Math.exp(-step * 0.01))
     } else if (event.shiftKey && !event.deltaX) this.pan(event.deltaY * unit, 0)
     else this.pan(event.deltaX * unit, event.deltaY * unit)
+  }
+
+  /**
+   * Safari has events of its own for two fingers on a trackpad, and so has the desktop app on a Mac.
+   * All others send a wheel with the Ctrl key.
+   */
+  private readonly onTrackpad = (event: Event): void => {
+    event.preventDefault()
+    const { type, scale } = event as TrackpadEvent
+    // On a phone, the same events come along with the fingers, which zoom already.
+    if (this.gesture === Gesture.Pinch) return
+    if (type === 'gesturechange') this.zoomAt(event as TrackpadEvent, scale / this.spread)
+    this.spread = scale
+  }
+
+  private zoomAt(event: MouseEvent, factor: number): void {
+    this.findBounds()
+    this.follow(event)
+    this.zoom(factor, this.pointerX, this.pointerY)
   }
 
   private readonly onDoubleClick = (event: MouseEvent): void => {

@@ -1,5 +1,6 @@
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
+import { grown } from '../slots'
 
 const WIDTH = 1024
 const LARGEST_HEIGHT = 4096
@@ -23,7 +24,7 @@ export class Atlas {
   private data = new Uint32Array(512 * PLACE)
   private left = 0
   private top = 0
-  private readonly context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
+  private readonly context: OffscreenCanvasRenderingContext2D
   private readonly baseline: number
   private weight = -1
 
@@ -34,11 +35,8 @@ export class Atlas {
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
-    const canvas =
-      typeof OffscreenCanvas === 'undefined'
-        ? Object.assign(document.createElement('canvas'), { width: WIDTH, height: this.height })
-        : new OffscreenCanvas(WIDTH, this.height)
-    this.context = canvas.getContext('2d', { willReadFrequently: true }) as typeof this.context
+    const canvas = new OffscreenCanvas(WIDTH, this.height)
+    this.context = canvas.getContext('2d', { willReadFrequently: true })!
     this.context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.createTexture(256)
@@ -60,9 +58,7 @@ export class Atlas {
     const end = all ? glyphs.count : Math.min(glyphs.count, this.ready + PER_FRAME)
     if (this.ready === end) return
     if (end * PLACE > this.data.length) {
-      const data = new Uint32Array(Math.max(end * PLACE, this.data.length * 2))
-      data.set(this.data)
-      this.data = data
+      this.data = grown(this.data, end * PLACE)
       this.places.destroy()
       this.places = this.createPlaces()
       this.revision++

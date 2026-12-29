@@ -179,6 +179,34 @@ it('pans with one finger and zooms with two', () => {
   expect(view.scene.x + 550 / view.scene.scale).toBeCloseTo(middle)
 })
 
+it('zooms at the pointer with two fingers on a trackpad', () => {
+  const { view, send } = open()
+  const gesture = (type: string, scale: number) => {
+    const event = new MouseEvent(type, { clientX: 500, clientY: 300, cancelable: true })
+    view.element.dispatchEvent(Object.assign(event, { scale }))
+    // Or else the browser zooms the whole page.
+    expect(event.defaultPrevented).toBe(true)
+  }
+  const place = () => [500, 300].map((at, i) => view.scene[i ? 'y' : 'x'] + at / view.scene.scale)
+  const before = place()
+  gesture('gesturestart', 1)
+  gesture('gesturechange', 1.2)
+  gesture('gesturechange', 1.5)
+  expect(view.scene.scale).toBeCloseTo(1.5)
+  place().forEach((at, i) => expect(at).toBeCloseTo(before[i]!))
+  // The next one goes on from there.
+  gesture('gesturestart', 1)
+  gesture('gesturechange', 0.5)
+  expect(view.scene.scale).toBeCloseTo(0.75)
+  // Fingers on a screen send these events as well.
+  const touch = (pointerId: number) => ({ pointerId, pointerType: 'touch' })
+  send('pointerdown', 400, 400, touch(1))
+  send('pointerdown', 550, 400, touch(2))
+  const { scale } = view.scene
+  gesture('gesturechange', 2)
+  expect(view.scene.scale).toBe(scale)
+})
+
 it('lets go of a wire whose card disappears', () => {
   const { graph, view, card, calls, send } = open()
   const node = card(100, 100)
