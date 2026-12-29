@@ -66,7 +66,7 @@ it('uses one score array besides the supplied order and keeps ties stable when f
     (n, v) => n + (ArrayBuffer.isView(v) && v !== order ? v.byteLength : 0),
     0
   )
-  expect(bytes).toBeLessThanOrEqual(8 * names.length)
+  expect(bytes).toBeLessThanOrEqual(4 * names.length)
   for (const query of ['', 'r', 'ri', 'ride', 'ride', 'ridex', 'b', 'R', '']) {
     matcher.filter(query)
     const fresh = new Matcher(names, order, 0)

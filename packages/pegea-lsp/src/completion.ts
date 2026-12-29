@@ -235,11 +235,14 @@ export class Completion {
     const at = this.file.offsetAt(about, positionOf(text, start), -1)
     if (at < 0) return this.close()
     this.from = at
-    const texts = items.map(item => item.sortText ?? item.label)
-    // Sorting numbers makes no object for each item, and servers often send them in order.
-    const order = Int32Array.from(texts, (_, index) => index).sort((a, b) =>
-      texts[a]! < texts[b]! ? -1 : texts[a]! > texts[b]! ? 1 : a - b
-    )
+    const key = (i: number) => items[i]!.sortText ?? items[i]!.label
+    const order = new Int32Array(items.length)
+    let sorted = true
+    for (let i = 0; i < items.length; i++) {
+      order[i] = i
+      if (sorted && i && key(i - 1) > key(i)) sorted = false
+    }
+    if (!sorted) order.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a - b))
     this.list = {
       items,
       defaults,
@@ -275,11 +278,15 @@ export class Completion {
     this.selected()
   }
 
-  private hide(): void {
+  private hideDetails(): void {
     clearTimeout(this.detailsTimer)
     this.detailsCall?.cancel()
     this.detailsCall = null
     this.details.hide()
+  }
+
+  private hide(): void {
+    this.hideDetails()
     if (!this.isShown) return
     this.popup.hide()
     this.view.textbox.removeAttribute('aria-controls')
@@ -303,10 +310,7 @@ export class Completion {
 
   private readonly selected = (): void => {
     this.view.textbox.setAttribute('aria-activedescendant', this.rows.selectedId)
-    clearTimeout(this.detailsTimer)
-    this.detailsCall?.cancel()
-    this.detailsCall = null
-    this.details.hide()
+    this.hideDetails()
     if (this.options.renderMarkup)
       this.detailsTimer = setTimeout(() => void this.showDetails(), DELAY_BEFORE_DETAILS)
   }
@@ -348,7 +352,7 @@ export class Completion {
     const { model } = view
     const { head } = mainRange(model.selection)
     const range = rangeOfItem(item, defaults)
-    const start = range ? file.offsetAt(about, range.start, -1) : wordStart(view, typedFrom)
+    const start = range ? file.offsetAt(about, range.start, -1) : wordStart(model.text, typedFrom)
     const end = range ? file.offsetAt(about, range.end, 1) : head
     const from = start < 0 ? typedFrom : Math.min(start, head)
     const to = Math.max(end, head)
@@ -397,10 +401,10 @@ function rangeOfItem(
   return range && ('replace' in range ? range.replace : range)
 }
 
-function wordStart(view: EditorView, position: number): number {
-  const { anchor, head } = wordAt(view.model.text, position)
+function wordStart(text: Snapshot['text'], position: number): number {
+  const { anchor, head } = wordAt(text, position)
   const start = Math.min(anchor, head)
-  return /^[\p{L}\p{N}_]/u.test(view.model.text.slice(start, start + 1)) ? start : position
+  return /^[\p{L}\p{N}_]/u.test(text.slice(start, start + 1)) ? start : position
 }
 
 /**
@@ -416,19 +420,23 @@ function namesOf(
   position: number
 ): { start: number; names: string[] } {
   const names = items.map(item => item.filterText ?? item.label)
-  const { anchor, head } = wordAt(text, position)
-  const wordFrom = Math.min(anchor, head)
-  const isWord = /^[\p{L}\p{N}_]/u.test(text.slice(wordFrom, wordFrom + 1))
+  const wordFrom = wordStart(text, position)
+  let previous: lsp.Position | undefined
+  let offset = wordFrom
   const startOf = (item: lsp.CompletionItem) => {
-    const range = rangeOfItem(item, defaults)
-    return range ? Math.min(position, offsetOf(text, range.start)) : isWord ? wordFrom : position
+    const start = rangeOfItem(item, defaults)?.start
+    if (!start) return wordFrom
+    if (previous?.line !== start.line || previous.character !== start.character) {
+      previous = start
+      offset = Math.min(position, offsetOf(text, start))
+    }
+    return offset
   }
   let earliest = position
   let latest = 0
   // Nearly all items have the same range, often even the same object.
-  const starts = new Int32Array(items.length)
   for (let index = 0; index < items.length; index++) {
-    const start = (starts[index] = startOf(items[index]!))
+    const start = startOf(items[index]!)
     if (start < earliest) earliest = start
     if (start > latest) latest = start
   }
@@ -437,7 +445,7 @@ function namesOf(
   const shorter: string[] = []
   for (let index = 0; index < names.length; index++) {
     const name = names[index]!
-    const start = starts[index]!
+    const start = startOf(items[index]!)
     const rest = start < latest ? textAfter(name, skipped.slice(start - earliest)) : name
     if (rest === null) return { start: earliest, names }
     shorter.push(rest)

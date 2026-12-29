@@ -110,7 +110,7 @@ export function matchOffsets(name: string, typed: string): number[] {
 export class Matcher {
   count = 0
   private readonly lower: string[]
-  private readonly keys: Float64Array
+  private readonly keys: Uint32Array | Float64Array
   private typed?: string
 
   constructor(
@@ -119,7 +119,9 @@ export class Matcher {
     private readonly preselected = -1
   ) {
     this.lower = names.map(name => name.toLowerCase())
-    this.keys = new Float64Array(names.length)
+    // The largest key is 8192 * length + length - 1. Preserve exact
+    // server order even for lists beyond the 32-bit packing limit.
+    this.keys = new (names.length <= 0x100000000 / 8193 ? Uint32Array : Float64Array)(names.length)
   }
 
   /** Only decode the entries that the popup actually shows. */
