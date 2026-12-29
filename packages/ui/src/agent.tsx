@@ -8,6 +8,7 @@ import { ResizeHandle } from './resize-handle'
 import { useMorphFit } from './morph/surface'
 import { MorphDockPill } from './morph/dock-pill'
 import { classes } from './classes'
+import { applyRest, ownProps } from './rest'
 
 export type AgentPillProps = Omit<
   JSX.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -409,22 +410,22 @@ export type AgentToolRowProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'childr
   children?: JSX.Element
 }
 
+const TOOL_ROW_PROPS = ownProps(
+  'label',
+  'icon',
+  'tone',
+  'busy',
+  'open',
+  'defaultOpen',
+  'onOpenChange',
+  'expandable',
+  'meta',
+  'children',
+  'class'
+)
+
 /** Compact expandable tool/outcome row used by transcript work. */
 export function AgentToolRow(props: AgentToolRowProps) {
-  const rest = omit(
-    props,
-    'label',
-    'icon',
-    'tone',
-    'busy',
-    'open',
-    'defaultOpen',
-    'onOpenChange',
-    'expandable',
-    'meta',
-    'children',
-    'class'
-  )
   const [localOpen, setLocalOpen] = createSignal(props.defaultOpen ?? false)
   const open = () => props.open ?? localOpen()
   const detail = children(() => props.children)
@@ -453,9 +454,8 @@ export function AgentToolRow(props: AgentToolRowProps) {
     if (props.open === undefined) setLocalOpen(next)
     props.onOpenChange?.(next)
   }
-  return (
+  const element = (
     <div
-      {...rest}
       class={classes(s.tool, props.class)}
       data-state={open() ? 'open' : 'closed'}
       data-tone={tone()}
@@ -480,6 +480,8 @@ export function AgentToolRow(props: AgentToolRowProps) {
       </Show>
     </div>
   )
+  applyRest(element as HTMLDivElement, props, TOOL_ROW_PROPS)
+  return element
 }
 
 export type AgentToolPathProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
@@ -534,14 +536,13 @@ export function AgentContextChip(props: AgentContextChipProps) {
 
 export type AgentContextRowProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'>
 
+const CONTEXT_ROW_PROPS = ownProps('class', 'children')
+
 /** Wrap context chips so they wrap consistently. */
 export function AgentContextRow(props: AgentContextRowProps) {
-  const rest = omit(props, 'class', 'children')
-  return (
-    <div {...rest} class={classes(s.chipRow, props.class)}>
-      {props.children}
-    </div>
-  )
+  const element = <div class={classes(s.chipRow, props.class)}>{props.children}</div>
+  applyRest(element as HTMLDivElement, props, CONTEXT_ROW_PROPS)
+  return element
 }
 
 export type AgentWelcomeProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title' | 'children'> & {

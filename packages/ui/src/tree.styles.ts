@@ -7,7 +7,7 @@ export const treeStyles = {
     'salp-panel-list-row group/tree-row group/sidebar-row relative mx-1.5 flex h-full min-w-0 cursor-pointer select-none items-center gap-3 rounded-md px-3 text-ui text-[var(--salp-text)] transition-[background-color,color,box-shadow] duration-100 motion-reduce:transition-none group-data-[moved]/tree-item:transition-none hover:bg-[var(--salp-state-hover)] data-[selected]:bg-[var(--salp-state-selected)] data-[selected]:text-[var(--salp-state-text)] data-[selected]:shadow-[var(--salp-shadow-raised)] data-[selected]:hover:bg-[var(--salp-state-selected-hover)] group-focus-visible/tree-item:bg-[var(--salp-state-focus)] group-focus-visible/tree-item:shadow-[var(--salp-shadow-raised)] data-[dimmed]:opacity-55 data-[disabled]:cursor-default data-[disabled]:opacity-45',
   panelContent: 'salp-panel-list-content flex min-w-0 flex-1 items-center',
   indent:
-    'salp-tree-indent h-full shrink-0 opacity-25 [background-image:linear-gradient(to_right,var(--salp-divider-color)_1px,transparent_1px)] [background-repeat:repeat-x]',
+    'salp-tree-indent h-full shrink-0 [background-image:linear-gradient(to_right,color-mix(in_srgb,var(--salp-divider-color)_25%,transparent)_1px,transparent_1px)] [background-repeat:repeat-x]',
   indicator:
     'salp-tree-indicator group/twistie flex size-4 shrink-0 items-center justify-center text-[var(--salp-text-muted)] data-[state=hidden]:hidden',
   twistie:

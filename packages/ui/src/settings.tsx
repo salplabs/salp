@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { Icon, Mark } from './primitives'
 import { ToolbarButton } from './toolbar'
 import { classes } from './classes'
+import { applyRest, ownProps } from './rest'
 
 /** Splits text into plain and matched parts for every whitespace-separated query term. */
 export function highlightParts(
@@ -205,32 +206,32 @@ const LABEL_DENSITY = {
   nested: 'truncate text-xs text-[var(--salp-text-muted)]'
 }
 
+const SETTING_ROW_PROPS = ownProps(
+  'label',
+  'description',
+  'controlId',
+  'query',
+  'modified',
+  'modifiedLabel',
+  'onReset',
+  'resetLabel',
+  'resetTooltip',
+  'resetIcon',
+  'breadcrumb',
+  'badge',
+  'error',
+  'footer',
+  'layout',
+  'density',
+  'highlighted',
+  'disabled',
+  'class',
+  'children'
+)
+
 /** One preference or value: explanation on the start side, its control on the end side. */
 export function SettingRow(props: SettingRowProps) {
   const id = createUniqueId()
-  const rest = omit(
-    props,
-    'label',
-    'description',
-    'controlId',
-    'query',
-    'modified',
-    'modifiedLabel',
-    'onReset',
-    'resetLabel',
-    'resetTooltip',
-    'resetIcon',
-    'breadcrumb',
-    'badge',
-    'error',
-    'footer',
-    'layout',
-    'density',
-    'highlighted',
-    'disabled',
-    'class',
-    'children'
-  )
   const control = children(() => props.children)
   const breadcrumb = children(() => props.breadcrumb)
   const badge = children(() => props.badge)
@@ -251,9 +252,8 @@ export function SettingRow(props: SettingRowProps) {
       </Show>
     </>
   )
-  return (
+  const element = (
     <div
-      {...rest}
       role="group"
       aria-labelledby={`${id}-label`}
       aria-describedby={describedBy()}
@@ -358,4 +358,6 @@ export function SettingRow(props: SettingRowProps) {
       </Show>
     </div>
   )
+  applyRest(element as HTMLDivElement, props, SETTING_ROW_PROPS)
+  return element
 }

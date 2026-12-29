@@ -1,3 +1,4 @@
+import { live } from './live'
 import type { ToastAction, ToastView } from '@salpland/ui'
 import {
   createEffect,
@@ -101,44 +102,36 @@ export function useNativeNotifications(
       if (item().onClick) actions.push({ id: '__open', label: 'Open' })
       return actions
     })
-    return {
+    return live({
       id,
-      get title() {
+      title: () => {
         const { title } = item()
         return typeof title === 'string' ? title : 'Notification'
       },
-      get description() {
+      description: () => {
         const { description } = item()
         return typeof description === 'string' ? description : undefined
       },
-      get tone() {
-        return toastTone(item().color)
-      },
-      get icon() {
+      tone: () => toastTone(item().color),
+      icon: () => {
         const { icon } = item()
         return typeof icon === 'string' ? icon : undefined
       },
-      get duration() {
-        return item().duration
-      },
-      get progress() {
+      duration: () => item().duration,
+      progress: () => {
         if (item().progress === false) return undefined
         tick[0]()
         return timers.progress(id)
       },
-      get actions() {
-        return actions()
-      }
-    }
+      actions
+    })
   }
   const items = mapArray(() => toast.toasts().filter(item => item.open !== false), liveToast, {
     keyed: item => item.id
   })
-  const state = {
-    get items() {
-      return items()
-    }
-  }
+  const state = live({
+    items
+  })
   return windowModel(state, {
     add(input) {
       const id = ++nextId

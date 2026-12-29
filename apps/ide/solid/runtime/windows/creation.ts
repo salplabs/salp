@@ -1,99 +1,48 @@
+import { live } from '../live'
 import type { CreationDependencies } from '../serviceContracts'
 import type { CreationCommands, CreationSnapshot } from '../../windows/creationContracts'
 import { windowModel } from './model'
 
 export function useNativeCreation(page: CreationDependencies) {
   const { texture, structure, jigsaw, world, command, library } = page
-  const state: CreationSnapshot = {
-    get namespace() {
-      return command.projectNamespace || library.workspace.project()?.name || null
-    },
-    texture: {
-      get open() {
-        return texture.open
-      },
-      get target() {
-        return texture.target
-      },
-      get busy() {
-        return texture.creating
-      },
-      get error() {
-        return texture.error
-      }
-    },
-    structure: {
-      get open() {
-        return structure.open
-      },
-      get directory() {
-        return structure.directory
-      },
-      get name() {
-        return structure.name
-      },
-      get busy() {
-        return structure.creating
-      },
-      get error() {
-        return structure.error
-      }
-    },
-    jigsaw: {
-      get open() {
-        return jigsaw.open
-      },
-      get directory() {
-        return jigsaw.directory
-      },
-      get busy() {
-        return jigsaw.creating
-      },
-      get error() {
-        return jigsaw.error
-      }
-    },
-    world: {
-      get open() {
-        return world.open
-      },
-      get directory() {
-        return world.directory
-      },
-      get target() {
-        return world.target
-      },
-      get busy() {
-        return world.creating
-      },
-      get error() {
-        return world.error
-      }
-    },
-    setup: {
-      get open() {
-        return texture.setupOpen
-      },
-      get kind() {
-        return texture.setupKind
-      },
-      get path() {
-        return texture.setupPath
-      },
-      get width() {
-        return texture.setupWidth
-      },
-      get height() {
-        return texture.setupHeight
-      },
-      get busy() {
-        return texture.creating
-      },
-      get error() {
-        return texture.error
-      }
-    }
-  }
+  const state: CreationSnapshot = live({
+    namespace: () => command.projectNamespace || library.workspace.project()?.name || null,
+    texture: live({
+      open: () => texture.open,
+      target: () => texture.target,
+      busy: () => texture.creating,
+      error: () => texture.error
+    }),
+    structure: live({
+      open: () => structure.open,
+      directory: () => structure.directory,
+      name: () => structure.name,
+      busy: () => structure.creating,
+      error: () => structure.error
+    }),
+    jigsaw: live({
+      open: () => jigsaw.open,
+      directory: () => jigsaw.directory,
+      busy: () => jigsaw.creating,
+      error: () => jigsaw.error
+    }),
+    world: live({
+      open: () => world.open,
+      directory: () => world.directory,
+      target: () => world.target,
+      busy: () => world.creating,
+      error: () => world.error
+    }),
+    setup: live({
+      open: () => texture.setupOpen,
+      kind: () => texture.setupKind,
+      path: () => texture.setupPath,
+      width: () => texture.setupWidth,
+      height: () => texture.setupHeight,
+      busy: () => texture.creating,
+      error: () => texture.error
+    })
+  })
   const commands: CreationCommands = {
     close(kind) {
       if (kind === 'setup') {

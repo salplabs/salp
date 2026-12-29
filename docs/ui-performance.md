@@ -156,11 +156,11 @@ Moving the caret updates only the caret position, and a build tick only the elap
 ### 6. Panels and long content
 
 - Keep sidebar panels alive after their first use, but stop their updates while hidden.
-- Agent chats render only the messages near the screen. New text updates only the last block.
-- Terminals, logs and problems follow the list rules from step 2.
+- Agent chats: new text updates only the last block.
+- Logs and chats keep all their rows in the page. Measured in WebKit and Chromium with 2,000 log lines and 500 chat turns, a new line costs 1 ms or less and scrolling about nothing, so rendering only the visible rows would add code for no gain. It would also break searching and selecting text.
 - Timelines and curves move the playhead without updating their keys.
 
-**Done when** a chat with 1,000 messages scrolls like one with 10.
+**Done when** switching the sidebar view updates nothing in the hidden ones.
 
 ### 7. Quiet when idle
 

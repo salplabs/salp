@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { windowModel } from '../windows/model'
 import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
 import { useNativeNotifications } from '../notificationBridge'
@@ -134,14 +135,10 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   })
   const windows = {
     about: windowModel(
-      {
-        get open() {
-          return page.shell.aboutOpen
-        },
-        get native() {
-          return page.library.workspace.runtimeKind() === 'tauri'
-        }
-      },
+      live({
+        open: () => page.shell.aboutOpen,
+        native: () => page.library.workspace.runtimeKind() === 'tauri'
+      }),
       {
         close: () => {
           page.shell.aboutOpen = false

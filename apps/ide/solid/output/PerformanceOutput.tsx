@@ -132,20 +132,21 @@ export function PerformanceOutput(props: {
       let stopped = false
       let timer: ReturnType<typeof setTimeout>
       async function poll() {
+        let connected = false
         try {
-          show(
-            await send({
-              type: 'diagnostics',
-              sessionId,
-              knownConnection: untrack(connection),
-              collectors: untrack(collectors),
-              remote
-            })
-          )
+          const result = await send({
+            type: 'diagnostics',
+            sessionId,
+            knownConnection: untrack(connection),
+            collectors: untrack(collectors),
+            remote
+          })
+          connected = result.connection !== null
+          show(result)
         } catch (e) {
           if (!stopped) setError(String(e))
         }
-        if (!stopped) timer = setTimeout(() => void poll(), connection() ? 250 : 750)
+        if (!stopped) timer = setTimeout(() => void poll(), connected ? 250 : 750)
       }
       void poll()
       return () => {

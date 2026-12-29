@@ -1,3 +1,4 @@
+import { live } from '../live'
 import {
   createEffect,
   createMemo,
@@ -56,13 +57,11 @@ function useAgentPresentation(input: NativePaneAdapterInput, kind: 'agent' | 'ag
         key,
         connectionId: Symbol(`${kind}-pane`),
         model: {
-          state: {
+          state: live({
             agent: agent.state,
             threadId: tab.threadId,
-            get file() {
-              return file()
-            }
-          },
+            file
+          }),
           commands: {
             dispatch: (owner: number, action: AgentAction) =>
               current() ? agent.commands.dispatch(owner, action) : Promise.resolve(),

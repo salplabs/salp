@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { ProjectSearchQuery } from '@salpland/ide-runtime/protocol'
 import {
@@ -363,59 +364,25 @@ export function useSearchPanel(options: PanelDependencies) {
         }
       : null
   })
-  const state: SearchPanelSnapshot = {
-    get query() {
-      return read().settings.query
-    },
-    get replacement() {
-      return read().settings.replacement
-    },
-    get include() {
-      return read().settings.include
-    },
-    get exclude() {
-      return read().settings.exclude
-    },
-    get caseSensitive() {
-      return read().settings.caseSensitive
-    },
-    get wholeWord() {
-      return read().settings.wholeWord
-    },
-    get regex() {
-      return read().settings.regex
-    },
-    get showReplace() {
-      return read().settings.showReplace
-    },
-    get showDetails() {
-      return read().settings.showDetails
-    },
-    get revision() {
-      return owner.revision[0]()
-    },
-    get loading() {
-      return host.search.loading
-    },
-    get error() {
-      return host.search.error
-    },
-    get rows() {
-      return rows()
-    },
-    get resultCount() {
-      return resultCount()
-    },
-    get fileCount() {
-      return groups().length
-    },
-    get searched() {
-      return !!read().lastQuery || host.search.loading
-    },
-    get confirmReplace() {
-      return replacement()
-    }
-  }
+  const state: SearchPanelSnapshot = live({
+    query: () => read().settings.query,
+    replacement: () => read().settings.replacement,
+    include: () => read().settings.include,
+    exclude: () => read().settings.exclude,
+    caseSensitive: () => read().settings.caseSensitive,
+    wholeWord: () => read().settings.wholeWord,
+    regex: () => read().settings.regex,
+    showReplace: () => read().settings.showReplace,
+    showDetails: () => read().settings.showDetails,
+    revision: () => owner.revision[0](),
+    loading: () => host.search.loading,
+    error: () => host.search.error,
+    rows,
+    resultCount,
+    fileCount: () => groups().length,
+    searched: () => !!read().lastQuery || host.search.loading,
+    confirmReplace: replacement
+  })
   // Commands consume the accepted search intent even before native UI publication.
   return {
     state,

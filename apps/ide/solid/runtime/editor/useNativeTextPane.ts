@@ -11,7 +11,7 @@ import type { GitChangesSource } from '../../../app/workbench/codeEditor/gitChan
 import { usePreferenceValues } from '../../../app/utils/idePreferences'
 import { menuSectionsFromActions } from '../../../app/utils/contextMenu'
 import type { NativePane } from '../../editor/nativePane'
-import { createEditorChrome } from './chrome'
+import { createEditorMenus } from './chrome'
 import type { NativePaneAdapterInput } from './nativePaneInput'
 
 const scriptPath = /\.[cm]?[jt]s$/i
@@ -151,14 +151,10 @@ export function useNativeTextPane(
         if (!untrack(() => input.isCurrent(session, key))) return () => {}
         disconnect()
         setHandle(editor.handle)
-        const chrome = createEditorChrome(() => ({
-          hasProject: true,
-          dirtyCount: 0,
-          editorFocused: true
-        }))
+        const menus = createEditorMenus()
         const unregister = input.binding.registerCode(
           () =>
-            chrome.menu(
+            menus.items(
               menuSectionsFromActions(editor.contextMenuActions(), {
                 hasProject: true,
                 dirtyCount: resource?.snapshot().dirty ? 1 : 0,
@@ -167,7 +163,7 @@ export function useNativeTextPane(
               `code:${key}`
             ),
           id => {
-            void chrome.runMenu(id)
+            void menus.run(id)
           },
           () => (editor.editor ? cursorDetail(editor.editor.model) : undefined)
         )

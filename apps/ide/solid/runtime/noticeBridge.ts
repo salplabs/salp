@@ -1,3 +1,4 @@
+import { live } from './live'
 import { createEffect, createSignal, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 
 import type { NoticeDependencies } from './serviceContracts'
@@ -63,39 +64,21 @@ export function useWorkbenchNotices(
   onCleanup(() => {
     active = false
   })
-  const recovery: NonNullable<WorkspaceNoticesSnapshot['recovery']> = {
-    get error() {
-      return library.recovery.error[0]()
-    },
-    get retainedPaths() {
-      return library.recovery.retainedPaths[0]()
-    },
-    get conflicts() {
-      return library.recovery.conflictChoices()
-    },
-    get busy() {
-      return library.recovery.busy[0]() || pending[0]()
-    }
-  }
-  const state: WorkspaceNoticesSnapshot = {
-    get revision() {
-      return revision[0]()
-    },
-    get recovery() {
-      return shell.hasProject ? recovery : null
-    },
-    files: {
-      get error() {
-        return files.conflicts.error[0]()
-      },
-      get choices() {
-        return files.conflicts.choices()
-      },
-      get busy() {
-        return files.conflicts.busy[0]() || pending[0]()
-      }
-    }
-  }
+  const recovery: NonNullable<WorkspaceNoticesSnapshot['recovery']> = live({
+    error: () => library.recovery.error[0](),
+    retainedPaths: () => library.recovery.retainedPaths[0](),
+    conflicts: () => library.recovery.conflictChoices(),
+    busy: () => library.recovery.busy[0]() || pending[0]()
+  })
+  const state: WorkspaceNoticesSnapshot = live({
+    revision: () => revision[0](),
+    recovery: () => (shell.hasProject ? recovery : null),
+    files: live({
+      error: () => files.conflicts.error[0](),
+      choices: () => files.conflicts.choices(),
+      busy: () => files.conflicts.busy[0]() || pending[0]()
+    })
+  })
   async function run(action: WorkspaceNoticeAction) {
     synchronize()
     if (!active || busy || action.revision !== version) return

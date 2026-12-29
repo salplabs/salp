@@ -1,3 +1,4 @@
+import { live } from '../live'
 import {
   createEffect,
   createMemo,
@@ -16,7 +17,7 @@ import type {
   EditorTabSnapshot
 } from '../../editor/contracts'
 import type { WorkbenchEditorWorkspaceBridge } from './bridge'
-import { createEditorChrome } from './chrome'
+import { createEditorMenus, createEditorToolbar } from './chrome'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { createTabMenuAdmission } from './tabMenuAdmission'
@@ -32,7 +33,8 @@ export function useWorkbenchEditorGroupBridge(
   split: () => void,
   selectTab: (select: () => void) => void = select => select()
 ) {
-  const chrome = createEditorChrome(() => ({
+  const menus = createEditorMenus()
+  const toolbar = createEditorToolbar(api.localActionGroups, menus, () => ({
     hasProject: true,
     dirtyCount: props.tabs.reduce((count, tab) => count + ('dirty' in tab && tab.dirty ? 1 : 0), 0),
     editorFocused: !!props.focused,
@@ -100,7 +102,7 @@ export function useWorkbenchEditorGroupBridge(
     })
   }
   const menuAdmission = createTabMenuAdmission({
-    chrome,
+    menus,
     tab,
     editorGroup: () => props.currentGroup?.() ?? props.group,
     tabGroup: target => api.tabGroup(target)?.id ?? null,
@@ -160,10 +162,10 @@ export function useWorkbenchEditorGroupBridge(
       void menuAdmission.dispatch(id)
     },
     runAction: id => {
-      void chrome.runAction(id)
+      void toolbar.run(id)
     },
-    search: chrome.search,
-    searchKey: chrome.searchKey,
+    search: toolbar.search,
+    searchKey: toolbar.searchKey,
     selectControl: (id, value) => {
       void api
         .toolbarControls()
@@ -263,96 +265,47 @@ export function useWorkbenchEditorGroupBridge(
       },
       { equals: (before, next) => before?.label === next?.label && before?.tone === next?.tone }
     )
-    return {
-      get id() {
-        return entry().id
-      },
-      get label() {
-        return api.tabLabel(entry())
-      },
-      get kind() {
-        return api.tabKind(entry())
-      },
-      get title() {
-        return entry().title
-      },
-      get path() {
-        return api.tabPath(entry())
-      },
-      get icon() {
-        return icon().name
-      },
-      get color() {
-        return icon().style?.color
-      },
-      get backIcon() {
-        return api.tabBackIcon(entry())?.name
-      },
-      get preview() {
-        return !!entry().preview
-      },
-      get dirty() {
-        return api.tabDirty(entry())
-      },
-      get saving() {
-        return props.isSaving?.(api.tabDocumentId(entry())) ?? false
-      },
-      get status() {
-        return status()
-      },
-      get selected() {
-        return props.group.activeTabId === entry().id
-      },
-      get menu() {
-        return api.featureNavigation.available(entry()) || !!record()
-      },
-      get collapsed() {
+    return live({
+      id: () => entry().id,
+      label: () => api.tabLabel(entry()),
+      kind: () => api.tabKind(entry()),
+      title: () => entry().title,
+      path: () => api.tabPath(entry()),
+      icon: () => icon().name,
+      color: () => icon().style?.color,
+      backIcon: () => api.tabBackIcon(entry())?.name,
+      preview: () => !!entry().preview,
+      dirty: () => api.tabDirty(entry()),
+      saving: () => props.isSaving?.(api.tabDocumentId(entry())) ?? false,
+      status,
+      selected: () => props.group.activeTabId === entry().id,
+      menu: () => api.featureNavigation.available(entry()) || !!record(),
+      collapsed: () => {
         const group = record()
         return !!group && !group.expanded
       },
-      get count() {
-        return record()?.tabIds.length ?? 1
-      }
-    }
+      count: () => record()?.tabIds.length ?? 1
+    })
   }
   const liveSection = (section: () => Section): EditorTabSection => {
     const tabs = mapArray(() => section().tabs, liveTab, { keyed: tab => tab.id })
     const grouped = createMemo(() => !!section().group)
     // Read only while the section is a group.
-    const group: NonNullable<EditorTabSection['group']> = {
-      get id() {
-        return section().group?.id ?? ''
-      },
-      get label() {
-        return section().group?.label ?? ''
-      },
-      get expanded() {
-        return section().group?.expanded ?? false
-      },
-      get count() {
-        return section().group?.tabIds.length ?? 0
-      },
-      get dirty() {
-        return api.tabGroupDirty(section().group?.tabIds ?? [])
-      },
-      get color() {
-        return tabs()[0]?.color
-      }
-    }
-    return {
-      get id() {
-        return section().key
-      },
-      get tabs() {
-        return tabs()
-      },
-      get group() {
-        return grouped() ? group : null
-      }
-    }
+    const group: NonNullable<EditorTabSection['group']> = live({
+      id: () => section().group?.id ?? '',
+      label: () => section().group?.label ?? '',
+      expanded: () => section().group?.expanded ?? false,
+      count: () => section().group?.tabIds.length ?? 0,
+      dirty: () => api.tabGroupDirty(section().group?.tabIds ?? []),
+      color: () => tabs()[0]?.color
+    })
+    return live({
+      id: () => section().key,
+      tabs,
+      group: () => (grouped() ? group : null)
+    })
   }
   const sections = mapArray(() => api.tabSections(), liveSection, { keyed: section => section.key })
-  const toolbar = createMemo(() => chrome.toolbar(api.localActionGroups()))
   const controls = createMemo<EditorGroupSnapshot['controls']>(() => api.toolbarControls())
   const featureMenu = createMemo<EditorGroupSnapshot['featureMenu']>(() => {
     const menuTab = api.featureNavigation.tab()
@@ -391,52 +344,32 @@ export function useWorkbenchEditorGroupBridge(
         }
       : null
   })
-  binding.show({
-    get id() {
-      return props.group.id
-    },
-    get activeTabId() {
-      return props.group.activeTabId
-    },
-    get focused() {
-      return props.focused
-    },
-    get sections() {
-      return sections()
-    },
-    get canSplit() {
-      return props.canSplit ?? false
-    },
-    get toolbar() {
-      return toolbar()
-    },
-    get controls() {
-      return controls()
-    },
-    get rename() {
-      return api.renameGroup[0]()
-    },
-    get dropHint() {
-      return api.dropHint()
-    },
-    get pane() {
-      nativeRevision[0]()
-      const current = api.activeTab()
-      if (!current) return 'empty'
-      if (current.kind === 'file') return 'file'
-      return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
-    },
-    get paneKey() {
-      const current = api.activeTab()
-      return current ? `${current.id}:${props.tabHost.identity(current)}` : 'empty'
-    },
-    get fontSize() {
-      return props.fontSize ?? 13
-    },
-    get featureMenu() {
-      return featureMenu()
-    }
-  })
+  binding.show(
+    live({
+      id: () => props.group.id,
+      activeTabId: () => props.group.activeTabId,
+      focused: () => props.focused,
+      sections,
+      canSplit: () => props.canSplit ?? false,
+      toolbar: toolbar.groups,
+      controls,
+      rename: () => api.renameGroup[0](),
+      dropHint: () => api.dropHint(),
+      pane: () => {
+        nativeRevision[0]()
+        const current = api.activeTab()
+        if (!current) return 'empty'
+        if (current.kind === 'file') return 'file'
+        return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
+      },
+      paneKey: () => {
+        const current = api.activeTab()
+        return current ? `${current.id}:${props.tabHost.identity(current)}` : 'empty'
+      },
+      fontSize: () => props.fontSize ?? 13,
+      featureMenu
+    })
+  )
   onCleanup(() => {
     api.tablistEl[1](() => null)
     api.tabInsertLineEl[1](() => null)

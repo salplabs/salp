@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
 
 import type { NativePane } from '../../editor/nativePane'
@@ -48,20 +49,12 @@ export function useWorkbenchEditorWorkspace() {
         before.length === next.length && before.every((group, index) => group === next[index])
     }
   )
-  const workspace: EditorWorkspaceSnapshot = {
-    get groups() {
-      return shownGroups()
-    },
-    get focusedGroupId() {
-      return layout[0]()?.focusedGroupId ?? ''
-    },
-    get widths() {
-      return layout[0]()?.widths ?? []
-    },
-    get minSplitPercent() {
-      return layout[0]()?.minSplitPercent
-    }
-  }
+  const workspace: EditorWorkspaceSnapshot = live({
+    groups: shownGroups,
+    focusedGroupId: () => layout[0]()?.focusedGroupId ?? '',
+    widths: () => layout[0]()?.widths ?? [],
+    minSplitPercent: () => layout[0]()?.minSplitPercent
+  })
   let setSplitLayout: EditorWorkspaceServices['setSplitLayout'] = () => {}
   let resetWidths = () => {}
   let disposed = false

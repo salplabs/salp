@@ -1,3 +1,4 @@
+import { live } from './live'
 import { onCleanup } from '@solidjs/signals'
 
 import type { SidebarHost } from '~/shared/sidebarHost'
@@ -26,19 +27,11 @@ export function useWorkbenchSidebar(host: SidebarHost) {
     ])
   ) as SidebarServices
   services.getGit = () => (disposed ? null : host.git)
-  const state: SidebarHostSnapshot = {
-    get projectName() {
-      return host.projectName
-    },
-    get projectKey() {
-      return host.projectKey
-    },
-    get focusRequest() {
-      return host.focusRequest ?? null
-    },
-    get hasProject() {
-      return host.fs !== null
-    }
-  }
+  const state: SidebarHostSnapshot = live({
+    projectName: () => host.projectName,
+    projectKey: () => host.projectKey,
+    focusRequest: () => host.focusRequest ?? null,
+    hasProject: () => host.fs !== null
+  })
   return { state, services }
 }

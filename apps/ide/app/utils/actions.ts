@@ -165,14 +165,22 @@ type ActionMatch = { action: IdeAction; score: number }
 const IDE_MENU_GROUP_ORDER = ['File', 'Edit', 'View', 'Run', 'Build', 'Help'] as const
 
 const KEYBIND_CHANGE_EVENT = 'salp:keybind-change'
+const KEYBIND_STORAGE_PREFIX = 'salp-ide-keybind:'
 
-function keybindStorageKey(actionId: string) {
-  return `salp-ide-keybind:${actionId}`
-}
+const keybindStorageKey = (actionId: string) => KEYBIND_STORAGE_PREFIX + actionId
 
 type KeybindOwner = Pick<IdeAction, 'id' | 'keybindId' | 'defaultKeybind'>
 
+/** The user's shortcuts by storage id. Each key press asks for many, so they stay out of storage. */
+const keybindOverrides = new Map<string, ActionKeybind[] | undefined>()
+
 /** The user's shortcuts for an action; an empty list unbinds it, undefined keeps the defaults. */
+function keybindOverride(storageId: string): ActionKeybind[] | undefined {
+  if (!keybindOverrides.has(storageId))
+    keybindOverrides.set(storageId, readKeybindOverride(storageId))
+  return keybindOverrides.get(storageId)
+}
+
 function readKeybindOverride(storageId: string): ActionKeybind[] | undefined {
   try {
     const raw = readStored(browserStorage(), keybindStorageKey(storageId))
@@ -193,7 +201,7 @@ export function resolveKeybinds(
   action: KeybindOwner,
   defaults: readonly ActionKeybind[] = action.defaultKeybind ? [action.defaultKeybind] : []
 ): readonly ActionKeybind[] {
-  return readKeybindOverride(action.keybindId ?? action.id) ?? defaults
+  return keybindOverride(action.keybindId ?? action.id) ?? defaults
 }
 
 /** The first shortcut, for menus and hints that show only one. */
@@ -202,7 +210,7 @@ export function resolveKeybind(action: KeybindOwner): ActionKeybind | undefined 
 }
 
 export function hasKeybindOverride(storageId: string): boolean {
-  return readKeybindOverride(storageId) !== undefined
+  return keybindOverride(storageId) !== undefined
 }
 
 /** Replaces an action's shortcuts; `[]` unbinds it and null restores its defaults. */
@@ -221,6 +229,7 @@ export function setKeybindOverride(actionId: string, keybinds: readonly ActionKe
         )
       )
     )
+  keybindOverrides.delete(actionId)
   window.dispatchEvent(new Event(KEYBIND_CHANGE_EVENT))
 }
 
@@ -331,8 +340,15 @@ function normalizeStroke(value: unknown): KeybindStroke | undefined {
 }
 
 const keybindRevision = createSignal(0, { ownedWrite: true })
-if (typeof window !== 'undefined')
+if (typeof window !== 'undefined') {
   window.addEventListener(KEYBIND_CHANGE_EVENT, () => keybindRevision[1](count => count + 1))
+  // Another window changed a shortcut, or cleared the storage.
+  window.addEventListener('storage', ({ key }) => {
+    if (key !== null && !key.startsWith(KEYBIND_STORAGE_PREFIX)) return
+    keybindOverrides.clear()
+    window.dispatchEvent(new Event(KEYBIND_CHANGE_EVENT))
+  })
+}
 
 /** Makes the reactive scope that calls it follow the user's shortcuts. */
 export function trackKeybinds() {

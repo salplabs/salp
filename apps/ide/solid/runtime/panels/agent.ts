@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createEffect, createMemo, createSignal, mapArray, untrack } from '@solidjs/signals'
 
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
@@ -159,14 +160,10 @@ export function useAgentPanel(options: PanelDependencies & { agent: AgentControl
       })
     })
     // Read only while the thread runs.
-    const liveRun: NonNullable<AgentThreadRow['run']> = {
-      get activity() {
-        return activity()
-      },
-      get startedAt() {
-        return run()?.startedAt ?? 0
-      }
-    }
+    const liveRun: NonNullable<AgentThreadRow['run']> = live({
+      activity,
+      startedAt: () => run()?.startedAt ?? 0
+    })
     const aside = onFirstRead(() => createMemo(() => restLabel(thread(), titleOf)))
     const outcome = onFirstRead(() => createMemo(() => outcomeOf(thread().messages)))
     const review = createMemo<AgentThreadRow['review']>(() => {
@@ -187,45 +184,21 @@ export function useAgentPanel(options: PanelDependencies & { agent: AgentControl
         busy: session.reviewLoading || session.reviewing.includes(id)
       }
     })
-    return {
+    return live({
       id,
-      get title() {
-        return thread().title
-      },
-      get status() {
-        return session.statuses[id] ?? null
-      },
-      get run() {
-        return running() ? liveRun : null
-      },
-      get updatedAt() {
-        return thread().updatedAt
-      },
-      get active() {
-        return session.activeId === id
-      },
-      get level() {
-        return node().level
-      },
-      get expanded() {
-        return node().children ? !collapsed[0]().has(id) : null
-      },
-      get side() {
-        return !!thread().side
-      },
-      get job() {
-        return !!thread().job
-      },
-      get aside() {
-        return aside()
-      },
-      get outcome() {
-        return outcome()
-      },
-      get review() {
-        return review()
-      }
-    }
+      title: () => thread().title,
+      status: () => session.statuses[id] ?? null,
+      run: () => (running() ? liveRun : null),
+      updatedAt: () => thread().updatedAt,
+      active: () => session.activeId === id,
+      level: () => node().level,
+      expanded: () => (node().children ? !collapsed[0]().has(id) : null),
+      side: () => !!thread().side,
+      job: () => !!thread().job,
+      aside,
+      outcome,
+      review
+    })
   }
   const rowsOf = (section: keyof ReturnType<typeof list>) =>
     mapArray(() => list()[section], liveRow, { keyed: node => node.thread.id })
@@ -241,58 +214,24 @@ export function useAgentPanel(options: PanelDependencies & { agent: AgentControl
   const rename = createMemo(() =>
     session.renamingId ? { id: session.renamingId, value: session.renameDraft } : null
   )
-  const state: AgentPanelSnapshot = {
-    get revision() {
-      return owner.revision[0]()
-    },
-    get loading() {
-      return session.reviewLoading
-    },
-    get error() {
-      return session.hostError
-    },
-    get threadCount() {
-      return threads().length
-    },
-    get description() {
-      return session.description
-    },
-    get canEdit() {
-      return session.canEdit
-    },
-    get running() {
-      return running()
-    },
-    get storageError() {
-      return session.reviewStorageError ?? session.threadStorageError
-    },
-    get undo() {
-      return session.undoText
-    },
-    get filter() {
-      return filter[0]()
-    },
-    get rename() {
-      return rename()
-    },
-    get pinned() {
-      return pinned()
-    },
-    get needsYou() {
-      return needsYou()
-    },
-    get working() {
-      return working()
-    },
-    get snoozed() {
-      return snoozed()
-    },
-    get done() {
-      return done()
-    },
-    get archived() {
-      return archived()
-    }
-  }
+  const state: AgentPanelSnapshot = live({
+    revision: () => owner.revision[0](),
+    loading: () => session.reviewLoading,
+    error: () => session.hostError,
+    threadCount: () => threads().length,
+    description: () => session.description,
+    canEdit: () => session.canEdit,
+    running,
+    storageError: () => session.reviewStorageError ?? session.threadStorageError,
+    undo: () => session.undoText,
+    filter: () => filter[0](),
+    rename,
+    pinned,
+    needsYou,
+    working,
+    snoozed,
+    done,
+    archived
+  })
   return { state, commands }
 }

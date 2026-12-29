@@ -1,10 +1,11 @@
-import { createEffect, createRoot, createSignal, untrack } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { EditorWorkspaceSnapshot } from '../../editor/contracts'
 import { RESTORE_PLAN_KEY, restorePlanFromEditor, saveRestorePlan } from './restorePlan'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
-import { createWorkbenchHost, type WorkbenchState } from '../host'
+import { createWorkbenchHost } from '../host'
+import { followChanges } from '../../testState'
 import { createSessionState } from './state'
 import type { SessionContext } from './types'
 
@@ -136,49 +137,16 @@ function fixture(
   })
 }
 
-/** Follows every value of the state on its own, as components do, and names those that changed. */
-function followAll(state: WorkbenchState) {
-  let changed: string[] = []
-  const stop = createRoot(dispose => {
-    const follow = (owner: object, path: string) => {
-      for (const key of Object.keys(owner)) {
-        const name = path ? `${path}.${key}` : key
-        const read = () => Reflect.get(owner, key) as unknown
-        const value = untrack(read)
-        // The parts of the state are objects of getters; anything else is one value.
-        const part =
-          !!value &&
-          typeof value === 'object' &&
-          Object.values(Object.getOwnPropertyDescriptors(value)).some(field => field.get)
-        if (part) follow(value, name)
-        else createEffect(read, () => void changed.push(name), { defer: true })
-      }
-    }
-    follow(state, '')
-    return dispose
-  })
-  disposers.push(stop)
-  return () => {
-    const names = changed
-    changed = []
-    return names
-  }
-}
-
 it('a build tick changes the elapsed time and nothing else', async () => {
   const f = fixture()
   await whenSettled()
-  const changes = followAll(f.host.state)
-  await whenSettled()
-  changes()
+  const changed = await followChanges(f.host.state)
   const calls = {
     catalog: f.catalog.mock.calls.length,
     editor: f.editorSnapshot.mock.calls.length
   }
   for (const time of [1300, 1400, 1500]) {
-    f.tick[1](time)
-    await whenSettled()
-    expect(changes()).toEqual(['build.elapsedMs'])
+    expect(await changed(() => f.tick[1](time))).toEqual(['build.elapsedMs'])
     expect(f.host.state.build.elapsedMs).toBe(time - 1000)
   }
   expect(f.menus).not.toHaveBeenCalled()
@@ -189,12 +157,8 @@ it('a build tick changes the elapsed time and nothing else', async () => {
 it('moving the caret changes the caret position and nothing else', async () => {
   const f = fixture()
   await whenSettled()
-  const changes = followAll(f.host.state)
-  await whenSettled()
-  changes()
-  f.cursor[1]({ line: 3, column: 4 })
-  await whenSettled()
-  expect(changes()).toEqual(['status.cursor'])
+  const changed = await followChanges(f.host.state)
+  expect(await changed(() => f.cursor[1]({ line: 3, column: 4 }))).toEqual(['status.cursor'])
   expect(f.host.state.status.cursor).toEqual({ line: 3, column: 4 })
 })
 

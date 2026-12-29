@@ -1,3 +1,4 @@
+import { live } from '../live'
 import { createEffect, createMemo, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 
 import { bundledExtensions } from '../../../app/extensions/bundled'
@@ -271,38 +272,19 @@ export function useExtensionsPanel(options: PanelDependencies) {
     const pending = read().confirmation
     return pending ? { token: pending.token, name: name(pending.record) } : null
   })
-  const state: ExtensionsPanelSnapshot = {
-    get revision() {
-      return owner.revision[0]()
-    },
-    get loading() {
-      return host.extensionHost?.loading[0]() ?? false
-    },
-    get error() {
-      return host.extensionHost?.error[0]() ?? null
-    },
-    get available() {
-      return !!host.extensionHost || !!ui
-    },
-    get installedCount() {
-      return (
-        (host.extensionHost?.records().length ?? 0) +
-        (uiState()?.extensions.length ?? 0) +
-        bundledBuildExtensions.length
-      )
-    },
-    get filter() {
-      return filter()
-    },
-    get busy() {
-      return read().busy
-    },
-    get confirmation() {
-      return confirmation()
-    },
-    get rows() {
-      return rows()
-    }
-  }
+  const state: ExtensionsPanelSnapshot = live({
+    revision: () => owner.revision[0](),
+    loading: () => host.extensionHost?.loading[0]() ?? false,
+    error: () => host.extensionHost?.error[0]() ?? null,
+    available: () => !!host.extensionHost || !!ui,
+    installedCount: () =>
+      (host.extensionHost?.records().length ?? 0) +
+      (uiState()?.extensions.length ?? 0) +
+      bundledBuildExtensions.length,
+    filter,
+    busy: () => read().busy,
+    confirmation,
+    rows
+  })
   return { state, commands }
 }

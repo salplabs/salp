@@ -5,7 +5,8 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 ## State
 
 - **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.
-- **State is read, not published.** A bridge or window model gives a `state` object of getters over the session's signals. Don't copy it with `{ ...state }` and don't destructure it: both read every field once and then stand still.
+- **State is read, not published.** A bridge or window model gives a `state` made with `live({ busy: () => build.isBuilding, … })`, which turns each function into a getter, as Solid does for props. In the setup of a component or hook, don't copy it with `{ ...state }` and don't destructure it: the copy never updates (`salp/no-state-copy`).
+- **Test what a change reaches.** `followChanges` in `solid/testState.ts` names every value that a change updated, so a new panel can check that nothing else did.
 - **Keep list items the same object.** Make them with `mapArray` and a key, and give them getters, so that a change reaches one row and focus stays where it is.
 - **An effect runs again even if its value is the same.** When it resets something, such as a draft when a dialog opens, read the value through a memo: `createEffect(createMemo(() => props.state.open), …)`.
 - **Set the initial value when you create a signal or store.** Don't write to it later in the same setup.
@@ -29,7 +30,7 @@ Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses 
 - Look in the gallery (`pnpm dev:ui`) before you build something new. If two places need the same thing, add it to `packages/ui` and the gallery.
 - `packages/ui` handles looks and interaction only. Commands, files and storage belong to the app.
 - Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words. Put explanations in visible text.
-- A component that appears many times is one element. Write its attributes by name and pass the rest on with `applyRest`, not with `omit` and `{...rest}`. For a hint, put `hintRef(props)` in its `ref` instead of wrapping it in a `Tooltip`.
+- A component that appears many times is one element. Write its attributes by name and pass the rest on with `applyRest`, not with `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, put `hintRef(props)` in its `ref` instead of wrapping it in a `Tooltip`.
 - Menus make their items when they open. Pass `groups` as an expression, not as a value from a memo that runs while the menu is closed.
 - The list of app actions (`useIdeAppActions`) is only made again when something it reads directly changes. Put state that changes often into the functions of an action, such as `disabled` or `pressed`.
 - In menus, pass icons by name (`iconName`). Icons created in an event handler don't work.

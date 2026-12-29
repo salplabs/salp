@@ -206,6 +206,33 @@ test('class names are joined with the helper', async () => {
   assert.deepEqual(await lint(good), [])
 })
 
+test('the setup of a component or hook does not copy state', async () => {
+  const rule = 'salp/no-state-copy'
+  const probe = body => `export function useProbe(props) { ${body} }`
+  for (const copy of [
+    'const { busy } = props.model.state; return busy',
+    'return { ...props.model.state }'
+  ])
+    assert.ok(
+      (await lint(probe(copy))).some(message => message.ruleId === rule),
+      copy
+    )
+  // A function runs again for each reader.
+  for (const read of [
+    'return () => { const { busy } = props.model.state; return busy }',
+    'return () => props.model.state.busy'
+  ])
+    assert.deepEqual(await lint(probe(read)), [])
+})
+
+test('rows name their attributes', async () => {
+  const rule = 'salp/no-row-spread'
+  const probe = name =>
+    `import { omit } from 'solid-js'; export function ${name}(props) { const rest = omit(props, 'class'); return <p {...rest} class={props.class} /> }`
+  assert.ok((await lint(probe('FileRow'))).some(message => message.ruleId === rule))
+  assert.deepEqual(await lint(probe('FileDialog')), [])
+})
+
 test('feature models may import other feature models and libraries', async () => {
   const source =
     "import { a } from '../../other/model/a'; import { b } from './b'; import { c } from '@salpland/protocol'; export { a, b, c }"

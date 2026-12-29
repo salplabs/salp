@@ -1,5 +1,7 @@
+import { followChanges } from '../../testState'
+import { live } from '../live'
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, createMemo, createRoot, createSignal, setContext } from '@solidjs/signals'
+import { createMemo, createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { flush, OBSERVE } from 'solid-js'
@@ -724,27 +726,29 @@ it('a streamed reply changes the messages of its own thread and nothing else', a
   const threadOf = (id: string) => f.model.state.threads.find(thread => thread.id === id)!
   const shown = (id: string) => JSON.stringify(threadOf(id).messages)
   await waitFor(() => expect(shown('one')).toContain('Working'))
-  const changed: string[] = []
-  const stop = createRoot(dispose => {
-    const follow = (name: string, read: () => unknown) =>
-      createEffect(read, () => void changed.push(name), { defer: true })
-    follow('threads', () => f.model.state.threads)
-    follow('limits', () => f.model.state.limits)
-    follow('one.status', () => threadOf('one').status)
-    follow('one.run', () => threadOf('one').run)
-    follow('one.messages', () => shown('one'))
-    follow('two.title', () => threadOf('two').title)
-    follow('two.status', () => threadOf('two').status)
-    follow('two.messages', () => shown('two'))
-    return dispose
-  })
-  cleanups.push(stop)
-  flush()
   const message = threadOf('one').messages.at(-1)
-  send('Working on it')
-  await waitFor(() => expect(shown('one')).toContain('Working on it'))
-  flush()
-  expect(new Set(changed)).toEqual(new Set(['one.messages']))
+  const changed = await followChanges(
+    live({
+      threads: () => f.model.state.threads,
+      limits: () => f.model.state.limits,
+      one: live({
+        status: () => threadOf('one').status,
+        run: () => threadOf('one').run,
+        messages: () => shown('one')
+      }),
+      two: live({
+        title: () => threadOf('two').title,
+        status: () => threadOf('two').status,
+        messages: () => shown('two')
+      })
+    })
+  )
+  expect(
+    await changed(async () => {
+      send('Working on it')
+      await waitFor(() => expect(shown('one')).toContain('Working on it'))
+    })
+  ).toEqual(['one.messages'])
   expect(threadOf('one').messages.at(-1)).toBe(message)
   stream.close()
   await turn
