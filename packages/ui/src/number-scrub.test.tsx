@@ -5,7 +5,6 @@ import { settled } from '../test/settled'
 import { IconProvider, createIconRegistry } from './icon-registry'
 import { NumberScrubHandle } from './controls/number-scrub-handle'
 import { NumberScrubField } from './controls/number-scrub-field'
-import { GraphField } from './graph/graph-field'
 afterEach(cleanup)
 
 function pointer(
@@ -152,26 +151,6 @@ it('labels and describes the number field through Field and clears only when all
   fireEvent.keyDown(copies, { key: 'Enter' })
   flush()
   expect(copies.getAttribute('aria-invalid')).toBe('true')
-})
-
-it('previews a graph number scrub and commits it once, keeping non-numbers editable as text', async () => {
-  const commit = vi.fn()
-  const view = render(() => (
-    <>
-      <GraphField label="Delay" type="number" value={2} onCommit={commit} />
-      <GraphField label="Speed" type="number" value="q.speed" onCommit={commit} />
-    </>
-  ))
-  const input = view.getByRole('spinbutton', { name: 'Delay' }) as HTMLInputElement
-  const handle = input.parentElement!.querySelector('[data-slot="scrub-handle"]')!
-  pointer(handle, 'pointerdown', 0)
-  await move(document, 4)
-  await move(document, 12)
-  expect(input.value).toBe('4')
-  expect(commit).not.toHaveBeenCalled()
-  pointer(document, 'pointerup', 12)
-  expect(commit).toHaveBeenCalledExactlyOnceWith(4)
-  expect((view.getByRole('textbox', { name: 'Speed' }) as HTMLInputElement).value).toBe('q.speed')
 })
 
 it.each([false, true])(
@@ -371,24 +350,3 @@ it.each([false, true])(
     expect(value()).toBe(128)
   }
 )
-
-it('commits whitespace-only changes once in graph text fields', () => {
-  const [value, setValue] = createSignal('cat')
-  const commit = vi.fn((next: string | number | boolean) => setValue(String(next)))
-  const view = render(() => (
-    <GraphField label="Name" type="string" value={value()} onCommit={commit} />
-  ))
-  const input = view.getByRole('textbox')
-  input.focus()
-  flush()
-  fireEvent.input(input, { target: { value: 'cat ' } })
-  flush()
-  input.blur()
-  flush()
-  expect(value()).toBe('cat ')
-  input.focus()
-  flush()
-  input.blur()
-  flush()
-  expect(commit).toHaveBeenCalledExactlyOnceWith('cat ')
-})

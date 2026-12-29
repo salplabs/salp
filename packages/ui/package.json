@@ -16,7 +16,8 @@
     "./window-model": "./src/window-model.ts",
     "./tailwind.css": "./src/tailwind.css",
     "./theme": "./src/theme.ts",
-    "./document-card": "./src/document-card.ts"
+    "./document-card": "./src/document-card.ts",
+    "./graph-theme": "./src/graph-theme.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

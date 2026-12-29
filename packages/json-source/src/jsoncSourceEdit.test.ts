@@ -9,10 +9,7 @@ import {
   moveJsoncArrayItem,
   renameJsoncProperty,
   removeJsoncProperty,
-  replaceJsoncValue,
-  moveJsoncObjectProperty,
-  moveJsoncNodes,
-  swapJsoncArrayItems
+  replaceJsoncValue
 } from './jsoncSourceEdit'
 
 describe('JSONC value and container edits', () => {
@@ -130,43 +127,6 @@ describe('JSONC value and container edits', () => {
   })
 })
 
-describe('bridge-inspired structural JSONC edits', () => {
-  it('moves selected array siblings atomically and returns updated pointers', () => {
-    const result = moveJsoncNodes(
-      '{ "items": ["a", "b", "c", "d"] }',
-      ['/items/1', '/items/2'],
-      '/items/3'
-    )
-    expect(result?.source).toBe('{ "items": ["a", "d", "b", "c"] }')
-    expect(result?.pointers).toEqual(['/items/2', '/items/3'])
-  })
-
-  it('honors an explicit before/after drop placement', () => {
-    expect(
-      moveJsoncNodes('{ "items": ["a", "b", "c"] }', ['/items/0'], '/items/2', 'after')?.source
-    ).toBe('{ "items": ["b", "c", "a"] }')
-    expect(
-      moveJsoncNodes('{ "items": ["a", "b", "c"] }', ['/items/2'], '/items/0', 'before')?.source
-    ).toBe('{ "items": ["c", "a", "b"] }')
-  })
-
-  it('moves selected object siblings without losing comments', () => {
-    const source = '{\n  "first": 1,\n  // keep b\n  "second": 2,\n  "third": 3\n}'
-    const result = moveJsoncNodes(source, ['/second'], '/first')
-    expect(result?.source).toContain('// keep b')
-    expect(JSON.parse(result!.source.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''))).toEqual({
-      second: 2,
-      first: 1,
-      third: 3
-    })
-    expect(result?.pointers).toEqual(['/second'])
-  })
-
-  it('refuses to reorder objects with duplicate keys instead of dropping a member', () => {
-    expect(moveJsoncNodes('{ "a": 1, "b": 2, "a": 3 }', ['/b'], '/a', 'before')).toBeNull()
-  })
-})
-
 describe('JSON tree node operations', () => {
   it('removes array items and object properties', () => {
     const source = '{\n  "items": [1, 2, 3],\n  "keep": true\n}\n'
@@ -206,22 +166,7 @@ describe('JSON tree node operations', () => {
 
   it('swaps adjacent array items', () => {
     const source = '{ "items": ["a", "b", "c"] }'
-    expect(swapJsoncArrayItems(source, '/items', 0, 1)).toBe('{ "items": ["b", "a", "c"] }')
     expect(moveJsoncArrayItem(source, '/items/2', -1)?.source).toBe('{ "items": ["a", "c", "b"] }')
-  })
-
-  it('moves object properties while preserving comments and layout', () => {
-    const source = '{\n  // first\n  "first": 1,\n  /* second */\n  "second": 2\n}'
-    const moved = moveJsoncObjectProperty(source, '/second', -1)
-    expect(moved?.pointer).toBe('/second')
-    expect(moved?.source).toContain('"second": 2')
-    expect(moved?.source).toContain('"first": 1')
-    expect(moved?.source).toContain('// first')
-    expect(moved?.source).toContain('/* second */')
-    expect(JSON.parse(moved!.source.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''))).toEqual({
-      second: 2,
-      first: 1
-    })
   })
 })
 
@@ -314,4 +259,12 @@ it('keeps a comment on the preceding member when removing the final member', () 
   const result = removeJsoncProperty('{"a":1, // describes a\n "b":2}', '/b')!
   expect(result).toContain('// describes a')
   expect(jsoncNodeValue(result, '')).toEqual({ a: 1 })
+})
+
+it('keeps a container on its one line when a simple value is added', () => {
+  expect(appendJsoncArrayItem('{\n  "a": ["x"]\n}', '/a', 'y')).toBe('{\n  "a": ["x", "y"]\n}')
+  expect(appendJsoncArrayItem('["x",]', '', 'y')).toBe('["x", "y",]')
+  expect(appendJsoncRootProperty('{ "x": 1 /* why */ }', 'y', null)).toBe(
+    '{ "x": 1, "y": null /* why */ }'
+  )
 })

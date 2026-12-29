@@ -1,0 +1,167 @@
+import {
+  COLLAPSED,
+  FRAME,
+  FRAME_HEADER,
+  type Graph,
+  HEADER,
+  HIDDEN,
+  leftPin,
+  NONE,
+  rightPin,
+  ROW
+} from './graph'
+import type { Scene } from './scene'
+
+/** How far a wire leaves its pins sideways. The shader has the same formula. */
+export function wireReach(dx: number, dy: number): number {
+  return Math.min(Math.max(Math.abs(dx) * 0.5, Math.min(Math.abs(dy) * 0.5, 60), 24), 240)
+}
+
+/**
+ * The highest node at a point, or {@link NONE}. All boxes are next to each other in memory, so
+ * looking at every one is faster than keeping an index up to date.
+ */
+export function nodeAt(graph: Graph, x: number, y: number): number {
+  const { order, box, look } = graph
+  for (let at = graph.nodeCount - 1; at >= 0; at--) {
+    const node = order[at]!
+    const place = node * 4
+    const dx = x - box[place]!
+    const dy = y - box[place + 1]!
+    if (dx < 0 || dy < 0 || dx > box[place + 2]! || dy > box[place + 3]!) continue
+    if (look[node * 2]! & HIDDEN) continue
+    return node
+  }
+  return NONE
+}
+
+/** The row of a node at a height, or {@link NONE}. Frames only have their header. */
+export function rowAt(graph: Graph, node: number, y: number): number {
+  const isFrame = graph.hasFlag(node, FRAME)
+  const below = y - graph.box[node * 4 + 1]! - (isFrame ? FRAME_HEADER : HEADER)
+  const index = below < 0 ? 0 : 1 + Math.floor(below / ROW)
+  return index < graph.rowCount[node]! && (!isFrame || !index)
+    ? graph.firstRow[node]! + index
+    : NONE
+}
+
+/** The pin within `reach` of a point, or {@link NONE}. Pins stick out of their nodes. */
+export function pinAt(graph: Graph, x: number, y: number, reach: number): number {
+  const { order, box, look } = graph
+  for (let at = graph.nodeCount - 1; at >= 0; at--) {
+    const node = order[at]!
+    const place = node * 4
+    const dx = x - box[place]!
+    const width = box[place + 2]!
+    const dy = y - box[place + 1]!
+    if (dx < -reach || dx > width + reach || dy < 0 || dy > box[place + 3]!) continue
+    const bits = look[node * 2]!
+    if (bits & HIDDEN) continue
+    const row = rowAt(graph, node, y)
+    if (row !== NONE) {
+      if (dx <= reach && graph.pinType(leftPin(row))) return leftPin(row)
+      if (dx >= width - reach && graph.pinType(rightPin(row))) return rightPin(row)
+    }
+    // A card hides the pins below it, but a frame only those in its header.
+    if (dx >= 0 && dx <= width && (!(bits & FRAME) || bits & COLLAPSED)) return NONE
+  }
+  return NONE
+}
+
+/** The wire within `reach` of a point that is drawn as a whole, or {@link NONE}. */
+export function wireAt(scene: Scene, x: number, y: number, reach: number): number {
+  const { graph } = scene
+  let nearest = reach * reach
+  let found = NONE
+  for (let wire = 0; wire < graph.wireEnd; wire++) {
+    if (!graph.isWire(wire) || (graph.isBusy(wire) && !scene.isActive(wire))) continue
+    const from = graph.wireFrom(wire)
+    const to = graph.wireTo(wire)
+    const y0 = graph.pinY(from)
+    const y1 = graph.pinY(to)
+    if (y < Math.min(y0, y1) - reach || y > Math.max(y0, y1) + reach) continue
+    const x0 = graph.pinX(from)
+    const x1 = graph.pinX(to)
+    const bend = wireReach(x1 - x0, y1 - y0)
+    if (x < Math.min(x0, x1) - bend - reach || x > Math.max(x0, x1) + bend + reach) continue
+    let px = x0
+    let py = y0
+    for (let step = 1; step <= 24; step++) {
+      const t = step / 24
+      const s = 1 - t
+      const b1 = 3 * s * s * t
+      const b2 = 3 * s * t * t
+      const cx = s * s * s * x0 + b1 * (x0 + bend) + b2 * (x1 - bend) + t * t * t * x1
+      const cy = (s * s * s + b1) * y0 + (b2 + t * t * t) * y1
+      const ax = cx - px
+      const ay = cy - py
+      const along = Math.min(
+        Math.max(((x - px) * ax + (y - py) * ay) / (ax * ax + ay * ay || 1), 0),
+        1
+      )
+      const ex = x - px - ax * along
+      const ey = y - py - ay * along
+      const distance = ex * ex + ey * ey
+      if (distance < nearest) {
+        nearest = distance
+        found = wire
+      }
+      px = cx
+      py = cy
+    }
+  }
+  return found
+}
+
+/** Writes the nodes that touch a rectangle to `into`, lowest first, and returns how many there are. */
+export function nodesIn(
+  graph: Graph,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+  into: Int32Array
+): number {
+  const { order, box, look, nodeCount } = graph
+  let count = 0
+  for (let at = 0; at < nodeCount; at++) {
+    const node = order[at]!
+    const place = node * 4
+    const x = box[place]!
+    const y = box[place + 1]!
+    if (x > right || y > bottom || x + box[place + 2]! < left || y + box[place + 3]! < top) continue
+    if (!(look[node * 2]! & HIDDEN)) into[count++] = node
+  }
+  return count
+}
+
+/** The node that an arrow key leads to: the nearest one, much rather straight ahead than aside. */
+export function neighbour(
+  graph: Graph,
+  from: number,
+  direction: 'left' | 'right' | 'up' | 'down'
+): number {
+  const { box, order } = graph
+  const isX = direction === 'left' || direction === 'right'
+  const sign = direction === 'left' || direction === 'up' ? -1 : 1
+  const middle = (node: number, side: number) =>
+    box[node * 4 + side]! + (side ? Math.min(box[node * 4 + 3]!, 30) : box[node * 4 + 2]!) / 2
+  let best = NONE
+  let least = Infinity
+  for (let at = 0; at < graph.nodeCount; at++) {
+    const node = order[at]!
+    if (node === from || graph.visibleNode(node) !== node) continue
+    const dx = middle(node, 0) - middle(from, 0)
+    const dy = middle(node, 1) - middle(from, 1)
+    const ahead = (isX ? dx : dy) * sign
+    const aside = Math.abs(isX ? dy : dx)
+    // What is rather beside than ahead is in another direction.
+    if (ahead < 4 || aside > ahead * 2) continue
+    const distance = ahead + aside * 3
+    if (distance < least) {
+      least = distance
+      best = node
+    }
+  }
+  return best
+}

@@ -10,7 +10,7 @@ import {
   vi
 } from 'vite-plus/test'
 import { mainRange, singleSelection, type Selection } from '../model/selection'
-import { createEditor, stubPage } from '../testPage'
+import { createEditor, lineNumbers, stubPage } from '../testPage'
 import { BoxList, drawFrame, SurfacePainter } from './drawn'
 import type { Canvas, Surface } from './surface'
 
@@ -64,7 +64,7 @@ it('takes over from the DOM and gives back, without losing the place', () => {
   expect(document.activeElement).toBe(view.textbox)
   expect(surface.dispose).toHaveBeenCalledOnce()
   expect(rows()).toEqual(['{', '  "a": 1', '}'])
-  expect(view.dom.querySelectorAll('.salp-code-line-numbers > *')).toHaveLength(3)
+  expect(lineNumbers(view)).toEqual(['1', '2', '3'])
   model.edit({ changes: [{ from: 0, to: 1, insert: model.text.create('[') }] })
   view.flush()
   expect(rows()[0]).toBe('[')

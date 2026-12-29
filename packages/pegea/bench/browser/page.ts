@@ -9,18 +9,28 @@ let text = ''
 
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
-/** Always the same work. How long it takes says how fast the computer runs right now. */
 const numbers = new Int32Array(4096)
-function work(): void {
+let probed = 0
+let probes = 0
+
+/**
+ * Always the same work, so its time says how fast the processor runs right now. That can change
+ * threefold from one moment to the next, so every measured frame has a probe of its own.
+ */
+function probe(): number {
+  const start = performance.now()
   let hash = 1
-  for (let index = 0; index < 150_000; index++) {
+  for (let index = 0; index < 100_000; index++) {
     hash = Math.imul(hash ^ index, 16_777_619)
     numbers[(hash >>> 8) & 4095]! += hash
   }
+  const time = performance.now() - start
+  probed += time
+  probes++
+  return time
 }
 
 const actions = {
-  work,
   scroll: () => void (view.dom.scrollTop += view.lineHeight),
   // Turns back before it reaches an end of the text, where there would be nothing to draw.
   jump: (frame: number) => void (view.dom.scrollTop += (frame % 30 < 15 ? 3 : -3) * view.height)
@@ -29,6 +39,25 @@ const actions = {
 const bench = {
   isReady: true,
   nextFrame,
+  /** Probes in the next frame. */
+  async probeFrame(): Promise<void> {
+    await nextFrame()
+    probe()
+  },
+  /** Lets the browser optimize the probe, which would seem slow until then. */
+  async warmUp(): Promise<void> {
+    if (!crossOriginIsolated) throw new Error('The clock of this page is too coarse for probes')
+    for (let index = 0; index < 300; index++) {
+      if (index % 5 === 0) await nextFrame()
+      probe()
+    }
+  },
+  /** How long the probes since the last call took, and how many there were. */
+  takeProbes(): { time: number; count: number } {
+    const taken = { time: probed, count: probes }
+    probed = probes = 0
+    return taken
+  },
   length: () => model.text.length,
   generate(size: number): void {
     const lines = ['{']
@@ -41,6 +70,7 @@ const bench = {
   },
   /** Milliseconds from having the text to having drawn it, and what they were spent on. */
   async open(usesGpu: boolean): Promise<Record<string, number>> {
+    for (let index = 0; index < 5; index++) probe()
     const start = performance.now()
     model = new EditorModel(new EditorDocument(text, json))
     const loaded = performance.now()
@@ -51,6 +81,7 @@ const bench = {
     view.flush()
     void view.content.offsetHeight
     const drawn = performance.now()
+    for (let index = 0; index < 5; index++) probe()
     return {
       document: loaded - start,
       gpu: connected - loaded,
@@ -76,19 +107,27 @@ const bench = {
     for (let frame = 0; frame < frames; frame++) {
       await nextFrame()
       actions[action](frame)
+      probe()
     }
     await nextFrame()
   },
   /**
-   * Milliseconds of the main thread for the frame that takes longer than 98 % of the others. Work
-   * that only some frames do hides in an average, but is what makes scrolling stutter.
+   * Milliseconds of the main thread for the frame that takes longer than 98 % of the others, as
+   * measured and in probes. Work that only some frames do hides in an average, but is what makes
+   * scrolling stutter.
    */
-  async slowest(action: keyof typeof actions, frames: number): Promise<number> {
-    const times: number[] = []
+  async slowest(
+    action: keyof typeof actions,
+    frames: number
+  ): Promise<{ time: number; probes: number }> {
+    const times: { time: number; probes: number }[] = []
     const { port1, port2 } = new MessageChannel()
     let start = 0
     // The browser gets to a message once it has painted.
-    port1.onmessage = () => times.push(performance.now() - start)
+    port1.onmessage = () => {
+      const time = performance.now() - start
+      times.push({ time, probes: time / probe() })
+    }
     for (let frame = 0; frame < frames; frame++) {
       await nextFrame()
       start = performance.now()
@@ -97,7 +136,7 @@ const bench = {
     }
     await nextFrame()
     port1.close()
-    return times.sort((a, b) => a - b)[Math.floor(frames * 0.98)]!
+    return times.sort((a, b) => a.probes - b.probes)[Math.floor(frames * 0.98)]!
   }
 }
 declare global {

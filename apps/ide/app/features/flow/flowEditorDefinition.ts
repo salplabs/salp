@@ -15,11 +15,7 @@ import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { FLOW_LAYOUT_FILE } from '@salpland/editor-flow'
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
-import {
-  flowEditorViewState,
-  writeFlowEditorViewState,
-  type FlowEditorViewState
-} from './flowEditorState'
+import { flowEditorViewState, type FlowEditorViewState } from './flowEditorState'
 import { createFlowActionGroups } from './flowActions'
 
 function documentResourcesFor(context: EditorPaneRenderContext): DocumentResource<unknown>[] {
@@ -46,7 +42,8 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
       load?: () => Promise<string | undefined>
       revert?: () => Promise<string | undefined>
     }
-  ) => sourceResource(path, 'json', parseJson, options?.load, options?.revert)
+    // The graph reads the text itself, edit by edit, so nobody has to parse the whole file for it.
+  ) => sourceResource(path, 'json', parseJson, options?.load, options?.revert, false, true)
   return {
     resources: [
       acquireFlowResource(context.tab.path, context.resources, acquireDocument, readOptionalLayout)
@@ -56,14 +53,10 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
 
 export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {
   getState: viewState => flowEditorViewState(viewState),
-  writeState: (viewState, state) => writeFlowEditorViewState(viewState, state),
-  createSettingsGroups: () => createFlowActionGroups({}),
-  createGroups: (context, state) =>
-    createFlowActionGroups(
-      (context.pane?.capabilities?.flow ?? {}) as FlowEditorCapabilities,
-      state.panelLayout,
-      () => context.pane?.panels
-    )
+  writeState: (viewState, state) => void Object.assign(viewState, state),
+  createSettingsGroups: () => createFlowActionGroups(),
+  createGroups: context =>
+    createFlowActionGroups(context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined)
 }
 
 export const flowEditorDefinition: EditorPaneDefinition = {
@@ -76,7 +69,7 @@ export const flowEditorDefinition: EditorPaneDefinition = {
         : null
     }
   },
-  createViewState: () => flowEditorViewState(),
+  createViewState: () => ({ ...flowEditorViewState() }),
   createSession: createFlowSession,
   controls: flowControlGroups,
   actionAdapter: flowActionAdapter as EditorActionAdapter<unknown>,
@@ -97,17 +90,13 @@ export const flowEditorDefinition: EditorPaneDefinition = {
     return {
       documentKey: tab?.id ?? '',
       viewState: context.viewState,
-      modelValue: source?.source.value ?? '',
-      layoutValue: layout?.source.value ?? '{"version":1,"layouts":{}}\n',
       sourceResource: source,
       layoutResource: layout,
-      flowResource: flow,
       readonly: context.readonly,
       filePath: tab?.path ?? '',
       lspConnection: context.lspConnection,
       lspClient: context.lspClient,
       lspUri: context.lspUri,
-      parseJsonc: context.parseJsonc,
       onOpenSource: tab?.path
         ? () => context.actions.emit({ type: 'open-source', path: tab.path })
         : undefined,

@@ -1,3 +1,4 @@
+import { returnScreen, takeScreen, type Screen } from '@salpland/gpu'
 import { AFTER_LABEL, runEnd, runRole } from '../language/tokens'
 import { BoxList, drawFrame, SurfacePainter } from '../view/drawn'
 import { labelColumns, type Label } from '../view/labels'
@@ -7,8 +8,7 @@ import { LABEL, MOST_COLORS, PALETTE } from '../view/palette'
 import type { Row } from '../view/row'
 import type { Canvas, Surface, SurfaceMetrics } from '../view/surface'
 import { GLYPH_OFFSET, SUBPIXELS, type GlyphAtlas } from './atlas'
-import { releaseAtlas, useAtlas, type Gpu } from './gpu'
-import { Screen } from './screen'
+import { releaseAtlas, useAtlas, type TextGpu } from './gpu'
 import {
   BOX_SIZE,
   COLORS,
@@ -119,8 +119,8 @@ export class GpuSurface implements Surface, Canvas {
   private readonly colors = new Map<string, number>()
   private nextColor = MOST_COLORS
 
-  constructor(private readonly gpu: Gpu) {
-    const { device } = gpu
+  constructor(private readonly programs: TextGpu) {
+    const { device } = programs.gpu
     this.device = device
     this.element.className = 'salp-code-surface'
     this.element.setAttribute('aria-hidden', 'true')
@@ -149,8 +149,8 @@ export class GpuSurface implements Surface, Canvas {
     const { scale } = this
     const { canvas } = this.screen
     const { atlas: old } = this
-    this.atlas = useAtlas(this.gpu, getComputedStyle(host), metrics.lineHeight, scale)
-    if (old) releaseAtlas(this.gpu, old)
+    this.atlas = useAtlas(this.programs, getComputedStyle(host), metrics.lineHeight, scale)
+    if (old) releaseAtlas(this.programs, old)
     // Widths and glyphs depend on the font.
     this.layouts.length = 0
     this.digitsRight = NaN
@@ -174,7 +174,7 @@ export class GpuSurface implements Surface, Canvas {
   }
 
   private fitScreen(): void {
-    const { element, metrics, scale, gpu, screen: old } = this
+    const { element, metrics, scale, programs, screen: old } = this
     const width = Math.max(1, Math.round(metrics.width * scale))
     const height = Math.max(1, Math.round(metrics.height * scale))
     element.style.width = `${metrics.width}px`
@@ -182,11 +182,7 @@ export class GpuSurface implements Surface, Canvas {
     // It takes up no room, because what sticks to the top after it would start a screen further down.
     element.style.marginBottom = `${-metrics.height}px`
     if (!old?.fits(width, height)) {
-      const { spareScreen: spare } = gpu
-      if (spare?.fits(width, height)) {
-        this.screen = spare
-        gpu.spareScreen = undefined
-      } else this.screen = new Screen(gpu, width, height)
+      this.screen = takeScreen(programs.gpu, width, height)
       element.append(this.screen.canvas)
       if (old && old.isFilled && !this.screen.isFilled) {
         this.lastScreen?.dispose()
@@ -333,14 +329,14 @@ export class GpuSurface implements Surface, Canvas {
     const { visibleLeft } = this
     pass.setScissorRect(visibleLeft, 0, canvas.width - visibleLeft, canvas.height)
     if (boxesBelowText) {
-      pass.setPipeline(this.gpu.boxPipeline)
+      pass.setPipeline(this.programs.boxPipeline)
       pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
       pass.draw(4, boxesBelowText)
     }
-    pass.setPipeline(this.gpu.glyphPipeline)
+    pass.setPipeline(this.programs.glyphPipeline)
     pass.setVertexBuffer(0, this.glyphBuffer)
     pass.draw(4, slots * this.glyphsPerRow)
-    pass.setPipeline(this.gpu.boxPipeline)
+    pass.setPipeline(this.programs.boxPipeline)
     pass.setVertexBuffer(0, this.frameBuffer, FRAME_SIZE)
     pass.draw(4, boxesInText, 0, boxesBelowText)
     pass.setScissorRect(0, 0, canvas.width, canvas.height)
@@ -373,17 +369,12 @@ export class GpuSurface implements Surface, Canvas {
 
   dispose(): void {
     this.element.remove()
-    const { screen, gpu } = this
     this.lastScreen?.dispose()
-    if (screen?.isFilled) {
-      gpu.spareScreen?.dispose()
-      screen.canvas.remove()
-      gpu.spareScreen = screen
-    } else screen?.dispose()
+    if (this.screen) returnScreen(this.programs.gpu, this.screen)
     this.settings.destroy()
     this.frameBuffer.destroy()
     this.glyphBuffer.destroy()
-    if (this.atlas) releaseAtlas(this.gpu, this.atlas)
+    if (this.atlas) releaseAtlas(this.programs, this.atlas)
   }
 
   private createBuffer(content: Int32Array): GPUBuffer {
@@ -396,7 +387,7 @@ export class GpuSurface implements Surface, Canvas {
   private bind(): GPUBindGroup {
     this.boundTexture = this.atlas.texture
     return this.device.createBindGroup({
-      layout: this.gpu.layout,
+      layout: this.programs.layout,
       entries: [
         { binding: 0, resource: { buffer: this.settings } },
         { binding: 1, resource: this.boundTexture.createView() },

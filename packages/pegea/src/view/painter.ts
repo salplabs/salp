@@ -6,6 +6,7 @@ import {
   TOKEN_ROLES,
   type TokenRuns
 } from '../language/tokens'
+import { colorVariable } from './palette'
 import type { Row } from './row'
 
 /** Writes the text of rows and colors its syntax. */
@@ -17,77 +18,54 @@ export interface Painter {
   clear(row: Row): void
 }
 
-const roleClass = (role: number) => `salp-code-${TOKEN_ROLES[role]!}`
-const ROLE_CLASSES = TOKEN_ROLES.map((_, role) => roleClass(role))
+/** What a row consists of. Labels are only written anew, never updated. */
+const SPANS = 0
+const GRADIENT = 1
+const LABELED = 2
 
-export const TOKEN_CSS = ROLE_CLASSES.slice(1)
-  .map(name => `.${name}{color:var(--${name})}`)
-  .join('')
+const ROLE_CLASSES = TOKEN_ROLES.map(role => `salp-code-${role}`)
+const ROLE_COLORS = TOKEN_ROLES.map((_, role) => `var(${colorVariable(role)})`)
+
+export const TOKEN_CSS = ROLE_CLASSES.map(
+  (name, role) => `.${name}{color:${ROLE_COLORS[role]!}}`
+).join('')
 
 /**
- * Wraps tokens in elements. Custom highlights would leave the row a single text node, but browsers
- * go through all highlighted ranges of the page again whenever one of them changes. Most lines of
- * a file have similar tokens, so it reuses the nodes and only writes the runs whose text or role
- * differs, without reading anything back from the DOM.
+ * Writes rows to the DOM. A row whose characters are all equally wide stays a single text node, and
+ * a gradient behind it that only the letters let through has the colors, so the page has a tenth of
+ * the elements to lay out. Custom highlights would do as well, but browsers go through all
+ * highlighted ranges of the page again whenever one of them changes.
+ *
+ * In other rows, tokens are elements. Most lines of a file have similar tokens, so it reuses the
+ * nodes and only writes the runs whose text or role differs, without reading from the DOM.
  */
 export class SpanPainter implements Painter {
   readonly inPage = true
 
+  /** Touch devices show their own selection, which needs letters that have their color themselves. */
+  constructor(private readonly usesGradients: boolean) {}
+
   paint(row: Row, runs: TokenRuns): void {
     runs.joinSpaces(row.text)
-    if (row.labels.length || row.hasPaintedLabels) this.clear(row)
-    row.hasPaintedLabels = row.labels.length > 0
-    const { element, nodes, painted, paintedText, text } = row
+    const { element, painted, text } = row
     if (!runs.length) {
       this.clear(row)
       element.append(document.createElement('br'))
       return
     }
-    if (!painted.length) element.textContent = ''
-    // Runs that lie in the shared start or end of both texts have not changed.
-    const shorter = Math.min(text.length, paintedText.length)
-    let start = 0
-    while (start < shorter && text.charCodeAt(start) === paintedText.charCodeAt(start)) start++
-    const grown = text.length - paintedText.length
-    let end = text.length
-    while (
-      end > start &&
-      end - grown > start &&
-      text.charCodeAt(end - 1) === paintedText.charCodeAt(end - grown - 1)
-    )
-      end--
-    let from = 0
-    let oldFrom = 0
-    for (let index = 0; index < runs.length; index++) {
-      const run = runs.data[index]!
-      const to = runEnd(run)
-      const role = runRole(run)
-      if (index < painted.length) {
-        const old = painted.data[index]!
-        const oldTo = runEnd(old)
-        const oldRole = runRole(old)
-        const node = nodes[index]!
-        if ((role === PLAIN) === (oldRole === PLAIN)) {
-          if (role !== oldRole) node.parentElement!.className = ROLE_CLASSES[role]!
-          const isSame =
-            (to <= start && from === oldFrom && to === oldTo) ||
-            (from >= end && from === oldFrom + grown && to === oldTo + grown)
-          if (!isSame) {
-            let at = oldTo - oldFrom === to - from ? from : to + 1
-            while (at < to && text.charCodeAt(at) === paintedText.charCodeAt(oldFrom + at - from))
-              at++
-            if (at !== to) node.data = text.slice(from, to)
-          }
-        } else {
-          const outer = oldRole === PLAIN ? node : node.parentElement!
-          outer.replaceWith(create(row, index, from, to, role))
-        }
-        oldFrom = oldTo
-      } else element.append(create(row, index, from, to, role))
-      from = to
+    const look = row.labels.length
+      ? LABELED
+      : this.usesGradients && row.measurable && !row.hasTabs
+        ? GRADIENT
+        : SPANS
+    if (look !== row.look || look === LABELED) {
+      this.clear(row)
+      row.look = look
+      element.classList.toggle('salp-code-gradient', look === GRADIENT)
+      element.style.backgroundImage = ''
     }
-    for (let index = painted.length - 1; index >= runs.length; index--) element.lastChild!.remove()
-    nodes.length = runs.length
+    if (look === GRADIENT) paintGradient(row, runs)
+    else paintSpans(row, runs)
     painted.copy(runs)
     row.paintedText = text
   }
@@ -98,6 +76,55 @@ export class SpanPainter implements Painter {
     row.paintedText = ''
     row.element.textContent = ''
   }
+}
+
+function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs: TokenRuns): void {
+  if (!painted.length) {
+    element.textContent = text
+    nodes[0] = element.firstChild as globalThis.Text
+  } else if (text !== paintedText) nodes[0]!.data = text
+  const { data, length } = runs
+  const last = length - 1
+  const color = ROLE_COLORS[runRole(data[last]!)]!
+  // Where the last run ends makes no difference.
+  let isSame = painted.length === length && runRole(painted.data[last]!) === runRole(data[last]!)
+  for (let index = 0; isSame && index < last; index++) isSame = painted.data[index] === data[index]
+  if (isSame) return
+  let image = 'linear-gradient(90deg,'
+  for (let index = 0; index < last; index++)
+    image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
+  element.style.backgroundImage = `${image}${color} 0,${color} 0)`
+}
+
+function paintSpans(row: Row, runs: TokenRuns): void {
+  const { element, nodes, painted, paintedText, text } = row
+  if (!painted.length) element.textContent = ''
+  let from = 0
+  let oldFrom = 0
+  for (let index = 0; index < runs.length; index++) {
+    const run = runs.data[index]!
+    const to = runEnd(run)
+    const role = runRole(run)
+    if (index < painted.length) {
+      const old = painted.data[index]!
+      const oldTo = runEnd(old)
+      const oldRole = runRole(old)
+      const node = nodes[index]!
+      if ((role === PLAIN) === (oldRole === PLAIN)) {
+        if (role !== oldRole) node.parentElement!.className = ROLE_CLASSES[role]!
+        let at = oldTo - oldFrom === to - from ? from : to + 1
+        while (at < to && text.charCodeAt(at) === paintedText.charCodeAt(oldFrom + at - from)) at++
+        if (at !== to) node.data = text.slice(from, to)
+      } else {
+        const outer = oldRole === PLAIN ? node : node.parentElement!
+        outer.replaceWith(create(row, index, from, to, role))
+      }
+      oldFrom = oldTo
+    } else element.append(create(row, index, from, to, role))
+    from = to
+  }
+  for (let index = painted.length - 1; index >= runs.length; index--) element.lastChild!.remove()
+  nodes.length = runs.length
 }
 
 function create(row: Row, index: number, from: number, to: number, role: number): Node {
@@ -117,7 +144,3 @@ function addLabels({ labels, labelOffsets }: Row, offset: number, span: HTMLElem
   const swatch = here.find(label => label.swatch)?.swatch
   if (swatch) span.style.setProperty('--salp-code-swatch', swatch)
 }
-
-/** @internal */
-export const isWebKit = (): boolean =>
-  /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent)

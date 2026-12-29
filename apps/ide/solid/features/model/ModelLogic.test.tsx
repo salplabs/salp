@@ -1,11 +1,62 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createStudioFileHistory } from '~/features/model/studioFileHistory'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
 import { ModelLogic } from './ModelLogic'
 import type { ModelPreviewController } from './useModelRuntime'
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800)
+  // Only real pointers can be captured.
+  vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(() => {})
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+const canvas = () => screen.getByRole('application', { name: 'Controller states' })
+const cards = () =>
+  [...canvas().querySelectorAll<HTMLElement>('.catena-card')].filter(
+    card => card.style.display !== 'none'
+  )
+/** The card of a state, once it is drawn. */
+const findCard = (name: string) =>
+  waitFor(() => {
+    const card = cards().find(card => card.querySelector('span')?.textContent === name)
+    if (!card) throw new Error(`No card for ${name}`)
+    return card
+  })
+/** Where something on a card is in the window. */
+function pointOf(card: HTMLElement, x = 30, y = 10) {
+  const placeOf = ({ style }: HTMLElement) => {
+    // A second zero is left out.
+    const [, left, top = 0] = /translate\(([^,)]+?)px(?:, ?([^,)]+?)px)?\)/.exec(style.transform)!
+    return { left: Number(left), top: Number(top) }
+  }
+  const world = card.parentElement!
+  const { left, top } = placeOf(card)
+  const { left: dx, top: dy } = placeOf(world)
+  const scale = Number(/scale\(([^)]+)\)/.exec(world.style.transform)![1])
+  return { clientX: dx + (left + x) * scale, clientY: dy + (top + y) * scale }
+}
+function click(at: { clientX: number; clientY: number }) {
+  fireEvent.pointerDown(canvas(), { button: 0, pointerId: 1, ...at })
+  fireEvent.pointerUp(canvas(), { button: 0, pointerId: 1, ...at })
+  flush()
+}
+function drag(
+  from: { clientX: number; clientY: number },
+  to: { clientX: number; clientY: number }
+) {
+  fireEvent.pointerDown(canvas(), { button: 0, pointerId: 1, ...from })
+  fireEvent.pointerMove(canvas(), { pointerId: 1, ...to })
+  fireEvent.pointerUp(canvas(), { button: 0, pointerId: 1, ...to })
+  flush()
+}
 
 type Write = Parameters<ReturnType<typeof createStudioFileHistory>['write']>[1]
 const writtenText = (source: string, change: Write) =>
@@ -51,18 +102,12 @@ it('shows a controller as a live state graph and writes edits back to its file',
   const view = render(() => (
     <ModelLogic preview={{ exposed } as unknown as ModelPreviewController} />
   ))
-  await waitFor(() => expect(screen.getByRole('group', { name: 'State walking' })).toBeTruthy())
+  await findCard('walking')
   // The state the entity is in now is marked.
-  await waitFor(() =>
-    expect(screen.getByRole('group', { name: 'State default' }).textContent).toContain('now')
-  )
-
-  fireEvent.pointerDown(screen.getByRole('group', { name: 'State default' }), {
-    button: 0,
-    pointerId: 1
-  })
-  fireEvent.pointerUp(screen.getByRole('main', { name: 'Controller states' }), { pointerId: 1 })
-  flush()
+  const card = await findCard('default')
+  await waitFor(() => expect(card.textContent).toContain('now'))
+  expect(card.textContent).toContain('q.modified_move_speed > 0.1walking')
+  click(pointOf(card))
   const condition = await screen.findByRole('textbox', { name: 'Condition for walking' })
   fireEvent.input(condition, { target: { value: 'query.is_moving' } })
   flush()
@@ -105,17 +150,13 @@ it('edits the file as it is now, and keeps layout moves out of undo', async () =
     controllerTransitions: () => []
   }
   render(() => <ModelLogic preview={{ exposed } as unknown as ModelPreviewController} />)
-  const state = await screen.findByRole('group', { name: 'State default' })
+  const state = await findCard('default')
   // Undo or another editor changes the file after the graph read it.
   disk = disk.replace('query.modified_move_speed < 0.1', 'query.is_resting')
 
   // Dragging a state saves the layout outside the undo history.
-  fireEvent.pointerDown(state, { button: 0, pointerId: 1, clientX: 10, clientY: 10 })
-  const surface = screen.getByRole('main', { name: 'Controller states' })
-  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 80, clientY: 60 })
-  flush()
-  fireEvent.pointerUp(surface, { pointerId: 1, clientX: 80, clientY: 60 })
-  flush()
+  const from = pointOf(state)
+  drag(from, { clientX: from.clientX + 70, clientY: from.clientY + 50 })
   await waitFor(() => expect(sidecar).toContain('salp/controller-layouts.json'))
   expect(written).toHaveLength(0)
 
@@ -145,6 +186,7 @@ async function openStateEditor(access?: {
     controllerFile: async () => 'pig.json',
     readProjectText: async (file: string) => (file === 'pig.json' ? disk : '{}'),
     writeProjectText,
+    updateProjectSidecar: async () => undefined,
     ...access,
     filesRevision: () => 0,
     canWriteProject: () => true,
@@ -155,10 +197,7 @@ async function openStateEditor(access?: {
     <ModelLogic preview={{ exposed } as unknown as ModelPreviewController} />
   ))
   const select = async (name: string) => {
-    const node = await view.findByRole('group', { name: 'State ' + name })
-    fireEvent.pointerDown(node, { button: 0, pointerId: 1 })
-    fireEvent.pointerUp(view.getByRole('main', { name: 'Controller states' }), { pointerId: 1 })
-    flush()
+    click(pointOf(await findCard(name)))
   }
   await select('default')
   return {
@@ -168,6 +207,33 @@ async function openStateEditor(access?: {
     states: () => JSON.parse(disk).animation_controllers['controller.animation.pig.move'].states
   }
 }
+
+it('adds, redirects and removes transitions with wires', async () => {
+  const f = await openStateEditor()
+  const targets = (name: string) =>
+    f.states()[name].transitions.map((entry: object) => Object.keys(entry)[0])
+  const right = 260
+  // Pins are at the edge of the card: that of the header, and one per row with a transition.
+  drag(pointOf(await findCard('default'), right, 15), pointOf(await findCard('walking')))
+  await waitFor(() => expect(targets('default')).toEqual(['walking', 'walking']))
+  // Row 1 is its animation, and row 2 its only transition.
+  drag(pointOf(await findCard('walking'), right, 63), pointOf(await findCard('walking')))
+  await waitFor(() => expect(targets('walking')).toEqual(['walking']))
+  expect(f.states().walking.transitions[0].walking).toBe('query.modified_move_speed < 0.1')
+  click(pointOf(await findCard('walking'), 100, 63))
+  fireEvent.keyDown(canvas(), { key: 'Delete' })
+  await waitFor(() => expect(targets('walking')).toEqual([]))
+  fireEvent.keyDown(canvas(), { key: 'Escape' })
+  // A wire that ends on the canvas leads to a new state.
+  drag(pointOf(await findCard('default'), right, 15), { clientX: 700, clientY: 780 })
+  await waitFor(() => expect(Object.keys(f.states())).toContain('state_1'))
+  expect(targets('default')).toContain('state_1')
+  await screen.findByRole('textbox', { name: 'State name' })
+  fireEvent.click(screen.getByRole('button', { name: 'Remove state state_1' }))
+  await waitFor(() => expect(Object.keys(f.states())).toEqual(['default', 'walking']))
+  expect(targets('default')).toEqual(['walking', 'walking'])
+  f.view.unmount()
+})
 
 it.each(['Animations', 'On entry', 'On exit'])(
   'does not rewrite an untouched %s field',
@@ -400,9 +466,8 @@ it('does not reapply a normalized animation draft on blur after undo', async () 
     disk = controller
     setRevision(1)
     flush()
-    await waitFor(() =>
-      expect(screen.getByRole('group', { name: 'State default' }).textContent).toContain('idle')
-    )
+    const card = await findCard('default')
+    await waitFor(() => expect(card.textContent).toContain('idle'))
     field.focus()
     field.blur()
     await Promise.resolve()
@@ -838,10 +903,7 @@ it.each([
     try {
       fireEvent.click(screen.getByRole('button', { name: action }))
       flush()
-      const graph = screen.getByRole('main', { name: 'Controller states' })
-      fireEvent.pointerDown(graph, { button: 0, pointerId: 1, clientX: 0, clientY: 0 })
-      fireEvent.pointerUp(graph, { pointerId: 1, clientX: 0, clientY: 0 })
-      flush()
+      click({ clientX: 2, clientY: 2 })
       expect(screen.queryByRole('textbox', { name: 'Condition for default' })).toBeNull()
       await f.select(reopened)
       const field = screen.getByRole('textbox', { name: 'Condition for default' })

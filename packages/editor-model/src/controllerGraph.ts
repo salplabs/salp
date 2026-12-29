@@ -33,7 +33,7 @@ export type ControllerState = {
   blend: number | Record<string, number> | null
 }
 
-type ControllerGraph = { id: string; initial: string; states: ControllerState[] }
+export type ControllerGraph = { id: string; initial: string; states: ControllerState[] }
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
@@ -103,35 +103,30 @@ export type StatePosition = { x: number; y: number }
 /**
  * Positions for every state: saved ones kept, the rest laid out in columns
  * by how many transitions they are from the initial state (unreachable
- * states in a last column), rows in file order.
+ * states in a last column), one below the other in file order.
  */
 export function layoutControllerGraph(
   graph: ControllerGraph,
-  saved: Readonly<Record<string, StatePosition>> = {},
-  spacing = { column: 380, row: 170 }
+  saved: Readonly<Record<string, StatePosition>>,
+  size: { column: number; gap: number; height(state: ControllerState): number }
 ): Record<string, StatePosition> {
   const depth = new Map<string, number>([[graph.initial, 0]])
-  const queue = [graph.initial]
   const byName = new Map(graph.states.map(state => [state.name, state]))
-  while (queue.length) {
-    const name = queue.shift()!
-    for (const transition of byName.get(name)?.transitions ?? [])
-      if (byName.has(transition.target) && !depth.has(transition.target)) {
-        depth.set(transition.target, depth.get(name)! + 1)
-        queue.push(transition.target)
+  let last = 1
+  // A map can grow while it is read, so this visits what it finds.
+  for (const [name, column] of depth)
+    for (const { target } of byName.get(name)?.transitions ?? [])
+      if (byName.has(target) && !depth.has(target)) {
+        depth.set(target, column + 1)
+        last = column + 2
       }
-  }
-  const last = Math.max(0, ...depth.values()) + 1
-  const rows = new Map<number, number>()
+  const bottoms = new Map<number, number>()
   const positions: Record<string, StatePosition> = {}
   for (const state of graph.states) {
     const column = depth.get(state.name) ?? last
-    const row = rows.get(column) ?? 0
-    rows.set(column, row + 1)
-    positions[state.name] = saved[state.name] ?? {
-      x: column * spacing.column,
-      y: row * spacing.row
-    }
+    const y = bottoms.get(column) ?? 0
+    bottoms.set(column, y + size.height(state) + size.gap)
+    positions[state.name] = saved[state.name] ?? { x: column * size.column, y }
   }
   return positions
 }
@@ -258,6 +253,15 @@ export function controllerEdits(root: string, id: string) {
       return located
         ? replaceJsoncValue(source, childPointer(located.item, located.key), condition)
         : null
+    },
+
+    /** Lead a transition to another state, with its condition and its turn. */
+    setTransitionTarget(source: string, from: string, index: number, to: string): string | null {
+      const located = transitionPointer(source, from, index)
+      if (!located || !read(source).states.some(entry => entry.name === to)) return null
+      return located.key === to
+        ? source
+        : renameJsoncProperty(source, childPointer(located.item, located.key), to)
     },
 
     removeTransition(source: string, from: string, index: number): string | null {

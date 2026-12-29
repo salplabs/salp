@@ -39,7 +39,7 @@ import { installStyle } from './style'
 import type { Surface } from './surface'
 
 /** Extra rows ahead of and behind the scroll direction, for scrolling the page thread can't match. */
-const ROWS_AHEAD = 24
+const ROWS_AHEAD = 34
 const ROWS_BEHIND = 6
 /** When fewer than this are left ahead, more are added. Until then, scrolling writes nothing. */
 const FEWEST_ROWS_AHEAD = 14
@@ -237,7 +237,7 @@ export class EditorView {
       if (isUrgent) this.flush()
     })
     this.createBoxes()
-    this.painter = new SpanPainter()
+    this.painter = new SpanPainter(!this.nativeSelection)
     this.rows = new Rows(this.content, this.painter, {
       language: () => this.shownModel.language,
       tabSize: () => this.tabSize,
@@ -353,11 +353,11 @@ export class EditorView {
     this.dom.classList.toggle('salp-code-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.createBoxes()
-    const dom = new SpanPainter()
+    const dom = new SpanPainter(!this.nativeSelection)
     this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
     clearTimeout(this.blinkTimer)
-    for (const row of this.rows.all) row.placedTop = row.left = NaN
+    for (const row of this.rows.all) row.gap = row.left = NaN
     this.configureSurface()
     // Waiting for the next frame would show an empty one, unless there was none yet.
     if (this.rows.all.length) this.render()
@@ -498,17 +498,15 @@ export class EditorView {
   /** Reads the font and viewport size again, for example after the font or, with a surface, the colors changed. */
   measure(): void {
     const probe = element('salp-code-row', this.content)
-    probe.style.cssText = 'visibility:hidden;width:auto;contain:none'
+    probe.style.cssText = 'position:absolute;visibility:hidden;width:auto;contain:none'
     probe.textContent = '0'.repeat(200)
     const charWidth = probe.getBoundingClientRect().width / 200
     const lineHeight = Math.round(parseFloat(getComputedStyle(this.dom).lineHeight))
-    // Before the page changes again, because it would work out its layout once more for them.
-    this.width = this.dom.clientWidth
-    this.height = this.dom.clientHeight
-    probe.remove()
     if (charWidth) this.charWidth = charWidth
     if (lineHeight) this.lineHeight = lineHeight
-    this.fitHeight()
+    // Before the probe goes, because the page would work out its layout once more for the size.
+    this.readSize()
+    probe.remove()
     if (this.lineHeight !== this.layout.lineHeight) {
       const part = this.anchorTop / this.layout.lineHeight
       this.layout.reset(this.lineHeight)
@@ -516,24 +514,30 @@ export class EditorView {
     }
     // The gutter depends on the font as well.
     this.lineCount = 0
-    for (const row of this.rows.all) row.placedTop = row.left = NaN
-    if (!this.surface) return this.requestRender()
+    for (const row of this.rows.all) row.gap = row.left = NaN
     this.configureSurface()
-    // Resizing cleared the surface, so waiting for the next frame would flicker.
-    this.render()
+    this.showSize()
   }
 
   /** Takes over a new size. The font and its colors stay, so no character has to be drawn again. */
   private resize(): void {
     // Hidden from the start, it knows nothing about the font yet.
     if (!this.height) return this.measure()
+    this.readSize()
+    this.surface?.resize()
+    this.showSize()
+  }
+
+  private readSize(): void {
     this.width = this.dom.clientWidth
     this.height = this.dom.clientHeight
     this.fitHeight()
-    if (!this.surface) return this.requestRender()
-    this.surface.resize()
+  }
+
+  private showSize(): void {
     // Resizing cleared the surface, so waiting for the next frame would flicker.
-    this.render()
+    if (this.surface) this.render()
+    else this.requestRender()
   }
 
   /** Scrolls the main caret into view with the next frame, or a position into the middle. */
@@ -863,11 +867,6 @@ export class EditorView {
     before.setStart(row.element, 0)
     before.setEnd(node, offset)
     return row.from + Math.min(before.toString().length, row.text.length)
-  }
-
-  /** The row that the browser is editing by itself, during composition. */
-  rowContaining(node: Node | null): Row | undefined {
-    return this.rows.holding(node)
   }
 
   /** Whether a range covers every rendered row, as the browser's own Select All does. */
@@ -1347,13 +1346,17 @@ export class EditorView {
   private placeRows(): void {
     const { rows, plan, options } = this
     const { all } = rows
+    let bottom = 0
     for (let index = 0; index < all.length; index++) {
       const row = all[index]!
       const top = (row.top = this.onCanvas(plan.tops[index]!))
       if (!row.isInPage) continue
+      // Rows follow each other in the page, so scrolling only moves the first one.
+      const gap = top - bottom
+      bottom = top + this.lineHeight
       const left = Math.round((row.firstColumn * this.charWidth - this.horizontal.base) * 64) / 64
-      if (top !== row.placedTop) row.element.style.top = `${(row.placedTop = top)}px`
-      if (left !== row.left) row.element.style.left = `${(row.left = left)}px`
+      if (gap !== row.gap) row.element.style.marginTop = `${(row.gap = gap)}px`
+      if (left !== row.left) row.element.style.marginLeft = `${(row.left = left)}px`
       if (row.isDomDrawn) {
         // It is above the surface, but must not cover the gutter there.
         const hidden = Math.max(0, this.horizontal.offset - this.horizontal.base - left)
@@ -1362,9 +1365,10 @@ export class EditorView {
     }
     if (this.surface || options.lineNumbers === false || options.gutter === false) return
     const { text, selection } = this.model
-    const active = text.lineAt(mainRange(selection).head)
+    const active = rows.get(text.lineAt(mainRange(selection).head))
     const { firstVisible, lastVisible } = plan
-    this.numbers.update(all, firstVisible, lastVisible, this.lineHeight, active)
+    const { version } = this.layout
+    this.numbers.update(all, firstVisible, lastVisible, this.lineHeight, version, active)
   }
 
   /** Everything but the text: selections, marks, guides, icons and carets. */
@@ -1448,8 +1452,7 @@ export class EditorView {
   }
 
   private placeIcon(paint: number, icon: string, row: Row): void {
-    const top = row.top
-    this.icons.place(paint, STRIPE_WIDTH + 1, top, ICON_WIDTH, this.lineHeight, icon)
+    this.icons.place(paint, STRIPE_WIDTH + 1, row.top, ICON_WIDTH, this.lineHeight, icon)
   }
 
   /** The first visible row that shows a position or something behind it. */

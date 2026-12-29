@@ -246,11 +246,6 @@
     transform: scale(1);
   }
 }
-@keyframes salp-graph-wire-flow {
-  to {
-    stroke-dashoffset: -14;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-salp-motion='full']) {
     --salp-motion-fast: 0ms;

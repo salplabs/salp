@@ -1,0 +1,248 @@
+import { kindOf, leftPin, NONE, pinRow } from '@salpland/catena/graph'
+import { EditorDocument } from '@salpland/pegea/document'
+import { expect, it } from 'vite-plus/test'
+import { FlowDocument } from './flowDocument'
+import { ADDS, COMPONENT, EVENT, GROUP, MENTIONED, REMOVES, STEPS } from './kinds'
+
+const ENTITY = `{
+  "format_version": "1.21.0",
+  "minecraft:entity": {
+    "description": { "identifier": "demo:cow" },
+    "components": {
+      "minecraft:health": { "value": 20 },
+      "minecraft:timer": { "time": 5, "time_down_event": { "event": "demo:grow", "target": "self" } }
+    },
+    "component_groups": {
+      "demo:baby": {
+        "minecraft:is_baby": {},
+        "minecraft:interact": { "interactions": [{ "on_interact": { "event": "demo:pet", "target": "other" } }] }
+      },
+      "demo:adult": {}
+    },
+    "events": {
+      "demo:grow": {
+        "add": { "component_groups": ["demo:adult"] },
+        "remove": { "component_groups": ["demo:baby"] }
+      },
+      "minecraft:entity_spawned": {
+        "randomize": [
+          { "weight": 9, "trigger": "demo:grow" },
+          { "weight": 1, "add": { "component_groups": ["demo:baby"] }, "sequence": [{ "trigger": "demo:gone" }] }
+        ]
+      }
+    }
+  }
+}
+`
+
+function open(source = ENTITY) {
+  const document = new EditorDocument(source)
+  const flow = new FlowDocument(document)
+  const edit = (from: number, to: number, insert: string) =>
+    document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
+  const replace = (search: string, insert: string) => {
+    const from = document.text.toString().indexOf(search)
+    if (from < 0) throw new Error(`There is no ${search}`)
+    edit(from, from + search.length, insert)
+  }
+  return { document, flow, edit, replace }
+}
+
+const titleOf = ({ graph }: FlowDocument, node: number) =>
+  graph.strings.text(graph.label[graph.firstRow[node]!]!)
+
+/** Everything the graph shows, without the numbers of nodes and wires. */
+function describe(flow: FlowDocument): string[] {
+  const { graph } = flow
+  const nameOf = (node: number) =>
+    kindOf(graph.look[node * 2]!) === MENTIONED
+      ? `? ${titleOf(flow, node)} ${graph.strings.text(graph.detail[graph.firstRow[node]!]!)}`
+      : flow.tape.pointer(graph.tag[node]!)
+  const lines: string[] = []
+  for (let at = 0; at < graph.nodeCount; at++) {
+    const node = graph.order[at]!
+    const first = graph.firstRow[node]!
+    const rows = []
+    for (let row = first; row < first + graph.rowCount[node]!; row++)
+      rows.push(
+        `${graph.strings.text(graph.label[row]!)}=${graph.strings.text(graph.detail[row]!)}#${graph.row[row * 2 + 1]}`
+      )
+    const parent = graph.parent[node]!
+    lines.push(
+      `${kindOf(graph.look[node * 2]!)} ${nameOf(node)} in ${parent === NONE ? '-' : nameOf(parent)}: ${rows.join(', ')} ${graph.box[node * 4 + 3]}`
+    )
+  }
+  for (let wire = 0; wire < graph.wireEnd; wire++) {
+    if (!graph.isWire(wire)) continue
+    const from = pinRow(graph.wireFrom(wire))
+    const node = graph.nodeOfRow(from)
+    const entry = flow.entryOfWire(wire)
+    lines.push(
+      `${nameOf(node)}#${graph.indexOfRow(from)} -${graph.wireStyle(wire)}-> ${nameOf(graph.nodeOfRow(pinRow(graph.wireTo(wire))))} ${entry === NONE ? '' : flow.tape.source(entry)}`
+    )
+  }
+  return lines.sort()
+}
+
+it('shows components, groups, events and all their connections', () => {
+  const { flow } = open()
+  const { graph } = flow
+  const kinds: number[] = []
+  for (let at = 0; at < graph.nodeCount; at++) kinds.push(kindOf(graph.look[graph.order[at]! * 2]!))
+  expect(kinds.filter(kind => kind === COMPONENT)).toHaveLength(4)
+  expect(kinds.filter(kind => kind === GROUP)).toHaveLength(2)
+  expect(kinds.filter(kind => kind === EVENT)).toHaveLength(2)
+  expect(kinds.filter(kind => kind === STEPS)).toHaveLength(2)
+  // An event that does not exist, and one of another entity.
+  expect(kinds.filter(kind => kind === MENTIONED)).toHaveLength(2)
+  expect(graph.wireCount).toBe(9)
+  const baby = flow.cardOf('demo:baby', true)
+  const styles: number[] = []
+  for (
+    let wire = graph.firstWire[leftPin(graph.firstRow[baby]!)]!;
+    wire !== NONE;
+    wire = graph.nextWire[wire * 2 + 1]!
+  )
+    styles.push(graph.wireStyle(wire))
+  expect(styles.sort()).toEqual([ADDS, REMOVES])
+})
+
+it('keeps a card in its place while its name is typed', () => {
+  const { flow, replace } = open()
+  const grow = flow.cardOf('demo:grow', false)
+  flow.graph.moveNode(grow, 1234, 567)
+  replace('"demo:grow": {', '"demo:grown": {')
+  expect(flow.cardOf('demo:grown', false)).toBe(grow)
+  expect(flow.graph.box[grow * 4]).toBe(1234)
+  // Two things still mention the old name.
+  expect(kindOf(flow.graph.look[flow.cardOf('demo:grow', false) * 2]!)).toBe(MENTIONED)
+  expect(describe(flow)).toEqual(describe(new FlowDocument(flow.document)))
+})
+
+it('brings a deleted card back to its place', () => {
+  const { document, flow } = open()
+  const adult = flow.cardOf('demo:adult', true)
+  flow.graph.moveNode(adult, 800, 900)
+  const { tape } = flow
+  const entry = flow.entryOf(adult)
+  const from = tape.memberStart(entry) - ',\n      '.length
+  document.edit({ changes: [{ from, to: tape.end(entry), insert: document.text.create('') }] })
+  expect(kindOf(flow.graph.look[flow.cardOf('demo:adult', true) * 2]!)).toBe(MENTIONED)
+  document.history.undo(document, { ranges: [], main: 0 } as never)
+  const again = flow.cardOf('demo:adult', true)
+  expect(kindOf(flow.graph.look[again * 2]!)).toBe(GROUP)
+  expect([...flow.graph.box.subarray(again * 4, again * 4 + 2)]).toEqual([800, 900])
+})
+
+it.each([3, 17, 99, 2024])(
+  'is the same as opening the file again after random edits (%i)',
+  start => {
+    let seed = start
+    const random = (limit: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+      return (seed >>> 8) % limit
+    }
+    const WORDS = [
+      'components',
+      'component_groups',
+      'events',
+      'demo:baby',
+      'demo:adult',
+      'demo:grow',
+      'demo:gone',
+      'add',
+      'remove',
+      'trigger',
+      'sequence',
+      'randomize',
+      'event',
+      'target',
+      'minecraft:entity',
+      'filters',
+      'x'
+    ]
+    const VALUES = [
+      '1',
+      '"demo:grow"',
+      '{}',
+      '[]',
+      '{ "event": "demo:grow" }',
+      '{ "component_groups": ["demo:baby", "x"] }',
+      '[{ "trigger": "x" }, { "add": { "component_groups": "demo:adult" } }]',
+      '["demo:baby"]',
+      '{ "test": "is_baby", "value": true }',
+      '{ "demo:grow": { "sequence": [{ "remove": { "component_groups": ["demo:adult"] } }] } }'
+    ]
+    let { document, flow, edit } = open()
+    let compared = 0
+    for (let step = 0; step < 3000; step++) {
+      const { tape } = flow
+      if (step % 60 === 0 || tape.count < 8) ({ document, flow, edit } = open())
+      const current = flow.tape
+      const entry = 1 + random(current.count - 1)
+      const memberStart = current.memberStart(entry)
+      const action = random(6)
+      const isMember = current.key(entry) >= 0
+      const key = isMember ? `"${WORDS[random(WORDS.length)]}": ` : ''
+      if (action === 0)
+        edit(current.start(entry), current.end(entry), VALUES[random(VALUES.length)]!)
+      else if (action === 1)
+        edit(memberStart, memberStart, `${key}${VALUES[random(VALUES.length)]}, `)
+      else if (action === 2 && isMember) edit(memberStart, current.start(entry), key)
+      else if (action === 3) {
+        // Deletes an entry with the comma behind it, if there is one.
+        const rest = document.text.slice(
+          current.end(entry),
+          Math.min(document.text.length, current.end(entry) + 1)
+        )
+        if (rest === ',') edit(memberStart, current.end(entry) + 1, '')
+      } else {
+        const from = random(document.text.length)
+        const removed = document.text.slice(
+          from,
+          Math.min(document.text.length, from + 1 + random(4))
+        )
+        edit(from, from + removed.length, '')
+        // Most of these break the text, and are typed again.
+        if (random(4)) edit(from, from, removed)
+      }
+      if (flow.isBroken) {
+        document.edit({
+          changes: [{ from: 0, to: document.text.length, insert: document.text.create(ENTITY) }]
+        })
+      }
+      if (step % 4) continue
+      compared++
+      const fresh = new FlowDocument(new EditorDocument(document.text.toString()))
+      expect(describe(flow), `step ${step}: ${document.text.toString()}`).toEqual(describe(fresh))
+    }
+    expect(compared).toBe(750)
+  }
+)
+
+it('makes room for a card that grows, and takes it back with an undo', () => {
+  const document = new EditorDocument(`{
+  "minecraft:entity": {
+    "component_groups": { "a:x": { "minecraft:is_baby": {} }, "a:y": {}, "a:z": {} }
+  }
+}`)
+  const flow = new FlowDocument(document)
+  const { graph } = flow
+  const [x, y, z] = ['a:x', 'a:y', 'a:z'].map(name => flow.cardOf(name, true)) as [
+    number,
+    number,
+    number
+  ]
+  flow.arrange()
+  const top = (node: number) => graph.box[node * 4 + 1]!
+  const bottom = (node: number) => top(node) + graph.box[node * 4 + 3]!
+  const before = [x, y, z].map(top)
+  const at = document.text.toString().indexOf('"minecraft:is_baby"')
+  const more = Array.from({ length: 9 }, (_, index) => `"c${index}": { "a": 1, "b": 2 }, `).join('')
+  document.edit({ changes: [{ from: at, to: at, insert: document.text.create(more) }] })
+  expect(top(x)).toBe(before[0])
+  expect(top(y)).toBeGreaterThanOrEqual(bottom(x))
+  expect(top(z)).toBeGreaterThanOrEqual(bottom(y))
+  document.history.undo(document, { ranges: [], main: 0 } as never)
+  expect([x, y, z].map(top)).toEqual(before)
+})

@@ -1,3 +1,4 @@
+import type { SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { ContributedFileOpenOptions } from '@salpland/ide-core'
 import type { GuidedTourId } from '~/shared/guidedTours'
 import type { JigsawPreviewInput } from '@salpland/ide-runtime/protocol'
@@ -2050,6 +2051,17 @@ export function useIdeIndexPage() {
   ) {
     return fileOpeners.openExplorerFileAsText(path, options)
   }
+  async function openSource(
+    path: string,
+    { position, ...options }: { preview?: boolean; position?: SourcePosition } = {}
+  ) {
+    await openExplorerFileAsText(path, options)
+    const tab = documents.groupStore.getActiveTab()
+    if (!position || !tab) return
+    const { line, character } = position
+    // In that tab, because the file may open somewhere else by default.
+    await fileOpeners.openFileLocation(path, line + 1, character + 1, undefined, false, tab.id)
+  }
   async function openExplorerFile(
     path: string,
     options?: {
@@ -3175,7 +3187,7 @@ export function useIdeIndexPage() {
       openPath: openExplorerFileFromEditor,
       selectTab: fileOpeners.selectTab,
       preservesFocus: fileOpeners.preservesFocus,
-      openSource: openExplorerFileAsText,
+      openSource,
       openWith: openContributedEditor,
       revealPath: revealExplorerPath
     },

@@ -1,7 +1,7 @@
-import type { NativeFeatureModel } from '../../editor/nativePane'
-import type { FlowSnapshot } from './model/projection'
-import type { FlowCommands } from './model/model'
+import type { JsonFormOptions } from '../../../app/features/json-form/jsonForm'
 
-export type { FlowSnapshot } from './model/projection'
-export type { FlowCommands } from './model/model'
-export type FlowModel = NativeFeatureModel<FlowSnapshot, FlowCommands>
+/** What the forms of an editor need from the application around it. */
+export type FlowServices = Pick<
+  JsonFormOptions,
+  'codeOptions' | 'commandForKey' | 'identity' | 'filePath'
+>

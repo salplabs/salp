@@ -43,11 +43,13 @@ describe('controller graphs', () => {
 
   it('lays states out by distance from the initial state, keeping saved positions', () => {
     const graph = edits.read(source)
-    expect(layoutControllerGraph(graph, { swim: { x: 5, y: 5 } })).toEqual({
+    const size = { column: 380, gap: 40, height: () => 100 }
+    expect(layoutControllerGraph(graph, { swim: { x: 5, y: 5 } }, size)).toEqual({
       default: { x: 0, y: 0 },
       walking: { x: 380, y: 0 },
       swim: { x: 5, y: 5 }
     })
+    expect(layoutControllerGraph(graph, {}, size).swim).toEqual({ x: 380, y: 140 })
   })
 
   it('renames and removes states with the transitions to them, keeping comments', () => {
@@ -143,5 +145,16 @@ describe('controller graphs', () => {
       transitions: [{ target: 'default', condition: 'query.modified_move_speed < 0.1' }]
     })
     expect(edits.addState(next, 'attack')).toBeNull()
+  })
+
+  it('leads a transition to another state without losing its condition or its turn', () => {
+    const next = edits.setTransitionTarget(source, 'default', 0, 'default')!
+    expect(edits.read(next).states[0]!.transitions).toEqual([
+      { target: 'default', condition: 'query.modified_move_speed > 0.1' },
+      { target: 'swim', condition: 'query.is_in_water' }
+    ])
+    expect(edits.setTransitionTarget(source, 'default', 0, 'fly')).toBeNull()
+    // Both would have the same name in one object.
+    expect(edits.setTransitionTarget(source, 'walking', 0, 'swim')).toBeNull()
   })
 })

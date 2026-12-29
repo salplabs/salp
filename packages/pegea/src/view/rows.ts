@@ -387,7 +387,10 @@ export class Rows {
     this.fit(row)
     this.painter.paint(row, runs)
     if (row.isDomDrawn && !row.isInPage) {
-      this.container.append(row.element)
+      // The place of a row in the page depends on those before it.
+      const { live } = this
+      const below = live.slice(live.indexOf(row) + 1).find(({ isInPage }) => isInPage)
+      this.container.insertBefore(row.element, below?.element ?? null)
       row.isInPage = true
     }
   }

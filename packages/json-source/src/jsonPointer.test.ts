@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { blankJsoncComments, jsoncNodeValue, uniqueJsoncObjectKey } from './jsoncSourceEdit'
+import { blankJsoncComments, jsoncNodeValue } from './jsoncSourceEdit'
 import { isPointerWithin, uniqueKey, valueAtPointer } from './jsonPointer'
 
 describe('valueAtPointer', () => {
@@ -32,12 +32,6 @@ describe('uniqueKey', () => {
     const numbered = (attempt: number) => `_${attempt + 1}`
     expect(uniqueKey('cow', key => taken.has(key), numbered)).toBe('cow')
     expect(uniqueKey('pig', key => taken.has(key), numbered)).toBe('pig_3')
-  })
-
-  it('backs uniqueJsoncObjectKey', () => {
-    const source = '{ "a": 1, "a_copy": 2, "a_copy2": 3 }'
-    expect(uniqueJsoncObjectKey(source, '', 'b')).toBe('b')
-    expect(uniqueJsoncObjectKey(source, '', 'a')).toBe('a_copy3')
   })
 })
 

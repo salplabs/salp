@@ -209,13 +209,27 @@ pub(super) fn answer_layered(
             pointers,
             recursive,
             skip_validation,
-        } => LanguageQueryResult::JsonEditorModels {
-            models: analysis.json_editor_models(
+            known,
+        } => {
+            let answer = analysis.json_editor_models_without(
                 &uri,
                 &pointers,
                 recursive,
                 skip_validation.unwrap_or(false),
-            ),
+                known,
+            );
+            LanguageQueryResult::JsonEditorModels {
+                models: answer.models,
+                shapes: answer.shapes,
+            }
+        }
+        LanguageQuery::SchemaReferencePlaces {
+            uri,
+            pointer,
+            kind,
+            key,
+        } => LanguageQueryResult::SchemaReferencePlaces {
+            places: analysis.schema_reference_places(&uri, &pointer, &kind, &key),
         },
         LanguageQuery::JsonTransformers { uri } => LanguageQueryResult::JsonTransformers {
             comment: analysis
@@ -690,7 +704,7 @@ mod tests {
             if let Some(flag) = flag {
                 request["skipValidation"] = flag.into();
             }
-            let LanguageQueryResult::JsonEditorModels { models } =
+            let LanguageQueryResult::JsonEditorModels { models, .. } =
                 answer(&analysis, serde_json::from_value(request).unwrap()).unwrap()
             else {
                 panic!("expected models");

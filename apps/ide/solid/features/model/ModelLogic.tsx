@@ -1,46 +1,38 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack
+} from 'solid-js'
 import {
   Badge,
   Button,
   createDockPopover,
   DockPopover,
-  GRAPH_METRICS,
-  GraphEditor,
-  GraphNode,
-  GraphRow,
   Icon,
   Input,
   NumberScrubField,
   Select,
   Textarea,
-  ToolbarButton,
-  type GraphEditorNode
+  ToolbarButton
 } from '@salpland/ui'
-import {
-  controllerEdits,
-  layoutControllerGraph,
-  type ControllerState,
-  type StatePosition
-} from '@salpland/editor-model'
+import { controllerEdits, type ControllerState } from '@salpland/editor-model'
 import type { TransitionInspection } from '@salpland/model-viewer/core'
+import { ControllerCanvas, type Positions } from '../../../app/features/model/controllerCanvas'
 import { createControllerInspection } from './controllerInspection'
 import type { ModelPreviewController } from './useModelRuntime'
 
 const LAYOUT_FILE = 'salp/controller-layouts.json'
-const NODE_WIDTH = 210
 const ROOT = 'animation_controllers'
 
 type TransitionOrder = { name: string; revision: number; keys: object[] }
 type TransitionEdit = { order?: { before: object[]; after: object[] } }
 
-type Layouts = Record<string, Record<string, StatePosition>>
-
-function nodeHeight(state: ControllerState) {
-  const rows =
-    Math.max(1, Math.min(4, state.animations.length)) +
-    (state.onEntry.length || state.onExit.length ? 1 : 0)
-  return GRAPH_METRICS.headerHeight + rows * GRAPH_METRICS.rowHeight + GRAPH_METRICS.bodyPadding * 2
-}
+type Layouts = Record<string, Positions>
 
 /** Animation lines as the inspector edits them: `walk` or `walk: query.modified_move_speed`. */
 function animationLines(state: ControllerState) {
@@ -228,61 +220,12 @@ export function ModelLogic(props: {
     }
   }
 
-  const positions = createMemo(() => {
-    const value = graph()
-    const id = current()
-    return value && id ? layoutControllerGraph(value, layouts()[id] ?? {}) : {}
-  })
-  const nodes = createMemo<GraphEditorNode[]>(() =>
-    (graph()?.states ?? []).map(state => ({
-      id: state.name,
-      x: positions()[state.name]?.x ?? 0,
-      y: positions()[state.name]?.y ?? 0,
-      width: NODE_WIDTH,
-      height: nodeHeight(state)
-    }))
-  )
-  const liveValue = (from: string, index: number) =>
-    live().state === from ? (live().transitions[index]?.value ?? null) : undefined
-  const edges = createMemo(() =>
-    (graph()?.states ?? []).flatMap(state =>
-      state.transitions.map((transition, index) => {
-        const value = liveValue(state.name, index)
-        return {
-          id: `${state.name}\u0000${index}`,
-          from: state.name,
-          to: transition.target,
-          label:
-            transition.condition.length > 32
-              ? `${transition.condition.slice(0, 31)}…`
-              : transition.condition,
-          color:
-            value === undefined
-              ? 'var(--salp-text-muted)'
-              : value === null
-                ? 'var(--salp-danger)'
-                : value !== 0
-                  ? 'var(--salp-success)'
-                  : 'var(--salp-text-dimmed)',
-          emphasis: (value === undefined ? 'normal' : 'related') as 'normal' | 'related'
-        }
-      })
-    )
-  )
   let inspector: HTMLElement | undefined
   const selectedState = () => graph()?.states.find(state => state.name === selected()) ?? null
-  // The picked state edits in a panel beside its node, not in a column of the dock.
-  const popover = createDockPopover({
-    pick: () => selectedState()?.name ?? null,
-    selected: '[role="group"][data-selected]',
-    pickable: '[role="group"][aria-label^="State "]'
-  })
-
-  const saveLayout = (state: string, x: number, y: number) => {
-    const id = current()
+  const saveLayout = (layout: Positions) => {
+    const id = untrack(current)
     if (!id) return
-    const layout = { ...positions(), [state]: { x, y } }
-    setLayouts({ ...layouts(), [id]: layout })
+    setLayouts({ ...untrack(layouts), [id]: layout })
     if (exposed().canWriteProject())
       // Arranging the graph is not an edit to undo.
       void exposed()
@@ -293,6 +236,30 @@ export function ModelLogic(props: {
         )
         .catch(() => undefined)
   }
+  const canvas = new ControllerCanvas({
+    edit: (edit, from) => void apply(edit, from === undefined ? undefined : { from }),
+    moved: saveLayout,
+    select: name => {
+      // The canvas selects on pointer-down, before the browser blurs the field.
+      const active = inspector?.ownerDocument.activeElement
+      if (active instanceof HTMLElement && inspector?.contains(active)) active.blur()
+      setSelected(name)
+    }
+  })
+  onCleanup(() => canvas.dispose())
+  createEffect(
+    () => [graph(), layouts()[current() ?? '']] as const,
+    ([value, saved]) => canvas.show(value, saved ?? {})
+  )
+  createEffect(live, ({ state, transitions }) => canvas.setLive(state, transitions))
+  const canEdit = () => !!source() && exposed().canWriteProject()
+  createEffect(canEdit, value => canvas.setReadonly(!value))
+  // The picked state edits in a panel beside its card, not in a column of the dock.
+  const popover = createDockPopover({
+    pick: () => selectedState()?.name ?? null,
+    selected: () => canvas.selectedRect(),
+    pickable: '[role="application"]'
+  })
 
   return (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -326,94 +293,18 @@ export function ModelLogic(props: {
             icon="plus"
             size="xs"
             variant="soft"
-            disabled={!source() || !exposed().canWriteProject()}
-            onClick={() => {
-              const names = new Set(graph()?.states.map(state => state.name))
-              let index = 1
-              while (names.has(`state_${index}`)) index++
-              const name = `state_${index}`
-              void apply((controller, text) => controller.addState(text, name)).then(() =>
-                setSelected(name)
-              )
-            }}
+            disabled={!canEdit()}
+            onClick={() => canvas.addState()}
           />
           <span class="ms-auto text-3xs text-[var(--salp-text-dimmed)]">
-            Shift-drag between states to add a transition
+            Drag from the pin beside a name to add a transition
           </span>
         </div>
         <Show when={writeError() ?? error()}>
           {message => <p class="px-2 py-1 text-3xs text-[var(--salp-danger)]">{message()}</p>}
         </Show>
         <div ref={popover.root} class="flex min-h-0 flex-1" onClick={popover.onClick}>
-          <GraphEditor
-            ariaLabel="Controller states"
-            class="min-w-0 flex-1"
-            nodes={nodes()}
-            edges={edges()}
-            selected={selected()}
-            onSelect={id => {
-              // Graph selection changes on pointer-down, before the browser blurs the field.
-              const active = inspector?.ownerDocument.activeElement
-              if (active instanceof HTMLElement && inspector?.contains(active)) active.blur()
-              setSelected(id)
-            }}
-            onMove={saveLayout}
-            onConnect={(from, to) =>
-              void apply((controller, text) => controller.addTransition(text, from, to))
-            }
-            onDelete={id => {
-              if (id.includes('\u0000')) {
-                const [from, index] = id.split('\u0000')
-                void apply(
-                  (controller, text) => controller.removeTransition(text, from!, Number(index)),
-                  { from: from! }
-                )
-              } else void apply((controller, text) => controller.removeState(text, id))
-              setSelected(null)
-            }}
-            renderNode={(node, state) => {
-              const entry = () => graph()?.states.find(candidate => candidate.name === node.id)
-              return (
-                <GraphNode
-                  x={node.x}
-                  y={node.y}
-                  width={node.width}
-                  height={node.height}
-                  accent={live().state === node.id ? 'var(--salp-success)' : 'var(--salp-accent)'}
-                  icon={graph()?.initial === node.id ? 'play' : 'circle-dot'}
-                  title={node.id}
-                  kind={
-                    live().state === node.id
-                      ? 'now'
-                      : graph()?.initial === node.id
-                        ? 'initial'
-                        : undefined
-                  }
-                  primary={live().state === node.id}
-                  selected={state.selected}
-                  ariaLabel={`State ${node.id}`}
-                >
-                  <For each={entry()?.animations.slice(0, 4) ?? []}>
-                    {animation => (
-                      <GraphRow
-                        label={animation.name}
-                        outputLabel={animation.weight ?? undefined}
-                      />
-                    )}
-                  </For>
-                  <Show when={!entry()?.animations.length}>
-                    <GraphRow label="No animations" />
-                  </Show>
-                  <Show when={entry()?.onEntry.length || entry()?.onExit.length}>
-                    <GraphRow
-                      label="Scripts"
-                      outputLabel={`${entry()!.onEntry.length} in · ${entry()!.onExit.length} out`}
-                    />
-                  </Show>
-                </GraphNode>
-              )
-            }}
-          />
+          <CanvasMount canvas={canvas} />
           <Show when={selectedState()}>
             {state => (
               <DockPopover popover={popover} ariaLabel="State editor">
@@ -435,6 +326,7 @@ export function ModelLogic(props: {
                     )
                   }}
                   onRenamed={setSelected}
+                  onRemove={() => canvas.remove()}
                 />
               </DockPopover>
             )}
@@ -442,6 +334,19 @@ export function ModelLogic(props: {
         </div>
       </Show>
     </div>
+  )
+}
+
+/** The canvas draws itself. It only needs a place, which comes and goes with the controllers. */
+function CanvasMount(props: { canvas: ControllerCanvas }) {
+  let place!: HTMLDivElement
+  onSettled(() => {
+    const { view } = props.canvas
+    place.append(view.element)
+    view.measure()
+  })
+  return (
+    <div ref={place} class="min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--salp-graph-canvas)]" />
   )
 }
 
@@ -460,6 +365,7 @@ function StateInspector(props: {
     transition?: TransitionEdit
   ) => void
   onRenamed: (name: string) => void
+  onRemove: () => void
 }) {
   const [name, setName] = createSignal(untrack(() => props.state.name))
   // Keep only unsubmitted typing. After blur the file owns the value, including undo.
@@ -534,6 +440,14 @@ function StateInspector(props: {
         >
           <Badge label="Initial" size="xs" tone="primary" />
         </Show>
+        <ToolbarButton
+          label={`Remove state ${props.state.name}`}
+          tooltip="Remove"
+          icon="trash-2"
+          size="xs"
+          tone="danger"
+          onClick={props.onRemove}
+        />
       </div>
       <Textarea
         label="Animations"
