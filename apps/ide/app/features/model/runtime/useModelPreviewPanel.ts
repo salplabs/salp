@@ -65,7 +65,7 @@ import {
 } from '~/features/voxel-studio/engine/blockModels'
 import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
 import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
-import { childPointer, jsoncNodeLocations, jsoncNodeValue } from '@salpland/json-source'
+import { childPointer, jsoncNodeLocation, jsoncNodeValue } from '@salpland/json-source'
 import { cloneImageData } from '@salpland/asset-source/imageData'
 import { sameImageDataContent } from '~/features/texture/textureResourceValues'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
@@ -2589,17 +2589,17 @@ export function useModelPreviewPanel(
       geometry: 'geometry',
       material: 'materials'
     }[kind]
-    const locations = jsoncNodeLocations(text)
     const key = ['minecraft:client_entity', 'minecraft:attachable']
       .map(root =>
-        locations.get(
+        jsoncNodeLocation(
+          text,
           childPointer(
             childPointer(childPointer(childPointer('', root), 'description'), declared),
             from
           )
         )
       )
-      .find(location => location?.keyStart !== undefined)?.keyStart
+      .find(location => location?.keyEnd !== undefined)?.start
     if (key === undefined) return null
     // Inside the key, past its opening quote.
     const offset = key + 1

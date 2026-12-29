@@ -7,9 +7,8 @@ import {
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   childPointer,
-  jsoncArrayLength,
   jsoncNodeValue,
-  moveJsoncArrayItem,
+  moveJsoncItem,
   removeJsoncNode,
   replaceJsoncValue
 } from '@salpland/json-source'
@@ -91,16 +90,5 @@ export function moveDescriptionItem(
 ): string | null {
   const base = descriptionPointer(text)
   if (base === null) return null
-  const pointer = pointerTo(base, path)
-  const length = jsoncArrayLength(text, pointer)
-  if (from < 0 || to < 0 || from >= length || to >= length) return null
-  let next = text
-  for (let at = from; at !== to;) {
-    const step = to > at ? 1 : -1
-    const moved = moveJsoncArrayItem(next, childPointer(pointer, String(at)), step)
-    if (!moved) return null
-    next = moved.source
-    at += step
-  }
-  return next
+  return moveJsoncItem(text, pointerTo(base, path), from, to)
 }

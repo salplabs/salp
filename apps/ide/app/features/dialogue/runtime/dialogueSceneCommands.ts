@@ -1,12 +1,11 @@
 import {
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
-  appendJsoncRootProperty,
   blankJsoncComments,
   hasJsoncValue,
   isJsonObject,
   jsoncArrayLength,
-  jsoncNodeLocations,
+  jsoncNodeLocation,
   pathPointer,
   removeJsoncNode,
   replaceJsoncValue,
@@ -75,24 +74,23 @@ function moveOrRemoveRow(
 
 function applyListEdits(source: string, lists: ListEdit[]) {
   if (!lists.length) return source
-  const locations = jsoncNodeLocations(source)
   const uncommented = lists.some(edit => edit.origins) ? blankJsoncComments(source) : source
   const edits: { start: number; end: number; text: string }[] = []
   for (const { pointer, before, after, origins } of lists) {
     if (origins) {
       // A structural edit moves whole rows, including their comments between separators.
-      const list = locations.get(pointer)
-      if (!list || locations.has(`${pointer}/${before.length}`))
+      const list = jsoncNodeLocation(source, pointer)
+      if (!list || hasJsoncValue(source, `${pointer}/${before.length}`))
         throw new Error(
           pointer.endsWith('commands')
             ? 'Fix non-string commands before changing the length of this command list.'
             : `Could not match the entries in ${pointer}.`
         )
-      const start = (list.valueStart ?? list.start) + 1
+      const start = list.valueStart + 1
       const end = list.end - 1
       let cursor = start
       const rows = before.map((_, index) => {
-        const span = locations.get(`${pointer}/${index}`)
+        const span = jsoncNodeLocation(source, `${pointer}/${index}`)
         if (!span) throw new Error(`Could not match the entries in ${pointer}.`)
         const comma = uncommented.indexOf(',', span.end)
         const stop = comma >= 0 && comma < end ? comma : end
@@ -127,11 +125,11 @@ function applyListEdits(source: string, lists: ListEdit[]) {
     }
     let index = 0
     for (let raw = 0; index < before.length; raw++) {
-      const span = locations.get(`${pointer}/${raw}`)
+      const span = jsoncNodeLocation(source, `${pointer}/${raw}`)
       if (!span) throw new Error(`Could not match the entries in ${pointer}.`)
       if (source[span.start] !== '"') continue
       if (before[index] !== after[index])
-        edits.push({ ...span, text: JSON.stringify(after[index]) })
+        edits.push({ start: span.start, end: span.end, text: JSON.stringify(after[index]) })
       index++
     }
   }
@@ -247,7 +245,7 @@ export function createDialogueSceneCommands(bindings: Context) {
       const next = value.trim()
       const edited =
         replaceJsoncValue(source, '/format_version', next) ??
-        appendJsoncRootProperty(source, 'format_version', next)
+        appendJsoncObjectProperty(source, '', 'format_version', next)
       if (edited === null)
         throw new Error('Could not update format_version without reformatting the source.')
       return edited

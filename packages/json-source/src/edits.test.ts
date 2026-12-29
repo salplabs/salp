@@ -55,6 +55,21 @@ it('writes a value behind another one', () => {
   )
 })
 
+it('adds one after the other to the same container', () => {
+  const add = (source: string) =>
+    run(source, (_, edits) => {
+      edits.append(0, 'x', 1)
+      edits.append(0, 'y', { z: 2 })
+    })
+  expect(add('{}')).toBe('{\n  "x": 1,\n  "y": {\n    "z": 2\n  }\n}')
+  expect(add('{\n  "a": 0 // zero\n}')).toBe(
+    '{\n  "a": 0, // zero\n  "x": 1,\n  "y": {\n    "z": 2\n  }\n}'
+  )
+  expect(add('{ "a": 0, "b": 1 }')).toBe(
+    '{\n  "a": 0,\n  "b": 1,\n  "x": 1,\n  "y": {\n    "z": 2\n  }\n}'
+  )
+})
+
 describe('edits by pointer', () => {
   const edit = (source: string, edit: JsonEdit) => {
     const document = new EditorDocument(source)
@@ -75,7 +90,7 @@ describe('edits by pointer', () => {
   it('knows a comma from one in a comment', () => {
     const source = '{\n  "a": 1 /* x, y */,\n  "b": 2 // one, two\n}'
     expect(edit(source, { kind: 'set', pointer: '/c', value: 3 })).toBe(
-      '{\n  "a": 1 /* x, y */,\n  "b": 2,\n  "c": 3 // one, two\n}'
+      '{\n  "a": 1 /* x, y */,\n  "b": 2, // one, two\n  "c": 3\n}'
     )
     expect(edit(source, { kind: 'remove', pointer: '/a' })).toBe('{\n  "b": 2 // one, two\n}')
     expect(edit(source, { kind: 'remove', pointer: '/b' })).toBe(
