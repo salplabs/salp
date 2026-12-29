@@ -174,8 +174,10 @@ export class EntityDrawList {
         p[55] = this.paintedTexels ?? 0
       }
       if (previous && compare(previous, draw) > 0) this.ordered = false
-      draw.images.length = material.textures.length
-      if (this.editable) draw.textures.length = draw.images.length
+      if (draw.images.length !== material.textures.length)
+        draw.images.length = material.textures.length
+      if (this.editable && draw.textures.length !== draw.images.length)
+        draw.textures.length = draw.images.length
       for (let i = 0; i < draw.images.length; i++) {
         const texture = material.textures[i]!
         if (this.editable) draw.textures[i] = texture

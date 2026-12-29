@@ -344,9 +344,14 @@ export class ViewportRenderer {
     this.images.length = this.versions.length = imageCount
     if (replaced) pass.releaseModels(this.meshes, this.images)
     pass.draw(draws, undefined, undefined, this.after)
-    for (const { mesh } of source)
-      if (mesh.edits)
-        for (const stream of mesh.edits) (stream as BufferAttribute).clearUpdateRanges()
+    for (let i = 0; i < source.length; i++) {
+      const edits = source[i]!.mesh.edits
+      if (edits)
+        for (let k = 0; k < edits.length; k++) {
+          const stream = edits[k]!
+          if (stream.updateRanges.length) (stream as BufferAttribute).clearUpdateRanges()
+        }
+    }
     if (this.source && this.copy) {
       this.copy.globalCompositeOperation = 'copy'
       this.copy.drawImage(this.source, 0, 0)

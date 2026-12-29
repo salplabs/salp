@@ -151,7 +151,7 @@ export class Skeleton extends Group {
       dense = this.previous.elements[i] !== this.matrixWorld.elements[i]
     if (dense) {
       this.previous.copy(this.matrixWorld)
-      for (const child of this.children) child.updateMatrixWorld(true)
+      for (let i = 0; i < this.children.length; i++) this.children[i]!.updateMatrixWorld(true)
     } else {
       for (let i = 0; i < local.count; i++) {
         const joint = joints[local.indices[i]!]!
@@ -159,7 +159,7 @@ export class Skeleton extends Group {
         while (parent instanceof Joint && !local.has(parent.index)) parent = parent.parent
         if (!(parent instanceof Joint)) joint.updateMatrixWorld(true)
       }
-      for (const child of this.surfaces) child.updateMatrixWorld(true)
+      for (let i = 0; i < this.surfaces.length; i++) this.surfaces[i]!.updateMatrixWorld(true)
     }
     local.clear()
     this.ready = true

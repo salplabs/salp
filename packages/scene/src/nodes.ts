@@ -90,7 +90,7 @@ export class Object3D {
       this.sync()
       force = true
     }
-    for (const child of this.children) child.updateMatrixWorld(force)
+    for (let i = 0; i < this.children.length; i++) this.children[i]!.updateMatrixWorld(force)
   }
   updateWorldMatrix(parents: boolean, children: boolean) {
     if (parents) this.parent?.updateWorldMatrix(true, false)
