@@ -62,6 +62,12 @@ it('shares unsaved edits immediately and retains them before releasing the peek'
   await opening
   expect(cancelled.view).toBeUndefined()
   expect(events).toEqual(['keep', 'release', 'release'])
+  const last = peek(view, model.text, model.language, -1, 20, 20, async () => lease)
+  document.body.append(last.element)
+  await last.edit()
   view.dispose()
+  expect(last.view).toBeUndefined()
+  expect(last.element.isConnected).toBe(false)
+  expect(events).toEqual(['keep', 'release', 'release', 'release'])
   model.dispose()
 })

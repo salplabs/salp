@@ -31,9 +31,11 @@ export function peek(
   element.tabIndex = 0
   element.setAttribute('role', 'region')
   element.setAttribute('aria-label', 'Code preview, Enter to edit')
-  const end = Math.min(text.lines, first + Math.min(12, count))
+  first = Math.max(0, Math.min(first, text.lines - 1))
+  const end = Math.min(text.lines, first + Math.max(1, Math.min(12, count)))
+  target = Math.max(first, Math.min(target, end - 1))
   element.style.cssText =
-    'white-space:pre;overscroll-behavior:contain;height:' +
+    '--salp-code-width:100%;white-space:pre;overscroll-behavior:contain;height:' +
     (end - first) +
     'lh;tab-size:' +
     outer.tabSize
@@ -56,6 +58,7 @@ export function peek(
   const close = () => {
     if (controller.signal.aborted) return
     controller.abort()
+    unregister()
     if (active === close) active = undefined
     const focused = element.contains(document.activeElement)
     inner?.dispose()
@@ -70,6 +73,7 @@ export function peek(
     element.remove()
     if (focused) outer.focus()
   }
+  const unregister = outer.use(() => close)
   async function edit(event?: MouseEvent) {
     if (inner || pending || controller.signal.aborted) return
     pending = true
