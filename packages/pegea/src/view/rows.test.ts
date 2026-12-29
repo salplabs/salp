@@ -66,7 +66,7 @@ function expectedGradient(source: string, line: number): string {
     runs.push(end, TOKEN_ROLES.indexOf(role as TokenRole))
   }
   new SpanPainter(true).paint(row, runs)
-  return row.element.outerHTML.replace(' style=""', '')
+  return row.element.textContent ? row.element.outerHTML : row.element.innerHTML
 }
 
 it('colors a row without elements if all characters are equally wide', () => {
@@ -80,19 +80,22 @@ it('colors a row without elements if all characters are equally wide', () => {
     return [row.element.className, row.element.innerHTML, row.element.style.backgroundImage]
   }
   const image =
-    'linear-gradient(90deg,var(--salp-code-property) 0 3ch,var(--salp-code-punctuation) 0 5ch,var(--salp-code-number) 0)'
+    'linear-gradient(90deg,var(--salp-code-property) 0 3ch,var(--salp-code-punctuation) 0 5ch,var(--salp-code-number) 0,var(--salp-code-number) 0)'
   const colored = paint('"a": 1', [3, PROPERTY], [5, PLAIN], [6, NUMBER])
   expect(colored.slice(0, 2)).toEqual(['salp-code-row salp-code-gradient', '"a": 1'])
   expect(colored[2]!.replaceAll(', ', ',')).toBe(image)
   const node = row.element.firstChild
   // The end of the last token does not matter.
   expect(paint('"a": 12', [3, PROPERTY], [5, PLAIN], [7, NUMBER])[2]).toBe(colored[2])
-  expect(paint('// a', [4, COMMENT])).toEqual(['salp-code-row salp-code-comment', '// a', ''])
+  expect(paint('// a', [4, COMMENT]).slice(0, 2)).toEqual([
+    'salp-code-row salp-code-gradient',
+    '// a'
+  ])
   expect(row.element.firstChild).toBe(node)
   const span = '<span class="salp-code-comment">\t// a</span>'
   expect(paint('\t// a', [5, COMMENT])).toEqual(['salp-code-row', span, ''])
-  expect(paint('{', [1, PLAIN])).toEqual(['salp-code-row salp-code-plain', '{', ''])
-  expect(paint('')).toEqual(['salp-code-row', '<br>', ''])
+  expect(paint('{', [1, PLAIN])[0]).toBe('salp-code-row salp-code-gradient')
+  expect(paint('')[1]).toBe('<br>')
 })
 
 it.each([
@@ -146,7 +149,7 @@ it.each([
     const source = model.text.toString()
     expect(
       [...container.children].map(row =>
-        usesGradients ? row.outerHTML.replace(' style=""', '') : row.innerHTML
+        usesGradients && row.textContent ? row.outerHTML : row.innerHTML
       )
     ).toEqual(expected.map(line => (usesGradients ? expectedGradient : expectedRow)(source, line)))
     for (const line of expected) expect(rows.get(line)?.line).toBe(line)

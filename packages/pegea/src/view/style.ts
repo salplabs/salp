@@ -57,9 +57,9 @@ const CSS_TEXT = `
   font:13px/20px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;
   font-variant-ligatures:none;font-kerning:none;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none
 }
-.salp-code-canvas{display:flow-root;position:relative;min-width:100%;min-height:100%;overflow:clip}
+.salp-code-canvas{position:relative;min-width:100%;min-height:100%;overflow:clip}
 .salp-code-gutter{
-  position:sticky;left:0;z-index:1;contain:strict;user-select:none;-webkit-user-select:none;
+  position:sticky;left:0;z-index:1;height:100%;contain:strict;user-select:none;-webkit-user-select:none;
   background:var(--salp-code-background);color:var(--salp-code-gutter);text-align:right
 }
 .salp-code-line-numbers{position:absolute;right:16px;white-space:pre}

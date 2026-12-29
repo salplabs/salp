@@ -1,7 +1,7 @@
 import { expect, it } from 'vite-plus/test'
 import { mapPosition, type Change } from '../model/changes'
 import { Text } from '../text/text'
-import { MarkBuffer, MarkSet } from './markSet'
+import { countBefore, MarkBuffer, MarkSet } from './markSet'
 
 type Mark = [from: number, to: number, value: number]
 
@@ -134,7 +134,7 @@ it('equals replacing marks in a list, along with edits', () => {
       value
     ])
     expect(set.length).toBe(expected.length)
-    expect(set.countBefore(at)).toBe(expected.filter(mark => mark[0] < at).length)
+    expect(countBefore(set, at)).toBe(expected.filter(mark => mark[0] < at).length)
     if (round % 20 === 0) expect(find(set, 0, length + 99)).toEqual(expected)
   }
 })

@@ -66,9 +66,8 @@ export class Row {
   readonly painted = new TokenRuns()
   readonly nodes: globalThis.Text[] = []
   paintedText = ''
-  hasPaintedLabels = false
-  /** Whether it is a single node in front of a gradient. */
-  isGradient = false
+  /** Spans, a gradient behind a single text, or labels. Only the painter knows which is which. */
+  look = 0
   /** Which preparation by the surface is current, or 0 since what it shows has changed. */
   prepared = 0
 

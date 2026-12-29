@@ -6,6 +6,7 @@ import {
   TOKEN_ROLES,
   type TokenRuns
 } from '../language/tokens'
+import { colorVariable } from './palette'
 import type { Row } from './row'
 
 /** Writes the text of rows and colors its syntax. */
@@ -17,15 +18,17 @@ export interface Painter {
   clear(row: Row): void
 }
 
-const ROW_CLASS = 'salp-code-row'
-const ROLE_CLASSES = TOKEN_ROLES.map(role => `salp-code-${role}`)
-const ROLE_COLORS = TOKEN_ROLES.map(
-  (role, index) => `var(--salp-code-${index === PLAIN ? 'punctuation' : role})`
-)
+/** What a row consists of. Labels are only written anew, never updated. */
+const SPANS = 0
+const GRADIENT = 1
+const LABELED = 2
 
-export const TOKEN_CSS = ROLE_CLASSES.map((name, role) => `.${name}{color:${ROLE_COLORS[role]!}}`)
-  .slice(1)
-  .join('')
+const ROLE_CLASSES = TOKEN_ROLES.map(role => `salp-code-${role}`)
+const ROLE_COLORS = TOKEN_ROLES.map((_, role) => `var(${colorVariable(role)})`)
+
+export const TOKEN_CSS = ROLE_CLASSES.map(
+  (name, role) => `.${name}{color:${ROLE_COLORS[role]!}}`
+).join('')
 
 /**
  * Writes rows to the DOM. A row whose characters are all equally wide stays a single text node, and
@@ -44,21 +47,25 @@ export class SpanPainter implements Painter {
 
   paint(row: Row, runs: TokenRuns): void {
     runs.joinSpaces(row.text)
-    const { element, nodes, painted, text } = row
+    const { element, painted, text } = row
     if (!runs.length) {
       this.clear(row)
       element.append(document.createElement('br'))
       return
     }
-    const hasLabels = row.labels.length > 0
-    const isGradient = this.usesGradients && row.measurable && !row.hasTabs && !hasLabels
-    if (isGradient !== row.isGradient || hasLabels || row.hasPaintedLabels) this.clear(row)
-    row.hasPaintedLabels = hasLabels
-    row.isGradient = isGradient
-    if (!painted.length) element.textContent = ''
-    if (isGradient) paintGradient(row, runs)
+    const look = row.labels.length
+      ? LABELED
+      : this.usesGradients && row.measurable && !row.hasTabs
+        ? GRADIENT
+        : SPANS
+    if (look !== row.look || look === LABELED) {
+      this.clear(row)
+      row.look = look
+      element.classList.toggle('salp-code-gradient', look === GRADIENT)
+      element.style.backgroundImage = ''
+    }
+    if (look === GRADIENT) paintGradient(row, runs)
     else paintSpans(row, runs)
-    nodes.length = isGradient ? 1 : runs.length
     painted.copy(runs)
     row.paintedText = text
   }
@@ -68,35 +75,30 @@ export class SpanPainter implements Painter {
     row.nodes.length = 0
     row.paintedText = ''
     row.element.textContent = ''
-    if (!row.isGradient) return
-    row.isGradient = false
-    row.element.className = ROW_CLASS
-    row.element.style.backgroundImage = ''
   }
 }
 
-function paintGradient(row: Row, { data, length }: TokenRuns): void {
-  const { element, nodes, painted, text } = row
-  if (!painted.length) element.append((nodes[0] = document.createTextNode(text)))
-  else if (text !== row.paintedText) nodes[0]!.data = text
+function paintGradient({ element, nodes, painted, text, paintedText }: Row, runs: TokenRuns): void {
+  if (!painted.length) {
+    element.textContent = text
+    nodes[0] = element.firstChild as globalThis.Text
+  } else if (text !== paintedText) nodes[0]!.data = text
+  const { data, length } = runs
   const last = length - 1
-  const role = runRole(data[last]!)
+  const color = ROLE_COLORS[runRole(data[last]!)]!
   // Where the last run ends makes no difference.
-  let isSame = painted.length === length && runRole(painted.data[last]!) === role
+  let isSame = painted.length === length && runRole(painted.data[last]!) === runRole(data[last]!)
   for (let index = 0; isSame && index < last; index++) isSame = painted.data[index] === data[index]
   if (isSame) return
-  let image = ''
-  for (let index = 0; index < last; index++) {
-    const color = ROLE_COLORS[runRole(data[index]!)]!
-    const end = runEnd(data[index]!)
-    image += `${color} 0 ${end}ch,`
-  }
-  element.className = `${ROW_CLASS} ${last ? 'salp-code-gradient' : ROLE_CLASSES[role]!}`
-  element.style.backgroundImage = image && `linear-gradient(90deg,${image}${ROLE_COLORS[role]!} 0)`
+  let image = 'linear-gradient(90deg,'
+  for (let index = 0; index < last; index++)
+    image += `${ROLE_COLORS[runRole(data[index]!)]!} 0 ${runEnd(data[index]!)}ch,`
+  element.style.backgroundImage = `${image}${color} 0,${color} 0)`
 }
 
 function paintSpans(row: Row, runs: TokenRuns): void {
   const { element, nodes, painted, paintedText, text } = row
+  if (!painted.length) element.textContent = ''
   let from = 0
   let oldFrom = 0
   for (let index = 0; index < runs.length; index++) {
@@ -122,6 +124,7 @@ function paintSpans(row: Row, runs: TokenRuns): void {
     from = to
   }
   for (let index = painted.length - 1; index >= runs.length; index--) element.lastChild!.remove()
+  nodes.length = runs.length
 }
 
 function create(row: Row, index: number, from: number, to: number, role: number): Node {

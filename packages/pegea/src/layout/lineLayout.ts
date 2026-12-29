@@ -69,12 +69,10 @@ export class LineLayout {
     const folded: number[] = []
     for (let index = 0; index < this.count; index++)
       if (this.get(index, HIDDEN)) folded.push(this.get(index, LINE), this.get(index, HIDDEN))
-    this.count = this.gap = 0
-    this.folds.clear()
+    const { blocks } = this
     this.lineHeight = lineHeight
-    this.height = lineHeight * this.lineCount
-    this.version++
-    this.setBlocks(this.blocks)
+    this.open(this.lineCount)
+    this.setBlocks(blocks)
     for (let at = 0; at < folded.length; at += 2) this.fold(folded[at]!, folded[at + 1]!)
   }
 

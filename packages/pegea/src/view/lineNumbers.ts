@@ -9,8 +9,9 @@ export class LineNumbers {
   private readonly texts: HTMLElement[] = []
   /** Lies above the number in the text, so that moving the caret does not rewrite that. */
   private readonly active = document.createElement('div')
-  /** For each number its line and its place below the first one. */
-  private readonly shown: number[] = []
+  private first = -1
+  private last = -1
+  private version = -1
   private top = NaN
   private activeLine = -1
   private activeTop = NaN
@@ -18,67 +19,66 @@ export class LineNumbers {
   constructor(private readonly gutter: HTMLElement) {
     this.container.className = 'salp-code-line-numbers'
     this.active.className = 'salp-code-line-number-active'
+    this.container.append(this.active)
   }
 
   clear(): void {
     this.container.remove()
   }
 
-  /** Shows the lines of some rows in a gutter that starts at `gutterTop`. */
+  /**
+   * Shows the lines of some rows and which one is `active`. The `version` of the layout tells
+   * whether the same lines are still in the same places.
+   */
   update(
     rows: readonly Row[],
     first: number,
     last: number,
     lineHeight: number,
-    activeLine: number,
-    gutterTop: number
+    version: number,
+    active: Row | undefined
   ): void {
-    const { container, active, shown } = this
+    const { container } = this
     if (!container.parentNode) this.gutter.append(container)
-    while (first <= last && rows[first]!.segment) first++
-    const start = first <= last ? rows[first]!.top : 0
-    const containerTop = start - gutterTop
-    if (containerTop !== this.top) container.style.top = `${(this.top = containerTop)}px`
-    let count = 0
-    let isSame = true
-    let activeTop = -1
-    for (let index = first; index <= last; index++) {
-      const { line, segment, top } = rows[index]!
-      if (segment) continue
-      const place = top - start
-      if (line === activeLine) activeTop = place
-      if (shown[count] !== line || shown[count + 1] !== place) isSame = false
-      shown[count++] = line
-      shown[count++] = place
+    while (first < last && rows[first]!.segment) first++
+    if (first > last) return
+    const { line, top } = rows[first]!
+    const lastLine = rows[last]!.line
+    if (top !== this.top) container.style.top = `${(this.top = top)}px`
+    if (line !== this.first || lastLine !== this.last || version !== this.version) {
+      this.first = line
+      this.last = lastLine
+      this.version = version
+      this.write(rows, first, last, lineHeight)
     }
-    if (!isSame || count !== shown.length) {
-      shown.length = count
-      this.write(lineHeight)
-    }
-    if (activeTop < 0) return active.remove()
-    if (activeLine !== this.activeLine)
-      active.textContent = String((this.activeLine = activeLine) + 1)
-    if (activeTop !== this.activeTop) active.style.top = `${(this.activeTop = activeTop)}px`
-    if (!active.parentNode) container.append(active)
+    const activeLine = active ? active.line : -1
+    const activeTop = active ? active.top - top : 0
+    if (activeLine === this.activeLine && activeTop === this.activeTop) return
+    this.activeLine = activeLine
+    this.activeTop = activeTop
+    this.active.textContent = active ? String(activeLine + 1) : ''
+    this.active.style.top = `${activeTop}px`
   }
 
-  private write(lineHeight: number): void {
-    const { shown, texts } = this
+  private write(rows: readonly Row[], first: number, last: number, lineHeight: number): void {
+    const { container, texts } = this
     let count = 0
-    for (let index = 0; index < shown.length;) {
-      const start = shown[index + 1]!
-      let text = String(shown[index]! + 1)
-      let rows = 0
-      for (index += 2; index < shown.length; index += 2) {
-        const next = (shown[index + 1]! - start) / lineHeight
-        if (next <= rows || next % 1) break
-        for (; rows < next; rows++) text += '\n'
-        text += shown[index]! + 1
+    while (first <= last) {
+      const { top, line } = rows[first]!
+      let text = String(line + 1)
+      let shown = 0
+      for (first++; first <= last; first++) {
+        const row = rows[first]!
+        if (row.segment) continue
+        const next = (row.top - top) / lineHeight
+        if (next % 1) break
+        for (; shown < next; shown++) text += '\n'
+        text += row.line + 1
       }
-      const element = (texts[count++] ??= document.createElement('div'))
+      const element = (texts[count] ??= container.appendChild(document.createElement('div')))
       element.textContent = text
-      element.style.top = `${start}px`
-      if (!element.parentNode) this.container.append(element)
+      element.style.top = `${top - this.top}px`
+      count++
     }
     while (texts.length > count) texts.pop()!.remove()
   }
