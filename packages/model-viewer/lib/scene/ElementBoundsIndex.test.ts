@@ -31,7 +31,7 @@ describe('ElementBoundsIndex', () => {
       ]
     }
     const compiled = compileBedrockGeometry(source)
-    const index = new ElementBoundsIndex(compiled.elements, compiled.faces)
+    const index = new ElementBoundsIndex(compiled.elements)
     expect(index.bounds()).toEqual(compiled.bounds)
     for (const value of [30, 14, -10]) {
       source.bones[0]!.cubes[0]!.origin[0] = value
@@ -56,7 +56,7 @@ describe('ElementBoundsIndex', () => {
           }
         ]
       })
-      const index = new ElementBoundsIndex(compiled.elements, compiled.faces)
+      const index = new ElementBoundsIndex(compiled.elements)
       expect(index.bounds()).toEqual(compiled.bounds)
     }
   })
@@ -91,10 +91,29 @@ describe('ElementBoundsIndex', () => {
       ]
     })
     expect(compiled.diagnostics).toEqual([])
-    const index = new ElementBoundsIndex(compiled.elements, compiled.faces)
+    const index = new ElementBoundsIndex(compiled.elements)
     expect(index.bounds()).toEqual(compiled.bounds)
     compiled.elements.bounds.set([0, 0, 0, 1, 1, 1], 0)
     index.update(0)
     expect(index.bounds()).toEqual({ min: [-25, 0, 0], max: [1, 28, 22] })
   })
+})
+
+it('bounds storage grows by blocks and replaces extrema across block boundaries', () => {
+  const count = 50000
+  const elements = {
+    count,
+    faceCount: new Uint32Array(count).fill(6),
+    bounds: new Float64Array(count * 6)
+  } as import('../core/types').CompiledElements
+  const index = new ElementBoundsIndex(elements)
+  expect(index['levels'].reduce((bytes, level) => bytes + level.byteLength, 0)).toBeLessThan(80000)
+  for (const i of [0, 31, 32, 1023, 1024, count - 1]) {
+    elements.bounds.set([-1, -2, -3, 4, 5, 6], i * 6)
+    index.update(i)
+    expect(index.bounds()).toEqual({ min: [-1, -2, -3], max: [4, 5, 6] })
+    elements.bounds.fill(0, i * 6, i * 6 + 6)
+    index.update(i)
+    expect(index.bounds()).toEqual({ min: [0, 0, 0], max: [0, 0, 0] })
+  }
 })

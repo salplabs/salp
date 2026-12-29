@@ -494,7 +494,7 @@ export class BedrockModelInstance {
         finiteColumn(this.compiled.positions) && finiteColumn(this.compiled.normals)
     }
     if (!this.localGeometryEligible) return null
-    this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements, this.compiled.faces)
+    this.geometryBounds ??= new ElementBoundsIndex(this.compiled.elements)
     const geometry = this.geometry
     const position = geometry?.getAttribute('position') as BufferAttribute | undefined
     const normal = geometry?.getAttribute('normal') as BufferAttribute | undefined
