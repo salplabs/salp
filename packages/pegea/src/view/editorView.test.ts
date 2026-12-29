@@ -476,6 +476,55 @@ it('is as wide as the longest line again after that became shorter', () => {
   view.dispose()
 })
 
+it('only scrolls sideways when the longest line does not fit', () => {
+  const size = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000)
+  const overflow = (columns: number, left?: number) => {
+    const { view } = create('x'.repeat(columns))
+    if (left !== undefined) view.scrollToLine(0, 0, left)
+    view.flush()
+    const { canvas, charWidth, gutterWidth } = view
+    const room = Math.floor((view.width - gutterWidth - 2) / charWidth)
+    const extra = () => Math.max(0, (parseInt(canvas.style.width) || 0) - view.width)
+    const before = extra()
+    size.mockReturnValue(800)
+    view.measure()
+    view.flush()
+    const after = extra()
+    size.mockReturnValue(1000)
+    view.dispose()
+    return { room, before, after, charWidth }
+  }
+  const { room, charWidth } = overflow(1)
+  expect(overflow(room).before).toBe(0)
+  // The line, the caret behind it and four columns, but not more.
+  expect(overflow(room + 1).before).toBeGreaterThan(0)
+  expect(overflow(room + 1).before).toBeLessThanOrEqual(5 * charWidth + 2)
+  // Opening a tab at its old place does not remember how wide the window was.
+  expect(overflow(40, 0)).toMatchObject({ before: 0, after: 0 })
+  size.mockRestore()
+})
+
+it('does not resize the canvas with every key at the end of the longest line', () => {
+  const { view, model } = create('x'.repeat(300))
+  const width = () => parseInt(view.canvas.style.width)
+  const type = () => {
+    model.edit({ changes: [{ from: 300, to: 300, insert: model.text.create('y') }] })
+    view.flush()
+    return width()
+  }
+  view.focus()
+  view.flush()
+  const exact = width()
+  const typing = type()
+  expect(typing).toBeGreaterThan(exact)
+  expect([type(), type()]).toEqual([typing, typing])
+  // The next frame that is not about an edit makes it exact again.
+  view.requestRender()
+  view.flush()
+  expect(width()).toBe(exact + 3 * view.charWidth)
+  view.dispose()
+})
+
 it('makes no more room for a line with tabs than it takes up', () => {
   const widthOf = (text: string) => {
     const { view } = create(text)

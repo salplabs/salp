@@ -55,8 +55,8 @@ const DIGITS = 5
 const DIGITS_ON_TOUCH = 3
 /** Free space after the longest line, and around the caret when scrolling to it. */
 const COLUMN_MARGIN = 4
-/** The canvas grows in steps, so typing at the end of the longest line does not resize it. */
-const COLUMN_STEP = 32
+/** More of it while typing at the end of the longest line, so that not every key resizes the canvas. */
+const SPARE_COLUMNS = 32
 /** Lines wrap no narrower than this, so that a wide character always fits. */
 const FEWEST_COLUMNS = 4
 const CARET_WIDTH = 2
@@ -205,6 +205,8 @@ export class EditorView {
   private frame = 0
   private idle = 0
   private textChanged = true
+  /** Until the next frame without an edit, which gives the canvas its exact width again. */
+  private isTyping = false
   private revealCaret = false
   /** The position to show in the middle instead of the caret, or -1. */
   private revealed = -1
@@ -296,7 +298,7 @@ export class EditorView {
     this.brokenText = this.pairedText = this.scopedText = this.pair = undefined
     this.breaks = null
     this.columnGoals = undefined
-    this.revealCaret = this.isDepthKnown = false
+    this.revealCaret = this.isDepthKnown = this.isTyping = false
     this.shownOffset = NaN
     this.textChanged = this.caretMoved = true
     this.startsAt = place ?? { line: 0, offset: 0, left: 0 }
@@ -601,9 +603,9 @@ export class EditorView {
 
   private startAt(line: number, offset: number, left?: number): void {
     // The widest line may not be known yet, and the canvas has to be wide enough to scroll there.
-    if (left !== undefined)
+    if (left)
       this.rows.widen(
-        Math.ceil((left + this.width - this.gutterWidth) / this.charWidth) - COLUMN_MARGIN
+        (left + this.width - this.gutterWidth - CARET_WIDTH) / this.charWidth - COLUMN_MARGIN
       )
     this.resizeCanvas()
     this.updateColumns()
@@ -933,7 +935,10 @@ export class EditorView {
     for (const { from, insert } of changes)
       if (from < INDENT_SAMPLE && (insert.length > 1000 || (!this.indentStep && insert.lines > 1)))
         this.indentStep = -1
-    if (before !== after) this.textChanged = true
+    if (before !== after) {
+      this.textChanged = true
+      this.isTyping = this.input.focused
+    }
     this.caretMoved = true
     this.requestRender()
   }
@@ -1212,7 +1217,7 @@ export class EditorView {
     if (this.caretMoved || !this.input.focused) this.blink()
     this.drawSurface()
     if (this.caretMoved) this.input.syncSelection()
-    this.caretMoved = false
+    this.caretMoved = this.isTyping = false
     this.scrollListeners.forEach(listener => listener())
     options.onRender?.(performance.now() - start)
   }
@@ -1299,16 +1304,25 @@ export class EditorView {
         for (const layer of this.layers) layer.style.left = left
       }
     }
-    const columns = Math.ceil(this.rows.widestColumn / COLUMN_STEP) * COLUMN_STEP + COLUMN_MARGIN
+    // Nothing to scroll sideways while the longest line and the caret behind it fit.
+    let across = this.gutterWidth + Math.ceil(this.rows.widestColumn * this.charWidth) + CARET_WIDTH
+    if (this.options.wraps || across <= this.width) across = 0
+    else {
+      across += COLUMN_MARGIN * this.charWidth
+      const spare = SPARE_COLUMNS * this.charWidth
+      if (this.isTyping && this.canvasWidth !== across)
+        across =
+          this.canvasWidth > across && this.canvasWidth <= across + spare
+            ? this.canvasWidth
+            : across + spare
+      across = Math.ceil(across)
+    }
     const top = this.vertical.resize(
       this.layout.height +
         (this.options.scrollBeyondLastLine ? Math.max(0, this.height - this.lineHeight) : 0),
       this.height
     )
-    const left = this.horizontal.resize(
-      this.options.wraps ? 0 : Math.ceil(columns * this.charWidth) + this.gutterWidth,
-      this.width
-    )
+    const left = this.horizontal.resize(across, this.width)
     const height = this.vertical.elementSize
     const width = this.horizontal.elementSize
     if (this.canvasHeight !== height) this.canvas.style.height = `${(this.canvasHeight = height)}px`
@@ -1789,7 +1803,10 @@ export class EditorView {
       this.caretShownAt = performance.now()
       this.showCaret(!this.isCaretShown)
       // Nothing else changed, unless a frame is on its way already.
-      if (!this.frame) this.drawSurface()
+      if (!this.frame) {
+        this.resizeCanvas()
+        this.drawSurface()
+      }
     }
     this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }
