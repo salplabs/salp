@@ -449,8 +449,11 @@ export class ModelEditorViewport {
   protected coordinateOverlayGroup: Group | null = null
   protected colorMode: ModelViewerColorMode = 'light'
   protected transparentBackground: boolean
-  /** Cap continuous rendering (RAF can run unbounded without vsync). */
-  protected readonly targetFrameMs = 1000 / 60
+  /**
+   * Shortest time between two frames. RAF can run unbounded without vsync; every
+   * display up to 240 Hz stays under this cap, even with whole-millisecond clocks.
+   */
+  protected readonly minFrameMs = 4
   protected lastRenderTime = 0
   protected rafId: number | null = null
   protected readonly onWindowResize = () => this.onResize()
@@ -583,7 +586,7 @@ export class ModelEditorViewport {
     // Drop excess frames when the display/compositor does not vsync RAF.
     const elapsedSeconds =
       this.lastRenderTime > 0 ? Math.max(0, (now - this.lastRenderTime) / 1000) : 0
-    if (this.lastRenderTime > 0 && now - this.lastRenderTime < this.targetFrameMs) {
+    if (this.lastRenderTime > 0 && now - this.lastRenderTime < this.minFrameMs) {
       this.renderingRequested = false
       this.scheduleRenderLoop()
       return

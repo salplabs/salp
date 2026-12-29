@@ -297,7 +297,6 @@ export function createTextureSetRenderer(
   camera.position.set(0, 0, 2.8)
   const controls = new OrbitControls(camera, canvas)
   controls.enableDamping = true
-  controls.dampingFactor = 0.08
   controls.target.set(0, 0, 0)
 
   const textures = new Map<TextureSetLayerName, THREE.DataTexture>()

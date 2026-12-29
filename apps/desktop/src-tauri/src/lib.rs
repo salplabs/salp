@@ -9,6 +9,8 @@ mod bootstrap;
 mod commands;
 mod desktop_host;
 mod device;
+#[cfg(target_os = "macos")]
+mod display_rate;
 mod error;
 mod extensions;
 mod favorites;
@@ -64,6 +66,10 @@ pub(crate) fn ensure_main_window<R: tauri::Runtime>(
     if cfg!(windows) {
         // WebView2 asks before a page reads the clipboard, unless the app allows it.
         builder = builder.enable_clipboard_access();
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(configuration) = display_rate::full_rate_configuration() {
+        builder = builder.with_webview_configuration(configuration);
     }
     builder.build()
 }

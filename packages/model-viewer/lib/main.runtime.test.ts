@@ -60,7 +60,7 @@ describe('ModelEditorViewport scheduling', () => {
       stepCameraTween: vi.fn(),
       cameraTween: null,
       scheduleRenderLoop: vi.fn(),
-      targetFrameMs: 16,
+      minFrameMs: 4,
       lastRenderTime: 0
     })
     const now = vi.spyOn(performance, 'now').mockReturnValue(100)

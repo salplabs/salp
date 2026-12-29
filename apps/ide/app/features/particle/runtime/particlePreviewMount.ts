@@ -20,6 +20,7 @@ import type {
 } from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
+import { updateOrbitDamping } from '~/shared/preview/orbitDamping'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewBinding } from '../../studio/runtime/featureRuntime'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
@@ -28,6 +29,8 @@ import { resolveParticleAssets } from '../previewAssets'
 import type { ParticlePreviewSettings } from '../types'
 import { createParticleStageRun } from './particleStageScene'
 import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePreviewContracts'
+
+const ORBIT_DAMPING = 0.05
 
 type Context = {
   pendingPlayback: { time: number; playing: boolean } | null
@@ -281,7 +284,7 @@ export function createParticlePreviewMount(bindings: Context) {
           ? Math.min(0.1, Math.max(0, (now - bindings.lastFrame) / 1000))
           : 0
         bindings.lastFrame = now
-        bindings.controls.update()
+        updateOrbitDamping(bindings.controls, ORBIT_DAMPING, delta)
         const quaternion = bindings.camera.quaternion.toArray() as [number, number, number, number]
         if (
           quaternion.some(

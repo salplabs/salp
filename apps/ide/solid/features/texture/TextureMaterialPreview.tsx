@@ -5,9 +5,12 @@ import {
   createTextureSetRenderer,
   type TextureSetRenderer
 } from '../../../app/features/texture/model/textureSetRenderer'
+import { updateOrbitDamping } from '../../../app/shared/preview/orbitDamping'
 import { textureMaterialPreview } from './materialPreview'
 import { copyTextureRecord } from './snapshot'
 import type { TextureMaterialSnapshot } from './contracts'
+
+const ORBIT_DAMPING = 0.08
 
 /** The renderer belongs to the mounted material canvas, independently of the resource. */
 export function TextureMaterialPreview(props: { material: TextureMaterialSnapshot }) {
@@ -67,6 +70,7 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
       update()
       const observer = new ResizeObserver(() => renderer?.resize())
       observer.observe(host)
+      let lastFrame = 0
       const tick = (now: number) => {
         if (current && currentPlaying) {
           const model = textureMaterialPreview(current, step)
@@ -85,7 +89,13 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
             }
           }
         }
-        renderer?.controls.update()
+        if (renderer)
+          updateOrbitDamping(
+            renderer.controls,
+            ORBIT_DAMPING,
+            lastFrame ? (now - lastFrame) / 1000 : 0
+          )
+        lastFrame = now
         renderer?.render()
         animation = requestAnimationFrame(tick)
       }
