@@ -192,11 +192,15 @@ function createSpatialRuntime(model: SpatialPaneModel) {
   jigsaw?.attach(studio)
   const [iconRevision, setIconRevision] = createSignal(0)
   // Icon promises can resolve to a fallback before the catalog is available.
-  // Publish invalidation after clearing so stable rows retry against fresh data.
-  createEffect(catalog, () => {
-    studio.icons.clear()
-    setIconRevision(value => value + 1)
-  })
+  // Publish invalidation after clearing so stable rows retry against fresh data. An edit elsewhere in
+  // the project reads the catalog again without changing it, and then the icons stay.
+  createEffect(
+    () => [library(), librarySettled(), assetRevision(), previewReleaseRevision()],
+    () => {
+      studio.icons.clear()
+      setIconRevision(value => value + 1)
+    }
+  )
   const focus = () => studio.viewport[0]()?.focus({ preventScroll: true })
   /** A jigsaw's own resource only reads its assembly again; `discard` also drops its files' edits. */
   const revert = async (discard = true) => {

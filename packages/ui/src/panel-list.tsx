@@ -33,7 +33,8 @@ export function PanelListFrame(props: {
 }
 
 /** At most five and a half rows plus the tree's edge padding: the cut-off row signals that the list scrolls. */
-const PANEL_LIST_MAX_HEIGHT = `min(${PANEL_LIST_ROW_HEIGHT * 5.5 + 8}px, 40dvh)`
+const PANEL_LIST_MAX = PANEL_LIST_ROW_HEIGHT * 5.5 + 8
+const PANEL_LIST_MAX_HEIGHT = `min(${PANEL_LIST_MAX}px, 40dvh)`
 
 /** Keyboard-navigable virtual rows that shrink to their content up to a bounded height. */
 export function PanelList<T>(
@@ -42,7 +43,12 @@ export function PanelList<T>(
   const rest = omit(props, 'maxHeight', 'rowHeight')
   return (
     <PanelListFrame maxHeight={props.maxHeight ?? PANEL_LIST_MAX_HEIGHT}>
-      <Tree {...rest} rowHeight={props.rowHeight ?? PANEL_LIST_ROW_HEIGHT} />
+      <Tree
+        {...rest}
+        rowHeight={props.rowHeight ?? PANEL_LIST_ROW_HEIGHT}
+        overscan={props.overscan ?? 2}
+        expectedHeight={props.maxHeight ? undefined : PANEL_LIST_MAX}
+      />
     </PanelListFrame>
   )
 }

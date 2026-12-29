@@ -266,3 +266,13 @@
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
 }
+
+/* Only the surface itself reads these, so a morph must not restyle everything inside it. */
+@property --morph-width {
+  syntax: '*';
+  inherits: false;
+}
+@property --morph-radius {
+  syntax: '*';
+  inherits: false;
+}

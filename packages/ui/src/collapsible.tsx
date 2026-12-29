@@ -1,12 +1,4 @@
-import {
-  children,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  omit,
-  Show,
-  untrack
-} from 'solid-js'
+import { children, createMemo, createSignal, createUniqueId, omit, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, Spinner } from './primitives'
 import { collapsibleStyles as c } from './collapsible.styles'
@@ -168,16 +160,16 @@ export function Collapsible(props: CollapsibleProps) {
           data-state={open() ? 'open' : 'closed'}
         >
           <div class="min-h-0 overflow-hidden">
-          <div
-            class={classes(
-              c.body,
-              card() && c.cardBody,
-              props.padding ? c.padding[props.padding] : card() ? c.padding.md : c.plainBody,
-              props.contentClass
-            )}
-          >
-            {props.children}
-          </div>
+            <div
+              class={classes(
+                c.body,
+                card() && c.cardBody,
+                props.padding ? c.padding[props.padding] : card() ? c.padding.md : c.plainBody,
+                props.contentClass
+              )}
+            >
+              {props.children}
+            </div>
           </div>
         </div>
       </Show>

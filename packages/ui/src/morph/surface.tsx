@@ -659,6 +659,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
             data-morph-surface=""
             data-expanded={displayExpanded() ? '' : undefined}
             style={{
+              // The animations pin and restore the properties themselves.
               '--morph-width': displayExpanded()
                 ? width()
                 : props.collapsedWidth
@@ -672,7 +673,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
                 : '20px',
               'border-radius': 'var(--morph-radius)',
               'max-height': props.maxHeight,
-              visibility: prepared() ? 'visible' : 'hidden',
+              // Not `visibility`: content inherits it, so showing the surface would restyle all of it.
+              'clip-path': prepared() ? undefined : 'inset(50%)',
               'transform-origin':
                 props.anchor === 'bottom-center'
                   ? 'bottom center'

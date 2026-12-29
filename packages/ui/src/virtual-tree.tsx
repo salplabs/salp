@@ -57,6 +57,8 @@ export type VirtualTreeProps<T> = {
   label: string
   rowHeight?: number
   overscan?: number
+  /** The height that the first rows fill, before the tree knows its own. */
+  expectedHeight?: number
   multiselect?: boolean
   isSelectable?: (item: T) => boolean
   /** Disabled rows are unavailable; nonselectable rows may still contain enabled input controls. */
@@ -150,7 +152,9 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   const [localFocused, setLocalFocused] = createSignal<string | null>(null)
   const [localSelection, setLocalSelection] = createSignal<readonly string[]>([])
   const [scrollTop, setScrollTop] = createSignal(0)
-  const [viewportHeight, setViewportHeight] = createSignal(400)
+  const [viewportHeight, setViewportHeight] = createSignal(
+    untrack(() => props.expectedHeight ?? 400)
+  )
   /** Whether the observer reported a height since the tree became visible. */
   let measured = false
   /** The row that holds the page's focus, itself or in one of its controls. It keeps its element. */
