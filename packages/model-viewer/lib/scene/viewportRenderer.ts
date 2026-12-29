@@ -1,3 +1,4 @@
+import { RigBatches } from './rigBatches'
 import { paintRegion } from './imageCache'
 import {
   Color,
@@ -178,6 +179,7 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
 // the browser context limit. Each viewer owns its buffers and shader state.
 const shared: ({ canvas: HTMLCanvasElement; users: number } | undefined)[] = []
 export class ViewportRenderer {
+  private readonly batches = new RigBatches()
   private readonly models = new EntityDrawList(true)
   private readonly sprites = new ParticleDrawList()
   private readonly secondary = new ParticleDrawList()
@@ -298,7 +300,8 @@ export class ViewportRenderer {
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       .toArray(this.matrix)
     this.guides.collect(scene)
-    const draws = this.models.collect(scene, camera)
+    const source = this.models.collect(scene, camera)
+    const draws = this.batches.collect(source)
     let replaced = false,
       meshCount = 0,
       imageCount = 0
@@ -307,6 +310,8 @@ export class ViewportRenderer {
         if (this.meshes[meshCount] !== draw.mesh) replaced = true
         this.meshes[meshCount++] = draw.mesh
       }
+    }
+    for (const draw of source) {
       for (let i = 0; i < draw.images.length; i++) {
         const image = draw.images[i]!
         const version = draw.textures[i]!.version
@@ -338,7 +343,7 @@ export class ViewportRenderer {
     this.images.length = this.versions.length = imageCount
     if (replaced) pass.releaseModels(this.meshes, this.images)
     pass.draw(draws, undefined, undefined, this.after)
-    for (const mesh of this.meshes)
+    for (const { mesh } of source)
       if (mesh.edits)
         for (const stream of mesh.edits) (stream as BufferAttribute).clearUpdateRanges()
     if (this.source && this.copy) {
