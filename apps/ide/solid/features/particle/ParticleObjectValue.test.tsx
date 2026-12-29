@@ -1,6 +1,7 @@
-import { fireEvent, render, within } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
+import { commitFormValue, formRow } from '../../../test/jsonForm'
 import { ParticleObjectValue } from './ParticleObjectValue'
 
 const cleanups: Array<() => void> = []
@@ -31,23 +32,16 @@ function mount(initial: unknown, readOnly = false) {
   return { view, value, changes }
 }
 
-const commit = (input: HTMLElement, text: string) => {
-  fireEvent.input(input, { target: { value: text } })
-  flush()
-  fireEvent.keyDown(input, { key: 'Enter' })
-  flush()
-}
-
 describe('particle structured values through the shared JSON form', () => {
   it('edits a nested value and keeps unknown siblings and authored types', () => {
     const f = mount({ speed: 2, nested: { name: 'spark', flags: [true, 'x'] }, custom: 'kept' })
-    commit(f.view.getByRole('textbox', { name: 'Name' }), 'ember')
+    commitFormValue(f.view.container, 'Name', 'ember')
     expect(f.value()).toEqual({
       speed: 2,
       nested: { name: 'ember', flags: [true, 'x'] },
       custom: 'kept'
     })
-    commit(f.view.getByRole('textbox', { name: 'Speed' }), '5')
+    commitFormValue(f.view.container, 'Speed', '5')
     expect(f.value()).toEqual({
       speed: 5,
       nested: { name: 'ember', flags: [true, 'x'] },
@@ -58,7 +52,9 @@ describe('particle structured values through the shared JSON form', () => {
 
   it('appends array items without touching the other items', () => {
     const f = mount({ list: ['a', 'b'] })
-    fireEvent.click(f.view.getByRole('button', { name: /Add item/ }))
+    fireEvent.click(formRow(f.view.container, 'List').firstElementChild!)
+    fireEvent.click(formRow(f.view.container, 'List').firstElementChild!)
+    fireEvent.keyDown(f.view.getByRole('tree'), { key: 'Enter', ctrlKey: true })
     flush()
     expect((f.value() as { list: unknown[] }).list).toHaveLength(3)
     expect((f.value() as { list: unknown[] }).list.slice(0, 2)).toEqual(['a', 'b'])
@@ -66,10 +62,8 @@ describe('particle structured values through the shared JSON form', () => {
 
   it('does not change a read-only value', () => {
     const f = mount({ name: 'spark' }, true)
-    const input = f.view.getByRole('textbox', { name: 'Name' })
-    expect(input).toHaveProperty('disabled', true)
-    commit(input, 'ember')
+    commitFormValue(f.view.container, 'Name', 'ember')
+    fireEvent.keyDown(f.view.getByRole('tree'), { key: 'Delete' })
     expect(f.changes).toEqual([])
-    expect(within(f.view.container).queryByRole('button', { name: /Add item/ })).toBeNull()
   })
 })

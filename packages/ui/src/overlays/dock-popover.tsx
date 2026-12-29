@@ -11,7 +11,8 @@ import { Popover } from './popover'
 export function createDockPopover(props: {
   /** Changes whenever the pick does; null while nothing is picked. */
   pick: () => unknown
-  selected: string
+  /** The picked element, or where it is if a canvas draws it. */
+  selected: string | (() => DOMRect | null)
   pickable: string
 }) {
   let root: HTMLElement | undefined
@@ -20,11 +21,19 @@ export function createDockPopover(props: {
   createEffect(props.pick, pick => {
     setOpen(pick !== null && pick !== undefined)
   })
-  let last = { x: 0, y: 0, width: 0, height: 0 }
+  let last: DOMRectReadOnly | { x: number; y: number; width: number; height: number } = {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0
+  }
   const anchor = {
     getBoundingClientRect: () => {
-      const element = root?.querySelector(props.selected)
-      if (element) last = element.getBoundingClientRect()
+      const { selected } = props
+      last =
+        (typeof selected === 'string'
+          ? root?.querySelector(selected)?.getBoundingClientRect()
+          : selected()) ?? last
       return last
     }
   }

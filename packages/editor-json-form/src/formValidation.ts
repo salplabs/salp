@@ -1,4 +1,4 @@
-import type { FormEdit } from './formEdits'
+import type { JsonEdit } from '@salpland/json-source/tape'
 import type { FormDynamicProperties } from './formSchema'
 
 /**
@@ -9,7 +9,7 @@ import type { FormDynamicProperties } from './formSchema'
 export type FormIssueSeverity = 'error' | 'warning' | 'info'
 
 /** A quick fix from the language server. */
-export type FormFix = { title: string; edit: FormEdit }
+export type FormFix = { title: string; edit: JsonEdit }
 
 export type FormIssue = {
   message: string
@@ -24,6 +24,7 @@ export type FormLspDiagnostic = {
   message: string | { value: string }
   severity?: number
   data?: unknown
+  range?: { readonly start: { readonly line: number; readonly character: number } }
 }
 
 function lspFixes(data: Record<string, unknown>): FormFix[] {
@@ -33,7 +34,7 @@ function lspFixes(data: Record<string, unknown>): FormFix[] {
     const entry = fix as Record<string, unknown>
     if (typeof entry.title !== 'string' || typeof entry.pointer !== 'string') return []
     const { title, pointer } = entry
-    const edit: FormEdit =
+    const edit: JsonEdit =
       typeof entry.rename === 'string'
         ? { kind: 'rename', pointer, key: entry.rename }
         : 'value' in entry
@@ -47,9 +48,13 @@ function lspFixes(data: Record<string, unknown>): FormFix[] {
  * Group published LSP diagnostics by the JSON Pointer the server attached
  * (`data.pointer`). Diagnostics without one belong to the document (`''`);
  * transformer findings (`data.transformer`) are returned separately because
- * they describe the top-level comment, not a value.
+ * they describe the top-level comment, not a value. `placeOf` can find a better
+ * pointer from where the problem is in the text.
  */
-export function formIssuesFromLsp(diagnostics: Iterable<FormLspDiagnostic>): {
+export function formIssuesFromLsp(
+  diagnostics: Iterable<FormLspDiagnostic>,
+  placeOf?: (pointer: string, line: number, character: number) => string
+): {
   issues: Map<string, FormIssue[]>
   transformers: Array<FormIssue & { transformer: string }>
 } {
@@ -77,7 +82,9 @@ export function formIssuesFromLsp(diagnostics: Iterable<FormLspDiagnostic>): {
       transformers.push({ ...issue, transformer: data.transformer })
       continue
     }
-    const pointer = typeof data.pointer === 'string' ? data.pointer : ''
+    let pointer = typeof data.pointer === 'string' ? data.pointer : ''
+    const { range } = diagnostic
+    if (placeOf && range) pointer = placeOf(pointer, range.start.line, range.start.character)
     const existing = issues.get(pointer)
     if (existing) existing.push(issue)
     else issues.set(pointer, [issue])

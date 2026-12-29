@@ -1,13 +1,26 @@
 import { createJsonFormRowActionGroup } from '../../../../app/features/json-form/jsonFormCommands'
 import type { JsonFormCommand } from '../../../../app/features/json-form/jsonFormContracts'
-import { pressedKeys, pressesKeybind, resolveKeybinds } from '../../../../app/utils/actions'
+import {
+  onKeybindChange,
+  pressedKeys,
+  pressesKeybind,
+  resolveKeybinds,
+  type ActionKeybind
+} from '../../../../app/utils/actions'
 
-const actions = createJsonFormRowActionGroup({}).actions
-/** Canonical shortcut preferences are a service; native form selection remains Solid-owned. */
+/** Every shortcut of a row, as the user has set them. They are only read again when they change. */
+let shortcuts: { readonly bind: ActionKeybind; readonly command: JsonFormCommand }[] | null = null
+onKeybindChange(() => (shortcuts = null))
+
+const readShortcuts = () =>
+  createJsonFormRowActionGroup({}).actions.flatMap(action => {
+    const command = action.id.slice('jsonForm.'.length) as JsonFormCommand
+    return resolveKeybinds(action).map(bind => ({ bind, command }))
+  })
+
 export function jsonRowCommandForKey(event: KeyboardEvent): JsonFormCommand | undefined {
   const pressed = pressedKeys(event)
-  const matched = actions.find(action =>
-    resolveKeybinds(action).some(bind => pressesKeybind(pressed, bind))
-  )
-  return matched?.id.slice('jsonForm.'.length) as JsonFormCommand | undefined
+  shortcuts ??= readShortcuts()
+  for (const { bind, command } of shortcuts) if (pressesKeybind(pressed, bind)) return command
+  return undefined
 }

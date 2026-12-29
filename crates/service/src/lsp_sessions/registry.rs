@@ -1047,13 +1047,20 @@ impl LanguageSessions {
         vanilla: Option<std::sync::Arc<salp_bedrock::VanillaLayer>>,
     ) -> Result<salp_protocol::LanguageQueryResult, HostError> {
         use salp_protocol::{LanguageQuery, LanguageQueryResult};
-        let (uri, pointers, recursive, skip_validation) = match query {
+        let (uri, pointers, recursive, skip_validation, known) = match query {
             LanguageQuery::JsonEditorModels {
                 uri,
                 pointers,
                 recursive,
                 skip_validation,
-            } => (uri, pointers, recursive, skip_validation.unwrap_or(false)),
+                known,
+            } => (
+                uri,
+                pointers,
+                recursive,
+                skip_validation.unwrap_or(false),
+                known,
+            ),
             query => {
                 return self
                     .call_session(&session_id, "query", move |state| {
@@ -1073,13 +1080,14 @@ impl LanguageSessions {
                         .server
                         .analysis()
                         .prepare_json_editor_models(&uri, pointers, recursive, skip_validation)
+                        .map(|job| job.without_known(known))
                         .map_err(model_error)
                 })
             })
             .await??;
         let _cancel = CancelModelOnDrop(job.cancellation());
         let job = run_editor_model_job(host, job).await?;
-        let models = self
+        let answer = self
             .call_actor(&actor, &session_id, "editor model delivery", move |state| {
                 Box::pin(async move {
                     if state.closed {
@@ -1088,11 +1096,14 @@ impl LanguageSessions {
                     if !job.is_current(state.server.analysis()) {
                         return Err(model_error(salp_analysis::JsonEditorModelError::Cancelled));
                     }
-                    Ok(job.into_models())
+                    Ok(job.into_answer())
                 })
             })
             .await??;
-        Ok(LanguageQueryResult::JsonEditorModels { models })
+        Ok(LanguageQueryResult::JsonEditorModels {
+            models: answer.models,
+            shapes: answer.shapes,
+        })
     }
 
     pub(crate) async fn apply_file_changes<H: Host + ?Sized>(

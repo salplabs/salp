@@ -1,0 +1,266 @@
+import { Strings } from '@salpland/catena/strings'
+import { EditorDocument } from '@salpland/pegea/document'
+import { expect, it } from 'vite-plus/test'
+import { ARRAY, NONE, STRING, Tape } from './tape'
+
+function open(source: string) {
+  const document = new EditorDocument(source)
+  const tape = new Tape(document.text, new Strings())
+  document.subscribe(({ after, changes }) => tape.update(after, changes))
+  const edit = (from: number, to: number, insert: string) =>
+    document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
+  return { document, tape, edit }
+}
+
+/** Everything a tape knows, so that two of them can be compared. */
+function dump(tape: Tape): unknown[] {
+  const entries = []
+  for (let at = 0; at < tape.count; at++)
+    entries.push([
+      tape.kind(at),
+      tape.memberStart(at),
+      tape.start(at),
+      tape.end(at),
+      tape.after(at),
+      tape.keyText(at)
+    ])
+  return entries
+}
+
+/** A simple reader that is easy to trust. */
+function isJson(source: string): boolean {
+  const plain = source.replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, part =>
+    part[0] === '"' ? part : ' '
+  )
+  // A comma needs a value before it.
+  if (/[[{,:]\s*,/.test(plain.replace(/"(?:[^"\\]|\\.)*"/g, '0'))) return false
+  try {
+    JSON.parse(
+      plain.replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[\]}])/g, part => (part === ',' ? '' : part))
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+const SOURCE = `{
+  // A comment, with "quotes" and { brackets
+  "format_version": "1.21.0",
+  "minecraft:entity": {
+    "components": { "minecraft:health": { "value": 20, "max": 20 }, "minecraft:physics": {} },
+    "events": {
+      "demo:a": { "add": { "component_groups": ["x", "y"] } },
+      "demo:b": { "sequence": [{ "trigger": "demo:a" }, { "weight": 2, }, /* end */ ] }
+    }
+  }
+}
+`
+
+it('reads comments, trailing commas and escapes', () => {
+  const { tape } = open('{ "a\\u0062": [1, "x\\n", true, null,], /* c */ "~/": { } }')
+  expect(tape.value(0)).toEqual({ ab: [1, 'x\n', true, null], '~/': {} })
+  expect(tape.pointer(tape.named(0, '~/'))).toBe('/~0~1')
+  expect(tape.find('/ab/2')).toBe(4)
+  expect(tape.find('/ab/9')).toBe(NONE)
+})
+
+it('keeps the owners of entries when they are renamed, moved by others or deleted', () => {
+  const { tape, edit, document } = open(SOURCE)
+  const a = tape.find('/minecraft:entity/events/demo:a')
+  const b = tape.find('/minecraft:entity/events/demo:b')
+  tape.setNode(a, 1)
+  tape.setNode(b, 2)
+  tape.setNode(tape.find('/minecraft:entity/events/demo:b/sequence/1'), 3)
+  const nodeAt = (pointer: string) => tape.node(tape.find(pointer))
+  const at = document.text.toString().indexOf('demo:a"')
+  edit(at + 5, at + 6, 'renamed')
+  expect(nodeAt('/minecraft:entity/events/demo:renamed')).toBe(1)
+  expect(tape.damage.end - tape.damage.first).toBeLessThan(8)
+  const step = document.text.toString().indexOf('{ "trigger"')
+  edit(step, step, '{ "remove": {} }, ')
+  expect(nodeAt('/minecraft:entity/events/demo:b/sequence/2')).toBe(3)
+  const start = tape.memberStart(tape.find('/minecraft:entity/events/demo:renamed'))
+  const end = tape.memberStart(tape.find('/minecraft:entity/events/demo:b'))
+  edit(start, end, '')
+  expect([...tape.lost.subarray(0, tape.lostCount)]).toEqual([1])
+  expect(nodeAt('/minecraft:entity/events/demo:b')).toBe(2)
+})
+
+it('keeps the last structure while the text is broken', () => {
+  const { tape, edit, document } = open(SOURCE)
+  const at = document.text.toString().indexOf('"demo:a"')
+  edit(at, at, '"demo:new": ')
+  expect(tape.isBroken).toBe(true)
+  const b = tape.find('/minecraft:entity/events/demo:b')
+  expect(document.text.slice(tape.start(b), tape.start(b) + 3)).toBe('{ "')
+  edit(at + 12, at + 12, '{}, ')
+  expect(tape.isBroken).toBe(false)
+  expect(dump(tape)).toEqual(dump(new Tape(document.text, new Strings())))
+})
+
+it('is the same as reading the text again after thousands of random edits', () => {
+  let seed = 11
+  const random = (limit: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return (seed >>> 8) % limit
+  }
+  const PIECES = [
+    '{',
+    '}',
+    '[',
+    ']',
+    ',',
+    ':',
+    '"',
+    '"key": 1, ',
+    '{ "a": 1 }, ',
+    '"x"',
+    ' ',
+    '\n',
+    '1',
+    '//',
+    '/*',
+    '*/',
+    '\\',
+    'true',
+    ', "z": []',
+    '"demo:a"',
+    '-',
+    '.5'
+  ]
+  let { document, tape, edit } = open(SOURCE)
+  let broken = 0
+  let wasRead = 0
+  for (let step = 0; step < 12_000; step++) {
+    const { length } = document.text
+    const from = random(length + 1)
+    const to = random(3) ? from : Math.min(length, from + random(12))
+    edit(from, to, random(4) ? PIECES[random(PIECES.length)]! : '')
+    const source = document.text.toString()
+    const message = `step ${step}: ${source}`
+    expect(tape.isBroken, message).toBe(!isJson(source))
+    if (tape.isBroken) {
+      // Most edits break the text, so it is repaired after a few of them, like somebody would.
+      if (++broken > random(5)) {
+        broken = 0
+        if (random(3))
+          document.edit({
+            changes: [{ from: 0, to: document.text.length, insert: document.text.create(SOURCE) }]
+          })
+        else ({ document, tape, edit } = open(SOURCE))
+      }
+      continue
+    }
+    wasRead++
+    expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings())))
+    for (let entry = 0; entry < tape.count; entry++) {
+      let parent = entry - 1
+      while (parent >= 0 && tape.after(parent) <= entry) parent--
+      expect(tape.parent(entry), message).toBe(parent)
+    }
+  }
+  expect(wasRead).toBeGreaterThan(3000)
+})
+
+it('follows several changes at once, and reads only the values if nothing else changes', () => {
+  let seed = 5
+  const random = (limit: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return (seed >>> 8) % limit
+  }
+  const VALUES = [
+    '7',
+    '-12.5',
+    'true',
+    '"text"',
+    '"a \\"quote\\""',
+    '""',
+    '{ "new": [1] }',
+    '1, 2',
+    '"'
+  ]
+  let { document, tape } = open(SOURCE)
+  let inPlace = 0
+  for (let step = 0; step < 3000; step++) {
+    const isSafe = random(4) > 0
+    const changes = []
+    for (let at = 1 + random(4); at < tape.count; at += 1 + random(9)) {
+      if (tape.kind(at) <= ARRAY) continue
+      tape.setNode(at, at)
+      // Two changes can also be in the same value.
+      const from = tape.start(at)
+      const to = tape.end(at)
+      if (tape.kind(at) === STRING && random(2) && to - from > 5) {
+        changes.push({ from: from + 1, to: from + 2, insert: document.text.create('xyz') })
+        changes.push({ from: to - 1, to: to - 1, insert: document.text.create('!') })
+      } else {
+        const value = tape.kind(at) === STRING ? 3 + random(3) : random(3)
+        const insert = VALUES[isSafe ? value : random(VALUES.length)]!
+        changes.push({ from, to, insert: document.text.create(insert) })
+      }
+    }
+    const { count } = tape
+    document.edit({ changes })
+    const source = document.text.toString()
+    expect(tape.isBroken, source).toBe(!isJson(source))
+    if (tape.isBroken) {
+      ;({ document, tape } = open(SOURCE))
+      continue
+    }
+    expect(dump(tape), source).toEqual(dump(new Tape(document.text, new Strings())))
+    if (isSafe && changes.length) {
+      inPlace++
+      expect(tape.damage).toMatchObject({ isSameShape: true, hasMoved: false })
+      expect(tape.count).toBe(count)
+      for (let at = 0; at < count; at++) if (tape.node(at) !== NONE) expect(tape.node(at)).toBe(at)
+    } else ({ document, tape } = open(SOURCE))
+  }
+  expect(inPlace).toBeGreaterThan(1000)
+})
+
+it.each([
+  ['{"a":1 "b":2}', 7],
+  ['{"a" 1}', 5],
+  ['[1, tru]', 4],
+  ['{"a":"x\n"}', 7],
+  ['{"a":[1,2}', 9],
+  ['{"a":1} x', 8],
+  ['{"a":', 5],
+  ['/* open', 7],
+  ['', 0]
+])('says where %j is wrong', (source, position) => {
+  expect(open(source).tape.problem).toBe(position)
+})
+
+it('finds every value by its place and its pointer', () => {
+  const { tape, document } = open('{ "a/b": [1, [2, {}], "x"], /* c */ "c": { "d": [] }, "e": 5 }')
+  const entries = Array.from({ length: tape.count }, (_, entry) => entry)
+  expect(tape.pointers(entries)).toEqual(entries.map(entry => tape.pointer(entry)))
+  expect(tape.pointers([3, 9])).toEqual([tape.pointer(3), tape.pointer(9)])
+  for (let position = 0; position <= document.text.length; position++) {
+    const around = entries.filter(
+      entry => tape.memberStart(entry) <= position && tape.end(entry) >= position
+    )
+    expect(tape.entryAt(position)).toBe(around.at(-1) ?? NONE)
+  }
+})
+
+it('keeps the owners of many members in another order, and of the one with another name', () => {
+  const names = Array.from({ length: 20_000 }, (_, at) => `name_${at}`)
+  const write = (names: readonly string[]) =>
+    JSON.stringify(Object.fromEntries(names.map(name => [name, 1])))
+  const { tape, edit, document } = open(write(names))
+  for (let at = 0; at < tape.count; at++) tape.setNode(at, at)
+  const started = performance.now()
+  edit(
+    0,
+    document.text.length,
+    write([...names.toReversed(), 'other']).replace('"name_7"', '"new"')
+  )
+  expect(performance.now() - started).toBeLessThan(150)
+  expect(tape.node(tape.find('/name_9'))).toBe(10)
+  expect(tape.node(tape.find('/new'))).toBe(NONE)
+  edit(0, document.text.length, document.text.toString().replace('"name_9"', '"renamed"'))
+  expect(tape.node(tape.find('/renamed'))).toBe(10)
+})

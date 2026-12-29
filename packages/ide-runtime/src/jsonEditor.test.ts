@@ -151,6 +151,43 @@ describe('requestJsonEditorModel', () => {
   })
 })
 
+describe('shapes of editor models', () => {
+  it('sends each shape once and shares what it describes', async () => {
+    const asked: unknown[] = []
+    const property = { name: 'minecraft:health', values: [] }
+    const model = (pointer: string) =>
+      ({ fileType: 'entity', pointer, properties: [property], valid: true }) as never
+    const connection: LanguageQueryConnection = {
+      ready: Promise.resolve(),
+      query: async query => {
+        const { pointers, known } = query as { pointers: string[]; known: string[] }
+        asked.push(known)
+        const has = new Set(known)
+        const models = pointers.map(pointer => {
+          const isNew = !has.has('shape')
+          has.add('shape')
+          return isNew ? model(pointer) : null
+        })
+        return { type: 'jsonEditorModels', models, shapes: pointers.map(() => 'shape') }
+      }
+    }
+    const [first, second] = await requestJsonEditorModels(connection, 'file:///a', ['/a', '/b'])
+    const [third] = await requestJsonEditorModels(connection, 'file:///a', ['/c'])
+    expect(asked).toEqual([[], ['shape']])
+    expect([first!.pointer, second!.pointer, third!.pointer]).toEqual(['/a', '/b', '/c'])
+    expect(second!.properties).toBe(first!.properties)
+    expect(third!.properties).toBe(first!.properties)
+  })
+
+  it('does not ask again for a place that has no model', async () => {
+    const connection: LanguageQueryConnection = {
+      ready: Promise.resolve(),
+      query: async () => ({ type: 'jsonEditorModels', models: [null], shapes: [null] })
+    }
+    expect(await requestJsonEditorModels(connection, 'file:///a', ['/a'])).toEqual([null])
+  })
+})
+
 const completionConnection = (result: unknown, checkTrigger?: (kind: number) => void) =>
   answeringConnection(result, ({ params }) => checkTrigger?.(params.context.triggerKind))
 
@@ -314,6 +351,7 @@ describe('schema-only editor models', () => {
           uri: 'file:///a.json',
           pointers: [''],
           recursive: false,
+          known: [],
           ...(skipValidation ? { skipValidation: true } : {})
         }
       ])

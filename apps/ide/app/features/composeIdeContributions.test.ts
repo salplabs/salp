@@ -83,12 +83,7 @@ describe('composeIdeContributions', () => {
     expect(composition.contributions.listEditors().map(definition => definition.type)).not.toEqual(
       expect.arrayContaining(['world', 'image', 'dialogue'])
     )
-    expect(
-      composition.contributions
-        .listFeatures()
-        .find(feature => feature.id === 'flow')
-        ?.panels?.().length
-    ).toBeGreaterThan(0)
+    expect(composition.contributions.nativeEditors.hasAdapter('flow')).toBe(true)
     composition.dispose()
   })
 

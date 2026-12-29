@@ -2,6 +2,8 @@
 
 Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses Solid 2, which behaves differently from Solid 1.
 
+The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists every API and what changed from Solid 1, `skills/solid-2.0/SKILL.md` is a short introduction, and `skills/reactivity-diagnostics/SKILL.md` says how to fix each `[CODE]` warning. Coding agents get the last two as skills.
+
 ## State
 
 - **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.

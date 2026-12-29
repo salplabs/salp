@@ -1,6 +1,9 @@
 //! Focused project computations shared by editor and service consumers.
 
-use crate::{analysis::Analysis, documents::Language, transformer::TransformerInfo};
+use crate::{
+    analysis::Analysis, documents::Language, jobs::JobContext, transformer::TransformerInfo,
+};
+use salp_editor_types::SchemaReferencePlace;
 use salp_json::{TextRange, TransformerArgument, TransformerComment as ParsedTransformerComment};
 use serde_json::Value;
 use std::{ops::Range, sync::Arc};
@@ -57,18 +60,62 @@ impl Analysis {
         recursive: bool,
         skip_validation: bool,
     ) -> Vec<Option<Arc<crate::JsonEditorModel>>> {
-        let Ok(mut job) =
+        self.json_editor_models_without(uri, pointers, recursive, skip_validation, None)
+            .models
+    }
+
+    /// The same without the models whose shapes a client has.
+    pub fn json_editor_models_without(
+        &self,
+        uri: &str,
+        pointers: &[String],
+        recursive: bool,
+        skip_validation: bool,
+        known: Option<Vec<String>>,
+    ) -> crate::JsonEditorModels {
+        let nothing = || crate::JsonEditorModels {
+            models: vec![None; pointers.len()],
+            shapes: Vec::new(),
+        };
+        let Ok(job) =
             self.prepare_json_editor_models(uri, pointers.to_vec(), recursive, skip_validation)
         else {
-            return vec![None; pointers.len()];
+            return nothing();
         };
+        let mut job = job.without_known(known);
         loop {
             match job.run_next() {
                 Ok(true) => {}
-                Ok(false) => return job.into_models(),
-                Err(_) => return vec![None; pointers.len()],
+                Ok(false) => return job.into_answer(),
+                Err(_) => return nothing(),
             }
         }
+    }
+
+    /// Every place below a pointer whose schema refers to a kind of name.
+    pub fn schema_reference_places(
+        &self,
+        uri: &str,
+        pointer: &str,
+        kind: &str,
+        key: &str,
+    ) -> Vec<SchemaReferencePlace> {
+        let context = JobContext::new(self, Some(uri), false);
+        let (Some(_), Some(file), Some(catalog)) = (
+            self.document_info(uri),
+            self.source_file(uri),
+            context.catalog,
+        ) else {
+            return Vec::new();
+        };
+        crate::queries::schema_reference_places(
+            &context.db,
+            catalog,
+            context.workspace,
+            file,
+            pointer,
+            (kind, key),
+        )
     }
 
     pub fn json_transformer_comment(&self, uri: &str) -> Option<SourceTransformerComment> {

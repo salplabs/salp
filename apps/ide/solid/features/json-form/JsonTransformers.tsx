@@ -20,7 +20,8 @@ import { useObservedValue as useFormValue } from '../../utils/useObservedValue'
 
 export function JsonTransformers(props: {
   value: TransformerState
-  source: string
+  /** The comment as it is in the file. */
+  comment: string
   issues: ReadonlyArray<
     FormIssue & {
       transformer: string
@@ -34,10 +35,7 @@ export function JsonTransformers(props: {
   const [comment, setComment] = createSignal('', { ownedWrite: true })
   const [error, setError] = createSignal<string | null>(null)
   useFormValue(
-    () => {
-      const current = props.value.comment
-      return current ? props.source.slice(current.start + 2, current.end - 2) : ''
-    },
+    () => props.comment,
     value => {
       setComment(value)
     }

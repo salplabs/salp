@@ -1,0 +1,286 @@
+import { isRight, kindOf, leftPin, NONE, rightPin } from '@salpland/catena/graph'
+import {
+  EVENT,
+  EVENT_IN,
+  FIRE,
+  flowComponentCategoryLabel,
+  GROUP,
+  GROUP_IN,
+  REMOVE_LINK,
+  RESPOND,
+  type EventSlot,
+  type Point,
+  type Question
+} from '@salpland/editor-flow'
+import type { FlowPane } from './flowPane'
+import {
+  componentSections,
+  searchPalette,
+  typedName,
+  type PaletteItem,
+  type PaletteSection
+} from './flowPalette'
+
+const EVENT_ICON = 'zap'
+const GROUP_ICON = 'folder'
+const COMPONENT_ICON = 'box'
+const CARD_ICONS = [
+  COMPONENT_ICON,
+  COMPONENT_ICON,
+  GROUP_ICON,
+  EVENT_ICON,
+  'list-ordered',
+  'circle-help'
+]
+
+/**
+ * What can be added on the canvas, or connected to a pin. Everything a wire could reach comes
+ * first, so the list also connects cards that are far away, and without a mouse.
+ */
+export function addPalette(
+  pane: FlowPane,
+  pin: number,
+  place: Point,
+  query: string
+): PaletteSection[] {
+  const { graph } = pane.flow
+  const types = pin === NONE ? ~0 : pane.legalTypes(pin)
+  const isOut = pin !== NONE && isRight(pin)
+  const wantsEvent = pin === NONE || (isOut ? (types >> EVENT_IN) & 1 : (types >> RESPOND) & 1)
+  const wantsGroup = pin === NONE || (isOut && (types >> GROUP_IN) & 1)
+  const sections: PaletteSection[] = []
+  if (pin !== NONE) sections.push(...targets(pane, pin))
+  const row = pane.blockRow(pin)
+  if (row !== NONE) sections.push(...responses(pane, row))
+  const made: PaletteItem[] = []
+  const name = typedName(query)
+  // A pin that only removes groups makes a wire that does so by itself.
+  const isRemoving = isOut && graph.pinType(pin) === REMOVE_LINK
+  if (wantsEvent)
+    made.push({
+      id: 'new-event',
+      label: name ? `New event ${name}` : 'New event',
+      icon: EVENT_ICON,
+      run: () => pane.addNamed('events', name, place, pin)
+    })
+  if (wantsGroup)
+    made.push({
+      id: 'new-group',
+      label: name ? `New component group ${name}` : 'New component group',
+      icon: 'folder-plus',
+      run: () => pane.addNamed('component_groups', name, place, pin, isRemoving)
+    })
+  if (wantsEvent && pin === NONE) {
+    const known = new Set(pane.names(EVENT))
+    const events = pane.catalogs.catalog.value.events.filter(event => !known.has(event))
+    sections.push({
+      id: 'built-in',
+      label: 'Events of the game',
+      items: events.map(event => ({
+        id: `event ${event}`,
+        label: event,
+        icon: EVENT_ICON,
+        run: () => pane.addNamed('events', event, place)
+      }))
+    })
+  }
+  if (pin === NONE) {
+    const { favorites, recent } = pane.state.value
+    const components = pane.catalogs.catalog.value.components.map(({ name: component, value }) => ({
+      id: `component ${component}`,
+      label: component.replace(/^minecraft:/, ''),
+      icon: COMPONENT_ICON,
+      component,
+      run: () => pane.addComponent(component, value, place)
+    }))
+    sections.push(...componentSections(components, favorites, recent))
+  }
+  const found = searchPalette(sections, query)
+  // Making something new is the first thing on an empty canvas, and the last thing after a search.
+  const creation: PaletteSection = { id: 'new', label: 'New', items: made }
+  if (!made.length || (query.trim() && !name)) return found
+  return query.trim() ? [...found, creation] : [creation, ...found]
+}
+
+/** All cards that a wire from a pin could go to. */
+function targets(pane: FlowPane, pin: number): PaletteSection[] {
+  const { graph } = pane.flow
+  const { strings } = graph
+  const types = pane.legalTypes(pin)
+  const events: PaletteItem[] = []
+  const added: PaletteItem[] = []
+  const removed: PaletteItem[] = []
+  const isOut = isRight(pin)
+  const canRemove = isOut && [RESPOND, FIRE].includes(graph.pinType(pin))
+  for (let at = 0; at < graph.nodeCount; at++) {
+    const node = graph.order[at]!
+    const first = graph.firstRow[node]!
+    const { [node]: rows } = graph.rowCount
+    // Wires go to the header, and come from everywhere.
+    for (let row = first; row < first + (isOut ? 1 : rows!); row++) {
+      const other = isOut ? leftPin(row) : rightPin(row)
+      const type = graph.pinType(other)
+      if (!type || !((types >> type) & 1)) continue
+      if (!(isOut ? pane.canConnect(pin, other) : pane.canConnect(other, pin))) continue
+      const isGroup = isOut && type === GROUP_IN
+      const owner = isOut ? NONE : graph.parent[node]!
+      const label = strings.text(graph.label[first]!)
+      const part = row === first ? '' : strings.text(graph.label[row]!)
+      const item = (removes: boolean): PaletteItem => ({
+        id: `${other}${removes ? ' removes' : ''}`,
+        label,
+        detail: [owner === NONE ? '' : pane.title(owner), part].filter(Boolean).join(' › '),
+        icon: CARD_ICONS[kindOf(graph.look[node * 2]!)]!,
+        run: () =>
+          isOut ? pane.connectPins(pin, other, removes) : pane.connectPins(other, pin, removes)
+      })
+      if (!isGroup) events.push(item(false))
+      else {
+        added.push(item(false))
+        if (canRemove) removed.push(item(true))
+      }
+    }
+  }
+  return [
+    { id: 'events', label: isOut ? 'Trigger event' : 'Connect from', items: events },
+    {
+      id: 'groups',
+      label: isOut && graph.pinType(pin) === REMOVE_LINK ? 'Remove group' : 'Add group',
+      items: added
+    },
+    { id: 'removed', label: 'Remove group', items: removed }
+  ]
+}
+
+/** What an event or a step can do besides triggering events and changing groups. */
+function responses(pane: FlowPane, row: number): PaletteSection[] {
+  const { catalog } = pane.catalogs
+  const name = pane.title(pane.flow.graph.nodeOfRow(row))
+  return [
+    {
+      id: 'responses',
+      label: `Do in ${name}`,
+      items: catalog.value.responses
+        .filter(entry => entry.name !== 'filters' && entry.name !== 'trigger')
+        .map(entry => ({
+          id: `response ${entry.name}`,
+          label: entry.label,
+          detail: entry.name,
+          icon: 'git-branch-plus',
+          run: () => pane.addResponse(row, entry.name, entry.value)
+        }))
+    },
+    {
+      id: 'filters',
+      label: 'Only if',
+      items: catalog.value.filters.map(entry => ({
+        id: `filter ${entry.description}`,
+        label: entry.label,
+        detail: entry.description,
+        icon: 'filter',
+        run: () => pane.addResponse(row, entry.name, entry.value)
+      }))
+    },
+    {
+      id: 'drafts',
+      label: 'Unused drafts',
+      items: pane.unplaced.map(draft => ({
+        id: `draft ${draft.id}`,
+        label: draft.label,
+        detail: draft.name,
+        icon: 'archive',
+        run: () => pane.placeDraft(row, draft)
+      }))
+    }
+  ]
+}
+
+/** All cards by their names, and the nodes of those that a query finds. */
+export function findPalette(
+  pane: FlowPane,
+  query: string
+): { sections: PaletteSection[]; nodes: number[] } {
+  const { graph } = pane.flow
+  const { strings } = graph
+  const items = new Map<number, (PaletteItem & { node: number })[]>()
+  for (let at = 0; at < graph.nodeCount; at++) {
+    const node = graph.order[at]!
+    const kind = kindOf(graph.look[node * 2]!)
+    const parent = graph.parent[node]!
+    const first = graph.firstRow[node]!
+    const list = items.get(kind) ?? []
+    items.set(kind, list)
+    list.push({
+      id: `${node}`,
+      node,
+      label: strings.text(graph.label[first]!),
+      detail: parent === NONE ? strings.text(graph.detail[first]!) : pane.title(parent),
+      icon: CARD_ICONS[kind]!,
+      run: () => pane.show(node)
+    })
+  }
+  const labels = [
+    'Default components',
+    'Components',
+    'Component groups',
+    'Events',
+    'Steps',
+    'Not defined here'
+  ]
+  const sections = searchPalette(
+    [EVENT, GROUP, 1, 4, 5, 0].map(kind => ({
+      id: `${kind}`,
+      label: labels[kind]!,
+      items: items.get(kind) ?? []
+    })),
+    query
+  )
+  const nodes = sections.flatMap(({ items: found }) => found.map(item => Number(item.id)))
+  return { sections, nodes }
+}
+
+/** Some components are nothing but an event, so their name says it all. */
+const slotName = (component: string, { title, isDefinition, path }: EventSlot) =>
+  !isDefinition && path.length === 1 ? component : `${component}: ${title}`
+
+/** What could trigger an event: slots of the components there are, and then of new ones. */
+export function questionPalette(
+  pane: FlowPane,
+  question: Question,
+  answers: readonly { component: number; slot: EventSlot }[],
+  query: string
+): PaletteSection[] {
+  const { flow, actions, catalogs } = pane
+  const sections: PaletteSection[] = [
+    {
+      id: 'slots',
+      label: question.kind === 'slot' ? 'When' : 'Components here',
+      items: answers.map(({ component, slot }) => ({
+        id: `${component} ${slot.path.join('/')}`,
+        label: question.kind === 'slot' ? slot.title : slotName(pane.title(component), slot),
+        detail: actions.isSlotUsed(component, slot) ? 'replaces another event' : undefined,
+        icon: COMPONENT_ICON,
+        run: () => pane.answer(question, component, slot)
+      }))
+    }
+  ]
+  if (question.kind === 'component') {
+    const { tape } = flow
+    const container = flow.entryOf(question.node)
+    const items: PaletteItem[] = []
+    for (const { name, value } of catalogs.catalog.value.components) {
+      const slots = catalogs.catalog.value.slots?.get(name)
+      if (!slots || tape.named(container, name) !== NONE) continue
+      for (const slot of slots)
+        items.push({
+          id: `${name} ${slot.path.join('/')}`,
+          label: slotName(name.replace(/^minecraft:/, ''), slot),
+          icon: 'plus',
+          run: () =>
+            pane.settleQuestion(question, () => actions.answerWithNew(question, name, slot, value))
+        })
+    }
+    sections.push({ id: 'new', label: `New ${flowComponentCategoryLabel('components')}`, items })
+  }
+  return searchPalette(sections, query)
+}

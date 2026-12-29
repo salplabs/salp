@@ -1413,7 +1413,12 @@ export type LanguageQuery = { "type": "projectRevision" } | { "type": "renamePla
  * Hosts using published diagnostics can request metadata without
  * synchronously validating the entire document before first paint.
  */
-skipValidation?: boolean | null, } | { "type": "jsonTransformers", uri: string, } | { "type": "featureGroup", path: string,
+skipValidation?: boolean | null,
+/**
+ * Shapes the client has kept from earlier answers. With this, the answer names the
+ * shape of each model, and leaves out those the client has or that came before.
+ */
+known?: Array<string> | null, } | { "type": "schemaReferencePlaces", uri: string, pointer: string, kind: string, key: string, } | { "type": "jsonTransformers", uri: string, } | { "type": "featureGroup", path: string,
 /**
  * The vanilla release layered under the project.
  */
@@ -1471,7 +1476,11 @@ vanilla?: VanillaVersion | null, } | { "type": "definitions", path: string, posi
  */
 vanilla: VanillaVersion, } | { "type": "translationFiles" } | { "type": "translationLookup", key: string, };
 
-export type LanguageQueryResult = { "type": "projectRevision", revision: number, } | { "type": "renamePlan", plan: SemanticEditPlan, } | { "type": "codeActionPlans", actions: Array<SemanticCodeAction>, } | { "type": "typeScriptSource", source: string | null, } | { "type": "jsonEditorModels", models: Array<JsonEditorModel | null>, } | { "type": "jsonTransformers", comment?: TransformerComment | null, catalog: Array<TransformerDescriptor>, } | { "type": "featureGroup", group: FeatureGroup, } | { "type": "featureGroups", groups: Array<FeatureGroup>, } | { "type": "fileReferences", references: FileReferences, } | { "type": "unusedFiles", files: Array<UnusedFile>, revision: number, } | { "type": "modelAssets", assets: ModelAssets, } | { "type": "featureVisual", visual: FeatureVisual, } | { "type": "featureCatalog", entries: Array<FeatureCatalogEntry>, } | { "type": "symbolReferences", page: SymbolReferencePage, } | { "type": "paths", paths: Array<string>, } | { "type": "cacheValues", values: Array<string>, } | { "type": "cacheData", data: { [key in string]: Array<string> }, } | { "type": "schemaValues", values: Array<string>, } | { "type": "materials", materials: Array<ResolvedMaterial>, } | { "type": "textureFiles", paths: Array<string | null>, } | { "type": "blockTextures", textures: BlockTextureArray, } | { "type": "worldBlocks", blocks: LayeredWorldBlocks, } | { "type": "translationFiles", files: Array<TranslationFile>, } | { "type": "translationLookup", key: string, entries: Array<TranslationEntry>, } | { "type": "definitions", locations: Array<DefinitionLocation>, } | { "type": "biomeTints", tints: BiomeTints, };
+export type LanguageQueryResult = { "type": "projectRevision", revision: number, } | { "type": "renamePlan", plan: SemanticEditPlan, } | { "type": "codeActionPlans", actions: Array<SemanticCodeAction>, } | { "type": "typeScriptSource", source: string | null, } | { "type": "jsonEditorModels", models: Array<JsonEditorModel | null>,
+/**
+ * Names of what the models are apart from their pointers, if `known` was sent.
+ */
+shapes?: Array<string | null>, } | { "type": "schemaReferencePlaces", places: Array<SchemaReferencePlace>, } | { "type": "jsonTransformers", comment?: TransformerComment | null, catalog: Array<TransformerDescriptor>, } | { "type": "featureGroup", group: FeatureGroup, } | { "type": "featureGroups", groups: Array<FeatureGroup>, } | { "type": "fileReferences", references: FileReferences, } | { "type": "unusedFiles", files: Array<UnusedFile>, revision: number, } | { "type": "modelAssets", assets: ModelAssets, } | { "type": "featureVisual", visual: FeatureVisual, } | { "type": "featureCatalog", entries: Array<FeatureCatalogEntry>, } | { "type": "symbolReferences", page: SymbolReferencePage, } | { "type": "paths", paths: Array<string>, } | { "type": "cacheValues", values: Array<string>, } | { "type": "cacheData", data: { [key in string]: Array<string> }, } | { "type": "schemaValues", values: Array<string>, } | { "type": "materials", materials: Array<ResolvedMaterial>, } | { "type": "textureFiles", paths: Array<string | null>, } | { "type": "blockTextures", textures: BlockTextureArray, } | { "type": "worldBlocks", blocks: LayeredWorldBlocks, } | { "type": "translationFiles", files: Array<TranslationFile>, } | { "type": "translationLookup", key: string, entries: Array<TranslationEntry>, } | { "type": "definitions", locations: Array<DefinitionLocation>, } | { "type": "biomeTints", tints: BiomeTints, };
 
 export type LanguageRequest = { "type": "openSession" } & LspOpenRequest | { "type": "awaitWorkspaceSeed" } & SessionIdRequest | { "type": "sendMessages" } & LspSendRequest | { "type": "pollDiagnostics" } & LspPollRequest | { "type": "awaitMessages" } & SessionIdRequest | { "type": "query" } & LspQueryRequest | { "type": "applyWorkspaceFileChange" } & LspFileChangeRequest | { "type": "applyWorkspaceFileChanges" } & LspFileChangesRequest | { "type": "setWorkspaceSnapshot" } & LspSnapshotRequest<string> | { "type": "disposeSession" } & SessionIdRequest | { "type": "classifyFiles" } & ClassifyFilesRequest | { "type": "parseJsonc" } & SourceRequest | { "type": "formatSource" } & FormatSourceRequest | { "type": "parseTextureSet" } & SourceRequest | { "type": "vanillaBlockModels" } | { "type": "featureView" } | { "type": "assembleJigsaw" } & JigsawPreviewRequest;
 
@@ -1930,6 +1939,16 @@ export type ScaffoldProjectType = { id: string, label: string, description: stri
 export type ScaffoldRequest = { name: string, packTypes?: Array<ScaffoldPackType>, behaviorPackDependsOnResourcePack: boolean, resourcePackDependsOnBehaviorPack: boolean, description?: string, author?: string, namespace?: string, targetVersion?: string, experimentalGameplay?: { [key in string]: boolean }, individualFiles: Array<ScaffoldFileSelection>, icon?: string, addManifestMetadata: boolean, bdsProject: boolean, };
 
 export type ScaffoldResult = { namespace: string, packTypes: Array<ScaffoldPackType>, };
+
+export type SchemaReferencePlace = {
+/**
+ * Keys from the location down, with `*` for the items of a list.
+ */
+path: Array<string>,
+/**
+ * The title of each key, or nothing if it has none.
+ */
+titles: Array<string>, };
 
 export type SearchDocument = { path: string, source: string, };
 

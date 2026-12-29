@@ -145,8 +145,8 @@ it.each([false, true])(
         expect(
           pane.querySelector(
             kind === 'json-form'
-              ? '[data-json-visual-editor] .salp-editor-panel-host'
-              : '[data-native-flow-editor] .salp-editor-panel-host'
+              ? '[data-json-visual-editor] [role=tree]'
+              : '[data-native-flow-editor] [data-flow-canvas]'
           )
         ).not.toBeNull()
       )
@@ -157,21 +157,18 @@ it.each([false, true])(
       expect(resource.history.undoSize).toBe(history)
       expect(resource.dirty.value).toBe(true)
       if (kind === 'json-form') {
-        const row = () =>
-          pane.querySelector(
-            '[data-json-visual-editor] [role="treeitem"][data-pointer="/minecraft:entity"]'
-          )!
-        // Objects expand in place; collapsing and expanding is view state, not document history.
-        const components = () =>
-          pane.querySelector(
-            '[data-json-visual-editor] [data-pointer="/minecraft:entity/components"]'
-          )
-        await vi.waitFor(() => expect(row().getAttribute('aria-expanded')).toBe('true'))
-        expect(components()).not.toBeNull()
-        fireEvent.click(row().querySelector('[data-row-control]')!)
-        await vi.waitFor(() => expect(components()).toBeNull())
-        fireEvent.click(row().querySelector('[data-row-control]')!)
-        await vi.waitFor(() => expect(components()).not.toBeNull())
+        // Groups open in place, which is view state and not a part of the history.
+        const names = () =>
+          [...pane.querySelectorAll<HTMLElement>('.form-rows .form-row')]
+            .filter(row => row.style.display !== 'none')
+            .map(row => row.firstElementChild!.textContent)
+        const tree = pane.querySelector('[data-json-visual-editor] [role=tree]')!
+        await vi.waitFor(() => expect(names()).toContain('Components'))
+        fireEvent.keyDown(tree, { key: 'Home' })
+        fireEvent.keyDown(tree, { key: 'ArrowLeft' })
+        await vi.waitFor(() => expect(names()).not.toContain('Components'))
+        fireEvent.keyDown(tree, { key: 'ArrowRight' })
+        await vi.waitFor(() => expect(names()).toContain('Components'))
         expect(resource.history.undoSize).toBe(history)
         const historyActions = f.editor[0]()!.getHistoryController!()
         expect(historyActions.canUndo).toBe(true)
