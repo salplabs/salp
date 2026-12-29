@@ -1,4 +1,4 @@
-import { writable, surfacePipeline } from './pipeline'
+import { writable, variants, bind } from './pipeline'
 import { tryGpu } from './fallback'
 import { watchContext, glSurface, linkProgram, glTexture } from './program'
 import { createTarget } from './target'
@@ -27,9 +27,7 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
   gl.bufferData(gl.UNIFORM_BUFFER, bytes, gl.DYNAMIC_DRAW)
   gl.enable(gl.BLEND)
   const textures: (WebGLTexture | null)[] = Array(7).fill(null)
-  const blank = gl.createTexture()
-  gl.bindTexture(gl.TEXTURE_2D, blank)
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1)
+  const blank = glTexture(gl, 0, gl.RGBA8, 1, 1)
   for (let i = 0; i < 7; i++) {
     gl.uniform1i(gl.getUniformLocation(program, 't' + i), i)
     gl.activeTexture(gl.TEXTURE0 + i)
@@ -92,10 +90,7 @@ export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): Materia
 }
 
 async function pipeline(device: GPUDevice, format: GPUTextureFormat) {
-  const module = device.createShaderModule({ code: gpuMaterialShader() })
-  return device.createRenderPipelineAsync(
-    surfacePipeline(module, format, { blend: true, write: true })
-  )
+  return variants(device, format, gpuMaterialShader())({ blend: true, write: true })
 }
 
 const open = perDevice(pipeline)
@@ -117,11 +112,7 @@ export async function gpuMaterial(
     usage: GPUTextureUsage.TEXTURE_BINDING
   })
   const empty = blank.createView()
-  const entries: GPUBindGroupEntry[] = [
-    { binding: 0, resource: { buffer } },
-    { binding: 1, resource: sampler }
-  ]
-  for (let i = 0; i < 7; i++) entries.push({ binding: i + 2, resource: empty })
+  const views: GPUTextureView[] = Array(7).fill(empty)
   const layout = program.getBindGroupLayout(0)
   let bindings: GPUBindGroup | undefined
   return {
@@ -130,7 +121,7 @@ export async function gpuMaterial(
       if (!image) {
         texture?.destroy()
         textures[slot] = null
-        entries[slot + 2]!.resource = empty
+        views[slot] = empty
         bindings = undefined
         return
       }
@@ -144,7 +135,7 @@ export async function gpuMaterial(
           format: slot === 0 ? 'rgba8unorm-srgb' : 'rgba8unorm',
           usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
         })
-        entries[slot + 2]!.resource = texture.createView()
+        views[slot] = texture.createView()
         bindings = undefined
       }
       device.queue.writeTexture(
@@ -155,7 +146,7 @@ export async function gpuMaterial(
       )
     },
     draw(params) {
-      bindings ??= device.createBindGroup({ layout, entries })
+      bindings ??= bind(device, layout, { buffer }, sampler, ...views)
       device.queue.writeBuffer(buffer, 0, params)
       const pass = target.begin()
       pass.setPipeline(program)

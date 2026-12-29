@@ -7,7 +7,7 @@ import {
   vertexStorage,
   imageSlot,
   samplerSlot,
-  surfacePipeline
+  variants
 } from './pipeline'
 import { corners, masks, refresh, entityFragment, EntityUniforms } from './entityUniforms'
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
@@ -73,7 +73,6 @@ fn over(a:vec4f,b:vec4f)->vec4f{return vec4f(mix(a.rgb,b.rgb,b.a),max(a.a,b.a));
  ${entityFragment(true, solid)}
 }`
 async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
-  const module = device.createShaderModule({ code: shader() })
   const solid = device.createShaderModule({ code: shader(true) })
   const layout = bindingLayout(
     device,
@@ -87,34 +86,31 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, sampleCount:
     imageSlot,
     imageSlot
   )
-  const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
+  const make = variants(device, format, shader(), layout)
   const pipelines = await Promise.all(
     Array.from({ length: 18 }, (_, slot) => {
       const i = slot % 9
-      return device.createRenderPipelineAsync(
-        surfacePipeline(module, format, {
-          layout: pipelineLayout,
-          samples: sampleCount,
-          fragment: i >= 6 ? solid : module,
-          blend: i >= 3 && i < 6,
-          topology: 'triangle-list',
-          cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
-          vertex: slot >= 9 ? 'box' : 'vertex',
-          buffers:
-            slot >= 9
-              ? []
-              : [12, 12, 8].map((arrayStride, shaderLocation) => ({
-                  arrayStride,
-                  attributes: [
-                    {
-                      offset: 0,
-                      shaderLocation,
-                      format: shaderLocation === 2 ? 'float32x2' : 'float32x3'
-                    }
-                  ]
-                }))
-        })
-      )
+      return make({
+        samples: sampleCount,
+        fragment: i >= 6 ? solid : undefined,
+        blend: i >= 3 && i < 6,
+        topology: 'triangle-list',
+        cullMode: i % 3 === 0 ? 'none' : i % 3 === 1 ? 'back' : 'front',
+        vertex: slot >= 9 ? 'box' : 'vertex',
+        buffers:
+          slot >= 9
+            ? []
+            : [12, 12, 8].map((arrayStride, shaderLocation) => ({
+                arrayStride,
+                attributes: [
+                  {
+                    offset: 0,
+                    shaderLocation,
+                    format: shaderLocation === 2 ? 'float32x2' : 'float32x3'
+                  }
+                ]
+              }))
+      })
     })
   )
   return { pipelines, layout, sampler: device.createSampler() }

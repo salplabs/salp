@@ -100,3 +100,34 @@ export function writable(device: GPUDevice, size: number, usage: number = GPUBuf
 export function bindings(...vars: string[]) {
   return vars.map((v, i) => '@group(0) @binding(' + i + ') var' + v + ';').join('\n')
 }
+
+// Variants reuse the same shader, pipeline layout and resource groups.
+export function variants(
+  device: GPUDevice,
+  format: GPUTextureFormat,
+  code: string,
+  ...bindGroupLayouts: GPUBindGroupLayout[]
+) {
+  const module = device.createShaderModule({ code })
+  const layout = bindGroupLayouts.length
+    ? device.createPipelineLayout({ bindGroupLayouts })
+    : 'auto'
+  return (options: Parameters<typeof surfacePipeline>[2]) =>
+    device.createRenderPipelineAsync(surfacePipeline(module, format, { ...options, layout }))
+}
+
+// Reuse capacity across atlas repacks and changing block shapes.
+export function writeStream(
+  device: GPUDevice,
+  buffer: GPUBuffer | undefined,
+  usage: number,
+  data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>,
+  length = data.length
+) {
+  if (!buffer || buffer.size < length * 4) {
+    buffer?.destroy()
+    buffer = writable(device, data.byteLength, usage)
+  }
+  device.queue.writeBuffer(buffer, 0, data, 0, length)
+  return buffer
+}

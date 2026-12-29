@@ -8,7 +8,8 @@ import {
   fragmentStorage,
   arraySlot,
   samplerSlot,
-  surfacePipeline,
+  variants,
+  writeStream,
   tileLayout
 } from './pipeline'
 import { perDevice } from './device'
@@ -121,8 +122,7 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
     vertexStorage
   )
   const local = bindingLayout(device, vertexStorage)
-  const layout = device.createPipelineLayout({ bindGroupLayouts: [global, local] })
-  const module = device.createShaderModule({ code: shader(uv) })
+  const make = variants(device, format, shader(uv), global, local)
   const mip = device.createShaderModule({ code: mipShader })
   const [mipper, pipelines] = await Promise.all([
     device.createComputePipelineAsync({
@@ -133,17 +133,14 @@ async function compile(device: GPUDevice, format: GPUTextureFormat, uv: string) 
       [0, 1, 2, 3, 4].map(mode => {
         const model = mode >= 3,
           alpha = mode === 2 || mode === 4
-        return device.createRenderPipelineAsync(
-          surfacePipeline(module, format, {
-            layout,
-            vertex: model ? 'model' : 'terrain',
-            buffers: model ? [tileLayout(true)] : [],
-            topology: model ? 'triangle-list' : 'triangle-strip',
-            cullMode: 'back',
-            blend: alpha,
-            mode
-          })
-        )
+        return make({
+          vertex: model ? 'model' : 'terrain',
+          buffers: model ? [tileLayout(true)] : [],
+          topology: model ? 'triangle-list' : 'triangle-strip',
+          cullMode: 'back',
+          blend: alpha,
+          mode
+        })
       })
     )
   ])
@@ -302,16 +299,8 @@ export async function gpuWorld(
       let vb: GPUBuffer, ib: GPUBuffer
       return {
         update(vertices, indices) {
-          if (!vb || vb.size < vertices.byteLength) {
-            vb?.destroy()
-            vb = allocate(vertices.byteLength, GPUBufferUsage.VERTEX)
-          }
-          if (!ib || ib.size < indices.byteLength) {
-            ib?.destroy()
-            ib = allocate(indices.byteLength, GPUBufferUsage.INDEX)
-          }
-          queue.writeBuffer(vb, 0, vertices)
-          queue.writeBuffer(ib, 0, indices)
+          vb = writeStream(device, vb, GPUBufferUsage.VERTEX, vertices)
+          ib = writeStream(device, ib, GPUBufferUsage.INDEX, indices as Uint32Array<ArrayBuffer>)
         },
         instances(x, y, z, capacity) {
           const cells = allocate(16 + 6 * Math.max(1, capacity)),
