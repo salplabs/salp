@@ -33,7 +33,7 @@ mod world_blocks;
 pub use project_index::{
     indexes_binary_contents, is_runtime_script, BedrockLanguageFile, BedrockProjectFile,
     BedrockProjectIndex, BedrockScriptModule, BedrockTranslation, BedrockTranslationView,
-    DefinitionTargetPath, PathOccurrence, TypedSymbol,
+    DefinitionTargetPath, LensReferences, PathOccurrence, TypedSymbol,
 };
 mod project_index_session;
 pub use project_index_session::ProjectIndexSession;

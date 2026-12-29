@@ -1,4 +1,9 @@
-import { createSelection, rangeTo, type Selection, type SelectionRange } from '@salpland/pegea'
+import {
+  createSelection,
+  rangeTo,
+  type Selection,
+  type SelectionRange
+} from '@salpland/pegea/document'
 import type { EditorSession, EditorViewState } from '../editor/editorDefinitions'
 import type { TextViewState, ViewStatePort } from './types'
 

@@ -29,6 +29,30 @@ pub use format::{
 pub use index::JsonSourceIndex;
 pub use path::{json_pointer_at, json_pointer_at_with_tokens, JsonPathSegment};
 
+/// The byte length of `prefix` as `raw`, a string literal's content, encodes
+/// it: escapes and surrogate pairs keep it from being the decoded length.
+pub fn encoded_length(raw: &str, prefix: &str) -> Option<usize> {
+    let mut end = 0;
+    let mut units = 0;
+    let wanted = prefix.encode_utf16().count();
+    while units < wanted {
+        if raw.as_bytes().get(end) == Some(&b'\\') {
+            end += if raw.as_bytes().get(end + 1) == Some(&b'u') {
+                6
+            } else {
+                2
+            };
+            units += 1;
+        } else {
+            let ch = raw.get(end..)?.chars().next()?;
+            end += ch.len_utf8();
+            units += ch.len_utf16();
+        }
+    }
+    let encoded = raw.get(..end)?;
+    (crate::decode_string_literal(&format!("\"{encoded}\""))?.as_ref() == prefix).then_some(end)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonSourceTokenKind {
     String,

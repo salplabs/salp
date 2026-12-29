@@ -9,6 +9,7 @@ import {
 } from '@solidjs/signals'
 
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
+import type { PeekLease } from '@salpland/pegea/extensions/peek'
 import type { EditorDocument } from '@salpland/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
 import {
@@ -117,6 +118,11 @@ export type UseLanguageServiceOptions = {
   ) => Promise<{ path: string; content: string } | null>
   /** The text of a file that is open in the IDE. */
   documentOf: (path: string) => EditorDocument | undefined
+  acquirePeek?(
+    path: string,
+    content: string | undefined,
+    owner: LanguageOperationOwner
+  ): PeekLease | null
   /** Opens a file for an edit, without showing it. `text` is what the edit was made for. */
   openDocument: (
     path: string,
@@ -124,11 +130,11 @@ export type UseLanguageServiceOptions = {
     owner: LanguageOperationOwner
   ) => Promise<EditorDocument | null>
   /** Shows a file through the shell's file openers. */
-  flowFor?: (path: string) => (() => void) | undefined
   openLocation: (
     path: string,
     position: { line: number; character: number } | undefined,
-    owner: LanguageOperationOwner
+    owner: LanguageOperationOwner,
+    inTab?: boolean
   ) => Promise<unknown> | void
   renameFile?: (
     oldPath: string,
@@ -531,13 +537,14 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           return owner.isCurrent() ? result : null
         },
         documentOf: path => (owner.isCurrent() ? options.documentOf(path) : undefined),
+        acquirePeek: (path, content) =>
+          owner.isCurrent() ? (options.acquirePeek?.(path, content, owner) ?? null) : null,
         openDocument: async (path, text) => {
           const document = owner.isCurrent() ? await options.openDocument(path, text, owner) : null
           return owner.isCurrent() ? document : null
         },
-        flowFor: path => (owner.isCurrent() ? options.flowFor?.(path) : undefined),
-        openLocation: (path, position) => {
-          if (owner.isCurrent()) return options.openLocation(path, position, owner)
+        openLocation: (path, position, inTab) => {
+          if (owner.isCurrent()) return options.openLocation(path, position, owner, inTab)
         },
         storeText: (path, source) => {
           if (owner.isCurrent())

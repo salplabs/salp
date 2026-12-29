@@ -66,3 +66,83 @@ it('reserves fixed rows, resolves just a window, preserves the anchor and reuses
     vi.useRealTimers()
   }
 })
+
+it('collapses empty rows and restores counts after project edits', async () => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('    word\n'.repeat(100))
+  const lines = Int32Array.of(0, 2, 20)
+  const positions = Int32Array.from(lines, n => model.text.lineStart(n) + 4)
+  const label = vi.fn((n: number) => n + ' references')
+  let count = 0
+  const lens = codeLens(view, {
+    places: async () => ({ lines, positions, ids: lines }),
+    counts: async ids => ids.map(id => (id ? count : null)),
+    label,
+    open: vi.fn()
+  })
+  const reserved = (line: number) => view.layout.topOf(line) - view.layout.outerTopOf(line)
+  try {
+    await vi.advanceTimersByTimeAsync(180)
+    view.flush()
+    expect(label).not.toHaveBeenCalled()
+    expect(reserved(0)).toBe(0)
+    expect(reserved(2)).toBe(0)
+    expect(view.blockLayer.textContent).toBe('')
+    model.select(singleSelection(positions[1]!))
+    expect(lens.title).toBeFalsy()
+    count = 2
+    lens.refresh()
+    await vi.advanceTimersByTimeAsync(120)
+    view.flush()
+    expect(reserved(2)).toBe(view.lineHeight)
+    expect(lens.title).toBe('2 references')
+    view.layout.fold(0, 10)
+    lens.dispose()
+    view.layout.unfoldAll()
+    expect(view.layout.height).toBe(model.text.lines * view.lineHeight)
+  } finally {
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps the first-line lens visible when a long file opens at the top', async () => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('say hello\n'.repeat(100))
+  const lines = Int32Array.of(0)
+  const lens = codeLens(view, {
+    places: async () => ({ lines, positions: lines, ids: lines }),
+    counts: async () => [1],
+    label: () => '1 connected file',
+    open: vi.fn()
+  })
+  try {
+    await vi.advanceTimersByTimeAsync(180)
+    view.flush()
+    expect(view.layout.topOf(0)).toBe(view.lineHeight)
+    expect(view.scrollTop).toBe(0)
+    expect(lens.title).toBe('1 connected file')
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})

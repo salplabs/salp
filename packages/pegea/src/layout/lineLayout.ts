@@ -117,6 +117,9 @@ export class LineLayout {
   /** Fixed-height blocks share the gap buffer with wraps and folds. Only a
    * changed height moves the gap. A reset or unfold asks for just that range. */
   refreshFixed?: (from: number, to: number) => void
+  setFixedHeight(line: number, height: number) {
+    this.#set(line, FIXED, height)
+  }
   fixedBlocks(from: number, to: number, lines: Int32Array, height: number) {
     if (!this.count && lines.length) {
       // Initial placement in one pass, no binary searches or interim gap moves.
@@ -159,11 +162,9 @@ export class LineLayout {
   }
 
   resizeBlock(block: Block, height: number): void {
-    const field = block.isAbove ? ABOVE : BELOW
     const added = height - block.height
     block.height = height
-    if (!this.isHidden(block.line))
-      this.#set(block.line, field, this.#valueOf(block.line, field) + added)
+    this.#place(block, added)
   }
 
   /** Index of the first block at or after a line. */
@@ -362,9 +363,9 @@ export class LineLayout {
     }
   }
 
-  #place({ line, isAbove, height }: Block): void {
+  #place({ line, isAbove, height }: Block, added = height): void {
     const field = isAbove ? ABOVE : BELOW
-    if (!this.isHidden(line)) this.#set(line, field, this.#valueOf(line, field) + height)
+    if (!this.isHidden(line)) this.#set(line, field, this.#valueOf(line, field) + added)
   }
 
   #valueOf(line: number, field: number): number {
@@ -379,7 +380,6 @@ export class LineLayout {
     const isKnown = index < this.count && this.#get(index, LINE) === line
     const old = isKnown ? this.#get(index, field) : Number(field === ROWS)
     if (value === old || (!isKnown && this.isHidden(line))) return
-    const { data } = this
     if (isKnown) this.#moveGap(index + 1)
     else {
       const top = this.outerTopOf(line)
@@ -393,12 +393,13 @@ export class LineLayout {
       this.count++
     }
     const at = index * FIELDS
-    this.data[at + field] = value
+    const { data } = this
+    data[at + field] = value
     if (field === ROWS) this.height += (value - old) * this.lineHeight
     else if (field >= ABOVE) this.height += value - old
     this.version++
     const isDefault =
-      data === this.data &&
+      isKnown &&
       data[at + ROWS] === 1 &&
       !(data[at + FOLD]! | data[at + ABOVE]! | data[at + BELOW]! | data[at + FIXED]!)
     if (isDefault) {
@@ -465,10 +466,9 @@ export class LineLayout {
   #moveGap(to: number): void {
     const { data, gap } = this
     if (to === gap) return
-    const from = this.#offsetOf(Math.min(to, gap))
     const isDown = to > gap
     const size = Math.abs(to - gap) * FIELDS
-    const source = isDown ? this.#offsetOf(gap) : from
+    const source = this.#offsetOf(Math.min(to, gap))
     this.gap = to
     const target = isDown ? gap * FIELDS : this.#offsetOf(to)
     data.copyWithin(target, source, source + size)

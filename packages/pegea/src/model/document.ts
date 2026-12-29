@@ -141,7 +141,7 @@ export class UndoHistory implements History {
   constructor(private readonly now: () => number = () => performance.now()) {}
 
   record({ text }: EditorDocument, { changes, selection, group }: DocumentEdit): void {
-    this.#redoSteps.length = 0
+    if (this.#redoSteps.length) this.#redoSteps.length = 0
     const time = this.now()
     const inverse = invertChanges(text, changes)
     const last = this.#undoSteps.at(-1)

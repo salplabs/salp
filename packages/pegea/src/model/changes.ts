@@ -1,4 +1,4 @@
-import type { Text } from '../text/text'
+import { CHUNK_SIZE, type Text } from '../text/text'
 
 /** Mapping positions needs only the length of the inserted text. */
 export interface ChangeRange {
@@ -27,8 +27,19 @@ export function sortChanges(changes: Changes): Changes {
 
 export function applyChanges(text: Text, changes: Changes): Text {
   for (let index = changes.length - 1; index >= 0; index--) {
-    const { from, to, insert } = changes[index]!
-    text = text.replace(from, to, insert)
+    let { from, to, insert } = changes[index]!
+    // Limit both the gap copied per edit and the string built per batch.
+    // Large pastes keep their own trees. Reversed ranges go to replace for validation.
+    let tail = ''
+    while (index && tail.length < CHUNK_SIZE) {
+      const { from: start, to: end, insert: value } = changes[index - 1]!
+      if (from > to || start > end || Math.max(from - end, insert.length, value.length) > 64) break
+      tail = text.slice(end, from) + insert.toString() + tail
+      from = start
+      insert = value
+      index--
+    }
+    text = text.replace(from, to, tail ? text.create(insert.toString() + tail) : insert)
   }
   return text
 }

@@ -46,6 +46,29 @@ describe('LspConnection', () => {
     expect(onError).not.toHaveBeenCalled()
   })
 
+  it('cancels a pending call on abort and stops listening after a reply', async () => {
+    const { server, connection, started } = await start()
+    await started
+    const controller = new AbortController()
+    const { signal } = controller
+    const done = connection.request('textDocument/hover', hover)
+    const cancel = vi.spyOn(done, 'cancel')
+    const result = done.orUndefined(signal)
+    server.answer('textDocument/hover', null)
+    expect(await result).toBeNull()
+
+    const pending = connection.request('textDocument/hover', hover)
+    const answer = pending.orUndefined(signal)
+    controller.abort()
+    expect(await answer).toBeUndefined()
+    expect(server.last('$/cancelRequest')).toEqual({ id: pending.id })
+    expect(cancel).not.toHaveBeenCalled()
+
+    const late = connection.request('textDocument/hover', hover)
+    expect(await late.orUndefined(signal)).toBeUndefined()
+    expect(server.last('$/cancelRequest')).toEqual({ id: late.id })
+  })
+
   it('gives every request its own time with one timer', async () => {
     const { connection, started } = await start()
     await started

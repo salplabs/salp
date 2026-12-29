@@ -281,10 +281,18 @@ fn sites_for_entries(
         }
         // Two cache keys can read one value (`identifier` and
         // `prefixedIdentifier`); one site per location.
-        if sites
-            .iter()
-            .any(|known| known.pointer == row.path && known.range == row.range)
-        {
+        // An embedded function call has both the resolved file path and
+        // the argument's byte range. Keep the precise site in source order.
+        if let Some(known) = sites.iter_mut().find(|known| {
+            known.pointer == row.path
+                && (known.range == row.range
+                    || (function.is_some()
+                        && !row.path.is_empty()
+                        && (known.range.is_none() || row.range.is_none())))
+        }) {
+            if known.range.is_none() {
+                known.range = row.range;
+            }
             continue;
         }
         sites.push(ReferenceSite {

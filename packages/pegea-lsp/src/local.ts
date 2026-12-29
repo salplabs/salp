@@ -84,11 +84,10 @@ export class Local {
       const { head, anchor } = mainRange(selection)
       const position = positionOf(text, head)
       const at = { textDocument, position }
-      const wait = async <T>(call: { cancel(): void; orUndefined(): Promise<T | undefined> }) => {
-        const cancel = () => call.cancel()
-        signal.addEventListener('abort', cancel)
-        const answer = await call.orUndefined()
-        signal.removeEventListener('abort', cancel)
+      const wait = async <T>(call: {
+        orUndefined(signal: AbortSignal): Promise<T | undefined>
+      }) => {
+        const answer = await call.orUndefined(signal)
         return signal.aborted || model.text !== text || model.selection !== selection
           ? undefined
           : answer
