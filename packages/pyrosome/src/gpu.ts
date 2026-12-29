@@ -4,8 +4,9 @@ import { gpuGround } from './ground'
 import { createTarget } from './target'
 import { acquireDevice } from './device'
 import type { BillboardSurface } from './billboards'
-import { BILLBOARD_FIELDS, BILLBOARD_STRIDE, type BillboardMode } from './billboards'
+import { spriteShader, BILLBOARD_FIELDS, BILLBOARD_STRIDE, type BillboardMode } from './billboards'
 
+const body = spriteShader(true)
 const shader = /* wgsl */ `
 struct Vertex {
   @builtin(position) clip: vec4f,
@@ -16,27 +17,17 @@ struct Vertex {
 @group(0) @binding(1) var sprite: texture_2d<f32>;
 @group(0) @binding(2) var pixels: sampler;
 @vertex fn vertex(@builtin(vertex_index) i:u32, @location(0) center:vec3f,
-  @location(1) q:vec4f, @location(2) size:vec2f, @location(3) tint:vec4f,
+  @location(1) q:vec4f, @location(2) extent:vec2f, @location(3) tint:vec4f,
   @location(4) rect:vec4f) -> Vertex {
   let uv=vec2f(f32(i&1u),f32(i>>1u));
-  let v=vec3f((uv*2.-1.)*vec2f(1.,-1.)*size,0.);
-  let rotated=v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
-  var p=transform*vec4f(center+rotated,1.);
-  // Host cameras supply GL clip depth.
+  ${body.vertex}
   p.z=(p.z+p.w)*0.5;
   return Vertex(p,rect.xy+uv*rect.zw,tint);
 }
 override mode:u32;
-@fragment fn fragment(in:Vertex)->@location(0) vec4f {
-  if(mode==3u){
-    let a=0.36*pow(max(0.,1.-length(in.uv-0.5)*(64./31.)),2.);
-    let grain=fract(sin(dot(in.clip.xy,vec2f(12.9898,78.233)))*43758.5453)-0.5;
-    return vec4f(in.tint.rgb,max(0.,a+grain*min(a,0.012)));
-  }
-  let texel=textureSample(sprite,pixels,in.uv);
-  if(mode==1u && texel.a<0.5){discard;}
-  if(mode!=0u){return vec4f(texel.rgb*in.tint.rgb,1.);}
-  return texel*in.tint;
+@fragment fn fragment(input:Vertex)->@location(0) vec4f {
+  let uv=input.uv;let tint=input.tint;
+  ${body.fragment}
 }`
 
 type Connection = NonNullable<Awaited<ReturnType<typeof acquireDevice>>>

@@ -5,8 +5,7 @@ import { linkProgram } from './program'
 import {
   BILLBOARD_FIELDS,
   BILLBOARD_STRIDE,
-  billboardVertex,
-  fragmentShader,
+  spriteShader,
   type BillboardSurface
 } from './billboards'
 
@@ -26,26 +25,26 @@ export function createGlSurface(
   }
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true })
   if (!gl) return null
-  const vertex = `#version 300 es
-    precision highp float;
-    #define attribute in
-    #define varying out
-    uniform mat4 projectionMatrix;
-    const mat4 modelViewMatrix=mat4(1.);
-    ${billboardVertex}`
-  const fragment = `#version 300 es
-    precision highp float;
-    #define varying in
-    #define texture2D texture
-    out vec4 result;
-    #define gl_FragColor result
-    ${fragmentShader}`
+  const body = spriteShader(false)
+  const header = '#version 300 es\nprecision highp float;\n'
+  const vertex = `${header}
+    uniform mat4 transform;
+    in vec3 center;in vec4 q,color,rect;in vec2 extent;
+    out vec2 coord;out vec4 tint;
+    void main(){
+      vec2 uv=vec2(float(gl_VertexID&1),float(gl_VertexID>>1));
+      ${body.vertex}
+      gl_Position=p;coord=rect.xy+uv*rect.zw;tint=color;
+    }`
+  const fragment = `${header}
+    uniform sampler2D sprite;uniform int mode;
+    in vec2 coord;in vec4 tint;out vec4 result;
+    void main(){vec2 uv=coord;${body.fragment}}`
   const program = linkProgram(gl, vertex, fragment, BILLBOARD_FIELDS)
   if (!shared) canvas.addEventListener('webglcontextlost', onLost)
   gl.useProgram(program)
-  const transform = gl.getUniformLocation(program, 'projectionMatrix')
-  const material = gl.getUniformLocation(program, 'materialMode')
-  const cutoff = gl.getUniformLocation(program, 'alphaCutoff')
+  const transform = gl.getUniformLocation(program, 'transform')
+  const material = gl.getUniformLocation(program, 'mode')
   if (background) gl.clearColor(...background)
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
@@ -130,7 +129,6 @@ export function createGlSurface(
             material,
             mode === 'alpha' ? 1 : mode === 'opaque' ? 2 : mode === 'glow' ? 3 : 0
           )
-          gl.uniform1f(cutoff, mode === 'alpha' ? 0.5 : 0)
           gl.depthMask(!transparent)
           if (transparent) {
             gl.enable(gl.BLEND)
