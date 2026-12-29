@@ -33,7 +33,7 @@ export function spriteShader(gpu: boolean) {
   const fragment = `
  if(mode==3){
  float a=0.36*pow(max(0.,1.-length(uv-0.5)*(64./31.)),2.);
- float g=fract(sin(dot(${gpu ? 'input.clip' : 'gl_FragCoord'}.xy,vec2(12.9898,78.233)))*43758.5453)-0.5;
+ float g=fract(sin(dot(${gpu ? 'in.clip' : 'gl_FragCoord'}.xy,vec2(12.9898,78.233)))*43758.5453)-0.5;
  ${emit}vec4(tint.rgb,max(0.,a+g*min(a,0.012)));
  }else{
  vec4 t=${gpu ? 'textureSample(sprite,pixels,uv)' : 'texture(sprite,uv)'};

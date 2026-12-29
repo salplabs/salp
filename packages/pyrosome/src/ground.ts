@@ -1,5 +1,13 @@
 import { wg } from './shader'
-import { bindings, writable, bind, surfacePipeline } from './pipeline'
+import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
+  bindings,
+  writable,
+  bind,
+  surfacePipeline
+} from './pipeline'
 import { linkProgram } from './program'
 
 /** Grid is premultiplied and depth tested between opaque and blended draws.
@@ -29,14 +37,14 @@ ${grid}
 const shader = `
 struct Params{clip:mat4x4f,settings:vec4f}
 ${bindings('<uniform> u:Params')}
-struct Vertex{@builtin(position) clip:vec4f,@location(0) place:vec2f}
-@vertex fn vertex(@builtin(vertex_index) id:u32)->Vertex{
+${varyings('place:vec2f')}
+${vertexEntry('@builtin(vertex_index) id:u32')}
  let place=(vec2f(f32(id&1u),f32(id>>1u))*2.-1.)*u.settings.y;
  var p=u.clip*vec4f(place.x,-0.002*u.settings.x,place.y,1.);
  p.z=(p.z+p.w)*0.5;
- return Vertex(p,place);
+ return Out(p,place);
 }
-@fragment fn fragment(in:Vertex)->@location(0) vec4f{
+${fragmentEntry}
  let place=in.place;let settings=u.settings;
  ${wg(grid.replace('dist/settings.z', 'dist/max(.00001,settings.z)'))}
  return vec4f(vec3f(u.settings.w*grid),alpha);

@@ -131,3 +131,22 @@ export function writeStream(
   device.queue.writeBuffer(buffer, 0, data, 0, length)
   return buffer
 }
+
+// WGSL stage boundaries use the same leading position and consecutive
+// locations. Keep explicit field types and interpolation at each call site.
+function locations(fields: string[]) {
+  return fields.map((field, i) => '@location(' + i + ') ' + field).join(',')
+}
+export function varyings(...fields: string[]) {
+  return 'struct Out{@builtin(position) clip:vec4f,' + locations(fields) + '}'
+}
+export function vertexEntry(builtins: string, ...fields: string[]) {
+  return (
+    '@vertex fn vertex(' +
+    builtins +
+    (builtins && fields.length ? ',' : '') +
+    locations(fields) +
+    ')->Out{'
+  )
+}
+export const fragmentEntry = '@fragment fn fragment(in:Out)->@location(0) vec4f{'

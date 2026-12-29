@@ -1,3 +1,4 @@
+import { varyings, fragmentEntry, vertexEntry } from './pipeline'
 import { wg } from './shader'
 // Feed both shader front ends the same projection, displacement and lighting math.
 // Each instance is a triangle strip. The first five close the back and edges.
@@ -119,13 +120,13 @@ fn read${i}(q:vec2f,dx:vec2f,dy:vec2f)->vec4f{return textureSampleGrad(t${i},pix
   .join('\n')}
 fn flag(mask:i32)->bool{return (i32(p[5].w)&mask)!=0;}
 fn heightAt(q:vec2f)->f32{return textureSampleLevel(t2,pixels,q,.0).r;}
-struct Out { @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) world:vec3f, @location(2) surface:vec3f, @location(3) @interpolate(flat) edge:f32 }
-@vertex fn vertex(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32)->Out{
+${varyings('uv:vec2f', 'world:vec3f', 'surface:vec3f', '@interpolate(flat) edge:f32')}
+${vertexEntry('@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32')}
  let id=f32(i);let row=f32(j);
  ${wg(vertex)}
  return Out(clip,uv,world,n,select(.0,1.,row<5.));
 }
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  let uv=in.uv;let world=in.world;let surface=in.surface;let edge=in.edge;
  let gradientX=dpdx(uv);let gradientY=dpdy(uv);
  ${wg(fragment).replace(/(read[0-6])\(uv\)/g, '$1(uv,gradientX,gradientY)')}

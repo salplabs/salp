@@ -1,4 +1,7 @@
 import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
   bindings,
   bind,
   bindingLayout,
@@ -45,12 +48,12 @@ void main(){
  result=vec4(mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,greaterThan(c,vec3(0.0031308)))*a,a);
 }`
 const shader = `
-struct Out{@builtin(position) clip:vec4f,@location(0) uv:vec2f,@location(1) @interpolate(flat) paint:vec4f}
-@vertex fn vertex(@location(0) point:vec3f,@location(1) uv:vec2f,@location(2) tint:vec4f)->Out{
+${varyings('uv:vec2f', '@interpolate(flat) paint:vec4f')}
+${vertexEntry('', 'point:vec3f', 'uv:vec2f', 'tint:vec4f')}
  return Out(vec4f(point,1.),uv,tint);
 }
 ${bindings(' tiles:texture_2d_array<f32>', ' pixels:sampler')}
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${fragmentEntry}
  let code=i32(in.paint.w*255.+0.5);
  let value=textureSample(tiles,pixels,in.uv,code&63);
  if(code>=64&&value.a<select(0.3,0.001,code>=128)){discard;}

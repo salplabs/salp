@@ -53,3 +53,12 @@ it('detects an expanded studio buffer or an oversized edit on either device', ()
   stats.bytes[2] = 48996
   expect(structuralFailures(run)).toEqual(['box storage', 'box edit'])
 })
+
+it('applies the same upload and sort limits to the direct particle producer', () => {
+  const report = {
+    spec: 'burst:50000',
+    stats: { bytes: [0, 0, 601001], sort: [2, 3.01] },
+    sampledBytesPerFrame: 0
+  }
+  expect(structuralFailures(report)).toEqual(['particle stream', 'blend sort'])
+})
