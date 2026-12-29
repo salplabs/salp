@@ -129,3 +129,12 @@ it('tells whether an edit only changed values', () => {
   expect(replace(2, 3, 'c')).toBe(false)
   expect(tape.find('/a')).toBe(NONE)
 })
+
+it('inserts items before an existing value without reprinting it', () => {
+  expect(run('[1.00, 3e0]', (tape, edits) => edits.insertBefore(tape.find('/1'), [2, 2.5]))).toBe(
+    '[1.00, 2, 2.5, 3e0]'
+  )
+  expect(
+    run('[\n  1.0,\n  3e0,\n]', (tape, edits) => edits.insertBefore(tape.find('/1'), [2]))
+  ).toBe('[\n  1.0,\n  2,\n  3e0,\n]')
+})

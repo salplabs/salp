@@ -555,14 +555,14 @@ function createOwnedDocumentResource<T>(
   }
 
   function writeSource(
-    sourceValue: string,
+    sourceValue: string | Changes,
     commitOptions: DocumentCommitOptions,
     result: { ok: true; value: T | null } | { ok: false; error: string },
     deferred: boolean
   ): void {
     const { addHistory = true, amend, historyGroup, selections, transaction } = commitOptions
     if (historyGroup === undefined) history.close()
-    writeString(sourceValue, changes => {
+    const record = (changes: Changes) => {
       if (!addHistory || (amend && history.dirty && history.position > 0)) absorb(changes)
       else
         history.add(document.text, changes, {
@@ -570,7 +570,12 @@ function createOwnedDocumentResource<T>(
           group: historyGroup,
           transaction: transaction && joinTransaction(transaction)
         })
-    })
+    }
+    if (typeof sourceValue === 'string') writeString(sourceValue, record)
+    else {
+      record(sourceValue)
+      write(draft.source.ending, () => document.apply(sourceValue))
+    }
     if (!addHistory) history.close()
     if (result.ok && !deferred) {
       draft.parsed = result.value
@@ -605,7 +610,7 @@ function createOwnedDocumentResource<T>(
 
   // Workspace batches preflight every member, then stage all changes without awaiting.
   function stageSource(
-    next: string,
+    next: string | Changes,
     expectedRevision: number,
     transaction?: ResourceTransaction
   ): boolean {

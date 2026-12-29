@@ -140,6 +140,18 @@ export class Edits<T extends Lines = Text> {
     this.write(rest, close, `${separator}${block}\n${outer}`)
   }
 
+  /** Insert before an existing array item without reprinting the following items. */
+  insertBefore(entry: number, values: readonly unknown[]): void {
+    const start = this.tape.start(entry)
+    const indent = this.indentAt(start)
+    const separator =
+      this.tape.text.lineAt(start) ===
+      this.tape.text.lineAt(this.tape.start(this.tape.parent(entry)))
+        ? ', '
+        : `,\n${indent}`
+    this.write(start, start, values.map(value => this.print(value, indent) + separator).join(''))
+  }
+
   /** Writes a value right behind another one, before whatever follows it. */
   insertAfter(entry: number, key: string | null, value: unknown): void {
     const { tape } = this
