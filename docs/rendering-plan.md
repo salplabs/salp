@@ -4,7 +4,9 @@ The goal is to make editing and movement feel immediate at 120 Hz, reduce reside
 
 ## Implementation checkpoint
 
-Pyrosome owns the native WebGPU and WebGL2 backends. Run `pnpm -C packages/pyrosome size` to enforce a strict limit below 42,000 gzip bytes. The test minifies every public entry together, preserves exports and sums independently compressed output files, including lazy chunks and fallback code. The current build is 85,566 bytes minified and 38,136 gzip bytes. This budget excludes host code, model compilation, animation, simulation and Three.js adapters. The standalone Actions report enforces 1,536 KiB raw and 460 KiB gzip for its complete script. With release WASM, `visuals.js` fell from 1,984,732 to 1,514,521 bytes and from 566,800 to 461,581 gzip bytes (18.6% smaller compressed). Both comparisons use Node's default `gzipSync` settings. Vite's printed gzip estimate uses different settings.
+See the [PR #84 handoff](pyrosome-handoff.md) for the next implementation steps and validation commands.
+
+Pyrosome owns the native WebGPU and WebGL2 backends. Run `pnpm -C packages/pyrosome size` to enforce a strict limit below 42,000 gzip bytes. The test minifies every public entry together, preserves exports and sums independently compressed output files, including lazy chunks and fallback code. The current build is 85,566 bytes minified and 38,136 gzip bytes. This budget excludes host code, model compilation, animation, simulation and CPU scene primitives. The standalone Actions report enforces 1,536 KiB raw and 460 KiB gzip for its complete script. With release WASM, `visuals.js` fell from 1,984,732 to 1,378,715 bytes and from 566,800 to 426,067 gzip bytes (24.8% smaller compressed). Both comparisons use Node's default `gzipSync` settings. Vite's printed gzip estimate uses different settings.
 
 Pyrosome draws Model Studio, items, voxel worlds, particles, gallery cards, agent captures, variant thumbnails, feature model previews, texture sets, block model icons, landing page scenes and Actions previews. Gallery playback is capped at 30 Hz. Model Studio follows display refresh when active. Its variant grid shares an offscreen surface and copies each frame directly into a canvas.
 
@@ -20,7 +22,7 @@ Particle simulation uses Pyrosome affine transforms and has no production depend
 
 The model viewport evaluates controller visibility and materials into reusable bone columns. The 2,048-bone controller benchmark averaged 0.0071 ms per draw evaluation and 0.1611 ms for an owned snapshot on the development machine. This excludes GPU and pose work. A pair of adjacent brush updates after forced device loss matched a full upload pixel for pixel on WebGPU and WebGL2 in Chrome with antialiasing both on and off.
 
-Three.js still supplies host math, scene hierarchies and material base classes. The offline Pegea hero generator uses its renderer. Removing those dependencies and checking the result against Bedrock references remain open. The recovery fixtures do not cover every host.
+At `2a4ebf13`, `@salpland/scene` replaced the remaining interactive Three.js host code. The IDE now rejects any Three.js module in its bundle. Compared with `37b83c88`, this saved 135,972 raw bytes and 35,650 gzip bytes across IDE JavaScript assets. The combined build of Pyrosome and all CPU scene exports measured 46,522 gzip bytes, above the 42,000-byte renderer budget. The site still uses Three.js in its offline Pegea hero generator. Physical 120 Hz presentation, full recovery coverage and Bedrock reference comparisons remain unverified.
 
 ### From text edit to preview
 
