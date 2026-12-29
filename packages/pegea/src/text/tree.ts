@@ -55,8 +55,10 @@ export type MaybeTree = Tree | null
 export const isLeaf = (tree: Tree): tree is Leaf => tree.height === 0
 
 const none = new Uint16Array(0)
-// Small files and edits need only a fraction of a full chunk of newline offsets.
-let found = new Uint16Array(4096)
+// Small edits always fit. A weak reference lets neighbouring chunks and repeated opens
+// share the large scratch within a job without keeping it alive across collections.
+const small = new Uint16Array(MERGE_SIZE)
+let large: WeakRef<Uint16Array> | undefined
 
 function createChunk(text: string, previous: Uint16Array = none): Chunk {
   let at = text.indexOf('\n')
@@ -68,8 +70,18 @@ function createChunk(text: string, previous: Uint16Array = none): Chunk {
     count++
     at = text.indexOf('\n', at + 1)
   }
-  if (at === -1 && count === previous.length) return { text, breaks: previous, index: undefined }
-  if (text.length > found.length) found = new Uint16Array(CHUNK_SIZE)
+  if (at === -1)
+    return {
+      text,
+      breaks: count === previous.length ? previous : previous.slice(0, count),
+      index: undefined
+    }
+  // Even if every remaining character is a newline, a short tail fits in the small buffer.
+  let found = count + text.length - at <= MERGE_SIZE ? small : large?.deref()
+  if (!found) {
+    found = new Uint16Array(CHUNK_SIZE)
+    large = new WeakRef(found)
+  }
   if (count) found.set(previous.subarray(0, count))
   for (; at !== -1; at = text.indexOf('\n', at + 1)) found[count++] = at
   return { text, breaks: found.slice(0, count), index: undefined }
