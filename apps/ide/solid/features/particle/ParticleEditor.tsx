@@ -92,12 +92,7 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
     })
   feature.connect(
     studio
-      ? {
-          ...studio.exposed,
-          persistTransientState: () => {
-            studio.syncPlayback()
-          }
-        }
+      ? studio.exposed
       : {
           capabilities: {
             playback: {
@@ -258,7 +253,7 @@ function ParticleWorkspace(props: {
                 subject="particles"
                 marker="event"
                 playing={transport.playing[0]()}
-                disabled={!transport.ready[0]() || !!document.sourceError()}
+                disabled={!transport.ready() || !!document.sourceError()}
                 onTogglePlay={() => void transport.toggle()}
                 onStop={() => void transport.stop()}
                 onPrevious={() => timeline.navigate('previous')}

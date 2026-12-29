@@ -107,6 +107,42 @@ it('runs app chords from the page but not from form fields, and leaves editor ch
   }
 })
 
+it('opens the command bar from a form field, which keeps the keys that edit its text', async () => {
+  const scope = createLifetime()
+  const page = scope.run(useIdeIndexPage)
+  const input = document.createElement('input')
+  document.body.append(input)
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+      ...init
+    })
+    input.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  try {
+    await vi.waitFor(() => expect(page.library.visible).toBe(true))
+    for (const [key, shiftKey] of [
+      ['a', false],
+      ['z', false],
+      ['Z', true],
+      ['V', true]
+    ] as const)
+      expect(press(key, { shiftKey }), key).toBe(false)
+    expect(page.command.open).toBe(false)
+    expect(press('P', { shiftKey: true })).toBe(true)
+    await vi.waitFor(() => expect(page.command.open).toBe(true))
+    expect(page.command.mode).toBe('commands')
+  } finally {
+    input.remove()
+    scope.dispose()
+    await page.editor.documents.dispose()
+  }
+})
+
 it('initializes eager page projections after the canonical owners they read', () => {
   const path = join(dirname(fileURLToPath(import.meta.url)), 'useIdeIndexPage.ts')
   const contents = readFileSync(path, 'utf8')

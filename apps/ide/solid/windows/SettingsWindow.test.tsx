@@ -4,52 +4,14 @@ import { expect, it, vi } from 'vitest'
 import {
   createPreferenceStore,
   IDE_PREFERENCES,
-  IDE_SETTINGS_CATEGORIES,
-  IDE_SETTINGS_SECTIONS,
   UPDATES_SETTINGS_SECTION
 } from '../../app/utils/idePreferences'
 import { editorPanelLayoutCache } from '../../app/workbench/panels/editorPanelLayoutCache'
-import { testState } from '../testState'
-import type { SettingsField, SettingsModel, SettingsSnapshot } from './contracts'
+import type { NativeUpdater } from '../../app/composables/useNativeUpdate'
+import type { SettingsField } from './contracts'
+import { testSettings } from './testSettings'
 import { SettingFieldRow } from './SettingsFields'
 import { SettingsWindow } from './SettingsWindow'
-
-function commandStubs(
-  overrides: Partial<SettingsModel['commands']> = {}
-): SettingsModel['commands'] {
-  return {
-    close() {},
-    clearEditorPanelCache() {},
-    preference() {},
-    resetPreference() {},
-    editorDefault() {},
-    chooseWorkflow() {},
-    colorMode() {},
-    buildProfile() {},
-    reloadPolicy() {},
-    theme() {},
-    loadKeybindPage: async () => ({ title: '', actions: [] }),
-    draftKeybind: () => ({ keys: [], complete: false, conflicts: [] }),
-    capture: () => false,
-    removeKeybind() {},
-    resetKeybind() {},
-    vanilla: {
-      loadReleases() {},
-      loadStorage() {},
-      removeStorage() {},
-      request() {},
-      refresh() {}
-    },
-    updates: { check() {}, download() {}, installVersion() {}, openReleases() {}, restart() {} },
-    server: {
-      updateSettings() {},
-      loadVersions() {},
-      openLocalNetworkSettings() {},
-      manageWorlds() {}
-    },
-    ...overrides
-  }
-}
 
 it('associates settings descriptions with shared controls and preserves secrets and numeric bounds', async () => {
   const changed = vi.fn()
@@ -164,25 +126,13 @@ it('offers an explicit editor cache clear action without closing settings or tou
   )
   const close = vi.fn()
   const clear = vi.fn(() => cache.clear())
-  const model: SettingsModel = {
-    state: {
-      open: true,
-      hasProject: false,
-      colorMode: 'system',
-      buildProfile: 'dev',
-      buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
-      initialSection: null,
-      server: null,
-      fields: [],
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null }
+  const settings = testSettings(
+    {
+      hasProject: false
     },
-    commands: commandStubs({ close, clearEditorPanelCache: clear })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+    { close, clearEditorPanelCache: clear }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     fireEvent.click(await screen.findByRole('button', { name: 'Files & Tabs' }))
@@ -200,60 +150,44 @@ it('offers an explicit editor cache clear action without closing settings or tou
 })
 
 it('closes Settings before navigating to server worlds', async () => {
-  const snapshot: SettingsSnapshot = {
-    open: true,
-    hasProject: true,
-    colorMode: 'system',
-    buildProfile: 'dev',
-    buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-    initialSection: 'dedicated-server',
-    sections: [{ id: 'dedicated-server', label: 'Dedicated Server' }],
-    fields: [],
-    themes: [],
-    globalThemes: { light: null, dark: null },
-    workspaceThemes: { light: null, dark: null },
-    server: {
-      available: true,
-      status: null,
-      versions: null,
-      log: [],
-      pending: null,
-      error: null,
-      settings: {
-        edition: 'stable',
-        port: 19132,
-        gameMode: 'creative',
-        difficulty: 'peaceful',
-        allowCheats: true,
-        operatorByDefault: true,
-        allowList: false,
-        vmMemoryGib: 4,
-        vmCpus: 2
-      }
-    }
-  }
-  const live = testState(snapshot)
+  const [open, setOpen] = createSignal(true)
   const manageWorlds = vi.fn(() =>
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
   )
   const close = vi.fn(() => {
-    live.update({ open: false })
+    setOpen(false)
   })
-  const model: SettingsModel = {
-    get state() {
-      return live.state
+  const server = {
+    status: null,
+    versions: null,
+    pending: null,
+    error: null,
+    settings: {
+      edition: 'stable',
+      port: 19132,
+      gameMode: 'creative',
+      difficulty: 'peaceful',
+      allowCheats: true,
+      operatorByDefault: true,
+      allowList: false,
+      vmMemoryGib: 4,
+      vmCpus: 2
     },
-    commands: commandStubs({
-      close,
-      server: {
-        updateSettings() {},
-        loadVersions() {},
-        openLocalNetworkSettings() {},
-        manageWorlds
-      }
-    })
+    updateSettings() {},
+    loadVersions() {},
+    openLocalNetworkSettings() {},
+    manageWorlds
   }
-  const view = render(() => <SettingsWindow model={model} />)
+  const settings = testSettings(
+    () => ({
+      open: open(),
+      initialSection: 'dedicated-server',
+      sections: [{ id: 'dedicated-server', label: 'Dedicated Server' }],
+      server
+    }),
+    { close }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     fireEvent.click(screen.getByRole('button', { name: 'Manage Worlds' }))
@@ -292,25 +226,13 @@ it('searches every page, shows live controls in results and reveals bespoke sett
       max: 24
     }
   ]
-  const model: SettingsModel = {
-    state: {
-      open: true,
-      hasProject: true,
-      colorMode: 'system',
-      buildProfile: 'dev',
-      buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
-      initialSection: null,
-      server: null,
-      fields,
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null }
+  const settings = testSettings(
+    {
+      fields
     },
-    commands: commandStubs({ preference })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+    { change: preference }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     const search = screen.getByRole('textbox', { name: 'Search settings…' })
@@ -369,25 +291,15 @@ it('collects modified settings and resets one or all of them', async () => {
       default: 4
     }
   ]
-  const model: SettingsModel = {
-    state: {
-      open: true,
+  const settings = testSettings(
+    {
       hasProject: false,
-      colorMode: 'system',
-      buildProfile: 'dev',
-      buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
       initialSection: 'modified',
-      server: null,
-      fields,
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null }
+      fields
     },
-    commands: commandStubs({ resetPreference })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+    { reset: resetPreference }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     expect(screen.getByRole('heading', { name: 'Modified settings' })).toBeTruthy()
@@ -424,21 +336,11 @@ it('shows the workflow presets above a per-file-type editor table and searches f
       ]
     }
   ]
-  const model: SettingsModel = {
-    state: {
-      open: true,
+  const settings = testSettings(
+    {
       hasProject: false,
-      colorMode: 'system',
-      buildProfile: 'dev',
-      buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
       initialSection: 'editors',
-      server: null,
       fields,
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null },
       editorDefaults: [
         {
           id: 'particle',
@@ -452,9 +354,9 @@ it('shows the workflow presets above a per-file-type editor table and searches f
         }
       ]
     },
-    commands: commandStubs({ editorDefault, preference })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+    { setEditorDefault: editorDefault, change: preference }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     fireEvent.click(
@@ -488,17 +390,9 @@ it('edits, persists, searches and resets a text preference', async () => {
   })
   const resetPreference = vi.fn(() => store.reset('previewLocale'))
   store.subscribe(() => changes[1](count => count + 1))
-  const model: SettingsModel = {
-    state: {
-      open: true,
-      hasProject: true,
-      colorMode: 'system',
-      buildProfile: 'dev',
-      buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
+  const settings = testSettings(
+    {
       initialSection: 'preview',
-      server: null,
       fields: [
         {
           id: 'previewLocale',
@@ -508,14 +402,11 @@ it('edits, persists, searches and resets a text preference', async () => {
             return store.snapshot().previewLocale
           }
         }
-      ],
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null }
+      ]
     },
-    commands: commandStubs({ preference, resetPreference })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+    { change: preference, reset: resetPreference }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     const locale = screen.getByRole('textbox', {
@@ -544,41 +435,35 @@ it('edits, persists, searches and resets a text preference', async () => {
   }
 })
 
-function updateSettings(updates: SettingsSnapshot['updates']): SettingsSnapshot {
-  return {
-    open: true,
-    hasProject: false,
-    colorMode: 'system',
-    buildProfile: 'dev',
-    buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
+function updateSettings(
+  state: Partial<ReturnType<NativeUpdater['state']>>,
+  actions: Partial<NativeUpdater> = {}
+) {
+  const idle = { phase: 'idle', checking: false, update: null, progress: null, error: null }
+  return testSettings({
     initialSection: 'updates',
     sections: [UPDATES_SETTINGS_SECTION],
-    fields: [],
-    themes: [],
-    globalThemes: { light: null, dark: null },
-    workspaceThemes: { light: null, dark: null },
-    server: null,
-    updates
-  }
+    updateChannel: 'stable',
+    updater: { state: () => ({ ...idle, ...state }), ...actions }
+  })
 }
+
 it('confirms a downgrade before downloading an older release', async () => {
   const download = vi.fn()
-  const snapshot = updateSettings({
-    currentVersion: '0.2.1-nightly.1',
-    channel: 'stable',
-    phase: 'available',
-    checking: false,
-    update: { version: '0.2.0', channel: 'stable', downgrade: true },
-    progress: null,
-    error: null
-  })
-  const model: SettingsModel = {
-    state: snapshot,
-    commands: commandStubs({
-      updates: { check() {}, download, installVersion() {}, openReleases() {}, restart() {} }
-    })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+  const settings = updateSettings(
+    {
+      phase: 'available',
+      update: {
+        version: '0.2.0',
+        currentVersion: '0.2.1-nightly.1',
+        channel: 'stable',
+        notes: null,
+        downgrade: true
+      }
+    },
+    { download }
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     expect(screen.getByText(/newer than the stable channel/)).toBeTruthy()
@@ -597,22 +482,8 @@ it('confirms a downgrade before downloading an older release', async () => {
 
 it('keeps the version picker collapsed and confirms before installing', async () => {
   const installVersion = vi.fn()
-  const snapshot = updateSettings({
-    currentVersion: '0.3.0',
-    channel: 'stable',
-    phase: 'idle',
-    checking: false,
-    update: null,
-    progress: null,
-    error: null
-  })
-  const model: SettingsModel = {
-    state: snapshot,
-    commands: commandStubs({
-      updates: { check() {}, download() {}, installVersion, openReleases() {}, restart() {} }
-    })
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+  const settings = updateSettings({}, { installVersion })
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     expect(screen.queryByRole('textbox', { name: 'Release version' })).toBeNull()
@@ -636,26 +507,14 @@ it('keeps the version picker collapsed and confirms before installing', async ()
 })
 
 it('marks a linked setting only briefly', async () => {
-  const model: SettingsModel = {
-    state: {
-      open: true,
-      hasProject: true,
-      colorMode: 'system',
-      buildProfile: 'dev',
-      buildProfiles: [{ name: 'dev', description: 'Debug to Minecraft' }],
-      sections: IDE_SETTINGS_SECTIONS,
-      categories: IDE_SETTINGS_CATEGORIES,
+  const settings = testSettings(
+    {
       initialSection: 'build#reload-after-builds',
-      reloadPolicy: 'smart',
-      server: null,
-      fields: [],
-      themes: [],
-      globalThemes: { light: null, dark: null },
-      workspaceThemes: { light: null, dark: null }
+      reloadPolicy: 'smart'
     },
-    commands: commandStubs()
-  }
-  const view = render(() => <SettingsWindow model={model} />)
+    {}
+  )
+  const view = render(() => <SettingsWindow settings={settings} />)
   try {
     flush()
     const row = document.querySelector<HTMLElement>('[data-setting="reload-after-builds"]')!

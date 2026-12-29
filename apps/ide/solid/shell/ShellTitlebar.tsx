@@ -215,8 +215,7 @@ export function ShellTitlebar(props: { state: WorkbenchState; host: WorkbenchHos
       </div>
       <div class={s.titleCenter}>
         <SolidCommandBar
-          state={snapshot().commandBar}
-          host={props.host}
+          bar={snapshot().commandBar}
           class={s.search}
           pill={{
             placeholder: projectName() ? `Search ${projectName()}…` : 'Search files and commands…',

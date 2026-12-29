@@ -83,12 +83,14 @@ describe('shell status bar', () => {
     expect(idle.root.querySelector('.salp-shell-server-status')).toBeNull()
     idle.dispose()
     const outputContent = {
-      server: { status: { state: 'running' } },
-      terminal: {
-        sessions: [
-          { id: 'a', state: 'running', output: '', outputStart: 0 },
-          { id: 'b', state: 'running', output: '', outputStart: 0 }
-        ]
+      host: {
+        server: { status: { state: 'running' } },
+        terminal: {
+          sessions: [
+            { id: 'a', state: 'running', output: '', outputStart: 0 },
+            { id: 'b', state: 'running', output: '', outputStart: 0 }
+          ]
+        }
       }
     } as unknown as WorkbenchState['outputContent']
     const view = mountStatusBar({ outputContent })
@@ -106,8 +108,10 @@ describe('shell status bar', () => {
   it('shows server progress and failure instead of hiding the badge', () => {
     const progress = mountStatusBar({
       outputContent: {
-        server: { status: { state: 'starting', addresses: [] } },
-        terminal: { sessions: [] }
+        host: {
+          server: { status: { state: 'starting', addresses: [] } },
+          terminal: { sessions: [] }
+        }
       } as unknown as WorkbenchState['outputContent']
     })
     expect(progress.root.querySelector('.salp-shell-server-status')!.textContent).toContain(
@@ -116,8 +120,7 @@ describe('shell status bar', () => {
     progress.dispose()
     const failed = mountStatusBar({
       outputContent: {
-        server: { status: { state: 'failed', addresses: [] } },
-        terminal: { sessions: [] }
+        host: { server: { status: { state: 'failed', addresses: [] } }, terminal: { sessions: [] } }
       } as unknown as WorkbenchState['outputContent']
     })
     expect(failed.root.querySelector('.salp-shell-server-status')!.textContent).toContain(
@@ -130,8 +133,10 @@ describe('shell status bar', () => {
     const view = mountStatusBar({
       status: { ...initialWorkbenchState().status, languageStatus: 'error' },
       outputContent: {
-        server: { status: { state: 'running', addresses: ['192.168.1.5:19132'] } },
-        terminal: { sessions: [] }
+        host: {
+          server: { status: { state: 'running', addresses: ['192.168.1.5:19132'] } },
+          terminal: { sessions: [] }
+        }
       } as unknown as WorkbenchState['outputContent']
     })
     try {

@@ -2,26 +2,10 @@ import { isSidebarPaneId } from '~/utils/sidebarPanes'
 import type { SessionContext } from './types'
 
 export function attachSessionCommands(context: SessionContext) {
-  const {
-    page,
-    host,
-    commandBridge,
-    explorerBridge,
-    workflows,
-    colorMode,
-    sidebarBridge,
-    activeSidebarPane,
-    panels,
-    editorBridge,
-    outputBridge,
-    safely
-  } = context
-  const { shell, library, sidebar, editor, status, output, command } = page
+  const { page, host, commandBar, workflows, colorMode, activeSidebarPane, safely } = context
+  const { shell, library, sidebar, editor, status, output } = page
   return host.attach(
     {
-      runNoticeAction: action => safely(() => context.notices.run(action)),
-      ...commandBridge.commands,
-      ...explorerBridge.commands,
       resolveWorkflow: (id, choice) => safely(() => workflows.commands.resolveWorkflow(id, choice)),
       runAction: id => safely(() => shell.ideActions.run(id)),
       selectNavigation: id =>
@@ -38,10 +22,7 @@ export function attachSessionCommands(context: SessionContext) {
       openSettings: () => {
         shell.settingsOpen = true
       },
-      openCommandPalette: (mode = 'commands') => {
-        command.mode = mode
-        command.open = true
-      },
+      openCommandPalette: (mode = 'commands') => commandBar.show(mode),
       toggleColorMode: () => {
         colorMode.preference = editor.colorMode === 'dark' ? 'light' : 'dark'
       },
@@ -89,14 +70,10 @@ export function attachSessionCommands(context: SessionContext) {
           else await window.close()
         })
     },
-    sidebarBridge.services,
     {
       notifications: context.notifications,
       agent: context.agent,
-      windows: context.windows,
-      panels: panels.commands,
-      editor: editorBridge.services,
-      output: outputBridge.commands
+      windows: context.windows
     }
   )
 }

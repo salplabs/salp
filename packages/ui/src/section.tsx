@@ -341,8 +341,9 @@ export type PanelSectionProps = {
  */
 export function PanelSection(props: PanelSectionProps) {
   const bodyId = `salp-section-${createUniqueId()}`
-  const content = resolveChildren(() => props.children)
   const collapsible = () => props.open !== undefined
+  /** A body that nobody opened yet costs nothing. After that it keeps its state while hidden. */
+  const opened = createMemo<boolean>(before => before || props.open !== false)
   return (
     <section
       ref={element => props.ref?.(element)}
@@ -381,7 +382,7 @@ export function PanelSection(props: PanelSectionProps) {
         class={props.bodyClass}
         hidden={props.open === false}
       >
-        {content()}
+        <Show when={opened()}>{props.children}</Show>
       </div>
     </section>
   )

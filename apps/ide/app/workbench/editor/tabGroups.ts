@@ -33,7 +33,7 @@ export type TabGroupMembershipChange = {
   activeTabId: string | null
   isCurrent(): boolean
 }
-type TabGroupSection = {
+export type TabGroupSection = {
   key: string
   group: TabGroupRecord | null
   tabs: IdeTab[]

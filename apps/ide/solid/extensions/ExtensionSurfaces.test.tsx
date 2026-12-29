@@ -27,7 +27,7 @@ it('shares a real example draft across contributed sidebar/window and releases b
   document.body.append(outlet)
   const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => (
-    <SolidSidebarProvider state={null}>
+    <SolidSidebarProvider request={null}>
       <ExtensionSurfaces runtime={runtime} mount={() => outlet} />
     </SolidSidebarProvider>
   ))

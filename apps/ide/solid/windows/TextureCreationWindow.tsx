@@ -9,7 +9,7 @@ import {
   type TextureExtension
 } from '~/shared/assets/textureCreation'
 import { normalizeProjectPath } from '@salpland/ide-runtime/browser'
-import type { CreationCommands, CreationSnapshot } from './creationContracts'
+import type { CreationDependencies } from '../runtime/serviceContracts'
 import { CreationActions } from './CreationActions'
 import { defaultTextureMaps, TextureMapFields } from './TextureMapFields'
 
@@ -20,9 +20,8 @@ const CREATE_TITLE: Record<TextureCreateMode, string> = {
 }
 
 export function TextureCreationWindow(props: {
-  state: CreationSnapshot['texture']
+  dialog: CreationDependencies['texture']
   namespace: string | null
-  commands: CreationCommands
 }) {
   const [name, setName] = createSignal('')
   const [directory, setDirectory] = createSignal('')
@@ -37,16 +36,16 @@ export function TextureCreationWindow(props: {
   const [maps, setMaps] = createSignal(defaultTextureMaps())
   createEffect(
     createMemo(() =>
-      JSON.stringify([props.state.open, props.state.target.mode, props.state.target.directory])
+      JSON.stringify([props.dialog.open, props.dialog.target.mode, props.dialog.target.directory])
     ),
     key => {
       const [open] = JSON.parse(key) as [boolean, string, string]
       if (!open) return
-      setName(props.state.target.name ?? '')
-      setDirectory(props.state.target.directory)
+      setName(props.dialog.target.name ?? '')
+      setDirectory(props.dialog.target.directory)
       setWidth(16)
       setHeight(16)
-      setExtension(props.state.target.extension ?? 'png')
+      setExtension(props.dialog.target.extension ?? 'png')
       setLink(true)
       setAnimated(false)
       setFrames(4)
@@ -56,12 +55,12 @@ export function TextureCreationWindow(props: {
     }
   )
   /** The full file name was already typed in the Explorer, so the form does not ask again. */
-  const named = () => !!props.state.target.name
+  const named = () => !!props.dialog.target.name
   // A typed name goes in whole: only its last extension is dropped again.
   const fileName = () => (named() ? `${name()}.${extension()}` : name())
   // What the texture links to follows the path as typed, not the folder the window opened for.
   const location = createMemo(() => {
-    const { target } = props.state
+    const { target } = props.dialog
     try {
       return textureCreateLocation(directory(), fileName(), target.resourceRoot)
     } catch {
@@ -73,7 +72,7 @@ export function TextureCreationWindow(props: {
   const usesAtlas = () => mode() !== 'normal'
   const animationAvailable = () => mode() === 'block' && link()
   const setAvailable = () => {
-    const root = normalizeProjectPath(props.state.target.resourceRoot)
+    const root = normalizeProjectPath(props.dialog.target.resourceRoot)
     const path = location().target.directory
     return path === `${root}/textures` || path.startsWith(`${root}/textures/`)
   }
@@ -105,19 +104,20 @@ export function TextureCreationWindow(props: {
     }
   })
   const submit = () => {
-    if (!props.state.busy && result().value) props.commands.texture(input())
+    if (props.dialog.open && !props.dialog.creating && result().value)
+      void props.dialog.create(input())
   }
   return (
     <Window
-      open={props.state.open}
-      busy={props.state.busy}
-      title={CREATE_TITLE[props.state.target.mode]}
+      open={props.dialog.open}
+      busy={props.dialog.creating}
+      title={CREATE_TITLE[props.dialog.target.mode]}
       icon="image-plus"
       description="Create a texture and its linked Minecraft resources."
       onPrimary={submit}
       primaryDisabled={!result().value}
       onOpenChange={open => {
-        if (!open) props.commands.close('texture')
+        if (!open) props.dialog.open = false
       }}
     >
       <form
@@ -227,10 +227,10 @@ export function TextureCreationWindow(props: {
           )}
         </Show>
         <CreationActions
-          busy={props.state.busy}
-          error={props.state.error || result().error}
+          busy={props.dialog.creating}
+          error={props.dialog.error || result().error}
           disabled={!result().value}
-          onCancel={() => props.commands.close('texture')}
+          onCancel={() => (props.dialog.open = false)}
         />
       </form>
     </Window>

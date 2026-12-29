@@ -1,9 +1,7 @@
-import { testState } from '../testState'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import type { GuidedTourId, TourEnvironment } from '~/shared/guidedTours'
-import type { GuidedToursModel } from '../windows/contracts'
 import { GuidedTours, tourTextRuns } from './GuidedTours'
 
 const environment: TourEnvironment = {
@@ -17,56 +15,48 @@ const environment: TourEnvironment = {
 }
 
 function model(id: GuidedTourId, step = 0) {
-  const live = testState({
-    tour: { id, step } as { id: GuidedTourId; step: number } | null,
-    environment
-  })
-  const commands = {
+  const [tour, setTour] = createSignal<{ id: GuidedTourId; step: number } | null>({ id, step })
+  return {
+    tour,
+    environment: () => environment,
     setStep: vi.fn((next: number) => {
-      live.update({ tour: { id, step: next } })
+      setTour({ id, step: next })
     }),
     close: vi.fn(() => {
-      live.update({ tour: null })
+      setTour(null)
     }),
     run: vi.fn()
   }
-  const value: GuidedToursModel = {
-    get state() {
-      return live.state
-    },
-    commands
-  }
-  return { value, commands }
 }
 
 describe('GuidedTours', () => {
   it('opens Create Feature on Entity from the first mob tour and moves on', async () => {
     const tours = model('first-mob', 1)
-    render(() => <GuidedTours model={tours.value} />)
+    render(() => <GuidedTours tours={tours} />)
     flush()
     expect(await screen.findByRole('dialog', { name: 'Open Create Feature' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Create Entity' }))
     flush()
-    expect(tours.commands.run).toHaveBeenCalledExactlyOnceWith({
+    expect(tours.run).toHaveBeenCalledExactlyOnceWith({
       kind: 'action',
       id: 'file.createFeature.entity'
     })
-    expect(tours.commands.setStep).toHaveBeenCalledExactlyOnceWith(2)
+    expect(tours.setStep).toHaveBeenCalledExactlyOnceWith(2)
     expect(await screen.findByRole('dialog', { name: 'Pick a mob to start from' })).toBeTruthy()
   })
 
   it('turns building into Minecraft back on from the play step, then shows the server route', async () => {
     const tours = model('first-mob', 5)
-    render(() => <GuidedTours model={tours.value} />)
+    render(() => <GuidedTours tours={tours} />)
     flush()
     const play = await screen.findByRole('dialog', { name: 'Play it: build into Minecraft' })
     expect(play.textContent).toContain('is off on this computer')
     fireEvent.click(screen.getByRole('button', { name: 'Build into Minecraft' }))
-    expect(tours.commands.run).toHaveBeenCalledExactlyOnceWith({
+    expect(tours.run).toHaveBeenCalledExactlyOnceWith({
       kind: 'action',
       id: 'work.minecraftSync.enable'
     })
-    expect(tours.commands.setStep).not.toHaveBeenCalled()
+    expect(tours.setStep).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     flush()
     const server = await screen.findByRole('dialog', { name: 'Or play on a Dedicated Server' })
@@ -75,16 +65,16 @@ describe('GuidedTours', () => {
 
   it('lets Get Started end on whichever way in the user picks', async () => {
     const tours = model('get-started')
-    render(() => <GuidedTours model={tours.value} />)
+    render(() => <GuidedTours tours={tours} />)
     flush()
     await screen.findByRole('dialog', { name: 'Start with Salp' })
     fireEvent.click(screen.getByRole('button', { name: 'Open Folder' }))
     flush()
-    expect(tours.commands.run).toHaveBeenCalledExactlyOnceWith({
+    expect(tours.run).toHaveBeenCalledExactlyOnceWith({
       kind: 'action',
       id: 'file.openFolder'
     })
-    expect(tours.commands.close).toHaveBeenCalledOnce()
+    expect(tours.close).toHaveBeenCalledOnce()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

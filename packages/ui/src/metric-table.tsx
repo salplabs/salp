@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, onSettled } from 'solid-js'
+import { createMemo, createSignal, For, Show, onSettled, untrack } from 'solid-js'
 import { Input } from './controls/text-fields'
 import { Icon } from './primitives'
 import { panelWindow } from './panel-window'
@@ -32,7 +32,11 @@ export function MetricTable(props: MetricTableProps) {
   const range = createMemo(() => panelWindow(rows().length, rowHeight, top(), height(), 3, true))
   onSettled(() => {
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => resize(viewport.clientHeight))
+    const observer = new ResizeObserver(() => {
+      // Hiding the table makes the browser forget its position.
+      if (!untrack(height)) viewport.scrollTop = untrack(top)
+      resize(viewport.clientHeight)
+    })
     observer.observe(viewport)
     return () => observer.disconnect()
   })

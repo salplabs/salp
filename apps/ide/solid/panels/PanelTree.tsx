@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { Tree, TreeContextMenu, type MenuItem, type TreeHandle, type TreeProps } from '@salpland/ui'
 import type { PanelMenu } from './contracts'
 
@@ -38,18 +38,11 @@ export function panelMenuItems(groups: PanelMenu, run: (id: string) => void): Me
 }
 /** Selection/focus/menu lifecycle shared by each pane's windowed result list. */
 export function PanelTree<T>(props: PanelTreeProps<T>) {
-  const [focused, setFocused] = createSignal<string | null>(null)
-  const [selection, setSelection] = createSignal<readonly string[]>([])
-  const [menu, setMenu] = createSignal<PanelMenu>([])
-  const revision = createMemo(() => props.revision)
+  // Another project starts over with these.
+  const [focused, setFocused] = createSignal<string | null>(() => (props.revision, null))
+  const [selection, setSelection] = createSignal<readonly string[]>(() => (props.revision, []))
+  const [menu, setMenu] = createSignal<PanelMenu>(() => (props.revision, []))
   let tree: TreeHandle<T> | undefined
-  createEffect(revision, () => {
-    setFocused(null)
-
-    setSelection([])
-
-    setMenu([])
-  })
   return (
     <TreeContextMenu
       groups={panelMenuItems(menu(), id => props.runMenu?.(id))}
@@ -65,7 +58,6 @@ export function PanelTree<T>(props: PanelTreeProps<T>) {
         onSelectionChange={setSelection}
         ref={api => {
           tree = api
-
           props.api?.(api)
         }}
         onContextMenu={(event, row, selected) => {

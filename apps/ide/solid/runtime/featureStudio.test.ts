@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { trackLifetimes } from '../../test/lifetimes'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import type { FeatureStudioDependencies } from './serviceContracts'
-import { useNativeFeatureStudio } from './featureStudio'
+import { createFeatureStudioModel } from './featureStudio'
 
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 vi.mock('~/shared/vanillaPacks', () => ({
@@ -45,11 +45,11 @@ it('classifies vanilla resources as the project files they map to', async () => 
     }
   } as unknown as FeatureStudioDependencies
   const scope = newLifetime()
-  const model = scope.run(() => useNativeFeatureStudio(page))!
+  const model = scope.run(() => createFeatureStudioModel(page))!
   const signal = new AbortController().signal
-  await expect(model.commands.resources!('loot_table', signal)).resolves.toEqual([
+  await expect(model.resources('loot_table', signal)).resolves.toEqual([
     { value: 'loot_tables/chest.json', source: 'vanilla' }
   ])
   expect(fileType).toHaveBeenCalledWith('loot_tables/chest.json')
-  await expect(model.commands.resources!('texture', signal)).resolves.toEqual([])
+  await expect(model.resources('texture', signal)).resolves.toEqual([])
 })

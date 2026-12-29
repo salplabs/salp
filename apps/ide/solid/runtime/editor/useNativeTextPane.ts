@@ -11,7 +11,8 @@ import type { GitChangesSource } from '../../../app/workbench/codeEditor/gitChan
 import { usePreferenceValues } from '../../../app/utils/idePreferences'
 import { menuSectionsFromActions } from '../../../app/utils/contextMenu'
 import type { NativePane } from '../../editor/nativePane'
-import { createEditorMenus } from './chrome'
+import { menuGroups } from '../../shell/menuItems'
+import type { EditorCode } from './group'
 import type { NativePaneAdapterInput } from './nativePaneInput'
 
 const scriptPath = /\.[cm]?[jt]s$/i
@@ -151,25 +152,20 @@ export function useNativeTextPane(
         if (!untrack(() => input.isCurrent(session, key))) return () => {}
         disconnect()
         setHandle(editor.handle)
-        const menus = createEditorMenus()
-        const unregister = input.binding.registerCode(
-          () =>
-            menus.items(
+        const surroundings: Omit<EditorCode, 'panels' | 'error'> = {
+          menu: () =>
+            menuGroups(
               menuSectionsFromActions(editor.contextMenuActions(), {
                 hasProject: true,
                 dirtyCount: resource?.snapshot().dirty ? 1 : 0,
                 editorFocused: true
-              }),
-              `code:${key}`
+              })
             ),
-          id => {
-            void menus.run(id)
-          },
-          () => (editor.editor ? cursorDetail(editor.editor.model) : undefined)
-        )
-        const publish = () => input.binding.publishCode(editor.getSnapshot())
-        const unsubscribe = editor.subscribe(publish)
-        publish()
+          detail: () => (editor.editor ? cursorDetail(editor.editor.model) : undefined)
+        }
+        const show = () => input.binding.showCode({ ...surroundings, ...editor.getSnapshot() })
+        const unsubscribe = editor.subscribe(show)
+        show()
         const owner = {
           key,
           session,
@@ -177,7 +173,7 @@ export function useNativeTextPane(
             if (connected !== owner) return
             connected = undefined
             unsubscribe()
-            unregister()
+            input.binding.showCode(null)
             setHandle(null)
           }
         }

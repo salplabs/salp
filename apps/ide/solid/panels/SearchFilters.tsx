@@ -1,31 +1,25 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { Icon, TagsInput } from '@salpland/ui'
-import type { SearchPanelCommands, SearchPanelSnapshot } from './contracts'
+import type { Search } from '../runtime/panels/search'
 
-/** Keep drafts local; only committed patterns enter the existing debounced search owner. */
-export function SearchFilters(props: {
-  state: SearchPanelSnapshot
-  commands: SearchPanelCommands
-}) {
-  const [includeQuery, setIncludeQuery] = createSignal('')
-  const [excludeQuery, setExcludeQuery] = createSignal('')
-  const revision = createMemo(() => props.state.revision)
-  const tokens = (value: string) =>
-    value
-      .split(',')
-      .map(pattern => pattern.trim())
-      .filter(Boolean)
-  createEffect(revision, () => {
-    setIncludeQuery('')
-    setExcludeQuery('')
-  })
+const tokens = (value: string) =>
+  value
+    .split(',')
+    .map(pattern => pattern.trim())
+    .filter(Boolean)
+
+/** An unfinished pattern stays here; the search gets those that were added. */
+export function SearchFilters(props: { search: Search }) {
+  // Another project starts with empty fields.
+  const [includeQuery, setIncludeQuery] = createSignal(() => (props.search.revision(), ''))
+  const [excludeQuery, setExcludeQuery] = createSignal(() => (props.search.revision(), ''))
   return (
     <div class="flex min-w-0 flex-col gap-1.5">
       <TagsInput
         size="sm"
         ariaLabel="Files to include"
-        value={tokens(props.state.include)}
-        onValueChange={patterns => props.commands.update({ include: patterns.join(', ') })}
+        value={tokens(props.search.settings.include)}
+        onValueChange={patterns => props.search.update({ include: patterns.join(', ') })}
         query={includeQuery()}
         onQueryChange={setIncludeQuery}
         placeholder="e.g. BP/** or *.json"
@@ -40,8 +34,8 @@ export function SearchFilters(props: {
       <TagsInput
         size="sm"
         ariaLabel="Files to exclude"
-        value={tokens(props.state.exclude)}
-        onValueChange={patterns => props.commands.update({ exclude: patterns.join(', ') })}
+        value={tokens(props.search.settings.exclude)}
+        onValueChange={patterns => props.search.update({ exclude: patterns.join(', ') })}
         query={excludeQuery()}
         onQueryChange={setExcludeQuery}
         placeholder="e.g. **/generated/**"

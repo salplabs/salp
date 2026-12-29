@@ -1,12 +1,11 @@
 import { attachmentName } from '../../app/workbench/agent/attachmentPaths'
 import { referencedThread } from '../../app/workbench/agent/references'
-import type { AgentSnapshot } from './contracts'
 
 /** How the composer names a file or thread the user attached. */
-export function referenceLabel(threads: AgentSnapshot['threads'], reference: string) {
+export function referenceLabel(titleOf: (id: string) => string | undefined, reference: string) {
   const id = referencedThread(reference)
   if (id) {
-    const title = threads.find(thread => thread.id === id)?.title ?? 'Deleted thread'
+    const title = titleOf(id) ?? 'Deleted thread'
     return { icon: 'message-square', short: title, full: `Thread · ${title}` }
   }
   const name = attachmentName(reference)

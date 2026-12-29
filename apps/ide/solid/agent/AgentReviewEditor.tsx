@@ -17,8 +17,9 @@ import { createEditorPanelLayout } from '../../app/workbench/panels/createEditor
 import type { EditorPanelDescriptor } from '../../app/workbench/panels/editorPanels'
 import { TextDiff } from '../features/diff/TextDiff'
 import { TextureComparison } from '../features/diff/TextureComparison'
-import type { AgentReviewFile, AgentReviewPaneModel } from './contracts'
-import { AgentScope, useAgentUi } from './AgentContext'
+import type { AgentPaneModel } from '../runtime/agent/panes'
+import type { AgentReview as Review, AgentReviewFile } from './contracts'
+import { AgentContext, useAgent } from './AgentContext'
 import { AgentFileIcon } from './AgentFileIcon'
 import { LineCounts } from './AgentTurnFiles'
 
@@ -54,18 +55,18 @@ const ACTION_LABEL = { created: 'Added', edited: 'Modified', deleted: 'Deleted' 
 const ACTION_TONE = { created: 'success', edited: 'warning', deleted: 'danger' } as const
 
 /** Agent change review as an editor tab: a changeset overview beside the selected file's comparison. */
-export function AgentReviewEditor(props: { model: AgentReviewPaneModel }) {
+export function AgentReviewEditor(props: { model: AgentPaneModel }) {
   return (
-    <AgentScope state={props.model.state.agent} commands={props.model.commands}>
-      <AgentReview threadId={props.model.state.threadId} file={props.model.state.file} />
-    </AgentScope>
+    <AgentContext value={props.model.agent}>
+      <AgentReview threadId={props.model.threadId} file={props.model.file()} />
+    </AgentContext>
   )
 }
 
 function AgentReview(props: { threadId: string; file: string }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const layout = createEditorPanelLayout(() => PANELS)
-  const thread = createMemo(() => ui.state.threads.find(entry => entry.id === props.threadId))
+  const thread = () => ui.thread(props.threadId)
   const review = () => thread()?.review ?? null
   const files = createMemo(() => review()?.groups.flatMap(group => group.files) ?? [])
   // A kept or rejected file leaves the changeset; fall back to the first remaining one.
@@ -74,19 +75,15 @@ function AgentReview(props: { threadId: string; file: string }) {
   )
   const index = () => files().findIndex(file => file.path === selected()?.path)
   const locked = () => !!thread()?.reviewing || ui.state.reviewLoading
-  const open = (path: string) => ui.run({ type: 'openReview', thread: props.threadId, path })
+  const open = (path: string) => ui.agent.openReview(props.threadId, path)
   const step = (by: number) => {
     const next = files()[index() + by]
     if (next) open(next.path)
   }
   /** Comments join the thread's draft, where they can be edited and sent together. */
   const comment = (path: string, line: number, text: string) => {
-    const draft = thread()?.draft.trimEnd()
-    ui.run({
-      type: 'draft',
-      thread: props.threadId,
-      value: `${draft ? `${draft}\n` : ''}${path}:${line}: ${text}`
-    })
+    const draft = ui.draft(props.threadId).trimEnd()
+    ui.setDraft(props.threadId, `${draft ? `${draft}\n` : ''}${path}:${line}: ${text}`)
   }
   const decide = async (
     decision: 'keep' | 'reject',
@@ -102,13 +99,7 @@ function AgentReview(props: { threadId: string; file: string }) {
       const after = remaining.find(file => files().indexOf(file) > index()) ?? remaining.at(-1)
       if (after) open(after.path)
     }
-    await ui.commands.dispatch(ui.state.owner, {
-      type: 'review',
-      changeset: id,
-      decision,
-      paths,
-      prefer
-    })
+    await ui.decide(id, decision, paths, prefer)
   }
   return (
     <Show
@@ -174,10 +165,10 @@ function AgentReview(props: { threadId: string; file: string }) {
               total={files().length}
               locked={locked()}
               onStep={step}
-              pendingComments={!!thread()?.draft.trim()}
+              pendingComments={!!ui.draft(props.threadId).trim()}
               onDecide={(decision, prefer) => void decide(decision, [selected()!.path], prefer)}
               onComment={(line, text) => comment(selected()!.path, line, text)}
-              onThread={() => ui.run({ type: 'openThread', thread: props.threadId })}
+              onThread={() => ui.agent.openThread(props.threadId)}
             />
           )
         }
@@ -186,22 +177,20 @@ function AgentReview(props: { threadId: string; file: string }) {
   )
 }
 
-type ReviewGroup = NonNullable<
-  ReturnType<typeof useAgentUi>['state']['threads'][number]['review']
->['groups'][number]
+type ReviewGroup = Review['groups'][number]
 type ChangeRow =
   | { kind: 'group'; key: string; group: ReviewGroup }
   | { kind: 'file'; key: string; file: AgentReviewFile }
 
 function ChangeList(props: {
-  review: NonNullable<ReturnType<typeof useAgentUi>['state']['threads'][number]['review']>
+  review: Review
   selected: string
   locked: boolean
   running: boolean
   onOpen(path: string): void
   onDecide(decision: 'keep' | 'reject', paths: string[]): void
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
   const toggle = (id: string, open: boolean) =>
     setCollapsed(current => {
@@ -354,9 +343,7 @@ function ChangeList(props: {
           size="xs"
           variant="ghost"
           disabled={props.locked || props.running || props.review.verificationRunning}
-          onClick={() =>
-            ui.run({ type: 'review', changeset: props.review.id, decision: 'recheck' })
-          }
+          onClick={() => void ui.decide(props.review.id, 'recheck')}
         >
           Recheck
         </Button>
@@ -377,7 +364,7 @@ function FileComparison(props: {
   onComment(line: number, text: string): void
   onThread(): void
 }) {
-  const ui = useAgentUi()
+  const ui = useAgent()
   return (
     <div class="flex h-full min-h-0 flex-col" aria-label="Agent change comparison">
       <header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--salp-divider-color,var(--salp-border))] px-3 py-1.5">
@@ -427,7 +414,7 @@ function FileComparison(props: {
             label="Open current file"
             tooltip="Open file"
             size="xs"
-            onClick={() => ui.run({ type: 'openFile', path: props.file.path })}
+            onClick={() => ui.run(() => ui.agent.openProjectFile(props.file.path))}
           />
         </Show>
         <Button
@@ -449,13 +436,13 @@ function FileComparison(props: {
           Keep file
         </Button>
       </header>
-      <Show when={ui.state.reviewError}>
-        <Alert tone="warning" title={ui.state.reviewError!}>
+      <Show when={ui.state.reviewStorageError}>
+        <Alert tone="warning" title={ui.state.reviewStorageError!}>
           <Button
             size="xs"
             variant="link"
             disabled={props.locked}
-            onClick={() => ui.run({ type: 'retryStorage' })}
+            onClick={() => ui.run(ui.agent.retryStorage)}
           >
             Retry review storage
           </Button>

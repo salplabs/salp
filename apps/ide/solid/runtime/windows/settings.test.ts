@@ -1,10 +1,9 @@
-import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { resetPreference, updatePreference, usePreferenceValues } from '~/utils/idePreferences'
 import type { SettingsDependencies } from '../serviceContracts'
-import { useNativeSettings } from './settings'
+import { createSettings } from './settings'
 
 import type { MachineSettings, MinecraftInstall } from '@salpland/protocol'
 import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
@@ -63,11 +62,7 @@ function fixture() {
     liveReload: { status: () => null, error: () => null }
   } as unknown as SettingsDependencies
   const model = scope.run(() =>
-    useNativeSettings(
-      page,
-      { preference: 'system' } as Parameters<typeof useNativeSettings>[1],
-      createSignal(0)
-    )
+    createSettings(page, { preference: 'system' } as Parameters<typeof createSettings>[1])
   )
   return { scope, minecraftSync, runBuild, model }
 }
@@ -77,9 +72,9 @@ it('resets both machine destinations to automatic without overlapping settings w
   try {
     await minecraftSync.loadInstalls()
     await whenSettled()
-    const rows = model.state.fields.filter(field => field.id.startsWith('machine.'))
+    const rows = model.fields().filter(field => field.id.startsWith('machine.'))
     expect(rows.map(row => row.value)).toEqual(['off', 'folder'])
-    for (const row of rows) model.commands.resetPreference(row.id)
+    for (const row of rows) model.reset(row.id)
     await vi.waitFor(() =>
       expect(minecraftSync.settings()).toEqual({
         minecraft: { kind: 'auto' },
@@ -99,7 +94,7 @@ it('clears a Preview release when resetting the Vanilla Packs edition to Stable'
     await whenSettled()
     const values = usePreferenceValues()
     expect(values.vanillaVersion()).toBe('1.26.70.21')
-    model.commands.resetPreference('vanillaEdition')
+    model.reset('vanillaEdition')
     await whenSettled()
     expect(values.vanillaEdition()).toBe('stable')
     expect(values.vanillaVersion()).toBe('')
@@ -119,10 +114,10 @@ it.each(['Settings', 'Run menu'])(
     try {
       await minecraftSync.loadInstalls()
       await whenSettled()
-      model.commands.resetPreference('machine.minecraft')
-      model.commands.resetPreference('machine.minecraftPreview')
+      model.reset('machine.minecraft')
+      model.reset('machine.minecraftPreview')
       await vi.waitFor(() => expect(runBuild).toHaveBeenCalled())
-      if (source === 'Settings') model.commands.preference('machine.minecraftPreview', 'choose')
+      if (source === 'Settings') model.change('machine.minecraftPreview', 'choose')
       else void minecraftSync.chooseFolder()
       await vi.waitFor(() => expect(native.pickNativeMinecraftDirectory).toHaveBeenCalledOnce())
       first.resolve()
@@ -146,7 +141,7 @@ it('shows the active environment override beside a saved Off setting', async () 
   try {
     await minecraftSync.loadInstalls()
     await whenSettled()
-    const field = model.state.fields.find(row => row.id === 'machine.minecraft')
+    const field = model.fields().find(row => row.id === 'machine.minecraft')
     expect(field?.value).toBe('off')
     expect(field?.description).toContain('SALP_COM_MOJANG_PATH')
     expect(field?.description).toContain('/override')

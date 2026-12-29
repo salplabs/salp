@@ -44,7 +44,7 @@ export function DraftPreview(props: {
   class?: string
 }) {
   const studio = props.studio
-  const preview = createMemo(() => studio.commands().preview?.() ?? null)
+  const preview = createMemo(studio.model.preview)
   const definition = () =>
     props.inspection.files.find(file => file.path === props.inspection.base.path)?.openPath ??
     props.inspection.base.path

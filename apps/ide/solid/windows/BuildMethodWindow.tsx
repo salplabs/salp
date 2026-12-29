@@ -2,24 +2,25 @@ import { createSignal, Show } from 'solid-js'
 import { Button, Checkbox, ChoiceCards, Window } from '@salpland/ui'
 import { BUILD_METHODS, type BuildMethod } from '~/composables/useBuildMethod'
 import { AboutMinecraftConnection } from '../minecraft/AboutMinecraftConnection'
-import type { DeviceModel } from './deviceContracts'
+import type { DeviceDependencies } from '../runtime/serviceContracts'
 
 /** The first build asks where to test it; Settings and the Build menu change it later. */
-export function BuildMethodWindow(props: { model: DeviceModel }) {
-  const state = () => props.model.state
-  const commands = () => props.model.commands
+export function BuildMethodWindow(props: { page: DeviceDependencies }) {
+  /** Salp can make Minecraft's worlds connect to it; in place of another debugger only if asked. */
+  const setup = () => props.page.liveReload.setup()
+  const replaces = () => setup() === 'otherDebugger'
   const [method, setMethod] = createSignal<BuildMethod>('dev')
   const [chosen, setChosen] = createSignal<boolean | null>(null)
-  const connect = () => chosen() ?? !state().replacesDebugger
-  const offered = () => method() === 'dev' && state().offersMinecraft
+  const connect = () => chosen() ?? !replaces()
+  const offered = () => method() === 'dev' && (setup() === 'needed' || replaces())
   return (
     <Window
-      open={state().choosing}
+      open={props.page.buildMethod.choosing()}
       title="Where do you test?"
       icon="hammer"
       description="You can change this later in Settings or the Build menu."
       onOpenChange={open => {
-        if (!open) commands().cancelChoice()
+        if (!open) props.page.buildMethod.cancel()
       }}
     >
       <div class="space-y-5">
@@ -42,19 +43,22 @@ export function BuildMethodWindow(props: { model: DeviceModel }) {
             onCheckedChange={setChosen}
             label="Reload my world after each build"
             description={
-              <AboutMinecraftConnection replaces={state().replacesDebugger} games={state().games} />
+              <AboutMinecraftConnection
+                replaces={replaces()}
+                games={props.page.shell.minecraftSync.games()}
+              />
             }
           />
         </Show>
         <div class="flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => commands().cancelChoice()}>
+          <Button variant="ghost" size="sm" onClick={() => props.page.buildMethod.cancel()}>
             Cancel
           </Button>
           <Button
             size="sm"
             tone="primary"
             icon="hammer"
-            onClick={() => commands().chooseMethod(method(), offered() && connect())}
+            onClick={() => void props.page.buildMethod.choose(method(), offered() && connect())}
           >
             Build
           </Button>

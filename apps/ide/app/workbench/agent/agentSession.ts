@@ -1809,15 +1809,12 @@ export function createAgentSession(
     )
   }
 
-  function sections(): Record<string, ThreadSection> {
+  function sections(status = statuses()): Record<string, ThreadSection> {
     const changed = new Set(changesets.map(entry => entry.threadId))
-    const status = statuses()
-    return Object.fromEntries(
-      threads.map(thread => [
-        thread.id,
-        threadSection(thread, status[thread.id] ?? null, changed.has(thread.id))
-      ])
-    )
+    const section: Record<string, ThreadSection> = {}
+    for (const thread of threads)
+      section[thread.id] = threadSection(thread, status[thread.id]!, changed.has(thread.id))
+    return section
   }
 
   /** Open the next thread that waits for the user, going around the list. */
@@ -3391,22 +3388,23 @@ export function createAgentSession(
   }
 
   function statuses(): Record<string, ThreadStatus | null> {
-    return Object.fromEntries(
-      threads.map(thread => {
-        const run = runs.get(thread.id)
-        return [thread.id, threadStatus(thread, run ? runView(run) : null)]
-      })
-    )
+    const status: Record<string, ThreadStatus | null> = {}
+    for (const thread of threads) {
+      const run = runs.get(thread.id)
+      status[thread.id] = threadStatus(thread, run ? runView(run) : null)
+    }
+    return status
   }
 
   function snapshot() {
     const run = runOf(activeId)
     const question = run?.questions[0] ?? null
+    const status = statuses()
     return {
       /** Every running thread, by id. The fields below it describe the active one. */
       runs: Object.fromEntries([...runs.values()].map(run => [run.threadId, runView(run)])),
-      statuses: statuses(),
-      sections: sections(),
+      statuses: status,
+      sections: sections(status),
       limits,
       defaultMode: modeOf(undefined),
       provider,

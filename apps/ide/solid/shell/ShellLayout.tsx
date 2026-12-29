@@ -128,11 +128,11 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
   return (
     <ToastApiProvider
       api={{
-        add: input => props.host.getNotificationServices?.()?.commands.add(input) ?? -1,
-        dismiss: id => props.host.getNotificationServices?.()?.commands.dismiss(id)
+        add: input => props.host.getNotifications?.()?.add(input) ?? -1,
+        dismiss: id => props.host.getNotifications?.()?.dismiss(id)
       }}
     >
-      <SolidSidebarProvider state={snapshot().sidebar}>
+      <SolidSidebarProvider request={snapshot().sidebar?.focusRequest}>
         <div
           class={s.root}
           style={snapshot().windowStyle as JSX.CSSProperties}
@@ -299,19 +299,14 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
           </nav>
           <Show when={editorMounted()}>
             <Portal mount={props.outlets.editor}>
-              <SolidEditorWorkspace
-                snapshot={snapshot().editor}
-                services={snapshot().ready ? (props.host.getEditorServices?.() ?? null) : null}
-                runAction={commands.runAction}
-              />
+              <SolidEditorWorkspace workspace={snapshot().editor} runAction={commands.runAction} />
             </Portal>
           </Show>
           <Show when={outputMounted()}>
             <Portal mount={props.outlets.output}>
               <Loading>
                 <NativeOutput
-                  state={snapshot().outputContent}
-                  commands={snapshot().ready ? (props.host.getOutputCommands?.() ?? null) : null}
+                  output={snapshot().ready ? snapshot().outputContent : null}
                   activeTab={snapshot().output.activeTab}
                   visible={outputVisible()}
                   actionsTarget={props.outlets.outputActions}
@@ -319,41 +314,41 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
               </Loading>
             </Portal>
           </Show>
-          <Show when={libraryMounted() && props.host.getWindowServices?.()?.library}>
-            {model => (
+          <Show when={libraryMounted() && props.host.getWindows?.()}>
+            {windows => (
               <Portal mount={props.outlets.library}>
                 <Loading>
-                  <ProjectLibrary model={model()} />
+                  <ProjectLibrary page={windows().page} />
                 </Loading>
               </Portal>
             )}
           </Show>
           <Portal mount={props.outlets.notices}>
-            <WorkspaceNotices state={snapshot().notices} onAction={commands.runNoticeAction} />
+            <Show when={snapshot().notices}>
+              {notices => <WorkspaceNotices notices={notices()} />}
+            </Show>
           </Portal>
           <Show when={sidebarMounted()}>
             <NativeSidebarPanels state={state} host={props.host} outlets={props.outlets} />
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getWindowServices?.()}>
-            {services => (
+          <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()}>
+            {windows => (
               <Loading>
-                <NativeWindows services={services()} />
+                <NativeWindows windows={windows()} />
               </Loading>
             )}
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getAgentServices?.()}>
+          <Show when={deferredChrome() && snapshot().ready && props.host.getAgent?.()}>
             {model => (
               <Loading>
                 <NativeAgent model={model()} dock={agentDock()} />
               </Loading>
             )}
           </Show>
-          <Show
-            when={deferredChrome() && snapshot().ready && props.host.getNotificationServices?.()}
-          >
-            {model => (
+          <Show when={deferredChrome() && snapshot().ready && props.host.getNotifications?.()}>
+            {notifications => (
               <Loading>
-                <NativeNotifications model={model()} />
+                <NativeNotifications notifications={notifications()} />
               </Loading>
             )}
           </Show>

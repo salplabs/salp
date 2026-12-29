@@ -1,37 +1,31 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createRoot, createSignal, flush, OBSERVE } from 'solid-js'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { screen } from '@testing-library/dom'
+import { createSignal, flush, OBSERVE } from 'solid-js'
+import { describe, expect, it, vi } from 'vitest'
 import type { IdeAction, IdeActionGroup } from '../../app/utils/actions'
-import { createEditorMenus, createEditorToolbar } from '../runtime/editor/chrome'
+import { testEditorGroup } from '../../test/editorGroup'
+import { EditorToolbar } from './EditorToolbar'
 import { EditorToolbarAction } from './EditorToolbarAction'
-import type { EditorGroupServices, EditorToolbarEntry } from './contracts'
-import { editorMenuItems } from './menuItems'
 
-const context = () => ({ hasProject: true, dirtyCount: 0 })
-/** The real toolbar; `refresh` stands for a change to what the groups read. */
+const context = { hasProject: true, dirtyCount: 0, editorFocused: true }
+/** The action bar; `refresh` stands for a change to what the groups read. */
 function toolbar(groups: IdeActionGroup[]) {
-  const [revision, setRevision] = createSignal(0)
-  const { bar, dispose } = createRoot(dispose => ({
-    dispose,
-    bar: createEditorToolbar(
-      () => {
-        revision()
-        return [...groups]
-      },
-      createEditorMenus(),
-      context
-    )
-  }))
-  onTestFinished(dispose)
+  const [shown, setShown] = createSignal(groups)
+  const view = render(() => (
+    <EditorToolbar
+      group={testEditorGroup(() => ({ id: 'main', toolbar: shown(), actionContext: context }))}
+    />
+  ))
+  flush()
   const refresh = () => {
-    setRevision(count => count + 1)
+    setShown(groups => [...groups])
     flush()
   }
-  return { run: bar.run, refresh, entries: () => bar.groups()[0]!.entries }
+  return { view, refresh }
 }
 
 describe('editor action presentation contract', () => {
-  it('separates ordinary visual emphasis from toggles and invokes each canonical action once', async () => {
+  it('separates ordinary visual emphasis from toggles and invokes each canonical action once', () => {
     const capture = OBSERVE!.diagnostics.capture()
     let pressed = false
     let disabled = false
@@ -51,18 +45,7 @@ describe('editor action presentation contract', () => {
         run: toggleRun
       }
     ]
-    const bar = toolbar([{ id: 'tools', actions }])
-    const [first, second] = bar.entries()
-    const runAction = vi.fn((id: string) => {
-      void bar.run(id)
-    })
-    const services = { runAction } as unknown as EditorGroupServices
-    const view = render(() => (
-      <>
-        <EditorToolbarAction entry={first!} services={services} />
-        <EditorToolbarAction entry={second!} services={services} />
-      </>
-    ))
+    const { view, refresh } = toolbar([{ id: 'tools', actions }])
     try {
       flush()
       const undo = view.getByRole('button', { name: 'Undo' })
@@ -73,16 +56,16 @@ describe('editor action presentation contract', () => {
       expect(ordinaryRun).toHaveBeenCalledOnce()
       fireEvent.click(grid)
       expect(toggleRun).toHaveBeenCalledOnce()
-      expect(runAction).toHaveBeenCalledTimes(2)
-      bar.refresh()
+      refresh()
       expect(view.getByRole('button', { name: 'Pixel grid', pressed: true })).toBe(grid)
       expect(grid.hasAttribute('title')).toBe(false)
       expect(grid.getAttribute('data-tone')).toBe('primary')
       expect(grid.getAttribute('data-active-appearance')).toBe('primary')
       disabled = true
-      await bar.run('grid')
+      // It is checked again when it is used, also before the bar shows it.
+      fireEvent.click(grid)
       expect(toggleRun).toHaveBeenCalledOnce()
-      bar.refresh()
+      refresh()
       fireEvent.click(grid)
       expect(toggleRun).toHaveBeenCalledOnce()
       expect(
@@ -96,7 +79,7 @@ describe('editor action presentation contract', () => {
     }
   })
 
-  it('preserves structural entries, diagnostic badges and semantic tones through the real bridge', () => {
+  it('preserves structural entries, diagnostic badges and semantic tones', async () => {
     let severity: 'warning' | 'error' = 'warning'
     let count: string | number = 3
     const groups: IdeActionGroup[] = [
@@ -149,15 +132,15 @@ describe('editor action presentation contract', () => {
         ]
       }
     ]
-    const bar = toolbar(groups)
-    const entries = bar.entries()
-    expect(entries.map(entry => entry.type)).toEqual(['action', 'divider', 'search'])
-    expect(entries[0]).toMatchObject({ badge: '3', badgeTone: 'warning', expanded: true })
-    const items = editorMenuItems(entries[0]!.menu!())[0]!
-    expect(items[0]).toMatchObject({ badge: '2', badgeTone: 'warning', tone: 'warning' })
-    expect(items[1]).toMatchObject({ checked: true })
-    expect(items[2]).toMatchObject({ badge: '5', badgeTone: 'danger' })
-    const view = render(() => <EditorToolbarAction entry={entries[0]!} services={undefined} />)
+    const { view, refresh } = toolbar(groups)
+    expect(view.getByRole('textbox', { name: 'Find settings' })).toBeDefined()
+    expect(view.getByRole('separator')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Problems' }))
+    flush()
+    const item = await screen.findByRole('menuitem', { name: /Warnings/ })
+    expect(item.textContent).toContain('2')
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Show warnings' }).ariaChecked).toBe('true')
+    fireEvent.keyDown(item, { key: 'Escape' })
     flush()
     const badge = () =>
       view.getByRole('button', { name: 'Problems' }).querySelector('[data-action-badge]')
@@ -165,34 +148,62 @@ describe('editor action presentation contract', () => {
     expect(badge()?.className).toContain('warning')
     severity = 'error'
     count = '0'
-    bar.refresh()
+    refresh()
     expect(badge()?.textContent).toBe('0')
     expect(badge()?.className).toContain('danger')
     count = 0
-    bar.refresh()
+    refresh()
     expect(badge()).toBeNull()
     view.unmount()
+  })
+
+  it('keeps its search field while the query changes', () => {
+    const onInput = vi.fn()
+    const query = { value: '' }
+    const { view, refresh } = toolbar([
+      {
+        id: 'form',
+        actions: [],
+        entries: [
+          { type: 'search', id: 'find', label: 'Find', value: () => query.value, onInput },
+          { id: 'save', title: 'Save', run: vi.fn() }
+        ]
+      }
+    ])
+    const field = view.getByRole<HTMLInputElement>('textbox', { name: 'Find' })
+    const save = view.getByRole('button', { name: 'Save' })
+    fireEvent.input(field, { target: { value: 'pig' } })
+    expect(onInput).toHaveBeenCalledExactlyOnceWith('pig')
+    query.value = 'pig'
+    refresh()
+    expect(view.getByRole('textbox', { name: 'Find' })).toBe(field)
+    expect(field.value).toBe('pig')
+    expect(view.getByRole('button', { name: 'Save' })).toBe(save)
   })
 
   it.each(['action', 'toggle', 'menu'] as const)(
     'omits redundant hints for labeled %s controls and retains shortcut hints',
     kind => {
       vi.useFakeTimers()
-      const entry: EditorToolbarEntry = {
+      const action = {
         id: 'local',
-        type: 'action',
         title: 'Local action',
         icon: 'grid-3x3',
-        expanded: true,
+        run: vi.fn(),
         ...(kind === 'toggle' ? { control: 'toggle', pressed: false } : {}),
         ...(kind === 'menu'
           ? {
-              menu: () => [[{ id: 'child', label: 'Child action', disabled: false, shortcuts: [] }]]
+              submenu: [
+                { id: 'more', actions: [{ id: 'child', title: 'Child action', run: vi.fn() }] }
+              ]
             }
           : {})
-      }
-      const [current, setCurrent] = createSignal(entry)
-      const view = render(() => <EditorToolbarAction entry={current()} services={undefined} />)
+      } as IdeAction
+      const [current, setCurrent] = createSignal(action)
+      const [expanded, setExpanded] = createSignal(true)
+      const view = render(() => (
+        <EditorToolbarAction action={current()} expanded={expanded()} context={context} />
+      ))
       try {
         flush()
         const button = view.getByRole('button', { name: 'Local action' })
@@ -203,7 +214,7 @@ describe('editor action presentation contract', () => {
         expect(button.textContent).toContain('Local action')
         expect(button.hasAttribute('title')).toBe(false)
         fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 900 })
-        setCurrent({ ...entry, shortcuts: ['G'] })
+        setCurrent({ ...action, defaultKeybind: { key: 'g' } })
         flush()
         fireEvent.pointerOver(button, { pointerType: 'mouse' })
         vi.advanceTimersByTime(401)
@@ -213,7 +224,7 @@ describe('editor action presentation contract', () => {
         fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 900 })
         vi.advanceTimersByTime(101)
         flush()
-        setCurrent({ ...entry, expanded: false })
+        setExpanded(false)
         flush()
         fireEvent.pointerOver(button, { pointerType: 'mouse' })
         vi.advanceTimersByTime(401)
