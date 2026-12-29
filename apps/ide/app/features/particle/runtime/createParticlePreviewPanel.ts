@@ -549,6 +549,7 @@ export function createParticlePreviewPanel(
     previewDuration: duration,
     seekController,
     error,
+    requestFrame,
     get pendingPlayback() {
       return pendingPlayback
     },

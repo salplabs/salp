@@ -53,7 +53,12 @@ export function createParticleTransport(options: Options) {
   const diagnostics = createMemo<PlaybackState['diagnostics']>((last = []) =>
     ready() ? state()!.diagnostics : last
   )
-  const texturePath = follow<string | null>(null, state => state.texturePath)
+  /** What the project's index says, for as long as the preview has not decoded a texture. */
+  const [indexedTexture, setTexturePath] = createSignal<string | null>(null)
+  const texturePath = [
+    createMemo(() => (ready() ? state()!.texturePath : null) ?? indexedTexture()),
+    setTexturePath
+  ] as const
   let scrubWasPlaying = false
 
   createEffect(

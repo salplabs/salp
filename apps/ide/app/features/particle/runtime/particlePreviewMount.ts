@@ -177,6 +177,7 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.controls = new controlsModule.OrbitControls(bindings.camera, canvas)
         bindings.controls.enableDamping = true
         bindings.controls.addEventListener('change', bindings.requestFrame)
+        canvas.addEventListener('webglcontextrestored', bindings.requestFrame)
         if (restoreCamera) bindings.controls.target.set(...restoreCamera.target)
         else bindings.controls.target.set(0, 0, 0)
         bindings.camera.lookAt(bindings.controls.target)

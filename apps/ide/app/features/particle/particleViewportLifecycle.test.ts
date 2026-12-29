@@ -200,6 +200,11 @@ describe('particle viewport lifecycle', () => {
     await api.exposed.seekParticle(1)
     await flushPromises()
     expect(await draw()).toBe(1)
+    for (const action of ['stopParticlePlayback', 'resetParticlePlayback'] as const) {
+      await api.exposed[action]()
+      await flushPromises()
+      expect(await draw()).toBe(1)
+    }
     setSettings(draft => {
       draft.showGrid = !draft.showGrid
     })

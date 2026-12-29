@@ -98,3 +98,32 @@ it('publishes the viewer state after toggling playback and finishing a scrub', a
     lifetime.dispose()
   }
 })
+
+it('shows the texture that the preview decoded, whatever the index knows of it', () => {
+  const [decoded, setDecoded] = createSignal<string | null>(null)
+  const lifetime = createLifetime(null)
+  const transport = lifetime.run(() =>
+    createParticleTransport({
+      previewSettings: copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS),
+      initial: { playing: false, time: 0 },
+      emitState: () => {}
+    } as never)
+  )
+  transport.preview[1]({
+    getParticlePlaybackState: () => ({
+      ready: true,
+      get texturePath() {
+        return decoded()
+      }
+    })
+  } as never)
+  transport.texturePath[1]('RP/textures/indexed.png')
+  flush()
+  expect(transport.texturePath[0]()).toBe('RP/textures/indexed.png')
+  setDecoded('RP/textures/decoded.png')
+  flush()
+  transport.texturePath[1](null)
+  flush()
+  expect(transport.texturePath[0]()).toBe('RP/textures/decoded.png')
+  lifetime.dispose()
+})

@@ -98,6 +98,7 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
         heightmapEnabled: textureMaterialPreview(current).heightmap
       })
       renderer.controls.addEventListener('change', requestFrame)
+      canvas.addEventListener('webglcontextrestored', requestFrame)
       update()
       const observer = new ResizeObserver(() => {
         // Resizing clears the canvas, so draw before this frame is shown.

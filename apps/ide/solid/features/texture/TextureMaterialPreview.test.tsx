@@ -53,6 +53,10 @@ it('draws a still material only when the view changes', () => {
   for (const listener of renderer.listeners) listener()
   for (const listener of renderer.listeners) listener()
   expect(frames).toHaveLength(1)
+  frames.pop()!(16)
+
+  view.container.querySelector('canvas')!.dispatchEvent(new Event('webglcontextrestored'))
+  expect(frames).toHaveLength(1)
   view.unmount()
   expect(renderer.dispose).toHaveBeenCalledOnce()
 })
