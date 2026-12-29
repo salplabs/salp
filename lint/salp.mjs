@@ -87,6 +87,7 @@ const noRowSpread = defineRule({
       JSXSpreadAttribute(node) {
         if (
           node.argument.name === 'rest' &&
+          node.parent.name.type === 'JSXIdentifier' &&
           /^[a-z]/.test(node.parent.name.name) &&
           /(Row|Option|Cell)$/.test(functionAround(node)?.id?.name)
         )

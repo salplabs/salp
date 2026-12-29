@@ -150,6 +150,8 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   const [localSelection, setLocalSelection] = createSignal<readonly string[]>([])
   const [scrollTop, setScrollTop] = createSignal(0)
   const [viewportHeight, setViewportHeight] = createSignal(400)
+  /** Whether the observer reported a height since the tree became visible. */
+  let measured = false
   /** The row that holds the page's focus, itself or in one of its controls. It keeps its element. */
   const [held, setHeld] = createSignal<string | null>(null)
   const height = () => Math.max(1, props.rowHeight ?? 24)
@@ -239,7 +241,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   }, [])
   function scrollToIndex(index: number, align: 'auto' | 'center' | 'start' = 'auto') {
     if (!element || index < 0 || index >= props.items.length) return
-    const viewport = viewportHeight()
+    const viewport = measured ? viewportHeight() : element.clientHeight || viewportHeight()
     const top = index * height() + 4
     const bottom = top + height()
     let to = scrollTop()
@@ -623,7 +625,11 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     const observer =
       typeof ResizeObserver === 'undefined'
         ? undefined
-        : new ResizeObserver(([entry]) => setViewportHeight(entry!.contentRect.height || 400))
+        : new ResizeObserver(([entry]) => {
+            const { height } = entry!.contentRect
+            measured = height > 0
+            setViewportHeight(height || 400)
+          })
     if (element) {
       observer?.observe(element)
       element.addEventListener('contextmenu', contextMenu, true)

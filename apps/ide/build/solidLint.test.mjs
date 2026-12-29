@@ -231,6 +231,7 @@ test('rows name their attributes', async () => {
     `import { omit } from 'solid-js'; export function ${name}(props) { const rest = omit(props, 'class'); return <p {...rest} class={props.class} /> }`
   assert.ok((await lint(probe('FileRow'))).some(message => message.ruleId === rule))
   assert.deepEqual(await lint(probe('FileDialog')), [])
+  assert.deepEqual(await lint(probe('FileRow').replace('<p ', '<props.as ')), [])
 })
 
 test('feature models may import other feature models and libraries', async () => {

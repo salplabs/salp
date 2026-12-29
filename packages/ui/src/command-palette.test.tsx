@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
 import { CommandPalette, type CommandItem } from './command-palette'
 import { Dialog } from './overlays'
+import * as live from './announce'
 
 async function renderPalette(initialItems: readonly CommandItem[]) {
   const selected = vi.fn()
@@ -57,6 +58,50 @@ describe('CommandPalette', async () => {
     await settled()
     expect(result.selected).toHaveBeenCalledExactlyOnceWith('last')
     expect(result.opened).toHaveBeenLastCalledWith(false)
+  })
+
+  it('pages to the last enabled command and stays there', async () => {
+    const result = await renderPalette(
+      Array.from({ length: 12 }, (_, index) => ({
+        id: `${index}`,
+        label: `Command ${index}`,
+        disabled: index === 0 || index === 11
+      }))
+    )
+    const page = async (key: string) => {
+      fireEvent.keyDown(result.input, { key })
+      await settled()
+      return result.activeOption()?.textContent
+    }
+    await page('PageDown')
+    expect(await page('PageDown')).toContain('Command 10')
+    expect(await page('PageDown')).toContain('Command 10')
+    await page('PageUp')
+    expect(await page('PageUp')).toContain('Command 1')
+  })
+
+  it('announces the last count when results change before the announcement', async () => {
+    const say = vi.spyOn(live, 'announce').mockImplementation(() => {})
+    const result = await renderPalette([{ id: 'a', label: 'A' }])
+    vi.useFakeTimers()
+    try {
+      result.setQuery('a')
+      flush()
+      vi.advanceTimersByTime(200)
+      const more = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({ id: `${index}`, label: `A${index}` }))
+      result.setItems(more(2))
+      flush()
+      vi.advanceTimersByTime(1000)
+      expect(say.mock.calls).toEqual([['2 results']])
+      result.setItems(more(3))
+      flush()
+      vi.advanceTimersByTime(1000)
+      expect(say).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+      say.mockRestore()
+    }
   })
 
   it('leaves Home and End to the search text', async () => {

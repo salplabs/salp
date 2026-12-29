@@ -1,10 +1,12 @@
 import { createMemo, untrack } from '@solidjs/signals'
 
-/** Whether two lists or records hold the same values. */
+/** Whether two lists or records hold the same values. Others, like a Set, count as different. */
 function sameContents(before: unknown, next: unknown): boolean {
   if (before === next) return true
   if (!before || !next || typeof before !== 'object' || typeof next !== 'object') return false
-  if (Array.isArray(before) !== Array.isArray(next)) return false
+  const kind = Object.getPrototypeOf(next)
+  if (kind !== Object.getPrototypeOf(before)) return false
+  if (kind !== Object.prototype && kind !== Array.prototype) return false
   const known = before as Record<string, unknown>
   const current = next as Record<string, unknown>
   let count = 0
