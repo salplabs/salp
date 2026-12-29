@@ -27,6 +27,7 @@ function createSurface() {
     createPainter: dom => new SurfacePainter(dom),
     createBoxes: () => new BoxList(),
     configure: vi.fn(),
+    resize: vi.fn(),
     draw(view) {
       drawFrame(this, view)
     },

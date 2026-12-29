@@ -54,6 +54,16 @@ export class LineLayout {
     this.height = lineHeight * lineCount
   }
 
+  /** Starts over for another text, without folds and blocks. */
+  open(lineCount: number): void {
+    this.count = this.gap = 0
+    this.folds.clear()
+    this.blocks = []
+    this.lineCount = lineCount
+    this.height = this.lineHeight * lineCount
+    this.version++
+  }
+
   /** Starts over with another font, or another width for the lines. Folds stay. */
   reset(lineHeight: number): void {
     const folded: number[] = []
