@@ -78,7 +78,7 @@ fn mcfunction_tokens(
     flatten_lsp_tokens(&tokens.data)
 }
 
-fn lang_tokens(source: &str, document: &salp_bedrock::LangDocument) -> Vec<u32> {
+pub(crate) fn lang_tokens(source: &str, document: &salp_bedrock::LangDocument) -> Vec<u32> {
     let line_index = LineIndex::new(source);
     let mut absolute = Vec::new();
     for comment in document.trivia().comments() {

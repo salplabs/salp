@@ -687,15 +687,22 @@ pub fn run_semantic_tokens(job: SemanticJob) -> SemanticResult {
             cancelled: job.cancelled,
         };
     }
-    let tokens = (!job.cancelled.load(Ordering::Acquire)).then(|| {
-        document_tokens(
-            job.db,
-            &job.services,
-            &job.bedrock,
-            &job.document,
-            job.range.map(crate::lsp_range),
-        )
-    });
+    // A write can cancel any query, including embedded languages while
+    // building a cold snapshot. Return a terminal result for every waiter.
+    let tokens = if job.cancelled.load(Ordering::Acquire) {
+        None
+    } else {
+        salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
+            document_tokens(
+                job.db,
+                &job.services,
+                &job.bedrock,
+                &job.document,
+                job.range.map(crate::lsp_range),
+            )
+        }))
+        .ok()
+    };
     SemanticResult {
         version,
         tokens: tokens.filter(|_| !job.cancelled.load(Ordering::Acquire)),
@@ -800,6 +807,47 @@ impl Analysis {
 #[cfg(test)]
 mod read_lease_tests {
     use super::*;
+
+    #[test]
+    fn cancelled_database_reads_never_kill_the_token_worker_or_publish_empty_data() {
+        use salsa::Database;
+        for (uri, language, text) in [
+            ("file:///workspace/a.molang", "molang", "return 1"),
+            ("file:///workspace/texts/en_US.lang", "lang", "demo=hello"),
+            (
+                "file:///workspace/BP/animations/a.json",
+                "json",
+                r#"{"format_version":"1.8.0","animations":{"animation.demo":{"timeline":{"0.0":["v.x + 1"]}}}}"#,
+            ),
+        ] {
+            let (send, receive) = std::sync::mpsc::channel();
+            let mut analysis = Analysis::try_new_observed(Box::new(move |event| {
+                if matches!(event.kind, salsa::EventKind::DidSetCancellationFlag) {
+                    let _ = send.send(());
+                }
+            }))
+            .unwrap();
+            analysis.open_document(uri.into(), language.into(), 1, text.into(), true);
+            let job = analysis
+                .prepare_semantic_tokens(uri, None, Default::default())
+                .unwrap();
+            // Start the reader only once the writer has cancelled its view.
+            receive.try_iter().for_each(drop);
+            let worker = std::thread::spawn(move || {
+                receive
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                run_semantic_tokens(job)
+            });
+            analysis.db.trigger_cancellation();
+            let result = worker.join().expect("token worker survived cancellation");
+            let fresh = analysis.semantic_token_data(uri, None);
+            assert!(!fresh.is_empty(), "{uri}");
+            if let Some(data) = result.tokens {
+                assert_eq!(data, fresh, "{uri}");
+            }
+        }
+    }
 
     #[test]
     fn queued_snapshot_tokens_allow_writes_and_keep_the_original_revision() {

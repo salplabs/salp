@@ -61,22 +61,35 @@ pub(crate) fn document_tokens(
             .into_boxed_slice()
         }
         Language::Molang | Language::Lang | Language::Other => {
-            let data = file
-                .zip(db)
-                .and_then(|(file, db)| {
-                    salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                        crate::queries::semantic_token_data(
-                            db.borrow(),
-                            file,
-                            services.requires,
-                            Some(services.catalog),
-                        )
-                        .data
-                        .clone()
-                    }))
-                    .ok()
-                })
-                .unwrap_or_default();
+            let Some((file, db)) = file.zip(db) else {
+                return Box::default();
+            };
+            // URI aliases share one project input, but can have different buffers.
+            let data = if document.matches_content(file.content(db.borrow())) {
+                let tokens = crate::queries::semantic_token_data(
+                    db.borrow(),
+                    file,
+                    services.requires,
+                    Some(services.catalog),
+                )
+                .data
+                .clone();
+                drop(db);
+                tokens
+            } else {
+                drop(db);
+                let snapshot = document.ensure_analysis_with_db(bedrock, None, None);
+                if let Some(lang) = snapshot.lang() {
+                    crate::queries::lang_tokens(&document.text, lang).into_boxed_slice()
+                } else if let Some(parsed) = snapshot.molang() {
+                    let tokens = services
+                        .molang
+                        .semantic_tokens_parsed(&document.text, parsed);
+                    flatten_tokens(&tokens.data).into_boxed_slice()
+                } else {
+                    return Box::default();
+                }
+            };
             match range {
                 Some(range) => filter_semantic_tokens(&data, &range).into_boxed_slice(),
                 None => data,

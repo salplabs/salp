@@ -99,6 +99,10 @@ impl Document {
         self.analysis.get().unwrap_or(&self.snapshot)
     }
 
+    pub(crate) fn matches_content(&self, content: &Arc<str>) -> bool {
+        Arc::ptr_eq(content, &self.text) || content == &self.text
+    }
+
     /// Queued workers can hold a different source revision. Query only the
     /// matching view, and fall back to local analysis when Salsa cancels it.
     fn query_matching_source<T>(
@@ -110,7 +114,7 @@ impl Document {
         let (db, file) = db.zip(file)?;
         salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
             let content = file.content(db);
-            if !Arc::ptr_eq(content, &self.text) && content.as_ref() != self.text.as_ref() {
+            if !self.matches_content(content) {
                 return None;
             }
             query(db, file)

@@ -614,6 +614,31 @@ fn edit_work_is_independent_of_project_size() {
 }
 
 #[test]
+fn standalone_tokens_follow_the_requested_buffer_when_uri_aliases_diverge() {
+    let mut analysis = Probe::new(&[]).analysis;
+    for (language, text, other) in [
+        ("molang", "return 1", "return math.sin(42)"),
+        ("lang", "demo=😀", "another.key=hello"),
+    ] {
+        let uri = format!("file:///workspace/BP/a.{language}");
+        let alias = format!("file:///workspace/BP/%61.{language}");
+        analysis.open_document(uri.clone(), language.into(), 1, text.into(), true);
+        let range = Some(((0, 0), (0, 6)));
+        let full = analysis.semantic_token_data(&uri, None);
+        let part = analysis.semantic_token_data(&uri, range);
+        assert!(!part.is_empty());
+        analysis.open_document(alias.clone(), language.into(), 1, other.into(), true);
+        assert_eq!(analysis.source_file(&uri), analysis.source_file(&alias));
+        assert_ne!(analysis.semantic_token_data(&alias, None), full);
+        assert_eq!(analysis.semantic_token_data(&uri, None), full);
+        let job = analysis
+            .prepare_semantic_tokens(&uri, range, Default::default())
+            .unwrap();
+        assert_eq!(crate::run_semantic_tokens(job).tokens, Some(part));
+    }
+}
+
+#[test]
 fn uri_aliases_of_an_in_project_file_attach_to_its_project_input() {
     let mut probe = Probe::with_root("file:///C:/projects/addon", &[(PATH, entity("demo:a"))]);
     let file = probe

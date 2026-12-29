@@ -98,6 +98,8 @@ pub struct Dispatcher {
     /// The same for scripts. These outlive edits: clients keep filtering one
     /// list while its word is typed, and resolve items of it afterwards.
     pub(crate) script_completions: BTreeMap<u64, ScriptCompletionOrigin>,
+    /// Session-wide so closing or reopening a document cannot reuse an old result ID.
+    pub(crate) next_token_result: u64,
     /// Prior full semantic-token data by document, for delta responses.
     pub(crate) semantic_token_results: BTreeMap<String, Vec<crate::semantic_tokens::TokenRevision>>,
     pub(crate) pending_responses: Vec<Value>,
@@ -122,6 +124,7 @@ impl Dispatcher {
             completion_origins: BTreeMap::new(),
             next_completion_origin: 0,
             script_completions: BTreeMap::new(),
+            next_token_result: 0,
             semantic_token_results: BTreeMap::new(),
             pending_responses: Vec::new(),
             defer_diagnostics: false,
