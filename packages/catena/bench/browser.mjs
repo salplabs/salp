@@ -85,7 +85,7 @@ async function measure({ send, evaluate, load, metric }, url) {
     results[`${size}: garbage per pan (KB)`] = await garbage('pan')
     await evaluate('bench.look(1, -760, -40)')
     await pause(300)
-    await evaluate('bench.grab(0)')
+    await evaluate('bench.grab(1)')
     await time('drag one', 'drag')
     results[`${size}: garbage per drag (KB)`] = await garbage('drag')
     await evaluate('bench.drop()')
@@ -101,6 +101,14 @@ async function measure({ send, evaluate, load, metric }, url) {
     await time('pan, all visible', 'pan')
     await time('zoom, all visible', 'zoom')
     results.info = await evaluate('bench.counts()')
+    await evaluate('bench.look(1, -760, -40), bench.nextFrame()')
+    await pause(300)
+    await evaluate('bench.grab(bench.cardCount())')
+    await time('drag all', 'drag')
+    await evaluate('bench.drop(), bench.overview(), bench.nextFrame()')
+    await pause(300)
+    await picture(`${size}-overview`)
+    await time('overview with minimap', 'overview')
     await evaluate('bench.close()')
   }
   // What a closed graph leaves behind adds up. Sixty nodes fill no list, so any growth is a leak.
