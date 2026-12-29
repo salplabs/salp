@@ -26,6 +26,7 @@ function compatible(a: EntityDraw, b: EntityDraw) {
   )
     return false
   for (let i = 0; i < a.images.length; i++) if (a.images[i] !== b.images[i]) return false
+  if (a.params === b.params) return true
   for (let i = 0; i < 56; i++) if (a.params[i] !== b.params[i]) return false
   return true
 }

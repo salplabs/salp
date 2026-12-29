@@ -5,6 +5,9 @@ import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/ent
 import { RigidMesh } from './rig'
 
 type Draw = EntityDraw & {
+  ownParams: Float32Array<ArrayBuffer>
+  material: EntityTextureMaterial
+  world: Matrix4
   textures: Texture[]
   images: EntityImage[]
   order: number
@@ -27,17 +30,27 @@ export class EntityDrawList {
   waterline?: number
   paintedTexels?: number
   private refreshPose = false
-  collect(root: Object3D, camera: Camera | Float32Array, refreshPose = false) {
+  private ordered = true
+  private auxiliary?: (obj: Object3D) => void
+  collect(
+    root: Object3D,
+    camera: Camera | Float32Array,
+    refreshPose = false,
+    auxiliary?: (obj: Object3D) => void
+  ) {
+    this.auxiliary = auxiliary
+    this.ordered = true
     this.refreshPose = refreshPose
     this.count = 0
     if (camera instanceof Float32Array) this.vp.fromArray(camera)
     else this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     root.traverseVisible(this.visit)
     this.draws.length = this.count
-    if (this.count > 1) this.draws.sort(compare)
+    if (!this.ordered) this.draws.sort(compare)
     return this.draws
   }
   private readonly visit = (obj: Object3D) => {
+    this.auxiliary?.(obj)
     if (!(obj instanceof RigidMesh) || !obj.isMesh) return
     const geometry = obj.geometry,
       index = geometry.index
@@ -80,7 +93,7 @@ export class EntityDrawList {
     }
     entry.mesh.poseVersion = obj.rig.version
     entry.mesh.stateVersion = obj.rig.stateVersion
-    this.clip.multiplyMatrices(this.vp, obj.matrixWorld)
+
     const materials = obj.material
     if (Array.isArray(materials)) {
       for (const group of geometry.groups) {
@@ -103,9 +116,14 @@ export class EntityDrawList {
     const both = blend && material.side === DoubleSide && !material.forceSinglePass
     // Blended double-sided geometry draws its back faces first.
     for (let side = both ? 1 : 0; side >= 0; side--) {
+      const previous = this.draws[this.count - 1]
+      const own = this.draws[this.count]?.ownParams ?? new Float32Array(56)
       const draw = (this.draws[this.count++] ??= {
+        ownParams: own,
+        material,
+        world: obj.matrixWorld,
         mesh,
-        params: new Float32Array(56),
+        params: own,
         images: [],
         textures: [],
         first,
@@ -123,20 +141,29 @@ export class EntityDrawList {
       draw.cull = both || material.side !== DoubleSide
       draw.mirrored = side ? !mirrored : mirrored
       draw.order = obj.renderOrder
-      draw.depth = this.clip.elements[14]!
-      const p = draw.params
-      this.clip.toArray(p, 0)
-      obj.matrixWorld.toArray(p, 16)
-      p.set(material.params, 32)
-      if (this.waterline !== undefined) {
-        p[52] = p[52]! | 512
-        p[39] = this.waterline
+      draw.material = material
+      draw.world = obj.matrixWorld
+      if (previous && previous.material === material && sameWorld(previous.world, draw.world)) {
+        draw.params = previous.params
+        draw.depth = previous.depth
+      } else {
+        this.clip.multiplyMatrices(this.vp, obj.matrixWorld)
+        draw.depth = this.clip.elements[14]!
+        const p = (draw.params = own)
+        this.clip.toArray(p, 0)
+        obj.matrixWorld.toArray(p, 16)
+        p.set(material.params, 32)
+        if (this.waterline !== undefined) {
+          p[52] = p[52]! | 512
+          p[39] = this.waterline
+        }
+        if (this.paintedTexels !== undefined) {
+          p[52] = p[52]! | 256
+        }
+        p[54] = entityTime
+        p[55] = this.paintedTexels ?? 0
       }
-      if (this.paintedTexels !== undefined) {
-        p[52] = p[52]! | 256
-      }
-      p[54] = entityTime
-      p[55] = this.paintedTexels ?? 0
+      if (previous && compare(previous, draw) > 0) this.ordered = false
       draw.images.length = material.textures.length
       if (this.editable) draw.textures.length = draw.images.length
       for (let i = 0; i < draw.images.length; i++) {
@@ -146,4 +173,9 @@ export class EntityDrawList {
       }
     }
   }
+}
+
+function sameWorld(a: Matrix4, b: Matrix4) {
+  for (let i = 0; i < 16; i++) if (a.elements[i] !== b.elements[i]) return false
+  return true
 }

@@ -529,8 +529,10 @@ export class ModelEditorViewport {
     this.stepCameraTween(now)
     if (checkShouldTick && this.model.shouldTick) this.model.tick(elapsedSeconds)
     const { particleRuntime, entityParticleRuntime } = this.model.animator
+    // Emitters read attachment transforms, but their billboard streams have
+    // no scene nodes. One world pass serves both simulation and drawing.
+    this.scene.updateMatrixWorld(true)
     if (particleRuntime || entityParticleRuntime) {
-      this.scene.updateMatrixWorld(true)
       if (particleRuntime) this.updateParticles(particleRuntime, elapsedSeconds, checkShouldTick)
       if (entityParticleRuntime && entityParticleRuntime !== particleRuntime)
         this.updateParticles(
@@ -539,9 +541,6 @@ export class ModelEditorViewport {
           checkShouldTick && !this.model.isRewound
         )
     }
-    // One explicit world-matrix pass per frame; the renderer's own automatic
-    // pass is disabled because it would walk the whole scene graph again.
-    this.scene.updateMatrixWorld(true)
     this.editMarkers?.sync(this.scene)
     this.updatePivotMarker()
     this.resizeHandles?.updateScale(this.camera)

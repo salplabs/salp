@@ -108,13 +108,22 @@ export class RigPose {
       if (frame === this.frame) return
       this.frame = frame
     }
-    this.meshInverse.copy(this.root.matrixWorld).invert()
+    const root = this.root.matrixWorld
+    let identity = true
+    for (let i = 0; i < 16; i++)
+      if (root.elements[i] !== +(i % 5 === 0)) {
+        identity = false
+        break
+      }
+    if (!identity) this.meshInverse.copy(root).invert()
     const data = this.matrices
     const scratch = this.scratch
-    const elems = scratch.elements
     let changed = false
     for (let bone = 0; bone < this.boneCount; bone++) {
-      scratch.multiplyMatrices(this.meshInverse, this.bones[bone]!.matrixWorld)
+      const world = this.bones[bone]!.matrixWorld
+      const elems = identity
+        ? world.elements
+        : scratch.multiplyMatrices(this.meshInverse, world).elements
       if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) changed = true
     }
     if (changed) {

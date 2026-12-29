@@ -299,8 +299,9 @@ export class ViewportRenderer {
     this.vp
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       .toArray(this.matrix)
-    this.guides.collect(scene)
-    const source = this.models.collect(scene, camera)
+    this.guides.begin()
+    const source = this.models.collect(scene, camera, false, this.guides.visit)
+    this.guides.end()
     const draws = this.batches.collect(source)
     let replaced = false,
       meshCount = 0,
@@ -385,7 +386,7 @@ export class GuideList {
   private readonly active = new Map<Helper, ReturnType<typeof prepare>>()
   private count = 0
   private changed = false
-  private readonly visit = (obj: Object3D) => {
+  readonly visit = (obj: Object3D) => {
     if (obj instanceof RigidMesh) {
       obj.rig.update(this.frame)
       if (obj.isMesh) return
@@ -408,10 +409,16 @@ export class GuideList {
   }
   private frame = 0
   collect(scene: Object3D) {
+    this.begin()
+    scene.traverseVisible(this.visit)
+    this.end()
+  }
+  begin() {
     this.count = 0
     this.changed = false
     this.frame = ++frameId
-    scene.traverseVisible(this.visit)
+  }
+  end() {
     if (this.count !== this.helpers.length) {
       this.helpers.length = this.count
       this.changed = true
