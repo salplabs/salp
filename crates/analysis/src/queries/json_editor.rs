@@ -200,7 +200,6 @@ fn schema_context_for(
     catalog_input: BedrockCatalogInput,
     workspace: Option<ProjectWorkspaceInput>,
     file: SourceFile,
-    _version: i32,
 ) -> BedrockValidationContext {
     match workspace {
         Some(workspace) => validation_context(db, catalog_input, workspace, file).cloned_context(),
@@ -224,7 +223,6 @@ pub fn json_editor_model(
     catalog_input: BedrockCatalogInput,
     workspace: Option<ProjectWorkspaceInput>,
     file: SourceFile,
-    version: i32,
     pointer: String,
     options: JsonEditorModelOptions,
 ) -> JsonEditorModelView {
@@ -241,7 +239,7 @@ pub fn json_editor_model(
         .cloned();
     let root = document.as_deref().and_then(salp_json::JsonDocument::root);
     let file_type = super::project::file_definition(db, workspace, file).map(str::to_owned);
-    let schema_context = schema_context_for(db, catalog_input, workspace, file, version);
+    let schema_context = schema_context_for(db, catalog_input, workspace, file);
     let json_path = pointer_path(&pointer, root);
     let checkpoint = || salsa::Database::unwind_if_revision_cancelled(db);
     let schema = file_type.as_deref().and_then(|definition| {
@@ -311,7 +309,6 @@ pub fn schema_reference_places(
     catalog_input: BedrockCatalogInput,
     workspace: Option<ProjectWorkspaceInput>,
     file: SourceFile,
-    version: i32,
     pointer: &str,
     (kind, key): (&str, &str),
 ) -> Vec<salp_editor_types::SchemaReferencePlace> {
@@ -320,7 +317,7 @@ pub fn schema_reference_places(
         .strict()
         .cloned();
     let root = document.as_deref().and_then(salp_json::JsonDocument::root);
-    let context = schema_context_for(db, catalog_input, workspace, file, version);
+    let context = schema_context_for(db, catalog_input, workspace, file);
     super::project::file_definition(db, workspace, file)
         .and_then(|definition| catalog.resolve_schema(definition, Some(&context)).ok())
         .and_then(|schema| {
@@ -340,7 +337,6 @@ pub fn json_schema_diagnostics(
     catalog_input: BedrockCatalogInput,
     workspace: Option<ProjectWorkspaceInput>,
     file: SourceFile,
-    version: i32,
 ) -> Box<[JsonSchemaDiagnosticEntry]> {
     let _ = catalog_input.preview(db);
     let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
@@ -351,7 +347,7 @@ pub fn json_schema_diagnostics(
     let Some(definition) = super::project::file_definition(db, workspace, file) else {
         return Box::new([]);
     };
-    let schema_context = schema_context_for(db, catalog_input, workspace, file, version);
+    let schema_context = schema_context_for(db, catalog_input, workspace, file);
     match catalog
         .resolve_schema(definition, Some(&schema_context))
         .and_then(|schema| schema.validate(value))

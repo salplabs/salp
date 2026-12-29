@@ -101,7 +101,7 @@ impl Analysis {
         key: &str,
     ) -> Vec<SchemaReferencePlace> {
         let context = JobContext::new(self, Some(uri), false);
-        let (Some(document), Some(file), Some(catalog)) = (
+        let (Some(_), Some(file), Some(catalog)) = (
             self.document_info(uri),
             self.source_file(uri),
             context.catalog,
@@ -113,7 +113,6 @@ impl Analysis {
             catalog,
             context.workspace,
             file,
-            document.version,
             pointer,
             (kind, key),
         )

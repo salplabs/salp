@@ -159,7 +159,7 @@ impl JsonEditorModelJob {
             .checkout()
             .ok_or(JsonEditorModelError::Cancelled)?;
         let model = match (self.file, &self.source, context.catalog) {
-            (Some(file), Some((version, _)), Some(catalog)) => {
+            (Some(file), Some(_), Some(catalog)) => {
                 let pointer = self.pointers[self.models.len()].clone();
                 salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
                     json_editor_model(
@@ -167,7 +167,6 @@ impl JsonEditorModelJob {
                         catalog,
                         context.workspace,
                         file,
-                        *version,
                         pointer,
                         self.options,
                     )
@@ -376,6 +375,26 @@ mod tests {
         assert!(!value.types.is_empty());
         assert!(!first.truncated);
         assert!(first.valid);
+    }
+    #[test]
+    fn a_new_version_with_the_same_text_computes_nothing_again() {
+        let mut analysis = analysis();
+        let models = |analysis: &Analysis| {
+            let pointers = vec!["/minecraft:entity/components".into()];
+            run(analysis
+                .prepare_json_editor_models(URI, pointers, false, true)
+                .unwrap())
+            .into_models()
+            .pop()
+            .flatten()
+            .unwrap()
+        };
+        let first = models(&analysis);
+        analysis.open_document(URI.into(), "json".into(), 2, SOURCE.into(), true);
+        assert!(Arc::ptr_eq(&first, &models(&analysis)));
+        let other = SOURCE.replace("minecraft:health", "minecraft:nothing");
+        analysis.open_document(URI.into(), "json".into(), 3, other.into(), true);
+        assert!(!Arc::ptr_eq(&first, &models(&analysis)));
     }
     #[test]
     fn admission_rejects_unbounded_pointer_lists_and_strings() {
