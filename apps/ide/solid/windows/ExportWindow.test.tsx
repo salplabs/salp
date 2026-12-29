@@ -3,7 +3,7 @@ import { screen } from '@testing-library/dom'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { ExportWindow } from './ExportWindow'
-import type { ExportCommands, ExportModel, ExportSnapshot } from './exportContracts'
+import type { ExportDependencies } from '../runtime/serviceContracts'
 
 const channels = (name: string | null) => ({
   mcaddon: name,
@@ -12,9 +12,11 @@ const channels = (name: string | null) => ({
   mctemplate: name
 })
 
-function model(snapshot: Partial<ExportSnapshot> = {}) {
-  const commands = { close: vi.fn(), export: vi.fn() } satisfies ExportCommands
-  const value: ExportSnapshot = {
+type Dialog = ExportDependencies['exportDialog']
+
+function dialog(values: Partial<Dialog> = {}) {
+  const run = vi.fn()
+  const dialog: Dialog = {
     open: true,
     busy: false,
     error: null,
@@ -22,22 +24,19 @@ function model(snapshot: Partial<ExportSnapshot> = {}) {
     worlds: [{ name: 'Test world', path: 'worlds/test', location: 'project' }],
     worldDiscovery: 'ready',
     channels: { release: channels(null), development: channels('dev') },
-    ...snapshot
+    run,
+    ...values
   }
-  const exportModel: ExportModel = {
-    state: value,
-    commands
-  }
-  return { exportModel, commands }
+  return { dialog, run }
 }
 
 it('exports every pack by default and a selection once packs are left out', async () => {
-  const { exportModel, commands } = model()
-  render(() => <ExportWindow model={exportModel} />)
+  const { dialog: exporting, run } = dialog()
+  render(() => <ExportWindow dialog={exporting} />)
   flush()
   const form = (await screen.findByRole('checkbox', { name: 'Behavior pack' })).closest('form')!
   fireEvent.submit(form)
-  expect(commands.export).toHaveBeenLastCalledWith({
+  expect(run).toHaveBeenLastCalledWith({
     format: 'mcaddon',
     packs: ['behaviorPack', 'resourcePack'],
     development: false
@@ -49,7 +48,7 @@ it('exports every pack by default and a selection once packs are left out', asyn
   })
   flush()
   fireEvent.submit(form)
-  expect(commands.export).toHaveBeenLastCalledWith({
+  expect(run).toHaveBeenLastCalledWith({
     format: 'mcaddon',
     packs: ['resourcePack'],
     channel: 'beta',
@@ -58,19 +57,19 @@ it('exports every pack by default and a selection once packs are left out', asyn
   fireEvent.click(screen.getByRole('checkbox', { name: 'Resource pack' }))
   flush()
   fireEvent.submit(form)
-  expect(commands.export).toHaveBeenCalledTimes(2)
+  expect(run).toHaveBeenCalledTimes(2)
   expect(screen.getByText('Select at least one pack.')).toBeTruthy()
 })
 
 it('overrides a profile pack selection when both packs are checked for .mcpack', async () => {
-  const { exportModel, commands } = model()
-  render(() => <ExportWindow model={exportModel} />)
+  const { dialog: exporting, run } = dialog()
+  render(() => <ExportWindow dialog={exporting} />)
   flush()
   const format = await screen.findByText('.mcpack')
   fireEvent.click(format)
   flush()
   fireEvent.submit(format.closest('form')!)
-  expect(commands.export).toHaveBeenCalledExactlyOnceWith({
+  expect(run).toHaveBeenCalledExactlyOnceWith({
     format: 'mcpack',
     packs: ['behaviorPack', 'resourcePack'],
     development: false
@@ -78,8 +77,8 @@ it('overrides a profile pack selection when both packs are checked for .mcpack',
 })
 
 it('rejects an invalid channel before exporting', async () => {
-  const { exportModel, commands } = model()
-  render(() => <ExportWindow model={exportModel} />)
+  const { dialog: exporting, run } = dialog()
+  render(() => <ExportWindow dialog={exporting} />)
   flush()
   const channel = (await screen.findByRole('textbox', {
     name: 'Export channel'
@@ -87,12 +86,12 @@ it('rejects an invalid channel before exporting', async () => {
   fireEvent.input(channel, { target: { value: 'Not Valid' } })
   flush()
   fireEvent.submit(channel.form!)
-  expect(commands.export).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
 })
 
 it('says where each source gets its versions, and that a channel replaces the manifests', async () => {
-  const { exportModel } = model()
-  render(() => <ExportWindow model={exportModel} />)
+  const { dialog: exporting } = dialog()
+  render(() => <ExportWindow dialog={exporting} />)
   flush()
   const channel = (await screen.findByRole('textbox', {
     name: 'Export channel'
@@ -104,10 +103,10 @@ it('says where each source gets its versions, and that a channel replaces the ma
 })
 
 it('describes the channel of the chosen format', async () => {
-  const { exportModel } = model({
+  const { dialog: exporting } = dialog({
     channels: { release: { ...channels(null), mcpack: 'beta' }, development: channels('dev') }
   })
-  render(() => <ExportWindow model={exportModel} />)
+  render(() => <ExportWindow dialog={exporting} />)
   flush()
   const channel = (await screen.findByRole('textbox', {
     name: 'Export channel'

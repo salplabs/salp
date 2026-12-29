@@ -1,12 +1,13 @@
-import type { CommandResultList, MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salpland/ui'
 import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
-import type { NotificationServices } from '../notifications/contracts'
+import type { Notifications } from './notifications'
 import type { AgentServices } from '../agent/contracts'
-import type { WorkspaceNoticeAction, WorkspaceNoticesSnapshot } from '../notices/contracts'
+import type { Notices } from './notices'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
-import type { NativeWindowServices } from '../windows/contracts'
+import type { Windows } from '../windows/contracts'
+import type { CommandBar } from './commandBar'
 import type { Output } from './output'
 import type { Panels } from './panels'
 import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
@@ -32,20 +33,6 @@ export type WorkbenchPanelTab = {
 }
 
 export type WorkbenchCommandBarItem = CommandBarPaletteItem
-export type WorkbenchCommandBarSnapshot = {
-  open: boolean
-  mode: 'commands' | 'quickOpen'
-  query: string
-  scope: 'files' | 'symbols' | 'workspaceSymbols' | 'features' | 'commands'
-  loading: boolean
-  error?: string | null
-  hasProject: boolean
-  items: CommandResultList<WorkbenchCommandBarItem>
-  fileSource?: 'all' | 'project' | 'vanilla'
-  featureTypes?: { kind: string; label: string; icon: string; selected: boolean }[]
-  /** How a project file looks. Reactive, so only the rows that read it follow a change. */
-  fileIcon(path: string): { icon: string; color?: string }
-}
 
 export type WorkbenchProject = {
   id: string
@@ -90,7 +77,7 @@ export type WorkbenchState = {
     collapsed: boolean
     mobileViewport: boolean
   }
-  commandBar: WorkbenchCommandBarSnapshot
+  commandBar: CommandBar
   sidebar: SidebarHost | null
   workflows: WorkflowRequest[]
   explorer: ExplorerSnapshot | null
@@ -142,11 +129,10 @@ export type WorkbenchState = {
   canLeaveWorld: boolean
   /** Display keys of a chord's first stroke while its second is awaited. */
   pendingChord: string[] | null
-  notices: WorkspaceNoticesSnapshot | null
+  notices: Notices | null
 }
 
 export type WorkbenchCommands = ExplorerCommands & {
-  runNoticeAction(action: WorkspaceNoticeAction): void
   resolveWorkflow(id: number, choice: WorkflowChoice): void
   runAction(id: string): void
   selectNavigation(id: string): void
@@ -154,12 +140,6 @@ export type WorkbenchCommands = ExplorerCommands & {
   openFolder(): void
   showLibrary(): void
   openSettings(): void
-  setCommandFileSource(source: 'all' | 'project' | 'vanilla'): void
-  setCommandFeatureType(kind: string | null, selected: boolean): void
-  setCommandQuery(query: string): void
-  setCommandOpen(open: boolean): void
-  selectCommandItem(id: string): void
-  commandBarAfterClose(): void
   openCommandPalette(mode?: 'commands' | 'quickOpen'): void
   toggleColorMode(): void
   runBuild(): void
@@ -193,16 +173,16 @@ export type WorkbenchHost = {
   readonly state: WorkbenchState
   commands: WorkbenchCommands
   getEditorServices?(): EditorWorkspaceServices | null
-  getWindowServices?(): NativeWindowServices | null
-  getNotificationServices?(): NotificationServices | null
+  getWindows?(): Windows | null
+  getNotifications?(): Notifications | null
   getAgentServices?(): AgentServices | null
   getUiExtensions?(): UiExtensionHost | null
 }
 
 export type WorkbenchSessionServices = {
-  notifications?: NotificationServices
+  notifications?: Notifications
   agent?: AgentServices
-  windows?: NativeWindowServices
+  windows?: Windows
   editor?: EditorWorkspaceServices
 }
 

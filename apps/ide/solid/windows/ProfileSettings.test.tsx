@@ -24,20 +24,16 @@ function setup(
   preview: ProfileSummary | null = null,
   profiles: readonly ProfileSummary[] = [...BUILT_IN_PROFILES, beta]
 ) {
-  const commands = {
+  const edits = {
     save: vi.fn(async () => null),
     preview: vi.fn(async () => preview),
     remove: vi.fn(async () => null)
   }
   const view = render(() => (
-    <ProfileSettings
-      profiles={profiles}
-      packs={['behaviorPack', 'resourcePack']}
-      commands={commands}
-    />
+    <ProfileSettings profiles={profiles} packs={['behaviorPack', 'resourcePack']} edits={edits} />
   ))
   click(view.getByRole('button', { name: 'Edit profile beta' }))
-  return { view, commands }
+  return { view, edits }
 }
 
 describe('ProfileSettings', () => {
@@ -78,23 +74,23 @@ describe('ProfileSettings', () => {
 
   it('overrides an inherited subset when selecting every pack', async () => {
     const child = { ...beta, extends: 'base', config: { extends: 'base' } }
-    const { view, commands } = setup(null, [parent, child])
+    const { view, edits } = setup(null, [parent, child])
     click(view.getByRole('checkbox', { name: 'Behavior pack' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       exports: [{ packs: ['behaviorPack', 'resourcePack'] }]
     })
   })
 
   it('allows clearing the label for just one export', async () => {
     const child = { ...beta, config: { label: 'beta', export: { label: 'custom' } } }
-    const { view, commands } = setup(null, [child])
+    const { view, edits } = setup(null, [child])
     fireEvent.input(view.getByLabelText('Export 1 pack label'), { target: { value: '' } })
     flush()
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       label: 'beta',
       exports: [{ label: '' }]
     })
@@ -102,17 +98,17 @@ describe('ProfileSettings', () => {
 
   it('can inherit an export label again after opting out', async () => {
     const child = { ...beta, config: { label: 'beta', export: { label: '' } } }
-    const { view, commands } = setup(null, [child])
+    const { view, edits } = setup(null, [child])
     click(view.getByRole('button', { name: 'Inherit export 1 pack label' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({ exports: [{ label: null }] })
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({ exports: [{ label: null }] })
   })
 
   it('prevents new edits while the submitted draft is saving', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     let finish!: () => void
-    commands.save.mockImplementationOnce(
+    edits.save.mockImplementationOnce(
       () =>
         new Promise<null>(resolve => {
           finish = () => resolve(null)
@@ -131,12 +127,12 @@ describe('ProfileSettings', () => {
       extends: 'base',
       config: { extends: 'base', export: { channel: 'beta' } }
     }
-    const { view, commands } = setup(null, [parent, child])
+    const { view, edits } = setup(null, [parent, child])
     click(view.getByRole('button', { name: 'Add export' }))
     click(view.getByRole('button', { name: 'Remove export 2' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    const draft = commands.save.mock.calls[0]![0]
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    const draft = edits.save.mock.calls[0]![0]
     expect(draft.exportList).toBeFalsy()
     expect(draft.exports).toMatchObject([{ channel: 'beta', format: null, packs: null }])
   })
@@ -149,14 +145,14 @@ describe('ProfileSettings', () => {
       extends: 'base',
       config: { extends: 'base', export: { channel: 'beta', packs: ['resourcePack'] } }
     }
-    const { view, commands } = setup(null, [base, child])
+    const { view, edits } = setup(null, [base, child])
     click(view.getByRole('button', { name: 'Add export' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       exports: [{ format: 'mcworld', channel: 'beta' }, { format: 'mcpack' }]
     })
-    const draft = commands.save.mock.calls[0]![0]
+    const draft = edits.save.mock.calls[0]![0]
     const config = { salp: { profiles: { base: base.config, beta: child.config } } }
     const saved = JSON.parse(writeProfile(JSON.stringify(config), config, draft, 'beta')).salp
       .profiles.beta
@@ -171,17 +167,12 @@ describe('ProfileSettings', () => {
       extends: 'base',
       config: { extends: 'base', export: { world: 'worlds/test' } }
     }
-    const { view, commands } = setup(null, [parent, child])
+    const { view, edits } = setup(null, [parent, child])
     click(view.getByRole('button', { name: 'Add export' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
     const config = { salp: { profiles: { base: parent.config, beta: child.config } } }
-    const saved = writeProfile(
-      JSON.stringify(config),
-      config,
-      commands.save.mock.calls[0]![0],
-      'beta'
-    )
+    const saved = writeProfile(JSON.stringify(config), config, edits.save.mock.calls[0]![0], 'beta')
     expect(JSON.parse(saved).salp.profiles.beta.export[0].world).toBe('worlds/test')
   })
 
@@ -193,17 +184,17 @@ describe('ProfileSettings', () => {
       extends: 'base',
       config: { extends: 'base', export: { channel: 'beta' } }
     }
-    const { view, commands } = setup(null, [base, child])
+    const { view, edits } = setup(null, [base, child])
     click(view.getByRole('button', { name: 'Add export' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       exports: [{ ...world, channel: 'beta' }, { format: 'mcpack' }]
     })
   })
 
   it('shows inherited settings and saves only what the profile sets', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     // Release has no channel, so its packs keep the manifests' UUIDs and versions.
     expect((view.getByRole('textbox', { name: 'Export channel' }) as HTMLInputElement).value).toBe(
       ''
@@ -216,8 +207,8 @@ describe('ProfileSettings', () => {
     )
     click(view.getByRole('button', { name: 'Inherit strict' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save).toHaveBeenCalledWith(
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'beta',
         extends: 'release',
@@ -230,7 +221,7 @@ describe('ProfileSettings', () => {
   })
 
   it('builds name templates from buttons and shows the names they make', async () => {
-    const { view, commands } = setup({
+    const { view, edits } = setup({
       ...beta,
       packFolders: [
         { pack: 'BP', folder: 'same' },
@@ -249,7 +240,7 @@ describe('ProfileSettings', () => {
     ).toBe('[pack]_[profile]')
     expect(await view.findByText('demo-beta.mcaddon')).toBeTruthy()
     expect(view.getByText(/Two packs get the same name/)).toBeTruthy()
-    expect(commands.preview).toHaveBeenLastCalledWith(
+    expect(edits.preview).toHaveBeenLastCalledWith(
       expect.objectContaining({ packFolder: '[pack]_[profile]' }),
       'beta'
     )
@@ -261,18 +252,18 @@ describe('ProfileSettings', () => {
   })
 
   it('takes over inherited exports when one is changed', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     click(view.getByRole('checkbox', { name: 'Resource pack' }))
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       channel: null,
       exports: [{ format: 'mcaddon', channel: null, packs: ['behaviorPack'] }]
     })
   })
 
   it('edits the channel and label once, for every export', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     fireEvent.input(view.getByRole('textbox', { name: 'Pack label' }), {
       target: { value: 'beta' }
     })
@@ -281,12 +272,12 @@ describe('ProfileSettings', () => {
       'beta'
     )
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({ label: 'beta', exports: null })
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({ label: 'beta', exports: null })
   })
 
   it('turns an inherited channel off when it is cleared', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     click(view.getByRole('button', { name: 'Cancel' }))
     click(view.getByRole('button', { name: 'Edit profile dev' }))
     const channel = view.getByRole('textbox', { name: 'Export channel' }) as HTMLInputElement
@@ -296,12 +287,12 @@ describe('ProfileSettings', () => {
     flush()
     expect([channel.value, exported.value]).toEqual(['', ''])
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({ channel: false, exports: null })
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({ channel: false, exports: null })
   })
 
   it('turns the channel off for one export, and inherits it again', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     click(view.getByRole('button', { name: 'Cancel' }))
     click(view.getByRole('button', { name: 'Edit profile dev' }))
     const channel = view.getByLabelText('Export 1 export channel') as HTMLInputElement
@@ -315,22 +306,22 @@ describe('ProfileSettings', () => {
     fireEvent.input(channel, { target: { value: '' } })
     flush()
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       channel: null,
       exports: [{ channel: false }]
     })
   })
 
   it('toggles destinations in place, keeping the folders', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     click(view.getByRole('checkbox', { name: 'Dedicated Server' }))
     click(view.getByRole('button', { name: 'Add folder' }))
     fireEvent.input(view.getByLabelText('Folder in the project'), { target: { value: 'dist' } })
     flush()
     click(view.getByRole('button', { name: 'Save to config.json' }))
-    await waitFor(() => expect(commands.save).toHaveBeenCalledOnce())
-    expect(commands.save.mock.calls[0]![0]).toMatchObject({
+    await waitFor(() => expect(edits.save).toHaveBeenCalledOnce())
+    expect(edits.save.mock.calls[0]![0]).toMatchObject({
       targets: [
         { kind: 'perPack', folders: { behaviorPack: 'dist/bp' } },
         { kind: 'named', name: 'server' },
@@ -340,16 +331,16 @@ describe('ProfileSettings', () => {
   })
 
   it('asks before removing a profile', async () => {
-    const { view, commands } = setup()
+    const { view, edits } = setup()
     click(view.getByRole('button', { name: 'Cancel' }))
     click(view.getByRole('button', { name: 'Remove profile beta' }))
-    expect(commands.remove).not.toHaveBeenCalled()
+    expect(edits.remove).not.toHaveBeenCalled()
     click(await view.findByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(commands.remove).toHaveBeenCalledWith('beta'))
+    await waitFor(() => expect(edits.remove).toHaveBeenCalledWith('beta'))
   })
 
   it('keeps unsaved changes to a profile when another is removed', async () => {
-    const commands = {
+    const edits = {
       save: vi.fn(async () => null),
       preview: vi.fn(async () => null),
       remove: vi.fn(async () => null)
@@ -358,18 +349,18 @@ describe('ProfileSettings', () => {
       <ProfileSettings
         profiles={[...BUILT_IN_PROFILES, beta, { ...beta, name: 'dist' }]}
         packs={['behaviorPack']}
-        commands={commands}
+        edits={edits}
       />
     ))
     click(view.getByRole('button', { name: 'Edit profile beta' }))
     click(view.getByRole('button', { name: 'Inherit strict' }))
     click(view.getByRole('button', { name: 'Remove profile dist' }))
     click(await view.findByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(commands.remove).toHaveBeenCalledWith('dist'))
+    await waitFor(() => expect(edits.remove).toHaveBeenCalledWith('dist'))
     await waitFor(() => expect(view.queryByText('Remove the dist profile?')).toBeNull())
     click(view.getByRole('button', { name: 'Save to config.json' }))
     await waitFor(() =>
-      expect(commands.save).toHaveBeenCalledWith(expect.objectContaining({ strict: null }), 'beta')
+      expect(edits.save).toHaveBeenCalledWith(expect.objectContaining({ strict: null }), 'beta')
     )
   })
 

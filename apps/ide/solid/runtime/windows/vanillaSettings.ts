@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from '@solidjs/signals'
+import { createEffect, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { vanillaPacks, type VanillaPacks } from '~/shared/vanillaPacks'
 import {
   removeStorage,
@@ -7,7 +7,8 @@ import {
 } from '@salpland/ide-runtime/browser'
 import type { StorageArea, StorageEntry, VanillaRelease } from '@salpland/ide-runtime/protocol'
 import { forgetVanillaCatalogs } from '~/shared/vanillaSource'
-import type { SettingsCommands, VanillaSettingsSnapshot } from '../../windows/contracts'
+
+export type VanillaSettings = ReturnType<typeof createVanillaSettings>
 
 export type VanillaSettingsSource = {
   /** Device storage and, given a native project root, the project's `salp/.local/`;
@@ -29,7 +30,7 @@ const message = (cause: unknown) => (cause instanceof Error ? cause.message : St
  * state; this owns only the release list for the version field and the
  * storage listing (installed vanilla releases are storage entries too).
  */
-export function useVanillaSettings(
+export function createVanillaSettings(
   source: VanillaSettingsSource = defaultSource,
   packs: Pick<
     VanillaPacks,
@@ -38,15 +39,25 @@ export function useVanillaSettings(
   /** The open project's native root, whose `salp/.local/` entries are listed too. */
   rootPath: () => string | undefined = () => undefined
 ) {
-  let accepted: Omit<VanillaSettingsSnapshot, 'packs'> = {
-    releases: { loading: false, error: null, entries: [] },
-    storage: { loaded: false, loading: false, entries: [], error: null, removing: [] }
-  }
-  const [state, publish] = createSignal(accepted)
-  const update = (patch: Partial<typeof accepted>) => {
-    accepted = { ...accepted, ...patch }
-    publish(accepted)
-  }
+  const [releases, setReleases] = createSignal({
+    loading: false,
+    error: null as string | null,
+    entries: [] as VanillaRelease[]
+  })
+  const [storage, setStorage] = createSignal({
+    loaded: false,
+    loading: false,
+    entries: [] as StorageEntry[],
+    error: null as string | null,
+    removing: [] as string[],
+    /** The open project's `salp/.local/` was listed (native projects only). */
+    projectListed: false
+  })
+  type Storage = ReturnType<typeof storage>
+  const updateStorage = (patch: Partial<Storage>) =>
+    void setStorage(storage => ({ ...storage, ...patch }))
+  let loadingReleases = false
+  const removing = new Set<string>()
   let active = true
   let storageRequest = 0
   /** The project root the listed project entries belong to. */
@@ -58,16 +69,16 @@ export function useVanillaSettings(
   })
 
   async function loadReleases() {
-    if (!active || accepted.releases.loading) return
-    update({ releases: { loading: true, error: null, entries: accepted.releases.entries } })
+    if (!active || loadingReleases) return
+    loadingReleases = true
+    setReleases(({ entries }) => ({ loading: true, error: null, entries }))
     try {
       const entries = await source.releases()
-      if (active) update({ releases: { loading: false, error: null, entries } })
+      if (active) setReleases({ loading: false, error: null, entries })
     } catch (cause) {
-      if (active)
-        update({
-          releases: { loading: false, error: message(cause), entries: accepted.releases.entries }
-        })
+      if (active) setReleases(({ entries }) => ({ loading: false, error: message(cause), entries }))
+    } finally {
+      loadingReleases = false
     }
   }
 
@@ -75,51 +86,39 @@ export function useVanillaSettings(
     if (!active) return
     const request = ++storageRequest
     listedAreas = areas
-    update({ storage: { ...accepted.storage, loading: true, error: null } })
+    updateStorage({ loading: true, error: null })
     try {
       const root = rootPath()
       const entries = await source.storage(root, areas)
-      if (active && request === storageRequest) {
-        listedRoot = root
-        update({
-          storage: {
-            ...accepted.storage,
-            loaded: true,
-            loading: false,
-            entries: entries.map(entry => ({ ...entry })),
-            projectListed: root !== undefined && areas === undefined,
-            error: null
-          }
-        })
-      }
+      if (!active || request !== storageRequest) return
+      listedRoot = root
+      updateStorage({
+        loaded: true,
+        loading: false,
+        entries,
+        projectListed: root !== undefined && areas === undefined
+      })
     } catch (cause) {
       if (active && request === storageRequest)
-        update({
-          storage: { ...accepted.storage, loaded: true, loading: false, error: message(cause) }
-        })
+        updateStorage({ loaded: true, loading: false, error: message(cause) })
     }
   }
 
   async function removeStorageEntry(id: string) {
-    const entry = accepted.storage.entries.find(entry => entry.id === id && !entry.inUse)
-    if (!active || accepted.storage.removing.includes(id) || !entry) return
-    update({
-      storage: { ...accepted.storage, removing: [...accepted.storage.removing, id], error: null }
-    })
-    const finish = (patch: Partial<VanillaSettingsSnapshot['storage']>) => {
-      if (active)
-        update({
-          storage: {
-            ...accepted.storage,
-            ...patch,
-            removing: accepted.storage.removing.filter(entry => entry !== id)
-          }
-        })
-    }
+    const entry = untrack(storage).entries.find(entry => entry.id === id && !entry.inUse)
+    if (!active || removing.has(id) || !entry) return
+    removing.add(id)
+    updateStorage({ removing: [...removing], error: null })
     try {
       // The root the entry was listed for, not a project opened since.
       await source.remove(id, entry.scope === 'project' ? listedRoot : undefined)
-      finish({ entries: accepted.storage.entries.filter(entry => entry.id !== id) })
+      removing.delete(id)
+      if (!active) return
+      setStorage(storage => ({
+        ...storage,
+        removing: [...removing],
+        entries: storage.entries.filter(entry => entry.id !== id)
+      }))
       if (entry.area === 'vanilla') {
         forgetVanillaCatalogs()
         // The removed download may have been the settings' release.
@@ -127,7 +126,8 @@ export function useVanillaSettings(
       }
       void loadStorage(listedAreas)
     } catch (cause) {
-      finish({ error: message(cause) })
+      removing.delete(id)
+      if (active) updateStorage({ removing: [...removing], error: message(cause) })
     }
   }
 
@@ -135,32 +135,21 @@ export function useVanillaSettings(
   createEffect(
     () => packs.state().status,
     status => {
-      if (status.kind === 'installed' && accepted.storage.loaded) void loadStorage(listedAreas)
+      if (status.kind === 'installed' && untrack(storage).loaded) void loadStorage(listedAreas)
     },
     { defer: true }
   )
 
-  const commands: SettingsCommands['vanilla'] = {
-    loadReleases: () => {
-      void loadReleases()
-    },
-    loadStorage: areas => {
+  return {
+    packs,
+    releases,
+    storage,
+    loadReleases,
+    /** Every area, or only `areas` (the Vanilla Packs page sizes only its own). */
+    loadStorage(areas?: StorageArea[]) {
       void packs.ensure()
-      void loadStorage(areas)
+      return loadStorage(areas)
     },
-    removeStorage: id => {
-      void removeStorageEntry(id)
-    },
-    request: () => {
-      void packs.request()
-    },
-    refresh: () => {
-      void packs.refresh()
-    }
+    removeStorage: removeStorageEntry
   }
-  const snapshot = (): VanillaSettingsSnapshot => ({
-    ...state(),
-    packs: { state: packs.state(), canDownload: packs.canDownload() }
-  })
-  return { snapshot, commands }
 }

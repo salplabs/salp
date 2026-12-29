@@ -1,5 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import type { UiExtensionHost } from '@salpland/ide-extension-api'
+import type { CommandBar } from './commandBar'
 import type {
   WorkbenchCommands,
   WorkbenchHostController,
@@ -8,6 +9,29 @@ import type {
 } from './hostContracts'
 
 export type * from './hostContracts'
+
+/** The title bar shows its search field before a session can search. */
+const NO_ITEMS = { length: 0, at: () => undefined, entry: () => undefined }
+const IDLE_COMMAND_BAR: CommandBar = {
+  open: () => false,
+  mode: () => 'commands',
+  query: () => '',
+  scope: () => 'commands',
+  loading: () => false,
+  error: () => null,
+  hasProject: () => false,
+  items: () => NO_ITEMS,
+  fileSource: () => 'project',
+  featureTypes: () => [],
+  fileIcon: () => ({ icon: 'i-lucide-file' }),
+  show() {},
+  close() {},
+  setQuery() {},
+  setFileSource() {},
+  setFeatureType() {},
+  select() {},
+  afterClose() {}
+}
 
 /** What the shell shows before there is a session. */
 export function initialWorkbenchState(): WorkbenchState {
@@ -43,16 +67,7 @@ export function initialWorkbenchState(): WorkbenchState {
     panels: null,
     outputContent: null,
     editor: null,
-    commandBar: {
-      open: false,
-      mode: 'commands',
-      query: '',
-      scope: 'commands',
-      loading: false,
-      hasProject: false,
-      items: [],
-      fileIcon: () => ({ icon: 'i-lucide-file' })
-    },
+    commandBar: IDLE_COMMAND_BAR,
     menus: [],
     library: { visible: true, loading: true, error: null },
     output: { open: false, activeTab: null, tabs: [], size: 208, maximized: false },
@@ -133,11 +148,10 @@ export function createWorkbenchHost(): WorkbenchHostController {
       uiExtensions = runtime
     },
     getEditorServices: () => activeServices.editor ?? null,
-    getWindowServices: () => activeServices.windows ?? null,
+    getWindows: () => activeServices.windows ?? null,
     getAgentServices: () => activeServices.agent ?? null,
-    getNotificationServices: () => activeServices.notifications ?? null,
+    getNotifications: () => activeServices.notifications ?? null,
     commands: {
-      runNoticeAction: action => call('runNoticeAction', action),
       resolveWorkflow: (id, choice) => call('resolveWorkflow', id, choice),
       setExplorerFilter: (...args) => call('setExplorerFilter', ...args),
       openExplorerEntry: (...args) => call('openExplorerEntry', ...args),
@@ -193,12 +207,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
       openFolder: () => call('openFolder'),
       showLibrary: () => call('showLibrary'),
       openSettings: () => call('openSettings'),
-      setCommandQuery: query => call('setCommandQuery', query),
-      setCommandOpen: open => call('setCommandOpen', open),
-      setCommandFileSource: source => call('setCommandFileSource', source),
-      setCommandFeatureType: (kind, selected) => call('setCommandFeatureType', kind, selected),
-      selectCommandItem: id => call('selectCommandItem', id),
-      commandBarAfterClose: () => call('commandBarAfterClose'),
       openCommandPalette: mode => call('openCommandPalette', mode),
       toggleColorMode: () => call('toggleColorMode'),
       runBuild: () => call('runBuild'),

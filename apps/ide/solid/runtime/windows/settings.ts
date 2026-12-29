@@ -1,8 +1,6 @@
-import { live } from '../live'
 import { createMemo, createEffect, createSignal } from '@solidjs/signals'
 import { setJsoncPath } from '@salpland/json-source'
 import { CHORD_SEPARATOR } from '@salpland/ui'
-import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
 import { editorPanelLayoutCache } from '~/workbench/panels/editorPanelLayoutCache'
 
 import {
@@ -45,14 +43,7 @@ import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import type { SettingsDependencies } from '../serviceContracts'
 import { minecraftInstall } from '~/composables/useMinecraftSync'
 import type { useColorMode } from '~/composables/useColorMode'
-import type {
-  KeybindDraft,
-  ServerSettingsState,
-  SettingsCommands,
-  SettingsField,
-  SettingsSnapshot
-} from '../../windows/contracts'
-import { windowModel } from './model'
+import type { EditorDefaultRow, KeybindDraft, SettingsField } from '../../windows/contracts'
 import {
   BUILT_IN_PROFILES,
   findProfile,
@@ -77,10 +68,8 @@ const MACHINE_ROWS = [
     label: 'Minecraft Preview'
   }
 ] as const
-import type { ReloadPolicy } from '@salpland/protocol'
-import { useVanillaSettings } from './vanillaSettings'
+import { createVanillaSettings } from './vanillaSettings'
 import { nativeUpdater } from '~/composables/useNativeUpdate'
-import { WEB_APP_VERSION } from '~/utils/appInfo'
 
 /** The open project's `salp.format.indent`, kept in its `config.json` rather than preferences. */
 const PROJECT_INDENT = 'project.indent'
@@ -100,7 +89,10 @@ const SERVER_SECTION = {
   groups: []
 }
 
-export function useNativeSettings(
+export type Settings = ReturnType<typeof createSettings>
+
+/** What the settings window shows and does. */
+export function createSettings(
   page: SettingsDependencies,
   colorMode: ReturnType<typeof useColorMode>
 ) {
@@ -175,39 +167,13 @@ export function useNativeSettings(
     const index = sections.findIndex(candidate => candidate.id === id)
     return [...sections.slice(0, index + 1), section, ...sections.slice(index + 1)]
   }
-  const sections = () => {
+  const sections = createMemo(() => {
     let result = IDE_SETTINGS_SECTIONS
     if (desktop()) result = insertAfter(result, 'keybinds', UPDATES_SETTINGS_SECTION)
     if (server.available) result = insertAfter(result, 'worlds', SERVER_SECTION)
     return result
-  }
-  const serverState: ServerSettingsState = live({
-    status: () => server.status,
-    settings: () => server.settings,
-    versions: () => server.versions,
-    pending: () => server.pending,
-    error: () => server.error,
-    pin: () => {
-      const profile = library.workspace.buildProfile()
-      const pin = serverPin(findProfile(shell.buildProfiles(), profile))
-      return pin ? { profile, ...pin } : null
-    }
   })
-  const updatesOf = (updater: NonNullable<ReturnType<typeof nativeUpdater>>) =>
-    live({
-      currentVersion: WEB_APP_VERSION,
-      channel: () => preferences.updateChannel(),
-      phase: () => updater.state().phase,
-      checking: () => updater.state().checking,
-      update: () => updater.state().update,
-      progress: () => updater.state().progress,
-      error: () => updater.state().error
-    })
-  const updates = createMemo(() => {
-    const updater = nativeUpdater()
-    return desktop() && updater ? updatesOf(updater) : undefined
-  })
-  const vanilla = useVanillaSettings(undefined, undefined, () => {
+  const vanilla = createVanillaSettings(undefined, undefined, () => {
     const opened = library.workspace.project()
     return opened?.origin === 'native' ? opened.locationKey : undefined
   })
@@ -215,8 +181,8 @@ export function useNativeSettings(
     () => shell.settingsOpen && shell.settingsSection?.split('#')[0] === 'vanilla',
     open => {
       if (open) {
-        vanilla.commands.loadReleases()
-        vanilla.commands.loadStorage(['vanilla'])
+        vanilla.loadReleases()
+        vanilla.loadStorage(['vanilla'])
       }
     }
   )
@@ -224,40 +190,47 @@ export function useNativeSettings(
   // The rows of a list stay the same objects, so a change never takes the focus from a control.
   const editorRows = createMemo(() => {
     const openers = contributions.listFileOpeners()
-    return EDITOR_FILE_CATEGORIES.map(entry =>
-      live({
-        id: entry.id,
-        label: entry.label,
-        icon: entry.icon,
-        value: () =>
-          selectedEditor(entry, preferences.editorWorkflow(), editorDefaults.overrides()),
-        options: editorChoices(entry, openers)
-      })
-    ).filter(row => row.options.length > 1)
+    return EDITOR_FILE_CATEGORIES.map((entry): EditorDefaultRow => ({
+      id: entry.id,
+      label: entry.label,
+      icon: entry.icon,
+      get value() {
+        return selectedEditor(entry, preferences.editorWorkflow(), editorDefaults.overrides())
+      },
+      options: editorChoices(entry, openers)
+    })).filter(row => row.options.length > 1)
   })
   const minecraft = shell.minecraftSync
   /** This computer's Minecraft and Preview rows, kept in `machine_v1.json` rather than preferences. */
-  const machineField = ({ id, edition, label, setting }: (typeof MACHINE_ROWS)[number]) => {
+  const machineField = ({
+    id,
+    edition,
+    label,
+    setting
+  }: (typeof MACHINE_ROWS)[number]): SettingsField => {
     const current = () => minecraft?.settings()?.[setting] ?? { kind: 'auto' as const }
     const found = () => minecraftInstall(edition, minecraft?.installs() ?? [])
     const override = () => {
       const install = found()
       return install?.launcher === 'environment' ? install.comMojang : null
     }
-    return live({
+    return {
       id,
       section: 'worlds',
       group: 'minecraft',
-      kind: 'select' as const,
+      kind: 'select',
       label,
-      description: () =>
-        override()
+      get description() {
+        return override()
           ? `SALP_COM_MOJANG_PATH sends builds to ${override()}. Your selection applies when the variable is unset.`
-          : `Where this computer puts development builds for ${label}. Automatic uses the install Salp finds; Off builds into the project’s target/packs folder.`,
+          : `Where this computer puts development builds for ${label}. Automatic uses the install Salp finds; Off builds into the project’s target/packs folder.`
+      },
       keywords: 'com.mojang development_behavior_packs target folder build into machine',
-      value: () => current().kind,
+      get value() {
+        return current().kind
+      },
       default: 'auto',
-      options: () => {
+      get options() {
         const chosen = current()
         return [
           {
@@ -282,25 +255,27 @@ export function useNativeSettings(
           }
         ]
       }
-    })
+    }
   }
   const machineFields = MACHINE_ROWS.map(machineField)
-  const indentError = createSignal<string | null>(null)
-  const indentField = live({
+  const [indentError, setIndentError] = createSignal<string | null>(null)
+  const indentField: SettingsField = {
     id: PROJECT_INDENT,
     section: 'editor',
     group: 'formatting',
-    kind: 'select' as const,
+    kind: 'select',
     label: 'Indent with',
     description:
       'For this project, in the editor and salp fmt. Saved as salp.format.indent in config.json. With tabs, everyone can choose how wide they look.',
     keywords: 'tabs spaces indentation tab size accessibility format fmt',
-    value: () => {
+    get value() {
       const spaces = shell.indentSpaces()
       return spaces === null ? 'tab' : String(spaces)
     },
-    error: () => indentError[0]() ?? undefined,
-    options: () => {
+    get error() {
+      return indentError() ?? undefined
+    },
+    get options() {
       const spaces = shell.indentSpaces()
       const widths = [...new Set([2, 4, ...(spaces === null ? [] : [spaces])])].sort(
         (a, b) => a - b
@@ -313,21 +288,20 @@ export function useNativeSettings(
         }))
       ]
     }
-  })
+  }
   /** The profiles to pick from here: a browser's Build downloads what they export. */
   const profileChoices = (profiles: readonly ProfileSummary[], current: string) =>
     offeredProfiles(profiles, !desktop(), current).map(profile => ({
       name: profile.name,
       description: profileDescription(profile, !desktop())
     }))
-  const installing = () => vanilla.snapshot().packs.state.install.kind === 'running'
+  const installing = () => vanilla.packs.state().install.kind === 'running'
   const vanillaVersions = () => {
-    const { releases, storage } = vanilla.snapshot()
     const edition = preferences.vanillaEdition()
     const versions = new Set<string>()
-    for (const entry of releases.entries)
+    for (const entry of vanilla.releases().entries)
       if (entry.edition === edition && entry.version) versions.add(entry.version)
-    for (const entry of storage.entries)
+    for (const entry of vanilla.storage().entries)
       if (entry.area === 'vanilla' && entry.edition === edition && entry.version)
         versions.add(entry.version)
     if (preferences.vanillaVersion()) versions.add(preferences.vanillaVersion())
@@ -365,7 +339,6 @@ export function useNativeSettings(
     ...(desktop() && minecraft?.available() ? machineFields : []),
     ...(shell.hasProject ? [indentField] : [])
   ])
-  const sectionList = createMemo(sections)
   const buildProfiles = createMemo(
     () => profileChoices(shell.buildProfiles(), library.workspace.buildProfile()),
     { lazy: true }
@@ -374,64 +347,14 @@ export function useNativeSettings(
     { id: EDITOR_KEYBINDS, label: 'Text Editor' },
     ...features.map(feature => ({ id: `${feature.id}-keybinds`, label: feature.label }))
   ]
-  const state: SettingsSnapshot = live({
-    open: () => shell.settingsOpen,
-    hasProject: () => shell.hasProject,
-    colorMode: () => colorMode.preference,
-    buildProfile: () => library.workspace.buildProfile(),
-    buildProfiles,
-    profiles: () => shell.buildProfiles(),
-    buildDownloads: () => !desktop(),
-    packs: () => shell.packIds(),
-    sections: sectionList,
-    categories: IDE_SETTINGS_CATEGORIES,
-    featureKeybinds,
-    initialSection: () => shell.settingsSection,
-    reloadPolicy: () => page.liveReload.status()?.policy ?? null,
-    reloadError: () => page.liveReload.error(),
-    server: () => (server.available ? serverState : null),
-    vanilla: () => vanilla.snapshot(),
-    updates,
-    editorDefaults: editorRows,
-    workflowPending: () => !editorDefaults.onboarded(),
-    fields,
-    themes: () => shell.extensions.themeOptions(),
-    globalThemes: () => shell.extensions.globalThemes[0](),
-    workspaceThemes: () => shell.extensions.workspaceThemes[0]()
-  })
-  const serverCommands: SettingsCommands['server'] = {
-    updateSettings: settings => {
-      if (server.available) server.updateSettings(settings)
-    },
-    loadVersions: edition => {
-      if (server.available) server.loadVersions(edition)
-    },
-    openLocalNetworkSettings: () => server.openLocalNetworkSettings(),
-    manageWorlds: () => {
-      if (!server.available) return
-      shell.settingsOpen = false
-      shell.settingsSection = null
-      server.manageWorlds()
-    }
-  }
-  const updateCommands: SettingsCommands['updates'] = {
-    check: () => void nativeUpdater()?.check(preferences.updateChannel()),
-    download: () => void nativeUpdater()?.download(),
-    installVersion: version => void nativeUpdater()?.installVersion(version),
-    openReleases: () =>
-      void openDocumentationUrl('https://github.com/salpland/salp/releases').catch(cause =>
-        console.error('[salp] Could not open releases.', cause)
-      ),
-    restart: () => void nativeUpdater()?.restart()
-  }
-  function preference(id: string, value: unknown) {
+  function change(id: string, value: unknown) {
     if (id === PROJECT_INDENT) {
       const indent = value === 'tab' ? undefined : Number(value)
       void configEdit(() =>
         shell.editProjectConfig(source =>
           setJsoncPath(source, ['salp', 'format', 'indent'], indent)
         )
-      ).then(error => indentError[1](error))
+      ).then(error => setIndentError(error))
       return
     }
     const row = MACHINE_ROWS.find(candidate => candidate.id === id)
@@ -448,15 +371,70 @@ export function useNativeSettings(
     const key = id as PreferenceId
     updatePreference(key, value as never)
   }
-  return windowModel(state, {
-    updates: updateCommands,
+  return {
+    open: () => shell.settingsOpen,
+    /** Page to show when the window opens. */
+    initialSection: () => shell.settingsSection,
     close: () => {
       shell.settingsOpen = false
       shell.settingsSection = null
     },
+    /** Pages in navigation order; `categories` group them in the sidebar. */
+    sections,
+    categories: IDE_SETTINGS_CATEGORIES,
+    /** Per-feature keybinding pages, loaded on demand. */
+    featureKeybinds,
+    fields,
+    change,
+    reset(id: string) {
+      if (MACHINE_ROWS.some(row => row.id === id)) change(id, 'auto')
+      else if (id in IDE_PREFERENCES) change(id, IDE_PREFERENCES[id as PreferenceId].default)
+    },
+    hasProject: () => shell.hasProject,
+    themes: shell.extensions.themeOptions,
+    globalThemes: shell.extensions.globalThemes[0],
+    workspaceThemes: shell.extensions.workspaceThemes[0],
+    setTheme: shell.extensions.setTheme,
+    colorMode: () => colorMode.preference,
+    setColorMode(value: string) {
+      if (['system', 'light', 'dark'].includes(value)) colorMode.preference = value
+    },
+    buildProfile: library.workspace.buildProfile,
+    buildProfiles,
+    setBuildProfile: (name: string) => {
+      // A failed switch is reported by the workspace error.
+      shell.selectProfile(name).catch(() => {})
+    },
+    /** Every profile in full, for the profile editor. */
+    profiles: shell.buildProfiles,
+    /** Whether Build downloads an export instead of building into a target. */
+    buildDownloads: () => !desktop(),
+    /** The open project's pack ids. */
+    packs: shell.packIds,
+    /** What builds of the open project reload; null where they can't. */
+    reloadPolicy: () => page.liveReload.status()?.policy ?? null,
+    /** Why the reload policy couldn't be saved or live reload couldn't start. */
+    reloadError: page.liveReload.error,
+    setReloadPolicy: page.liveReload.setPolicy,
+    /** Null when this host cannot run one. */
+    server: () => (server.available ? server : null),
+    /** The current profile's `server` section, which overrides the server's settings at start. */
+    serverPin: () => {
+      const profile = library.workspace.buildProfile()
+      const pin = serverPin(findProfile(shell.buildProfiles(), profile))
+      return pin ? { profile, ...pin } : null
+    },
+    vanilla,
+    /** The desktop updater; absent in the browser. */
+    updater: () => (desktop() ? nativeUpdater() : undefined),
+    updateChannel: preferences.updateChannel,
+    /** Default editor per Minecraft file type under the current workflow. */
+    editorDefaults: editorRows,
+    /** The first-run workflow choice is still outstanding. */
+    workflowPending: () => !editorDefaults.onboarded(),
     clearEditorPanelCache: () => editorPanelLayoutCache().clear(),
-    preference,
-    editorDefault(categoryId: string, editor: string) {
+    /** Sets one file type's editor; leaves a preset for Custom while keeping the other rows. */
+    setEditorDefault(categoryId: string, editor: string) {
       const workflow = preferences.editorWorkflow()
       // Leaving a preset keeps what it chose for every other file type.
       const base =
@@ -468,6 +446,7 @@ export function useNativeSettings(
       editorDefaults.replace({ ...base, [categoryId]: editor })
       if (workflow !== 'custom') updatePreference('editorWorkflow', 'custom')
     },
+    /** First-run workflow choice; Custom continues in Settings. */
     chooseWorkflow(workflow: string) {
       if (!['artist', 'balanced', 'coder', 'custom'].includes(workflow)) return
       updatePreference('editorWorkflow', workflow as EditorWorkflow)
@@ -477,19 +456,8 @@ export function useNativeSettings(
         shell.settingsOpen = true
       }
     },
-    resetPreference(id: string) {
-      if (MACHINE_ROWS.some(row => row.id === id)) preference(id, 'auto')
-      else if (id in IDE_PREFERENCES) preference(id, IDE_PREFERENCES[id as PreferenceId].default)
-    },
-    colorMode(value: string) {
-      if (['system', 'light', 'dark'].includes(value)) colorMode.preference = value
-    },
-    buildProfile: (name: string) => {
-      // A failed switch is reported by the workspace error.
-      shell.selectProfile(name).catch(() => {})
-    },
-    reloadPolicy: (policy: ReloadPolicy) => page.liveReload.setPolicy(policy),
-    profiles: {
+    profileEdits: {
+      /** Save `draft`, which was named `previous`; resolves to the error, or null. */
       save: (draft: ProfileDraft, previous: string | null) =>
         configEdit(async () => {
           await shell.editProjectConfig((source, config) =>
@@ -504,6 +472,7 @@ export function useNativeSettings(
           )
             await shell.selectProfile(name)
         }),
+      /** The profile `draft` would make of the saved `config.json`; null while it can't. */
       preview: async (draft: ProfileDraft, previous: string | null) => {
         try {
           const profiles = await shell.previewProjectConfig((source, config) =>
@@ -515,87 +484,93 @@ export function useNativeSettings(
           return null
         }
       },
+      /** Remove a profile from `config.json`; built-in ones return to their defaults. */
       remove: (name: string) =>
         configEdit(async () => {
           // The open project falls back to the default if it built with it.
           await shell.editProjectConfig(source => removeProfile(source, name))
         })
     },
-    theme: (scope: 'global' | 'workspace', mode: 'light' | 'dark', key: string | null) =>
-      shell.extensions.setTheme(scope, mode, key),
-    async loadKeybindPage(id: string) {
-      const mac = isMacPlatform()
-      if (id === EDITOR_KEYBINDS) {
-        return {
-          title: 'Text Editor keybindings',
-          actions: configurableEditorCommands.map(command => ({
-            id: command.id,
-            label: command.label,
-            category: 'Text Editor',
-            shortcuts: activeEditorKeybinds(command).map(bind => displayKeybindParts(bind, mac)),
-            modified: hasKeybindOverride(command.id)
-          }))
+    keybinds: {
+      async load(id: string) {
+        const mac = isMacPlatform()
+        if (id === EDITOR_KEYBINDS) {
+          return {
+            title: 'Text Editor keybindings',
+            actions: configurableEditorCommands.map(command => ({
+              id: command.id,
+              label: command.label,
+              category: 'Text Editor',
+              shortcuts: activeEditorKeybinds(command).map(bind => displayKeybindParts(bind, mac)),
+              modified: hasKeybindOverride(command.id)
+            }))
+          }
         }
-      }
-      const feature = features.find(item => `${item.id}-keybinds` === id)
-      if (feature) await contributions.loadFeature(feature.id)
-      const actions = feature
-        ? definitions()
-            .filter(entry => entry.category === feature.category)
-            .map(entry => all().get(entry.id) ?? entry)
-        : registered().filter(entry => !localCategories().has(entry.category ?? ''))
-      return {
-        title: feature ? `${feature.label} keybindings` : 'Keybindings',
-        actions: actions.map(entry => action(entry, mac))
-      }
-    },
-    draftKeybind(event: KeyboardEvent, id?: string, first?: KeybindStroke): KeybindDraft {
-      const mac = isMacPlatform()
-      if (mac ? event.ctrlKey : event.metaKey) {
+        const feature = features.find(item => `${item.id}-keybinds` === id)
+        if (feature) await contributions.loadFeature(feature.id)
+        const actions = feature
+          ? definitions()
+              .filter(entry => entry.category === feature.category)
+              .map(entry => all().get(entry.id) ?? entry)
+          : registered().filter(entry => !localCategories().has(entry.category ?? ''))
         return {
-          keys: [
-            ...(first ? [...displayKeybindParts(first, mac), CHORD_SEPARATOR] : []),
-            mac ? '⌃' : 'Win',
-            ...heldModifierParts(event, mac)
-          ],
-          complete: false,
-          bind: first,
-          conflicts: [],
-          problem: mac
-            ? 'Control shortcuts are not supported; use ⌘ instead.'
-            : 'Windows key shortcuts are not supported.'
+          title: feature ? `${feature.label} keybindings` : 'Keybindings',
+          actions: actions.map(entry => action(entry, mac))
         }
+      },
+      /**
+       * Previews what a key event would record for `id`; keyups only update the held modifiers.
+       * With `first`, a stroke completes a chord that starts with it.
+       */
+      draft(event: KeyboardEvent, id?: string, first?: KeybindStroke): KeybindDraft {
+        const mac = isMacPlatform()
+        if (mac ? event.ctrlKey : event.metaKey) {
+          return {
+            keys: [
+              ...(first ? [...displayKeybindParts(first, mac), CHORD_SEPARATOR] : []),
+              mac ? '⌃' : 'Win',
+              ...heldModifierParts(event, mac)
+            ],
+            complete: false,
+            bind: first,
+            conflicts: [],
+            problem: mac
+              ? 'Control shortcuts are not supported; use ⌘ instead.'
+              : 'Windows key shortcuts are not supported.'
+          }
+        }
+        const draft = recordKeybind(event, first, mac)
+        return {
+          ...draft,
+          conflicts: draft.complete && draft.bind ? conflicts(draft.bind, id) : []
+        }
+      },
+      /** Saves a draft's shortcut, replacing shortcut `index` or adding one. */
+      capture(id: string, bind: ActionKeybind, index?: number) {
+        const owner = keybindsOf(id)
+        if (!owner) return false
+        const next = [...owner.current]
+        if (index !== undefined && index < next.length) next[index] = bind
+        else next.push(bind)
+        setKeybindOverride(owner.storageId, next)
+        return true
+      },
+      /** Removes one shortcut; removing the last leaves the action unbound. */
+      remove(id: string, index: number) {
+        const owner = keybindsOf(id)
+        if (owner)
+          setKeybindOverride(
+            owner.storageId,
+            owner.current.filter((_, position) => position !== index)
+          )
+      },
+      /** Restores the default shortcuts. */
+      reset(id: string) {
+        const owner = keybindsOf(id)
+        if (owner) setKeybindOverride(owner.storageId, null)
       }
-      const draft = recordKeybind(event, first, mac)
-      return {
-        ...draft,
-        conflicts: draft.complete && draft.bind ? conflicts(draft.bind, id) : []
-      }
-    },
-    capture(id: string, bind: ActionKeybind, index?: number) {
-      const owner = keybindsOf(id)
-      if (!owner) return false
-      const next = [...owner.current]
-      if (index !== undefined && index < next.length) next[index] = bind
-      else next.push(bind)
-      setKeybindOverride(owner.storageId, next)
-      return true
-    },
-    removeKeybind(id: string, index: number) {
-      const owner = keybindsOf(id)
-      if (owner)
-        setKeybindOverride(
-          owner.storageId,
-          owner.current.filter((_, position) => position !== index)
-        )
-    },
-    server: serverCommands,
-    vanilla: vanilla.commands,
-    resetKeybind(id: string) {
-      const owner = keybindsOf(id)
-      if (owner) setKeybindOverride(owner.storageId, null)
     }
-  })
+  }
 }
 
 async function configEdit(run: () => Promise<void>): Promise<string | null> {

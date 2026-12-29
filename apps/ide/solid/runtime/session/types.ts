@@ -1,12 +1,12 @@
 import type { Accessor } from '@solidjs/signals'
-import type { NotificationServices } from '../../notifications/contracts'
+import type { Notifications } from '../notifications'
 import type { AgentServices } from '../../agent/contracts'
-import type { useWorkbenchNotices } from '../noticeBridge'
-import type { NativeWindowServices } from '../../windows/contracts'
+import type { Notices } from '../notices'
+import type { Windows } from '../../windows/contracts'
 
 import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import type { useColorMode } from '~/composables/useColorMode'
-import type { useWorkbenchCommandBar } from '../commandBarBridge'
+import type { CommandBar } from '../commandBar'
 import type { useWorkbenchExplorer } from '../explorerBridge'
 import type { useWorkbenchWorkflows } from '../workflowBridge'
 import type { Panels } from '../panels'
@@ -17,13 +17,13 @@ import type { SidebarPaneId } from '~/utils/sidebarPanes'
 
 type WorkbenchPage = ReturnType<typeof useIdeIndexPage>
 export type SessionContext = {
-  notices: ReturnType<typeof useWorkbenchNotices>
-  notifications: NotificationServices
+  notices: Notices
+  notifications: Notifications
   agent: AgentServices
-  windows: NativeWindowServices
+  windows: Windows
   page: WorkbenchPage
   host: WorkbenchHostController
-  commandBridge: ReturnType<typeof useWorkbenchCommandBar>
+  commandBar: CommandBar
   explorerBridge: ReturnType<typeof useWorkbenchExplorer>
   workflows: ReturnType<typeof useWorkbenchWorkflows>
   panels: Panels

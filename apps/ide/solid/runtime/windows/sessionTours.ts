@@ -5,10 +5,10 @@ import { compactKeybind, resolveKeybind } from '~/utils/actions'
 import { editorDefaultsStore } from '~/utils/editorDefaults'
 import { browserStorage } from '~/utils/persistentStorage'
 import type { WorkbenchHost } from '../host'
-import { tourOs, useGuidedTours } from './tours'
+import { tourOs, createGuidedTours } from './tours'
 
 /** Connects the guided tours to the open session: what it knows about this machine and its commands. */
-export function useSessionGuidedTours(options: {
+export function createSessionTours(options: {
   page: ReturnType<typeof useIdeIndexPage>
   host: Pick<WorkbenchHost, 'commands'>
 }) {
@@ -47,7 +47,7 @@ export function useSessionGuidedTours(options: {
     serverNote: serverNote(),
     buildShortcut: buildShortcut()
   }))
-  return useGuidedTours({
+  return createGuidedTours({
     active: () => page.shell.guidedTour,
     setActive: value => {
       page.shell.guidedTour = value

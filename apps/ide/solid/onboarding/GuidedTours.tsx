@@ -2,7 +2,7 @@ import { createMemo, For, Match, Switch } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { GuidedTour, type GuidedTourStep } from '@salpland/ui'
 import { guidedTour, type TourBlock, type TourStepSpec } from '~/shared/guidedTours'
-import type { GuidedToursModel } from '../windows/contracts'
+import type { GuidedTours as Tours } from '../runtime/windows/tours'
 
 type Run = { text: string; kind: 'plain' | 'strong' | 'code' }
 
@@ -61,7 +61,7 @@ function Block(props: { block: TourBlock }): JSX.Element {
   )
 }
 
-function stepView(spec: TourStepSpec, model: GuidedToursModel): GuidedTourStep {
+function stepView(spec: TourStepSpec, tours: Tours): GuidedTourStep {
   return {
     id: spec.id,
     title: spec.title,
@@ -78,32 +78,31 @@ function stepView(spec: TourStepSpec, model: GuidedToursModel): GuidedTourStep {
       icon: action.icon,
       variant: action.primary ? 'primary' : 'secondary',
       then: action.then,
-      onSelect: () => model.commands.run(action.command)
+      onSelect: () => tours.run(action.command)
     }))
   }
 }
 
 /** The tour the session has on screen, rendered from the shared tour catalog. */
-export function GuidedTours(props: { model: GuidedToursModel }) {
-  const state = () => props.model.state
+export function GuidedTours(props: { tours: Tours }) {
   const definition = createMemo(() => {
-    const id = state().tour?.id
+    const id = props.tours.tour()?.id
     return id ? guidedTour(id) : undefined
   })
   const steps = createMemo(
     () =>
       definition()
-        ?.steps(state().environment)
-        .map(spec => stepView(spec, props.model)) ?? []
+        ?.steps(props.tours.environment())
+        .map(spec => stepView(spec, props.tours)) ?? []
   )
   return (
     <GuidedTour
       open={!!definition() && steps().length > 0}
       label={definition()?.title ?? 'Guided tour'}
       steps={steps()}
-      step={state().tour?.step ?? 0}
-      onStepChange={step => props.model.commands.setStep(step)}
-      onClose={() => props.model.commands.close()}
+      step={props.tours.tour()?.step ?? 0}
+      onStepChange={step => props.tours.setStep(step)}
+      onClose={() => props.tours.close()}
       doneLabel="Finish"
     />
   )

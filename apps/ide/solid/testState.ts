@@ -27,6 +27,23 @@ export function testState<S extends object>(initial: S) {
 }
 
 /**
+ * A fake model in tests: `actions` are its functions, and everything else is an accessor of the
+ * current `values`. Those named in `stores` are values themselves, as a store is.
+ */
+export function testModel<M extends object>(
+  values: () => object,
+  actions: { [K in keyof M]?: unknown } = {},
+  stores: readonly (keyof M)[] = []
+) {
+  return new Proxy(actions, {
+    get: (own, key) =>
+      stores.includes(key as keyof M)
+        ? Reflect.get(values(), key)
+        : (Reflect.get(own, key) ?? (() => Reflect.get(values(), key)))
+  }) as unknown as M
+}
+
+/**
  * Follows each value of a `state` on its own, as components do. Gives a function that runs a change
  * and names the values it reached, so a test can say that nothing else updated:
  *

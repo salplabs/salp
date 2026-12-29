@@ -24,7 +24,7 @@ import { useIdeSidebarHost } from './useIdeSidebarHost'
 import { createSearch } from '../../solid/runtime/panels/search'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createToastQueue } from './useToast'
-import { useNativeNotifications } from '../../solid/runtime/notificationBridge'
+import { createNotifications } from '../../solid/runtime/notifications'
 
 vi.mock('@salpland/ide-runtime/browser', () => ({
   requestDocumentSymbols: vi.fn(async () => []),
@@ -259,7 +259,7 @@ describe('saved-content project export', () => {
     toast.add.mockImplementation(queue.add)
     toast.remove = queue.remove
     vi.stubGlobal('MouseEvent', class extends Event {})
-    const bridge = f.scope.run(() => useNativeNotifications(queue, vi.fn()))!
+    const bridge = f.scope.run(() => createNotifications(queue, vi.fn()))!
     try {
       await f.commands.exportPackAction('mcaddon')
       await whenSettled()
@@ -268,8 +268,8 @@ describe('saved-content project export', () => {
       vi.useFakeTimers()
       vi.advanceTimersByTime(6000)
       expect(queue.snapshot().some(notice => notice.id === result.id)).toBe(true)
-      bridge.commands.action(result.id, '0:Download again')
-      bridge.commands.action(result.id, '0:Download again')
+      bridge.action(result.id, '0:Download again')
+      bridge.action(result.id, '0:Download again')
       expect(downloadBytes).toHaveBeenCalledTimes(3)
       expect(exportProject).toHaveBeenCalledOnce()
       expect(queue.snapshot().some(notice => notice.id === result.id)).toBe(true)
