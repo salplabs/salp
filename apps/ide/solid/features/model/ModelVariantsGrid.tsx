@@ -62,7 +62,7 @@ export function ModelVariantsGrid(props: {
     <div
       role="dialog"
       aria-label="Variants"
-      class="absolute inset-2 z-30 flex flex-col overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)]/95 shadow-lg backdrop-blur-md"
+      class="absolute inset-2 z-30 flex flex-col overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)]/97 shadow-lg"
     >
       <PanelHeading
         icon="layout-grid"

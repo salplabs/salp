@@ -37,6 +37,7 @@ type Context = {
   emitterGizmo: Group<Object3DEventMap> | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   attachmentGroup: Group<Object3DEventMap> | null
+  requestFrame: () => void
 }
 /** Shared particle preview camera algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewCamera(bindings: Context) {
@@ -89,6 +90,7 @@ export function createParticlePreviewCamera(bindings: Context) {
       bindings.camera.right = (halfHeight * width) / height
     }
     bindings.camera.updateProjectionMatrix()
+    bindings.requestFrame()
   }
 
   function setProjection(value: 'perspective' | 'orthographic') {
@@ -129,6 +131,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     bindings.controls.object = bindings.camera
     bindings.camera.updateProjectionMatrix()
     bindings.runtime()?.setCamera(bindings.camera)
+    bindings.requestFrame()
   }
 
   function setCameraView(view: PreviewCameraView) {
@@ -202,6 +205,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     bindings.camera.lookAt(center)
     bindings.camera.updateProjectionMatrix()
     bindings.controls.update()
+    bindings.requestFrame()
   }
 
   function toggleProjection() {
@@ -217,6 +221,7 @@ export function createParticlePreviewCamera(bindings: Context) {
   function syncEmitterGizmo() {
     disposeParticleGuides(bindings.emitterGizmo)
     bindings.emitterGizmo = null
+    bindings.requestFrame()
     const guides = bindings.props.guides
     if (
       !bindings.threeModule ||

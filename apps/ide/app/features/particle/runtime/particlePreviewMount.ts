@@ -73,14 +73,14 @@ type Context = {
   replay: () => void
   /** Runs after each simulated frame, before it is drawn. */
   onFrame: (scene: Scene, seconds: number) => void
+  /** Tells what the runtime holds now, which changes without a signal. */
+  publishFrame: (active: ParticleRuntime | null) => void
   pendingAssetChanges: Map<string, AssetChange>
   onAssetChange: (change: AssetChange) => Promise<void>
-  lastFrame: number
   cameraQuaternion: StudioCell<[number, number, number, number]>
-  frameCount: number
-  fpsWindowStart: number
-  fps: StudioCell<number>
-  rafId: number
+  /** Draws a frame and says whether the next one looks different without anyone asking. */
+  drawFrame: ((now: number) => boolean) | null
+  requestFrame: () => void
   resizeObserver: ResizeObserver | null
   canvasHostRef: StudioCell<HTMLElement | null>
   resize: () => void
@@ -176,6 +176,7 @@ export function createParticlePreviewMount(bindings: Context) {
         }
         bindings.controls = new controlsModule.OrbitControls(bindings.camera, canvas)
         bindings.controls.enableDamping = true
+        bindings.controls.addEventListener('change', bindings.requestFrame)
         if (restoreCamera) bindings.controls.target.set(...restoreCamera.target)
         else bindings.controls.target.set(0, 0, 0)
         bindings.camera.lookAt(bindings.controls.target)
@@ -266,7 +267,10 @@ export function createParticlePreviewMount(bindings: Context) {
       }
 
       let disposed = false
-      const loop = (now: number) => {
+      /** When the frame before was drawn, or 0 after a rest: no time passed for the effect then. */
+      let lastFrame = 0
+      let published = -Infinity
+      bindings.drawFrame = now => {
         if (
           disposed ||
           !bindings.runtimeSession.isCurrent(generation) ||
@@ -276,12 +280,10 @@ export function createParticlePreviewMount(bindings: Context) {
           !bindings.camera ||
           !bindings.controls
         )
-          return
-        const delta = bindings.lastFrame
-          ? Math.min(0.1, Math.max(0, (now - bindings.lastFrame) / 1000))
-          : 0
-        bindings.lastFrame = now
-        bindings.controls.update()
+          return false
+        const delta = lastFrame ? Math.min(0.1, Math.max(0, (now - lastFrame) / 1000)) : 0
+        // Damping lets the camera glide on after the pointer let go.
+        const gliding = bindings.controls.update()
         const quaternion = bindings.camera.quaternion.toArray() as [number, number, number, number]
         if (
           quaternion.some(
@@ -293,7 +295,6 @@ export function createParticlePreviewMount(bindings: Context) {
         runtime.setCamera(bindings.camera)
         runtime.advance(delta * bindings.previewSettings().playbackSpeed)
         const effect = [...runtime.effects][0]
-        bindings.previewTime[1](effect?.timeSeconds ?? 0)
         if (effect && bindings.playing[0]()) {
           // A one-shot effect starts over once its last particle is gone.
           const over =
@@ -309,18 +310,16 @@ export function createParticlePreviewMount(bindings: Context) {
           if (over && repeats && !effect.particles.length && !waiting) bindings.replay()
           else if (effect.finished && !waiting) bindings.playing[1](false)
         }
-        bindings.frameCount++
-        if (!bindings.fpsWindowStart) bindings.fpsWindowStart = now
-        if (now - bindings.fpsWindowStart >= 500) {
-          bindings.fps[1](
-            Math.round((bindings.frameCount * 1000) / (now - bindings.fpsWindowStart))
-          )
-          bindings.frameCount = 0
-          bindings.fpsWindowStart = now
-        }
         bindings.onFrame(bindings.scene, effect?.elapsedTimeSeconds ?? 0)
         bindings.renderer.render(bindings.scene, bindings.camera)
-        bindings.rafId = requestAnimationFrame(loop)
+        const moving = gliding || bindings.playing[0]()
+        // The readouts are text, which costs more to show than the frame and cannot be read faster.
+        if (!moving || now - published >= 100) {
+          published = now
+          bindings.publishFrame(runtime)
+        }
+        lastFrame = moving ? now : 0
+        return moving
       }
       const originalDispose = activeRuntime.dispose.bind(activeRuntime)
       activeRuntime.dispose = () => {
@@ -335,7 +334,8 @@ export function createParticlePreviewMount(bindings: Context) {
       }
       bindings.loading[1](false)
       bindings.status[1](bindings.previewStatus(instance.textureStatus, linkedTexturePath))
-      bindings.rafId = requestAnimationFrame(loop)
+      bindings.publishFrame(activeRuntime)
+      bindings.requestFrame()
     } catch (err) {
       if (!bindings.runtimeSession.isCurrent(generation)) return
       bindings.disposeRuntime()

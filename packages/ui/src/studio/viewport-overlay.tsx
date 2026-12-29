@@ -6,7 +6,7 @@ import { Toolbar, ToolbarTooltipPlacement } from '../toolbar'
 import { MorphToolbar, type MorphToolbarTool } from '../morph/toolbar'
 
 export const VIEWPORT_GLASS =
-  'pointer-events-auto border border-[var(--salp-border)]/60 bg-[var(--salp-surface)]/88 shadow-[0_4px_16px_-6px_rgb(0_0_0/0.35)] backdrop-blur-md'
+  'pointer-events-auto border border-[var(--salp-border)]/60 bg-[var(--salp-surface)]/94 shadow-[0_4px_16px_-6px_rgb(0_0_0/0.35)]'
 
 export type ViewportBarProps = {
   ariaLabel: string

@@ -1,13 +1,13 @@
-import { flush } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { createLifetime } from '~/runtime/owner'
 import { createParticleTransport } from './runtime/particleTransport'
 import { copyParticlePreviewSettings, DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
 
 it('scrubs a linked effect past the loop of the open file', async () => {
-  let elapsed = 0
+  const [elapsed, setElapsed] = createSignal(0)
   const seekParticle = vi.fn(async (time: number, clamp = true) => {
-    elapsed = clamp ? Math.min(2, time) : time
+    setElapsed(clamp ? Math.min(2, time) : time)
   })
   const lifetime = createLifetime(null)
   const transport = lifetime.run(() =>
@@ -27,29 +27,28 @@ it('scrubs a linked effect past the loop of the open file', async () => {
     getParticlePlaybackState: () => ({
       ready: true,
       playing: false,
-      elapsed,
-      time: elapsed % 2,
+      elapsed: elapsed(),
+      time: elapsed() % 2,
       duration: 2
     })
   } as never)
   flush()
   await transport.clock.seek(3)
   flush()
-  expect(elapsed).toBe(4)
+  expect(elapsed()).toBe(4)
   expect(transport.clock.at()).toBe(3)
   await transport.clock.seek(99)
   flush()
   expect(transport.clock.at()).toBe(4)
   // Once its first run is over, it follows the loop again.
-  elapsed = 7.5
-  transport.sync()
+  setElapsed(7.5)
   flush()
   expect(transport.clock.at()).toBe(0.5)
   lifetime.dispose()
 })
 
 it('publishes the viewer state after toggling playback and finishing a scrub', async () => {
-  let playing = true
+  const [playing, setPlaying] = createSignal(true)
   const reported: boolean[] = []
   const lifetime = createLifetime(null)
   const transport = lifetime.run(() =>
@@ -69,15 +68,21 @@ it('publishes the viewer state after toggling playback and finishing a scrub', a
   try {
     transport.preview[1]({
       toggleParticlePlayback: () => {
-        playing = !playing
+        setPlaying(value => !value)
       },
       pauseParticlePlayback: () => {
-        playing = false
+        setPlaying(false)
       },
       resumeParticlePlayback: () => {
-        playing = true
+        setPlaying(true)
       },
-      getParticlePlaybackState: () => ({ ready: true, playing, time: 0, elapsed: 0, duration: 2 })
+      getParticlePlaybackState: () => ({
+        ready: true,
+        playing: playing(),
+        time: 0,
+        elapsed: 0,
+        duration: 2
+      })
     } as never)
     flush()
     await transport.toggle()
@@ -88,7 +93,7 @@ it('publishes the viewer state after toggling playback and finishing a scrub', a
     flush()
     await transport.finishScrub()
     flush()
-    expect(reported).toEqual([false, true, false, true])
+    expect(reported).toEqual([true, false, true, false, true])
   } finally {
     lifetime.dispose()
   }

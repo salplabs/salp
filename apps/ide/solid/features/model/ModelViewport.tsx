@@ -201,7 +201,7 @@ export function ModelViewport(
         <div
           role="group"
           aria-label="Biome tint preview"
-          class="absolute bottom-12 right-2 z-20 w-56 space-y-2 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)]/90 p-2 shadow-sm backdrop-blur-sm"
+          class="absolute bottom-12 right-2 z-20 w-56 space-y-2 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)]/95 p-2 shadow-sm"
         >
           <Checkbox
             label="Biome tint"

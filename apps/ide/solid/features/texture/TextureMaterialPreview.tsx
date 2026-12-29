@@ -27,17 +27,50 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
     const value = material()
     return value ? textureMaterialPreview(value) : null
   })
+  /** The view is drawn when it changes, and each frame only while its frames play. */
+  const requestFrame = () => {
+    if (renderer) animation ||= requestAnimationFrame(drawFrame)
+  }
   const update = () => {
     if (current) renderer?.update(textureMaterialPreview(current, step).input)
+    requestFrame()
+  }
+  function drawFrame(now: number) {
+    animation = 0
+    if (current && currentPlaying) {
+      const model = textureMaterialPreview(current, step)
+      if (model.animated && model.sequence.length > 1) {
+        if (!time) time = now
+        const playback = advanceFlipbookPlayback(
+          step,
+          now - time,
+          model.sequence.length,
+          model.ticks
+        )
+        if (playback.advanced) {
+          step = playback.step % model.sequence.length
+          time = now - playback.remainingMs
+          update()
+        }
+        requestFrame()
+      }
+    }
+    // A camera still gliding reports a change, which asks for the next frame.
+    renderer?.controls.update()
+    renderer?.render()
   }
   createEffect(material, value => {
     current = value
     update()
   })
-  createEffect(light, value => renderer?.setLighting(value))
+  createEffect(light, value => {
+    renderer?.setLighting(value)
+    requestFrame()
+  })
   createEffect(playing, value => {
     currentPlaying = value
     time = 0
+    requestFrame()
   })
   createEffect(
     () => {
@@ -64,32 +97,14 @@ export function TextureMaterialPreview(props: { material: TextureMaterialSnapsho
         lightIntensity: untrack(light),
         heightmapEnabled: textureMaterialPreview(current).heightmap
       })
+      renderer.controls.addEventListener('change', requestFrame)
       update()
-      const observer = new ResizeObserver(() => renderer?.resize())
-      observer.observe(host)
-      const tick = (now: number) => {
-        if (current && currentPlaying) {
-          const model = textureMaterialPreview(current, step)
-          if (model.animated && model.sequence.length > 1) {
-            if (!time) time = now
-            const playback = advanceFlipbookPlayback(
-              step,
-              now - time,
-              model.sequence.length,
-              model.ticks
-            )
-            if (playback.advanced) {
-              step = playback.step % model.sequence.length
-              time = now - playback.remainingMs
-              update()
-            }
-          }
-        }
-        renderer?.controls.update()
+      const observer = new ResizeObserver(() => {
+        // Resizing clears the canvas, so draw before this frame is shown.
+        renderer?.resize()
         renderer?.render()
-        animation = requestAnimationFrame(tick)
-      }
-      animation = requestAnimationFrame(tick)
+      })
+      observer.observe(host)
       return () => {
         cancelAnimationFrame(animation)
         observer.disconnect()

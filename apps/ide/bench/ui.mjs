@@ -18,7 +18,7 @@ import { createProject } from './project.mjs'
  * - `work`: all main thread time, with styles, layout, painting and what the app does on its own
  * - `memory`: what scripts allocate
  *
- * and, for the whole app, what it downloads to start and what it keeps in memory. Fails when something got slower than `limits.json` allows. Needs `pnpm -C packages/salp-wasm build --release` once. Usage:
+ * and, for the whole app, what it downloads to start, what it keeps in memory and the main thread time per second while nobody uses it. Fails when something got slower than `limits.json` allows. Needs `pnpm -C packages/salp-wasm build --release` once. Usage:
  *
  *   pnpm -C apps/ide bench:ui [--rounds=3] [--only="switch tab,type in the palette"] [--dist=path] [--files=2000]
  *
@@ -103,6 +103,9 @@ async function measure(browser, url) {
   // The language server reads the project first, which would count for whatever is measured.
   await pause(12_000)
   const heap = await measureHeap(browser)
+  const busy = await metric('TaskDuration')
+  await pause(5000)
+  const idle = ((await metric('TaskDuration')) - busy) * 200
 
   /** Opens files the way people do, and keeps their tabs. */
   const tabCount = () => evaluate(`${visible('[data-tab-id]')}.length`)
@@ -237,7 +240,7 @@ async function measure(browser, url) {
   await pause(500)
   const folder = await centerOf('[role=treeitem][aria-level="2"][aria-expanded=true]')
   await run('open or close a folder', 12, 400, () => click(folder))
-  return { heap, results }
+  return { heap, idle, results }
 }
 
 const given = option('dist')
@@ -296,4 +299,5 @@ for (const name of Object.keys(runs[0].results)) {
 }
 console.log(report('download to start', download, limits.download, 'KiB'))
 console.log(report('memory with a project', median(runs.map(run => run.heap)), limits.heap, 'MiB'))
+console.log(report('idle', median(runs.map(run => run.idle)), limits.idle, 'ms per second'))
 process.exit()
