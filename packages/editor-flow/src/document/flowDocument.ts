@@ -42,7 +42,7 @@ import {
   EVENT_IN,
   GROUP_IN
 } from './kinds'
-import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from './tape'
+import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from '@salpland/json-source/tape'
 import { Room } from './room'
 
 export const CARD_WIDTH = 260

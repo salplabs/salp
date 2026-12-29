@@ -1,0 +1,102 @@
+import { Strings } from '@salpland/catena/strings'
+import { EditorDocument } from '@salpland/pegea/document'
+import { describe, expect, it } from 'vite-plus/test'
+import { Edits } from './edits'
+import { changesFor, type JsonEdit } from './jsonEdit'
+import { NONE, Tape } from './tape'
+
+function run(source: string, change: (tape: Tape, edits: Edits) => unknown): string | null {
+  const document = new EditorDocument(source)
+  const tape = new Tape(document.text, new Strings())
+  const edits = new Edits(tape)
+  if (change(tape, edits) === false) return null
+  document.edit({ changes: edits.finish() })
+  return document.text.toString()
+}
+
+const move = (source: string, from: number, to: number, pointer = '') =>
+  run(source, (tape, edits) => edits.move(tape.find(pointer), from, to))
+
+describe('moving members', () => {
+  it('moves members past others with their commas in place', () => {
+    const source = '{\n  "a": 1,\n  "b": [1, 2],\n  "c": 3\n}'
+    expect(move(source, 0, 2)).toBe('{\n  "b": [1, 2],\n  "c": 3,\n  "a": 1\n}')
+    expect(move(source, 2, 0)).toBe('{\n  "c": 3,\n  "a": 1,\n  "b": [1, 2]\n}')
+    expect(move('{"list": [1, 2, 3]}', 0, 1, '/list')).toBe('{"list": [2, 1, 3]}')
+  })
+
+  it('takes comments along', () => {
+    const source =
+      '{\n  // About a\n  "a": 1, // one\n  /* About b */\n  "b": 2 // two\n  // The end\n}'
+    expect(move(source, 0, 1)).toBe(
+      '{\n  /* About b */\n  "b": 2, // two\n  // About a\n  "a": 1 // one\n  // The end\n}'
+    )
+  })
+
+  it('leaves a list alone when a comment would swallow what follows', () => {
+    expect(move('[1, // one\n 2, 3]', 0, 1)).toBeNull()
+  })
+
+  it('does nothing for places that are not there', () => {
+    expect(move('[1, 2]', 0, 2)).toBeNull()
+    expect(move('[1, 2]', 1, 1)).toBeNull()
+  })
+})
+
+it('writes a value behind another one', () => {
+  const copy = (source: string, pointer: string, key: string | null) =>
+    run(source, (tape, edits) => {
+      const entry = tape.find(pointer)
+      edits.insertAfter(entry, key, edits.copy(entry))
+    })
+  expect(copy('[1, 2, 3]', '/1', null)).toBe('[1, 2, 2, 3]')
+  expect(copy('{\n  "a": {\n    "x": 1\n  } // note\n}', '/a', 'b')).toBe(
+    '{\n  "a": {\n    "x": 1\n  },\n  "b": {\n    "x": 1\n  } // note\n}'
+  )
+})
+
+describe('edits by pointer', () => {
+  const edit = (source: string, edit: JsonEdit) => {
+    const document = new EditorDocument(source)
+    const changes = changesFor(new Tape(document.text, new Strings()), edit)
+    if (!changes) return null
+    document.edit({ changes })
+    return document.text.toString()
+  }
+
+  it('sets, adds, renames and removes', () => {
+    expect(edit('{"a": 1}', { kind: 'set', pointer: '/a', value: true })).toBe('{"a": true}')
+    expect(edit('{"a": 1}', { kind: 'set', pointer: '/b~1c', value: 2 })).toBe('{"a": 1, "b/c": 2}')
+    expect(edit('{"a": [1]}', { kind: 'append', pointer: '/a', value: 2 })).toBe('{"a": [1, 2]}')
+    expect(edit('{"a": 1}', { kind: 'rename', pointer: '/a', key: 'b' })).toBe('{"b": 1}')
+    expect(edit('{"a": 1, "b": 2}', { kind: 'remove', pointer: '/a' })).toBe('{"b": 2}')
+  })
+
+  it('writes everything on the way to a new value', () => {
+    expect(JSON.parse(edit('{}', { kind: 'set', pointer: '/a/b/0', value: 1 })!)).toEqual({
+      a: { b: [1] }
+    })
+  })
+
+  it('refuses what does not fit', () => {
+    expect(edit('{"a": 1, "b": 2}', { kind: 'rename', pointer: '/a', key: 'b' })).toBeNull()
+    expect(edit('{"a": 1}', { kind: 'remove', pointer: '/b' })).toBeNull()
+    expect(edit('{"a": 1}', { kind: 'set', pointer: '/a/b', value: 1 })).toBeNull()
+    expect(edit('{"a": ', { kind: 'remove', pointer: '/a' })).toBeNull()
+  })
+})
+
+it('tells whether an edit only changed values', () => {
+  const document = new EditorDocument('{"a": 1, "b": [1, 2]}')
+  const tape = new Tape(document.text, new Strings())
+  const replace = (from: number, to: number, insert: string) => {
+    document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
+    tape.update(document.text, from, to, insert.length)
+    return tape.damage.isSameShape
+  }
+  expect(replace(6, 7, '25')).toBe(true)
+  expect(tape.value(tape.find('/a'))).toBe(25)
+  expect(replace(6, 8, '"x"')).toBe(false)
+  expect(replace(2, 3, 'c')).toBe(false)
+  expect(tape.find('/a')).toBe(NONE)
+})

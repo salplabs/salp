@@ -1,8 +1,7 @@
 import { Strings } from '@salpland/catena/graph'
 import type { Changes, EditorDocument, Update } from '@salpland/pegea/document'
-import { Edits } from './edits'
 import type { FlowPositions } from './flowDocument'
-import { ARRAY, NONE, OBJECT, Tape } from './tape'
+import { ARRAY, Edits, NONE, OBJECT, Tape } from '@salpland/json-source/tape'
 
 export const FLOW_LAYOUT_FILE = 'salp/flow-layouts.json'
 const VERSION = 3

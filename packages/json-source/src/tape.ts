@@ -1,4 +1,3 @@
-import { grown, type Strings } from '@salpland/catena/graph'
 import type { Text } from '@salpland/pegea/document'
 
 /**
@@ -9,6 +8,14 @@ import type { Text } from '@salpland/pegea/document'
  * An edit reads only the members it touched. It starts after the last one that is intact, and stops
  * as soon as it arrives at the start of an old one, since the file is the same from there.
  */
+
+/** Every name once, as a small number. */
+export interface Names {
+  id(name: string): number
+  /** The number of a name, or -1 if nothing had it so far. */
+  find(name: string): number
+  text(id: number): string
+}
 
 export const OBJECT = 1
 export const ARRAY = 2
@@ -122,6 +129,8 @@ export interface Damage {
   /** The members that are new, as they are now. */
   first: number
   end: number
+  /** Only values are new. The same entries are in the same places. */
+  isSameShape: boolean
 }
 
 export class Tape {
@@ -136,11 +145,16 @@ export class Tape {
   lostCount = 0
   /** For every level: the container, the member that {@link trace} went to, and its index. */
   private trail = new Int32Array(STEP * 8).fill(NONE)
-  readonly damage: Damage = { container: NONE, first: 0, end: 0 }
+  readonly damage: Damage = {
+    container: NONE,
+    first: 0,
+    end: 0,
+    isSameShape: false
+  }
 
   constructor(
     public text: Text,
-    readonly strings: Strings
+    readonly strings: Names
   ) {
     this.readAll()
   }
@@ -231,7 +245,11 @@ export class Tape {
     let level = 0
     while (container !== entry) {
       const at = level * STEP
-      if (at === this.trail.length) this.trail = grown(this.trail, at + STEP, NONE)
+      if (at === this.trail.length) {
+        const trail = new Int32Array(at * 2).fill(NONE)
+        trail.set(this.trail)
+        this.trail = trail
+      }
       const { trail } = this
       const isKnown = trail[at] === container && trail[at + 1]! <= entry
       let member = isKnown ? trail[at + 1]! : container + 1
@@ -417,7 +435,8 @@ export class Tape {
 
   /** Puts the entries that were read into their place. */
   private replace(container: number, first: number, next: number, delta: number): void {
-    const { entries, fresh } = this
+    const { entries, fresh, damage } = this
+    damage.isSameShape = this.hasSameShape(first, next)
     this.adopt(first, next, 0, fresh.count)
     for (let at = first; at < next; at++) this.lose(entries.node[at]!)
     // The start of everything behind the change moves, and all containers around it grow.
@@ -432,9 +451,22 @@ export class Tape {
       const { start, count } = entries
       for (let at = first + fresh.count; at < count; at++) start[at]! += delta
     }
-    this.damage.container = container
-    this.damage.first = first
-    this.damage.end = first + fresh.count
+    damage.container = container
+    damage.first = first
+    damage.end = first + fresh.count
+  }
+
+  private hasSameShape(first: number, next: number): boolean {
+    const { entries, fresh } = this
+    if (fresh.count !== next - first) return false
+    for (let at = 0; at < fresh.count; at++)
+      if (
+        entries.kind[first + at] !== fresh.kind[at] ||
+        entries.key[first + at] !== fresh.key[at] ||
+        entries.size[first + at] !== fresh.size[at]
+      )
+        return false
+    return true
   }
 
   /**
@@ -538,6 +570,7 @@ export class Tape {
     this.damage.container = NONE
     this.damage.first = 0
     this.damage.end = this.entries.count
+    this.damage.isSameShape = false
     return true
   }
 

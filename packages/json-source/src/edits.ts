@@ -93,6 +93,69 @@ export class Edits {
     this.write(at, at, `${comma < 0 ? ',' : ''}${separator}${print(indent, `,${separator}`)}`)
   }
 
+  /** Writes a value right behind another one, before whatever follows it. */
+  insertAfter(entry: number, key: string | null, value: unknown): void {
+    const { tape } = this
+    const { text } = tape
+    const start = tape.memberStart(entry)
+    const from = text.lineStart(text.lineAt(start))
+    const isOnOwnLine = from <= tape.start(tape.parent(entry)) || !text.slice(from, start).trim()
+    const indent = this.indentAt(start)
+    const separator = isOnOwnLine && from > tape.start(tape.parent(entry)) ? `\n${indent}` : ' '
+    const name = key === null ? '' : `${JSON.stringify(key)}: `
+    const end = tape.end(entry)
+    this.write(end, end, `,${separator}${name}${this.print(value, indent)}`)
+  }
+
+  /**
+   * Moves a member to the place of another one, and those between them by one. Comments above a
+   * member, and behind it on the same line, stay with it. Returns false if they are in the way.
+   */
+  move(container: number, from: number, to: number): boolean {
+    const { tape } = this
+    const { text } = tape
+    const members: Member[] = []
+    let gap = tape.start(container) + 1
+    let entry = container + 1
+    const last = Math.max(from, to)
+    for (let index = 0; index <= last && entry < tape.after(container); index++) {
+      const start = tape.memberStart(entry)
+      const comment = text.slice(gap, start).search(/\/[/*]/)
+      const comma = commaAfter(tape, tape.end(entry))
+      const hasComment = comma >= 0 && !!text.slice(tape.end(entry), comma).trim()
+      const end = hasComment ? comma : tape.end(entry)
+      const tail = comma >= 0 ? comma + 1 : end
+      const line = text.slice(tail, text.lineEnd(text.lineAt(tail)))
+      const tailEnd = tail + (TAIL.exec(line)?.[0].length ?? 0)
+      members.push({ start: comment < 0 ? start : gap + comment, end, tail, tailEnd })
+      gap = tailEnd
+      entry = tape.after(entry)
+    }
+    if (from === to || !members[from] || !members[to]) return false
+    const order = members.map((_, index) => index)
+    order.splice(to, 0, ...order.splice(from, 1))
+    // What follows would become a part of a comment that goes to the end of its line.
+    const isBlocked = order.some((source, index) => {
+      const { tail, tailEnd } = members[source]!
+      const rest = members[index]!.tailEnd
+      return (
+        source !== index &&
+        text.slice(tail, tailEnd).includes('//') &&
+        text.slice(rest, rest + 1) !== '\n'
+      )
+    })
+    if (isBlocked) return false
+    order.forEach((source, index) => {
+      if (source === index) return
+      const old = members[index]!
+      const next = members[source]!
+      this.write(old.start, old.end, text.slice(next.start, next.end))
+      if (old.tail !== old.tailEnd || next.tail !== next.tailEnd)
+        this.write(old.tail, old.tailEnd, text.slice(next.tail, next.tailEnd))
+    })
+    return true
+  }
+
   remove(entry: number): void {
     this.removeAll(this.tape.parent(entry), [entry])
   }
@@ -169,7 +232,18 @@ export class Edits {
   }
 }
 
-class Copy {
+/** Where a member is with the comments that belong to it. */
+interface Member {
+  readonly start: number
+  readonly end: number
+  /** What is behind it on the same line. */
+  readonly tail: number
+  readonly tailEnd: number
+}
+
+const TAIL = /^[ \t]*(?:\/\/.*|\/\*[^\n]*?\*\/)/
+
+export class Copy {
   constructor(
     readonly source: string,
     readonly indent: string

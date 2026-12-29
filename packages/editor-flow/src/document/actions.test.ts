@@ -351,9 +351,6 @@ describe('forms', () => {
     expect(
       apply(actions.edit({ kind: 'rename', pointer: `${timer}/list`, key: 'other' }))
     ).toContain('"other": [1, 2]')
-    expect(apply(actions.edit({ kind: 'move', pointer: `${timer}/other/1`, delta: -1 }))).toContain(
-      '[2, 1]'
-    )
     expect(apply(actions.edit({ kind: 'remove', pointer: `${timer}/other` }))).not.toContain(
       'other'
     )

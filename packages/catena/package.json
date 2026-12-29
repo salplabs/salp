@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./graph": "./src/graph.ts"
+    "./graph": "./src/graph.ts",
+    "./strings": "./src/strings.ts"
   },
   "scripts": {
     "bench:browser": "node bench/browser.mjs",

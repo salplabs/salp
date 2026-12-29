@@ -1,7 +1,14 @@
 import { FRAME, isRight, kindOf, leftPin, NONE, pinRow } from '@salpland/catena/graph'
-import { applyFormEditToSource, type FormEdit } from '@salpland/editor-json-form'
-import { changesTo, type Changes } from '@salpland/pegea/document'
-import { Edits } from './edits'
+import {
+  ARRAY,
+  changesFor,
+  Edits,
+  type JsonEdit,
+  OBJECT,
+  STRING,
+  type Tape
+} from '@salpland/json-source/tape'
+import type { Changes } from '@salpland/pegea/document'
 import type { FlowDocument } from './flowDocument'
 import {
   ADD_LINK,
@@ -20,7 +27,6 @@ import {
   RESPOND,
   STEPS
 } from './kinds'
-import { ARRAY, OBJECT, STRING, type Tape } from './tape'
 
 /** A place in a component that can trigger an event, as its schema declares it. */
 export interface EventSlot {
@@ -272,60 +278,8 @@ export class FlowActions {
   }
 
   /** Applies what somebody did in a form for a part of the file. */
-  edit(edit: FormEdit): Changes | null {
-    const { flow, tape } = this
-    if (flow.isBroken) return null
-    const entry = tape.find(edit.pointer)
-    const edits = new Edits(tape)
-    if (edit.kind === 'set' || edit.kind === 'append') {
-      if (edit.kind === 'append' && entry !== NONE && tape.kind(entry) === ARRAY) {
-        edits.append(entry, null, edit.value)
-        return edits.finish()
-      }
-      const value = edit.kind === 'append' ? [edit.value] : edit.value
-      if (entry !== NONE) {
-        edits.replace(entry, value)
-        return edits.finish()
-      }
-      // Writes everything on the way there, up to what the file has already.
-      const path = edit.pointer.split('/').slice(1)
-      for (let length = path.length - 1; length >= 0; length--) {
-        const parent = tape.find(
-          path
-            .slice(0, length)
-            .map(part => `/${part}`)
-            .join('')
-        )
-        if (parent === NONE) continue
-        const names = path
-          .slice(length)
-          .map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'))
-        const isList = tape.kind(parent) === ARRAY
-        if (tape.kind(parent) > ARRAY) return null
-        const inner = names
-          .slice(1)
-          .reduceRight<unknown>(
-            (rest, name) => (/^\d+$/.test(name) ? [rest] : { [name]: rest }),
-            value
-          )
-        edits.append(parent, isList ? null : names[0]!, inner)
-        return edits.finish()
-      }
-      return null
-    }
-    if (entry === NONE || !entry) return null
-    if (edit.kind === 'remove') edits.remove(entry)
-    else if (edit.kind === 'rename') {
-      const key = edit.key.trim()
-      if (!key || tape.key(entry) < 0 || tape.named(tape.parent(entry), key) !== NONE) return null
-      edits.rename(entry, key)
-    } else {
-      // Changing the order moves comments and commas around, which the shared helper knows how to do.
-      const source = tape.text.toString()
-      const next = applyFormEditToSource(source, edit)
-      return next === null || next === source ? null : changesTo(tape.text, next)
-    }
-    return edits.finish()
+  edit(edit: JsonEdit): Changes | null {
+    return changesFor(this.tape, edit)
   }
 
   // Copies

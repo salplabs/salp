@@ -1,4 +1,4 @@
-import { Strings } from '@salpland/catena/graph'
+import { Strings } from '@salpland/catena/strings'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
 import { NONE, Tape } from './tape'
