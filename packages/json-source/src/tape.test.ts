@@ -1,16 +1,12 @@
 import { Strings } from '@salpland/catena/strings'
 import { EditorDocument } from '@salpland/pegea/document'
 import { expect, it } from 'vite-plus/test'
-import { NONE, Tape } from './tape'
+import { ARRAY, NONE, STRING, Tape } from './tape'
 
 function open(source: string) {
   const document = new EditorDocument(source)
   const tape = new Tape(document.text, new Strings())
-  document.subscribe(({ after, changes }) => {
-    const from = changes[0]!.from
-    const to = changes.at(-1)!.to
-    tape.update(after, from, to, after.length - tape.text.length + to - from)
-  })
+  document.subscribe(({ after, changes }) => tape.update(after, changes))
   const edit = (from: number, to: number, insert: string) =>
     document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
   return { document, tape, edit }
@@ -158,15 +154,69 @@ it('is the same as reading the text again after thousands of random edits', () =
     }
     wasRead++
     expect(dump(tape), message).toEqual(dump(new Tape(document.text, new Strings())))
-    // In any order, because the tape remembers where it was asked last.
-    for (let count = 0; count < 4 && tape.count; count++) {
-      const entry = random(tape.count)
+    for (let entry = 0; entry < tape.count; entry++) {
       let parent = entry - 1
       while (parent >= 0 && tape.after(parent) <= entry) parent--
       expect(tape.parent(entry), message).toBe(parent)
     }
   }
   expect(wasRead).toBeGreaterThan(3000)
+})
+
+it('follows several changes at once, and reads only the values if nothing else changes', () => {
+  let seed = 5
+  const random = (limit: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return (seed >>> 8) % limit
+  }
+  const VALUES = [
+    '7',
+    '-12.5',
+    'true',
+    '"text"',
+    '"a \\"quote\\""',
+    '""',
+    '{ "new": [1] }',
+    '1, 2',
+    '"'
+  ]
+  let { document, tape } = open(SOURCE)
+  let inPlace = 0
+  for (let step = 0; step < 3000; step++) {
+    const isSafe = random(4) > 0
+    const changes = []
+    for (let at = 1 + random(4); at < tape.count; at += 1 + random(9)) {
+      if (tape.kind(at) <= ARRAY) continue
+      tape.setNode(at, at)
+      // Two changes can also be in the same value.
+      const from = tape.start(at)
+      const to = tape.end(at)
+      if (tape.kind(at) === STRING && random(2) && to - from > 5) {
+        changes.push({ from: from + 1, to: from + 2, insert: document.text.create('xyz') })
+        changes.push({ from: to - 1, to: to - 1, insert: document.text.create('!') })
+      } else {
+        const value = tape.kind(at) === STRING ? 3 + random(3) : random(3)
+        const insert = VALUES[isSafe ? value : random(VALUES.length)]!
+        changes.push({ from, to, insert: document.text.create(insert) })
+      }
+    }
+    const { count } = tape
+    document.edit({ changes })
+    const source = document.text.toString()
+    expect(tape.isBroken, source).toBe(!isJson(source))
+    if (tape.isBroken) {
+      ;({ document, tape } = open(SOURCE))
+      continue
+    }
+    expect(dump(tape), source).toEqual(dump(new Tape(document.text, new Strings())))
+    if (isSafe && changes.length) {
+      inPlace++
+      expect(tape.damage).toMatchObject({ isSameShape: true, hasMoved: false })
+      expect(tape.count).toBe(count)
+      for (let at = 0; at < count; at++) if (tape.node(at) !== NONE) expect(tape.node(at)).toBe(at)
+    } else ({ document, tape } = open(SOURCE))
+  }
+  expect(inPlace).toBeGreaterThan(1000)
 })
 
 it.each([

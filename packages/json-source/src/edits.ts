@@ -31,11 +31,8 @@ export class Edits {
 
   replace(entry: number, value: unknown): void {
     const { tape } = this
-    this.write(
-      tape.start(entry),
-      tape.end(entry),
-      this.print(value, this.indentAt(tape.memberStart(entry)))
-    )
+    const indent = isSimple(value) ? '' : this.indentAt(tape.memberStart(entry))
+    this.write(tape.start(entry), tape.end(entry), this.print(value, indent))
   }
 
   rename(entry: number, key: string): void {

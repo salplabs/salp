@@ -90,8 +90,9 @@ it('tells whether an edit only changed values', () => {
   const document = new EditorDocument('{"a": 1, "b": [1, 2]}')
   const tape = new Tape(document.text, new Strings())
   const replace = (from: number, to: number, insert: string) => {
-    document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
-    tape.update(document.text, from, to, insert.length)
+    const changes = [{ from, to, insert: document.text.create(insert) }]
+    document.edit({ changes })
+    tape.update(document.text, changes)
     return tape.damage.isSameShape
   }
   expect(replace(6, 7, '25')).toBe(true)

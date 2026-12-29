@@ -49,10 +49,7 @@ export class FlowLayoutFile {
 
   private follow({ after, changes }: Update): void {
     if (!changes.length) return
-    const { tape } = this
-    const { from } = changes[0]!
-    const { to } = changes[changes.length - 1]!
-    tape.update(after, from, to, after.length - tape.text.length + to - from)
+    this.tape.update(after, changes)
     this.listeners.forEach(listener => listener())
   }
 
