@@ -233,6 +233,17 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     view.dispose()
   })
 
+  it('composes between mixed runs next to an emoji', () => {
+    const { view, change, compose, model, text } = open('aאב😀z', singleSelection(3))
+    compose('compositionstart')
+    compose('compositionupdate', 'か')
+    change(3, 3, 'か', 'insertCompositionText')
+    compose('compositionend', 'か')
+    expect(text()).toBe('aאבか😀z')
+    expect(mainRange(model.selection).head).toBe(4)
+    view.dispose()
+  })
+
   it('composes where the text is now if the document changes elsewhere', () => {
     const { view, change, compose, model, text } = open('"": 1', singleSelection(1))
     compose('compositionstart')

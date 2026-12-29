@@ -47,10 +47,10 @@ export const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 
 const byCharacter =
   (direction: -1 | 1): Command =>
-  ({ model }, extend) =>
-    moveSelection(model, extend, range =>
+  (view, extend) =>
+    moveSelection(view.model, extend, range =>
       extend || isCaret(range)
-        ? moveByCharacter(model.text, range.head, direction)
+        ? view.adjacent(range.head, direction)
         : direction < 0
           ? rangeFrom(range)
           : rangeTo(range)

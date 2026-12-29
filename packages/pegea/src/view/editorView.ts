@@ -2,7 +2,7 @@ import { FADED, INVALID, PLAIN, runEnd } from '../language/tokens'
 import { LineLayout } from '../layout/lineLayout'
 import { wrapLine } from '../layout/wrap'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
-import { characterAt } from '../model/commands'
+import { characterAt, moveByCharacter } from '../model/commands'
 import { bracketPair } from '../model/lineCommands'
 import { mapPosition } from '../model/changes'
 import type { Update } from '../model/document'
@@ -645,9 +645,10 @@ export class EditorView {
     if (!row) return Math.min(text.lineEnd(line), text.lineStart(line) + Math.round(column))
     const offset = row.measurable
       ? row.offsetOf(column - row.firstColumn, this.tabSize)
-      : this.closestOffset(row, clientX)
+      : this.closestOffset(row, clientX, clientY)
     // The end of a wrapped row is the start of the next one.
-    if (row.isWrapped && !row.endsLine && offset === row.text.length) return row.from + offset - 1
+    if (row.isWrapped && !row.endsLine && offset === row.text.length)
+      return row.from + characterAt(row.text, offset - 1)[0]
     return row.from + offset
   }
 
@@ -1493,6 +1494,22 @@ export class EditorView {
       const start = Math.max(from, row.from)
       const end = Math.min(to, rowTo)
       if (end < start) continue
+      if (row.isJoined && end > start) {
+        const range = this.shapedRange(row, start - row.from)
+        range.setEnd(this.nodeAt(row, end - row.from)!, this.domOffset)
+        const left = this.content.getBoundingClientRect().left
+        for (const rect of range.getClientRects())
+          if (rect.width) boxes.place(paint, rect.left - left, row.top + offset, rect.width, height)
+        if (showsBreaks && to > rowTo && row.endsLine)
+          boxes.place(
+            paint,
+            this.xOf(row, row.text.length),
+            row.top + offset,
+            this.charWidth / 2,
+            height
+          )
+        continue
+      }
       const x1 = this.xOf(row, start - row.from, true)
       let x2 = end > start ? this.xOf(row, end - row.from) : x1
       // Shows that the line break is selected too.
@@ -1767,6 +1784,11 @@ export class EditorView {
     const start = row.firstColumn * this.charWidth
     if (!row.measurable && this.surface && !row.isDomDrawn)
       return start + this.surface.xOf(row, offset) - this.horizontal.base
+    if (row.isJoined)
+      return (
+        this.shapedRange(row, offset).getBoundingClientRect().left -
+        this.content.getBoundingClientRect().left
+      )
     if (!row.measurable && offset) {
       const range = document.createRange()
       const node = this.nodeAt(row, offset)
@@ -1780,8 +1802,56 @@ export class EditorView {
     return start + column * this.charWidth - this.horizontal.base
   }
 
+  private shapedRange(row: Row, offset: number) {
+    const range = document.createRange()
+    range.setStart(this.nodeAt(row, offset)!, this.domOffset)
+    return range
+  }
+
+  /** Visual movement only affects arrows. Deletion still follows logical order. */
+  adjacent(position: number, direction: -1 | 1): number {
+    const row = this.rowOf(position)
+    if (!row?.isJoined) return moveByCharacter(this.model.text, position, direction)
+    const x = this.shapedRange(row, position - row.from).getBoundingClientRect().left
+    const offset = this.visualOffset(row, x, direction)
+    return offset < 0
+      ? moveByCharacter(
+          this.model.text,
+          row.from + (direction < 0 ? 0 : row.text.length),
+          direction
+        )
+      : row.from + offset
+  }
+
+  /** The positions of mixed runs need not increase from left to right. */
+  private visualOffset(row: Row, x: number, direction = 0) {
+    let best = Infinity
+    let offset = -1
+    const range = document.createRange()
+    let base = 0
+    for (const node of row.nodes) {
+      for (let at = base ? 1 : 0; at <= node.length; at++) {
+        range.setStart(node, at)
+        range.collapse(true)
+        const delta = range.getBoundingClientRect().left - x
+        if ((!direction || delta * direction > 0) && Math.abs(delta) < best) {
+          best = Math.abs(delta)
+          offset = base + at
+        }
+      }
+      base += node.length
+    }
+    return offset < 0 ? offset : characterAt(row.text, offset)[0]
+  }
+
   /** Finds the offset in a row by measuring, for text whose characters differ in width. */
-  private closestOffset(row: Row, clientX: number): number {
+  private closestOffset(row: Row, clientX: number, clientY: number): number {
+    if (row.isJoined) {
+      const hit = document.caretPositionFromPoint?.(clientX, clientY)
+      if (hit && this.rows.holding(hit.offsetNode) === row)
+        return this.positionFromDom(hit.offsetNode, hit.offset)! - row.from
+      return this.visualOffset(row, clientX)
+    }
     const x = clientX - this.content.getBoundingClientRect().left
     let low = 0
     let high = row.text.length
