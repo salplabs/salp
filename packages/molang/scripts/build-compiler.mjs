@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the small import-free Rust preview compiler used by synchronous JS callers. */
+import { gzipSync } from 'node:zlib'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -82,6 +83,11 @@ export function build({ offline = false, release = false } = {}) {
   const module = new WebAssembly.Module(bytes)
   if (WebAssembly.Module.imports(module).length)
     throw new Error('Molang compiler must have no host imports')
+  if (profile === 'release') {
+    const compressed = gzipSync(bytes, { level: 9 }).length
+    if (compressed > 28 * 1024)
+      throw new Error(`Release Molang compiler exceeds 28 KiB gzip: ${compressed}`)
+  }
   if (bytes.length > 512 * 1024) throw new Error(`Molang compiler exceeds 512 KiB: ${bytes.length}`)
   const exports = new Set(WebAssembly.Module.exports(module).map(item => item.name))
   for (const name of ['memory', 'allocate', 'release', 'compile']) {
