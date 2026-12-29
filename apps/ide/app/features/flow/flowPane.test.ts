@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COLLAPSED, leftPin, NONE, rightPin, SELECTED } from '@salpland/catena/graph'
 import { EVENT, GROUP } from '@salpland/editor-flow'
 import { flowMenu } from './flowMenu'
-import type { FlowPane } from './flowPane'
+import type { EditorDocument } from '@salpland/pegea/document'
+import { FlowPane } from './flowPane'
 import { closeFlowPanes, ENTITY, offerSlots, openFlowPane } from './flowPaneFixture'
 
 beforeEach(() => {
@@ -410,5 +411,116 @@ describe('what happens around an edit', () => {
     const insert = layout.document.text.create('"entities/pig.json": { "cards": {} },')
     layout.document.edit({ changes: [{ from: at, to: at, insert }] })
     expect([box[node * 4], box[node * 4 + 1]]).toEqual(before)
+  })
+})
+
+describe('edits from somewhere else', () => {
+  const WITH_DEATH = ENTITY.replace(
+    '"minecraft:health"',
+    '"minecraft:on_death": { "event": "demo:born", "target": "self" },\n      "minecraft:health"'
+  ).replace('"demo:grown": {}', '"demo:grown": { "sequence": [{ "weight": 1 }, { "weight": 2 }] }')
+  /** Writes into the text without the pane, right before something. */
+  const insert = (
+    { document }: { document: EditorDocument },
+    before: string,
+    text: string,
+    removed = 0
+  ) => {
+    const from = document.text.toString().indexOf(before)
+    document.edit({ changes: [{ from, to: from + removed, insert: document.text.create(text) }] })
+  }
+  const onlySlot = { 'minecraft:on_death': [{ path: [], title: 'Death', isDefinition: true }] }
+
+  it('leaves a wire alone that goes back to where it starts', async () => {
+    const { pane, card, header, entity } = await openFlowPane(WITH_DEATH)
+    offerSlots(pane, onlySlot)
+    const before = entity.document.text.toString()
+    const { graph } = pane.flow
+    const wire = graph.firstWire[leftPin(header('demo:born'))]!
+    pane.moveWire(wire, rightPin(graph.firstRow[card('on_death')]!), graph.wireTo(wire))
+    if (pane.overlay.now) pick(pane, '')
+    expect(entity.document.text.toString()).toBe(before)
+  })
+
+  it('keeps a typed value, a selected row and Delete at their property', async () => {
+    const { pane, card, json, entity } = await openFlowPane()
+    const node = card('health')
+    const row = pane.flow.graph.firstRow[node]! + 1
+    pane.select([node], row)
+    pane.edit(row)
+    insert(entity, '"value": 10', '"min": 1, ')
+    expect(pane.commitValue(15)).toBe(true)
+    expect(json().components['minecraft:health']).toEqual({ min: 1, value: 15, max: 20 })
+    pane.close()
+    insert(entity, '"min": 1', '"low": 1, ')
+    pane.deleteSelection()
+    expect(json().components['minecraft:health']).toEqual({ low: 1, min: 1, max: 20 })
+  })
+
+  it('goes on with the next row after Delete, and never with the card', async () => {
+    const { pane, card, json } = await openFlowPane()
+    const node = card('health')
+    pane.select([node], pane.flow.graph.firstRow[node]! + 1)
+    for (let count = 0; count < 4; count++) pane.deleteSelection()
+    expect(json().components).toEqual({ 'minecraft:health': {} })
+  })
+
+  it('closes lists and refuses menus that were about another text', async () => {
+    const { pane, header, card, entity } = await openFlowPane(WITH_DEATH)
+    pane.add(rightPin(header('demo:born')), 0, 0)
+    insert(entity, '"demo:born"', '"demo:new": {}, ')
+    expect(pane.overlay.now).toBeNull()
+    pane.select([card('demo:born')])
+    pane.menu(new MouseEvent('contextmenu'), card('demo:born'), NONE, NONE, 0, 0)
+    const remove = pane.menuItems.now.flat().find(({ id }) => id === 'delete')!
+    insert(entity, '"demo:new"', '"demo:other": {}, ')
+    const before = entity.document.text.toString()
+    remove.onSelect!()
+    expect(entity.document.text.toString()).toBe(before)
+    expect(pane.notice.now).toContain('changed')
+  })
+
+  it('keeps its form while the text is broken', async () => {
+    const { pane, card, entity } = await openFlowPane()
+    pane.edit(pane.flow.graph.firstRow[card('health')]!, true)
+    const { now } = pane.revision
+    insert(entity, '20 }', '2-0', 2)
+    expect(pane.overlay.now?.kind).toBe('form')
+    expect(pane.revision.now).toBe(now)
+    insert(entity, '2-0', '30', 3)
+    expect(pane.valueAt('/minecraft:entity/components/minecraft:health/max')).toBe(30)
+    expect(pane.revision.now).toBe(now + 1)
+  })
+})
+
+describe('saving places', () => {
+  it('keeps the cards of all files that are saved at the same time', async () => {
+    const { pane, entity, layout, places } = await openFlowPane()
+    const other = new FlowPane({ filePath: 'entities/pig.json', source: entity, layout })
+    pane.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    other.addNamed('events', 'demo:two', { x: 5000, y: 4000 })
+    await Promise.all([pane.flush(), other.flush()])
+    const { layouts } = JSON.parse(places())
+    const one = '/minecraft:entity/events/demo:one'
+    expect(layouts['entities/cow.json'].cards[one]).toEqual([3000, 2000])
+    expect(layouts['entities/pig.json'].cards).toHaveProperty(one)
+    other.dispose()
+  })
+
+  it('goes on after its pane has closed, and lets a move at the same moment win', async () => {
+    const { pane, card, places } = await openFlowPane()
+    pane.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    const saved = pane.flush()
+    pane.select([card('demo:one')])
+    pane.nudge(10, 0)
+    await saved
+    const place = () =>
+      JSON.parse(places()).layouts['entities/cow.json'].cards['/minecraft:entity/events/demo:one']
+    expect(place()).toEqual([3010, 2000])
+    pane.flow.graph.moveNode(card('demo:one'), 100, 200)
+    const last = pane.flush()
+    pane.dispose()
+    await last
+    expect(place()).toEqual([100, 200])
   })
 })

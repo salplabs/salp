@@ -328,23 +328,6 @@ export class Tape {
     return entry
   }
 
-  /** The innermost entry around a position, or {@link NONE}. */
-  entryAt(position: number): number {
-    let found = NONE
-    let at = 0
-    let end = this.count
-    while (at < end) {
-      if (this.memberStart(at) > position) break
-      if (this.end(at) < position) at = this.after(at)
-      else {
-        found = at
-        end = this.after(at)
-        at++
-      }
-    }
-    return found
-  }
-
   /**
    * Follows an edit of everything from `from` to `to`, which is now `added` characters long. Returns
    * false if the text is broken there. {@link damage} says what is new.

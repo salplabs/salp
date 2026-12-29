@@ -402,6 +402,22 @@ export class FlowActions {
     return this.tape.kind(entry) !== OBJECT || this.tape.named(entry, 'event') !== NONE
   }
 
+  /** Whether a wire starts in a slot, so that there is nothing to do to get it there. */
+  isInSlot(wire: number, component: number, slot: EventSlot): boolean {
+    const { flow, tape } = this
+    const event = flow.entryOfWire(wire)
+    const contains = (entry: number) => entry <= event && event < tape.after(entry)
+    let entry = flow.entryOf(component)
+    for (const key of slot.path) {
+      // It can be any item of a list, and a single object can be in the place of a list.
+      if (key === '*' && tape.kind(entry) === ARRAY) return contains(entry)
+      if (key !== '*') entry = tape.named(entry, key)
+      if (entry === NONE) return false
+    }
+    if (tape.kind(entry) === OBJECT) entry = tape.named(entry, 'event')
+    return entry === event
+  }
+
   /** Answers a question: a slot triggers the event, with everything on the way there. */
   answer({ event, creates }: Question, component: number, slot: EventSlot): Changes | null {
     if (this.flow.isBroken) return null

@@ -17,7 +17,20 @@ export interface FlowMenuTarget {
 export function flowMenu(pane: FlowPane, target: FlowMenuTarget): FlowMenuItem[][] {
   const { node, wire } = target
   const groups = node !== NONE ? cardMenu(pane, target) : wire !== NONE ? wireMenu(pane, wire) : []
-  return (groups.length ? groups : canvasMenu(pane, target)).filter(group => group.length)
+  const { document } = pane.flow
+  const { version } = document
+  return (groups.length ? groups : canvasMenu(pane, target))
+    .filter(group => group.length)
+    .map(group =>
+      group.map(item => ({
+        ...item,
+        onSelect: () => {
+          // Rows and wires can be others by now.
+          if (document.version === version) item.onSelect?.()
+          else pane.tell('The file has changed. Open the menu again.')
+        }
+      }))
+    )
 }
 
 function canvasMenu(pane: FlowPane, { x, y }: FlowMenuTarget): FlowMenuItem[][] {

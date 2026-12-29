@@ -69,13 +69,20 @@ interface WireMark {
   readonly index: number
 }
 
+/** Which row it is, wherever an edit moves it. */
+interface RowMark {
+  readonly node: number
+  readonly index: number
+  readonly label: number
+  /** How many rows its card had. */
+  readonly count: number
+}
+
 /** What floats over the canvas. There is never more than one, and it moves along with its card. */
 export type FlowOverlay =
   | {
       readonly kind: 'palette'
       readonly title: string
-      /** Its answers are about the file as it is right now. */
-      readonly isQuestion?: boolean
       readonly x: number
       readonly y: number
       sections(query: string): PaletteSection[]
@@ -83,13 +90,13 @@ export type FlowOverlay =
   | {
       readonly kind: 'value'
       readonly node: number
-      readonly index: number
+      index: number
       readonly value: RowValue
     }
   | {
       readonly kind: 'form'
       readonly node: number
-      readonly index: number
+      index: number
       readonly pointer: string
     }
 
@@ -145,11 +152,14 @@ export class FlowPane implements Host {
   private layoutSource = ''
   /** Wires get other numbers when their card is read again, so this says which one is selected. */
   private wireMark: WireMark | null = null
+  private rowMark: RowMark | null = null
+  private overlayMark: RowMark | null = null
   /** Steps with the arrow keys are one step for undo, until something else happens. */
   private nudged = ''
   private nudgeGroup = ''
   private isSavingLayout = false
   private isClosing = false
+  private isDisposed = false
   private readonly stops: (() => void)[] = []
   private noticeTimer: ReturnType<typeof setTimeout> | undefined
   private formTimer: ReturnType<typeof setTimeout> | undefined
@@ -183,6 +193,8 @@ export class FlowPane implements Host {
     element.addEventListener(
       'pointerdown',
       () => {
+        // What has been typed counts, as with every other way out.
+        if (this.overlay.now?.kind === 'value') element.focus({ preventScroll: true })
         this.close(false)
         if (this.notice.now) this.tell(null)
       },
@@ -243,19 +255,23 @@ export class FlowPane implements Host {
       graph.nodeCount ? null : isBroken || flow.entity === NONE ? 'file' : 'entity'
     )
     this.stats.set(`${graph.nodeCount} cards · ${graph.wireCount} wires`)
-    if (view.scene.movedWire !== NONE) view.cancel()
+    // Pins, rows and wires can be others now.
+    if (view.scene.wirePin !== NONE) view.cancel()
     view.scene.selectedWire = this.markedWire()
+    view.scene.selectedRow = this.rowOf(this.rowMark)
     const overlay = this.overlay.now
-    if (overlay?.kind === 'palette') {
-      // It asks about cards that can be others now.
-      if (overlay.isQuestion) this.close()
-    } else if (overlay) {
+    if (overlay?.kind === 'palette') this.close()
+    else if (overlay && !isBroken) {
+      const row = this.rowOf(this.overlayMark)
+      const entry = row === NONE ? NONE : flow.entryOfRow(row)
       const isThere =
-        graph.isLive(overlay.node) &&
-        overlay.index < graph.rowCount[overlay.node]! &&
-        (overlay.kind === 'value' || flow.tape.find(overlay.pointer) !== NONE)
+        entry !== NONE && (overlay.kind === 'value' || flow.tape.pointer(entry) === overlay.pointer)
       if (!isThere) this.close()
-      else if (overlay.kind === 'form') {
+      else {
+        overlay.index = graph.indexOfRow(row)
+        this.overlayMark = this.markRow(row)
+      }
+      if (isThere && overlay.kind === 'form') {
         this.revision.set(this.revision.now + 1)
         // Schemas can depend on values, for example those of a filter on its test.
         clearTimeout(this.formTimer)
@@ -293,13 +309,15 @@ export class FlowPane implements Host {
   }
 
   /** Writes where the cards are. Without a step for undo, it only follows other edits. */
-  private saveLayout(group = `flow-layout-${++actionCount}`): void {
+  private saveLayout(moved?: readonly number[], group = `flow-layout-${++actionCount}`): void {
     const { flow, layoutFile, key, options } = this
     const { layout } = options
     if (this.isReadonly.now || this.isClosing || layoutFile.error) return
     this.hasPlaces = true
     this.nudged = ''
-    const changes = layoutFile.write(key, { ...flow.positions(), drafts: this.drafts })
+    const changes =
+      (moved && layoutFile.move(key, flow.placesOf(moved))) ??
+      layoutFile.write(key, { ...flow.positions(), drafts: this.drafts })
     if (!changes.length) return
     this.isSavingLayout = true
     try {
@@ -317,20 +335,33 @@ export class FlowPane implements Host {
     const { flow, layoutFile, key, options } = this
     const { layout } = options
     if (this.isReadonly.now || this.isClosing || !this.hasPlaces || flow.isBroken) return
+    const read = () => ({ ...flow.positions(), drafts: this.drafts })
+    let places = read()
+    let error: string | null = null
+    // Other panes write their entries too, so this one looks at the file when it is its turn.
+    const write = (before: string): string => {
+      if (!this.isDisposed) places = read()
+      const { text } = layout.document
+      const file = new FlowLayoutFile(new EditorDocument(text))
+      ;({ error } = file)
+      const changes = file.write(key, places)
+      if (!changes.length) return before
+      file.document.apply(changes)
+      this.layoutSource = file.sourceOf(key)
+      return file.document.text.toString()
+    }
     await layout.flushEdits()
-    if (layoutFile.error) throw new Error(layoutFile.error)
-    const changes = layoutFile.write(key, { ...flow.positions(), drafts: this.drafts })
-    if (!changes.length) return
-    const next = new EditorDocument(layout.document.text)
-    next.apply(changes)
-    this.isSavingLayout = true
     try {
-      // Undo goes back to what somebody did, and nobody did this.
-      if (!(await layout.commitSource(next.text.toString(), { addHistory: false })))
-        throw new Error(layout.snapshot().editError ?? 'Could not save the places of the cards.')
+      // Somebody who moves a card at this moment writes all places too, and goes first.
+      for (let attempt = 0; attempt < 3; attempt++)
+        // Undo goes back to what somebody did, and nobody did this.
+        if (await layout.transform(write, { addHistory: false })) {
+          if (error) throw new Error(error)
+          return
+        }
+      throw new Error(layout.snapshot().editError ?? 'Could not save the places of the cards.')
     } finally {
-      this.isSavingLayout = false
-      this.layoutSource = layoutFile.sourceOf(key)
+      if (!this.isDisposed) this.layoutSource = layoutFile.sourceOf(key)
     }
   }
 
@@ -426,14 +457,34 @@ export class FlowPane implements Host {
     this.openOverlay({
       kind: 'palette',
       title: `What triggers ${question.event}?`,
-      isQuestion: true,
       ...place,
       sections: query => questionPalette(this, question, answers, query)
     })
   }
 
   answer(question: Question, component: number, slot: EventSlot): void {
-    this.settleQuestion(question, () => this.actions.answer(question, component, slot))
+    const { actions, flow } = this
+    const { graph, tape } = flow
+    const answer = () =>
+      graph.isLive(component) ? actions.answer(question, component, slot) : null
+    const { replaces } = question
+    const isSame =
+      replaces !== undefined && graph.nodeOfRow(graph.wireFrom(replaces) >> 1) === component
+    if (!isSame) {
+      this.settleQuestion(question, answer)
+      return
+    }
+    if (actions.isInSlot(replaces, component, slot)) return
+    // The component could go away with its only wire, so the new one comes first.
+    const pointer = tape.pointer(flow.entryOfWire(replaces))
+    const group = this.nextGroup()
+    if (!this.apply(answer(), group)) return
+    const old = tape.find(pointer)
+    for (let wire = 0; old !== NONE && wire < graph.wireEnd; wire++)
+      if (graph.isWire(wire) && flow.entryOfWire(wire) === old) {
+        this.apply(actions.disconnect(wire), group)
+        return
+      }
   }
 
   /** The wire that gets another start goes first, and both are one step for undo. */
@@ -473,6 +524,29 @@ export class FlowPane implements Host {
   private markedWire(): number {
     const { wireMark } = this
     return wireMark ? (this.wiresLike(wireMark)[wireMark.index] ?? NONE) : NONE
+  }
+
+  private markRow(row: number): RowMark | null {
+    const { graph } = this.flow
+    if (row === NONE) return null
+    const node = graph.nodeOfRow(row)
+    const { [row]: label } = graph.label
+    return { node, index: graph.indexOfRow(row), label: label!, count: graph.rowCount[node]! }
+  }
+
+  /** The row that a mark stands for now, or {@link NONE} if nobody can tell. */
+  private rowOf(mark: RowMark | null): number {
+    const { graph } = this.flow
+    if (!mark || !graph.isLive(mark.node)) return NONE
+    const { node, index, label } = mark
+    const first = graph.firstRow[node]!
+    const isSameCount = graph.rowCount[node] === mark.count
+    if (!index || (isSameCount && graph.label[first + index] === label)) return first + index
+    // Steps have nothing but their number for a name.
+    if (!/^\d+$/.test(graph.strings.text(label)))
+      for (let row = first + 1; row < first + graph.rowCount[node]!; row++)
+        if (graph.label[row] === label) return row
+    return isSameCount ? first + index : NONE
   }
 
   // What the view reports
@@ -527,10 +601,12 @@ export class FlowPane implements Host {
     const { flow, view } = this
     const { graph } = flow
     const components: number[] = []
+    const cards: number[] = []
     const frames = new Set<number>()
     for (let at = 0; at < count; at++) {
       const node = nodes[at]!
       const parent = graph.parent[node]!
+      if (parent === NONE) cards.push(node)
       if (parent === NONE || graph.hasFlag(parent, SELECTED)) continue
       components.push(node)
       frames.add(parent)
@@ -545,7 +621,7 @@ export class FlowPane implements Host {
       for (const parent of frames) if (graph.isLive(parent)) flow.stack(parent)
       view.invalidate()
     }
-    if (components.length < count) this.saveLayout()
+    if (cards.length) this.saveLayout(cards)
   }
 
   selected(): void {
@@ -554,6 +630,7 @@ export class FlowPane implements Host {
     const nodes = flow.selected()
     const node = nodes.length === 1 ? nodes[0]! : NONE
     this.markWire(wire)
+    this.rowMark = this.markRow(row)
     this.selection.set({
       count: nodes.length,
       node,
@@ -974,6 +1051,8 @@ export class FlowPane implements Host {
 
   private async loadForm(pointer: string): Promise<void> {
     const request = ++this.formRequest
+    // The next text that can be read loads it again.
+    if (this.flow.isBroken) return
     const form = await this.catalogs.form(pointer, this.valueAt(pointer))
     if (request === this.formRequest && !this.isClosing) this.form.set(form)
   }
@@ -998,6 +1077,9 @@ export class FlowPane implements Host {
   // Overlays
 
   openOverlay(overlay: FlowOverlay): void {
+    const { firstRow } = this.flow.graph
+    this.overlayMark =
+      overlay.kind === 'palette' ? null : this.markRow(firstRow[overlay.node]! + overlay.index)
     this.overlay.set(overlay)
     this.view.invalidate()
   }
@@ -1133,7 +1215,13 @@ export class FlowPane implements Host {
       const entry = flow.entryOfRow(selectedRow)
       const node = flow.graph.nodeOfRow(selectedRow)
       // The last row of a long component stands for all that has no row.
-      if (entry !== flow.entryOf(node)) this.apply(actions.removeEntries([entry]))
+      if (entry === flow.entryOf(node)) return
+      const index = flow.graph.indexOfRow(selectedRow)
+      if (this.apply(actions.removeEntries([entry])) && flow.graph.isLive(node)) {
+        // The next Delete is for the next row, and never for the whole card.
+        const at = Math.min(index, flow.graph.rowCount[node]! - 1)
+        this.select(at > 0 ? [node] : [], at > 0 ? flow.graph.firstRow[node]! + at : NONE)
+      }
     } else this.apply(actions.remove(flow.selected()))
     this.selected()
   }
@@ -1204,7 +1292,7 @@ export class FlowPane implements Host {
     for (const node of nodes) move(flow, node, box[node * 4]! + dx, box[node * 4 + 1]! + dy)
     const key = nodes.join()
     if (key !== this.nudged) this.nudgeGroup = this.nextGroup()
-    this.saveLayout(this.nudgeGroup)
+    this.saveLayout(nodes, this.nudgeGroup)
     this.nudged = key
     view.invalidate()
   }
@@ -1331,7 +1419,7 @@ export class FlowPane implements Host {
   }
 
   dispose(): void {
-    this.isClosing = true
+    this.isClosing = this.isDisposed = true
     for (const stop of this.stops) stop()
     clearTimeout(this.noticeTimer)
     clearTimeout(this.formTimer)

@@ -834,11 +834,6 @@ export class FlowDocument {
     return id < 0 || at >= this.target.length ? NONE : this.target[at]!
   }
 
-  nameOfCard(node: number): string {
-    const name = this.nameOf[node] ?? NONE
-    return name === NONE ? '' : this.graph.strings.text(name >> 1)
-  }
-
   // Places
 
   private unstack(frame: number): void {
@@ -951,19 +946,21 @@ export class FlowDocument {
   /** Where everything is, to be saved. */
   positions(): { places: Map<string, [number, number]>; collapsed: Set<string> } {
     const { graph } = this
-    const places = new Map<string, [number, number]>()
     const collapsed = new Set<string>()
-    for (const node of this.pointers.keys()) {
-      const pointer = this.pointer(node)
-      places.set(pointer, [Math.round(graph.box[node * 4]!), Math.round(graph.box[node * 4 + 1]!)])
-      if (graph.hasFlag(node, COLLAPSED)) collapsed.add(pointer)
+    for (const node of this.pointers.keys())
+      if (graph.hasFlag(node, COLLAPSED)) collapsed.add(this.pointer(node))
+    return { places: this.placesOf([...this.pointers.keys(), ...this.mentioned]), collapsed }
+  }
+
+  /** Where some cards are, by the names that the layout file has for them. */
+  placesOf(nodes: Iterable<number>): Map<string, [number, number]> {
+    const { box } = this.graph
+    const places = new Map<string, [number, number]>()
+    for (const node of nodes) {
+      const name = this.pointers.has(node) ? this.pointer(node) : this.mentionKey(node)
+      places.set(name, [Math.round(box[node * 4]!), Math.round(box[node * 4 + 1]!)])
     }
-    for (const node of this.mentioned)
-      places.set(this.mentionKey(node), [
-        Math.round(graph.box[node * 4]!),
-        Math.round(graph.box[node * 4 + 1]!)
-      ])
-    return { places, collapsed }
+    return places
   }
 
   /** Names a card that stands for a name, because nothing in the file has a JSON pointer for it. */

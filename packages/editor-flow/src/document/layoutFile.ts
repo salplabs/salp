@@ -6,6 +6,8 @@ import { ARRAY, NONE, OBJECT, Tape } from './tape'
 
 export const FLOW_LAYOUT_FILE = 'salp/flow-layouts.json'
 const VERSION = 3
+/** Each of them is looked for among all cards. */
+const MOST_MOVED = 16
 
 /** A response that an earlier version of the editor kept because it was not connected yet. */
 export interface FlowDraft {
@@ -167,6 +169,24 @@ export class FlowLayoutFile {
         if (value) edits.append(entry, name, value)
       } else if (JSON.stringify(tape.value(part)) !== JSON.stringify(value ?? []))
         edits.replace(part, value ?? [])
+    }
+    return edits.finish()
+  }
+
+  /** The same for a few cards that have only moved, or null if there is more to write. */
+  move(key: string, places: ReadonlyMap<string, readonly [number, number]>): Changes | null {
+    const { tape } = this
+    if (places.size > MOST_MOVED || this.isEmpty || this.error || this.version < VERSION)
+      return null
+    const entry = this.entry(key)
+    const cards = entry === NONE ? NONE : tape.named(entry, 'cards')
+    if (cards === NONE || tape.kind(cards) !== OBJECT) return null
+    const edits = new Edits(tape)
+    for (const [name, place] of places) {
+      const at = tape.named(cards, name)
+      if (at === NONE) return null
+      const before = this.placeOf(at)
+      if (!before || before[0] !== place[0] || before[1] !== place[1]) edits.replace(at, place)
     }
     return edits.finish()
   }

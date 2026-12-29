@@ -102,6 +102,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       model: { getSnapshot: () => current, subscribe: () => () => {}, commands: services }
     })
     return () => {
+      void current.flush().catch(() => undefined)
       current.dispose()
       setFlow(null)
       setHandle(null)
