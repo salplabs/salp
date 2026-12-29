@@ -1,3 +1,4 @@
+import type { Breaks } from '../layout/wrap'
 import { TokenRuns } from '../language/tokens'
 import { columnAt, offsetAt } from '../text/columns'
 import { labelColumns, type Label } from './labels'
@@ -25,7 +26,7 @@ export class Row {
   segment = 0
   /** Whether the line has more than one row, and where the others start unless that is regular. */
   isWrapped = false
-  breaks: Int32Array | null = null
+  breaks: Breaks | null = null
   /** Characters in the whole line. */
   length = 0
   /** Offset in the line where this part starts. */
@@ -94,7 +95,7 @@ export class Row {
 
   /** The column where a long line starts to be rendered. */
   get firstColumn(): number {
-    return this.isWrapped ? 0 : this.start
+    return this.isWrapped ? (this.segment && this.breaks?.indent) || 0 : this.start
   }
 
   get end(): number {
@@ -177,7 +178,7 @@ export class RowPlan {
   /** Which part of the line a row shows. A line that does not wrap has -1 as its end. */
   starts = new Int32Array(64)
   ends = new Int32Array(64)
-  readonly breaks: (Int32Array | null)[] = []
+  readonly breaks: (Breaks | null)[] = []
   /** Where the rows are in the document. */
   tops = new Float64Array(64)
   length = 0
@@ -196,7 +197,7 @@ export class RowPlan {
     segment: number,
     start: number,
     end: number,
-    breaks: Int32Array | null,
+    breaks: Breaks | null,
     top: number
   ): void {
     const at = this.length++

@@ -569,3 +569,32 @@ it('keeps the last line reachable above a keyboard and clicks below it at EOF', 
   stubPage()
   view.dispose()
 })
+
+it('uses the same capped tab indentation for placement, clicks and vertical motion', () => {
+  stubPage(140)
+  const { view, model } = create('\t\t' + 'a'.repeat(90), {
+    wraps: true,
+    tabSize: 4,
+    gutter: false
+  })
+  const row = view.rows.all[1]!
+  const indent = Math.floor(view.wrapColumns / 3)
+  expect(row.firstColumn).toBe(indent)
+  const box = view.boxOf(row.from)!
+  expect(view.positionAt(box.left, box.top + 2)).toBe(row.from)
+  model.select(singleSelection(row.from + 2))
+  moveByRows(view, 1, false)
+  expect(mainRange(model.selection).head).toBe(view.rows.all[2]!.from + 2)
+  view.dispose()
+  stubPage()
+})
+
+it('keeps long wrapped lines indexed without splitting surrogate pairs', () => {
+  const { view } = create('  ' + '😀'.repeat(10000), { wraps: true })
+  for (const row of view.rows.all) {
+    expect(row.text).toMatch(/^ *😀*$/u)
+    expect(view.segmentOf(0, row.from)).toBe(row.segment)
+    if (row.segment) expect(row.firstColumn).toBe(2)
+  }
+  view.dispose()
+})
