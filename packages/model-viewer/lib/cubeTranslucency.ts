@@ -1,4 +1,4 @@
-import { Texture } from 'three'
+import type { ModelTexture as Texture } from './scene/imageCache'
 import { ELEMENT_CUBE, type CompiledBedrockGeometry } from './core/types'
 
 /** Mid-alpha band treated as translucent for blend-material assignment. */

@@ -3,18 +3,14 @@ import {
   BufferAttribute,
   BufferGeometry,
   BoxGeometry,
-  ClampToEdgeWrapping,
-  DataTexture,
   Group,
   Euler,
   Matrix4,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
-  NearestFilter,
   Object3D,
   Quaternion,
-  Texture,
   type Material,
   Vector3,
   type Intersection,
@@ -22,7 +18,7 @@ import {
 } from 'three'
 import { Animator, type BoneRestPose } from './Animations/Animator'
 import { PoseHistory } from './Animations/poseHistory'
-import { loadSharedImage } from './scene/imageCache'
+import { loadSharedImage, paintTexture, type ModelTexture as Texture } from './scene/imageCache'
 import type { EntityState } from './Animations/entityState'
 
 import {
@@ -475,18 +471,14 @@ export class Model {
    */
   setTextureImage(image: ImageData, dirty?: PixelRect) {
     if (this.texture && this.paintedImage === image) {
-      this.texture.needsUpdate = true
+      this.texture.version++
       this.repaintTranslucency(
         image,
         dirty ?? { left: 0, top: 0, right: image.width, bottom: image.height }
       )
       return
     }
-    const pixels = new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength)
-    const texture = this.configureTexture(new DataTexture(pixels, image.width, image.height))
-    // Image rows run top first, like a loaded PNG.
-    texture.flipY = true
-    this.applyBaseTexture(texture)
+    this.applyBaseTexture(paintTexture(image))
     this.paintedImage = image
   }
   private paintedImage: ImageData | null = null
@@ -511,7 +503,7 @@ export class Model {
     const generation = ++this.textureGeneration
     const texture = await this.loadTexture(texturePath)
     if (generation !== this.textureGeneration) {
-      texture.dispose()
+      texture.dispose?.()
       return
     }
     this.texturePath = texturePath
@@ -527,8 +519,6 @@ export class Model {
     for (const material of [this.material, this.blendMaterial]) {
       if (!material) continue
       setEntityTextureMap(material, texture)
-      // Unused layer slots sample the base, which just changed.
-      setEntityTextureLayers(material, this.layerTextures)
     }
     // A named material borrows the painted base while its file is selected.
     // Restore its own texture when the editor switches to another file.
@@ -550,7 +540,7 @@ export class Model {
     )
       this.runtime.updateGeometry(this.drawnGeometry(), [{ kind: 'topology' }])
     this.runtime?.refreshMaterials()
-    if (!retained) previous?.dispose()
+    if (!retained) previous?.dispose?.()
   }
 
   /**
@@ -564,14 +554,14 @@ export class Model {
     this.layerKey = key
     const loaded = await Promise.all(urls.map(url => this.loadTexture(url).catch(() => null)))
     if (this.layerKey !== key) {
-      for (const texture of loaded) texture?.dispose()
+      for (const texture of loaded) texture?.dispose?.()
       return
     }
     const previous = this.layerTextures
     this.layerTextures = loaded.filter((texture): texture is Texture => !!texture)
     for (const material of [this.material, this.blendMaterial])
       if (material) setEntityTextureLayers(material, this.layerTextures)
-    for (const texture of previous) texture.dispose()
+    for (const texture of previous) texture.dispose?.()
   }
   private layerKey = ''
   private layerTextures: Texture[] = []
@@ -1076,7 +1066,7 @@ export class Model {
           pass.textureUrls.map(url => this.loadTexture(url).catch(() => null))
         )
         if (generation !== this.passGeneration) {
-          for (const texture of loaded) texture?.dispose()
+          for (const texture of loaded) texture?.dispose?.()
           return
         }
         if (existing) {
@@ -1085,7 +1075,7 @@ export class Model {
         }
         const [texture, ...overlays] = loaded
         if (!texture) {
-          for (const overlay of overlays) overlay?.dispose()
+          for (const overlay of overlays) overlay?.dispose?.()
           return
         }
         const layers = overlays.filter((entry): entry is Texture => !!entry)
@@ -1176,7 +1166,7 @@ export class Model {
   }) {
     pass.instance.dispose()
     pass.material.dispose()
-    for (const texture of pass.textures) texture.dispose()
+    for (const texture of pass.textures) texture.dispose?.()
   }
 
   /** Pose each pass's bones as this model's bones of the same names moved from rest. */
@@ -1363,7 +1353,7 @@ export class Model {
     this.passGeneration++
     for (const pass of this.passes.values()) this.disposePass(pass)
     this.passes.clear()
-    for (const texture of this.layerTextures) texture.dispose()
+    for (const texture of this.layerTextures) texture.dispose?.()
     this.layerTextures = []
     // Layers still loading are disposed when they land, not drawn.
     this.layerKey = '\0disposed'
@@ -1376,7 +1366,7 @@ export class Model {
     this.bodyMaterials.length = 0
     const textures = new Set(this.materialInstanceTextures.values())
     if (this.texture) textures.add(this.texture)
-    for (const texture of textures) texture.dispose()
+    for (const texture of textures) texture.dispose?.()
     this.material = undefined
     this.blendMaterial = undefined
     this.materialInstanceMaterials.clear()
@@ -1395,22 +1385,8 @@ export class Model {
     this.boneList = []
   }
 
-  protected configureTexture(texture: Texture) {
-    // Keep TextureLoader's default flipY=true — Bedrock face UVs are authored
-    // for that sampling convention. Particle textures force flipY=false instead.
-    texture.magFilter = NearestFilter
-    texture.minFilter = NearestFilter
-    texture.generateMipmaps = false
-    texture.wrapS = ClampToEdgeWrapping
-    texture.wrapT = ClampToEdgeWrapping
-    texture.needsUpdate = true
-    return texture
-  }
-
-  /** A texture of the image at `url`, decoded once per window (see `loadSharedImage`). */
-  protected async loadTexture(url: string) {
-    const texture = new Texture(await loadSharedImage(url))
-    return this.configureTexture(texture)
+  protected async loadTexture(url: string): Promise<Texture> {
+    return { image: await loadSharedImage(url), version: 0 }
   }
 }
 

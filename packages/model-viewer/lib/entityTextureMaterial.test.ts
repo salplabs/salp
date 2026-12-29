@@ -1,5 +1,6 @@
+import { rgba } from './fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
-import { DataTexture, DoubleSide, FrontSide, RGBAFormat, UnsignedByteType } from 'three'
+import { DoubleSide, FrontSide } from 'three'
 import {
   advanceEntityMaterialTime,
   entityTime,
@@ -14,8 +15,7 @@ import { ELEMENT_CUBE } from './core/types'
 
 function rgbaTexture(pixels: number[], width = 2, height = 2) {
   const data = new Uint8Array(pixels)
-  const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType)
-  texture.needsUpdate = true
+  const texture = rgba(width, height, data)
   return texture
 }
 
@@ -31,7 +31,6 @@ describe('createEntityTextureMaterial', () => {
     expect(material.userData.entityBlendMode).toBe('cutout')
     expect(material.textures[0]).toBe(texture)
     material.dispose()
-    texture.dispose()
   })
 
   it('draws material traits: one-sided culling, colour masks and a shared glint clock', () => {
@@ -52,7 +51,6 @@ describe('createEntityTextureMaterial', () => {
     expect(Boolean(leather.params[20]! & 64)).toBe(false)
     leather.dispose()
     plain.dispose()
-    texture.dispose()
   })
 
   it('lights as a render controller asks, and never shades an unshaded block face', () => {
@@ -72,7 +70,6 @@ describe('createEntityTextureMaterial', () => {
     expect(Boolean(block.params[20]! & 1)).toBe(false)
     entity.dispose()
     block.dispose()
-    texture.dispose()
   })
 
   it('creates blend materials without depth write', () => {
@@ -103,14 +100,12 @@ describe('createEntityTextureMaterial', () => {
     expect(Boolean(material.params[20]! & 16)).toBe(false)
 
     material.dispose()
-    texture.dispose()
-    next.dispose()
   })
 })
 
 /** Whether one cube face covering the rectangle (texture pixels, V down) counts as translucent. */
 function faceHasTranslucency(
-  texture: DataTexture,
+  texture: ReturnType<typeof rgba>,
   left: number,
   top: number,
   right: number,
@@ -138,13 +133,11 @@ describe('elementHasTranslucency', () => {
     const texture = rgbaTexture([0, 0, 255, 128, 255, 0, 0, 255, 0, 0, 0, 0, 0, 255, 0, 255])
     expect(faceHasTranslucency(texture, 0, 0, 1, 1)).toBe(true)
     expect(faceHasTranslucency(texture, 1, 0, 2, 2)).toBe(false)
-    texture.dispose()
   })
 
   it('ignores fully opaque and fully transparent texels', () => {
     const texture = rgbaTexture([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255])
     expect(faceHasTranslucency(texture, 0, 0, 2, 2)).toBe(false)
-    texture.dispose()
   })
 
   it('preserves UV rectangle queries when the first mid-alpha texel follows empty rows', () => {
@@ -161,7 +154,6 @@ describe('elementHasTranslucency', () => {
     expect(faceHasTranslucency(texture, 1, 1, 2, 2)).toBe(true)
     expect(faceHasTranslucency(texture, 0, 2, 1, 3)).toBe(true)
     expect(faceHasTranslucency(texture, 2, 0, 4, 4)).toBe(false)
-    texture.dispose()
   })
 
   it('repaints a dirty rectangle to the index a fresh read builds', () => {
@@ -188,6 +180,5 @@ describe('elementHasTranslucency', () => {
       )
       expect(result.changed).toBe(String(before ?? '') !== String(pixels?.translucency ?? ''))
     }
-    texture.dispose()
   })
 })

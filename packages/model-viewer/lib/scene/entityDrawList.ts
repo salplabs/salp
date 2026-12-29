@@ -1,5 +1,6 @@
+import type { ModelTexture as Texture } from './imageCache'
 import { entityTime, type EntityTextureMaterial } from '../entityTextureMaterial'
-import { DoubleSide, Matrix4, type Camera, type Object3D, type Texture } from 'three'
+import { DoubleSide, Matrix4, type Camera, type Object3D } from 'three'
 import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/entity'
 import { RigidMesh } from './rig'
 
@@ -141,7 +142,7 @@ export class EntityDrawList {
       for (let i = 0; i < draw.images.length; i++) {
         const texture = material.textures[i]!
         if (this.editable) draw.textures[i] = texture
-        draw.images[i] = texture.image as EntityImage
+        draw.images[i] = texture.image
       }
     }
   }

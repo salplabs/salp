@@ -1,5 +1,5 @@
+import { rgba } from '../fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
-import { DataTexture } from 'three'
 import { EntityRuntime, type EntityDefinition } from './entityRuntime'
 import type { BedrockModelInstance } from '../scene/BedrockModelInstance'
 import type { EntityTextureMaterial } from '../entityTextureMaterial'
@@ -127,9 +127,8 @@ describe('render controllers at runtime', () => {
 
 class TestModel extends Model {
   protected override loadTexture() {
-    const texture = new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
-    texture.needsUpdate = true
-    return Promise.resolve(this.configureTexture(texture))
+    const texture = rgba(16, 16, new Uint8Array(16 * 16 * 4).fill(255))
+    return Promise.resolve(texture)
   }
 }
 
@@ -258,10 +257,11 @@ describe('Model geometry passes', () => {
     disposedTextures: string[] = []
     protected override loadTexture(url: string) {
       if (url === 'missing.png') return Promise.reject(new Error('decode failed'))
-      const texture = new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
-      texture.addEventListener('dispose', () => this.disposedTextures.push(url))
-      texture.needsUpdate = true
-      return Promise.resolve(this.configureTexture(texture))
+      const texture = rgba(16, 16, new Uint8Array(16 * 16 * 4).fill(255))
+      texture.dispose = () => {
+        this.disposedTextures.push(url)
+      }
+      return Promise.resolve(texture)
     }
   }
   const cube = (name: string, pivot: TVector): IBoneSchema => ({

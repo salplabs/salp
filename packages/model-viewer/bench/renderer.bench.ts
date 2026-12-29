@@ -17,7 +17,7 @@
  * Run with `pnpm -C packages/model-viewer bench`.
  */
 import { describe, test } from 'vite-plus/test'
-import { Box3, DataTexture, Raycaster, Vector3 } from 'three'
+import { Box3, Raycaster, Vector3 } from 'three'
 import { compileBedrockGeometry } from '../lib/core'
 import { Model } from '../lib/Model'
 import { clipFixtures, RIG_SIZES, rigFixture, type RigFixture } from './fixtures'
@@ -28,9 +28,7 @@ class BenchModel extends Model {
     const pixels = new Uint8Array(64 * 64 * 4).fill(255)
     // Some translucent texels, so translucency inference has work to do.
     for (let index = 3; index < pixels.length; index += 64) pixels[index] = 128
-    const texture = new DataTexture(pixels, 64, 64)
-    texture.needsUpdate = true
-    return Promise.resolve(this.configureTexture(texture))
+    return Promise.resolve({ image: { data: pixels, width: 64, height: 64 }, version: 0 })
   }
 }
 

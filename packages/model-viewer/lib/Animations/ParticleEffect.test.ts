@@ -1,13 +1,5 @@
-import {
-  DataTexture,
-  Group,
-  PerspectiveCamera,
-  RGBAFormat,
-  Scene,
-  Texture,
-  UnsignedByteType,
-  Vector3
-} from 'three'
+import { rgba } from '../fixtures/rgba'
+import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { ParticleRuntime } from '@salpland/particle-renderer'
 import { Model } from '../Model'
@@ -55,9 +47,7 @@ function createAnimation() {
 function locatorModel() {
   class TestModel extends Model {
     protected override async loadTexture() {
-      const texture = new Texture()
-      texture.image = { width: 16, height: 16 }
-      return texture
+      return rgba(16, 16)
     }
   }
   return new TestModel(
@@ -75,14 +65,7 @@ function locatorModel() {
 }
 
 function whitePixel() {
-  const texture = new DataTexture(
-    new Uint8Array([255, 255, 255, 255]),
-    1,
-    1,
-    RGBAFormat,
-    UnsignedByteType
-  )
-  texture.needsUpdate = true
+  const texture = rgba(1, 1, new Uint8Array([255, 255, 255, 255]))
   return texture
 }
 
@@ -414,8 +397,8 @@ describe('Bedrock particle animation effects', () => {
   })
 
   it('does not expose a fallback batch while a model animation particle loads', async () => {
-    let resolveTexture!: (texture: DataTexture) => void
-    const pendingTexture = new Promise<DataTexture>(resolve => {
+    let resolveTexture!: (texture: ReturnType<typeof rgba>) => void
+    const pendingTexture = new Promise<ReturnType<typeof rgba>>(resolve => {
       resolveTexture = resolve
     })
     const runtime = new ParticleRuntime({ assets: { resolveTexture: () => pendingTexture } })

@@ -1,3 +1,4 @@
+import { loadImage, waitForTextureImage } from '@salpland/pyrosome/image'
 import type { SpriteImage } from '@salpland/pyrosome/billboards'
 import type { ParticleTextureStatus, TextureSource } from './types'
 
@@ -9,44 +10,6 @@ const checker = {
   width: 2,
   height: 2,
   data: new Uint8Array([255, 0, 255, 255, 24, 24, 24, 255, 24, 24, 24, 255, 255, 0, 255, 255])
-}
-
-type TextureImageEventTarget = {
-  complete?: boolean
-  addEventListener?: (type: string, listener: () => void) => void
-  removeEventListener?: (type: string, listener: () => void) => void
-}
-
-function waitForTextureImage(image: unknown): Promise<void> {
-  if (
-    !image ||
-    typeof image !== 'object' ||
-    (image as TextureImageEventTarget).complete !== false
-  ) {
-    return Promise.resolve()
-  }
-  const target = image as TextureImageEventTarget
-  if (!target.addEventListener || !target.removeEventListener) {
-    return Promise.reject(
-      new Error('Texture image is incomplete and cannot report decode completion.')
-    )
-  }
-  return new Promise<void>((resolve, reject) => {
-    const cleanup = () => {
-      target.removeEventListener?.('load', onLoad)
-      target.removeEventListener?.('error', onError)
-    }
-    const onLoad = () => {
-      cleanup()
-      resolve()
-    }
-    const onError = () => {
-      cleanup()
-      reject(new Error('Texture image could not be decoded.'))
-    }
-    target.addEventListener?.('load', onLoad)
-    target.addEventListener?.('error', onError)
-  })
 }
 
 export async function loadTexture(
@@ -109,12 +72,7 @@ export async function loadTexture(
       try {
         const url = objectUrl ?? asset.url
         if (!url) return fallback()
-        const image = new Image()
-        image.crossOrigin = 'anonymous'
-        image.src = url
-        await waitForTextureImage(image)
-        if (image.naturalWidth === 0) return fallback()
-        texture = image
+        texture = await loadImage(url)
       } finally {
         if (objectUrl) URL.revokeObjectURL(objectUrl)
       }

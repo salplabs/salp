@@ -1,3 +1,4 @@
+import { rgba } from './fixtures/rgba'
 import { EntityDrawList } from './scene/entityDrawList'
 import * as captureApi from './scene/entityCapture'
 import type { Camera, Object3D } from 'three'
@@ -10,7 +11,6 @@ import {
   OrthographicCamera,
   Raycaster,
   Vector3,
-  DataTexture,
   type Mesh
 } from 'three'
 import { describe, expect, it, vi } from 'vite-plus/test'
@@ -85,7 +85,7 @@ describe('ModelEditorViewport scheduling', () => {
 
   class PreviewModel extends Model {
     protected override async loadTexture() {
-      return new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
+      return rgba(16, 16, new Uint8Array(16 * 16 * 4).fill(255))
     }
   }
 

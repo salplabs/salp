@@ -1,4 +1,5 @@
-import { DataTexture, MeshBasicMaterial } from 'three'
+import { rgba } from './fixtures/rgba'
+import { MeshBasicMaterial } from 'three'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Model } from './Model'
 import { BedrockModelInstance } from './scene/BedrockModelInstance'
@@ -8,7 +9,7 @@ class PreviewModel extends Model {
   protected override async loadTexture() {
     const pixels = new Uint8Array(64 * 64 * 4).fill(255)
     for (let y = 0; y < 64; y++) for (let x = 0; x < 16; x++) pixels[(y * 64 + x) * 4 + 3] = 128
-    return new DataTexture(pixels, 64, 64)
+    return rgba(64, 64, pixels)
   }
 }
 function fixture(): IGeoSchema {
@@ -271,7 +272,7 @@ describe('preview material dirty projections', () => {
     (
       model.getDrawRanges().find(range => range.key.split('\0')[1] === name)!
         .material as MeshBasicMaterial
-    ).map as DataTexture
+    ).map as unknown as ReturnType<typeof rgba> & { name: string }
 
   it('restores a separate material after temporarily selecting its file as the base', async () => {
     const model = new PreviewModel(fixture(), 'memory.png', {
@@ -286,12 +287,12 @@ describe('preview material dirty projections', () => {
   })
 
   it('discards an earlier texture decode after selecting a named material', async () => {
-    const slow = Promise.withResolvers<DataTexture>()
+    const slow = Promise.withResolvers<ReturnType<typeof rgba>>()
     class AsyncModel extends Model {
       protected override async loadTexture(url: string) {
         if (url === 'slow.png') return slow.promise
-        const texture = new DataTexture()
-        texture.name = url
+        const texture = rgba(1, 1)
+        Object.assign(texture, { name: url })
         return texture
       }
     }
@@ -299,8 +300,8 @@ describe('preview material dirty projections', () => {
     await model.create()
     const loading = model.setTexture('slow.png')
     await model.setTexture('detail.png')
-    const stale = new DataTexture()
-    const dispose = vi.spyOn(stale, 'dispose')
+    const stale = rgba(1, 1)
+    const dispose = (stale.dispose = vi.fn())
     slow.resolve(stale)
     await loading
     expect(instanceMap(model, 'detail').name).toBe('detail.png')
