@@ -5,11 +5,14 @@ import type { IGeoSchema, ICubeSchema } from '../Schema/Model'
 // cube transforms travels unchanged, including malformed input for diagnostics.
 export interface BoxTransfer {
   counts: Uint32Array<ArrayBuffer>
+  /** Shares the counts transfer. Zero inherits, one disables, two enables. */
+  mirrors: Uint8Array<ArrayBuffer>
   values: Float64Array<ArrayBuffer>
 }
 export function packBoxes(input: IGeoSchema, count: number) {
   const bones = input.bones!
-  const counts = new Uint32Array(bones.length)
+  const counts = new Uint32Array(new ArrayBuffer(bones.length * 4 + count), 0, bones.length)
+  const mirrors = new Uint8Array(counts.buffer, counts.byteLength)
   const values = new Float64Array(count * 8)
   const stripped = bones.slice()
   let at = 0
@@ -25,7 +28,7 @@ export function packBoxes(input: IGeoSchema, count: number) {
         u = c.uv
       if (
         c.rotation ||
-        c.mirror !== undefined ||
+        (c.mirror !== undefined && typeof c.mirror !== 'boolean') ||
         c.inflate !== undefined ||
         !Array.isArray(p) ||
         !Array.isArray(s) ||
@@ -45,6 +48,7 @@ export function packBoxes(input: IGeoSchema, count: number) {
         at = base
         continue next
       }
+      mirrors[at / 8] = c.mirror === undefined ? 0 : c.mirror ? 2 : 1
       values[at++] = p[0]
       values[at++] = p[1]
       values[at++] = p[2]
@@ -58,16 +62,23 @@ export function packBoxes(input: IGeoSchema, count: number) {
     stripped[i] = { ...bone, cubes: undefined }
   }
   if (!at) return
-  return { geometry: { ...input, bones: stripped }, boxes: { counts, values } }
+  return { geometry: { ...input, bones: stripped }, boxes: { counts, values, mirrors } }
 }
 
 // One cursor belongs to one compile. The compiler consumes cubes in source
 // order and never retains a reference to the source record.
 export function boxCursor(boxes: BoxTransfer): () => ICubeSchema {
-  const cube = { origin: [0, 0, 0], size: [0, 0, 0], uv: [0, 0] } satisfies ICubeSchema
+  const cube = {
+    origin: [0, 0, 0],
+    size: [0, 0, 0],
+    uv: [0, 0],
+    mirror: undefined as boolean | undefined
+  } satisfies ICubeSchema
   const v = boxes.values
   let i = 0
   return () => {
+    const mirror = boxes.mirrors[i / 8]
+    cube.mirror = mirror ? mirror === 2 : undefined
     cube.origin[0] = v[i++]!
     cube.origin[1] = v[i++]!
     cube.origin[2] = v[i++]!

@@ -67,3 +67,28 @@ it('transfers mixed box and custom geometry without rounding or changing source 
   expect(compileTables(moved.geometry, {}, moved.boxes)).toEqual(expected)
   expect(compileBedrockGeometry(source)).toEqual(expected)
 })
+
+it('preserves inherited and explicitly overridden box mirrors across a mixed transfer', () => {
+  const box = geometry.bones![0]!.cubes![0]!
+  const source: IGeoSchema = {
+    bones: [
+      {
+        name: 'mixed',
+        cubes: [
+          { ...box, mirror: true },
+          { ...box, rotation: [0, 20, 0] }
+        ]
+      },
+      { name: 'plain', cubes: [box, { ...box, mirror: true }] },
+      { name: 'inherited', mirror: true, cubes: [{ ...box, mirror: false }, box] }
+    ]
+  }
+  const packed = packBoxes(source, 6)!
+  expect([...packed.boxes.counts]).toEqual([0, 2, 2])
+  expect([...packed.boxes.mirrors.subarray(0, 4)]).toEqual([0, 2, 1, 0])
+  const moved = structuredClone(packed, {
+    transfer: [packed.boxes.counts.buffer, packed.boxes.values.buffer]
+  })
+  expect(packed.boxes.mirrors.byteLength).toBe(0)
+  expect(compileTables(moved.geometry, {}, moved.boxes)).toEqual(compileBedrockGeometry(source))
+})
