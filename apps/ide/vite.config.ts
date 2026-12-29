@@ -201,6 +201,18 @@ export default defineConfig(({ mode, command }) => ({
                     test: /\/packages\/pegea\/src\/extensions\/diff\/(?!index\.|diffView\.)[^/]+\.ts$/,
                     includeDependenciesRecursively: false,
                     priority: 1
+                  },
+                  // Pure entry points can disappear before chunking. Share the implementations
+                  // directly so inlining never duplicates the text tree or the palette.
+                  {
+                    name: 'pegeaText',
+                    test: /\/packages\/pegea\/src\/model\/(document|selection)\.ts$/,
+                    priority: 3
+                  },
+                  {
+                    name: 'pegeaView',
+                    test: /\/packages\/pegea\/src\/(view\/editorView|model\/editorModel)\.ts$/,
+                    priority: 2
                   }
                 ]),
             // Collapse dozens of tiny icon modules into one chunk.
