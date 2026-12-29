@@ -129,6 +129,7 @@ export class Search {
   }
 
   dispose(): void {
+    this.replacement++
     clearTimeout(this.timer)
     this.near.dispose()
     for (const cleanup of this.cleanups) cleanup()
@@ -165,27 +166,65 @@ export class Search {
     return true
   }
 
-  /** Replaces every match, which can be undone at once. Returns how many there were. */
-  replaceAll(): number {
+  private replacement = 0
+
+  /** Large replacements prepare in slices and publish one undoable edit. */
+  replaceAll(): number | Promise<number> {
     const { model, options } = this.view
-    if (options.readOnly || this.matcher.isEmpty) return 0
+    const { matcher } = this
+    if (options.readOnly || matcher.isEmpty) return 0
     const { text } = model
+    const job = ++this.replacement
     const all = new MarkBuffer()
     const inserts: string[] = []
-    this.matcher.find(text, 0, text.length + 1, all, inserts)
     const changes: Change[] = []
-    const joinsNear = all.length > FEW_REPLACEMENTS
-    for (let index = 0; index < all.length;) {
-      const from = all.from[index]!
-      let to = all.to[index]!
-      let insert = inserts[index++]!
-      while (joinsNear && index < all.length && all.from[index]! - to < NEAR) {
-        insert += text.slice(to, all.from[index]!) + inserts[index]!
-        to = all.to[index++]!
-      }
-      changes.push({ from, to, insert: text.create(insert) })
+    let scope = 0,
+      cursor = 0,
+      count = 0
+    const step = (): number | Promise<number> => {
+      if (
+        this.replacement !== job ||
+        this.matcher !== matcher ||
+        this.view.model !== model ||
+        model.text !== text ||
+        this.view.options.readOnly
+      )
+        return 0
+      const end = performance.now() + 2
+      do {
+        all.clear()
+        inserts.length = 0
+        cursor = matcher.find(
+          text,
+          cursor,
+          text.length <= WINDOW ? text.length + 1 : cursor + 8192,
+          all,
+          inserts
+        )
+        count += all.length
+        const joinsNear = all.length > FEW_REPLACEMENTS
+        for (let index = 0; index < all.length;) {
+          const from = all.from[index]!
+          while (this.current.inSelection && this.scopes[scope]!.to < from) scope++
+          const boundary = this.current.inSelection ? this.scopes[scope]!.to : text.length
+          let to = all.to[index]!
+          let insert = inserts[index++]!
+          while (
+            joinsNear &&
+            index < all.length &&
+            all.from[index]! < boundary &&
+            all.from[index]! - to < NEAR
+          ) {
+            insert += text.slice(to, all.from[index]!) + inserts[index]!
+            to = all.to[index++]!
+          }
+          changes.push({ from, to, insert: text.create(insert) })
+        }
+        if (cursor > text.length) return changes.length && model.edit({ changes }) ? count : 0
+      } while (performance.now() < end)
+      return new Promise<void>(resolve => setTimeout(resolve)).then(step)
     }
-    return changes.length && model.edit({ changes }) ? all.length : 0
+    return step()
   }
 
   selectAll(): boolean {
