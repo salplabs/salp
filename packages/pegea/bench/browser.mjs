@@ -1,3 +1,4 @@
+import { loadavg } from 'node:os'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -98,6 +99,7 @@ async function measure({ send, evaluate, load, metric }, url) {
   await recordWork('type, 8 keys a second', () => run('type', 40, 125), 40)
   await recordFrames('scroll by a line', 'scroll')
   const slowest = await evaluate(`bench.slowest('scroll', 300)`)
+  for (const [name, value] of Object.entries(slowest.raw)) record(`scroll frame, ${name}`, value)
   record('scroll by a line, slowest frames', slowest.time, slowest.probes * PROBE_MS)
   await recordFrames('jump 3 pages', 'jump')
   record('garbage per typed character', await perFrameGarbage('type'))
@@ -123,7 +125,11 @@ await servePage(root, async url => {
   for (let round = 0; round < rounds; round++) {
     const browser = await openBrowser()
     try {
-      runs.push(await measure(browser, url))
+      const load = loadavg()[0]
+      const sample = await measure(browser, url)
+      runs.push(sample)
+      if (process.argv.includes('--samples'))
+        console.log(JSON.stringify({ load, endLoad: loadavg()[0], ...sample }))
     } finally {
       await browser.close()
     }

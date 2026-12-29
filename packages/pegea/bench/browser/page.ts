@@ -1,6 +1,8 @@
 import { EditorDocument, EditorModel, EditorView, singleSelection } from '../../src/index'
+import { manifestLanguage } from '../../src/lexer'
+import { Text } from '../../src/text/text'
 import { molang } from '../../src/language/molang'
-import { jsonSpec, molangSpec } from '../../src/lexer/examples'
+import { jsonSpec, molangSpec, squirrel } from '../../src/lexer/examples'
 import { json } from '../../src/language/json'
 import { connectGpu, drawWithGpu } from '../../src/gpu'
 
@@ -41,6 +43,22 @@ const actions = {
 
 const bench = {
   isReady: true,
+  /** A change at the beginning changes the state at the far end of every chunk. */
+  distantEdit() {
+    const language = manifestLanguage('Squirrel', squirrel)
+    const source = Text.of('local value = "text";\n'.repeat(50000), language)
+    const opening = source.create('/*')
+    const times: number[] = []
+    for (let i = 0; i < 101; i++) {
+      const start = performance.now()
+      const edited = source.replace(0, 0, opening)
+      if (!language.isBlockComment!(edited.stateAt(edited.length - 1)))
+        throw new Error('Lost comment state')
+      times.push(performance.now() - start)
+    }
+    times.sort((a, b) => a - b)
+    return { median: times[50]!, p95: times[95]!, max: times[100]! }
+  },
   nextFrame,
   /** Probes in the next frame. */
   async probeFrame(): Promise<void> {
@@ -128,7 +146,7 @@ const bench = {
   async slowest(
     action: keyof typeof actions,
     frames: number
-  ): Promise<{ time: number; probes: number }> {
+  ): Promise<{ time: number; probes: number; raw: Record<string, number> }> {
     const times: { time: number; probes: number }[] = []
     const { port1, port2 } = new MessageChannel()
     let start = 0
@@ -145,7 +163,12 @@ const bench = {
     }
     await nextFrame()
     port1.close()
-    return times.sort((a, b) => a.probes - b.probes)[Math.floor(frames * 0.98)]!
+    const raw = times.map(sample => sample.time).sort((a, b) => a - b)
+    const slowest = times.sort((a, b) => a.probes - b.probes)[Math.floor(frames * 0.98)]!
+    return {
+      ...slowest,
+      raw: { median: raw[frames >> 1]!, p95: raw[Math.ceil(frames * 0.95) - 1]!, max: raw.at(-1)! }
+    }
   }
 }
 declare global {
