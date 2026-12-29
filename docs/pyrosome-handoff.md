@@ -32,36 +32,22 @@ Write TypeScript with the same discipline as native systems code, obsessing over
 
 ## Complex scene measurements
 
-On Apple M6, macOS 27.0.1, Node 26.12.1, headless Chrome under `nice`, one 1280 × 720 canvas per view, DPR 1. Models use single sampling here. Terrain keeps its four-sample target. One run per backend after 12 warm frames, 40 measured frames at normal speed and 20 under CDP 6× CPU throttling. The columns give median / p95 / maximum in milliseconds. Throttling schedules pauses and can miss short spans. It cannot predict phone GPU performance. Results vary with load and core scheduling. The 16.67 ms headless frame interval cannot establish 120 Hz presentation or input-to-photon latency.
+On Apple M6, macOS 27.0.1, Node 26.12.1, headless Chrome under `nice`, one 1280 × 720 canvas per view, DPR 1. Models use single sampling here. Terrain keeps its four-sample target. The same benchmark ran on the engine before this work (`aca94e3`) and on this branch, alternating and swapping the order over three rounds of 60 frames each, after 12 warm frames. Each cell is the median of the rounds, as median / p95 in milliseconds. Results vary with load and core scheduling. The 16.67 ms headless frame interval cannot establish 120 Hz presentation or input-to-photon latency.
 
-| Backend | Fixture         |           Earlier CPU |        Current CPU |          Current GPU |              6× CPU |
-| ------- | --------------- | --------------------: | -----------------: | -------------------: | ------------------: |
-| gpu     | particles:10000 |    0.79 / 0.83 / 0.90 | 1.90 / 1.98 / 2.00 |   0.20 / 0.20 / 0.20 |  1.52 / 1.81 / 2.12 |
-| gpu     | particles:50000 |    5.90 / 6.13 / 6.17 | 4.72 / 5.58 / 5.80 |   0.59 / 0.66 / 0.66 |  8.03 / 9.29 / 9.73 |
-| gpu     | crowd:20000     |                     — | 3.35 / 4.42 / 5.02 |   1.64 / 1.77 / 1.83 |                   — |
-| gpu     | crowd:35000     |                     — | 5.08 / 6.53 / 6.99 |   2.23 / 2.36 / 2.42 |                   — |
-| gpu     | crowd:50000     |    5.93 / 6.54 / 6.89 | 4.89 / 7.29 / 8.51 |   2.69 / 2.82 / 2.95 | 7.25 / 9.19 / 10.18 |
-| gpu     | model:10000     |    0.12 / 0.16 / 0.21 | 0.72 / 0.86 / 0.96 |   1.05 / 1.11 / 1.18 |  0.09 / 0.41 / 0.55 |
-| gpu     | model:50000     | 0.245 / 0.305 / 0.320 | 1.25 / 1.45 / 1.59 |   2.88 / 2.95 / 3.02 |  0.25 / 1.11 / 1.24 |
-| gpu     | sparse:50000    |    1.34 / 2.64 / 2.85 | 0.17 / 0.34 / 0.37 |   2.69 / 2.75 / 2.82 |  0.02 / 0.04 / 0.12 |
-| gpu     | world:524288    |    0.10 / 0.15 / 0.18 | 0.27 / 0.41 / 0.92 |   5.31 / 5.44 / 5.50 |  0.04 / 0.06 / 0.12 |
-| gpu     | combined:50000  |    6.10 / 6.84 / 7.04 | 4.25 / 4.84 / 4.88 |   6.42 / 7.41 / 7.60 |  9.31 / 9.90 / 9.91 |
-| gpu     | worker:10000    |                     — | 0.67 / 0.95 / 1.10 |   1.05 / 1.18 / 1.25 |                   — |
-| gpu     | worker:50000    |                     — | 1.41 / 2.21 / 2.78 |   2.95 / 3.02 / 3.08 |                   — |
-| gl      | particles:10000 |    0.65 / 0.69 / 0.72 | 0.49 / 1.29 / 1.41 |   0.22 / 0.29 / 0.30 |  0.15 / 0.88 / 0.88 |
-| gl      | particles:50000 |    5.25 / 5.60 / 6.49 | 1.46 / 3.63 / 3.96 |   0.67 / 0.91 / 0.94 |  4.16 / 4.39 / 4.44 |
-| gl      | crowd:20000     |                     — | 4.04 / 5.58 / 6.00 |   1.85 / 1.92 / 1.93 |                   — |
-| gl      | crowd:35000     |                     — | 5.25 / 6.95 / 7.58 |   2.39 / 2.47 / 2.54 |                   — |
-| gl      | crowd:50000     | 25.98 / 30.55 / 33.49 | 4.80 / 6.59 / 6.76 |   2.91 / 2.99 / 3.02 | 7.41 / 9.38 / 11.85 |
-| gl      | model:10000     |    0.10 / 0.17 / 0.26 | 0.55 / 0.73 / 0.82 |   1.22 / 1.31 / 1.31 |  0.07 / 0.17 / 0.23 |
-| gl      | model:50000     | 0.230 / 0.265 / 0.295 | 1.50 / 1.85 / 2.02 |   3.02 / 3.10 / 3.19 |  0.59 / 1.37 / 1.69 |
-| gl      | sparse:50000    |    1.89 / 2.71 / 3.10 | 0.14 / 0.23 / 0.30 |   2.80 / 2.89 / 3.01 |  0.01 / 0.11 / 1.28 |
-| gl      | world:524288    |    0.10 / 0.13 / 0.14 | 0.41 / 0.45 / 0.49 |   5.85 / 5.96 / 6.00 |  0.04 / 0.06 / 0.12 |
-| gl      | combined:50000  |                     — | 3.54 / 3.83 / 3.90 | 8.47 / 13.72 / 15.14 |  5.24 / 5.86 / 6.89 |
-| gl      | worker:10000    |                     — | 0.65 / 0.79 / 0.87 |   1.24 / 1.31 / 1.34 |                   — |
-| gl      | worker:50000    |                     — | 1.38 / 1.88 / 2.23 |   3.02 / 3.12 / 3.13 |                   — |
+| Backend | Fixture         |    CPU before |   CPU after |   GPU before |    GPU after |
+| ------- | --------------- | ------------: | ----------: | -----------: | -----------: |
+| gpu     | model:50000     |   0.53 / 1.56 | 0.26 / 0.36 |  2.56 / 3.02 |  2.42 / 2.42 |
+| gpu     | sparse:50000    |   0.73 / 3.71 | 0.07 / 0.14 |  2.29 / 2.75 |  2.16 / 2.23 |
+| gpu     | crowd:50000     |   6.58 / 6.88 | 3.27 / 4.25 |  2.62 / 2.75 |  2.29 / 2.36 |
+| gpu     | particles:50000 |   5.89 / 7.12 | 1.53 / 1.56 |  0.59 / 0.66 |  0.59 / 0.66 |
+| gpu     | combined:50000  |   5.89 / 6.46 | 1.81 / 1.92 |  6.23 / 7.01 |  6.03 / 6.09 |
+| gl      | model:50000     |   1.19 / 1.49 | 0.27 / 0.37 |  3.00 / 3.11 |  2.48 / 2.50 |
+| gl      | sparse:50000    |   2.05 / 4.34 | 0.06 / 0.09 |  2.73 / 2.89 |  2.24 / 2.28 |
+| gl      | crowd:50000     | 23.39 / 27.18 | 3.40 / 4.37 |  4.83 / 5.16 |  2.41 / 2.43 |
+| gl      | particles:50000 |   5.21 / 6.34 | 0.80 / 0.82 |  0.65 / 0.66 |  0.65 / 0.66 |
+| gl      | combined:50000  |   5.62 / 6.01 | 1.10 / 1.17 | 7.90 / 12.51 | 8.15 / 12.87 |
 
-The earlier column uses the first stress harness on the #102 stack. Sparse numbers come from immediately before joint tracking. The current model and combined traces also evaluate three render controllers. The earlier WebGL2 combined fixture lacked a padded origin row and rendered only part of the world. Exclude that comparison. Full start and end frame hashes matched within each backend for the same geometry after correcting the fixture. The dense model path was faster before joint tracking and the additional controller work. Keep measuring dense playback alongside sparse edits.
+Terrain alone (`world:524288`, four rounds of 120 frames) kept its WebGPU time, 5.11 / 5.31 ms before and after. WebGL2 fell from 6.25 / 6.57 to 5.58 / 5.83 ms. The current model and combined traces also evaluate three render controllers. Compare engines only with the same version of the benchmark: numbers from earlier harnesses do not match these.
 
 - Each model has 50 cubes per bone and two extra five-bone layers. The camera moves while bones rotate, one cube moves and one texel changes. The worker variant transfers ordinary box columns, keeps custom geometry intact and uses the same compiler. In paired 50,000-cube opens, dispatch fell from 13.9–16.3 to 1.8–2.5 ms. Total opening through first submission still took 63–67 ms including fixture generation, worker round trip, model construction, first drag and uploads. The first call per browser can include pipeline compilation.
 - The sparse case changes one of 6,250 bones. WebGPU uploads fell from 328,416 to 784 bytes per frame. A changed ancestor invalidates descendants. Attachments and topology replacement revert to a full traversal. Coalesced range uploads require a consumer whose last revision is covered by the range union.
@@ -72,11 +58,11 @@ The earlier column uses the first stress harness on the #102 stack. Sparse numbe
 
 ### Limits and variability
 
-The 40-frame sweep above measured production code at `486090a`. In a repeat after larger fixtures, the same WebGPU crowd took 2.52 / 3.20 / 3.33 ms CPU, WebGL2 2.89 / 3.38 / 3.73. The same blended particles took 1.50 / 1.53 / 1.56 ms and 0.79 / 0.83 / 0.92 respectively. A separate 120-frame run recorded CPU p95 of 7.08 and 6.68 ms for the crowd, 5.86 and 5.39 ms for particles. These workloads can hit the target but do not sustain it reliably on this computer.
+The targets are p95 CPU ≤4 ms and p95 GPU ≤6 ms. The crowd misses the CPU target narrowly (4.25 ms on WebGPU, 4.37 ms on WebGL2). The combined scene misses the GPU target narrowly on WebGPU (6.1 ms) and clearly on WebGL2 (12.9 ms). On a busy computer the crowd and the particles take longer: earlier 40-frame runs recorded a CPU p95 of 7.29 and 5.58 ms.
 
 - At 150,000 cubes the GPU p95 was 5.57 ms on WebGPU and 5.66 ms on WebGL2. At 200,000 it reached 7.08 and 7.15 ms. At 200,000 particles CPU p95 was 6.72 and 4.44 ms, with 13.6 MB uploaded each frame.
 - Two further combined runs measured 6.03 / 6.10 / 6.16 ms WebGPU work. The entity and particle pass took 2.88 / 2.95 / 2.95 ms, terrain 3.15 / 3.21 / 3.21 ms in the first. The same 262,144 terrain quads alone took 2.69 / 2.75 / 2.75 ms. WebGL2 elapsed queries measured 7.92 / 12.76 / 14.65 ms summed across two contexts, with 6.96 ms entity p95 and 7.54 ms terrain p95. Terrain alone took 2.99 / 3.10 / 3.10 ms. Separate GL context timings can include scheduling waits, so the sum does not establish exclusive GPU occupancy.
-- The [size tests](../packages/pyrosome/bench/size.test.mjs) enforce both the renderer-only and complete distribution limits. With release Molang WASM the production IDE build emitted 196 JS files totaling 8,605,942 bytes, 2,851,126 gzip. Actions emitted 1,393,845 bytes, 420,425 gzip. The older interactive cutover recorded 8,594,827 / 2,856,684 and 1,378,715 / 426,067 respectively. Changes elsewhere in the stack also affect these totals.
+- The [size tests](../packages/pyrosome/bench/size.test.mjs) enforce both the renderer-only and complete distribution limits. The complete distribution takes 41,325 bytes gzip because its build groups the files. Without grouping it takes 46,712 bytes, compared with 46,522 before. The IDE bundles the sources itself and grows by 3,412 bytes gzip with this branch, mostly rig batches and joint tracking.
 
 ## Reproduction and acceptance
 
