@@ -240,72 +240,33 @@ export function writeUvRectCorners(
   out: Float32Array | Float64Array,
   offset = 0
 ): void {
-  let tlu: number
-  let tlv: number
-  let tru: number
-  let trv: number
-  let blu: number
-  let blv: number
-  let bru: number
-  let brv: number
-  if (invert) {
-    tlu = u + width
-    tlv = v + height
-    tru = u
-    trv = v + height
-    blu = u + width
-    blv = v
-    bru = u
-    brv = v
-  } else {
-    tlu = u
-    tlv = v
-    tru = u + width
-    trv = v
-    blu = u
-    blv = v + height
-    bru = u + width
-    brv = v + height
-  }
-  // Clockwise quarter turns: 1 -> TL←BL, TR←TL, BL←BR, BR←TR.
+  const x = invert ? u + width : u,
+    y = invert ? v + height : v
+  const right = invert ? u : u + width,
+    bottom = invert ? v : v + height
   const turns = rotation > 0 ? rotation & 3 : 0
-  if (turns === 0) {
-    out[offset] = tlu
-    out[offset + 1] = tlv
-    out[offset + 2] = tru
-    out[offset + 3] = trv
-    out[offset + 4] = blu
-    out[offset + 5] = blv
-    out[offset + 6] = bru
-    out[offset + 7] = brv
-  } else if (turns === 1) {
-    out[offset] = blu
-    out[offset + 1] = blv
-    out[offset + 2] = tlu
-    out[offset + 3] = tlv
-    out[offset + 4] = bru
-    out[offset + 5] = brv
-    out[offset + 6] = tru
-    out[offset + 7] = trv
-  } else if (turns === 2) {
-    out[offset] = bru
-    out[offset + 1] = brv
-    out[offset + 2] = blu
-    out[offset + 3] = blv
-    out[offset + 4] = tru
-    out[offset + 5] = trv
-    out[offset + 6] = tlu
-    out[offset + 7] = tlv
-  } else {
-    out[offset] = tru
-    out[offset + 1] = trv
-    out[offset + 2] = bru
-    out[offset + 3] = brv
-    out[offset + 4] = tlu
-    out[offset + 5] = tlv
-    out[offset + 6] = blu
-    out[offset + 7] = blv
-  }
+  if (!turns) return rectangle(out, offset, x, y, right, bottom)
+  if (turns === 2) return rectangle(out, offset, right, bottom, x, y)
+  const left = turns === 1 ? x : right,
+    top = turns === 1 ? bottom : y
+  out[offset] = out[offset + 2] = left
+  out[offset + 4] = out[offset + 6] = turns === 1 ? right : x
+  out[offset + 1] = out[offset + 5] = top
+  out[offset + 3] = out[offset + 7] = turns === 1 ? y : bottom
+}
+
+function rectangle(
+  out: Float32Array | Float64Array,
+  offset: number,
+  x: number,
+  y: number,
+  right: number,
+  bottom: number
+) {
+  out[offset] = out[offset + 4] = x
+  out[offset + 1] = out[offset + 3] = y
+  out[offset + 2] = out[offset + 6] = right
+  out[offset + 5] = out[offset + 7] = bottom
 }
 
 /**
@@ -335,117 +296,13 @@ export function writeBoxFaceUvCorners(
   const y0 = startV
   const y1 = startV + d
   const y2 = y1 + h
-  if (mirror) {
-    // west
-    out[offset] = x1
-    out[offset + 1] = y1
-    out[offset + 2] = x0
-    out[offset + 3] = y1
-    out[offset + 4] = x1
-    out[offset + 5] = y2
-    out[offset + 6] = x0
-    out[offset + 7] = y2
-    // east
-    out[offset + 8] = x3
-    out[offset + 9] = y1
-    out[offset + 10] = x2
-    out[offset + 11] = y1
-    out[offset + 12] = x3
-    out[offset + 13] = y2
-    out[offset + 14] = x2
-    out[offset + 15] = y2
-    // down
-    out[offset + 16] = x2
-    out[offset + 17] = y0
-    out[offset + 18] = x2w
-    out[offset + 19] = y0
-    out[offset + 20] = x2
-    out[offset + 21] = y1
-    out[offset + 22] = x2w
-    out[offset + 23] = y1
-    // up
-    out[offset + 24] = x1
-    out[offset + 25] = y1
-    out[offset + 26] = x2
-    out[offset + 27] = y1
-    out[offset + 28] = x1
-    out[offset + 29] = y0
-    out[offset + 30] = x2
-    out[offset + 31] = y0
-    // north
-    out[offset + 32] = x2
-    out[offset + 33] = y1
-    out[offset + 34] = x1
-    out[offset + 35] = y1
-    out[offset + 36] = x2
-    out[offset + 37] = y2
-    out[offset + 38] = x1
-    out[offset + 39] = y2
-    // south
-    out[offset + 40] = x4
-    out[offset + 41] = y1
-    out[offset + 42] = x3
-    out[offset + 43] = y1
-    out[offset + 44] = x4
-    out[offset + 45] = y2
-    out[offset + 46] = x3
-    out[offset + 47] = y2
-  } else {
-    // west
-    out[offset] = x2
-    out[offset + 1] = y1
-    out[offset + 2] = x3
-    out[offset + 3] = y1
-    out[offset + 4] = x2
-    out[offset + 5] = y2
-    out[offset + 6] = x3
-    out[offset + 7] = y2
-    // east
-    out[offset + 8] = x0
-    out[offset + 9] = y1
-    out[offset + 10] = x1
-    out[offset + 11] = y1
-    out[offset + 12] = x0
-    out[offset + 13] = y2
-    out[offset + 14] = x1
-    out[offset + 15] = y2
-    // down
-    out[offset + 16] = x2w
-    out[offset + 17] = y0
-    out[offset + 18] = x2
-    out[offset + 19] = y0
-    out[offset + 20] = x2w
-    out[offset + 21] = y1
-    out[offset + 22] = x2
-    out[offset + 23] = y1
-    // up
-    out[offset + 24] = x2
-    out[offset + 25] = y1
-    out[offset + 26] = x1
-    out[offset + 27] = y1
-    out[offset + 28] = x2
-    out[offset + 29] = y0
-    out[offset + 30] = x1
-    out[offset + 31] = y0
-    // north
-    out[offset + 32] = x1
-    out[offset + 33] = y1
-    out[offset + 34] = x2
-    out[offset + 35] = y1
-    out[offset + 36] = x1
-    out[offset + 37] = y2
-    out[offset + 38] = x2
-    out[offset + 39] = y2
-    // south
-    out[offset + 40] = x3
-    out[offset + 41] = y1
-    out[offset + 42] = x4
-    out[offset + 43] = y1
-    out[offset + 44] = x3
-    out[offset + 45] = y2
-    out[offset + 46] = x4
-    out[offset + 47] = y2
-  }
+  // Keep the original addition order even for fractional or very large origins.
+  rectangle(out, offset, mirror ? x1 : x2, y1, mirror ? x0 : x3, y2)
+  rectangle(out, offset + 8, mirror ? x3 : x0, y1, mirror ? x2 : x1, y2)
+  rectangle(out, offset + 16, mirror ? x2 : x2w, y0, mirror ? x2w : x2, y1)
+  rectangle(out, offset + 24, mirror ? x1 : x2, y1, mirror ? x2 : x1, y0)
+  rectangle(out, offset + 32, mirror ? x2 : x1, y1, mirror ? x1 : x2, y2)
+  rectangle(out, offset + 40, mirror ? x4 : x3, y1, mirror ? x3 : x4, y2)
 }
 
 /**

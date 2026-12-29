@@ -1,8 +1,20 @@
-import { surfacePipeline, tileLayout } from './pipeline'
+import {
+  varyings,
+  fragmentEntry,
+  vertexEntry,
+  bindings,
+  bind,
+  bindingLayout,
+  arraySlot,
+  samplerSlot,
+  variants,
+  writeStream,
+  tileLayout
+} from './pipeline'
 import { tryGpu } from './fallback'
 import { perDevice } from './device'
 import { createTarget } from './target'
-import { glSurface, tileAttributes, linkProgram } from './program'
+import { watchContext, atlasTexture, glSurface, tileAttributes, linkProgram } from './program'
 
 /** One indexed stream in clip coordinates. Vertex payload is xyz, uv,
  * linear RGB multiplier and a byte with two alpha bits and six tile bits. */
@@ -17,16 +29,13 @@ export type TileStream = {
 }
 export type TilePass = { draw(input: TileStream): void; dispose(): void }
 
-const vertex = `#version 300 es
-layout(location=0) in vec3 point;
+const vertex = `layout(location=0) in vec3 point;
 layout(location=1) in vec2 uv;
 layout(location=2) in vec4 tint;
 out vec2 tex;
 flat out vec4 paint;
 void main(){gl_Position=vec4(point.xy,point.z*2.0-1.0,1.0);tex=uv;paint=tint;}`
-const fragment = `#version 300 es
-precision highp float;
-uniform highp sampler2DArray tiles;
+const fragment = `uniform highp sampler2DArray tiles;
 in vec2 tex;
 flat in vec4 paint;
 out vec4 result;
@@ -39,13 +48,12 @@ void main(){
  result=vec4(mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,greaterThan(c,vec3(0.0031308)))*a,a);
 }`
 const shader = `
-struct Out{@builtin(position) clip:vec4f,@location(0) uv:vec2f,@location(1) @interpolate(flat) paint:vec4f}
-@vertex fn vertex(@location(0) point:vec3f,@location(1) uv:vec2f,@location(2) tint:vec4f)->Out{
+${varyings('uv:vec2f', '@interpolate(flat) paint:vec4f')}
+${vertexEntry('', 'point:vec3f', 'uv:vec2f', 'tint:vec4f')}
  return Out(vec4f(point,1.),uv,tint);
 }
-@group(0) @binding(0) var tiles:texture_2d_array<f32>;
-@group(0) @binding(1) var pixels:sampler;
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+${bindings(' tiles:texture_2d_array<f32>', ' pixels:sampler')}
+${fragmentEntry}
  let code=i32(in.paint.w*255.+0.5);
  let value=textureSample(tiles,pixels,in.uv,code&63);
  if(code>=64&&value.a<select(0.3,0.001,code>=128)){discard;}
@@ -69,20 +77,14 @@ export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
     edge = 0,
     vc = 0,
     ic = 0
-  canvas.addEventListener('webglcontextlost', lost)
+  const releaseContext = watchContext(canvas, gl, lost, true)
   return {
     draw({ vertices, count, indices, solid, pixels, layers, size }) {
       if (edge !== size || layerCapacity < layers) {
         gl.deleteTexture(texture)
-        texture = gl.createTexture()
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture)
         layerCapacity = layers
         edge = size
-        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.SRGB8_ALPHA8, size, size, layers)
-        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        texture = atlasTexture(gl, size, layers)
       }
       gl.texSubImage3D(
         gl.TEXTURE_2D_ARRAY,
@@ -119,35 +121,25 @@ export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
       }
     },
     dispose() {
-      canvas.removeEventListener('webglcontextlost', lost)
       gl.deleteTexture(texture)
       gl.deleteBuffer(vb)
       gl.deleteBuffer(ib)
       gl.deleteProgram(program)
-      gl.getExtension('WEBGL_lose_context')?.loseContext()
+      releaseContext()
     }
   }
 }
 
 async function compile(device: GPUDevice, format: GPUTextureFormat) {
-  const module = device.createShaderModule({ code: shader })
-  const layout = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} }
-    ]
-  })
-  const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
+  const layout = bindingLayout(device, arraySlot, samplerSlot)
+  const make = variants(device, format, shader, layout)
   const pipeline = (transparent: boolean) =>
-    device.createRenderPipelineAsync(
-      surfacePipeline(module, format, {
-        layout: pipelineLayout,
-        topology: 'triangle-list',
-        cullMode: 'back',
-        buffers: [tileLayout()],
-        blend: transparent
-      })
-    )
+    make({
+      topology: 'triangle-list',
+      cullMode: 'back',
+      buffers: [tileLayout()],
+      blend: transparent
+    })
   const [opaque, alpha] = await Promise.all([pipeline(false), pipeline(true)])
   return { layout, opaque, alpha, sampler: device.createSampler() }
 }
@@ -175,13 +167,7 @@ export async function gpuTiles(
           format: 'rgba8unorm-srgb',
           usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
         })
-        bindings = device.createBindGroup({
-          layout,
-          entries: [
-            { binding: 0, resource: atlas.createView({ dimension: '2d-array' }) },
-            { binding: 1, resource: sampler }
-          ]
-        })
+        bindings = bind(device, layout, atlas.createView({ dimension: '2d-array' }), sampler)
       }
       device.queue.writeTexture(
         { texture: atlas },
@@ -189,22 +175,8 @@ export async function gpuTiles(
         { bytesPerRow: size * 4, rowsPerImage: size },
         [size, size, layers]
       )
-      if (!vb || vb.size < count * 24) {
-        vb?.destroy()
-        vb = device.createBuffer({
-          size: vertices.byteLength,
-          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-        })
-      }
-      if (!ib || ib.size < indices.byteLength) {
-        ib?.destroy()
-        ib = device.createBuffer({
-          size: indices.byteLength,
-          usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST
-        })
-      }
-      device.queue.writeBuffer(vb, 0, vertices, 0, count * 6)
-      device.queue.writeBuffer(ib, 0, indices as Uint32Array<ArrayBuffer>)
+      vb = writeStream(device, vb, GPUBufferUsage.VERTEX, vertices, count * 6)
+      ib = writeStream(device, ib, GPUBufferUsage.INDEX, indices as Uint32Array<ArrayBuffer>)
       const pass = target.begin()
       pass.setVertexBuffer(0, vb)
       pass.setIndexBuffer(ib, 'uint32')

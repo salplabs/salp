@@ -1,7 +1,6 @@
 import type { RendererBundle as Batch } from './particleRendering'
 import type { ParticleRuntime } from './runtime'
 import type { BillboardDraw, BillboardSurface } from '@salpland/pyrosome/billboards'
-import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 
 type Draw = { source: Batch; draw: BillboardDraw }
 function byOrder(a: Draw, b: Draw) {
@@ -39,11 +38,7 @@ export class ParticleDrawList {
           entries[index] = entries[count]!
           entries[count] = moved
         } else {
-          const pass = renderer.batch(
-            source.texture,
-            source.data.length / BILLBOARD_STRIDE,
-            source.mode
-          )
+          const pass = renderer.batch(source.texture, source.capacity, source.mode)
           if (count < entries.length) entries.push(entries[count]!)
           entries[count] = { source, draw: pass }
         }
@@ -66,7 +61,7 @@ export class ParticleDrawList {
         renderer.ground(matrix, ground)
         ground = undefined
       }
-      entry.draw.draw(matrix, entry.source.data, entry.source.count)
+      entry.draw.draw(matrix, entry.source.stream, entry.source.count, entry.source.centersOnly)
     }
     if (ground) renderer.ground(matrix, ground)
     renderer.end()

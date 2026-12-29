@@ -373,7 +373,7 @@ describe('voxel terrain', () => {
     expect(terrain.animating()).toBe(false)
   })
 
-  it('indexes four corners per quad for the largest page', () => {
+  it('indexes every quad and the outer corners of each 16-quad strip on the largest page', () => {
     const { terrain, calls } = setup()
     terrain.set('a', {
       origin: { x: 0, y: 0, z: 0 },
@@ -386,7 +386,27 @@ describe('voxel terrain', () => {
       ([name, args]) => name === 'bufferData' && args[0] === 'ELEMENT_ARRAY_BUFFER'
     )![1][1] as number[]
     expect(indices.slice(0, 12)).toEqual([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7])
-    expect(indices.length).toBe(64 * ARENA_ROW_QUADS * 6)
+    const quadsPerPage = 64 * ARENA_ROW_QUADS
+    const split = quadsPerPage * 6
+    expect(indices.length).toBe(split + split / 16)
+    const last = quadsPerPage * 4
+    expect(indices.slice(split - 6, split)).toEqual([
+      last - 4,
+      last - 3,
+      last - 2,
+      last - 4,
+      last - 2,
+      last - 1
+    ])
+    expect(indices.slice(split, split + 6)).toEqual([0, 61, 62, 0, 62, 3])
+    expect(indices.slice(-6)).toEqual([
+      last - 64,
+      last - 3,
+      last - 2,
+      last - 64,
+      last - 2,
+      last - 61
+    ])
   })
 
   it('culls distant sections hidden beyond fogFar', () => {
