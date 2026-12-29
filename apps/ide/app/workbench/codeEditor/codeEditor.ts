@@ -1,3 +1,4 @@
+import { announce } from '@salpland/ui'
 import {
   changesTo,
   editorCommands,
@@ -316,6 +317,7 @@ export class CodeEditor {
             lineNumbers: values.editorLineNumbers,
             activeLine: values.editorActiveLine,
             folding: values.editorFolding,
+            onFold: announceFold,
             indentGuides: values.editorIndentGuides
           })
     }
@@ -672,3 +674,7 @@ export const createCodeEditor = (options: CodeEditorOptions): CodeEditorHost =>
 
 const normalized = (source = '') =>
   source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
+
+function announceFold(line: number, folded: boolean): void {
+  announce((line < 0 ? 'All regions' : 'Line ' + (line + 1)) + (folded ? ' folded' : ' unfolded'))
+}

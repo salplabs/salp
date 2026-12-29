@@ -82,6 +82,8 @@ export interface EditorViewOptions {
   readonly bracketColors?: boolean
   readonly indentGuides?: boolean
   readonly folding?: boolean
+  /** User actions only. Restoring saved folds stays silent. */
+  onFold?(line: number, folded: boolean): void
   readonly closeBrackets?: boolean
   /** Shows spaces and tabs. */
   readonly whitespace?: boolean
@@ -751,6 +753,7 @@ export class EditorView {
       this.keepCaretsVisible(line, hidden)
     }
     this.foldsChanged(line)
+    this.options.onFold?.(line, !!layout.hiddenBelow(line))
     return true
   }
 
@@ -770,6 +773,7 @@ export class EditorView {
       this.keepCaretsVisible(line, hidden)
       line += hidden
     }
+    this.options.onFold?.(-1, true)
     this.rows.isOutdated = true
     this.requestRender()
   }
@@ -791,6 +795,7 @@ export class EditorView {
 
   unfoldAll(): void {
     this.layout.unfoldAll()
+    this.options.onFold?.(-1, false)
     this.rows.isOutdated = true
     this.requestRender()
   }
