@@ -15,7 +15,6 @@ import { useSessionGuidedTours } from '../windows/sessionTours'
 import { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import { useColorMode } from '~/composables/useColorMode'
 import { useToast } from '~/composables/useToast'
-import { onKeybindChange } from '~/utils/actions'
 import { useWorkbenchCommandBar } from '../commandBarBridge'
 import { useWorkbenchExplorer } from '../explorerBridge'
 import { useWorkbenchSidebar } from '../sidebarBridge'
@@ -24,7 +23,6 @@ import { useWorkbenchPanels } from '../panels'
 import { useWorkbenchOutput } from '../output'
 import { useWorkbenchEditorWorkspace } from '../editor/bridge'
 import type { WorkbenchHostController } from '../host'
-import { createSessionMenus } from './menus'
 import { attachSessionCommands } from './commands'
 import { publishSession } from './snapshot'
 
@@ -74,11 +72,6 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     savedGroups: sidebar.savedGroups,
     touchedPaths: () => shell.agent.touchedPaths(),
     ownerRevision: () => editor.documents.activationRevision()
-  })
-  const { actions, navigation, menuItems } = createSessionMenus()
-  const keybindRevision = createSignal(0)
-  const stopKeybinds = onKeybindChange(() => {
-    keybindRevision[1](previous => previous + 1)
   })
   const buildTick = createSignal(Date.now())
   createEffect(
@@ -153,7 +146,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
       }
     ),
     library: useNativeLibrary(page),
-    settings: useNativeSettings(page, colorMode, keybindRevision),
+    settings: useNativeSettings(page, colorMode),
     creation: useNativeCreation(page),
     exporting: useNativeExport(page),
     device: useNativeDeviceLink(page),
@@ -172,25 +165,18 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     colorMode,
     sidebarBridge,
     activeSidebarPane,
-    actions,
     panels,
     editorBridge,
     outputBridge,
     windows,
     safely,
-    keybindRevision,
-    buildTick,
-    navigation,
-    menuItems
+    buildTick
   }
   const detach = attachSessionCommands(context)
 
   publishSession(context)
 
-  onCleanup(() => {
-    stopKeybinds()
-    detach()
-  })
+  onCleanup(detach)
 
   return { page, editorBridge }
 }

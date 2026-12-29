@@ -1,21 +1,26 @@
 import type { MenuItem } from '@salpland/ui'
-import type { WorkbenchMenuItem } from '../runtime/host'
+import type { IdeMenuSections } from '~/utils/contextMenu'
 import { actionTone } from '../editor/actionTone'
 
-export function menuGroups(sections: WorkbenchMenuItem[][]): MenuItem[][] {
-  return sections.map(section =>
-    section.map(item => ({
-      id: item.id,
-      label: item.label,
-      description: item.description,
-      disabled: item.disabled,
-      checked: item.checked,
-      shortcuts: item.kbds,
-      iconName: item.icon,
-      tone: actionTone(item.tone),
-      badge: item.badge,
-      badgeTone: actionTone(item.badgeTone ?? item.tone),
-      children: item.children ? menuGroups(item.children) : undefined
-    }))
+/** Menu sections as the UI shows them. An item is known by its action, or else by its place. */
+export function menuGroups(sections: IdeMenuSections, path = ''): MenuItem[][] {
+  return sections.map((section, sectionIndex) =>
+    section.map((item, index) => {
+      const id = item.actionId ?? `${path}${sectionIndex}:${index}`
+      return {
+        id,
+        label: item.label ?? '',
+        description: item.description,
+        disabled: !!item.disabled,
+        checked: item.checked,
+        shortcuts: item.kbds,
+        iconName: item.icon,
+        tone: actionTone(item.color),
+        badge: item.badge,
+        badgeTone: actionTone(item.badgeColor ?? item.color),
+        children: item.children && menuGroups(item.children, `${id}:`),
+        onSelect: item.onSelect
+      }
+    })
   )
 }

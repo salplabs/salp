@@ -3,11 +3,10 @@ import type { NativeMenuEntry, NativeMenuGroup } from '@salpland/ide-runtime/pro
 
 import {
   compactKeybind,
-  createMenuModel,
-  onKeybindChange,
   resolveAction,
   resolveActionValue,
   resolveKeybinds,
+  trackKeybinds,
   type ActionContext,
   type ActionKeybind,
   type IdeMenuGroup,
@@ -105,12 +104,11 @@ export function nativeMenuGroups(
 
 // A restore stuck on slow storage must not leave the app without its menu.
 const RESTORE_WAIT_MS = 2000
+/** How long the menu waits for more changes, and the least time between two rebuilds. */
+const MENU_DELAY_MS = 30
+const MENU_INTERVAL_MS = 500
 
 export function useNativeMenu(page: NativeMenuServices) {
-  const revision = createSignal(0)
-  const stopKeybinds = onKeybindChange(() => {
-    revision[1](previous => previous + 1)
-  })
   const sync = createNativeMenuSync({
     async load() {
       return (await import('@salpland/ide-runtime/desktop')).updateNativeMenu
@@ -128,25 +126,39 @@ export function useNativeMenu(page: NativeMenuServices) {
     (waited[0]() || (page.shell.restorePhase ?? 'idle') === 'idle')
   const painted = afterFirstPaint(enabled)
   const active = createMemo(() => painted() && enabled())
-  const menus = createMenuModel(includes => {
-    if (!active()) return []
-    void revision[0]()
-    const context = page.shell.actionContext()
-    const groups = page.shell.ideActions.registry.menuGroups(context, includes)
-    return groups.map(group => ({
-      id: group.id,
-      native: nativeMenuGroups([group], context, true)[0]!
-    }))
-  })
-  createEffect(
-    () => (active() ? menus().map(menu => menu.native) : null),
-    groups => {
-      if (groups) sync.request(groups)
+  // Typing changes what Undo, Save and the like may do. The menu bar shows it a moment later, in a
+  // task of its own: a rebuild asks every action, which a frame has no time for.
+  const due = createSignal(0)
+  let wanted = true
+  let rebuild: ReturnType<typeof setTimeout> | undefined
+  let builtAt = -Infinity
+  const menus = createMemo<NativeMenuGroup[] | null>(previous => {
+    void due[0]()
+    if (!active()) return null
+    if (!wanted) {
+      rebuild ??= setTimeout(
+        () => {
+          rebuild = undefined
+          wanted = true
+          due[1](count => count + 1)
+        },
+        Math.max(MENU_DELAY_MS, builtAt + MENU_INTERVAL_MS - performance.now())
+      )
+      return previous ?? null
     }
-  )
+    wanted = false
+    builtAt = performance.now()
+    trackKeybinds()
+    const context = page.shell.actionContext()
+    void context.actionRevision
+    return nativeMenuGroups(page.shell.ideActions.registry.menuGroups(context), context, true)
+  })
+  createEffect(menus, groups => {
+    if (groups) sync.request(groups)
+  })
   onCleanup(() => {
     clearTimeout(timer)
-    stopKeybinds()
+    clearTimeout(rebuild)
     sync.dispose()
   })
 }

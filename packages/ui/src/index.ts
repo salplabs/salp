@@ -78,6 +78,7 @@ export * from './toast-viewport'
 export * from './morph'
 
 export * from './agent'
+export { exposeButtonsToAgents } from './agent-buttons'
 
 export * from './collapsible'
 

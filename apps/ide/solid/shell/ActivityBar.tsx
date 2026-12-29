@@ -5,7 +5,6 @@ import type {
   WorkbenchNavigationItem,
   WorkbenchShellSnapshot
 } from '../runtime/host'
-import { menuGroups } from './menuItems'
 import { shellStyles as s } from './shell.styles'
 
 const railTooltipPlacement = (side?: 'left' | 'right') => (side === 'right' ? 'left' : 'right')
@@ -62,16 +61,19 @@ function ActivityItem(props: {
 }) {
   return (
     <Show
-      when={props.item.menu?.length}
+      when={props.item.move}
       fallback={<NavigationButton item={props.item} host={props.host} railSide={props.railSide} />}
     >
-      <ContextMenu
-        ariaLabel={`${props.item.label} location`}
-        groups={menuGroups(props.item.menu ?? [])}
-        onSelect={props.host.commands.runMenuItem}
-      >
-        <NavigationButton item={props.item} host={props.host} railSide={props.railSide} />
-      </ContextMenu>
+      {move => (
+        <ContextMenu
+          ariaLabel={`${props.item.label} location`}
+          groups={[
+            [{ id: 'move', label: move().label, iconName: move().icon, onSelect: move().run }]
+          ]}
+        >
+          <NavigationButton item={props.item} host={props.host} railSide={props.railSide} />
+        </ContextMenu>
+      )}
     </Show>
   )
 }

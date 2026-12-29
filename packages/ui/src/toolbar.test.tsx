@@ -24,7 +24,7 @@ it('keeps controlled toolbar toggles stable while their UI tooltip opens and the
     flush()
     const button = screen.getByRole('button', { name: 'Pixel grid' })
     expect(button.hasAttribute('title')).toBe(false)
-    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
+    fireEvent.pointerOver(button, { pointerType: 'mouse' })
     vi.advanceTimersByTime(401)
     flush()
     const tooltip = screen.getByRole('tooltip')
@@ -83,32 +83,8 @@ it('composes consumer focus, pointer and bound click handlers with tooltip dismi
     await vi.runOnlyPendingTimersAsync()
     flush()
     expect(screen.queryByRole('tooltip')).toBeNull()
-    // The hidden hint stays in the page and keeps describing its trigger.
-    const hint = document.getElementById(button.getAttribute('aria-describedby')!)
-    expect(hint?.textContent).toContain('Save current resource')
+    expect(button.hasAttribute('aria-describedby')).toBe(false)
     expect(screen.getByRole('button', { name: 'Save current resource' })).toBe(button)
-    view.unmount()
-  } finally {
-    vi.useRealTimers()
-  }
-})
-
-it('respects a consumer that prevents the tooltip pointer action', () => {
-  vi.useFakeTimers()
-  try {
-    const view = render(() => (
-      <ToolbarButton
-        icon="save"
-        label="Owned pointer"
-        onPointerEnter={event => event.preventDefault()}
-      />
-    ))
-    flush()
-    const button = screen.getByRole('button', { name: 'Owned pointer' })
-    fireEvent.pointerEnter(button, { pointerType: 'mouse', cancelable: true })
-    vi.advanceTimersByTime(401)
-    flush()
-    expect(screen.queryByRole('tooltip')).toBeNull()
     view.unmount()
   } finally {
     vi.useRealTimers()

@@ -2,7 +2,7 @@
 import { BUILT_IN_PROFILES } from '~/shared/buildProfiles'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createMemo, createSignal, flush } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { openDocumentationUrl } from '@salpland/ide-runtime/browser/shell'
@@ -135,6 +135,7 @@ function setup(
       ...exports
     })
   )
+  flush()
   return { ...result, project, editor, build }
 }
 

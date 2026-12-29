@@ -1,9 +1,18 @@
-import { createActionRegistry, type IdeAction } from '~/utils/actions'
+import { createRoot, flush } from '@solidjs/signals'
+import { createActionRegistry, type ActionRegistry, type IdeAction } from '~/utils/actions'
 
+/** A registry whose sources count from the moment they are registered. */
 export function createTestActionRegistry() {
-  const registry = createActionRegistry()
+  // As in the app, where a component owns it: a memo without an owner runs again for every reader.
+  const registry = createRoot(() => createActionRegistry())
+  const registerSource: ActionRegistry['registerSource'] = (id, source) => {
+    const release = registry.registerSource(id, source)
+    flush()
+    return release
+  }
   return {
     ...registry,
-    register: (action: IdeAction) => registry.registerSource(action.id, { actions: () => [action] })
+    registerSource,
+    register: (action: IdeAction) => registerSource(action.id, { actions: () => [action] })
   }
 }

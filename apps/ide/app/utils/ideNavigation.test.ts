@@ -29,17 +29,22 @@ it('configures mobile availability through sidebar metadata and uses content sel
     actions,
     run: vi.fn()
   })
-  expect(sidebars.map(item => item.paneId)).toEqual(['explorer', 'search', 'extensions'])
+  expect(sidebars.map(item => item.id)).toEqual(['explorer', 'search', 'extensions'])
   const select = vi.fn()
-  const items = mobileNavigationItems({ sidebars, activePanel: 'build', hasEditor: true, select })
+  const items = mobileNavigationItems({
+    sidebars,
+    activePanel: () => 'build',
+    hasEditor: () => true,
+    select
+  })
   expect(items.filter(item => item.active).map(item => item.label)).toEqual(['Output'])
   items.find(item => item.label === 'Output')!.onSelect()
   items.find(item => item.label === 'Output')!.onSelect()
   expect(select.mock.calls).toEqual([['build'], ['build']])
   const customized = mobileNavigationItems({
     sidebars: [],
-    activePanel: 'editor',
-    hasEditor: false,
+    activePanel: () => 'editor',
+    hasEditor: () => false,
     select,
     content: [{ id: 'editor', label: 'Canvas', icon: 'file', requiresEditor: true }]
   })

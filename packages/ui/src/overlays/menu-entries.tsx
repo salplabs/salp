@@ -31,32 +31,37 @@ export function MenuItemContent(props: {
   descriptionId: string
   children?: JSX.Element
 }) {
+  const shortcuts = () =>
+    props.item.shortcuts?.length
+      ? props.item.shortcuts
+      : props.item.shortcut
+        ? [props.item.shortcut]
+        : undefined
+  const icon = () =>
+    props.item.loading ? (
+      <Spinner size="sm" />
+    ) : props.item.iconName ? (
+      <Icon name={props.item.iconName} />
+    ) : (
+      props.item.icon
+    )
   return (
     <>
-      <Show when={props.item.loading || props.item.iconName || props.item.icon}>
+      {props.item.loading || props.item.iconName || props.item.icon ? (
         <span class={o.menuIcon} aria-hidden="true">
-          <Show
-            when={props.item.loading}
-            fallback={
-              <Show when={props.item.iconName} fallback={props.item.icon}>
-                {name => <Icon name={name()} />}
-              </Show>
-            }
-          >
-            <Spinner size="sm" />
-          </Show>
+          {icon()}
         </span>
-      </Show>
+      ) : undefined}
       <span class={o.menuItemWrapper}>
         <span class={o.menuItemLabel}>{props.item.label}</span>
-        <Show when={props.item.description}>
+        {props.item.description ? (
           <span id={props.descriptionId} class={o.menuItemDescription}>
             {props.item.description}
           </span>
-        </Show>
+        ) : undefined}
       </span>
       <span class={o.menuTrailing}>
-        <Show when={hasBadge(props.item)}>
+        {hasBadge(props.item) ? (
           <Badge
             id={`${props.descriptionId}-badge`}
             label={props.item.badge}
@@ -66,16 +71,12 @@ export function MenuItemContent(props: {
             size="xs"
             shape="pill"
           />
-        </Show>
-        <Show when={props.item.shortcuts?.length || props.item.shortcut}>
+        ) : undefined}
+        {shortcuts() ? (
           <span class={o.menuShortcut} aria-hidden="true">
-            <Kbd
-              size="xs"
-              class="salp-menu-kbd"
-              keys={props.item.shortcuts ?? [props.item.shortcut!]}
-            />
+            <Kbd size="xs" class="salp-menu-kbd" keys={shortcuts()} />
           </span>
-        </Show>
+        ) : undefined}
         {props.children}
       </span>
     </>
@@ -108,17 +109,33 @@ function MenuEntry(props: {
   const hasChildren = () =>
     !!props.item.children &&
     (props.item.children.some(group => group.length) || !!props.item.disabled)
-  const shared = () => ({
+  const shared = {
     class: o.menuItem,
-    'data-density': props.density ?? 'default',
-    label: props.item.label,
-    'aria-label': props.item.label,
-    'aria-describedby': menuItemDescribedBy(props.item, descriptionId),
-    'data-tone': props.item.tone,
-    'data-danger': props.item.danger ? '' : undefined,
-    'data-loading': props.item.loading ? '' : undefined,
-    'aria-busy': props.item.loading ? ('true' as const) : undefined
-  })
+    get 'data-density'() {
+      return props.density ?? 'default'
+    },
+    get label() {
+      return props.item.label
+    },
+    get 'aria-label'() {
+      return props.item.label
+    },
+    get 'aria-describedby'() {
+      return menuItemDescribedBy(props.item, descriptionId)
+    },
+    get 'data-tone'() {
+      return props.item.tone
+    },
+    get 'data-danger'() {
+      return props.item.danger ? '' : undefined
+    },
+    get 'data-loading'() {
+      return props.item.loading ? '' : undefined
+    },
+    get 'aria-busy'() {
+      return props.item.loading ? ('true' as const) : undefined
+    }
+  }
   return (
     <Show
       when={hasChildren()}
@@ -127,7 +144,7 @@ function MenuEntry(props: {
           when={props.item.checked !== undefined}
           fallback={
             <UiMenuItem
-              {...shared()}
+              {...shared}
               value={props.item.id}
               disabled={disabled()}
               destructive={props.item.danger}
@@ -139,7 +156,7 @@ function MenuEntry(props: {
           }
         >
           <MenuCheckboxItem
-            {...shared()}
+            {...shared}
             value={props.item.id}
             checked={props.item.checked}
             disabled={disabled()}
@@ -160,7 +177,7 @@ function MenuEntry(props: {
       }
     >
       <MenuSub>
-        <MenuSubTrigger {...shared()} disabled={disabled()}>
+        <MenuSubTrigger {...shared} disabled={disabled()}>
           <MenuItemContent item={props.item} descriptionId={descriptionId}>
             <span class={o.menuSubIndicator} aria-hidden="true">
               <Icon name="chevron-right" />
@@ -198,9 +215,12 @@ export function MenuEntries(props: {
   labels?: readonly (string | undefined)[]
 }) {
   const groups = createMemo(() => props.groups.filter(group => group.length))
-  const labels = createMemo(() =>
-    props.groups.flatMap((group, index) => (group.length ? [props.labels?.[index]] : []))
-  )
+  const labels = createMemo(() => {
+    const { labels } = props
+    return labels
+      ? props.groups.flatMap((group, index) => (group.length ? [labels[index]] : []))
+      : []
+  })
   // Menu snapshots are replaced after commands; retain rows by ID so focus survives a checked-state refresh.
   return (
     <For each={groups()} keyed={false}>

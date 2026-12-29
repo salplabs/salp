@@ -11,7 +11,6 @@ export function attachSessionCommands(context: SessionContext) {
     colorMode,
     sidebarBridge,
     activeSidebarPane,
-    actions,
     panels,
     editorBridge,
     outputBridge,
@@ -25,8 +24,14 @@ export function attachSessionCommands(context: SessionContext) {
       ...explorerBridge.commands,
       resolveWorkflow: (id, choice) => safely(() => workflows.commands.resolveWorkflow(id, choice)),
       runAction: id => safely(() => shell.ideActions.run(id)),
-      selectNavigation: id => safely(() => actions.navigation.get(id)?.()),
-      runMenuItem: id => safely(() => actions.menu.get(id)?.()),
+      selectNavigation: id =>
+        safely(() => {
+          const { primaryItems, footerItems, mobileItems } = page.sidebar
+          const item = [...primaryItems, ...footerItems, ...mobileItems].find(
+            item => item.id === id
+          )
+          if (item && !item.disabled) item.onSelect()
+        }),
       openMenu: id => shell.onAppMenuOpen(id),
       openFolder: () => safely(() => shell.withDirtyGuard(() => library.workspace.openFolder())),
       showLibrary: () => shell.showLibrary(),

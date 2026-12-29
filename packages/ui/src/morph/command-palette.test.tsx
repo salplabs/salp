@@ -123,7 +123,7 @@ it('closes a hovered hint when it opens over its trigger', async () => {
   const pill = renderPill()
   await advance(300)
   const trigger = screen.getByRole('button', { name: 'Hinted kind' })
-  fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+  fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
   fireEvent.pointerMove(trigger, { pointerType: 'mouse' })
   await advance(500)
   expect(screen.getByRole('tooltip').textContent).toBe('Attachable')

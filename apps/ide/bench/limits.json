@@ -1,15 +1,15 @@
 {
   "switch tab": {
     "response": 2,
-    "frame": 17.5,
-    "work": 32,
-    "memory": 3500
+    "frame": 12.5,
+    "work": 27,
+    "memory": 1650
   },
   "switch tab in one folder": {
     "response": 2,
-    "frame": 10.5,
-    "work": 27,
-    "memory": 1500
+    "frame": 8,
+    "work": 24.5,
+    "memory": 800
   },
   "type in the editor": {
     "response": 2,
@@ -21,24 +21,24 @@
     "response": 2,
     "frame": 2,
     "work": 3,
-    "memory": 15
+    "memory": 10
   },
   "open the palette": {
-    "response": 7.5,
+    "response": 7,
     "frame": 2.5,
-    "work": 27.5,
-    "memory": 400
+    "work": 26,
+    "memory": 250
   },
   "close the palette": {
     "response": 5.5,
     "frame": 3,
     "work": 25,
-    "memory": 235
+    "memory": 150
   },
   "type in the palette": {
     "response": 3.5,
     "frame": 1,
-    "work": 4,
+    "work": 3.5,
     "memory": 195
   },
   "arrow key in the palette": {
@@ -49,33 +49,33 @@
   },
   "switch sidebar view": {
     "response": 7.5,
-    "frame": 2.5,
-    "work": 22,
-    "memory": 650
+    "frame": 1.5,
+    "work": 14.5,
+    "memory": 150
   },
   "toggle the sidebar": {
-    "response": 10.5,
-    "frame": 2,
-    "work": 15,
-    "memory": 550
+    "response": 9,
+    "frame": 1.5,
+    "work": 14,
+    "memory": 200
   },
   "toggle the bottom panel": {
-    "response": 5.5,
+    "response": 4.5,
     "frame": 1,
     "work": 9.5,
-    "memory": 300
+    "memory": 130
   },
   "open a menu": {
     "response": 3,
     "frame": 1.5,
-    "work": 17,
-    "memory": 1100
+    "work": 15.5,
+    "memory": 900
   },
   "scroll the explorer": {
-    "response": 3,
+    "response": 2.5,
     "frame": 2.5,
     "work": 3.5,
-    "memory": 250
+    "memory": 110
   },
   "point at an explorer row": {
     "response": 2.5,
@@ -84,17 +84,17 @@
     "memory": 15
   },
   "arrow key in the explorer": {
-    "response": 3.5,
+    "response": 3,
     "frame": 1.5,
     "work": 9.5,
-    "memory": 70
+    "memory": 25
   },
   "open or close a folder": {
-    "response": 10,
+    "response": 7,
     "frame": 2,
-    "work": 20.5,
-    "memory": 2100
+    "work": 18,
+    "memory": 950
   },
   "download": 920,
-  "heap": 36
+  "heap": 34
 }

@@ -1,5 +1,5 @@
-import { createEffect, createMemo, onCleanup } from '@solidjs/signals'
-import { createSessionMenus } from './menus'
+import { createEffect, createMemo, markRaw, onCleanup } from '@solidjs/signals'
+import { menuGroups } from '../../shell/menuItems'
 import type { WorkbenchRestoreSnapshot } from '../hostContracts'
 import {
   editorHasTabs,
@@ -10,7 +10,7 @@ import {
   saveRestorePlan
 } from './restorePlan'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
-import { createMenuModel, displayKeybindParts, resolveKeybind } from '~/utils/actions'
+import { displayKeybindParts, resolveKeybind, trackKeybinds } from '~/utils/actions'
 import { isMacPlatform } from '~/utils/keyboard'
 import type { SessionContext } from './types'
 
@@ -29,7 +29,6 @@ export function createSessionReadModels(context: SessionContext) {
     panels,
     editorBridge,
     outputBridge,
-    keybindRevision,
     buildTick,
     activeSidebarPane,
     safely
@@ -81,62 +80,57 @@ export function createSessionReadModels(context: SessionContext) {
       .slice(0, 6)
       .map(({ id, name }) => ({ id, name, icon: library.icons[id] }))
   )
-  const menuGroups = createMenuModel(includes => {
-    void keybindRevision[0]()
-    void command.revision
-    const context = shell.actionContext()
-    return shell.ideActions.registry.menuGroups(context, includes).map(group => {
-      const projected = createSessionMenus()
-      const items = projected.menuItems(
-        menuSectionsFromEntries(group.entries, context, {
-          onAction: action => {
-            safely(() => shell.ideActions.run(action.id))
-          }
-        }),
-        group.id
-      )
-      return {
-        id: group.id,
-        actions: projected.actions.menu,
-        value: { id: group.id, label: group.label ?? group.id, items }
-      }
-    })
+  const { registry } = shell.ideActions
+  const menuLabels = createMemo(() => registry.menuLabels(), {
+    equals: (previous, next) =>
+      previous.length === next.length && previous.every((label, index) => label === next[index])
   })
-  const menus = createMemo(() => ({
-    actions: menuGroups().flatMap(group => [...group.actions]),
-    value: menuGroups().map(group => group.value)
-  }))
+  const menus = createMemo(() =>
+    menuLabels().map(label => ({
+      id: label,
+      label,
+      items: () => {
+        const actions = shell.actionContext()
+        // Some actions ask the editor itself whether they are available.
+        void actions.actionRevision
+        void command.revision
+        trackKeybinds()
+        return menuGroups(
+          menuSectionsFromEntries(registry.menuEntries(label, actions), actions, {
+            onAction: action => safely(() => shell.ideActions.run(action.id))
+          })
+        )
+      }
+    }))
+  )
+  // The items follow their state themselves, so a store must not copy them.
+  const primaryItems = createMemo(() => markRaw([...sidebar.primaryItems]))
+  const footerItems = createMemo(() => markRaw([...sidebar.footerItems]))
+  const mobileItems = createMemo(() => markRaw([...sidebar.mobileItems]))
   const navigation = createMemo(() => {
-    const projected = createSessionMenus()
     const activePane = activeSidebarPane()
     return {
-      actions: projected.actions,
-      value: {
-        railSide: shell.panels.primarySide(),
-        activePanel: shell.panels.activePanel(),
-        primary: projected.navigation(sidebar.primaryItems, 'primary'),
-        footer: projected.navigation(sidebar.footerItems, 'footer'),
-        mobile: projected.navigation(sidebar.mobileItems, 'mobile'),
-        regions: { left: sidebar.desktopPane, right: sidebar.secondaryPane },
-        activePane: sidebar.desktopPane,
-        mobilePane: sidebar.mobilePane,
-        collapsed: activePane ? !!sidebar.collapsed[activePane] : false,
-        mobileViewport: shell.mobileViewport
-      }
+      railSide: shell.panels.primarySide(),
+      activePanel: shell.panels.activePanel(),
+      primary: primaryItems(),
+      footer: footerItems(),
+      mobile: mobileItems(),
+      regions: { left: sidebar.desktopPane, right: sidebar.secondaryPane },
+      activePane: sidebar.desktopPane,
+      mobilePane: sidebar.mobilePane,
+      collapsed: activePane ? !!sidebar.collapsed[activePane] : false,
+      mobileViewport: shell.mobileViewport
     }
   })
   const shortcuts = createMemo(() => {
-    void keybindRevision[0]()
+    trackKeybinds()
     const mac = isMacPlatform()
-    return Object.fromEntries(
-      ['quickOpen', 'build'].map(key => {
-        const action = shell.ideActions.registry.get(
-          key === 'quickOpen' ? 'work.commandBar' : 'work.build'
-        )
-        const keybind = action && resolveKeybind(action)
-        return [key, keybind ? displayKeybindParts(keybind, mac) : []]
-      })
-    ) as { quickOpen: string[]; build: string[] }
+    const keys = (id: string) => {
+      const action = registry.get(id)
+      const keybind = action && resolveKeybind(action)
+      return keybind ? displayKeybindParts(keybind, mac) : []
+    }
+    return { quickOpen: keys('work.commandBar'), build: keys('work.build') }
   })
   const chrome = createMemo(() => {
     const windowStyle: Record<string, string | number> = {}
@@ -267,52 +261,31 @@ function persistRestorePlan(models: ReturnType<typeof createSessionReadModels>) 
 export function publishSession(context: SessionContext) {
   const models = createSessionReadModels(context)
   persistRestorePlan(models)
-  let priorMenus: ReturnType<typeof models.menus> | undefined
-  let priorNavigation: ReturnType<typeof models.navigation> | undefined
   createEffect(
     () => ({
-      menus: models.menus(),
+      ...models.chrome(),
+      restore: models.restore(),
+      project: models.project(),
+      recentProjects: models.recentProjects(),
+      shortcuts: models.shortcuts(),
       navigation: models.navigation(),
-      snapshot: {
-        ...models.chrome(),
-        restore: models.restore(),
-        project: models.project(),
-        recentProjects: models.recentProjects(),
-        shortcuts: models.shortcuts(),
-        navigation: models.navigation().value,
-        menus: models.menus().value,
-        library: models.library(),
-        output: models.output(),
-        build: models.build(),
-        connectMinecraft: models.connectMinecraft(),
-        canLeaveWorld: models.canLeaveWorld(),
-        pendingChord: models.pendingChord(),
-        commandBar: models.commandBar(),
-        sidebar: models.sidebar(),
-        workflows: models.workflows(),
-        explorer: models.explorer(),
-        panels: models.panels(),
-        outputContent: models.outputContent(),
-        editor: models.editor(),
-        notices: models.notices()
-      }
+      menus: models.menus(),
+      library: models.library(),
+      output: models.output(),
+      build: models.build(),
+      connectMinecraft: models.connectMinecraft(),
+      canLeaveWorld: models.canLeaveWorld(),
+      pendingChord: models.pendingChord(),
+      commandBar: models.commandBar(),
+      sidebar: models.sidebar(),
+      workflows: models.workflows(),
+      explorer: models.explorer(),
+      panels: models.panels(),
+      outputContent: models.outputContent(),
+      editor: models.editor(),
+      notices: models.notices()
     }),
-    packet => {
-      if (packet.menus !== priorMenus || packet.navigation !== priorNavigation) {
-        context.actions.menu.clear()
-        for (const [id, action] of packet.menus.actions) context.actions.menu.set(id, action)
-        for (const [id, action] of packet.navigation.actions.menu)
-          context.actions.menu.set(id, action)
-        priorMenus = packet.menus
-      }
-      if (packet.navigation !== priorNavigation) {
-        context.actions.navigation.clear()
-        for (const [id, action] of packet.navigation.actions.navigation)
-          context.actions.navigation.set(id, action)
-        priorNavigation = packet.navigation
-      }
-      context.host.update(packet.snapshot)
-    }
+    snapshot => context.host.update(snapshot)
   )
   // By itself, because the place of the caret changes with every key.
   createEffect(models.status, status => context.host.update({ status }))

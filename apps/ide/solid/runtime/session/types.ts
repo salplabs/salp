@@ -13,12 +13,11 @@ import type { useWorkbenchWorkflows } from '../workflowBridge'
 import type { useWorkbenchPanels } from '../panels'
 import type { useWorkbenchOutput } from '../output'
 import type { useWorkbenchEditorWorkspace } from '../editor/bridge'
-import type { createSessionMenus } from './menus'
 import type { WorkbenchHostController } from '../host'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
 
 type WorkbenchPage = ReturnType<typeof useIdeIndexPage>
-export type SessionContext = ReturnType<typeof createSessionMenus> & {
+export type SessionContext = {
   notices: ReturnType<typeof useWorkbenchNotices>
   notifications: NotificationServices
   agent: AgentServices
@@ -34,7 +33,6 @@ export type SessionContext = ReturnType<typeof createSessionMenus> & {
   editorBridge: ReturnType<typeof useWorkbenchEditorWorkspace>
   colorMode: ReturnType<typeof useColorMode>
   activeSidebarPane: Accessor<SidebarPaneId | null>
-  keybindRevision: Signal<number>
   buildTick: Signal<number>
   safely: (operation: () => unknown) => void
 }

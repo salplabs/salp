@@ -1,4 +1,4 @@
-import { createContext, useContext, type ParentProps } from 'solid-js'
+import { createContext, createSignal, untrack, useContext, type ParentProps } from 'solid-js'
 import { builtinIcon, normalizeIconName, type IconData } from './icons'
 
 export type { IconData } from './icons'
@@ -11,12 +11,12 @@ export type IconCollection = {
   icons: Readonly<Record<string, IconData | string>>
 }
 export type IconRegistry = {
+  /** Reactive: an icon that loads or changes later updates whoever resolved it. */
   resolve(name: string): Readonly<IconData> | undefined
   /** Resolve a name from the host's local assets; concurrent requests share work. */
   load?(name: string): Promise<Readonly<IconData> | undefined>
   /** Register a local collection. Disposal restores any icons it temporarily replaced. */
   register(collection: IconCollection): () => void
-  subscribe(listener: () => void): () => void
 }
 
 export type IconRegistryOptions = {
@@ -24,7 +24,7 @@ export type IconRegistryOptions = {
   load?(name: string): Promise<IconData | undefined>
 }
 
-/** The host owns this plain registry; each rendered tree subscribes within its own lifetime. */
+/** The host owns this registry; icons follow it for as long as they are on the page. */
 export function createIconRegistry(
   collections: readonly IconCollection[] = [],
   options: IconRegistryOptions = {}
@@ -32,15 +32,16 @@ export function createIconRegistry(
   const icons = new Map<string, Array<{ owner: object; icon: Readonly<IconData> }>>()
   const loaded = new Map<string, Readonly<IconData>>()
   const pending = new Map<string, Promise<Readonly<IconData> | undefined>>()
-  const listeners = new Set<() => void>()
+  const [revision, setRevision] = createSignal(0, { ownedWrite: true })
   const changed = () => {
-    for (const listener of [...listeners]) listener()
+    setRevision(value => value + 1)
   }
   const registry: IconRegistry = {
-    resolve: name =>
-      icons.get(normalizeIconName(name))?.at(-1)?.icon ??
-      builtinIcon(name) ??
-      loaded.get(normalizeIconName(name)),
+    resolve(name) {
+      revision()
+      const key = normalizeIconName(name)
+      return icons.get(key)?.at(-1)?.icon ?? builtinIcon(key) ?? loaded.get(key)
+    },
     register(collection) {
       const prefix = collection.prefix.trim().toLowerCase()
       if (!/^[a-z][a-z0-9-]*$/.test(prefix))
@@ -76,18 +77,12 @@ export function createIconRegistry(
         }
         changed()
       }
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
     }
   }
   if (options.load)
     registry.load = name => {
       const key = normalizeIconName(name)
-      const existing = registry.resolve(key)
+      const existing = untrack(() => registry.resolve(key))
       if (existing) return Promise.resolve(existing)
       const inFlight = pending.get(key)
       if (inFlight) return inFlight

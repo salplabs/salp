@@ -1,15 +1,17 @@
 import { createContext, merge, omit, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Toolbar as UiToolbar, ToolbarButton as UiToolbarButton } from '@ui-sdk/solid/toolbar'
-import { IconButton, type IconButtonProps } from './primitives'
-import { IconToggleButton, type IconToggleButtonProps } from './toggle-button'
-import { Tooltip } from './overlays/tooltip'
+import { buttonElement, IconButton, type IconButtonProps } from './primitives'
+import { toggleElement, type IconToggleButtonProps } from './toggle-button'
+import { hintRef } from './overlays/hint'
 import type { OverlayPlacement } from './overlays/types'
 import { callEvent } from './events'
+import { ownProps } from './rest'
+import { InToolbar, useInToolbar } from './toolbar-context'
 
 type ToolbarHint = {
   /** Short visible hint, 1–3 words; `label` stays the full accessible name. */
-  tooltip?: JSX.Element
+  tooltip?: string
   shortcuts?: readonly string[]
   placement?: OverlayPlacement
 }
@@ -35,7 +37,9 @@ export function mergeOverlayTriggerProps<T extends ButtonAttributes>(
   consumer: T
 ) {
   return merge(attributes, consumer, {
-    ref: [attributes.ref, consumer.ref],
+    get ref() {
+      return [attributes.ref, consumer.ref]
+    },
     get 'aria-describedby'() {
       return (
         [attributes['aria-describedby'], consumer['aria-describedby']].filter(Boolean).join(' ') ||
@@ -66,8 +70,6 @@ export function mergeOverlayTriggerProps<T extends ButtonAttributes>(
 /** Default tooltip side for toolbar buttons inside a container, e.g. `right` on a rail along the left edge. */
 export const ToolbarTooltipPlacement = createContext<OverlayPlacement | null>(null)
 
-const InToolbar = createContext(false)
-
 export type ToolbarProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label'> & {
   ariaLabel: string
   orientation?: 'horizontal' | 'vertical'
@@ -95,52 +97,66 @@ export function ToolbarBoundary(props: { children: JSX.Element }) {
   return <InToolbar value={false}>{props.children}</InToolbar>
 }
 
+const HINT_PROPS = ownProps(
+  ...'variant tone size label loading loadingLabel loadingIcon icon square block active class'.split(
+    ' '
+  ),
+  ...'focusableWhenDisabled type title onClick disabled aria-disabled aria-busy aria-label'.split(
+    ' '
+  ),
+  ...'tooltip shortcuts placement'.split(' ')
+)
+
+/** The hint of a toolbar action, for its button's `attach`. */
+function toolbarHint(props: ToolbarHint & { label: string }) {
+  const inherited = useContext(ToolbarTooltipPlacement)
+  return hintRef({
+    get content() {
+      return props.tooltip ?? props.label
+    },
+    get shortcuts() {
+      return props.shortcuts
+    },
+    get placement() {
+      return props.placement ?? inherited ?? undefined
+    }
+  })
+}
+
 /** An icon action with the shared keyboard-accessible tooltip, without a native title. */
 export function ToolbarButton(props: ToolbarButtonProps) {
+  const attach = toolbarHint(props)
+  if (!useInToolbar())
+    return buttonElement(props, {
+      iconOnly: true,
+      class: 'salp-icon-button',
+      variant: 'ghost',
+      focusable: true,
+      attach,
+      own: HINT_PROPS
+    })
   const rest = omit(props, 'tooltip', 'shortcuts', 'placement', 'title')
-  const inherited = useContext(ToolbarTooltipPlacement)
-  const inToolbar = useContext(InToolbar)
-  const button = (attributes: ButtonAttributes) => (
-    <IconButton
-      {...mergeOverlayTriggerProps(attributes, rest)}
-      variant={props.variant ?? 'ghost'}
-    />
-  )
   return (
-    <Tooltip
-      content={props.tooltip ?? props.label}
-      shortcuts={props.shortcuts}
-      placement={props.placement ?? inherited ?? undefined}
-      trigger={attributes =>
-        inToolbar ? (
-          <UiToolbarButton
-            {...(attributes as Omit<ButtonAttributes, 'style'>)}
-            disabled={Boolean(props.disabled)}
-            render={toolbarAttributes => button(toolbarAttributes as ButtonAttributes)}
-          />
-        ) : (
-          button(attributes)
-        )
-      }
+    <UiToolbarButton
+      disabled={Boolean(props.disabled)}
+      render={attributes => (
+        <IconButton
+          {...mergeOverlayTriggerProps(attributes as ButtonAttributes, rest)}
+          variant={props.variant ?? 'ghost'}
+          ref={[attach, attributes.ref, props.ref] as ButtonAttributes['ref']}
+          focusableWhenDisabled
+        />
+      )}
     />
   )
 }
 
 /** Controlled toolbar selection uses the same focus, tooltip and soft active state. */
 export function ToolbarToggleButton(props: ToolbarToggleButtonProps) {
-  const rest = omit(props, 'tooltip', 'shortcuts', 'placement', 'title')
-  const inherited = useContext(ToolbarTooltipPlacement)
-  return (
-    <Tooltip
-      content={props.tooltip ?? props.label}
-      shortcuts={props.shortcuts}
-      placement={props.placement ?? inherited ?? undefined}
-      trigger={attributes => (
-        <IconToggleButton
-          {...mergeOverlayTriggerProps(attributes, rest)}
-          variant={props.variant ?? 'ghost'}
-        />
-      )}
-    />
-  )
+  return toggleElement(props, {
+    iconOnly: true,
+    class: 'salp-icon-button salp-icon-toggle-button',
+    focusable: true,
+    attach: toolbarHint(props)
+  })
 }

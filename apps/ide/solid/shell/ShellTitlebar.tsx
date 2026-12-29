@@ -13,7 +13,6 @@ import {
 import type { WorkbenchHost, WorkbenchShellSnapshot } from '../runtime/host'
 import { SolidCommandBar } from '../SolidCommandBar'
 import { ProjectIcon } from './ProjectIcon'
-import { menuGroups } from './menuItems'
 import { profileIcon } from '~/shared/buildProfiles'
 import { shellStyles as s } from './shell.styles'
 
@@ -57,19 +56,16 @@ export function ShellTitlebar(props: { state: WorkbenchShellSnapshot; host: Work
     ['Build', 'Run']
       .flatMap(label => menus().filter(group => group.label === label))
       .flatMap(group =>
-        menuGroups(
-          group.items
-            .map(section =>
-              section.filter(item => item.actionId && offersProfileAction(item.actionId))
-            )
-            .filter(section => section.length > 0)
-        )
+        group
+          .items()
+          .map(section => section.filter(item => offersProfileAction(item.id)))
+          .filter(section => section.length > 0)
       )
   const collapsedMenu = () => [
     menus().map(group => ({
       id: `menu:${group.id}`,
       label: group.label,
-      children: menuGroups(group.items)
+      children: group.items()
     }))
   ]
   const projectMenu = (): MenuItem[][] => [
@@ -190,8 +186,7 @@ export function ShellTitlebar(props: { state: WorkbenchShellSnapshot; host: Work
                 <DropdownMenu
                   label={menu().label}
                   triggerClass={s.menuTrigger}
-                  groups={menuGroups(menu().items)}
-                  onSelect={commands.runMenuItem}
+                  groups={menu().items()}
                   onOpenChange={open => {
                     if (open) commands.openMenu(menu().id)
                   }}
@@ -203,7 +198,6 @@ export function ShellTitlebar(props: { state: WorkbenchShellSnapshot; host: Work
             <DropdownMenu
               ariaLabel="Application menu"
               groups={collapsedMenu()}
-              onSelect={commands.runMenuItem}
               onOpenChange={open => {
                 if (open) for (const menu of menus()) commands.openMenu(menu.id)
               }}
@@ -237,7 +231,6 @@ export function ShellTitlebar(props: { state: WorkbenchShellSnapshot; host: Work
             <DropdownMenu
               ariaLabel="Profiles"
               groups={profileMenu()}
-              onSelect={commands.runMenuItem}
               placement="bottom-end"
               renderTrigger={attributes => (
                 <Button

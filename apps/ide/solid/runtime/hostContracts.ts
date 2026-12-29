@@ -1,4 +1,5 @@
-import type { CommandResultList } from '@salpland/ui'
+import type { CommandResultList, MenuItem } from '@salpland/ui'
+import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
 import type { NotificationServices } from '../notifications/contracts'
@@ -14,36 +15,14 @@ import type { SidebarHostSnapshot, SidebarServices } from '../sidebar/contracts'
 import type { ExplorerSnapshot, ExplorerCommands } from '../explorer/contracts'
 import type { WorkflowChoice, WorkflowRequest } from '../workflows/contracts'
 /** Plain, observable boundary between the Solid shell and the canonical session. */
-export type WorkbenchNavigationItem = {
+export type WorkbenchNavigationItem = IdeNavigationItem
+
+/** A menu of the menu bar. Its items are made when it opens, and follow their state while it is. */
+export type WorkbenchMenuGroup = {
   id: string
   label: string
-  icon?: string
-  disabled: boolean
-  active: boolean
-  badge?: number
-  kbds: string[]
-  paneId?: string
-  region?: ShellRegionId
-  menu?: WorkbenchMenuItem[][]
+  items: () => readonly (readonly MenuItem[])[]
 }
-
-export type WorkbenchMenuItem = {
-  id: string
-  /** The action behind the item; ids are positions and change with the menu. */
-  actionId?: string
-  label: string
-  description?: string
-  icon?: string
-  disabled: boolean
-  checked?: boolean
-  tone?: string
-  badge?: string
-  badgeTone?: string
-  kbds: string[]
-  children?: WorkbenchMenuItem[][]
-}
-
-export type WorkbenchMenuGroup = { id: string; label: string; items: WorkbenchMenuItem[][] }
 export type WorkbenchPanelTab = {
   id: string
   label: string
@@ -102,9 +81,9 @@ export type WorkbenchShellSnapshot = {
   navigation: {
     railSide?: ShellRegionId
     activePanel: string
-    primary: WorkbenchNavigationItem[]
-    footer: WorkbenchNavigationItem[]
-    mobile: WorkbenchNavigationItem[]
+    primary: readonly WorkbenchNavigationItem[]
+    footer: readonly WorkbenchNavigationItem[]
+    mobile: readonly WorkbenchNavigationItem[]
     regions: Record<ShellRegionId, string | null>
     activePane: string | null
     mobilePane: string | null
@@ -171,7 +150,6 @@ export type WorkbenchCommands = ExplorerCommands & {
   resolveWorkflow(id: number, choice: WorkflowChoice): void
   runAction(id: string): void
   selectNavigation(id: string): void
-  runMenuItem(id: string): void
   openMenu(id: string): void
   openFolder(): void
   showLibrary(): void

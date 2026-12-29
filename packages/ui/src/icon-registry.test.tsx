@@ -29,17 +29,8 @@ describe('local icon collections', () => {
     expect(registry.resolve(name)?.body).toBe(agent)
   })
 
-  it('resolves names offline, updates mounted icons, and releases its subscription', () => {
+  it('resolves names offline, updates mounted icons', () => {
     const registry = createIconRegistry()
-    const subscribe = registry.subscribe.bind(registry)
-    const stopped = vi.fn()
-    vi.spyOn(registry, 'subscribe').mockImplementation(listener => {
-      const stop = subscribe(listener)
-      return () => {
-        stopped()
-        stop()
-      }
-    })
     const result = render(() => (
       <IconProvider registry={registry}>
         <Icon name="i-custom-agent" label="Agent" />
@@ -58,9 +49,6 @@ describe('local icon collections', () => {
     flush()
     expect(icon.hasAttribute('data-missing')).toBe(true)
     result.unmount()
-    expect(stopped).toHaveBeenCalledOnce()
-    registry.register({ prefix: 'custom', icons: { agent } })
-    expect(stopped).toHaveBeenCalledOnce()
   })
 
   it('restores registered overrides in either disposal order and keeps built-in aliases available', () => {

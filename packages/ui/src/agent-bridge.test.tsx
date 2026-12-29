@@ -2,11 +2,13 @@ import { render } from '@solidjs/testing-library'
 import { createAgent } from '@ui-sdk/solid/agent'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
+import { exposeButtonsToAgents } from './agent-buttons'
 import { Tooltip } from './overlays/tooltip'
 import { Button } from './primitives'
 import { ToolbarButton } from './toolbar'
 import { TooltipArea } from './tooltip-area'
 
+exposeButtonsToAgents()
 const agent = createAgent()
 
 it('lets an agent find every migrated control by name and press it', async () => {

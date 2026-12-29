@@ -1,6 +1,6 @@
-import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { createMemo } from '@solidjs/signals'
 
-import { onKeybindChange } from '../../../app/utils/actions'
+import { trackKeybinds } from '../../../app/utils/actions'
 import { debuggerShortcuts } from '../../../app/workbench/debugger/debuggerActions'
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
 import type { DebuggerCommands, DebuggerSnapshot } from '../../output/debuggerContracts'
@@ -19,10 +19,8 @@ export function useOutputDebugger(
   minecraft: MinecraftLink
 ) {
   const inspection = debug.inspectionRevision
-  const keybindRevision = createSignal(0)
-  onCleanup(onKeybindChange(() => keybindRevision[1](revision => revision + 1)))
   const shortcuts = createMemo(() => {
-    void keybindRevision[0]()
+    trackKeybinds()
     return debuggerShortcuts()
   })
   const snapshot = createMemo<DebuggerSnapshot>(() =>

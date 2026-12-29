@@ -309,6 +309,8 @@ export function registerBundledIcon<T extends string>(
 
 /** Canonical name shared by built-in and host-registered icons. */
 export function normalizeIconName(name: string): string {
+  // Nearly all names already are canonical, and this runs for every icon.
+  if (/^(?!i-|lucide-)[a-z0-9-]+$/.test(name)) return name
   return name
     .trim()
     .toLowerCase()
@@ -316,10 +318,11 @@ export function normalizeIconName(name: string): string {
     .replace(/^lucide[-:]/, '')
     .replace(':', '-')
 }
-export function builtinIcon(name: string): IconData | undefined {
+export function builtinIcon(name: string): Readonly<IconData> | undefined {
   const key = normalizeIconName(name)
-  return (
-    bundledIcons.get(key) ??
-    (Object.hasOwn(iconMarkup, key) ? { body: iconMarkup[key]!, width: 24, height: 24 } : undefined)
-  )
+  const known = bundledIcons.get(key)
+  if (known || !Object.hasOwn(iconMarkup, key)) return known
+  const icon = { body: iconMarkup[key]!, width: 24, height: 24 }
+  bundledIcons.set(key, icon)
+  return icon
 }

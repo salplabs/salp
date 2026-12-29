@@ -29,31 +29,18 @@ export function useIdeActions(options: {
     release?.()
   })
 
-  async function run(id: string, contextOverride?: Partial<ActionContext>) {
-    return registry.run(id, {
-      ...(options.currentContext?.() ?? options.context()),
-      ...contextOverride
-    })
-  }
-
-  async function handleKeydown(event: KeyboardEvent, contextOverride?: Partial<ActionContext>) {
-    return registry.handleKeydown(event, {
-      ...(options.currentContext?.() ?? options.context()),
-      ...contextOverride
-    })
-  }
-
-  function keybindTargets(pressed: PressedKeys, contextOverride?: Partial<ActionContext>) {
-    return registry.keybindTargets(pressed, {
-      ...(options.currentContext?.() ?? options.context()),
-      ...contextOverride
-    })
+  /** The state an action is asked about when it runs. Only the parts that it reads are looked up. */
+  const contextFor = (override?: Partial<ActionContext>): ActionContext => {
+    const context = options.currentContext?.() ?? options.context()
+    return override ? Object.create(context, Object.getOwnPropertyDescriptors(override)) : context
   }
 
   return {
     registry,
-    run,
-    handleKeydown,
-    keybindTargets
+    run: (id: string, override?: Partial<ActionContext>) => registry.run(id, contextFor(override)),
+    handleKeydown: (event: KeyboardEvent, override?: Partial<ActionContext>) =>
+      registry.handleKeydown(event, contextFor(override)),
+    keybindTargets: (pressed: PressedKeys, override?: Partial<ActionContext>) =>
+      registry.keybindTargets(pressed, contextFor(override))
   }
 }

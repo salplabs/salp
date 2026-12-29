@@ -163,9 +163,6 @@ export type IdeMenuGroup = {
 type ActionMatch = { action: IdeAction; score: number }
 
 const IDE_MENU_GROUP_ORDER = ['File', 'Edit', 'View', 'Run', 'Build', 'Help'] as const
-const IDE_MENU_GROUP_INDEX = new Map<string, number>(
-  IDE_MENU_GROUP_ORDER.map((label, index) => [label, index])
-)
 
 const KEYBIND_CHANGE_EVENT = 'salp:keybind-change'
 
@@ -331,6 +328,15 @@ function normalizeStroke(value: unknown): KeybindStroke | undefined {
   if (typeof record.shift === 'boolean') bind.shift = record.shift
   if (typeof record.alt === 'boolean') bind.alt = record.alt
   return bind
+}
+
+const keybindRevision = createSignal(0, { ownedWrite: true })
+if (typeof window !== 'undefined')
+  window.addEventListener(KEYBIND_CHANGE_EVENT, () => keybindRevision[1](count => count + 1))
+
+/** Makes the reactive scope that calls it follow the user's shortcuts. */
+export function trackKeybinds() {
+  void keybindRevision[0]()
 }
 
 export function onKeybindChange(listener: () => void) {
@@ -609,26 +615,70 @@ function byTitle(left: IdeAction, right: IdeAction): number {
   return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
 }
 
-/**
- * The menus, made by `build`. The Edit menu follows the focus and the selection, which change all
- * the time, so it is made apart from the others.
- */
-export function createMenuModel<Group extends { id: string }>(
-  build: (includes: (label: string) => boolean) => readonly Group[]
-): () => readonly Group[] {
-  const place = (id: string) => IDE_MENU_GROUP_INDEX.get(id) ?? IDE_MENU_GROUP_ORDER.length
-  const edit = createMemo(() => build(label => label === 'Edit'))
-  const others = createMemo(() => build(label => label !== 'Edit'))
-  return createMemo(() => {
-    const after = others().findIndex(group => place(group.id) > place('Edit'))
-    return others().toSpliced(after < 0 ? others().length : after, 0, ...edit())
-  })
+/** The commands of every source's actions, walked once per change of those actions. */
+type CommandIndex = {
+  /** Every command, with those the menus keep from the palette; the first with an ID wins. */
+  byId: ReadonlyMap<string, IdeAction>
+  /** The palette's commands, in the order of the sources. */
+  commands: readonly IdeAction[]
+  /** Each menu's top-level actions, in the order of the menu bar. */
+  menus: ReadonlyMap<string, IdeAction[]>
+  /** The commands that begin with a stroke, by `strokeId`; made for the first key pressed. */
+  strokes: ReadonlyMap<string, IdeAction[]> | undefined
+}
+
+const strokeId = (modifiers: number, key: string) => modifiers + key
+const bindStrokeId = (bind: KeybindStroke) =>
+  strokeId(packModifiers(!!bind.primary, !!bind.shift, !!bind.alt), bind.key.toLowerCase())
+
+/** The stroke that a shortcut must begin with to match the keys. */
+const firstStroke = (pressed: PressedKeys) =>
+  pressed.first ? bindStrokeId(pressed.first) : strokeId(pressed.modifiers, pressed.key)
+
+function indexStrokes(commands: readonly IdeAction[]) {
+  const strokes = new Map<string, IdeAction[]>()
+  for (const action of commands) {
+    if (!action.run) continue
+    for (const bind of resolveKeybinds(action)) {
+      const id = bindStrokeId(bind)
+      const bound = strokes.get(id)
+      if (!bound) strokes.set(id, [action])
+      else if (bound.at(-1) !== action) bound.push(action)
+    }
+  }
+  return strokes
 }
 
 export function createActionRegistry() {
   const sources = new Map<string, IdeActionSource>()
   const revision = createSignal(0)
   const publishRevision = () => runWithOwner(null, () => revision[1](previous => previous + 1))
+
+  const index = createMemo((): CommandIndex => {
+    void revision[0]()
+    trackKeybinds()
+    const byId = new Map<string, IdeAction>()
+    const commands: IdeAction[] = []
+    const seen = new Set<string>()
+    const menus = new Map<string, IdeAction[]>(IDE_MENU_GROUP_ORDER.map(label => [label, []]))
+    const visit = (action: IdeAction) => {
+      if (!isCommandLeaf(action)) return
+      if (!byId.has(action.id)) byId.set(action.id, action)
+      if (action.surfaces?.command === false || seen.has(action.id)) return
+      seen.add(action.id)
+      commands.push(action)
+    }
+    for (const source of sources.values()) {
+      for (const action of source.actions?.() ?? []) {
+        walkActionTree(action, null, visit)
+        if (!action.menuGroup || action.surfaces?.menu === false) continue
+        const menu = menus.get(action.menuGroup)
+        if (menu) menu.push(action)
+        else menus.set(action.menuGroup, [action])
+      }
+    }
+    return { byId, commands, menus, strokes: undefined }
+  })
 
   function registerSource(id: string, source: IdeActionSource) {
     if (sources.has(id)) throw new Error(`Action source already registered: ${id}`)
@@ -643,98 +693,72 @@ export function createActionRegistry() {
     if (sources.delete(id)) publishRevision()
   }
 
-  function visitCommandLeaves(visit: (action: IdeAction) => boolean | void): void {
+  /** The commands of the focused editor, which it replaces with every change of its state. */
+  function visitGroupLeaves(visit: (action: IdeAction) => boolean | void): void {
     const visitLeaf = (action: IdeAction) => (isCommandLeaf(action) ? visit(action) : false)
     for (const source of sources.values()) {
-      if (source.actions) {
-        for (const action of source.actions()) {
-          if (walkActionTree(action, null, visitLeaf)) return
-        }
-      }
-      if (source.groups) {
-        for (const group of source.groups()) {
-          for (const entry of groupEntries(group)) {
-            if (!('type' in entry) && walkActionTree(entry, null, visitLeaf)) return
-          }
+      if (!source.groups) continue
+      for (const group of source.groups()) {
+        for (const entry of groupEntries(group)) {
+          if (!('type' in entry) && walkActionTree(entry, null, visitLeaf)) return
         }
       }
     }
   }
 
   function get(id: string): IdeAction | undefined {
-    void revision[0]()
-    let found: IdeAction | undefined
-    visitCommandLeaves(action => {
-      if (action.id === id) {
+    let found = index().byId.get(id)
+    if (!found)
+      visitGroupLeaves(action => {
+        if (action.id !== id) return false
         found = action
         return true
-      }
-      return false
-    })
+      })
     return found
   }
 
   function list(): IdeAction[] {
-    void revision[0]()
-    const unique = new Map<string, IdeAction>()
-    visitCommandLeaves(action => {
-      if (action.surfaces?.command !== false && !unique.has(action.id)) {
-        unique.set(action.id, action)
-      }
+    const commands = [...index().commands]
+    const seen = new Set(commands.map(action => action.id))
+    visitGroupLeaves(action => {
+      if (action.surfaces?.command === false || seen.has(action.id)) return
+      seen.add(action.id)
+      commands.push(action)
     })
-    return [...unique.values()].sort(byTitle)
+    return commands.sort(byTitle)
   }
 
   function enabled(ctx: ActionContext): IdeAction[] {
     return list().filter(action => actionIsAvailable(action, ctx))
   }
 
-  function menuGroups(
-    ctx: ActionContext,
-    includes: (label: string) => boolean = () => true
-  ): IdeMenuGroup[] {
-    void revision[0]()
-    const result: IdeMenuGroup[] = []
-    const byLabel = new Map<string, IdeMenuGroup>()
-    const lastSections = new Map<string, string | undefined>()
-    const ensureGroup = (label: string) => {
-      let group = byLabel.get(label)
-      if (!group) {
-        group = { id: label, label, entries: [] }
-        byLabel.set(label, group)
-        result.push(group)
-      }
-      return group
+  /** The menus that have actions, in the order of the menu bar. */
+  function menuLabels(): string[] {
+    const labels: string[] = []
+    for (const [label, actions] of index().menus) if (actions.length) labels.push(label)
+    return labels
+  }
+
+  /** What one menu shows now. Following the state of every action, it is for an open menu. */
+  function menuEntries(label: string, ctx: ActionContext): MenuEntry[] {
+    const entries: MenuEntry[] = []
+    let last: string | undefined
+    for (const action of index().menus.get(label) ?? []) {
+      const entry = menuEntryForAction(action, ctx, 'menu')
+      if (!entry) continue
+      const section = action.menuSection
+      if (entries.length && section !== undefined && last !== section)
+        entries.push({ type: 'separator' })
+      entries.push(entry)
+      last = section
     }
-    const addActions = (label: string, sourceActions: IdeAction[]) => {
-      const entries = sourceActions
-        .map(action => menuEntryForAction(action, ctx, 'menu'))
-        .filter((entry): entry is MenuEntry => !!entry)
-      if (entries.length === 0) return
-      const group = ensureGroup(label)
-      const section = sourceActions[0]?.menuSection
-      if (
-        group.entries.length > 0 &&
-        section !== undefined &&
-        lastSections.get(label) !== section
-      ) {
-        group.entries.push({ type: 'separator' })
-      }
-      group.entries.push(...entries)
-      lastSections.set(label, section)
-    }
-    for (const source of sources.values()) {
-      for (const action of source.actions?.() ?? []) {
-        if (action.menuGroup && includes(action.menuGroup)) addActions(action.menuGroup, [action])
-      }
-    }
-    return result
+    return entries
+  }
+
+  function menuGroups(ctx: ActionContext): IdeMenuGroup[] {
+    return menuLabels()
+      .map(label => ({ id: label, label, entries: menuEntries(label, ctx) }))
       .filter(group => group.entries.length > 0)
-      .sort(
-        (a, b) =>
-          (IDE_MENU_GROUP_INDEX.get(a.id) ?? IDE_MENU_GROUP_ORDER.length) -
-          (IDE_MENU_GROUP_INDEX.get(b.id) ?? IDE_MENU_GROUP_ORDER.length)
-      )
   }
 
   function match(query: string, ctx: ActionContext): ActionMatch[] {
@@ -769,17 +793,21 @@ export function createActionRegistry() {
     return action ? invokeAction(action, ctx) : false
   }
 
-  /**
-   * The available actions with a shortcut that `matches`, in the order of the list. Few do, so
-   * the others are neither asked whether they are available nor sorted by their titles.
-   */
-  function bound(ctx: ActionContext, matches: (bind: ActionKeybind) => boolean): IdeAction[] {
-    const seen = new Set<string>()
-    const found: IdeAction[] = []
-    visitCommandLeaves(action => {
-      if (action.surfaces?.command === false || seen.has(action.id)) return
-      seen.add(action.id)
-      if (action.run && resolveKeybinds(action).some(matches) && actionIsAvailable(action, ctx))
+  /** The available actions with a shortcut that `matches` and begins with `stroke`. */
+  function bound(
+    stroke: string,
+    ctx: ActionContext,
+    matches: (bind: ActionKeybind) => boolean
+  ): IdeAction[] {
+    const current = index()
+    const strokes = (current.strokes ??= indexStrokes(current.commands))
+    const found = (strokes.get(stroke) ?? []).filter(
+      action => resolveKeybinds(action).some(matches) && actionIsAvailable(action, ctx)
+    )
+    visitGroupLeaves(action => {
+      if (!action.run || action.surfaces?.command === false) return
+      if (!resolveKeybinds(action).some(matches) || !actionIsAvailable(action, ctx)) return
+      if (!current.byId.has(action.id) && !found.some(other => other.id === action.id))
         found.push(action)
     })
     return found.length > 1 ? found.sort(byTitle) : found
@@ -787,7 +815,7 @@ export function createActionRegistry() {
 
   /** The available actions that `pressed` runs, or whose chord it begins, for the chord tracker. */
   function keybindTargets(pressed: PressedKeys, ctx: ActionContext): KeybindTarget[] {
-    return bound(ctx, bind =>
+    return bound(firstStroke(pressed), ctx, bind =>
       pressed.first ? pressesKeybind(pressed, bind) : pressesStroke(pressed, bind)
     ).map(action => ({
       keybinds: resolveKeybinds(action),
@@ -798,7 +826,7 @@ export function createActionRegistry() {
 
   async function handleKeydown(event: KeyboardEvent, ctx: ActionContext): Promise<boolean> {
     const pressed = pressedKeys(event)
-    const [action] = bound(ctx, bind => pressesKeybind(pressed, bind))
+    const [action] = bound(firstStroke(pressed), ctx, bind => pressesKeybind(pressed, bind))
     if (!action) return false
     event.preventDefault()
     return invokeAction(action, ctx)
@@ -809,6 +837,8 @@ export function createActionRegistry() {
     get,
     list,
     enabled,
+    menuLabels,
+    menuEntries,
     menuGroups,
     match,
     run,

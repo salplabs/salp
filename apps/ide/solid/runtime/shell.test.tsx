@@ -382,13 +382,13 @@ describe('the Solid shell around canonical workbench owners', () => {
 
   it('connects application menus for hover switching without replacing their triggers', async () => {
     const { host, root, calls } = mountedShell()
-    const entry = (id: string, label: string) => ({ id, label, disabled: false, kbds: [] })
+    const entry = (id: string, label: string) => ({ id, label })
     host.publish({
       ...host.getSnapshot(),
       ready: true,
       menus: [
-        { id: 'file', label: 'File', items: [[entry('new', 'New file')]] },
-        { id: 'edit', label: 'Edit', items: [[entry('undo', 'Undo')]] }
+        { id: 'file', label: 'File', items: () => [[entry('new', 'New file')]] },
+        { id: 'edit', label: 'Edit', items: () => [[entry('undo', 'Undo')]] }
       ]
     })
     flush()

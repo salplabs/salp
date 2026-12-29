@@ -1,3 +1,4 @@
+import { createSignal, flush } from '@solidjs/signals'
 import { memoryStorage } from '../../test/memoryStorage'
 import { createTestActionRegistry } from '../../test/actionRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +18,8 @@ import {
   hasKeybindOverride,
   sameKeybind,
   setKeybindOverride,
-  type ActionContext
+  type ActionContext,
+  type IdeAction
 } from './actions'
 
 const ctx: ActionContext = { hasProject: true, dirtyCount: 0 }
@@ -836,7 +838,7 @@ describe('explicit action control state', () => {
     let count: number | string = 0
     let severity: 'warning' | 'error' = 'warning'
     let runs = 0
-    const action: import('./actions').IdeAction = {
+    const action: IdeAction = {
       id: 'grid',
       title: 'Pixel grid',
       control: 'toggle',
@@ -872,25 +874,41 @@ describe('explicit action control state', () => {
 })
 
 describe('action tree traversal', () => {
-  it('short-circuits registry.get without walking later sources', () => {
+  it('asks a source once, whatever is looked up, pressed or opened, until its actions change', async () => {
     const registry = createTestActionRegistry()
-    registry.register({ id: 'work.build', title: 'Build', run: () => {} })
-    let sourceCalls = 0
-    registry.registerSource('late', {
-      actions: () => {
-        sourceCalls += 1
-        return [{ id: 'late.action', title: 'Late', run: () => {} }]
-      }
-    })
-    expect(registry.get('work.build')?.id).toBe('work.build')
-    expect(sourceCalls).toBe(0)
-    expect(registry.get('late.action')?.id).toBe('late.action')
-    expect(sourceCalls).toBe(1)
+    const names = createSignal(['F1'])
+    const run = vi.fn()
+    const actions = vi.fn((): IdeAction[] =>
+      names[0]().map(title => ({
+        id: title,
+        title,
+        menuGroup: 'File',
+        defaultKeybind: { key: title },
+        run
+      }))
+    )
+    const press = (key: string) =>
+      registry.handleKeydown({ key, preventDefault: () => {} } as KeyboardEvent, ctx)
+    registry.registerSource('late', { actions })
+    expect(actions).toHaveBeenCalledOnce()
+    for (let count = 0; count < 5; count++) {
+      await press('F1')
+      registry.list()
+      registry.get('F1')
+      registry.menuEntries('File', ctx)
+    }
+    expect(run).toHaveBeenCalledTimes(5)
+    expect(actions).toHaveBeenCalledOnce()
+    names[1](['F1', 'F2'])
+    flush()
+    expect(actions).toHaveBeenCalledTimes(2)
+    await press('F2')
+    expect(run).toHaveBeenCalledTimes(6)
   })
 
   it('flattens nested and cyclic submenus without duplicating self-id wrappers', () => {
-    const leaf: import('./actions').IdeAction = { id: 'leaf', title: 'Leaf', run: () => {} }
-    const parent: import('./actions').IdeAction = {
+    const leaf: IdeAction = { id: 'leaf', title: 'Leaf', run: () => {} }
+    const parent: IdeAction = {
       id: 'parent',
       title: 'Parent',
       submenu: () => [

@@ -34,8 +34,6 @@ function explorerRowTitle(
 }
 
 type Look = {
-  icon: string
-  iconColor: string | null | undefined
   problem: ExplorerProblem | undefined
   git: ExplorerGitDecoration | undefined
   agentChanged: boolean
@@ -48,10 +46,7 @@ type Look = {
 function readLook(row: ExplorerEntryRow, state: SolidExplorerProps['state']): Look {
   const { path, kind } = row
   const { decorations } = state
-  const { icon, color } = state.resolveIcon(path, kind, row.expanded)
   return {
-    icon,
-    iconColor: color,
     problem: decorations.problems.get(path),
     git: lookupGitDecoration(decorations.git, path, kind) ?? undefined,
     agentChanged: decorations.agentChangedPaths.has(path),
@@ -63,8 +58,6 @@ function readLook(row: ExplorerEntryRow, state: SolidExplorerProps['state']): Lo
 }
 
 const sameLook = (a: Look, b: Look) =>
-  a.icon === b.icon &&
-  a.iconColor === b.iconColor &&
   a.problem?.count === b.problem?.count &&
   a.problem?.severity === b.problem?.severity &&
   a.git?.tooltip === b.git?.tooltip &&
@@ -96,6 +89,11 @@ export function ExplorerFileRow(
     actionsReady: boolean
   }
 ) {
+  // It follows the file and where its pack is, which change far less than the decorations.
+  const icon = createMemo(
+    () => props.state.resolveIcon(props.row.path, props.row.kind, props.row.expanded),
+    { equals: (a, b) => a.icon === b.icon && a.color === b.color }
+  )
   // One memo for everything around the name: publishing decorations changes few rows, and the
   // others end here.
   const look = createMemo(() => readLook(props.row, props.state), { equals: sameLook })
@@ -112,8 +110,8 @@ export function ExplorerFileRow(
       label={props.row.name}
       aria-description={explorerRowTitle(props.row, look())}
       depth={props.row.depth}
-      icon={look().icon}
-      iconColor={look().iconColor}
+      icon={icon().icon}
+      iconColor={icon().color}
       directory={props.row.kind === 'directory'}
       expanded={props.row.expanded}
       loading={props.row.loading}
