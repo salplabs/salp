@@ -1,3 +1,4 @@
+import { openParticleViewport, type ParticleViewport } from './particleViewport'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
 import { inferParticleDuration } from '@salpland/editor-particle'
@@ -13,7 +14,6 @@ import type {
   Group,
   PerspectiveCamera,
   Scene,
-  WebGLRenderer,
   Camera,
   Object3DEventMap,
   OrthographicCamera
@@ -36,7 +36,7 @@ type Context = {
   captureCameraSnapshot: () => void
   cameraSnapshot: CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
-  renderer: WebGLRenderer | null
+  renderer: ParticleViewport | null
   scene: Scene<Object3DEventMap> | null
   camera: PerspectiveCamera | OrthographicCamera | null
   controls: OrbitControls<Camera> | null
@@ -126,27 +126,42 @@ export function createParticlePreviewMount(bindings: Context) {
       return
     }
 
+    let loadingRuntime: ParticleRuntime | undefined
     try {
       bindings.status[1]('Resolving texture…')
       // Subscribe before any async resolution so source/texture edits during a
       // remount are queued instead of being lost while runtime.value is null.
       bindings.bindTexturePath(null)
-      const assets = await resolveParticleAssets(context, bindings.props.path)
+      // A draft may change while decoding. Only acknowledge the revision
+      // actually read, leaving later queued edits eligible for replay.
+      const sourceText = bindings.currentSourceText()
+      const sourceRevision = context.revision?.()
+      const [assets, three, controlsModule, document] = await Promise.all([
+        resolveParticleAssets(context, bindings.props.path),
+        import('three'),
+        import('three/examples/jsm/controls/OrbitControls.js'),
+        bindings.readParticleDocument(context)
+      ])
       if (!bindings.runtimeSession.isCurrent(generation)) return
       bindings.bindTexturePath(assets.texturePath)
-      const three = await import('three')
       bindings.threeModule = three
-      const controlsModule = await import('three/examples/jsm/controls/OrbitControls.js')
-      if (!bindings.runtimeSession.isCurrent(generation)) return
 
       const { width, height } = bindings.canvasSize()
       // Keep the WebGL scene transparent like the model preview. The host
       // surface owns the background, so theme changes repaint this
       // preview without rebuilding the particle runtime or its canvas.
       if (!reuseViewport) {
-        bindings.renderer = new three.WebGLRenderer({ canvas, antialias: true, alpha: true })
-        bindings.renderer.setPixelRatio(window.devicePixelRatio)
-        bindings.renderer.setSize(width, height, false)
+        const viewport = await openParticleViewport(canvas, () => {
+          if (bindings.renderer !== viewport) return
+          bindings.disposeRuntime()
+          bindings.error[1]('Particle preview device lost.')
+        })
+        if (!bindings.runtimeSession.isCurrent(generation)) {
+          viewport.dispose()
+          return
+        }
+        bindings.renderer = viewport
+        viewport.setSize(width, height)
         bindings.scene = new three.Scene()
         bindings.scene.add(new three.AmbientLight(0xffffff))
         bindings.gridHelper = new three.GridHelper(
@@ -202,6 +217,8 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.previewSettings(),
         bindings.props.entity?.locator() ?? null
       )
+      const parsed = parseParticleDocument(document)
+      bindings.previewDuration[1](inferParticleDuration(parsed))
       const activeRuntime = new ParticleRuntime({
         ...stageRun.runtime,
         maxSubSteps: 8,
@@ -212,13 +229,7 @@ export function createParticlePreviewMount(bindings: Context) {
             bindings.resolveTexture(context, reference, sourcePath)
         }
       })
-      const document = await bindings.readParticleDocument(context)
-      const parsed = parseParticleDocument(document)
-      bindings.previewDuration[1](inferParticleDuration(parsed))
-      if (!bindings.runtimeSession.isCurrent(generation)) {
-        activeRuntime.dispose()
-        return
-      }
+      loadingRuntime = activeRuntime
       const instance = await activeRuntime.loadEffect(
         document,
         stageRun.instance(parsed, bindings.attachmentGroup)
@@ -232,8 +243,9 @@ export function createParticlePreviewMount(bindings: Context) {
       // the PNG that was actually decoded rather than optional cache metadata.
       const linkedTexturePath = instance.textureStatus.resolvedPath ?? assets.texturePath
       bindings.bindTexturePath(linkedTexturePath)
-      bindings.appliedSourceText = bindings.currentSourceText()
-      bindings.appliedSourceRevision = context.revision?.()
+      bindings.appliedSourceText = sourceText
+      bindings.appliedSourceRevision = sourceRevision
+      loadingRuntime = undefined
       if (!bindings.runtimeSession.attach(activeRuntime, generation)) return
       bindings.scene.add(activeRuntime.renderRoot)
       bindings.syncEmitterGizmo()
@@ -282,17 +294,18 @@ export function createParticlePreviewMount(bindings: Context) {
           : 0
         bindings.lastFrame = now
         bindings.controls.update()
-        const quaternion = bindings.camera.quaternion.toArray() as [number, number, number, number]
+        const q = bindings.camera.quaternion
+        const previous = bindings.cameraQuaternion[0]()
         if (
-          quaternion.some(
-            (value, index) => Math.abs(value - bindings.cameraQuaternion[0]()[index]!) > 0.00001
-          )
+          Math.abs(q.x - previous[0]) > 0.00001 ||
+          Math.abs(q.y - previous[1]) > 0.00001 ||
+          Math.abs(q.z - previous[2]) > 0.00001 ||
+          Math.abs(q.w - previous[3]) > 0.00001
         )
-          bindings.cameraQuaternion[1](quaternion)
+          bindings.cameraQuaternion[1]([q.x, q.y, q.z, q.w])
         const runtime = bindings.runtime()!
-        runtime.setCamera(bindings.camera)
-        runtime.advance(delta * bindings.previewSettings().playbackSpeed)
-        const effect = [...runtime.effects][0]
+        runtime.advance(delta * bindings.previewSettings().playbackSpeed, bindings.camera)
+        const effect = runtime.effects.values().next().value
         bindings.previewTime[1](effect?.timeSeconds ?? 0)
         if (effect && bindings.playing[0]()) {
           // A one-shot effect starts over once its last particle is gone.
@@ -303,9 +316,14 @@ export function createParticlePreviewMount(bindings: Context) {
           const repeats =
             bindings.previewSettings().loop && effect.definition.lifetimeMode !== 'looping'
           // What it started plays on; only a looping part would never end.
-          const waiting = [...runtime.effects].some(
-            other => other.particles.length && other.definition.lifetimeMode !== 'looping'
-          )
+          let waiting = false
+          if (over && !effect.particles.length)
+            for (const other of runtime.effects) {
+              if (other.particles.length && other.definition.lifetimeMode !== 'looping') {
+                waiting = true
+                break
+              }
+            }
           if (over && repeats && !effect.particles.length && !waiting) bindings.replay()
           else if (effect.finished && !waiting) bindings.playing[1](false)
         }
@@ -319,7 +337,7 @@ export function createParticlePreviewMount(bindings: Context) {
           bindings.fpsWindowStart = now
         }
         bindings.onFrame(bindings.scene, effect?.elapsedTimeSeconds ?? 0)
-        bindings.renderer.render(bindings.scene, bindings.camera)
+        bindings.renderer.render(bindings.scene, bindings.camera, runtime)
         bindings.rafId = requestAnimationFrame(loop)
       }
       const originalDispose = activeRuntime.dispose.bind(activeRuntime)
@@ -337,6 +355,7 @@ export function createParticlePreviewMount(bindings: Context) {
       bindings.status[1](bindings.previewStatus(instance.textureStatus, linkedTexturePath))
       bindings.rafId = requestAnimationFrame(loop)
     } catch (err) {
+      loadingRuntime?.dispose()
       if (!bindings.runtimeSession.isCurrent(generation)) return
       bindings.disposeRuntime()
       bindings.error[1](err instanceof Error ? err.message : String(err))

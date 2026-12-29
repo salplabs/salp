@@ -1,13 +1,16 @@
 # @salpland/particle-renderer
 
-Bedrock particle parsing and Three.js simulation for editor and preview hosts.
+Bedrock particle simulation and packed billboard streams for Pyrosome.
 
 ## API
 
 - `@salpland/particle-renderer/core` parses particle documents and exports the
   renderer-independent schemas and diagnostics.
 - `@salpland/particle-renderer/three` exports `ParticleRuntime`, attachments,
-  texture contracts, and the shared unit-scale constant.
+  texture contracts, `ParticleDrawList`, and the shared unit-scale constant.
+  Each effect exposes a borrowed `billboardBatch` with 17 floats per live
+  particle. Draw it through Pyrosome. The runtime no longer creates particle
+  meshes or accepts a `directBillboards` option.
 
 Both particle and model rendering use the same raw Bedrock coordinate contract:
 +X east, +Y up, +Z south, with 16 rendered model units per Bedrock block.

@@ -2,7 +2,6 @@ import { Box3, LineBasicMaterial, MeshBasicMaterial, Ray, Raycaster, Vector3 } f
 import { RigidMesh } from './rig'
 import { describe, expect, it } from 'vite-plus/test'
 import { BedrockModelInstance } from './BedrockModelInstance'
-import { PICK_LAYER } from './gpuPicker'
 import { compileBedrockGeometry } from '../core'
 
 const source = {
@@ -191,10 +190,13 @@ describe('BedrockModelInstance', () => {
     material.dispose()
   })
 
-  it('leaves an unpickable instance out of GPU picking, across rebuilds', () => {
+  it('leaves an unpickable instance out of picking, across rebuilds', () => {
     const material = new MeshBasicMaterial()
     const instance = new BedrockModelInstance(source, () => ({ material, key: 'base' }))
-    const pickable = () => instance.renderMeshes[0]!.layers.isEnabled(PICK_LAYER)
+    const pickable = () => {
+      instance.root.updateMatrixWorld(true)
+      return instance.nearestFace(new Ray(new Vector3(-1, 1, -10), new Vector3(0, 0, 1))) !== null
+    }
     expect(pickable()).toBe(true)
     instance.setPickable(false)
     expect(pickable()).toBe(false)

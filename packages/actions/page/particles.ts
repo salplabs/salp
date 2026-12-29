@@ -1,24 +1,36 @@
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import {
+  ParticleRuntime,
+  ParticleDrawList,
+  expandBillboardBounds
+} from '@salpland/particle-renderer/three'
 import type { CiParticleLook } from '@salpland/protocol'
-import { Box3, Color, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer } from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { Box3, PerspectiveCamera, Matrix4, Sphere, Vector3 } from 'three'
+import { orbit } from '@salpland/pyrosome/orbit'
+import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
 import type { Files } from './files'
-import { createGround, type Ground } from './ground'
+
 import type { Size, View } from './view'
 
 const PERIOD = 6
 /** Bounds hold the centres of particles, so leave room for their size. */
 const MARGIN = 3.4
 
-/** One renderer for both sides: browsers limit how many a page has. */
-let shared: WebGLRenderer | undefined
-
 export class ParticleView implements View {
-  private readonly scene = new Scene()
+  private surface: BillboardSurface | null = null
+  private readonly list = new ParticleDrawList()
+  private readonly matrix = new Float32Array(16)
+  private readonly clip = new Matrix4()
+  private readonly axes = new Float32Array(16)
+  private readonly target = new Vector3()
+  private readonly snapshot = new Float64Array(6)
+  private readonly grid = new Float32Array([1, 4, 0, 0])
+  private dirty = true
+  private moved = false
+  private listener: (() => void) | undefined
+  private lost = false
   private readonly camera = new PerspectiveCamera(45, 1, 0.01, 2000)
   private runtime: ParticleRuntime | undefined
-  private readonly controls: OrbitControls
-  private ground: Ground | undefined
+  private readonly controls: ReturnType<typeof orbit>
   private sphere = new Sphere(new Vector3(), 1)
 
   constructor(
@@ -28,18 +40,28 @@ export class ParticleView implements View {
     size: Size,
     private dark: boolean
   ) {
-    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls = orbit(
+      canvas,
+      () => {
+        this.dirty = true
+        this.moved = true
+      },
+      this.camera.fov
+    )
     this.resize(size)
   }
 
   get reach() {
-    return this.camera.position.distanceTo(this.controls.target)
+    return this.controls.distance
   }
 
   resize({ width, height }: Size) {
     const ratio = Math.min(devicePixelRatio, 2)
-    this.canvas.width = width * ratio
-    this.canvas.height = height * ratio
+    const w = Math.max(1, Math.floor(width * ratio)),
+      h = Math.max(1, Math.floor(height * ratio))
+    if (this.canvas.width !== w) this.canvas.width = w
+    if (this.canvas.height !== h) this.canvas.height = h
+    this.dirty = true
     this.canvas.style.width = `${width}px`
     this.canvas.style.height = `${height}px`
     this.camera.aspect = width / height
@@ -47,28 +69,52 @@ export class ParticleView implements View {
   }
 
   follow(other: this) {
-    this.camera.position.copy(other.camera.position)
-    this.controls.target.copy(other.controls.target)
-    this.controls.update()
+    other.controls.snapshot(this.snapshot)
+    this.controls.restore(this.snapshot)
+    this.moved = false
   }
 
   onCamera(listener: () => void) {
-    this.controls.addEventListener('change', listener)
-    return () => this.controls.removeEventListener('change', listener)
+    this.listener = listener
+    return () => {
+      this.listener = undefined
+    }
   }
 
   setDark(dark: boolean) {
     this.dark = dark
-    this.ground?.removeFromParent()
-    this.ground?.geometry.dispose()
-    this.ground?.material.dispose()
-    this.ground = createGround({
-      cell: 1,
-      reach: Math.max(4, this.sphere.radius * 6),
-      shadow: 0,
-      dark
-    })
-    this.scene.add(this.ground)
+    this.grid[1] = Math.max(4, this.sphere.radius * 6)
+    this.grid[3] = dark ? 1 : 0
+    this.dirty = true
+  }
+
+  private updateCamera() {
+    const a = this.axes
+    const moving = this.controls.write(a)
+    this.camera.position.fromArray(a, 12)
+    this.camera.up.fromArray(a, 4)
+    this.camera.lookAt(this.target.set(a[12]! - a[8]!, a[13]! - a[9]!, a[14]! - a[10]!))
+    this.camera.updateMatrixWorld()
+    this.clip
+      .multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      .toArray(this.matrix)
+    this.dirty = moving
+    if (this.moved) this.listener?.()
+    this.moved = moving
+  }
+
+  async connect() {
+    this.surface = await openBillboardSurface(
+      this.canvas.width,
+      this.canvas.height,
+      () => {
+        this.lost = true
+      },
+      undefined,
+      false,
+      this.canvas
+    )
+    if (!this.surface) throw new Error('Particle rendering unavailable.')
   }
 
   /** Start over with the same random numbers, so both sides stay comparable. */
@@ -86,7 +132,7 @@ export class ParticleView implements View {
       }
     })
     this.runtime = runtime
-    this.scene.add(runtime.renderRoot)
+    this.dirty = true
     runtime.setCamera(this.camera)
     const source = structuredClone(this.files.json(definition)) as Record<string, unknown>
     await runtime.loadEffect({ path: this.files.path(definition), source })
@@ -98,7 +144,11 @@ export class ParticleView implements View {
     await this.restart()
     for (let step = 0; step < 90; step++) {
       this.runtime?.advance(1 / 30)
-      if (this.runtime) bounds.expandByObject(this.runtime.renderRoot)
+      if (this.runtime)
+        for (const effect of this.runtime.effects) {
+          const batch = effect.billboardBatch
+          if (batch) expandBillboardBounds(bounds, batch.data, batch.count)
+        }
     }
     const sphere = bounds.getBoundingSphere(new Sphere())
     return Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere : undefined
@@ -115,29 +165,21 @@ export class ParticleView implements View {
     const { center, radius } = this.sphere
     const narrow = Math.min(1, this.camera.aspect)
     const distance = (MARGIN * radius) / Math.sin((this.camera.fov * Math.PI) / 360) / narrow
-    this.camera.position
-      .copy(center)
-      .add(new Vector3(-0.5, 0.35, -0.8).normalize().multiplyScalar(distance))
-    this.controls.target.copy(center)
-    this.controls.update()
+    this.controls.frame(center.x, center.y, center.z, distance, [-0.5, 0.35, -0.8])
+    this.dirty = this.moved = true
+    this.updateCamera()
+    this.dirty = true
   }
 
   draw(seconds: number) {
-    this.camera.updateMatrixWorld()
-    this.runtime?.setCamera(this.camera)
-    if (seconds > 0) this.runtime?.advance(seconds)
-    const { width, height } = this.canvas
-    shared ??= new WebGLRenderer({ alpha: true, antialias: true })
-    shared.setClearColor(new Color(0), 0)
-    shared.setSize(width, height, false)
-    shared.render(this.scene, this.camera)
-    const context = this.canvas.getContext('2d')!
-    context.clearRect(0, 0, width, height)
-    context.drawImage(shared.domElement, 0, 0)
+    if (!this.runtime || !this.surface || this.lost || (!seconds && !this.dirty)) return
+    if (this.dirty) this.updateCamera()
+    this.runtime.advance(seconds, this.camera)
+    this.list.render(this.surface, this.runtime, this.matrix, this.grid)
   }
 
   stop() {
-    this.runtime?.renderRoot.removeFromParent()
+    this.list.dispose()
     this.runtime?.dispose()
     this.runtime = undefined
   }
@@ -145,14 +187,22 @@ export class ParticleView implements View {
   dispose() {
     this.stop()
     this.controls.dispose()
-    this.ground?.geometry.dispose()
-    this.ground?.material.dispose()
+    this.surface?.dispose()
+    this.surface = null
   }
 }
 
 /** Frame all views alike, from their largest effect. */
 export async function frameParticles(views: readonly ParticleView[]) {
-  const spheres = await Promise.all(views.map(view => view.measure()))
+  const results = await Promise.allSettled([
+    ...views.map(view => view.measure()),
+    ...views.map(view => view.connect())
+  ])
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
+  const spheres = results.flatMap(result =>
+    result.status === 'fulfilled' && result.value ? [result.value] : []
+  )
   const largest = spheres
     .filter(sphere => sphere !== undefined)
     .sort((a, b) => b.radius - a.radius)[0]

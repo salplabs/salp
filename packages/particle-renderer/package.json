@@ -17,6 +17,7 @@
   "dependencies": {
     "@salpland/asset-source": "workspace:*",
     "@salpland/molang": "workspace:*",
+    "@salpland/pyrosome": "workspace:*",
     "@salpland/task-queue": "workspace:*",
     "three": "0.188.0"
   },

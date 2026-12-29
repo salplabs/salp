@@ -10,7 +10,7 @@
  * - toggle a bone's visibility or material, 10k cubes: 0.05 ms
  * - drag a cube, 10k cubes: 2 ms
  * - play a frame of 1k cubes with 4 passes and 8 clips: 1 ms CPU, 1 ms GPU
- * - pick under the pointer: within a frame, without CPU vertex work
+ * - pick under the pointer: within a frame, without synchronous GPU readback
  * - vertex data of 10k cubes: 1.5 MB
  * - 12 open studio tabs: one WebGL context
  *
@@ -121,6 +121,9 @@ for (const [size, cubes] of Object.entries(RIG_SIZES)) {
         )
       } while (!hits() && ++step < 200)
       if (step === 200) throw new Error('the bench ray misses the model')
+      await bench(`nearest face pick, ${cubes} cubes`, () => {
+        model.nearestFace(raycaster.ray, 0, Infinity)
+      }).run()
       await bench(`raycast pick, ${cubes} cubes`, () => {
         for (const hit of raycaster.intersectObject(group, true)) if (model.pick(hit)) break
       }).run()

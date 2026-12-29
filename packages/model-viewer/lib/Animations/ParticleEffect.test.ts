@@ -1,8 +1,6 @@
 import {
   DataTexture,
   Group,
-  InstancedMesh,
-  Matrix4,
   PerspectiveCamera,
   RGBAFormat,
   Scene,
@@ -229,11 +227,9 @@ describe('Bedrock particle animation effects', () => {
     const instance = [...runtime.effects][0]
     const locatorPosition = locator.getWorldPosition(new Vector3())
     expect(instance!.particles[0]!.worldPosition.toArray()).toEqual(locatorPosition.toArray())
-    const batch = instance!.renderNode.children[0] as InstancedMesh
-    const localMatrix = new Matrix4()
-    batch.getMatrixAt(0, localMatrix)
+    const batch = instance!.billboardBatch!
     const renderedPosition = new Vector3()
-      .setFromMatrixPosition(localMatrix)
+      .fromArray(batch.data)
       .applyMatrix4(instance!.renderNode.matrixWorld)
     expect(renderedPosition.x).toBeCloseTo(locatorPosition.x, 5)
     expect(renderedPosition.y).toBeCloseTo(locatorPosition.y, 5)
@@ -448,15 +444,15 @@ describe('Bedrock particle animation effects', () => {
     effects.tick()
     effects.flushPending()
     const instance = [...runtime.effects][0]
-    expect(instance!.renderNode.children).toHaveLength(0)
+    expect(instance!.billboardBatch).toBeNull()
     expect(instance!.renderNode.visible).toBe(false)
 
     const texture = whitePixel()
     resolveTexture(texture)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
-    expect(instance!.renderNode.children).toHaveLength(1)
+    expect(instance!.billboardBatch).not.toBeNull()
     expect(instance!.renderNode.visible).toBe(true)
-    expect((instance!.renderNode.children[0] as InstancedMesh).count).toBe(1)
+    expect(instance!.billboardBatch!.count).toBe(1)
 
     effects.dispose()
     runtime.dispose()

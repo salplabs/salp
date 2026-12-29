@@ -280,8 +280,11 @@ export class ParticleRuntime {
     if (camera && updateBatch) this.updateFacingRotation(camera)
   }
 
-  advance(deltaSeconds: number) {
+  /** Set the frame camera and simulate in one pass. A separate setCamera() call
+   * would reorient, sort and upload every live particle immediately before simulation. */
+  advance(deltaSeconds: number, frameCamera?: Camera) {
     if (this.disposed) return
+    if (frameCamera) this.camera = frameCamera
     const fixedStep = this.getFixedStep()
     const maxSubSteps = this.options.maxSubSteps ?? 8
     // Keep unprocessed time when the substep budget is exhausted. Dropping
@@ -292,6 +295,7 @@ export class ParticleRuntime {
     let steps = 0
     let hasClockedEffects = false
     while (this.accumulator >= fixedStep && steps < maxSubSteps) {
+      const intermediate = steps + 1 < maxSubSteps && this.accumulator - fixedStep >= fixedStep
       this.liveStep++
       this.renderRoot.updateWorldMatrix(true, false)
       for (const effect of this.effects) {
@@ -309,7 +313,11 @@ export class ParticleRuntime {
             (this.parentEffects.get(child.parent)?.start ?? 0) + child.parent.elapsedTimeSeconds
         )
           continue
-        effect.advance(fixedStep)
+        if (frameCamera && steps === 0) {
+          if (effect.active) effect.prepareCamera(frameCamera)
+          else effect.updateFacingRotation(frameCamera)
+        }
+        effect.advance(fixedStep, intermediate)
       }
       for (const effect of this.effects) {
         if (!effect.clock && effect.finished && !this.retainedEffects.has(effect))
@@ -486,15 +494,15 @@ export class ParticleRuntime {
   private countEffectParticles(instance?: ParticleEffectInstance): number {
     if (!instance) return 0
     const type = instance.definition.identifier ?? instance.path
-    if (!type) return instance.particles.length
+    if (!type) return instance.activeParticleCount
     let count = 0
     let included = false
     for (const effect of this.effects) {
       if ((effect.definition.identifier ?? effect.path) !== type) continue
-      count += effect.particles.length
+      count += effect.activeParticleCount
       included ||= effect === instance
     }
-    if (!included) count += instance.particles.length
+    if (!included) count += instance.activeParticleCount
     return count
   }
 

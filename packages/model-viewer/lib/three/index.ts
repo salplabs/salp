@@ -1,6 +1,5 @@
 export { BedrockModelInstance } from './BedrockModelInstance'
-export { RigTextures, RigidMesh, useRigidSkinning } from './rig'
-export type { RigUniforms } from './rig'
+export { RigPose, RigidMesh } from './rig'
 export type {
   BedrockMaterialBinding,
   BedrockMaterialResolver,
@@ -10,3 +9,7 @@ export type {
 
 /** Canonical model owner without the editor viewport, camera or playback loop. */
 export { Model } from '../Model'
+export { EntityDrawList } from './entityDrawList'
+export { ModelSurface } from './modelSurface'
+export { openEntityCapture } from './entityCapture'
+export { ViewportRenderer, GuideList } from './viewportRenderer'

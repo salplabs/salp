@@ -1,50 +1,39 @@
 /**
  * Rigid skinning: every vertex belongs to exactly one bone, so the shader
  * reads one bone index and one matrix instead of Three's four weighted
- * influences. Bone matrices and per-bone state (visibility) live in two
- * float textures the CPU rewrites per pose; hiding a part is one texel write.
+ * influences. Three RGBA texels hold the affine transform, one byte the visibility.
  */
+import { packAffine, writeSkinMatrix, POSE_FLOATS } from '@salpland/pyrosome/pose'
 import type { ElementRayIndex } from './rayIndex'
 import {
   BackSide,
-  Box3,
+  type Box3,
   type BufferGeometry,
-  type Camera,
-  DataTexture,
   DoubleSide,
-  FloatType,
   type Group,
   type Intersection,
   type Material,
   Matrix3,
   Matrix4,
   Mesh,
-  NearestFilter,
   type Object3D,
   Ray,
   type Raycaster,
-  RGBAFormat,
-  type Scene,
   Triangle,
   Vector2,
-  Vector3,
-  type WebGLProgramParametersWithUniforms,
-  type WebGLRenderer
+  Vector3
 } from 'three'
 
-/** Texels per row of the rig textures; 1024 bones fit one row of matrices. */
+/** Texels per row of the rig textures; matrix fetches may cross a row boundary. */
 const ROW = 4096
 
 /** The per-bone transforms and state a rig's meshes read. */
-export class RigTextures {
+export class RigPose {
   readonly boneCount: number
-  /** Four texels (columns) per bone: the model-space skin matrix. */
-  readonly matrices: DataTexture
-  /** One texel per bone: x = visible (1) or hidden (0). */
-  readonly state: DataTexture
-  private readonly matrixData: Float32Array
-  private readonly stateData: Float32Array
-  private readonly inverseBind: Matrix4[]
+  readonly matrices: Float32Array<ArrayBuffer>
+  readonly visibility: Uint8Array<ArrayBuffer>
+  stateVersion = 0
+  private readonly inverseBind: Float64Array
   private readonly scratch = new Matrix4()
   private readonly meshInverse = new Matrix4()
   /** Bumped whenever the matrices change, so posed bounds know they are stale. */
@@ -57,34 +46,56 @@ export class RigTextures {
     private readonly root: Group
   ) {
     this.boneCount = bones.length
-    this.inverseBind = inverseBindMatrices.map(matrix =>
-      new Matrix4().fromArray(matrix as number[])
-    )
-    ;[this.matrices, this.matrixData] = floatTexture(this.boneCount * 4)
-    ;[this.state, this.stateData] = floatTexture(this.boneCount)
-    for (let bone = 0; bone < this.boneCount; bone++) this.stateData[bone * 4] = 1
+    this.inverseBind = new Float64Array(this.boneCount * POSE_FLOATS)
+    for (let i = 0; i < this.boneCount; i++) this.setInverseBind(i, inverseBindMatrices[i]!)
+    const texels = Math.max(1, this.boneCount * 3)
+    const width = Math.min(ROW, texels),
+      height = Math.ceil(texels / ROW)
+    this.matrices = new Float32Array(width * height * 4)
+    const stateWidth = Math.max(1, Math.min(ROW, this.boneCount))
+    const stateHeight = Math.max(1, Math.ceil(this.boneCount / ROW))
+    this.visibility = new Uint8Array(stateWidth * stateHeight).fill(255)
     this.update()
   }
 
   /** The skin matrix of `bone`: bind-pose model space to posed model space. */
   boneMatrix(bone: number, target: Matrix4): Matrix4 {
-    return target.fromArray(this.matrixData, bone * 16)
+    const m = this.matrices,
+      i = bone * POSE_FLOATS
+    return target.set(
+      m[i]!,
+      m[i + 4]!,
+      m[i + 8]!,
+      m[i + 3]!,
+      m[i + 1]!,
+      m[i + 5]!,
+      m[i + 9]!,
+      m[i + 7]!,
+      m[i + 2]!,
+      m[i + 6]!,
+      m[i + 10]!,
+      m[i + 11]!,
+      0,
+      0,
+      0,
+      1
+    )
   }
 
   /** Replace a bone's inverse bind matrix after a bind-pose edit. */
   setInverseBind(bone: number, matrix: ArrayLike<number>) {
-    this.inverseBind[bone]?.fromArray(matrix as number[])
+    packAffine(this.inverseBind, bone * POSE_FLOATS, matrix)
   }
 
   isVisible(bone: number): boolean {
-    return this.stateData[bone * 4] !== 0
+    return this.visibility[bone] !== 0
   }
 
   /** Show or hide `bone`'s own faces; returns whether anything changed. */
   setVisible(bone: number, visible: boolean): boolean {
     if (bone < 0 || bone >= this.boneCount || this.isVisible(bone) === visible) return false
-    this.stateData[bone * 4] = visible ? 1 : 0
-    this.state.needsUpdate = true
+    this.visibility[bone] = visible ? 255 : 0
+    this.stateVersion++
     return true
   }
 
@@ -99,140 +110,18 @@ export class RigTextures {
       this.frame = frame
     }
     this.meshInverse.copy(this.root.matrixWorld).invert()
-    const data = this.matrixData
+    const data = this.matrices
     const scratch = this.scratch
     const elems = scratch.elements
     let changed = false
     for (let bone = 0; bone < this.boneCount; bone++) {
-      scratch
-        .multiplyMatrices(this.meshInverse, this.bones[bone]!.matrixWorld)
-        .multiply(this.inverseBind[bone]!)
-      const base = bone * 16
-      for (let i = 0; i < 16; i++) {
-        const value = elems[i]!
-        if (data[base + i] !== value) {
-          data[base + i] = value
-          changed = true
-        }
-      }
+      scratch.multiplyMatrices(this.meshInverse, this.bones[bone]!.matrixWorld)
+      if (writeSkinMatrix(data, bone * POSE_FLOATS, elems, this.inverseBind)) changed = true
     }
     if (changed) {
-      this.matrices.needsUpdate = true
       this.version++
     }
   }
-
-  dispose() {
-    this.matrices.dispose()
-    this.state.dispose()
-  }
-}
-
-/** A float texture of at least `texels` texels, `ROW` wide once it wraps. */
-function floatTexture(texels: number): [DataTexture, Float32Array] {
-  const count = Math.max(1, texels)
-  const width = Math.min(ROW, count)
-  const height = Math.ceil(count / ROW)
-  const data = new Float32Array(width * height * 4)
-  const texture = new DataTexture(data, width, height, RGBAFormat, FloatType)
-  texture.magFilter = NearestFilter
-  texture.minFilter = NearestFilter
-  texture.generateMipmaps = false
-  texture.needsUpdate = true
-  return [texture, data]
-}
-
-/** Uniforms a rigid material reads; meshes point them at their rig. */
-export type RigUniforms = {
-  rigMatrices: { value: DataTexture | null }
-  rigState: { value: DataTexture | null }
-}
-
-export function createRigUniforms(): RigUniforms {
-  return { rigMatrices: { value: null }, rigState: { value: null } }
-}
-
-/** Declarations: the bone attribute, the rig textures and their readers. */
-export const RIG_PARS_VERTEX = /* glsl */ `
-attribute float rigBone;
-uniform highp sampler2D rigMatrices;
-uniform highp sampler2D rigState;
-
-ivec2 rigTexel(int index) {
-	return ivec2(index % ${ROW}, index / ${ROW});
-}
-
-mat4 rigBoneMatrix(int bone) {
-	return mat4(
-		texelFetch(rigMatrices, rigTexel(bone * 4), 0),
-		texelFetch(rigMatrices, rigTexel(bone * 4 + 1), 0),
-		texelFetch(rigMatrices, rigTexel(bone * 4 + 2), 0),
-		texelFetch(rigMatrices, rigTexel(bone * 4 + 3), 0)
-	);
-}
-
-bool rigVisible(int bone) {
-	return texelFetch(rigState, rigTexel(bone), 0).x != 0.0;
-}
-`
-
-/**
- * Moves a hidden bone's vertices onto one point outside the clip volume, so
- * its triangles are degenerate and clipped before rasterization.
- */
-export const RIG_HIDE_VERTEX = /* glsl */ `
-	if (!rigVisible(int(rigBone))) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
-`
-
-const RIGID_PATCHED = Symbol('rigid material')
-
-/**
- * Teach a built-in material (lines, basic meshes) rigid skinning: positions
- * and normals go through the vertex's bone matrix, and hidden bones are
- * clipped. Idempotent; returns the material's rig uniforms.
- */
-export function useRigidSkinning(material: Material): RigUniforms {
-  const patched = material as Material & { [RIGID_PATCHED]?: RigUniforms }
-  const existing = patched[RIGID_PATCHED] ?? material.userData.rigUniforms
-  if (existing) return existing as RigUniforms
-  const uniforms = createRigUniforms()
-  patched[RIGID_PATCHED] = uniforms
-  material.userData.rigUniforms = uniforms
-  const previous = material.onBeforeCompile.bind(material)
-  material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms, renderer) => {
-    previous(shader, renderer)
-    Object.assign(shader.uniforms, uniforms)
-    shader.vertexShader = patchVertexShader(shader.vertexShader)
-  }
-  const cacheKey = material.customProgramCacheKey.bind(material)
-  material.customProgramCacheKey = () => `${cacheKey()}|rigid`
-  material.needsUpdate = true
-  return uniforms
-}
-
-function patchVertexShader(source: string): string {
-  let shader = source.replace('#include <common>', `#include <common>\n${RIG_PARS_VERTEX}`)
-  shader = shader.replace(
-    /void\s+main\s*\(\s*\)\s*\{/,
-    match => `${match}\n\tmat4 rigMatrix = rigBoneMatrix(int(rigBone));`
-  )
-  shader = shader.replace(
-    '#include <beginnormal_vertex>',
-    '#include <beginnormal_vertex>\n\tobjectNormal = mat3(rigMatrix) * objectNormal;'
-  )
-  shader = shader.replace(
-    '#include <begin_vertex>',
-    '#include <begin_vertex>\n\ttransformed = (rigMatrix * vec4(transformed, 1.0)).xyz;'
-  )
-  const end = shader.lastIndexOf('}')
-  return `${shader.slice(0, end)}${RIG_HIDE_VERTEX}${shader.slice(end)}`
-}
-
-/** The rig uniforms of a material: its own (entity shader) or a patch's. */
-function rigUniformsOf(material: Material): RigUniforms {
-  const own = (material as { uniforms?: Partial<RigUniforms> }).uniforms
-  if (own?.rigMatrices && own.rigState) return own as RigUniforms
-  return useRigidSkinning(material)
 }
 
 const BOX_SLACK = 1e-4
@@ -242,7 +131,6 @@ const _normalMatrix = new Matrix3()
 const _boneWorld = new Matrix4()
 const _boneInverse = new Matrix4()
 const _localRay = new Ray()
-const _box = new Box3()
 const _vA = new Vector3()
 const _vB = new Vector3()
 const _vC = new Vector3()
@@ -264,28 +152,10 @@ export class RigidMesh extends Mesh {
     geometry: BufferGeometry,
     material: Material | Material[],
     /** Replaced when the owner rebuilds its rig and reuses this mesh. */
-    public rig: RigTextures
+    public rig: RigPose
   ) {
     super(geometry, material)
     this.frustumCulled = false
-  }
-
-  override onBeforeRender(
-    renderer: WebGLRenderer,
-    _scene: Scene,
-    _camera: Camera,
-    _geometry: BufferGeometry,
-    material: Material
-  ) {
-    this.rig.update(renderer.info.render.frame)
-    const uniforms = rigUniformsOf(material)
-    if (uniforms.rigMatrices.value !== this.rig.matrices) {
-      uniforms.rigMatrices.value = this.rig.matrices
-      uniforms.rigState.value = this.rig.state
-      // Shader materials upload on request; built-in ones whenever the
-      // renderer switches to them, which a rig change always follows.
-      ;(material as { uniformsNeedUpdate?: boolean }).uniformsNeedUpdate = true
-    }
   }
 
   override getVertexPosition(index: number, target: Vector3): Vector3 {
@@ -299,9 +169,18 @@ export class RigidMesh extends Mesh {
     this.rig.update()
     const position = this.geometry.getAttribute('position')
     const bones = this.geometry.getAttribute('rigBone')
+    let last = -1,
+      visible = true
     for (let vertex = 0; vertex < position.count; vertex++) {
-      if (bones && !this.rig.isVisible(bones.getX(vertex))) continue
-      box.expandByPoint(this.getVertexPosition(vertex, _vertex).applyMatrix4(this.matrixWorld))
+      const bone = bones ? bones.getX(vertex) : 0
+      if (bone !== last) {
+        last = bone
+        visible = !bones || this.rig.isVisible(bone)
+        if (visible) this.rig.boneMatrix(bone, _matrix)
+      }
+      if (!visible) continue
+      super.getVertexPosition(vertex, _vertex)
+      box.expandByPoint(_vertex.applyMatrix4(_matrix).applyMatrix4(this.matrixWorld))
     }
     return box
   }
@@ -312,11 +191,24 @@ export class RigidMesh extends Mesh {
    * bind-pose AABBs before testing triangles.
    */
   override raycast(raycaster: Raycaster, intersects: Intersection[]) {
+    this.traceFaces(raycaster.ray, raycaster.near, raycaster.far, intersects)
+  }
+
+  /** No hit objects, normals, UVs, sorting or GPU readback for pointer motion. */
+  traceFaces(
+    ray: Ray,
+    near: number,
+    far: number,
+    intersects?: Intersection[],
+    result?: { distance: number; texel?: Vector2 }
+  ): number | null {
+    let best: number | null = null
+    let triangle = -1
     this.rig.update()
     const geometry = this.geometry
     const position = geometry.getAttribute('position')
     const rayIndex = this.rayIndex
-    if (!position || !this.material || !rayIndex) return
+    if (!position || !this.material || !rayIndex) return null
     const indexAttr = geometry.getIndex()
     const uvAttr = geometry.getAttribute('uv')
     const posArr = position.array
@@ -325,10 +217,7 @@ export class RigidMesh extends Mesh {
     const material = this.material
     const isMultiMaterial = Array.isArray(material)
     const groups = geometry.groups
-    const singleSide = isMultiMaterial ? DoubleSide : material.side
-    const ray = raycaster.ray
-    const near = raycaster.near
-    const far = raycaster.far
+    const singleSide = isMultiMaterial || !intersects ? DoubleSide : material.side
     const { boneCount, boneStart, boneElements, faceTriangleStart } = rayIndex
     const { elements, faces } = rayIndex.compiled
     const bounds = elements.bounds
@@ -346,21 +235,39 @@ export class RigidMesh extends Mesh {
       _boneInverse.copy(_boneWorld).invert()
       _localRay.copy(ray).applyMatrix4(_boneInverse)
 
+      // Slab intersection. Preselect near/far lanes once per bone. For
+      // parallel rays a boundary product can be NaN, so only tighten on
+      // an ordered comparison, leaving that side of the slab unbounded.
+      const ox = _localRay.origin.x,
+        oy = _localRay.origin.y,
+        oz = _localRay.origin.z
+      const ix = 1 / _localRay.direction.x,
+        iy = 1 / _localRay.direction.y,
+        iz = 1 / _localRay.direction.z
+      const nx = ix < 0 ? 3 : 0,
+        ny = iy < 0 ? 4 : 1,
+        nz = iz < 0 ? 5 : 2
+      const sx = ix < 0 ? BOX_SLACK : -BOX_SLACK
+      const sy = iy < 0 ? BOX_SLACK : -BOX_SLACK
+      const sz = iz < 0 ? BOX_SLACK : -BOX_SLACK
       for (let slot = start; slot < end; slot++) {
-        const element = boneElements[slot]!
+        const element = boneElements ? boneElements[slot]! : slot
         const at = element * 6
-        // Bounds are float64 of the float32 positions: slack keeps edge hits.
-        _box.min.set(
-          bounds[at]! - BOX_SLACK,
-          bounds[at + 1]! - BOX_SLACK,
-          bounds[at + 2]! - BOX_SLACK
+        const x0 = (bounds[at + nx]! + sx - ox) * ix,
+          x1 = (bounds[at + 3 - nx]! - sx - ox) * ix
+        if (x1 < 0) continue
+        let enter = x0 > 0 ? x0 : 0,
+          exit = x1 < Infinity ? x1 : Infinity
+        const y0 = (bounds[at + ny]! + sy - oy) * iy,
+          y1 = (bounds[at + 5 - ny]! - sy - oy) * iy
+        if (y0 > exit || y1 < enter) continue
+        if (y0 > enter) enter = y0
+        if (y1 < exit) exit = y1
+        if (
+          (bounds[at + nz]! + sz - oz) * iz > exit ||
+          (bounds[at + 7 - nz]! - sz - oz) * iz < enter
         )
-        _box.max.set(
-          bounds[at + 3]! + BOX_SLACK,
-          bounds[at + 4]! + BOX_SLACK,
-          bounds[at + 5]! + BOX_SLACK
-        )
-        if (!_localRay.intersectsBox(_box)) continue
+          continue
         const firstFace = elements.firstFace[element]!
         const lastFace = firstFace + elements.faceCount[element]!
         for (let face = firstFace; face < lastFace; face++) {
@@ -370,7 +277,7 @@ export class RigidMesh extends Mesh {
             const baseVertex = faceIndex * 3
             let matIndex = 0
             let side = singleSide
-            if (isMultiMaterial) {
+            if (isMultiMaterial && intersects) {
               let found = false
               for (let g = 0; g < groups.length; g++) {
                 const group = groups[g]!
@@ -411,6 +318,34 @@ export class RigidMesh extends Mesh {
             const distance = ray.origin.distanceTo(_hitWorld)
             if (distance < near || distance > far) continue
 
+            if (!intersects) {
+              // Equal-depth fragments resolve to the later triangle (LEQUAL).
+              if (distance < far || faceIndex > triangle) {
+                best = face
+                far = distance
+                triangle = faceIndex
+                if (result) {
+                  result.distance = distance
+                  if (result.texel) {
+                    const uv = rayIndex.compiled.uvs
+                    _uvA.fromArray(uv, a * 2)
+                    _uvB.fromArray(uv, b * 2)
+                    _uvC.fromArray(uv, c * 2)
+                    Triangle.getInterpolation(
+                      _hitLocal,
+                      _vA,
+                      _vB,
+                      _vC,
+                      _uvA,
+                      _uvB,
+                      _uvC,
+                      result.texel
+                    )
+                  }
+                }
+              }
+              continue
+            }
             const normal = new Vector3()
             // Three reports face normals in the mesh's local (here: posed) space;
             // a mirroring bone matrix reverses the winding.
@@ -449,6 +384,7 @@ export class RigidMesh extends Mesh {
         }
       }
     }
+    return best
   }
 
   /** Bring the rig to the current bones, for callers measuring posed bounds. */

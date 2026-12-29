@@ -62,19 +62,24 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       previousWorldPosition,
       localVelocity,
       worldVelocity,
-      inheritedVelocity
+      inheritedVelocity,
+      inheritedLocalVelocity,
+      randomValues
     } = host.arena.columns
     if (host.options.onProfile) host.profileSpawnParticles++
     particle.id = host.particleSerial++
     particle.bornAt = host.elapsedTimeSeconds
     const random = particle.random.reset(Math.floor(host.random.next() * 0xffffffff))
-    particle.inheritedLocalVelocity.set(0, 0, 0)
+    const slot = particle.slot
+    inheritedLocalVelocity[slot * 3] = 0
+    inheritedLocalVelocity[slot * 3 + 1] = 0
+    inheritedLocalVelocity[slot * 3 + 2] = 0
     particle.age = 0
     particle.lifetime = 1
-    particle.randomValues[0] = random.next()
-    particle.randomValues[1] = random.next()
-    particle.randomValues[2] = random.next()
-    particle.randomValues[3] = random.next()
+    randomValues[slot * 4 + 0] = random.next()
+    randomValues[slot * 4 + 1] = random.next()
+    randomValues[slot * 4 + 2] = random.next()
+    randomValues[slot * 4 + 3] = random.next()
     if (sharedParticleVariables) {
       particle.variables = Object.create(sharedParticleVariables) as Record<string, MolangValue>
     } else if (host.needsEmitterSnapshot || host.config.particleCreationEvents.length > 0) {
@@ -97,12 +102,7 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     particle.uvHeight = 1
     particle.uvReady = false
     particle.uvFrame = -1
-    particle.particlePositionVariable[0] = 0
-    particle.particlePositionVariable[1] = 0
-    particle.particlePositionVariable[2] = 0
-    particle.particleDirectionVariable[0] = 0
-    particle.particleDirectionVariable[1] = 0
-    particle.particleDirectionVariable[2] = 0
+    // Motion variables are written in full on entry to the particle context.
     if (
       host.needsParticlePosition ||
       host.config.particleCreationExpressions.length > 0 ||

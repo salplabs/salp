@@ -1,5 +1,5 @@
 /**
- * Every text of a graph once, as a small number. Comparing two labels or names compares numbers,
+ * Every distinct string once, as a small number. Comparing two labels or names compares numbers,
  * and whatever is known about a name lives in an array instead of a map.
  */
 export class Strings {
@@ -28,4 +28,15 @@ export class Strings {
   text(id: number): string {
     return this.texts[id]!
   }
+}
+
+type Column = Int32Array<ArrayBuffer> | Float32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>
+
+/** A copy of a column with room for `size` entries. Doubles, so that growing is rare. */
+export function grown<T extends Column>(column: T, size: number, fill = 0): T {
+  const length = Math.max(size, column.length * 2)
+  const next = new (column.constructor as new (length: number) => T)(length)
+  next.set(column)
+  if (fill) next.fill(fill, column.length)
+  return next
 }

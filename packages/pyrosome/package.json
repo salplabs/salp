@@ -1,0 +1,35 @@
+{
+  "name": "@salpland/pyrosome",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pyrosome, Salp’s WebGPU and WebGL2 renderer",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./billboards": "./src/billboards.ts",
+    "./entity": "./src/entity.ts",
+    "./gl": "./src/gl.ts",
+    "./material": "./src/material.ts",
+    "./orbit": "./src/orbit.ts",
+    "./blockUv": "./src/blockUv.ts",
+    "./worldGl": "./src/worldGl.ts",
+    "./world": "./src/world.ts",
+    "./tiles": "./src/tiles.ts",
+    "./pose": "./src/pose.ts",
+    "./gpu": "./src/gpu.ts"
+  },
+  "scripts": {
+    "size": "vp test --config ../../vite.config.ts --run bench/size.test.mjs --reporter=verbose --silent=false",
+    "bench:browser": "node bench/browser.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vp test --config ../../vite.config.ts --run"
+  },
+  "dependencies": {
+    "@salpland/gpu": "workspace:*"
+  },
+  "devDependencies": {
+    "@salpland/pegea": "workspace:*",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

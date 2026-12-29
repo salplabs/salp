@@ -4,14 +4,15 @@ Shows a behavior entity as a graph: its components, component groups and events 
 
 ## The parts
 
-| Where                            | What it does                                                                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `packages/catena`                | Draws the graph and handles the pointer. Knows nothing about Minecraft                             |
-| `packages/editor-flow`           | `Tape` reads the JSON, `FlowDocument` turns it into cards, `FlowActions` turns gestures into edits |
-| `flowPane.ts`                    | One open editor. Every command, menu and list ends up here                                         |
-| `flowPalettes.ts`, `flowMenu.ts` | What the lists and menus offer                                                                     |
-| `flowCatalogs.ts`                | What the language server knows                                                                     |
-| `solid/features/flow/`           | What floats over the canvas: the list, a value, a form                                             |
+| Where                            | What it does                                                                |
+| -------------------------------- | --------------------------------------------------------------------------- |
+| `packages/catena`                | Draws the graph and handles the pointer. Knows nothing about Minecraft      |
+| `packages/json-source`           | `Tape` incrementally reads JSON for both Flow and live previews             |
+| `packages/editor-flow`           | `FlowDocument` turns it into cards, `FlowActions` turns gestures into edits |
+| `flowPane.ts`                    | One open editor. Every command, menu and list ends up here                  |
+| `flowPalettes.ts`, `flowMenu.ts` | What the lists and menus offer                                              |
+| `flowCatalogs.ts`                | What the language server knows                                              |
+| `solid/features/flow/`           | What floats over the canvas: the list, a value, a form                      |
 
 Solid doesn't take part in moving, zooming or typing. The pane has a `Cell` for each thing that floats over the canvas, and components only run when one of those changes.
 

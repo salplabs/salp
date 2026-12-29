@@ -28,6 +28,35 @@ describe('ParticleArena', () => {
     expect(third.activeIndex).toBe(0)
   })
 
+  it('keeps disjoint aligned columns on a single allocation through odd growth', () => {
+    const arena = new ParticleArena(5, 3)
+    const a = arena.acquire()!
+    a.color.set(0.5, 0.25, 1, 1)
+    a.worldQuaternion.set(1, 2, 3, 4)
+    a.uvFrame = 42
+    a.uvReady = true
+    a.previousPlaneValue = 17
+    const color = a.color,
+      rotation = a.worldQuaternion
+    const initial = arena.columns.age.buffer
+    for (let i = 1; i < 5; i++) arena.acquire()
+    const { columns } = arena
+    expect(columns.age.buffer).not.toBe(initial)
+    expect(columns.age.buffer.byteLength).toBe(5 * 362)
+    let end = 0
+    for (const column of Object.values(columns) as ArrayBufferView[]) {
+      expect(column.buffer).toBe(columns.age.buffer)
+      expect(column.byteOffset).toBe(end)
+      end += column.byteLength
+    }
+    expect(end).toBe(columns.age.buffer.byteLength)
+    expect(color.toArray()).toEqual([0.5, 0.25, 1, 1])
+    expect(rotation.toArray()).toEqual([1, 2, 3, 4])
+    expect(a.uvFrame).toBe(42)
+    expect(a.uvReady).toBe(true)
+    expect(a.previousPlaneValue).toBe(17)
+  })
+
   it('gives every slot its own spawn rotation', () => {
     const arena = new ParticleArena(4, 2)
     const first = arena.acquire()!

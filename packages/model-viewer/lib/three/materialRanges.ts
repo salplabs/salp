@@ -57,7 +57,7 @@ export class MaterialRanges<Material> {
   private starts = new Uint32Array(1)
 
   constructor(
-    private readonly compiled: CompiledBedrockGeometry,
+    public compiled: CompiledBedrockGeometry,
     private readonly resolve: (face: number) => RangeBinding<Material>,
     /** The host binds by face direction too (block face materials). */
     private readonly byDirection = false

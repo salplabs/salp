@@ -22,10 +22,9 @@ Produces separate `core`, `three`, and `editor` ES modules.
   (+X east, +Y up, +Z south, 16 units per block) and top-left-origin logical
   texel UVs.
 - `@salpland/model-viewer/three` — `BedrockModelInstance`, material-bucketed
-  meshes skinned rigidly through `RigTextures` (one bone per vertex; per-bone
-  visibility in a state texture), picking metadata, and `updateGeometry` dirty hints. It accepts
+  meshes posed through `RigPose` (one bone per vertex and one visibility byte per bone), picking metadata, and `updateGeometry` dirty hints. It accepts
   either raw geometry or a structured-cloned `CompiledBedrockGeometry` directly.
-- `@salpland/model-viewer/editor` — `ModelEditorViewport`, the IDE canvas runtime.
+- `@salpland/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
 
 ## Breaking migration
 

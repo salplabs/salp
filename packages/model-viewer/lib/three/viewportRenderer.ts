@@ -1,115 +1,367 @@
-/**
- * A viewport's renderer. Browsers keep only a few WebGL contexts alive (about
- * 16) and drop the oldest past that, so viewports share one renderer per
- * window: each renders into the shared offscreen canvas at its own size and
- * copies the frame onto its visible canvas. A canvas that already holds a
- * WebGL context (or a host without 2D canvases) renders on its own instead.
- */
-import { Camera, Object3D, Vector2, WebGLRenderer } from 'three'
+import {
+  Color,
+  Matrix4,
+  type Camera,
+  type Scene,
+  type Line,
+  type Mesh,
+  type LineDashedMaterial,
+  type Object3D,
+  type InstancedMesh,
+  type BufferAttribute
+} from 'three'
+import { ParticleDrawList, type ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { BillboardSurface } from '@salpland/pyrosome/billboards'
+import {
+  openEntity,
+  type EntityPass,
+  type EntityMesh,
+  type EntityImage
+} from '@salpland/pyrosome/entity'
+import { EntityDrawList } from './entityDrawList'
+import { RigidMesh } from './rig'
 
-type Shared = { renderer: WebGLRenderer; users: number }
-const shared = new Map<string, Shared>()
-
-function acquire(antialias: boolean): WebGLRenderer {
-  const key = antialias ? 'aa' : 'plain'
-  let entry = shared.get(key)
-  if (!entry) {
-    entry = {
-      renderer: new WebGLRenderer({
-        canvas: document.createElement('canvas'),
-        antialias,
-        alpha: true,
-        powerPreference: 'high-performance'
-      }),
-      users: 0
+type Helper = Line | Mesh
+const byOrder = (a: Helper, b: Helper) => a.renderOrder - b.renderOrder
+const color = new Color()
+const pose = new Matrix4()
+function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
+  const { geometry } = object
+  const material = object.material as LineDashedMaterial
+  const positions = geometry.getAttribute('position') as BufferAttribute,
+    colors = geometry.getAttribute('color'),
+    distances = geometry.getAttribute('lineDistance')
+  const instanceColors =
+    colors && 'isInstancedBufferAttribute' in colors
+      ? (colors as import('three').InstancedBufferAttribute)
+      : undefined
+  const index = geometry.index
+  const line = 'isLine' in object && object.isLine
+  const strip = line && !('isLineSegments' in object)
+  const n = index?.count ?? positions.count
+  const count = strip ? (n - 1) * 2 : n
+  const vertices = new Float32Array(count * 5)
+  const bytes = new Uint8Array(vertices.buffer)
+  const rig = object instanceof RigidMesh ? object.rig : undefined
+  const bones = geometry.getAttribute('rigBone')
+  let version = -1,
+    skin: number | undefined,
+    state: number | undefined,
+    r = -1,
+    g = -1,
+    b = -1,
+    opacity = -1
+  function update() {
+    if (
+      version === positions.version &&
+      skin === rig?.version &&
+      state === rig?.stateVersion &&
+      r === material.color.r &&
+      g === material.color.g &&
+      b === material.color.b &&
+      opacity === material.opacity
+    )
+      return false
+    version = positions.version
+    skin = rig?.version
+    state = rig?.stateVersion
+    r = material.color.r
+    g = material.color.g
+    b = material.color.b
+    opacity = material.opacity
+    let last = -1,
+      visible = true
+    const m = pose.elements
+    for (let i = 0; i < count; i++) {
+      const at = strip ? (i + 1) >> 1 : i
+      const j = index ? index.getX(at) : at,
+        k = i * 5
+      const x = positions.getX(j),
+        y = positions.getY(j),
+        z = positions.getZ(j)
+      if (rig) {
+        const bone = bones.getX(j)
+        if (last !== bone) {
+          last = bone
+          visible = rig.isVisible(bone)
+          rig.boneMatrix(bone, pose)
+        }
+        vertices[k] = m[0] * x + m[4] * y + m[8] * z + m[12]
+        vertices[k + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]
+        vertices[k + 2] = m[2] * x + m[6] * y + m[10] * z + m[14]
+      } else {
+        vertices[k] = x
+        vertices[k + 1] = y
+        vertices[k + 2] = z
+      }
+      vertices[k + 3] = distances ? distances.getX(j) / (material.dashSize + material.gapSize) : -1
+      if (colors && !instanceColors) color.fromBufferAttribute(colors, j).multiply(material.color)
+      else color.copy(material.color)
+      color.convertLinearToSRGB()
+      bytes[k * 4 + 16] = Math.round(255 * color.r)
+      bytes[k * 4 + 17] = Math.round(255 * color.g)
+      bytes[k * 4 + 18] = Math.round(255 * color.b)
+      bytes[k * 4 + 19] = visible ? Math.round(255 * opacity) : 0
     }
-    shared.set(key, entry)
+    return true
   }
-  entry.users++
-  return entry.renderer
-}
-
-function release(renderer: WebGLRenderer) {
-  for (const [key, entry] of shared)
-    if (entry.renderer === renderer && --entry.users <= 0) {
-      shared.delete(key)
-      entry.renderer.dispose()
-      // The offscreen canvas is ours alone; give its context back at once.
-      entry.renderer.forceContextLoss()
+  update()
+  const instanced = 'isInstancedMesh' in object ? (object as InstancedMesh) : undefined
+  const matrices = instanced?.instanceMatrix
+  const payload =
+    instanceColors && matrices
+      ? new Float32Array(matrices.array.length)
+      : (matrices?.array as Float32Array<ArrayBuffer> | undefined)
+  let uploaded = -1,
+    painted = -1
+  const draw = surface.primitive({
+    vertices,
+    triangles: !line,
+    depth: material.depthTest,
+    instances: payload
+  })
+  const matrix = new Float32Array(16)
+  return {
+    object,
+    geometry,
+    material,
+    draw,
+    render(clip: Matrix4) {
+      if (update()) draw.update()
+      clip.toArray(matrix)
+      if (rig && material.depthTest)
+        for (let i = 2; i < 16; i += 4) matrix[i] = matrix[i]! - 0.0002 * matrix[i + 1]!
+      const dirty =
+        matrices && (uploaded !== matrices.version || painted !== (instanceColors?.version ?? -1))
+      if (dirty && instanced && payload) {
+        uploaded = matrices.version
+        painted = instanceColors?.version ?? -1
+        if (instanceColors) {
+          // Borrow the unused last row of each affine matrix for instance RGBA.
+          for (let i = 0; i < instanced.count; i++) {
+            const start = i * 16
+            for (let k = 0; k < 16; k++) payload[start + k] = matrices.array[start + k]!
+            color.fromBufferAttribute(instanceColors, i).convertLinearToSRGB()
+            payload[start + 3] = color.r
+            payload[start + 7] = color.g
+            payload[start + 11] = color.b
+            payload[start + 15] = -1 - (instanceColors.itemSize === 4 ? instanceColors.getW(i) : 1)
+          }
+        }
+      }
+      draw.draw(matrix, instanced?.count, geometry.drawRange.count, dirty)
+      return line ? 0 : (Math.min(count, geometry.drawRange.count) / 3) * (instanced?.count ?? 1)
     }
+  }
 }
 
+// A fallback canvas per antialias mode keeps many simultaneous editors below
+// the browser context limit. Each viewer owns its buffers and shader state.
+const shared: ({ canvas: HTMLCanvasElement; users: number } | undefined)[] = []
 export class ViewportRenderer {
-  /** The WebGL renderer drawing: shared, or the canvas's own. */
-  readonly gl: WebGLRenderer
-  private readonly copy: CanvasRenderingContext2D | null
-  private width = 1
-  private height = 1
-  private pixelRatio = 1
+  private readonly models = new EntityDrawList(true)
+  private readonly sprites = new ParticleDrawList()
+  private readonly secondary = new ParticleDrawList()
+  private readonly vp = new Matrix4()
+  private readonly guides = new GuideList()
+  private readonly matrix = new Float32Array(16)
+  private readonly meshes: EntityMesh[] = []
+  private readonly images: EntityImage[] = []
+  private readonly versions = new WeakMap<EntityImage, number>()
+  private first?: ParticleRuntime
+  private second?: ParticleRuntime
   private disposed = false
-
+  private ratio = 1
+  private pass?: EntityPass
+  private copy?: CanvasRenderingContext2D
+  private source?: HTMLCanvasElement
+  readonly ready: Promise<void>
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    options: { antialias: boolean; alpha: boolean; share: boolean }
+    private readonly options: { antialias: boolean; share: boolean; lost?: () => void }
   ) {
-    const copy = options.share ? canvas.getContext('2d') : null
-    this.copy = copy
-    this.gl = copy
-      ? acquire(options.antialias)
-      : new WebGLRenderer({
-          canvas,
-          antialias: options.antialias,
-          alpha: options.alpha,
-          powerPreference: 'high-performance'
+    this.ready = this.open()
+  }
+  private async open() {
+    const pass = await openEntity(
+      this.canvas,
+      true,
+      () => {
+        if (!this.disposed) this.options.lost?.()
+      },
+      this.options.antialias,
+      true,
+      () => {
+        if (this.disposed || !this.options.share) return this.canvas
+        const copy = this.canvas.getContext('2d')
+        if (!copy) return this.canvas
+        this.copy = copy
+        const slot = (shared[+this.options.antialias] ??= {
+          canvas: document.createElement('canvas'),
+          users: 0
         })
+        slot.users++
+        return (this.source = slot.canvas)
+      }
+    )
+    if (this.disposed) pass.dispose()
+    else this.pass = pass
   }
-
   setPixelRatio(ratio: number) {
-    this.pixelRatio = ratio
-    if (!this.copy) this.gl.setPixelRatio(ratio)
+    this.ratio = ratio
   }
-
   setSize(width: number, height: number) {
-    this.width = Math.max(1, width)
-    this.height = Math.max(1, height)
-    if (!this.copy) return this.gl.setSize(this.width, this.height, true)
-    this.canvas.width = Math.floor(this.width * this.pixelRatio)
-    this.canvas.height = Math.floor(this.height * this.pixelRatio)
-    this.canvas.style.width = `${this.width}px`
-    this.canvas.style.height = `${this.height}px`
+    const w = Math.max(1, Math.floor(width * this.ratio)),
+      h = Math.max(1, Math.floor(height * this.ratio))
+    if (this.canvas.width !== w) this.canvas.width = w
+    if (this.canvas.height !== h) this.canvas.height = h
+    this.canvas.style.width = width + 'px'
+    this.canvas.style.height = height + 'px'
   }
-
-  render(scene: Object3D, camera: Camera) {
-    if (this.disposed) return
-    const gl = this.gl
-    if (!this.copy) return gl.render(scene, camera)
-    // The shared buffer only grows, so viewports of different sizes drawing in
-    // turn never reallocate it; each draws into its bottom-left corner.
-    if (gl.getPixelRatio() !== 1) gl.setPixelRatio(1)
-    const width = this.canvas.width
-    const height = this.canvas.height
-    const size = gl.getSize(SIZE)
-    if (size.x < width || size.y < height)
-      gl.setSize(Math.max(size.x, width), Math.max(size.y, height), false)
-    const buffer = gl.getSize(SIZE)
-    gl.setRenderTarget(null)
-    gl.setViewport(0, 0, width, height)
-    gl.setScissor(0, 0, width, height)
-    gl.setScissorTest(true)
-    gl.render(scene, camera)
-    gl.setScissorTest(false)
-    // Copy within the same task, before the drawing buffer is presented and cleared.
-    this.copy.globalCompositeOperation = 'copy'
-    this.copy.drawImage(gl.domElement, 0, buffer.y - height, width, height, 0, 0, width, height)
+  private readonly after = (surface: BillboardSurface) => {
+    if (this.first) this.sprites.render(surface, this.first, this.matrix)
+    else this.sprites.dispose()
+    if (this.second) this.secondary.render(surface, this.second, this.matrix)
+    else this.secondary.dispose()
+    if (this.guides.calls) surface.begin()
+    this.guides.draw(surface, this.vp)
+    if (this.guides.calls) surface.end()
   }
-
+  render(scene: Scene, camera: Camera, first?: ParticleRuntime, second?: ParticleRuntime) {
+    const pass = this.pass
+    if (!pass || this.disposed) return
+    if (this.source) {
+      if (this.source.width !== this.canvas.width) this.source.width = this.canvas.width
+      if (this.source.height !== this.canvas.height) this.source.height = this.canvas.height
+    }
+    this.first = first
+    this.second = second === first ? undefined : second
+    camera.updateMatrixWorld()
+    this.vp
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      .toArray(this.matrix)
+    this.guides.collect(scene)
+    const draws = this.models.collect(scene, camera)
+    let replaced = false,
+      meshCount = 0,
+      imageCount = 0
+    for (const draw of draws) {
+      if (this.meshes[meshCount - 1] !== draw.mesh) {
+        if (this.meshes[meshCount] !== draw.mesh) replaced = true
+        this.meshes[meshCount++] = draw.mesh
+      }
+      for (let i = 0; i < draw.images.length; i++) {
+        const image = draw.images[i]!
+        if (this.images[imageCount - 1] !== image) {
+          if (this.images[imageCount] !== image) replaced = true
+          this.images[imageCount++] = image
+        }
+        const version = draw.textures[i]!.version
+        if (this.versions.get(image) !== version) {
+          if (!replaced) pass.repaint?.(image)
+          this.versions.set(image, version)
+        }
+      }
+    }
+    if (
+      (replaced || meshCount !== this.meshes.length || imageCount !== this.images.length) &&
+      this.meshes.length
+    )
+      pass.releaseModels()
+    this.meshes.length = meshCount
+    this.images.length = imageCount
+    pass.draw(draws, undefined, undefined, this.after)
+    for (const mesh of this.meshes)
+      if (mesh.edits)
+        for (const stream of mesh.edits) (stream as BufferAttribute).clearUpdateRanges()
+    if (this.source && this.copy) {
+      this.copy.globalCompositeOperation = 'copy'
+      this.copy.drawImage(this.source, 0, 0)
+    }
+  }
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    if (this.copy) release(this.gl)
-    // An own renderer keeps its context: forcing its loss poisons the canvas for remounts.
-    else this.gl.dispose()
+    this.sprites.dispose()
+    this.secondary.dispose()
+    this.guides.dispose()
+    this.pass?.dispose()
+    if (this.source) {
+      const key = +this.options.antialias
+      if (!--shared[key]!.users) {
+        shared[key] = undefined
+        this.source.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+      }
+    }
   }
 }
+let frameId = 0
 
-const SIZE = new Vector2()
+export class GuideList {
+  triangles = 0
+  get calls() {
+    return this.count
+  }
+  private readonly clip = new Matrix4()
+  private readonly helpers: Helper[] = []
+  private readonly sorted: Helper[] = []
+  private readonly entries: ReturnType<typeof prepare>[] = []
+  private count = 0
+  private changed = false
+  private readonly visit = (obj: Object3D) => {
+    if (obj instanceof RigidMesh) {
+      obj.rig.update(this.frame)
+      if (obj.isMesh) return
+    }
+    if (!('isLine' in obj || 'isMesh' in obj)) return
+    const helper = obj as Helper
+    if (
+      Array.isArray(helper.material) ||
+      !helper.material.visible ||
+      !helper.material.opacity ||
+      !('color' in helper.material) ||
+      !helper.geometry.getAttribute('position')?.count
+    )
+      return
+    if (this.helpers[this.count] !== helper) this.changed = true
+    this.helpers[this.count++] = helper
+  }
+  private frame = 0
+  collect(scene: Object3D) {
+    this.count = 0
+    this.changed = false
+    this.frame = ++frameId
+    scene.traverseVisible(this.visit)
+    if (this.count !== this.helpers.length) {
+      this.helpers.length = this.count
+      this.changed = true
+    }
+  }
+  draw(surface: Pick<BillboardSurface, 'primitive'>, vp: Matrix4) {
+    if (this.changed) {
+      this.sorted.length = this.count
+      for (let i = 0; i < this.count; i++) this.sorted[i] = this.helpers[i]!
+      this.sorted.sort(byOrder)
+    }
+    this.triangles = 0
+    for (let i = 0; i < this.count; i++) {
+      const obj = this.sorted[i]!
+      let entry = this.entries[i]
+      if (
+        entry?.object !== obj ||
+        entry.geometry !== obj.geometry ||
+        entry.material !== obj.material
+      ) {
+        entry?.draw.dispose()
+        this.entries[i] = entry = prepare(surface, obj)
+      }
+      this.triangles += entry.render(this.clip.multiplyMatrices(vp, obj.matrixWorld))
+    }
+
+    while (this.entries.length > this.count) this.entries.pop()!.draw.dispose()
+  }
+  dispose() {
+    for (const entry of this.entries) entry.draw.dispose()
+    this.entries.length = 0
+  }
+}

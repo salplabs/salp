@@ -10,29 +10,35 @@ import type { CompiledBedrockGeometry } from '../core/types'
  */
 export type ElementRayIndex = {
   /** The geometry whose element bounds and face rows the ray reads. */
-  compiled: Pick<CompiledBedrockGeometry, 'elements' | 'faces'>
+  compiled: Pick<CompiledBedrockGeometry, 'elements' | 'faces' | 'uvs'>
   boneCount: number
   /** CSR offsets per bone into `boneElements` (length `boneCount + 1`). */
   boneStart: Int32Array
-  /** Element ids grouped by bone, in authored order. */
-  boneElements: Int32Array
+  /** Only needed for external geometry supplied out of compiler order. */
+  boneElements: Int32Array | null
   /** Each face's first triangle in the current index buffer. */
   faceTriangleStart: Uint32Array
 }
 
 export function buildElementRayIndex(
-  compiled: Pick<CompiledBedrockGeometry, 'elements' | 'faces'>,
+  compiled: Pick<CompiledBedrockGeometry, 'elements' | 'faces' | 'uvs'>,
   boneCount: number,
   faceTriangleStart: Uint32Array
 ): ElementRayIndex {
   const { elements } = compiled
   const count = Math.max(1, boneCount)
   const boneStart = new Int32Array(count + 1)
+  let ordered = true,
+    previous = -1
   for (let element = 0; element < elements.count; element++) {
     const bone = elements.bone[element]!
+    if (bone < previous || bone >= count) ordered = false
+    previous = bone
     if (bone < count) boneStart[bone + 1]!++
   }
   for (let bone = 0; bone < count; bone++) boneStart[bone + 1]! += boneStart[bone]!
+  if (ordered)
+    return { compiled, boneCount: count, boneStart, boneElements: null, faceTriangleStart }
   const cursor = boneStart.slice(0, count)
   const boneElements = new Int32Array(boneStart[count]!)
   for (let element = 0; element < elements.count; element++) {

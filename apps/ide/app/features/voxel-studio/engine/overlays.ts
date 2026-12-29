@@ -314,19 +314,10 @@ export function createOverlays(renderer: VoxelRenderer) {
   /** Face handle within `radius` pixels of the pointer. */
   function handleAt(clientX: number, clientY: number, radius = 14): SelectionHandle | null {
     if (!selectionBox || !showHandles || !selection.visible) return null
-    let best: SelectionHandle | null = null
-    let bestDistance = radius
-    for (const handle of handles) {
-      const point = { x: handle.position.x, y: handle.position.y, z: handle.position.z }
-      const screen = renderer.project(point)
-      if (!screen) continue
-      const distance = Math.hypot(screen.x - clientX, screen.y - clientY)
-      if (distance < bestDistance) {
-        bestDistance = distance
-        best = { face: handle.userData.face as Face, point }
-      }
-    }
-    return best
+    const handle = renderer.nearestHandle(handles, clientX, clientY, radius)
+    if (!handle) return null
+    const { x, y, z } = handle.position
+    return { face: handle.userData.face as Face, point: { x, y, z } }
   }
 
   // --- Ghost preview ------------------------------------------------------

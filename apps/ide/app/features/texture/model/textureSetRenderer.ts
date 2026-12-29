@@ -1,13 +1,6 @@
-import * as THREE from 'three'
+import { openMaterial, type MaterialPass, type Pixels } from '@salpland/pyrosome/material'
+import { orbit } from '@salpland/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salpland/particle-renderer/core'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-
-type TextureImageData = {
-  width: number
-  height: number
-  data: Uint8Array | Uint8ClampedArray
-}
-
 export type TextureUniform =
   | number
   | [number, number, number]
@@ -15,22 +8,13 @@ export type TextureUniform =
   | string
 
 type TextureLayer = {
-  imageData?: TextureImageData | null
+  imageData?: Pixels | null
   uniform?: TextureUniform | null
 }
 
-type TextureSetLayerName =
-  | 'color'
-  | 'color_unlit'
-  | 'normal'
-  | 'heightmap'
-  | 'metalness'
-  | 'emissive'
-  | 'roughness'
-  | 'mer'
-  | 'mers'
-
 export type TextureSetInput = {
+  /** All animated maps are matching vertical strips of square frames. */
+  frame?: number
   color?: TextureLayer | null
   color_unlit?: TextureLayer | null
   normal?: TextureLayer | null
@@ -43,6 +27,7 @@ export type TextureSetInput = {
 }
 
 type TextureSetRendererOptions = {
+  onError?: (error: unknown) => void
   maxSegments?: number
   maxPixelRatio?: number
   heightScale?: number
@@ -54,13 +39,11 @@ type TextureSetRendererOptions = {
 
 export type TextureSetRenderer = {
   update(input: TextureSetInput): void
+  setFrame(index: number): void
   setLighting(intensity: number): void
   resize(): void
   render(): void
   dispose(): void
-  readonly renderer: THREE.WebGLRenderer
-  readonly camera: THREE.PerspectiveCamera
-  readonly controls: OrbitControls
 }
 
 function clampByte(value: number): number {
@@ -118,418 +101,153 @@ export function displacementSegments(
   }
 }
 
-function imageTexture(image: TextureImageData, color = false): THREE.DataTexture {
-  const texture = new THREE.DataTexture(
-    image.data,
-    image.width,
-    image.height,
-    THREE.RGBAFormat,
-    THREE.UnsignedByteType
-  )
-  texture.needsUpdate = true
-  // TextureImageData follows the browser/ImageData convention: row zero is
-  // the top row. WebGL's texture upload origin is the bottom row, so let
-  // Three.js flip the source once at upload time. Keeping this in the shared
-  // texture constructor also keeps color, linked maps, uniforms, and animated
-  // frame crops in the same coordinate system.
-  texture.flipY = true
-  texture.magFilter = THREE.NearestFilter
-  texture.minFilter = THREE.LinearFilter
-  texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace
-  return texture
-}
-
-function layerSize(layer: TextureLayer | null): { width: number; height: number } {
-  return layer?.imageData
-    ? { width: layer.imageData.width, height: layer.imageData.height }
-    : { width: 1, height: 1 }
-}
-
-const vertexShader = /* glsl */ `
-  uniform sampler2D heightMap;
-  uniform float heightUniform;
-  uniform float hasHeightMap;
-  uniform vec2 heightTexel;
-  uniform float heightScale;
-  varying vec2 vUv;
-  varying vec3 vWorldPosition;
-  varying vec3 vSurfaceNormal;
-
-  float heightAt(vec2 sampleUv) {
-    return hasHeightMap > 0.5 ? texture2D(heightMap, clamp(sampleUv, 0.0, 1.0)).r : heightUniform;
-  }
-
-  void main() {
-    vUv = uv;
-    vec3 displaced = position;
-    float height = heightAt(uv);
-    displaced.z += (height - 0.5) * heightScale;
-    vec3 surfaceNormal = normal;
-    if (hasHeightMap > 0.5) {
-      float dx = heightAt(uv + vec2(heightTexel.x, 0.0)) - heightAt(uv - vec2(heightTexel.x, 0.0));
-      float dy = heightAt(uv + vec2(0.0, heightTexel.y)) - heightAt(uv - vec2(0.0, heightTexel.y));
-      surfaceNormal = normalize(vec3(-dx * heightScale, -dy * heightScale, 1.0));
-    }
-    vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
-    vWorldPosition = worldPosition.xyz;
-    vSurfaceNormal = normalize(normalMatrix * surfaceNormal);
-    gl_Position = projectionMatrix * viewMatrix * worldPosition;
-  }
-`
-
-const fragmentShader = /* glsl */ `
-  uniform sampler2D colorMap;
-  uniform sampler2D colorUnlitMap;
-  uniform sampler2D normalMap;
-  uniform sampler2D merMap;
-  uniform sampler2D mersMap;
-  uniform sampler2D metalnessMap;
-  uniform sampler2D emissiveMap;
-  uniform sampler2D roughnessMap;
-  uniform vec4 colorUniform;
-  uniform vec4 colorUnlitUniform;
-  uniform vec4 normalUniform;
-  uniform vec4 merUniform;
-  uniform vec4 mersUniform;
-  uniform vec4 metalnessUniform;
-  uniform vec4 emissiveUniform;
-  uniform vec4 roughnessUniform;
-  uniform float hasColorMap;
-  uniform float hasColorUnlitMap;
-  uniform float isUnlitColor;
-  uniform float hasNormalMap;
-  uniform float hasMerMap;
-  uniform float hasMersMap;
-  uniform float hasMerLayer;
-  uniform float hasMersLayer;
-  uniform float hasMetalnessMap;
-  uniform float hasEmissiveMap;
-  uniform float hasRoughnessMap;
-  uniform float lightIntensity;
-  varying vec2 vUv;
-  varying vec3 vWorldPosition;
-  varying vec3 vSurfaceNormal;
-
-  void main() {
-    vec4 base = hasColorMap > 0.5
-      ? texture2D(colorMap, vUv)
-      : hasColorUnlitMap > 0.5
-        ? texture2D(colorUnlitMap, vUv)
-        : isUnlitColor > 0.5
-          ? colorUnlitUniform
-          : colorUniform;
-    if (isUnlitColor > 0.5) {
-      gl_FragColor = vec4(base.rgb, base.a);
-      return;
-    }
-    vec3 normal = normalize(vSurfaceNormal);
-    if (hasNormalMap > 0.5) {
-      vec3 tangentNormal = texture2D(normalMap, vUv).xyz * 2.0 - 1.0;
-      normal = normalize(vec3(tangentNormal.xy, max(0.05, tangentNormal.z)));
-    } else if (normalUniform.a > 0.0) {
-      vec3 tangentNormal = normalUniform.xyz * 2.0 - 1.0;
-      normal = normalize(vec3(tangentNormal.xy, max(0.05, tangentNormal.z)));
-    }
-    vec4 packed = hasMersMap > 0.5 ? texture2D(mersMap, vUv) : hasMerMap > 0.5 ? texture2D(merMap, vUv) : hasMersLayer > 0.5 ? mersUniform : merUniform;
-    float metalness = hasMetalnessMap > 0.5 ? texture2D(metalnessMap, vUv).r : metalnessUniform.r;
-    float emissive = hasEmissiveMap > 0.5 ? texture2D(emissiveMap, vUv).r : emissiveUniform.r;
-    float roughness = hasRoughnessMap > 0.5 ? texture2D(roughnessMap, vUv).r : roughnessUniform.r;
-    float subsurface = 0.0;
-    if (hasMersLayer > 0.5 || hasMerLayer > 0.5) {
-      metalness = packed.r;
-      emissive = packed.g;
-      roughness = packed.b;
-      subsurface = hasMersLayer > 0.5 ? packed.a : 0.0;
-      // Bedrock treats metalness and subsurface as mutually exclusive in a
-      // MERS layer. Ties favor subsurface.
-      if (hasMersLayer > 0.5) {
-        if (subsurface >= metalness) metalness = 0.0;
-        else subsurface = 0.0;
-      }
-    }
-    vec3 lightDirection = normalize(vec3(-0.45, 0.65, 1.0));
-    vec3 fillDirection = normalize(vec3(0.65, -0.35, 0.75));
-    float diffuse = max(dot(normal, lightDirection), 0.0);
-    float fill = max(dot(normal, fillDirection), 0.0);
-    float sky = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
-    float wrap = max((dot(normal, lightDirection) + 0.45) / 1.45, 0.0);
-    vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
-    vec3 halfDirection = normalize(lightDirection + viewDirection);
-    float specular = pow(max(dot(normal, halfDirection), 0.0), mix(8.0, 128.0, 1.0 - roughness));
-    float intensity = max(0.05, lightIntensity);
-    // Keep very dark albedo readable in the editor without turning it into an
-    // emissive material. The floor is deliberately subtle and only affects
-    // the lowest linear-light values.
-    vec3 readableBase = max(base.rgb, vec3(0.006));
-    vec3 skyColor = mix(vec3(0.28, 0.32, 0.42), vec3(0.92, 0.96, 1.0), sky);
-    vec3 groundColor = vec3(0.34, 0.30, 0.27);
-    vec3 environmentColor = mix(groundColor, skyColor, sky);
-    float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 5.0);
-    float ambient = 0.72 + sky * 0.12 + fill * 0.18;
-    vec3 lit = readableBase * (ambient + diffuse * 0.62 + wrap * (0.18 + 0.12 * emissive + 0.2 * subsurface)) * intensity;
-    lit += environmentColor * specular * (0.16 + (1.0 - roughness) * 0.18 + metalness * 0.42 + fresnel * 0.12) * intensity;
-    lit += base.rgb * emissive * (0.42 + 0.2 * intensity);
-    gl_FragColor = vec4(lit, base.a);
-  }
-`
-
+// One row per sampled layer. Color and packed material alternatives share
+// slots, so a change of source does not require a different pipeline.
+const defaults: [number, number, number, number][] = [
+  [1, 1, 1, 1],
+  [0.5, 0.5, 1, 1],
+  [0.5, 0.5, 0.5, 1],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1],
+  [0, 0, 0, 1],
+  [1, 1, 1, 1]
+]
+const single = { singleChannel: true }
 export function createTextureSetRenderer(
   canvas: HTMLCanvasElement,
   options: TextureSetRendererOptions = {}
 ): TextureSetRenderer {
+  const params = new Float32Array(52)
+  const layers: (TextureLayer | null | undefined)[] = Array(7)
+  const uploaded: (Pixels | null)[] = Array(7).fill(null)
   const maxSegments = options.maxSegments ?? 128
-  const maxPixelRatio = options.maxPixelRatio ?? 2
-  const heightScale = options.heightScale ?? 0.16
-  const boxThickness = options.boxThickness ?? 0.04
-  let lightIntensity = Math.max(0.05, options.lightIntensity ?? 1.35)
-  const heightmapEnabled = options.heightmapEnabled ?? true
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    alpha: true,
-    antialias: true,
-    premultipliedAlpha: false
-  })
-  renderer.setClearColor(0x000000, 0)
-  renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio))
-  const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 100)
-  camera.position.set(0, 0, 2.8)
-  const controls = new OrbitControls(camera, canvas)
-  controls.enableDamping = true
-  controls.dampingFactor = 0.08
-  controls.target.set(0, 0, 0)
-
-  const textures = new Map<TextureSetLayerName, THREE.DataTexture>()
-  /** Bound for layers without an image; the shader reads their uniform instead. */
-  const blank = imageTexture({ width: 1, height: 1, data: new Uint8Array(4) })
-  let geometry: THREE.BoxGeometry | null = null
-  let material: THREE.ShaderMaterial | null = null
-  let edgeMaterial: THREE.MeshStandardMaterial | null = null
-  let mesh: THREE.Mesh | null = null
-  let disposed = false
-  let geometryKey = ''
-
-  const disposeTextures = () => {
-    for (const texture of textures.values()) texture.dispose()
-    textures.clear()
-    blank.dispose()
+  const maxRatio = options.maxPixelRatio ?? 2
+  params[15] = options.lightIntensity ?? 1.35
+  params[17] = options.boxThickness ?? 0.04
+  params[22] = options.heightScale ?? 0.16
+  let pass: MaterialPass | undefined,
+    disposed = false,
+    fitted = false,
+    frame = 0
+  let slot = -1,
+    uploadedSlot = -1
+  let cssWidth = canvas.width,
+    cssHeight = canvas.height
+  const controls = orbit(canvas, invalidate)
+  function invalidate() {
+    if (!frame && pass && fitted && !disposed) frame = requestAnimationFrame(render)
   }
-
-  /**
-   * The texture of a layer's image. Images are replaced, never edited in place,
-   * so the same pixels mean there is nothing to upload: painting one map of a
-   * set leaves the others alone.
-   */
-  const layerTexture = (
-    name: TextureSetLayerName,
-    layer: TextureLayer | null,
-    color = false
-  ): THREE.DataTexture => {
-    const image = layer?.imageData
-    const previous = textures.get(name)
-    if (image && previous?.image.width === image.width && previous.image.height === image.height) {
-      if (previous.image.data !== image.data) {
-        previous.image.data = image.data
-        previous.needsUpdate = true
-      }
-      return previous
-    }
-    previous?.dispose()
-    if (!image) {
-      textures.delete(name)
-      return blank
-    }
-    const texture = imageTexture(image, color)
-    textures.set(name, texture)
-    return texture
-  }
-
-  function update(nextInput: TextureSetInput): void {
+  function resize() {
     if (disposed) return
-    const getLayer = (name: TextureSetLayerName) => nextInput[name] ?? null
-    const colorLayer = getLayer('color')
-    const colorUnlitLayer = getLayer('color_unlit')
-    const baseColorLayer = colorLayer ?? colorUnlitLayer
-    const normalLayer = getLayer('normal')
-    const heightLayer = heightmapEnabled ? getLayer('heightmap') : null
-    const packedLayer = getLayer('mer')
-    const packedSubsurfaceLayer = getLayer('mers')
-    const dimensions = layerSize(
-      baseColorLayer?.imageData
-        ? baseColorLayer
-        : normalLayer?.imageData
-          ? normalLayer
-          : heightLayer
-    )
-    const aspect = dimensions.width / Math.max(1, dimensions.height)
-    const segments = displacementSegments(dimensions.width, dimensions.height, maxSegments)
-    const nextGeometryKey = `${aspect}:${segments.x}:${segments.y}`
-    const hadGeometry = Boolean(geometry)
-    if (!geometry || geometryKey !== nextGeometryKey) {
-      geometry?.dispose()
-      geometry = new THREE.BoxGeometry(aspect, 1, boxThickness, segments.x, segments.y, 1)
-      geometryKey = nextGeometryKey
-      if (mesh) mesh.geometry = geometry
-      if (hadGeometry) {
-        controls.update()
-      } else {
-        camera.position.z = Math.max(camera.position.z, aspect * 0.85 + 1.6)
-      }
-    }
-
-    const textureUniforms: Record<string, THREE.IUniform> = {
-      colorMap: { value: layerTexture('color', colorLayer, true) },
-      colorUnlitMap: { value: layerTexture('color_unlit', colorUnlitLayer, true) },
-      normalMap: { value: layerTexture('normal', normalLayer) },
-      heightMap: { value: layerTexture('heightmap', heightLayer) },
-      merMap: { value: layerTexture('mer', packedLayer) },
-      mersMap: { value: layerTexture('mers', packedSubsurfaceLayer) },
-      metalnessMap: { value: layerTexture('metalness', getLayer('metalness')) },
-      emissiveMap: { value: layerTexture('emissive', getLayer('emissive')) },
-      roughnessMap: { value: layerTexture('roughness', getLayer('roughness')) },
-      colorUniform: {
-        value: new THREE.Vector4(...decodeUniform(colorLayer?.uniform, [1, 1, 1, 1]))
-      },
-      colorUnlitUniform: {
-        value: new THREE.Vector4(...decodeUniform(colorUnlitLayer?.uniform, [1, 1, 1, 1]))
-      },
-      normalUniform: {
-        value: new THREE.Vector4(
-          ...decodeUniform(normalLayer?.uniform, [
-            0.5,
-            0.5,
-            1,
-            normalLayer?.uniform == null ? 0 : 1
-          ])
-        )
-      },
-      heightUniform: {
-        value: decodeUniform(heightLayer?.uniform, [0.5, 0.5, 0.5, 1], { singleChannel: true })[0]
-      },
-      heightTexel: {
-        value: new THREE.Vector2(
-          1 / Math.max(1, dimensions.width),
-          1 / Math.max(1, dimensions.height)
-        )
-      },
-      merUniform: {
-        value: new THREE.Vector4(...decodeUniform(packedLayer?.uniform, [0, 0, 1, 1]))
-      },
-      mersUniform: {
-        value: new THREE.Vector4(...decodeUniform(packedSubsurfaceLayer?.uniform, [0, 0, 1, 0]))
-      },
-      metalnessUniform: {
-        value: new THREE.Vector4(
-          ...decodeUniform(getLayer('metalness')?.uniform, [0, 0, 0, 1], { singleChannel: true })
-        )
-      },
-      emissiveUniform: {
-        value: new THREE.Vector4(
-          ...decodeUniform(getLayer('emissive')?.uniform, [0, 0, 0, 1], { singleChannel: true })
-        )
-      },
-      roughnessUniform: {
-        value: new THREE.Vector4(
-          ...decodeUniform(getLayer('roughness')?.uniform, [1, 1, 1, 1], { singleChannel: true })
-        )
-      },
-      hasColorMap: { value: colorLayer?.imageData ? 1 : 0 },
-      hasColorUnlitMap: { value: colorUnlitLayer?.imageData ? 1 : 0 },
-      isUnlitColor: { value: !colorLayer && colorUnlitLayer ? 1 : 0 },
-      hasNormalMap: { value: normalLayer?.imageData ? 1 : 0 },
-      hasHeightMap: { value: heightLayer?.imageData ? 1 : 0 },
-      hasMerMap: { value: packedLayer?.imageData ? 1 : 0 },
-      hasMersMap: { value: packedSubsurfaceLayer?.imageData ? 1 : 0 },
-      hasMerLayer: { value: packedLayer ? 1 : 0 },
-      hasMersLayer: { value: packedSubsurfaceLayer ? 1 : 0 },
-      hasMetalnessMap: { value: getLayer('metalness')?.imageData ? 1 : 0 },
-      hasEmissiveMap: { value: getLayer('emissive')?.imageData ? 1 : 0 },
-      hasRoughnessMap: { value: getLayer('roughness')?.imageData ? 1 : 0 },
-      heightScale: { value: heightScale },
-      lightIntensity: { value: lightIntensity }
-    }
-    if (!material || !mesh || !edgeMaterial) {
-      material = new THREE.ShaderMaterial({
-        vertexShader,
-        fragmentShader,
-        uniforms: textureUniforms,
-        transparent: true,
-        side: THREE.DoubleSide
-      })
-      edgeMaterial = new THREE.MeshStandardMaterial({
-        color: 0x8a8a8a,
-        roughness: 0.9,
-        metalness: 0.02
-      })
-      mesh = new THREE.Mesh(geometry, [
-        edgeMaterial,
-        edgeMaterial,
-        edgeMaterial,
-        edgeMaterial,
-        material,
-        edgeMaterial
-      ])
-      scene.add(mesh)
-      scene.add(new THREE.HemisphereLight(0xffffff, 0x505050, 2.2))
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.9)
-      keyLight.position.set(-2, 3, 4)
-      scene.add(keyLight)
-      const fillLight = new THREE.DirectionalLight(0xbfd7ff, 0.7)
-      fillLight.position.set(2, 0.5, 2)
-      scene.add(fillLight)
-    } else {
-      for (const [name, uniform] of Object.entries(textureUniforms)) {
-        const current = material.uniforms[name]
-        if (current?.value instanceof THREE.Vector4 && uniform.value instanceof THREE.Vector4)
-          current.value.copy(uniform.value)
-        else if (current?.value instanceof THREE.Vector2 && uniform.value instanceof THREE.Vector2)
-          current.value.copy(uniform.value)
-        else if (current) current.value = uniform.value
-        else material.uniforms[name] = uniform
-      }
+    cssWidth = canvas.clientWidth || cssWidth
+    cssHeight = canvas.clientHeight || cssHeight
+    const ratio = Math.min(window.devicePixelRatio || 1, maxRatio)
+    const w = Math.max(1, Math.floor(cssWidth * ratio)),
+      h = Math.max(1, Math.floor(cssHeight * ratio))
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
+      invalidate()
     }
   }
-
-  function resize(): void {
+  function update(input: TextureSetInput) {
     if (disposed) return
-    const width = Math.max(1, canvas.clientWidth || canvas.width || 1)
-    const height = Math.max(1, canvas.clientHeight || canvas.height || 1)
-    renderer.setSize(width, height, false)
-    camera.aspect = width / height
-    camera.updateProjectionMatrix()
+    slot = input.frame ?? -1
+    layers[0] = input.color ?? input.color_unlit
+    layers[1] = input.normal
+    layers[2] = options.heightmapEnabled === false ? null : input.heightmap
+    layers[3] = input.mers ?? input.mer
+    layers[4] = layers[3] ? null : input.metalness
+    layers[5] = layers[3] ? null : input.emissive
+    layers[6] = layers[3] ? null : input.roughness
+    const image = layers[0]?.imageData ?? layers[1]?.imageData ?? layers[2]?.imageData
+    const w = image?.width ?? 1,
+      h = slot >= 0 ? w : (image?.height ?? 1)
+    params[16] = w / h
+    if (!fitted) {
+      controls.fit(w / h)
+      fitted = true
+    }
+    // Flat surfaces need only a single quad even for a 4K albedo.
+    const relief = layers[2]?.imageData
+    if (relief) {
+      const grid = displacementSegments(w, h, maxSegments)
+      params[18] = grid.x
+      params[19] = grid.y
+    } else params[18] = params[19] = 1
+    params[20] = 1 / w
+    params[21] = 1 / h
+    let mask = !input.color && input.color_unlit ? 128 : 0
+    if (layers[3]) mask |= 512
+    if (input.mers) mask |= 1024
+    for (let i = 0; i < 7; i++) {
+      const layer = layers[i]
+      if (layer?.imageData) mask |= 1 << i
+      else
+        params.set(
+          decodeUniform(layer?.uniform, defaults[i]!, i === 2 || i >= 4 ? single : undefined),
+          24 + i * 4
+        )
+    }
+    if (layers[1]?.imageData || (layers[1]?.uniform != null && params[31]! > 0)) mask |= 256
+    params[23] = mask
+    invalidate()
   }
-
-  function render(): void {
-    if (!disposed) renderer.render(scene, camera)
+  function render() {
+    if (frame) cancelAnimationFrame(frame)
+    frame = 0
+    if (disposed || !pass || !fitted) return
+    for (let i = 0; i < 7; i++) {
+      const image = layers[i]?.imageData ?? null,
+        old = uploaded[i]
+      if (
+        (image === null && old === null) ||
+        (slot === uploadedSlot &&
+          (image === old ||
+            (old &&
+              image &&
+              old.data === image.data &&
+              old.width === image.width &&
+              old.height === image.height)))
+      )
+        continue
+      if (slot < 0) pass.upload(i, image)
+      else pass.upload(i, image, slot)
+      uploaded[i] = image
+    }
+    uploadedSlot = slot
+    if (controls.write(params)) invalidate()
+    pass.draw(params)
   }
-
-  function setLighting(intensity: number): void {
-    lightIntensity = Math.max(0.05, Math.min(3, Number.isFinite(intensity) ? intensity : 1.35))
-    if (material?.uniforms.lightIntensity) material.uniforms.lightIntensity.value = lightIntensity
+  function setFrame(index: number) {
+    if (index === slot || slot < 0 || disposed) return
+    slot = index
+    invalidate()
   }
-
-  function dispose(): void {
+  function setLighting(value: number) {
+    params[15] = Math.max(0.05, Math.min(3, Number.isFinite(value) ? value : 1.35))
+    invalidate()
+  }
+  function dispose() {
     if (disposed) return
     disposed = true
+    if (frame) cancelAnimationFrame(frame)
     controls.dispose()
-    geometry?.dispose()
-    material?.dispose()
-    edgeMaterial?.dispose()
-    disposeTextures()
-    scene.clear()
-    renderer.dispose()
+    pass?.dispose()
+    pass = undefined
+    uploaded.fill(null)
+    layers.fill(null)
   }
-
+  function fail(error: unknown) {
+    if (disposed) return
+    dispose()
+    options.onError?.(error)
+  }
   resize()
-  return {
-    update,
-    setLighting,
-    resize,
-    render,
-    dispose,
-    renderer,
-    camera,
-    controls
-  }
+  void openMaterial(canvas, () => fail(new Error('Material graphics device lost.'))).then(next => {
+    if (disposed) return next.dispose()
+    pass = next
+    invalidate()
+  }, fail)
+  return { update, setFrame, setLighting, render, resize, dispose }
 }

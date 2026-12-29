@@ -14,12 +14,11 @@ import {
   type Ray
 } from 'three'
 import type { Intersection } from 'three'
-import { compileBedrockGeometry } from '../core/geometryCompiler'
+import { compileBedrockGeometry, compileLocators, patchCubeUvs } from '../core/geometryCompiler'
 import { compileCubePatches } from '../core/compileCubePatches'
 import { ElementBoundsIndex } from './ElementBoundsIndex'
 import { BorrowedAttributesGeometry } from './BorrowedAttributesGeometry'
-import { RigTextures, RigidMesh } from './rig'
-import { PICK_LAYER } from './gpuPicker'
+import { RigPose, RigidMesh } from './rig'
 import { MaterialRanges } from './materialRanges'
 import { buildElementRayIndex } from './rayIndex'
 import {
@@ -84,22 +83,15 @@ function isCompiledGeometry(
   )
 }
 
-function normalizedUvs(compiled: CompiledBedrockGeometry): Float32Array {
+function normalizedUvs(
+  compiled: CompiledBedrockGeometry,
+  result = new Float32Array(compiled.uvs.length)
+): Float32Array {
   const [width, height] = compiled.textureSize
-  const result = new Float32Array(compiled.uvs.length)
   for (let index = 0; index < compiled.uvs.length; index += 2) {
     result[index] = compiled.uvs[index]! / width
     result[index + 1] = 1 - compiled.uvs[index + 1]! / height
   }
-  return result
-}
-
-/** The face each vertex belongs to; faces own their vertices. */
-function vertexFaces(compiled: CompiledBedrockGeometry): Uint32Array {
-  const result = new Uint32Array(compiled.boneIndices.length)
-  const { faces } = compiled
-  for (let face = 0; face < faces.count; face++)
-    result.fill(face, faces.vertexStart[face]!, faces.vertexStart[face]! + faces.vertexCount[face]!)
   return result
 }
 
@@ -133,7 +125,7 @@ function appendUpdateRange(attribute: BufferAttribute, start: number, count: num
  * One mesh draws every face: its index buffer is ordered into draw ranges by
  * resolved material (cutout first, then blend), one geometry group each, and
  * a material change re-sorts that buffer (see {@link MaterialRanges}). It is skinned
- * rigidly through one {@link RigTextures}: one bone per vertex, and hiding a
+ * rigidly through one {@link RigPose}: one bone per vertex, and hiding a
  * bone writes one texel instead of rebuilding meshes.
  */
 export class BedrockModelInstance {
@@ -143,22 +135,22 @@ export class BedrockModelInstance {
   private mesh: RigidMesh | null = null
   private pickable = true
 
-  /**
-   * Leave the instance out of GPU picking. Picked face ids are read against
-   * the edited model's faces, so only it may be picked; an extra pass is not.
-   */
   setPickable(pickable: boolean) {
     this.pickable = pickable
-    if (pickable) this.mesh?.layers.enable(PICK_LAYER)
-    else this.mesh?.layers.disable(PICK_LAYER)
+  }
+  nearestFace(ray: Ray, near = 0, far = Infinity, result?: { distance: number; texel?: Vector2 }) {
+    if (!this.pickable || !this.root.visible || !this.mesh?.visible) return null
+    return this.mesh.traceFaces(ray, near, far, undefined, result)
   }
   private geometry: BufferGeometry | null = null
   private ranges: MaterialRanges<Material> | null = null
   private bones: Bone[] = []
-  private rig: RigTextures | null = null
+  private rig: RigPose | null = null
   private hiddenBoneIndices = new Set<number>()
-  private cubeElementIndices = new Map<number, Map<number, number>>()
-  private materialLayoutReady = false
+  // The compiler emits each bone's cubes in source order before its polygon mesh.
+  private cubeRuns?: Uint32Array
+  private dirtyEpoch = 0
+  private dirtyMarks?: Uint32Array
   /** Bones by name, rebuilt with the skeleton; a rebuild replaces both maps. */
   private bonesByName: ReadonlyMap<string, Bone> = new Map()
   private boneNameIndices: ReadonlyMap<string, number> = new Map()
@@ -389,8 +381,18 @@ export class BedrockModelInstance {
   ): {
     rebuilt: boolean
     materialElements?: readonly number[]
+    locatorsOnly?: boolean
   } {
     if (this.disposed) return { rebuilt: false }
+    if (
+      _changes.length &&
+      _changes.every(change => change.kind === 'locator') &&
+      next.bones?.length === this.compiled.bones.length &&
+      next.bones.every((bone, i) => bone.name === this.compiled.bones[i]!.name)
+    ) {
+      this.compiled.locators = compileLocators(next, this.compiled.bones)
+      return { rebuilt: false, locatorsOnly: true }
+    }
     if (_changes.length > 0 && _changes.every(change => change.kind === 'cube-uv')) {
       const materialElements = this.updateUvs(next, _changes)
       if (materialElements) return { rebuilt: false, materialElements }
@@ -423,15 +425,19 @@ export class BedrockModelInstance {
         ? this.changedCubeElements(_changes)
         : undefined
     this.compiled = compiled
+    if (this.ranges) this.ranges.compiled = compiled
     if (this.mesh?.rayIndex) this.mesh.rayIndex.compiled = compiled
     const sharedGeometry = this.geometry
     if (sharedGeometry) {
       const position = sharedGeometry.getAttribute('position') as BufferAttribute
       const normal = sharedGeometry.getAttribute('normal') as BufferAttribute
       const uvAttribute = sharedGeometry.getAttribute('uv') as BufferAttribute
-      position.copyArray(compiled.positions)
-      normal.copyArray(compiled.normals)
-      uvAttribute.copyArray(normalizedUvs(compiled))
+      // Stable attribute identities keep GPU allocations. The compiler owns the only
+      // CPU copy, including after a same-topology replacement.
+      position.array = compiled.positions
+      normal.array = compiled.normals
+      ;(sharedGeometry.getAttribute('rigBone') as BufferAttribute).array = compiled.boneIndices
+      normalizedUvs(compiled, uvAttribute.array as Float32Array<ArrayBuffer>)
       for (const attribute of [position, normal, uvAttribute]) {
         attribute.clearUpdateRanges()
         attribute.addUpdateRange(0, attribute.array.length)
@@ -468,8 +474,7 @@ export class BedrockModelInstance {
     if (!elements) return null
     for (const element of elements) {
       const bone = this.compiled.elements.bone[element]!
-      if ((next.bones?.[bone]?.cubes?.length ?? 0) !== this.cubeElementIndices.get(bone)?.size)
-        return null
+      if ((next.bones?.[bone]?.cubes?.length ?? 0) !== this.cubeRuns![bone * 2 + 1]) return null
     }
     const result = compileCubePatches(next, this.compiled, elements)
     if (!result) return null
@@ -494,12 +499,11 @@ export class BedrockModelInstance {
         const vertexCount = faces.vertexCount[target]!
         const start = targetStart * 3
         const count = vertexCount * 3
-        const positions = result.data.positions.subarray(sourceStart * 3, sourceStart * 3 + count)
-        const normals = result.data.normals.subarray(sourceStart * 3, sourceStart * 3 + count)
-        this.compiled.positions.set(positions, start)
-        this.compiled.normals.set(normals, start)
-        position?.array.set(positions, start)
-        normal?.array.set(normals, start)
+        const src = sourceStart * 3
+        for (let i = 0; i < count; i++) {
+          this.compiled.positions[start + i] = result.data.positions[src + i]!
+          this.compiled.normals[start + i] = result.data.normals[src + i]!
+        }
         if (position) appendUpdateRange(position, start, count)
         if (normal) appendUpdateRange(normal, start, count)
         const uvStart = targetStart * 2
@@ -517,10 +521,9 @@ export class BedrockModelInstance {
         if (uv) appendUpdateRange(uv, uvStart, vertexCount * 2)
         faces.uvRotation[target] = sourceFaces.uvRotation[source]!
       }
-      this.compiled.elements.bounds.set(
-        result.data.elements.bounds.subarray(patch.sourceElement * 6, patch.sourceElement * 6 + 6),
-        patch.elementIndex * 6
-      )
+      for (let axis = 0; axis < 6; axis++)
+        this.compiled.elements.bounds[patch.elementIndex * 6 + axis] =
+          result.data.elements.bounds[patch.sourceElement * 6 + axis]!
       this.geometryBounds.update(patch.elementIndex)
     }
     this.compiled.bounds = this.geometryBounds.bounds()
@@ -541,91 +544,54 @@ export class BedrockModelInstance {
     )
       return undefined
     this.prepareMaterialLayout()
-    const elements = new Set<number>()
+    const elements: number[] = []
+    const runs = this.cubeRuns!
+    const marks = this.dirtyMarks!
+    this.dirtyEpoch = (this.dirtyEpoch + 1) >>> 0
+    if (!this.dirtyEpoch) {
+      marks.fill(0)
+      this.dirtyEpoch = 1
+    }
     for (const change of changes) {
       if (change.kind !== 'cube-uv' && change.kind !== 'cube-geometry') return undefined
-      const boneIndex = this.boneNameIndices.get(change.bone) ?? -1
-      const element = this.cubeElementIndices.get(boneIndex)?.get(change.cube)
-      if (element === undefined) return undefined
-      elements.add(element)
+      const bone = this.boneNameIndices.get(change.bone)
+      if (
+        bone === undefined ||
+        !Number.isInteger(change.cube) ||
+        change.cube < 0 ||
+        change.cube >= runs[bone * 2 + 1]!
+      )
+        return undefined
+      const element = runs[bone * 2]! + change.cube
+      if (marks[element] === this.dirtyEpoch) continue
+      marks[element] = this.dirtyEpoch
+      elements.push(element)
     }
-    return [...elements]
+    return elements
   }
 
   /** Compile only dirty cubes and write their logical UV slices in place. */
   private updateUvs(next: IGeoSchema, changes: readonly GeometryChange[]): number[] | null {
-    this.prepareMaterialLayout()
-    type FaceUpdate = {
-      /** A row of the face table. */
-      target: number
-      values: Float32Array
-      /** Quarter turns. */
-      rotation: number
-    }
-    const updates: FaceUpdate[] = []
-    const seen = new Set<string>()
-    const elements = new Set<number>()
-    for (const change of changes) {
-      if (change.kind !== 'cube-uv') return null
-      const key = `${change.bone}\0${change.cube}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const boneIndex = this.boneNameIndices.get(change.bone) ?? -1
-      const sourceBone = next.bones?.find(bone => bone.name === change.bone)
-      const cube = sourceBone?.cubes?.[change.cube]
-      if (boneIndex < 0 || !sourceBone || !cube) return null
-      const partial = compileBedrockGeometry({
-        description: next.description,
-        bones: [{ name: sourceBone.name, mirror: sourceBone.mirror, cubes: [cube] }]
-      })
-      if (
-        partial.textureSize[0] !== this.compiled.textureSize[0] ||
-        partial.textureSize[1] !== this.compiled.textureSize[1]
-      )
-        return null
-      const elementIndex = this.cubeElementIndices.get(boneIndex)?.get(change.cube)
-      if (elementIndex === undefined) return null
-      elements.add(elementIndex)
-      const { faces } = this.compiled
-      const first = this.compiled.elements.firstFace[elementIndex]!
-      const count = this.compiled.elements.faceCount[elementIndex]!
-      if (count !== partial.faces.count) return null
-      for (let face = 0; face < partial.faces.count; face++) {
-        let target = -1
-        for (let entry = first; entry < first + count; entry++)
-          if (faces.direction[entry] === partial.faces.direction[face]) target = entry
-        if (
-          target < 0 ||
-          this.materialInstance(target) !== partial.materialInstances[partial.faces.material[face]!]
-        )
-          return null
-        const start = partial.faces.vertexStart[face]! * 2
-        updates.push({
-          target,
-          values: partial.uvs.slice(start, start + partial.faces.vertexCount[face]! * 2),
-          rotation: partial.faces.uvRotation[face]!
-        })
-      }
-    }
-
+    const elements = this.changedCubeElements(changes)
+    if (!elements) return null
     const geometry = this.geometry
-    if (!geometry) return updates.length === 0 ? [...elements] : null
-    const uvAttribute = geometry.getAttribute('uv') as BufferAttribute
-    const uvArray = uvAttribute.array as Float32Array
-    const [width, height] = this.compiled.textureSize
-    for (const update of updates) {
-      const componentStart = this.compiled.faces.vertexStart[update.target]! * 2
-      for (let offset = 0; offset < update.values.length; offset += 2) {
-        this.compiled.uvs[componentStart + offset] = update.values[offset]!
-        this.compiled.uvs[componentStart + offset + 1] = update.values[offset + 1]!
-        uvArray[componentStart + offset] = update.values[offset]! / width
-        uvArray[componentStart + offset + 1] = 1 - update.values[offset + 1]! / height
+    if (!geometry || !patchCubeUvs(next, this.compiled, elements)) return null
+    const attribute = geometry.getAttribute('uv') as BufferAttribute
+    const { uvs, textureSize, faces, elements: layout } = this.compiled
+    const width = textureSize[0],
+      height = textureSize[1]
+    for (const element of elements) {
+      const count = layout.faceCount[element]! * 8
+      if (!count) continue
+      const start = faces.vertexStart[layout.firstFace[element]!]! * 2
+      for (let i = start; i < start + count; i += 2) {
+        attribute.array[i] = uvs[i]! / width
+        attribute.array[i + 1] = 1 - uvs[i + 1]! / height
       }
-      this.compiled.faces.uvRotation[update.target] = update.rotation
-      appendUpdateRange(uvAttribute, componentStart, update.values.length)
+      appendUpdateRange(attribute, start, count)
     }
-    if (updates.length > 0) uvAttribute.needsUpdate = true
-    return [...elements]
+    if (attribute.updateRanges.length) attribute.needsUpdate = true
+    return elements
   }
 
   pick(intersection: Intersection<Object3D>): BedrockModelHit | null {
@@ -638,7 +604,7 @@ export class BedrockModelInstance {
 
   /**
    * Where `ray` (world space) meets `face` in the current pose, as a distance
-   * along the ray, or null when it misses. A GPU pick names the face; this
+   * along the ray, or null when it misses. A pick names the face; this
    * places it among other hits.
    */
   faceRayDistance(face: number, ray: Ray): number | null {
@@ -789,8 +755,7 @@ export class BedrockModelInstance {
       bone.matrixAutoUpdate = true
     }
     this.root.updateMatrixWorld(true)
-    this.rig?.dispose()
-    this.rig = new RigTextures(
+    this.rig = new RigPose(
       this.bones,
       this.compiled.bones.map(entry => entry.inverseBindMatrix),
       this.root
@@ -829,33 +794,25 @@ export class BedrockModelInstance {
 
   /** The element/face layout survives UV edits and material repartitions. */
   private prepareMaterialLayout() {
-    if (this.materialLayoutReady) return
-    this.cubeElementIndices.clear()
-    const { elements } = this.compiled
-    for (let index = 0; index < elements.count; index++) {
-      if (elements.kind[index] !== ELEMENT_CUBE) continue
-      const bone = elements.bone[index]!
-      let cubes = this.cubeElementIndices.get(bone)
-      if (!cubes) this.cubeElementIndices.set(bone, (cubes = new Map()))
-      cubes.set(elements.cube[index]!, index)
+    if (this.cubeRuns) return
+    const { elements, bones } = this.compiled
+    const runs = (this.cubeRuns = new Uint32Array(bones.length * 2))
+    this.dirtyMarks = new Uint32Array(elements.count)
+    for (let i = 0; i < elements.count; i++) {
+      if (elements.kind[i] !== ELEMENT_CUBE) continue
+      const offset = elements.bone[i]! * 2
+      if (!runs[offset + 1]) runs[offset] = i
+      runs[offset + 1]!++
     }
-    this.materialLayoutReady = true
   }
 
   /** Build the one geometry and mesh, reusing `mesh` across topology rebuilds. */
   private buildMesh(mesh: RigidMesh | null) {
     const geometry = new BufferGeometry()
-    geometry.setAttribute(
-      'position',
-      new BufferAttribute(new Float32Array(this.compiled.positions), 3)
-    )
-    geometry.setAttribute('normal', new BufferAttribute(new Float32Array(this.compiled.normals), 3))
+    geometry.setAttribute('position', new BufferAttribute(this.compiled.positions, 3))
+    geometry.setAttribute('normal', new BufferAttribute(this.compiled.normals, 3))
     geometry.setAttribute('uv', new BufferAttribute(normalizedUvs(this.compiled), 2))
-    geometry.setAttribute(
-      'rigBone',
-      new BufferAttribute(new Uint16Array(this.compiled.boneIndices), 1)
-    )
-    geometry.setAttribute('rigFace', new BufferAttribute(vertexFaces(this.compiled), 1))
+    geometry.setAttribute('rigBone', new BufferAttribute(this.compiled.boneIndices, 1))
     // Same-topology edits replace `compiled` without rebuilding the ranges;
     // the resolver must see the current one (its UVs decide translucency).
     const ranges = new MaterialRanges<Material>(
@@ -875,8 +832,6 @@ export class BedrockModelInstance {
       ranges.faceTriangleStart
     )
     this.mesh.name = '#bedrock-model'
-    if (this.pickable) this.mesh.layers.enable(PICK_LAYER)
-    else this.mesh.layers.disable(PICK_LAYER)
     this.applyRanges()
     this.root.add(this.mesh)
   }
@@ -890,11 +845,10 @@ export class BedrockModelInstance {
     this.geometry = null
     this.ranges = null
     for (const bone of this.bones) bone.removeFromParent()
-    this.rig?.dispose()
     this.bones = []
     this.rig = null
-    this.cubeElementIndices.clear()
-    this.materialLayoutReady = false
+    this.cubeRuns = undefined
+    this.dirtyMarks = undefined
     this.bonesByName = new Map()
     this.boneNameIndices = new Map()
   }

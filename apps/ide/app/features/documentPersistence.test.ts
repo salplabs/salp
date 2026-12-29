@@ -1342,7 +1342,7 @@ it('captures overlay notifications before a pending build mutation and preserves
   notify = replacementNotify
   finishBuild()
   await pending
-  expect(originalNotify).toHaveBeenCalledWith('BP/a.json', '{}')
+  expect(originalNotify).toHaveBeenCalledWith('BP/a.json', '{}', { overlay: true })
   expect(lateNotify).not.toHaveBeenCalled()
   expect(replacementNotify).not.toHaveBeenCalled()
   await documents.controller.sources.setDocument('RP/a.png', new Uint8Array([1, 2]), true)

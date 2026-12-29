@@ -14,7 +14,6 @@ import {
   NearestFilter,
   Object3D,
   Quaternion,
-  SphereGeometry,
   Texture,
   type Material,
   Vector3,
@@ -42,7 +41,7 @@ import {
   type EntityTextureTintLayers
 } from './entityTextureMaterial'
 import type { IGeoSchema } from './Schema/Model'
-import { compileBedrockGeometryAsync } from './core/compileAsync'
+import { compileBedrockGeometryAsync } from '#geometry-compiler'
 import { MaterialCatalog, NAMED_MATERIALS } from './materials'
 import { FACE_DIRECTIONS, POLYGON_DIRECTION, type CompiledBedrockGeometry } from './core/types'
 import {
@@ -181,8 +180,6 @@ export class Model {
   protected locators = new Map<string, Group>()
   /** Each locator once; `locators` lists it under two names. */
   private locatorList: Group[] = []
-  protected boneMarkers = new Map<string, Mesh>()
-  protected locatorMarkers = new Map<string, Mesh>()
   protected selectionProxy?: CubeSelectionProxy
   protected material?: EntityTextureMaterial
   protected blendMaterial?: EntityTextureMaterial
@@ -203,7 +200,8 @@ export class Model {
   constructor(
     protected modelData: IGeoSchema,
     protected texturePath: string,
-    protected materialContext: ModelMaterialContext = {}
+    protected materialContext: ModelMaterialContext = {},
+    readonly history: 'record' | 'off' = 'record'
   ) {
     this.model = new Group()
     this.model.name = modelData.description?.identifier ?? 'geometry.unknown'
@@ -421,64 +419,48 @@ export class Model {
     this.boneNames = [...this.boneMap.keys()]
     this.boneList = [...this.boneMap.values()]
     for (const pass of this.passes.values()) pass.links = this.linkPassBones(pass)
-    for (const [name, bone] of this.boneMap) {
-      this.syncBoneVisibility(name)
-      const marker = new Mesh(
-        new SphereGeometry(0.18, 10, 6),
-        new MeshBasicMaterial({ color: 0x4f6dff, transparent: true, opacity: 0.9 })
-      )
-      marker.name = '#bone-marker'
-      marker.userData.boneName = name
-      marker.visible = false
-      bone.add(marker)
-      this.boneMarkers.set(name, marker)
-    }
+    for (const name of this.boneNames) this.syncBoneVisibility(name)
     this.installLocators()
   }
 
   private installLocators() {
-    for (const locator of new Set(this.locators.values())) locator.removeFromParent()
-    for (const marker of this.locatorMarkers.values()) this.disposeMarker(marker)
-    this.locators.clear()
-    this.locatorList = []
-    this.locatorMarkers.clear()
-    for (const boneData of this.modelData.bones ?? []) {
-      if (!boneData.name) continue
-      const bone = this.boneMap.get(boneData.name)
-      if (!bone) continue
-      for (const [locatorName, locatorData] of Object.entries(boneData.locators ?? {})) {
-        const locator = new Group()
-        locator.name = `#pivot.${boneData.name}#locator.${locatorName}`
-        if (Array.isArray(locatorData)) {
-          locator.position.set(...bedrockToViewerPosition(locatorData))
-        } else {
-          locator.position.set(...bedrockToViewerPosition(locatorData.offset ?? [0, 0, 0]))
-          const [x, y, z] = bedrockToViewerRotation(locatorData.rotation ?? [0, 0, 0])
-          locator.rotation.order = 'ZYX'
-          locator.rotation.set(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z))
-          locator.userData.ignoreInheritedScale = locatorData.ignore_inherited_scale ?? false
+    const compiled = this.runtime!.data
+    const targets = this.locatorList
+    let stable = targets.length === compiled.locators.length
+    if (stable) {
+      for (let i = 0; i < targets.length; i++) {
+        const { boneIndex, name } = compiled.locators[i]!
+        const data = targets[i]!.userData
+        if (data.boneName !== compiled.bones[boneIndex]!.name || data.locatorName !== name) {
+          stable = false
+          break
         }
-        const marker = new Mesh(
-          new SphereGeometry(0.3, 8, 6),
-          new MeshBasicMaterial({
-            color: 0xff9f43,
-            transparent: true,
-            opacity: 0.95,
-            depthTest: false,
-            depthWrite: false
-          })
-        )
-        marker.name = '#locator-marker'
-        marker.userData.locatorName = locatorName
-        marker.renderOrder = 1000
-        marker.visible = false
-        locator.add(marker)
-        bone.add(locator)
-        this.locatorList.push(locator)
-        this.locators.set(`${boneData.name}:${locatorName}`, locator)
-        if (!this.locators.has(locatorName)) this.locators.set(locatorName, locator)
-        this.locatorMarkers.set(`${boneData.name}:${locatorName}`, marker)
       }
+    }
+    if (!stable) {
+      for (const locator of targets) locator.removeFromParent()
+      targets.length = 0
+      this.locators.clear()
+    }
+    for (let i = 0; i < compiled.locators.length; i++) {
+      const data = compiled.locators[i]!
+      let locator = targets[i]
+      if (!locator) {
+        const boneName = compiled.bones[data.boneIndex]!.name
+        locator = new Group()
+        locator.name = `#pivot.${boneName}#locator.${data.name}`
+        locator.rotation.order = 'ZYX'
+        locator.userData.boneName = boneName
+        locator.userData.locatorName = data.name
+        this.boneMap.get(boneName)!.add(locator)
+        targets.push(locator)
+        this.locators.set(`${boneName}:${data.name}`, locator)
+        if (!this.locators.has(data.name)) this.locators.set(data.name, locator)
+      }
+      locator.position.fromArray(data.offset)
+      const [x, y, z] = data.rotation
+      locator.rotation.set(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z))
+      locator.userData.ignoreInheritedScale = data.ignoreInheritedScale
     }
   }
 
@@ -557,7 +539,12 @@ export class Model {
       setEntityTextureLayers(material, [])
     }
     // A geometry without its own texture size is drawn at the new one.
-    if (this.runtime && this.textureDrivenSize(this.modelData))
+    const size = this.textureDrivenSize(this.modelData)
+    if (
+      this.runtime &&
+      size &&
+      (this.runtime.data.textureSize[0] !== size[0] || this.runtime.data.textureSize[1] !== size[1])
+    )
       this.runtime.updateGeometry(this.drawnGeometry(), [{ kind: 'topology' }])
     this.runtime?.refreshMaterials()
     if (!retained) previous?.dispose()
@@ -627,10 +614,16 @@ export class Model {
     if (!this.runtime) return false
     const previous = this.runtime.data
     const cached = this.translucencyGeometry === previous
-    const { rebuilt, materialElements } = this.runtime.updateGeometry(
+    const { rebuilt, materialElements, locatorsOnly } = this.runtime.updateGeometry(
       this.drawnGeometry(next),
       changes
     )
+    if (locatorsOnly) {
+      this.modelData = next
+      this.installLocators()
+      this.updateLocatorScaleCompensation()
+      return true
+    }
     if (!rebuilt && materialElements && cached) {
       this.translucencyGeometry = this.runtime.data
       this.updateTranslucency(this.runtime.data, materialElements)
@@ -650,7 +643,7 @@ export class Model {
           change.kind === 'topology'
       )
     if (rebuilt) this.installRuntimeHelpers()
-    else if (changes.some(change => change.kind === 'locator')) this.installLocators()
+    else if (previous !== this.runtime.data) this.installLocators()
     if (restChanged) {
       this.bindPoses = undefined
       this.animator.setupDefaultBonePoses()
@@ -918,11 +911,20 @@ export class Model {
     return this.ensureCubeSelectionProxy(boneName, cubeIndex)?.size
   }
 
+  nearestFace(
+    ray: Ray,
+    near: number,
+    far: number,
+    result?: { distance: number; texel?: import('three').Vector2 }
+  ) {
+    return this.model.visible ? (this.runtime?.nearestFace(ray, near, far, result) ?? null) : null
+  }
+
   pick(intersection: Intersection<Object3D>): BedrockModelHit | null {
     return this.runtime?.pick(intersection) ?? null
   }
 
-  /** The bone, cube and face a face-table row draws (a GPU pick's result). */
+  /** The bone, cube and face a face-table row draws. */
   pickFace(face: number): BedrockModelHit | null {
     if (!this.runtime || face >= this.runtime.data.faces.count) return null
     const hit = this.runtime.faceHit(face)
@@ -946,11 +948,6 @@ export class Model {
     return this.runtime?.faceTexel(face, ray) ?? null
   }
 
-  /** Editor markers a pointer can hit: bone pivots and locators. */
-  getPickHelpers(): Object3D[] {
-    return [...this.boneMarkers.values(), ...this.locatorMarkers.values()]
-  }
-
   private readonly scaleScratch = new Vector3()
   updateLocatorScaleCompensation() {
     for (const locator of this.locatorList) {
@@ -965,37 +962,9 @@ export class Model {
     }
   }
 
-  setEditHelpersVisible(
-    visible: boolean,
-    selectedLocator?: { bone: string; locator: string } | null
-  ) {
-    for (const marker of this.boneMarkers.values()) marker.visible = visible
-    for (const [key, marker] of this.locatorMarkers) {
-      const selected =
-        selectedLocator != null && key === `${selectedLocator.bone}:${selectedLocator.locator}`
-      const material = marker.material as MeshBasicMaterial
-      marker.visible = visible || selected
-      marker.scale.setScalar(selected ? 1.75 : 1)
-      material.color.setHex(selected ? 0xf97316 : 0xff9f43)
-      material.opacity = selected ? 1 : 0.95
-      marker.renderOrder = selected ? 1001 : 1000
-    }
-  }
-
-  setKeyframeBoneHighlights(names: Iterable<string> | null, helpersVisible: boolean) {
-    const highlight = new Set(names ?? [])
-    for (const [name, marker] of this.boneMarkers) {
-      const material = marker.material as MeshBasicMaterial
-      if (highlight.has(name)) {
-        marker.visible = true
-        material.color.setHex(0xf59e0b)
-        material.opacity = 1
-      } else {
-        marker.visible = helpersVisible
-        material.color.setHex(0x4f6dff)
-        material.opacity = 0.9
-      }
-    }
+  /** Each locator once, in source order. The lookup table also has aliases. */
+  getLocatorTargets(): readonly Group[] {
+    return this.locatorList
   }
 
   tick(deltaSeconds?: number) {
@@ -1003,7 +972,8 @@ export class Model {
     this.animator.tick(deltaSeconds)
     advanceEntityMaterialTime(deltaSeconds ?? 1 / 60)
     const recorded = this.animator.getEntityRuntime()?.latestTrace?.time
-    if (recorded !== undefined) this.poseHistory.record(recorded, this.boneList)
+    if (recorded !== undefined)
+      (this.poseHistory ??= new PoseHistory()).record(recorded, this.boneList)
     this.renderEntity()
     this.updateLocatorScaleCompensation()
   }
@@ -1014,7 +984,7 @@ export class Model {
    */
   rewindTo(time: number | null) {
     const held = this.rewound
-    this.rewound = time !== null && this.poseHistory.apply(time)
+    this.rewound = time !== null && this.poseHistory?.apply(time) === true
     if (this.rewound) {
       this.posePasses()
       this.updateLocatorScaleCompensation()
@@ -1029,11 +999,11 @@ export class Model {
     return this.rewound
   }
   private rewound = false
-  private readonly poseHistory = new PoseHistory()
+  private poseHistory?: PoseHistory
 
   resetPoseHistory() {
     this.rewound = false
-    this.poseHistory.clear(this.boneList)
+    this.poseHistory?.clear(this.boneList)
   }
 
   /**
@@ -1403,6 +1373,7 @@ export class Model {
     // Layers still loading are disposed when they land, not drawn.
     this.layerKey = '\0disposed'
     this.animator.dispose()
+    this.poseHistory = undefined
     this.disposeHelpers()
     this.runtime?.dispose()
     this.runtime = undefined
@@ -1422,25 +1393,12 @@ export class Model {
 
   private disposeHelpers() {
     this.clearSelectionProxy()
-    for (const marker of [...this.boneMarkers.values(), ...this.locatorMarkers.values()]) {
-      marker.removeFromParent()
-      this.disposeMarker(marker)
-    }
-    for (const locator of new Set(this.locators.values())) locator.removeFromParent()
-    this.boneMarkers.clear()
-    this.locatorMarkers.clear()
+    for (const locator of this.locatorList) locator.removeFromParent()
     this.locators.clear()
     this.locatorList = []
     this.boneMap.clear()
     this.boneNames = []
     this.boneList = []
-  }
-
-  private disposeMarker(marker: Mesh) {
-    marker.geometry.dispose()
-    const material = marker.material
-    if (Array.isArray(material)) material.forEach(entry => entry.dispose())
-    else material.dispose()
   }
 
   protected configureTexture(texture: Texture) {

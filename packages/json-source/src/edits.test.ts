@@ -1,4 +1,4 @@
-import { Strings } from '@salpland/catena/strings'
+import { Strings } from '@salpland/columns'
 import { EditorDocument } from '@salpland/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { Edits } from './edits'

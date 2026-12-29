@@ -1,3 +1,7 @@
+import { EntityDrawList } from './three/entityDrawList'
+import * as captureApi from './three/entityCapture'
+import type { Camera, Object3D } from 'three'
+import { EditorMarkers } from './three/editorMarkers'
 import {
   Group,
   LineBasicMaterial,
@@ -60,7 +64,6 @@ describe('ModelEditorViewport scheduling', () => {
       stepCameraTween: vi.fn(),
       cameraTween: null,
       scheduleRenderLoop: vi.fn(),
-      targetFrameMs: 16,
       lastRenderTime: 0
     })
     const now = vi.spyOn(performance, 'now').mockReturnValue(100)
@@ -70,6 +73,9 @@ describe('ModelEditorViewport scheduling', () => {
       viewport.playAnimation('start')
       now.mockReturnValue(4320)
       viewport.render()
+      now.mockReturnValue(4328.33)
+      viewport.render()
+      expect((viewport as unknown as { lastRenderTime: number }).lastRenderTime).toBe(4328.33)
       expect(animator.consumeRecentEvents().sounds).toEqual(['start'])
       expect(animator.isClipPlaying('start')).toBe(true)
     } finally {
@@ -82,6 +88,26 @@ describe('ModelEditorViewport scheduling', () => {
       return new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
     }
   }
+
+  it('borrows replacement compiler columns without replacing the GPU mesh on dense edits', async () => {
+    const source = (x: number): IGeoSchema => ({
+      bones: [{ name: 'a', cubes: [{ origin: [x, 0, 0], size: [8, 8, 8], uv: [0, 0] }] }]
+    })
+    const model = new PreviewModel(source(0), 'skin.png')
+    await model.create()
+    const list = new EntityDrawList(true),
+      camera = new OrthographicCamera()
+    const before = list.collect(model.getGroup(), camera)[0]!.mesh
+    const positions = before.positions
+    model.updateGeometry(source(100), [{ kind: 'cube-geometry', bone: 'a', cube: 0 }])
+    const after = list.collect(model.getGroup(), camera)[0]!.mesh
+    expect(after).toBe(before)
+    expect(after.positions).not.toBe(positions)
+    expect(after.positions).toBe(model.getCompiledGeometry()!.positions)
+    expect(after.normals).toBe(model.getCompiledGeometry()!.normals)
+    expect(after.edits![0]!.version).toBeGreaterThan(0)
+    model.dispose()
+  })
 
   it('rebuilds the wireframe when a UV hint adds a face but keeps it for a local UV move', async () => {
     const source = (south: boolean, u: number): IGeoSchema => ({
@@ -128,37 +154,36 @@ describe('ModelEditorViewport scheduling', () => {
     model.dispose()
   })
 
-  it('captures an undistorted square with an orthographic camera and restores the viewport', () => {
+  it('captures an undistorted square with an orthographic camera and restores the viewport', async () => {
     const camera = new OrthographicCamera(-2, 2, 1, -1)
     camera.zoom = 2
     camera.updateProjectionMatrix()
     const before = camera.projectionMatrix.clone()
     const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
-    let ratio = 0
-    Object.assign(viewport, {
-      camera,
-      scene: new Scene(),
-      transformControls: { getHelper: () => null },
-      renderer: {
-        gl: {
-          getClearAlpha: () => 1,
-          setClearAlpha: vi.fn(),
-          render: (_scene: Scene, active: OrthographicCamera) => {
-            const elements = active.projectionMatrix.elements
-            ratio = elements[0]! / elements[5]!
-          },
-          setRenderTarget: vi.fn(),
-          readRenderTargetPixels: vi.fn()
-        }
-      }
-    })
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) })
+    const scene = new Scene()
+    Object.assign(viewport, { camera, model: { getGroup: () => scene } })
+    const drawImage = vi.fn()
+    const element = { getContext: () => ({ drawImage }) } as unknown as HTMLCanvasElement
+    const draw = vi.fn((_root: Object3D, _camera: Camera) => element),
+      dispose = vi.fn()
+    const open = vi
+      .spyOn(captureApi, 'openEntityCapture')
+      .mockResolvedValue({ lost: false, draw, dispose })
+    vi.stubGlobal('document', { createElement: () => element })
     try {
-      viewport.captureFrame(160, 160)
-      expect(ratio).toBeCloseTo(1)
+      const session = await viewport.openFrameCapture(160, 160)
+      expect(session?.frame()).toBe(element)
+      session?.frame()
+      session?.dispose()
+      expect(open).toHaveBeenCalledOnce()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(drawImage).toHaveBeenCalledTimes(2)
+      const projection = draw.mock.calls[0]![1].projectionMatrix.elements
+      expect(projection[0]! / projection[5]!).toBeCloseTo(1)
       expect(camera.projectionMatrix).toEqual(before)
       expect(camera.zoom).toBe(2)
     } finally {
+      open.mockRestore()
       vi.unstubAllGlobals()
     }
   })
@@ -176,9 +201,10 @@ describe('ModelEditorViewport scheduling', () => {
       pointerFace: () => null,
       raycaster: new Raycaster(new Vector3(0, 4, 3), new Vector3(0, 0, -1))
     })
-    model.setEditHelpersVisible(false)
+    const editMarkers = new EditorMarkers()
+    Object.assign(viewport, { editMarkers })
     expect(viewport.pick(0, 0)).toBeNull()
-    model.setEditHelpersVisible(true)
+    editMarkers.locators(model.getLocatorTargets(), true)
     expect(viewport.pick(0, 0)).toEqual({ bone: 'body', cube: null, locator: 'hand' })
     model.dispose()
   })
@@ -391,6 +417,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     disposed: false,
     colorMode: 'light',
     scene: new Scene(),
+    canvasElement: { style: {} },
     modelStage: new Group(),
     groundGrid: new Group(),
     displayOptions: { grid: true, wireframe: false },

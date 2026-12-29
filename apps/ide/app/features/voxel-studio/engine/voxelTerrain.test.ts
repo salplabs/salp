@@ -4,7 +4,9 @@ import { writeRectQuad } from '@salpland/ide-runtime/protocol'
 import { ARENA_ROW_QUADS } from './terrainArena'
 import { ALL_FACES_CONNECTED } from './terrainVisibility'
 import { createVoxelTerrain, SECTION_SIZE } from './voxelTerrain'
-import type { VoxelAtlas } from './voxelAtlas'
+import { createVoxelAtlas } from './voxelAtlas'
+import { glWorld } from '@salpland/pyrosome/worldGl'
+import { glslFaceUv } from '@salpland/pyrosome/blockUv'
 
 type Call = [string, unknown[]]
 
@@ -43,6 +45,13 @@ function fakeGl(multiDraw: boolean) {
       if (name.startsWith('create')) return () => ({ kind: name })
       if (name === 'isContextLost') return () => false
       return (...args: unknown[]) => {
+        if (name === 'texSubImage2D' && args.length === 10) {
+          const offset = args[9] as number
+          args[8] = (args[8] as Uint32Array).subarray(
+            offset,
+            offset + 4 * (args[4] as number) * (args[5] as number)
+          )
+        }
         const copied = args.map(arg =>
           ArrayBuffer.isView(arg) ? Array.from(arg as unknown as ArrayLike<number>) : arg
         )
@@ -55,54 +64,16 @@ function fakeGl(multiDraw: boolean) {
 
 function setup(multiDraw = true) {
   const { gl, calls } = fakeGl(multiDraw)
-  let frame = 0
-  const renderer = {
-    getContext: () => gl,
-    state: {
-      activeTexture() {},
-      bindTexture() {},
-      useProgram() {},
-      setMaterial() {}
-    },
-    info: {
-      render: {
-        get frame() {
-          return frame
-        }
-      }
-    },
-    initTexture() {},
-    properties: { get: () => ({ __webglTexture: {} }) },
-    getRenderTarget: () => null,
-    outputColorSpace: three.SRGBColorSpace
-  } as unknown as three.WebGLRenderer
-  const atlas = {
-    textures: {
-      atlas: new three.Texture(),
-      materialTable: new three.Texture(),
-      colorTable: new three.Texture()
-    },
-    fog: {
-      fogColor: { value: new three.Color() },
-      fogNear: { value: 1 },
-      fogFar: { value: 2 }
-    },
-    tints: [new three.Vector3()]
-  } as unknown as VoxelAtlas
-  const terrain = createVoxelTerrain(three, renderer, atlas)
+  const pass = glWorld({ getContext: () => gl } as unknown as HTMLCanvasElement, glslFaceUv())
+  const atlas = createVoxelAtlas(three)
+  atlas.setFog(0, 1, 2)
+  const terrain = createVoxelTerrain(three, pass, atlas)
   const camera = new three.PerspectiveCamera(90, 1, 0.1, 1000)
   const draw = (blended = false) => {
-    frame++
     calls.length = 0
-    camera.updateMatrixWorld()
-    terrain.proxies[blended ? 1 : 0].onBeforeRender(
-      renderer,
-      new three.Scene(),
-      camera,
-      new three.BufferGeometry(),
-      new three.MeshBasicMaterial(),
-      null as unknown as three.Group
-    )
+    terrain.begin(camera)
+    terrain.draw(blended)
+    pass.end()
     return calls
   }
   return { terrain, calls, camera, draw }

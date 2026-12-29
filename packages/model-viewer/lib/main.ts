@@ -1,3 +1,6 @@
+import { openEntityCapture } from './three/entityCapture'
+import { EditorMarkers } from './three/editorMarkers'
+import { CAMERA_VIEW_DIRECTIONS } from './three/directions'
 import {
   AmbientLight,
   Box3,
@@ -21,8 +24,6 @@ import {
   PerspectiveCamera,
   Raycaster,
   Scene,
-  WebGLRenderTarget,
-  SRGBColorSpace,
   Sphere,
   SphereGeometry,
   Vector2,
@@ -46,7 +47,6 @@ import type { Mat4 } from './core/types'
 import type { ClipScenario, EntityScenario } from './Animations/entityRuntime'
 import { ViewportRenderer } from './three/viewportRenderer'
 import { closestLineParameter, ResizeHandles, type ResizeHandle } from './three/resizeHandles'
-import { GpuPicker } from './three/gpuPicker'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   type ParticleDocument
@@ -164,26 +164,6 @@ export type ModelViewerCameraState = {
   /** Camera orientation in viewer space (x, y, z, w). */
   quaternion: [number, number, number, number]
   projection: ModelViewerProjection
-}
-
-/**
- * Camera offset direction from the orbit target for each named view. Bedrock
- * entities face north (-Z), so Front looks at the model from -Z and Right
- * looks at the entity's right-hand side (+X in the viewer basis).
- */
-const CAMERA_VIEW_DIRECTIONS: Record<
-  Exclude<ModelViewerCameraView, 'side'>,
-  [number, number, number]
-> = {
-  perspective: [-1, 0.8, -1],
-  front: [0, 0, -1],
-  back: [0, 0, 1],
-  right: [1, 0, 0],
-  left: [-1, 0, 0],
-  // A tiny horizontal offset keeps OrbitControls off its polar singularity
-  // and makes the screen-up direction deterministic (front at the top).
-  top: [0, 1, 1e-4],
-  bottom: [0, -1, 1e-4]
 }
 
 const CAMERA_TWEEN_MS = 180
@@ -313,13 +293,6 @@ function makeTransformControlHandlesDoubleSided(controls: TransformControls) {
  */
 function createDepthBiasedLineMaterial(color: number, opacity: number) {
   const material = new LineBasicMaterial({ color, transparent: true, opacity })
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <project_vertex>',
-      '#include <project_vertex>\n\tgl_Position.z -= 0.0002 * gl_Position.w;'
-    )
-  }
-  material.customProgramCacheKey = () => 'depth-biased-line'
   return material
 }
 
@@ -410,6 +383,7 @@ export class ModelEditorViewport {
   protected transformControls: TransformControls
   protected selectionHelper?: BoxHelper
   protected pivotMarker?: Mesh
+  protected editMarkers?: EditorMarkers
   protected pivotMarkerTarget?: Object3D
   /** Temporary, non-rendered target used to edit a pivot without moving geometry. */
   protected pivotControl?: Group
@@ -430,7 +404,8 @@ export class ModelEditorViewport {
   protected transformInteractionClearTimer: ReturnType<typeof setTimeout> | null = null
   protected onTransformEnd?: (transform: ModelViewerTransform) => void
   protected raycaster = new Raycaster()
-  protected readonly picker = new GpuPicker()
+  private readonly pointerResult = { distance: Infinity, texel: undefined as Vector2 | undefined }
+  private readonly pointerTexel = new Vector2()
   protected pointer = new Vector2()
   protected disposed = false
   private textureRequestGeneration = 0
@@ -449,8 +424,6 @@ export class ModelEditorViewport {
   protected coordinateOverlayGroup: Group | null = null
   protected colorMode: ModelViewerColorMode = 'light'
   protected transparentBackground: boolean
-  /** Cap continuous rendering (RAF can run unbounded without vsync). */
-  protected readonly targetFrameMs = 1000 / 60
   protected lastRenderTime = 0
   protected rafId: number | null = null
   protected readonly onWindowResize = () => this.onResize()
@@ -496,7 +469,7 @@ export class ModelEditorViewport {
     this.ownsWindowSize = options.width == null || options.height == null
     this.renderer = new ViewportRenderer(canvasElement, {
       antialias: options.antialias ?? false,
-      alpha: this.transparentBackground,
+
       share: options.shareRenderer ?? true
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2))
@@ -565,7 +538,9 @@ export class ModelEditorViewport {
     canvasElement.addEventListener('pointerleave', this.onCanvasPointerLeave)
 
     this.onResize()
-    this.loadedModel = this.model.create().then(() => this.requestRendering())
+    this.loadedModel = Promise.all([this.model.create(), this.renderer.ready]).then(() =>
+      this.requestRendering()
+    )
   }
 
   protected get width() {
@@ -580,40 +555,36 @@ export class ModelEditorViewport {
     this.rafId = null
     const now = performance.now()
 
-    // Drop excess frames when the display/compositor does not vsync RAF.
     const elapsedSeconds =
       this.lastRenderTime > 0 ? Math.max(0, (now - this.lastRenderTime) / 1000) : 0
-    if (this.lastRenderTime > 0 && now - this.lastRenderTime < this.targetFrameMs) {
-      this.renderingRequested = false
-      this.scheduleRenderLoop()
-      return
-    }
     this.lastRenderTime = now
 
     this.stepCameraTween(now)
     this.controls.update()
     if (checkShouldTick && this.model.shouldTick) this.model.tick(elapsedSeconds)
-    const particleRuntimes = this.particleRuntimes()
-    if (particleRuntimes.length) {
-      // Refresh billboard orientation for immediate seek renders too. Those
-      // renders skip the normal clock advance, but particles still need the
-      // current camera and the final sampled attachment matrices.
+    const { particleRuntime, entityParticleRuntime } = this.model.animator
+    if (particleRuntime || entityParticleRuntime) {
       this.scene.updateMatrixWorld(true)
-      const { entityParticleRuntime } = this.model.animator
-      for (const particleRuntime of particleRuntimes) {
-        // A rewound entity holds its particles at the moment it shows.
-        const advancing =
-          checkShouldTick && !(particleRuntime === entityParticleRuntime && this.model.isRewound)
-        particleRuntime.setCamera(this.camera, !advancing)
-        if (advancing) particleRuntime.advance(elapsedSeconds)
-      }
+      if (particleRuntime) this.updateParticles(particleRuntime, elapsedSeconds, checkShouldTick)
+      if (entityParticleRuntime && entityParticleRuntime !== particleRuntime)
+        this.updateParticles(
+          entityParticleRuntime,
+          elapsedSeconds,
+          checkShouldTick && !this.model.isRewound
+        )
     }
     // One explicit world-matrix pass per frame; the renderer's own automatic
     // pass is disabled because it would walk the whole scene graph again.
     this.scene.updateMatrixWorld(true)
+    this.editMarkers?.sync(this.scene)
     this.updatePivotMarker()
     this.resizeHandles?.updateScale(this.camera)
-    this.renderer.render(this.scene, this.camera)
+    this.renderer.render(
+      this.scene,
+      this.camera,
+      particleRuntime ?? undefined,
+      entityParticleRuntime ?? undefined
+    )
     this.renderingRequested = false
 
     if (this.needsContinuousRendering()) this.scheduleRenderLoop()
@@ -624,19 +595,17 @@ export class ModelEditorViewport {
     return (
       this.model.shouldTick ||
       this.cameraTween !== null ||
-      this.particleRuntimes().some(runtime => runtime.effects.size > 0)
+      !!this.model.animator.particleRuntime?.effects.size ||
+      !!this.model.animator.entityParticleRuntime?.effects.size
     )
   }
 
-  /** The editor's particle runtime and the entity layer's, whichever are attached. */
-  protected particleRuntimes(): ParticleRuntime[] {
-    const { particleRuntime, entityParticleRuntime } = this.model.animator
-    return [particleRuntime, entityParticleRuntime].filter(
-      (runtime): runtime is ParticleRuntime => runtime !== undefined
-    )
+  private updateParticles(runtime: ParticleRuntime, elapsed: number, advancing: boolean) {
+    if (advancing) runtime.advance(elapsed, this.camera)
+    else runtime.setCamera(this.camera)
   }
 
-  /** Schedule the next capped RAF tick (no-op if one is already pending). */
+  /** Follow display refresh while active, with at most one callback pending. */
   protected scheduleRenderLoop() {
     if (this.disposed || this.renderingRequested) return
     this.renderingRequested = true
@@ -647,7 +616,7 @@ export class ModelEditorViewport {
     if (this.disposed) return
     if (immediate) {
       // Scrub / pose updates already sampled bones; still paint now, then
-      // resume the capped loop without advancing the animation clock twice.
+      // resume the frame loop without advancing the animation clock twice.
       if (this.rafId != null) cancelAnimationFrame(this.rafId)
       this.rafId = null
       this.renderingRequested = false
@@ -722,6 +691,8 @@ export class ModelEditorViewport {
       this.modelStage.remove(this.model.getGroup())
       // The effect layers belong to the viewer: the next model's clips fire into them.
       const effects = this.model.animator.takeEffects()
+      this.editMarkers?.dispose()
+      this.editMarkers = undefined
       this.model.dispose()
       this.model = new Model(modelData, texturePath, materialContext)
       this.model.animator.restoreEffects(effects)
@@ -825,7 +796,6 @@ export class ModelEditorViewport {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    this.picker.dispose()
     if (this.rafId != null) {
       cancelAnimationFrame(this.rafId)
       this.rafId = null
@@ -858,6 +828,7 @@ export class ModelEditorViewport {
     this.wireframeMaterial.dispose()
     this.selectionOverlayMaterial.dispose()
     this.hoverOverlayMaterial.dispose()
+    this.editMarkers?.dispose()
     this.model.dispose()
     this.scene.clear()
     // Do not call forceContextLoss() — it poisons the canvas for remounts.
@@ -871,7 +842,9 @@ export class ModelEditorViewport {
     if (this.disposed) return
     this.colorMode = mode
     const theme = VIEWPORT_THEME[mode]
-    this.scene.background = this.transparentBackground ? null : new Color(theme.background)
+    this.canvasElement.style.backgroundColor = this.transparentBackground
+      ? ''
+      : new Color(theme.background).getStyle()
     this.replaceGroundGrid(theme.gridCenter, theme.grid)
     ;(this.itemDisplay?.frame.material as LineBasicMaterial | undefined)?.color.set(
       theme.gridCenter
@@ -968,7 +941,7 @@ export class ModelEditorViewport {
     // A UV hint can add or remove a face. Only a local update keeps the compiled buffers.
     if (
       geometry !== this.model.getCompiledGeometry() ||
-      changes.some(change => change.kind !== 'cube-uv')
+      changes.some(change => change.kind !== 'cube-uv' && change.kind !== 'locator')
     ) {
       this.clearOnionSkin()
       // Topology changes may replace the shared vertex buffers.
@@ -1457,67 +1430,33 @@ export class ModelEditorViewport {
     void this.model.setGeometryPasses(passes).then(() => this.requestRendering())
   }
 
-  /**
-   * The current view rendered offscreen at `width`×`height`, as a PNG data
-   * URL: one frame of the model as it stands now, with the editor's camera.
-   */
-  captureFrame(width = 160, height = 160): string | null {
+  /** A variant grid shares one Pyrosome pass and keeps the editor camera,
+   * helper visibility, clear color and render target untouched. */
+  async openFrameCapture(width = 160, height = 160) {
     if (this.disposed || typeof document === 'undefined') return null
-    const target = new WebGLRenderTarget(width, height, { colorSpace: SRGBColorSpace })
-    const camera = this.camera
-    const aspect = camera instanceof PerspectiveCamera ? camera.aspect : camera.right
-    // The model alone, on a transparent background: no grid, selection or gizmos.
-    const helpers = (
-      [
-        this.groundGrid,
-        this.itemDisplay?.frame,
-        this.coordinateOverlayGroup,
-        this.onionGroup,
-        this.selectionHelper,
-        this.selectionOverlay,
-        this.cubeOutline,
-        this.hoverOverlay,
-        this.highlightOverlay,
-        this.wireframeOverlay,
-        this.pivotMarker,
-        this.resizeHandles?.group,
-        this.transformControls.getHelper()
-      ] as (Object3D | null | undefined)[]
-    ).filter((object): object is Object3D => !!object && object.visible)
-    const background = this.scene.background
-    const clearAlpha = this.renderer.gl.getClearAlpha()
-    for (const helper of helpers) helper.visible = false
-    this.scene.background = null
-    this.renderer.gl.setClearAlpha(0)
-    try {
-      setCameraAspect(camera, width / height)
-      this.scene.updateMatrixWorld(true)
-      // Into the capture target directly: the viewport renderer's own render draws to the screen.
-      this.renderer.gl.setRenderTarget(target)
-      this.renderer.gl.render(this.scene, camera)
-      const pixels = new Uint8Array(width * height * 4)
-      this.renderer.gl.readRenderTargetPixels(target, 0, 0, width, height, pixels)
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) return null
-      const image = context.createImageData(width, height)
-      // GL rows run bottom up.
-      for (let row = 0; row < height; row++)
-        image.data.set(
-          pixels.subarray((height - 1 - row) * width * 4, (height - row) * width * 4),
-          row * width * 4
-        )
-      context.putImageData(image, 0, 0)
-      return canvas.toDataURL('image/png')
-    } finally {
-      for (const helper of helpers) helper.visible = true
-      this.scene.background = background
-      this.renderer.gl.setClearAlpha(clearAlpha)
-      this.renderer.gl.setRenderTarget(null)
-      target.dispose()
-      setCameraAspect(camera, aspect)
+    const model = this.model
+    const camera = this.camera.clone()
+    setCameraAspect(camera, width / height)
+    camera.updateMatrixWorld()
+    const capture = await openEntityCapture(width, height, true)
+    if (this.disposed || model !== this.model) {
+      capture.dispose()
+      return null
+    }
+    return {
+      frame: () => {
+        if (this.disposed || this.model !== model || capture.lost) return null
+        const root = model.getGroup()
+        root.updateWorldMatrix(true, true)
+        const image = document.createElement('canvas')
+        image.width = width
+        image.height = height
+        const context = image.getContext('2d')
+        if (!context) return null
+        context.drawImage(capture.draw(root, camera, true), 0, 0)
+        return image
+      },
+      dispose: capture.dispose
     }
   }
 
@@ -1830,7 +1769,10 @@ export class ModelEditorViewport {
   /** Highlight bone pivot markers for bones keyed at the selected stamp. */
   setKeyframeBoneHighlights(names: Iterable<string> | null) {
     if (this.disposed) return
-    this.model.setKeyframeBoneHighlights(names, this.editMode !== 'orbit')
+    const visible = this.editMode !== 'orbit'
+    if (!names && !visible && !this.editMarkers) return
+    const markers = (this.editMarkers ??= new EditorMarkers())
+    markers.bones(this.model.getBoneMap(), visible, names ? new Set(names) : undefined)
     this.requestRendering(true)
   }
 
@@ -1907,10 +1849,18 @@ export class ModelEditorViewport {
     const selectedLocator = this.editSelection?.locator
       ? { bone: this.editSelection.bone, locator: this.editSelection.locator }
       : null
-    this.model.setEditHelpersVisible(
-      this.editMode !== 'orbit' || this.editSelection !== null,
-      selectedLocator
-    )
+    const visible = this.editMode !== 'orbit' || this.editSelection !== null
+    if (visible || this.editMarkers) {
+      const markers = (this.editMarkers ??= new EditorMarkers())
+      markers.bones(this.model.getBoneMap(), visible)
+      markers.locators(
+        this.model.getLocatorTargets(),
+        visible,
+        selectedLocator
+          ? this.model.getLocator(`${selectedLocator.bone}:${selectedLocator.locator}`)
+          : undefined
+      )
+    }
     if (!this.editSelection || this.editMode === 'orbit') {
       // Detached gizmos must not keep listening or orbit stays blocked.
       this.transformControls.enabled = false
@@ -2273,7 +2223,11 @@ export class ModelEditorViewport {
    * The model face under a canvas coordinate (null over nothing), with the
    * pointer ray set; undefined when the viewport cannot pick.
    */
-  protected pointerFace(clientX: number, clientY: number): number | null | undefined {
+  protected pointerFace(
+    clientX: number,
+    clientY: number,
+    paint = false
+  ): number | null | undefined {
     if (this.disposed) return undefined
     const rect = this.canvasElement.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return undefined
@@ -2286,14 +2240,24 @@ export class ModelEditorViewport {
       -((clientY - rect.top) / rect.height) * 2 + 1
     )
     this.raycaster.setFromCamera(this.pointer, this.camera)
-    return this.picker.pick(
-      this.renderer.gl,
-      this.scene,
-      this.camera,
-      clientX - rect.left,
-      clientY - rect.top,
-      rect.width,
-      rect.height
+    if (
+      clientX < rect.left ||
+      clientY < rect.top ||
+      clientX >= rect.left + rect.width ||
+      clientY >= rect.top + rect.height
+    )
+      return null
+    const ray = this.raycaster.ray
+    // Clip distances lie along camera Z, while the ray measures path length.
+    const e = this.camera.matrixWorldInverse.elements
+    const d = ray.direction
+    const scale = -1 / (e[2]! * d.x + e[6]! * d.y + e[10]! * d.z)
+    this.pointerResult.texel = paint ? this.pointerTexel : undefined
+    return this.model.nearestFace(
+      ray,
+      Math.max(0, this.camera.near * scale),
+      this.camera.far * scale,
+      this.pointerResult
     )
   }
 
@@ -2306,45 +2270,29 @@ export class ModelEditorViewport {
     clientX: number,
     clientY: number
   ): (ModelViewerHit & { texel: [number, number]; materialInstance: string | null }) | null {
-    const face = this.pointerFace(clientX, clientY)
+    const face = this.pointerFace(clientX, clientY, true)
     if (face === undefined || face === null) return null
     const hit = this.model.pickFace(face)
-    const point = this.model.faceTexel(face, this.raycaster.ray)
-    if (!hit || !point) return null
+    if (!hit) return null
     return {
       bone: hit.bone,
       cube: hit.cube,
       face: hit.face ?? undefined,
       materialInstance: hit.materialInstance ?? null,
-      texel: [Math.floor(point[0]), Math.floor(point[1])]
+      texel: [Math.floor(this.pointerTexel.x), Math.floor(this.pointerTexel.y)]
     }
   }
 
   /**
-   * Find the Bedrock bone/cube under a canvas coordinate. The model is picked
-   * on the GPU (one pixel, whatever its size); editor markers, which are few,
-   * are raycast, and whichever is nearer along the pointer ray wins.
+   * The nearest visible marker or model face along the pointer ray wins.
    */
   pick(clientX: number, clientY: number): ModelViewerHit | null {
     const face = this.pointerFace(clientX, clientY)
     if (face === undefined) return null
     const modelHit = face === null ? null : this.model.pickFace(face)
-    const modelDistance =
-      face === null ? Infinity : (this.model.faceRayDistance(face, this.raycaster.ray) ?? Infinity)
-    for (const hit of this.raycaster.intersectObjects(this.model.getPickHelpers(), true)) {
-      if (hit.distance > modelDistance) break
-      if (!hit.object.visible) continue
-      let object: Object3D | undefined = hit.object
-      while (object) {
-        const locatorMatch = /^#pivot\.(.+)#locator\.(.+)$/.exec(object.name)
-        if (locatorMatch) return { bone: locatorMatch[1]!, cube: null, locator: locatorMatch[2]! }
-        if (object.name === '#bone-marker') {
-          const pivot = /^#pivot\.(.+)$/.exec(object.parent?.name ?? '')
-          if (pivot) return { bone: pivot[1]!, cube: null }
-        }
-        object = object.parent ?? undefined
-      }
-    }
+    const modelDistance = face === null ? Infinity : this.pointerResult.distance
+    const marker = this.editMarkers?.pick(this.raycaster.ray, modelDistance)
+    if (marker) return marker
     return modelHit
       ? { bone: modelHit.bone, cube: modelHit.cube, face: modelHit.face ?? undefined }
       : null

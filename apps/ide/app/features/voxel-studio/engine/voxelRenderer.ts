@@ -1,3 +1,5 @@
+import { openWorld, type BlockShape, type BlockBatch } from '@salpland/pyrosome/world'
+import { GuideList } from '@salpland/model-viewer/three'
 import type * as Three from 'three'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
@@ -9,15 +11,13 @@ import { resolveBlockModel, type BlockModelMaterial } from './blockModels'
 import {
   bakeVoxelModel,
   mergeBakedVoxelModels,
-  modelPlacements,
+  ModelRuns,
+  regionModel,
+  MODEL_INSTANCE_THRESHOLD,
   terrainQuads,
-  type ModelPlacement
+  type RegionModel
 } from './voxelModelGeometry'
-import {
-  createVoxelGeometry,
-  updateVoxelGeometry,
-  type VoxelGeometryBuffers
-} from './voxelGpuBuffers'
+import type { BlockBounds } from './voxelGpuBuffers'
 import { createVoxelTerrain } from './voxelTerrain'
 import { ALL_FACES_CONNECTED } from './terrainVisibility'
 
@@ -63,22 +63,35 @@ type SceneAtmosphere = {
 }
 
 const MESH_SCALE = 1 / 16
-const MODEL_INSTANCE_THRESHOLD = 8
 const FACE_SLOTS: Record<Face, number> = { west: 0, east: 1, down: 2, up: 3, north: 4, south: 5 }
 
-type ModelBuffers = ReturnType<typeof bakeVoxelModel>
-type CachedBlockModel = { buffers: ModelBuffers; geometry?: Three.BufferGeometry }
-type RegionEntry = {
-  /** Model meshes; in the scene only while it has children. */
-  group: Three.Group
-  ownedGeometry: Three.BufferGeometry[]
-  instances: Three.InstancedMesh[]
-  modelBatches: Map<CachedBlockModel, Three.InstancedMesh>
-  upload: RegionUpload
+type CachedBlockModel = RegionModel & {
+  shape?: BlockShape
+  users: number
 }
+type ModelDraw = {
+  gpu: BlockBatch
+  shape: BlockShape
+  slot: number
+  depth: number
+  box: Three.Box3
+  opaque: number
+  blended: number
+  count: number
+}
+type ModelBatch = ModelDraw & { cells: Int16Array<ArrayBuffer> }
+function backToFront(a: ModelDraw, b: ModelDraw) {
+  return b.depth - a.depth
+}
+type RegionModels = {
+  origin: Cell
+  sparse?: ModelDraw
+  modelBatches: Map<CachedBlockModel, ModelBatch>
+}
+type RegionEntry = { models?: RegionModels; upload: RegionUpload }
 
 /**
- * Owns the WebGL renderer, both cameras, region meshes and overlay layers.
+ * Owns the Pyrosome world pass, both cameras, region meshes and overlay layers.
  * Rendering is on demand: callers request a frame after changing anything.
  */
 export async function createVoxelRenderer(options: {
@@ -88,50 +101,38 @@ export async function createVoxelRenderer(options: {
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
 }) {
-  const three = await import('three')
-  const renderer = new three.WebGLRenderer({
-    canvas: options.canvas,
-    antialias: true,
-    alpha: true,
-    powerPreference: 'high-performance',
-    preserveDrawingBuffer: false
-  })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-  renderer.setClearColor(0x000000, 0)
-  renderer.outputColorSpace = three.SRGBColorSpace
-  const gl = renderer.getContext() as WebGL2RenderingContext
-  const maxLayers =
-    typeof gl.MAX_ARRAY_TEXTURE_LAYERS === 'number'
-      ? Number(gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))
-      : 256
-  const atlas: VoxelAtlas = createVoxelAtlas(three, maxLayers)
-  const voxelTerrain = createVoxelTerrain(three, renderer, atlas)
-
-  const scene = new three.Scene()
+  const [three, pass] = await Promise.all([import('three'), openWorld(options.canvas)])
+  const guides = new GuideList()
+  const atlas: VoxelAtlas = createVoxelAtlas(three, pass.maxLayers)
+  const voxelTerrain = createVoxelTerrain(three, pass, atlas)
   const perspective = new three.PerspectiveCamera(70, 1, 0.05, 6000)
   perspective.rotation.order = 'YXZ'
   const orthographic = new three.OrthographicCamera(-10, 10, 10, -10, -5000, 5000)
   orthographic.rotation.order = 'YXZ'
   let camera: Three.PerspectiveCamera | Three.OrthographicCamera = perspective
 
-  const terrain = new three.Group()
-  terrain.name = 'terrain'
   const overlays = new three.Group()
   overlays.name = 'overlays'
-  terrain.add(...voxelTerrain.proxies)
-  scene.add(terrain, overlays)
-  // Overlay helpers light themselves; one hemisphere light keeps any
-  // standard materials (entities) readable.
-  scene.add(new three.HemisphereLight(0xffffff, 0x445566, 2.2))
-
+  const draws: ModelDraw[] = []
   const regions = new Map<string, RegionEntry>()
+  const translucent: ModelDraw[] = []
+  const center = new three.Vector3()
+  let calls = 0,
+    triangles = 0
+  function drawModel(mesh: ModelDraw, blend: boolean) {
+    const length = blend ? mesh.blended : mesh.opaque
+    if (!length) return
+    mesh.gpu.draw(blend ? mesh.opaque : 0, length, mesh.count, blend)
+    calls++
+    triangles += (length / 3) * mesh.count
+  }
+  const runs = new ModelRuns<CachedBlockModel>()
   const compiledModels = new Map<string, CachedBlockModel | null>()
   /**
    * Atlas material of each block face, by block key: one lookup per palette
    * entry instead of building a key string per face group. -1 is unassigned.
    */
   const faceMaterials = new Map<string, Int32Array>()
-  const pendingMaterials = new Set<number>()
   let materialGeneration = 0
   let frameRequested = false
   let animationHandle: number | null = null
@@ -140,17 +141,20 @@ export async function createVoxelRenderer(options: {
   let disposed = false
   let width = 1
   let height = 1
-  const frameTimes: number[] = []
+  const size = { width, height }
+  // The HUD only samples a few times per second. Keep an exact rolling
+  // count without shifting an array or publishing Solid state every frame.
+  let frameTimes = new Float64Array(128)
+  let frameHead = 0,
+    frameCount = 0,
+    lastStats = -Infinity
 
   function bindMaterial(id: number, block: StudioBlock, face: Face) {
-    if (id <= 0 || atlas.isResolved(id) || pendingMaterials.has(id)) return
-    pendingMaterials.add(id)
+    if (!atlas.beginLoad(id)) return
     const generation = materialGeneration
     void options.textures.load(block, face).then(
       loaded => {
         if (generation !== materialGeneration || disposed) return
-        pendingMaterials.delete(id)
-        if (disposed) return
         if (!loaded) {
           atlas.markMissing(id)
           return
@@ -162,7 +166,7 @@ export async function createVoxelRenderer(options: {
         // A failed request is not a missing texture: keep the fallback
         // color and bind again with the next region that draws this face.
         if (generation !== materialGeneration || disposed) return
-        pendingMaterials.delete(id)
+        atlas.retryLoad(id)
       }
     )
   }
@@ -172,13 +176,11 @@ export async function createVoxelRenderer(options: {
     const id = atlas.material(
       `model:${material.firstFrame ? 'frame:' : ''}${material.texture}:${material.renderMethod ?? 'opaque'}`
     )
-    if (id <= 0 || atlas.isResolved(id) || pendingMaterials.has(id)) return id
-    pendingMaterials.add(id)
+    if (!atlas.beginLoad(id)) return id
     const generation = materialGeneration
     void options.textures.loadModel(material.texture, material.firstFrame).then(
       loaded => {
         if (generation !== materialGeneration || disposed) return
-        pendingMaterials.delete(id)
         if (loaded)
           atlas.resolveMaterial(
             id,
@@ -192,96 +194,145 @@ export async function createVoxelRenderer(options: {
       },
       () => {
         if (generation !== materialGeneration || disposed) return
-        pendingMaterials.delete(id)
+        atlas.retryLoad(id)
       }
     )
     return id
   }
 
-  function createGeometry(buffers: ModelBuffers): Three.BufferGeometry {
-    return createVoxelGeometry(buffers)
+  // Dense active slots. Removal moves just the last draw and fixes its index.
+  function createDraw(
+    shape: BlockShape,
+    origin: Cell,
+    capacity: number,
+    b: RegionModel['buffers']
+  ) {
+    const draw = {
+      shape,
+      gpu: shape.instances(origin.x, origin.y, origin.z, capacity),
+      slot: draws.length,
+      depth: 0,
+      box: new three.Box3(),
+      opaque: b.opaqueCount,
+      blended: b.blendedCount,
+      count: 1
+    }
+    draws.push(draw)
+    return draw
   }
-
+  function bounds(
+    box: Three.Box3,
+    origin: Cell,
+    b: BlockBounds,
+    dx = 0,
+    dy = 0,
+    dz = 0,
+    x = 0,
+    y = 0,
+    z = 0
+  ) {
+    box.min.set(
+      origin.x + dx + b[0] * MESH_SCALE,
+      origin.y + dy + b[1] * MESH_SCALE,
+      origin.z + dz + b[2] * MESH_SCALE
+    )
+    box.max.set(
+      origin.x + x + b[3] * MESH_SCALE,
+      origin.y + y + b[4] * MESH_SCALE,
+      origin.z + z + b[5] * MESH_SCALE
+    )
+  }
+  function createBatch(model: CachedBlockModel, capacity: number, origin: Cell): ModelBatch {
+    if (!model.shape) {
+      model.shape = pass.shape()
+      model.shape.update(model.buffers.vertices, model.buffers.indices)
+    }
+    model.users++
+    const batch = createDraw(model.shape, origin, capacity, model.buffers) as ModelBatch
+    batch.cells = new Int16Array(capacity * 3)
+    return batch
+  }
+  function releaseDraw(draw: ModelDraw) {
+    const last = draws.pop()!
+    if (last !== draw) draws[(last.slot = draw.slot)] = last
+    draw.gpu.dispose()
+  }
+  function releaseBatch(model: CachedBlockModel, batch: ModelBatch) {
+    releaseDraw(batch)
+    if (!--model.users) {
+      batch.shape.dispose()
+      model.shape = undefined
+    }
+  }
+  function releaseSparse(draw: ModelDraw) {
+    releaseDraw(draw)
+    draw.shape.dispose()
+  }
+  function releaseModels(models: RegionModels) {
+    for (const [model, batch] of models.modelBatches) releaseBatch(model, batch)
+    if (models.sparse) releaseSparse(models.sparse)
+  }
   function cachedModel(block: StudioBlock, key: string): CachedBlockModel | null {
-    if (!compiledModels.has(key)) {
-      try {
-        const definition = resolveBlockModel(block, options.library?.() ?? null)
-        compiledModels.set(
-          key,
-          definition
-            ? {
-                buffers: bakeVoxelModel(
+    const found = compiledModels.get(key)
+    if (found !== undefined) return found
+    try {
+      const definition = resolveBlockModel(block, options.library?.() ?? null)
+      compiledModels.set(
+        key,
+        definition
+          ? {
+              users: 0,
+              ...regionModel(
+                bakeVoxelModel(
                   { definition, geometry: compileBedrockGeometry(definition.geometry) },
                   block,
                   modelMaterial
                 )
-              }
-            : null
-        )
-      } catch {
-        compiledModels.set(key, null)
-      }
+              )
+            }
+          : null
+      )
+    } catch {
+      compiledModels.set(key, null)
     }
     return compiledModels.get(key) ?? null
   }
 
   function buildRegion(upload: RegionUpload, previous?: RegionEntry): RegionEntry {
     const { mesh, palette } = upload
-    const group = previous?.group ?? new three.Group()
-    group.name = `${upload.key} models`
-    group.position.set(upload.origin.x, upload.origin.y, upload.origin.z)
-    group.scale.setScalar(MESH_SCALE)
-    group.matrixAutoUpdate = false
-    group.updateMatrix()
-    const entry: RegionEntry = previous ?? {
-      group,
-      ownedGeometry: [],
-      instances: [],
-      modelBatches: new Map(),
-      upload
+    const entry: RegionEntry = previous ?? { upload }
+    const prev = entry.models?.origin
+    if (
+      entry.models &&
+      prev &&
+      (prev.x !== upload.origin.x || prev.y !== upload.origin.y || prev.z !== upload.origin.z)
+    ) {
+      releaseModels(entry.models)
+      entry.models = undefined
     }
     entry.upload = upload
-    const retainedBatches = new Set<CachedBlockModel>()
-    function updateMesh(name: string, buffers: VoxelGeometryBuffers) {
-      let drawable = group.getObjectByName(name) as Three.Mesh | undefined
-      if (!buffers.indices.length) {
-        drawable?.geometry.dispose()
-        drawable?.removeFromParent()
-        return
-      }
-      if (!drawable) {
-        drawable = new three.Mesh(createVoxelGeometry(buffers, true), atlas.materials)
-        drawable.name = name
-        drawable.matrixAutoUpdate = false
-        group.add(drawable)
-      } else if (!updateVoxelGeometry(drawable.geometry, buffers)) {
-        drawable.geometry.dispose()
-        drawable.geometry = createVoxelGeometry(buffers, true, 1.25)
-      }
-    }
-    const replaced = new Set<number>()
     // Each palette entry's key and face materials resolve once per upload.
     const paletteKeys: Array<string | undefined> = []
     const keyOf = (index: number) => (paletteKeys[index] ??= blockKey(palette[index]!))
     const paletteFaces: Array<Int32Array | undefined> = []
-    // Runs are per palette entry, so each one resolves its model once.
-    const batches = new Map<CachedBlockModel, ModelPlacement[]>()
-    for (const placement of modelPlacements(mesh.modelInstances)) {
-      const block = palette[placement.paletteIndex]
-      if (!block) continue
-      const model = cachedModel(block, keyOf(placement.paletteIndex))
-      if (!model) continue
-      replaced.add(placement.paletteIndex)
-      // Invisible bones can intentionally produce an empty model. Its terrain
-      // fallback still needs removing, but it needs no model draw call.
-      if (!model.buffers.indices.length) continue
-      const placements = batches.get(model)
-      if (placements) placements.push(placement)
-      else batches.set(model, [placement])
+    const instances = mesh.modelInstances
+    runs.reset(instances ? instances.runs.length / 2 : 0)
+    if (instances) {
+      const data = instances.runs
+      for (let i = 0, start = 0; i < data.length; i += 2) {
+        const id = data[i]!,
+          count = data[i + 1]!
+        const block = palette[id]
+        if (block) {
+          const model = cachedModel(block, keyOf(id))
+          if (model) runs.add(model, id, start, count)
+        }
+        start += count * 3
+      }
     }
     const { origin } = upload
     const meshBounds =
-      replaced.size === 0 && mesh.bounds
+      runs.size === 0 && mesh.bounds
         ? ([
             (mesh.bounds[0] - origin.x) * 16,
             (mesh.bounds[1] - origin.y) * 16,
@@ -293,7 +344,7 @@ export async function createVoxelRenderer(options: {
         : undefined
     const terrainBuffers = terrainQuads(
       mesh,
-      replaced,
+      runs,
       (paletteIndex, direction, color) => {
         const block = palette[paletteIndex]
         if (!block) return 0
@@ -337,114 +388,66 @@ export async function createVoxelRenderer(options: {
         { fade: upload.fade === true }
       )
     } else voxelTerrain.remove(upload.key, { fade: upload.fade === true })
-    const rarePlacements: ModelPlacement[] = []
-    const rareModels = new Map<number, ModelBuffers>()
-    for (const [model, placements] of batches) {
-      const count = placements.reduce((sum, placement) => sum + placement.cells.length / 3, 0)
-      if (count < MODEL_INSTANCE_THRESHOLD) {
-        for (const placement of placements) {
-          rarePlacements.push(placement)
-          rareModels.set(placement.paletteIndex, model.buffers)
-        }
-        continue
+    if (!instances || !runs.models.length) {
+      if (entry.models) {
+        releaseModels(entry.models)
+        entry.models = undefined
       }
-      model.geometry ??= createGeometry(model.buffers)
-      retainedBatches.add(model)
-      let instanced = entry.modelBatches.get(model)
-      if (instanced && instanced.instanceMatrix.count < count) {
-        instanced.removeFromParent()
-        instanced.dispose()
-        instanced = undefined
+      return entry
+    }
+    const models: RegionModels = (entry.models ??= { origin, modelBatches: new Map() })
+    const { modelBatches } = models
+    for (const batch of modelBatches.values()) batch.count = 0
+    const cells = instances.cells
+    for (const model of runs.models) {
+      const count = model.count
+      if (count < MODEL_INSTANCE_THRESHOLD) continue
+      let batch = modelBatches.get(model)
+      const newBuffer = !batch || batch.cells.length < count * 3
+      if (!batch || newBuffer) {
+        const next = createBatch(model, batch ? Math.ceil(count * 1.25) : count, origin)
+        if (batch) releaseBatch(model, batch)
+        batch = next
+        modelBatches.set(model, batch)
       }
-      const newBuffer = !instanced
-      if (!instanced) {
-        instanced = new three.InstancedMesh(
-          model.geometry,
-          atlas.materials,
-          entry.modelBatches.has(model) ? Math.ceil(count * 1.25) : count
+      batch.count = count
+      runs.writeCells(model, cells, batch.cells)
+      const { firstChanged, lastChanged, minX, minY, minZ, maxX, maxY, maxZ } = runs
+      if (newBuffer || lastChanged >= firstChanged) {
+        batch.gpu.update(
+          batch.cells,
+          newBuffer ? 0 : firstChanged,
+          newBuffer ? count * 3 : lastChanged + 1
         )
-        instanced.name = 'voxel-model-instances'
-        instanced.matrixAutoUpdate = false
-        instanced.instanceMatrix.setUsage(three.DynamicDrawUsage)
-        entry.modelBatches.set(model, instanced)
-        group.add(instanced)
       }
-      instanced.count = count
-      let firstChanged = Infinity,
-        lastChanged = -1
-      let minX = Infinity,
-        minY = Infinity,
-        minZ = Infinity
-      let maxX = -Infinity,
-        maxY = -Infinity,
-        maxZ = -Infinity
-      const values = instanced.instanceMatrix.array
-      let index = 0
-      for (const { cells } of placements) {
-        for (let cell = 0; cell < cells.length; cell += 3, index++) {
-          const x = cells[cell]! * 16,
-            y = cells[cell + 1]! * 16,
-            z = cells[cell + 2]! * 16
-          const offset = index * 16 + 12
-          if (values[offset] !== x || values[offset + 1] !== y || values[offset + 2] !== z) {
-            values[offset] = x
-            values[offset + 1] = y
-            values[offset + 2] = z
-            firstChanged = Math.min(firstChanged, offset)
-            lastChanged = offset + 2
-          }
-          minX = Math.min(minX, x)
-          maxX = Math.max(maxX, x)
-          minY = Math.min(minY, y)
-          maxY = Math.max(maxY, y)
-          minZ = Math.min(minZ, z)
-          maxZ = Math.max(maxZ, z)
-        }
-      }
-      if (lastChanged >= firstChanged) {
-        // Three uploads new buffers in full and leaves updateRanges intact.
-        // Ranges are useful only after that first allocation.
-        if (!newBuffer)
-          instanced.instanceMatrix.addUpdateRange(firstChanged, lastChanged - firstChanged + 1)
-        instanced.instanceMatrix.needsUpdate = true
-      }
-      // Translation-only instances need just one pass over their coordinates;
-      // avoid transforming the complete model bounds once per instance.
-      const bounds = model.geometry.boundingBox!
-      instanced.boundingBox = new three.Box3(
-        new three.Vector3(bounds.min.x + minX, bounds.min.y + minY, bounds.min.z + minZ),
-        new three.Vector3(bounds.max.x + maxX, bounds.max.y + maxY, bounds.max.z + maxZ)
-      )
-      instanced.boundingSphere = instanced.boundingBox.getBoundingSphere(new three.Sphere())
+      bounds(batch.box, origin, model.buffers.bounds, minX, minY, minZ, maxX, maxY, maxZ)
     }
-    // Many state variants with only a few occurrences would otherwise create
-    // a draw call each. Merge their cached, already transformed vertices once.
-    updateMesh('voxel-models', mergeBakedVoxelModels(rarePlacements, rareModels))
-    for (const [model, instanced] of entry.modelBatches) {
-      if (retainedBatches.has(model)) continue
-      instanced.removeFromParent()
-      instanced.dispose()
-      entry.modelBatches.delete(model)
+    if (runs.sparse) {
+      const b = mergeBakedVoxelModels(runs, cells)
+      const draw = (models.sparse ??= createDraw(pass.shape(), origin, 0, b))
+      draw.shape.update(b.vertices, b.indices)
+      draw.opaque = b.opaqueCount
+      draw.blended = b.blendedCount
+      bounds(draw.box, origin, b.bounds)
+    } else if (models.sparse) {
+      releaseSparse(models.sparse)
+      models.sparse = undefined
     }
-    entry.instances = [...entry.modelBatches.values()]
-    entry.ownedGeometry = group.children
-      .filter(child => !(child instanceof three.InstancedMesh))
-      .map(child => (child as Three.Mesh).geometry)
-    // Terrain-only regions add no scene objects.
-    if (group.children.length && !group.parent) terrain.add(group)
-    else if (!group.children.length) group.removeFromParent()
+    for (const [model, batch] of modelBatches) {
+      if (batch.count) continue
+      releaseBatch(model, batch)
+      modelBatches.delete(model)
+    }
     return entry
   }
 
   function disposeRegion(entry: RegionEntry, fade = false) {
-    entry.group.removeFromParent()
+    if (entry.models) releaseModels(entry.models)
     voxelTerrain.remove(entry.upload.key, { fade })
-    for (const geometry of entry.ownedGeometry) geometry.dispose()
-    for (const instance of entry.instances) instance.dispose()
   }
 
   function clearModelCache() {
-    for (const model of compiledModels.values()) model?.geometry?.dispose()
+    runs.reset(0)
     compiledModels.clear()
   }
 
@@ -478,7 +481,6 @@ export async function createVoxelRenderer(options: {
   /** Rebind atlas IDs and cached model buffers after pack assets reload. */
   function refreshMaterials() {
     materialGeneration++
-    pendingMaterials.clear()
     const uploads = [...regions.values()].map(entry => entry.upload)
     clearRegions()
     clearModelCache()
@@ -507,7 +509,13 @@ export async function createVoxelRenderer(options: {
   function resize(nextWidth: number, nextHeight: number) {
     width = Math.max(1, nextWidth)
     height = Math.max(1, nextHeight)
-    renderer.setSize(width, height, false)
+    size.width = width
+    size.height = height
+    const ratio = Math.min(window.devicePixelRatio || 1, 2)
+    const w = Math.floor(width * ratio),
+      h = Math.floor(height * ratio)
+    if (options.canvas.width !== w) options.canvas.width = w
+    if (options.canvas.height !== h) options.canvas.height = h
     perspective.aspect = width / height
     perspective.updateProjectionMatrix()
     const halfHeight = (orthographic.top - orthographic.bottom) / 2 || 10
@@ -519,37 +527,48 @@ export async function createVoxelRenderer(options: {
     requestRender()
   }
 
-  /** World-space ray through a client-space point. */
+  const near = new three.Vector3(),
+    direction = new three.Vector3(),
+    scratch = new three.Vector3()
+  /** World-space ray through a client point. Navigation keeps two rays across a zoom. */
   function screenRay(clientX: number, clientY: number): Ray {
     const rect = options.canvas.getBoundingClientRect()
-    const ndc = new three.Vector2(
-      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
-      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-    )
+    const x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+    const y = 1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2
     camera.updateMatrixWorld()
-    const near = new three.Vector3(ndc.x, ndc.y, -1).unproject(camera)
-    const far = new three.Vector3(ndc.x, ndc.y, 1).unproject(camera)
-    const direction = far.clone().sub(near).normalize()
-    if ((camera as Three.OrthographicCamera).isOrthographicCamera) {
-      // Orthographic near planes sit far behind the camera; start rays at
-      // the camera plane so picking distances stay small.
-      near.addScaledVector(direction, camera.position.clone().sub(near).dot(direction))
-    }
+    near.set(x, y, -1).unproject(camera)
+    direction.set(x, y, 1).unproject(camera).sub(near).normalize()
+    if (camera === orthographic)
+      near.addScaledVector(direction, scratch.subVectors(camera.position, near).dot(direction))
     return {
       origin: { x: near.x, y: near.y, z: near.z },
       direction: { x: direction.x, y: direction.y, z: direction.z }
     }
   }
 
-  /** Client-space position of a world point, or null behind the camera. */
-  function project(point: Cell): { x: number; y: number } | null {
+  /** Read layout once and project all the selection handles in one pass. */
+  function nearestHandle(
+    handles: readonly Three.Object3D[],
+    clientX: number,
+    clientY: number,
+    radius: number
+  ) {
     const rect = options.canvas.getBoundingClientRect()
-    const vector = new three.Vector3(point.x, point.y, point.z).project(camera)
-    if (vector.z > 1) return null
-    return {
-      x: rect.left + ((vector.x + 1) / 2) * rect.width,
-      y: rect.top + ((1 - vector.y) / 2) * rect.height
+    camera.updateMatrixWorld()
+    let closest = radius * radius
+    let best: Three.Object3D | undefined
+    for (const handle of handles) {
+      scratch.copy(handle.position).project(camera)
+      if (scratch.z > 1) continue
+      const dx = rect.left + (scratch.x + 1) * 0.5 * rect.width - clientX
+      const dy = rect.top + (1 - scratch.y) * 0.5 * rect.height - clientY
+      const d = dx * dx + dy * dy
+      if (d < closest) {
+        best = handle
+        closest = d
+      }
     }
+    return best
   }
 
   function renderFrame(now: number) {
@@ -569,20 +588,57 @@ export async function createVoxelRenderer(options: {
       clearTimeout(atlasFlushTimer)
       atlasFlushTimer = null
     }
-    renderer.render(scene, camera)
-    frameTimes.push(now)
-    while (frameTimes.length && now - frameTimes[0]! > 1000) frameTimes.shift()
-    const terrainStats = voxelTerrain.stats()
-    options.onStats?.({
-      fps: frameTimes.length,
-      // Each terrain proxy counts as one empty Three draw.
-      drawCalls: renderer.info.render.calls - 2 + terrainStats.drawCalls,
-      triangles: renderer.info.render.triangles + terrainStats.quads * 2,
-      regions: regions.size
-    })
+    voxelTerrain.begin(camera)
+    voxelTerrain.draw(false)
+    overlays.updateMatrixWorld()
+    calls = triangles = 0
+    for (let i = 0; i < draws.length; i++) {
+      const draw = draws[i]!
+      if (!voxelTerrain.frustum.intersectsBox(draw.box)) continue
+      drawModel(draw, false)
+      if (draw.blended) {
+        draw.depth = -draw.box.getCenter(center).applyMatrix4(camera.matrixWorldInverse).z
+        translucent.push(draw)
+      }
+    }
+    voxelTerrain.draw(true)
+    if (translucent.length) {
+      translucent.sort(backToFront)
+      for (const mesh of translucent) drawModel(mesh, true)
+      translucent.length = 0
+    }
+    guides.collect(overlays)
+    guides.draw(pass, voxelTerrain.viewProjection)
+    pass.end()
+    const active = continuous || voxelTerrain.animating()
+    if (options.onStats) {
+      while (frameCount && now - frameTimes[frameHead]! > 1000) {
+        frameHead = (frameHead + 1) & (frameTimes.length - 1)
+        frameCount--
+      }
+      if (frameCount === frameTimes.length) {
+        const next = new Float64Array(frameCount * 2)
+        for (let i = 0; i < frameCount; i++)
+          next[i] = frameTimes[(i + frameHead) & (frameCount - 1)]!
+        frameTimes = next
+        frameHead = 0
+      }
+      frameTimes[(frameHead + frameCount) & (frameTimes.length - 1)] = now
+      frameCount++
+      if (!active || now - lastStats >= 200) {
+        lastStats = now
+        const terrainStats = voxelTerrain.stats()
+        options.onStats({
+          fps: frameCount,
+          drawCalls: calls + guides.calls + terrainStats.drawCalls,
+          triangles: triangles + guides.triangles + terrainStats.quads * 2,
+          regions: regions.size
+        })
+      }
+    }
     frameRequested = false
     // Fades advance per frame, so they keep frames coming until done.
-    if (continuous || voxelTerrain.animating()) requestRender()
+    if (active) requestRender()
     else lastFrame = 0
   }
 
@@ -599,7 +655,6 @@ export async function createVoxelRenderer(options: {
     atlasFlushTimer = null
     clearRegions()
     clearModelCache()
-    pendingMaterials.clear()
     overlays.traverse(object => {
       const drawable = object as Three.Mesh
       drawable.geometry?.dispose()
@@ -609,24 +664,19 @@ export async function createVoxelRenderer(options: {
     })
     voxelTerrain.dispose()
     atlas.dispose()
-    renderer.dispose()
-    renderer.forceContextLoss()
+    guides.dispose()
+    pass.dispose()
   }
 
   return {
     three,
-    renderer,
-    scene,
     overlays,
-    terrain,
     perspective,
     orthographic,
     get camera() {
       return camera
     },
-    get size() {
-      return { width, height }
-    },
+    size,
     setRegion,
     removeRegion,
     clearRegions,
@@ -636,7 +686,7 @@ export async function createVoxelRenderer(options: {
     setOrthographic,
     resize,
     screenRay,
-    project,
+    nearestHandle,
     requestRender,
     dispose
   }

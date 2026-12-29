@@ -27,9 +27,8 @@ describe('createEntityTextureMaterial', () => {
     expect(material.depthWrite).toBe(true)
     expect(material.side).toBe(DoubleSide)
     expect(material.uniforms.ALPHABLEND.value).toBe(false)
-    expect(material.fragmentShader).toContain('if (!ALPHABLEND)')
-    expect(material.fragmentShader).toContain('if (color.a < 0.01) discard')
-
+    expect(material.userData.entityBlendMode).toBe('cutout')
+    expect(material.uniforms.map.value).toBe(texture)
     material.dispose()
     texture.dispose()
   })

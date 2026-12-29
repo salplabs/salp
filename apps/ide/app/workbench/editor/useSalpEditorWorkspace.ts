@@ -178,6 +178,7 @@ export function useSalpEditorWorkspace(
         captured.projectResourceServices?.subscribeBytes?.(path, listener) ?? (() => undefined),
       subscribeProjectChanges: (listener: (path: string) => void) =>
         captured.projectResourceServices?.subscribeProjectChanges?.(listener) ?? (() => undefined),
+      previewEdit: captured.projectResourceServices?.previewEdit,
       publishOverlay: (path: string, source: string, dirty: boolean) => {
         return publishSourceOverlay(owner, captured.publishOverlay, { path, source, dirty })
       },

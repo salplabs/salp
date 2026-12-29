@@ -6,6 +6,12 @@
   "license": "MIT",
   "type": "module",
   "main": "./lib/main.ts",
+  "imports": {
+    "#geometry-compiler": {
+      "salp-standalone": "./lib/core/compileInline.ts",
+      "default": "./lib/core/compileAsync.ts"
+    }
+  },
   "exports": {
     ".": "./lib/main.ts",
     "./core": "./lib/core/index.ts",
@@ -22,6 +28,7 @@
   "dependencies": {
     "@salpland/molang": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
+    "@salpland/pyrosome": "workspace:*",
     "three": "^0.188.0"
   },
   "devDependencies": {

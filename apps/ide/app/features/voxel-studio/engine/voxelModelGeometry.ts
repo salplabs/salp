@@ -1,5 +1,5 @@
-import { Matrix3, Vector3 } from 'three'
-import { UV_AXES, UV_FACES } from '~/features/shared/blockUv'
+import { packBlockModel, BLOCK_WORDS, type BlockBounds } from './voxelGpuBuffers'
+import { UV_AXES, UV_FACES } from '@salpland/pyrosome/blockUv'
 import {
   FACE_DIRECTIONS,
   POLYGON_DIRECTION,
@@ -63,7 +63,7 @@ type TerrainQuads = {
  */
 export function terrainQuads(
   mesh: VoxelGpuMesh,
-  replaced: ReadonlySet<number>,
+  replaced: Pick<ReadonlySet<number>, 'size' | 'has'>,
   terrainMaterial: (
     paletteIndex: number,
     direction: TerrainGroup['direction'],
@@ -72,89 +72,80 @@ export function terrainQuads(
   ) => number,
   knownBounds?: readonly [number, number, number, number, number, number] | null
 ): TerrainQuads {
-  const kept = mesh.groups.filter(group => !replaced.has(group.paletteIndex))
-  const materials = kept.map(group =>
-    terrainMaterial(group.paletteIndex, group.direction, group.color, group.materialClass)
-  )
-  let ordered = kept.length === mesh.groups.length
-  for (let index = 1; ordered && index < kept.length; index++)
-    ordered = kept[index - 1]!.materialClass <= kept[index]!.materialClass
-  let quads = mesh.quads
-  let solid = 0
-  let cutout = 0
-  if (ordered) {
-    for (const group of kept) {
-      if (group.materialClass === 0) solid += group.quadCount
-      else if (group.materialClass === 1) cutout += group.quadCount
+  const stride = VOXEL_QUAD_WORDS,
+    cross = VOXEL_CROSS_KIND
+  const groups = mesh.groups
+  let solid = 0,
+    cutout = 0,
+    total = 0,
+    previous = -1
+  let ordered = true,
+    removed = false
+  const filter = replaced.size > 0
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]!
+    if (filter && replaced.has(g.paletteIndex)) {
+      removed = true
+      continue
     }
-  } else {
-    const total = kept.reduce((sum, group) => sum + group.quadCount, 0)
-    quads = new Uint32Array(total * VOXEL_QUAD_WORDS)
-    let offset = 0
-    for (const materialClass of [0, 1, 2] as const) {
-      for (const group of kept) {
-        if (group.materialClass !== materialClass) continue
-        quads.set(
-          mesh.quads.subarray(
-            group.firstQuad * VOXEL_QUAD_WORDS,
-            (group.firstQuad + group.quadCount) * VOXEL_QUAD_WORDS
-          ),
-          offset * VOXEL_QUAD_WORDS
-        )
-        offset += group.quadCount
-      }
-      if (materialClass === 0) solid = offset
-      else if (materialClass === 1) cutout = offset - solid
-    }
+    if (g.materialClass < previous) ordered = false
+    previous = g.materialClass
+    total += g.quadCount
+    if (g.materialClass === 0) solid += g.quadCount
+    else if (g.materialClass === 1) cutout += g.quadCount
   }
-  const runs: Array<readonly [TerrainGroup, number]> = ordered
-    ? kept.map((group, index) => [group, materials[index]!] as const)
-    : ([0, 1, 2] as const).flatMap(materialClass =>
-        kept
-          .map((group, index) => [group, materials[index]!] as const)
-          .filter(([group]) => group.materialClass === materialClass)
-      )
-  // Fast path: when Rust supplied bounds and no groups were replaced (in any
-  // class order, since reordering keeps every quad), only stamp the material id
-  // into word 1 without decoding each quad's extents.
-  if (kept.length === mesh.groups.length && knownBounds) {
-    let quad = 0
-    for (const [group, material] of runs) {
-      const high = material << 16
-      const end = (quad + group.quadCount) * VOXEL_QUAD_WORDS
-      for (let word = quad * VOXEL_QUAD_WORDS + 1; word < end; word += VOXEL_QUAD_WORDS)
-        quads[word] = (quads[word]! & 0xffff) | high
-      quad += group.quadCount
-    }
-    return {
-      quads,
-      solid,
-      cutout,
-      bounds: quad > 0 ? [...knownBounds] : null
-    }
-  }
-  // Materials occupy the high half of word 1; groups are contiguous runs.
-  // Bounds are `[plane, u, v]` extents mapped through each direction's axes.
+  const reuse = ordered && !removed
+  const quads = reuse ? mesh.quads : new Uint32Array(total * stride)
+  // Scatter directly into three contiguous ranges. Resolve materials in
+  // authored order even if the destination must reorder the classes.
+  let aOffset = 0,
+    bOffset = solid,
+    cOffset = solid + cutout
+  const measured = removed ? null : knownBounds
   let minX = Infinity,
     minY = Infinity,
     minZ = Infinity,
     maxX = -Infinity,
     maxY = -Infinity,
     maxZ = -Infinity
-  let quad = 0
-  for (const [group, material] of runs) {
-    const high = material << 16
-    const end = (quad + group.quadCount) * VOXEL_QUAD_WORDS
-    for (let word = quad * VOXEL_QUAD_WORDS; word < end; word += VOXEL_QUAD_WORDS) {
-      const second = quads[word + 1]!
-      quads[word + 1] = (second & 0xffff) | high
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]!
+    if (removed && replaced.has(g.paletteIndex)) continue
+    const high = terrainMaterial(g.paletteIndex, g.direction, g.color, g.materialClass) << 16
+    let start: number
+    if (g.materialClass === 0) {
+      start = aOffset
+      aOffset += g.quadCount
+    } else if (g.materialClass === 1) {
+      start = bOffset
+      bOffset += g.quadCount
+    } else {
+      start = cOffset
+      cOffset += g.quadCount
+    }
+    const end = (start + g.quadCount) * stride
+    let source = g.firstQuad * stride
+    if (measured && reuse) {
+      for (let word = start * stride + 1; word < end; word += stride)
+        quads[word] = (quads[word]! & 65535) | high
+      continue
+    }
+    for (let word = start * stride; word < end; word += stride, source += stride) {
+      const second = mesh.quads[source + 1]!
+      quads[word + 1] = (second & 65535) | high
+      if (!reuse) {
+        quads[word] = mesh.quads[source]!
+        quads[word + 2] = mesh.quads[source + 2]!
+        quads[word + 3] = mesh.quads[source + 3]!
+      }
+      if (measured) continue
       const first = quads[word]!
       const a = (first << 16) >> 16
       const b = first >> 16
       const c = (second << 16) >> 16
       const kind = quads[word + 3]! & 0xff
       let x0: number, y0: number, z0: number, x1: number, y1: number, z1: number
-      if (kind >= VOXEL_CROSS_KIND) {
+      if (kind >= cross) {
         x0 = a
         y0 = b
         z0 = c
@@ -192,9 +183,12 @@ export function terrainQuads(
       if (y1 > maxY) maxY = y1
       if (z1 > maxZ) maxZ = z1
     }
-    quad += group.quadCount
   }
-  const bounds: TerrainQuads['bounds'] = quad > 0 ? [minX, minY, minZ, maxX, maxY, maxZ] : null
+  const bounds: TerrainQuads['bounds'] = !total
+    ? null
+    : measured
+      ? [...measured]
+      : [minX, minY, minZ, maxX, maxY, maxZ]
   return {
     quads,
     solid,
@@ -229,8 +223,16 @@ export function bakeVoxelModel(
 ) {
   const { geometry, definition } = model
   const matrix = blockModelMatrix(definition)
-  const normalMatrix = new Matrix3().getNormalMatrix(matrix)
-  const mirrored = matrix.determinant() < 0
+  // For R*S the inverse transpose is R/S. Reuse the scaled columns.
+  const scale = definition.transform?.scale
+  const sx = scale?.[0] ?? 1,
+    sy = scale?.[1] ?? 1,
+    sz = scale?.[2] ?? 1
+  const mirrored = sx * sy * sz < 0
+  const invertible = sx * sy * sz !== 0
+  const nx = invertible ? 1 / (sx * sx) : 0,
+    ny = invertible ? 1 / (sy * sy) : 0,
+    nz = invertible ? 1 / (sz * sz) : 0
   let hash = 2166136261
   const blockName = block?.name ?? ''
   // Per code point, as before: astral names keep their colors.
@@ -245,178 +247,103 @@ export function bakeVoxelModel(
   const { faces } = geometry
   const sourceVertexCount = geometry.positions.length / 3
 
-  // Reusable flat remap table stamped per face: avoids `new Map()` per face
-  // and `new Map()` per double-sided face.
-  const remap = new Int32Array(sourceVertexCount)
-  const remapStamp = new Int32Array(sourceVertexCount)
-
-  const positions: number[] = []
-  const normals: number[] = []
-  const uvs: number[] = []
-  const colors: number[] = []
-  const slots: number[] = []
-  const opaqueIndices: number[] = []
-  const blendedIndices: number[] = []
-
-  const point = new Vector3()
-  const normal = new Vector3()
-  const sourcePositions = geometry.positions
-  const sourceNormals = geometry.normals
-  const sourceUvs = geometry.uvs
-  const sourceIndices = geometry.indices
-
+  // One packed word per face records the resolved slot and draw flags.
+  // Count first, then write directly into the final typed columns.
+  const flags = new Uint32Array(faces.count)
+  let vertices = 0,
+    opaqueCount = 0,
+    blendedCount = 0
   for (let face = 0; face < faces.count; face++) {
-    const stamp = face + 1
     const direction = faces.direction[face]!
     const material = blockModelMaterial(
       definition,
       geometry.materialInstances[faces.material[face]!] ?? null,
       direction === POLYGON_DIRECTION ? null : FACE_DIRECTIONS[direction]
     )
-    const slot = modelMaterial(material)
-    const target = material?.renderMethod === 'blend' ? blendedIndices : opaqueIndices
-    const primitiveStart = target.length
-    const faceVertexStart = positions.length / 3
-    const indexStart = faces.indexStart[face]!
-    const indexEnd = indexStart + faces.indexCount[face]!
-
-    for (let index = indexStart; index < indexEnd; index++) {
-      const source = sourceIndices[index]!
-      let vertex: number
-      if (remapStamp[source] === stamp) {
-        vertex = remap[source]!
-      } else {
-        vertex = positions.length / 3
-        remapStamp[source] = stamp
-        remap[source] = vertex
-        point.fromArray(sourcePositions, source * 3).applyMatrix4(matrix)
-        positions.push(point.x, point.y, point.z)
-        normal.fromArray(sourceNormals, source * 3).applyNormalMatrix(normalMatrix)
-        normals.push(normal.x, normal.y, normal.z)
-        // The shared compiler uses top-left texel UVs. Terrain uses V-up
-        // sixteenths; invert V here for the common atlas shader.
-        uvs.push(
-          sourceUvs[source * 2]! * invWidth16,
-          (1 - sourceUvs[source * 2 + 1]! * invHeight) * 16
-        )
-        colors.push(colorR, colorG, colorB, 255)
-        slots.push(slot)
-      }
-      target.push(vertex)
-    }
-
-    const primitiveEnd = target.length
-    // A negative scale changes triangle handedness, while the inverse
-    // transpose still gives the outward normal of the mirrored surface.
-    if (mirrored) {
-      for (let index = primitiveStart; index < primitiveEnd; index += 3) {
-        const tmp = target[index + 1]!
-        target[index + 1] = target[index + 2]!
-        target[index + 2] = tmp
-      }
-    }
-
-    if (material?.doubleSided) {
-      const faceVertexCount = positions.length / 3 - faceVertexStart
-      for (let vertex = faceVertexStart; vertex < faceVertexStart + faceVertexCount; vertex++) {
-        const v3 = vertex * 3
-        const v2 = vertex * 2
-        const v4 = vertex * 4
-        positions.push(positions[v3]!, positions[v3 + 1]!, positions[v3 + 2]!)
-        normals.push(-normals[v3]!, -normals[v3 + 1]!, -normals[v3 + 2]!)
-        uvs.push(uvs[v2]!, uvs[v2 + 1]!)
-        colors.push(colors[v4]!, colors[v4 + 1]!, colors[v4 + 2]!, colors[v4 + 3]!)
-        slots.push(slots[vertex]!)
-      }
-      // Back vertices are emitted contiguously right after the face's front vertices,
-      // so every front vertex `v` maps to `v + faceVertexCount` without a hash table.
-      for (let index = primitiveStart; index < primitiveEnd; index += 3) {
-        target.push(
-          target[index]! + faceVertexCount,
-          target[index + 2]! + faceVertexCount,
-          target[index + 1]! + faceVertexCount
-        )
-      }
-    }
+    const blend = material?.renderMethod === 'blend'
+    const copies = material?.doubleSided ? 2 : 1
+    flags[face] =
+      (modelMaterial(material) & 65535) | (blend ? 65536 : 0) | (copies === 2 ? 131072 : 0)
+    vertices += faces.vertexCount[face]! * copies
+    if (blend) blendedCount += faces.indexCount[face]! * copies
+    else opaqueCount += faces.indexCount[face]! * copies
   }
-
-  const vertexCount = positions.length / 3
-  const opaqueCount = opaqueIndices.length
-  const blendedCount = blendedIndices.length
+  const positions = new Float32Array(vertices * 3),
+    normals = new Float32Array(vertices * 3)
+  const uvs = new Float32Array(vertices * 2),
+    slots = new Uint16Array(vertices)
+  const colors = new Uint8Array(vertices * 4)
   const indices = new Uint32Array(opaqueCount + blendedCount)
-  indices.set(opaqueIndices, 0)
-  indices.set(blendedIndices, opaqueCount)
-  return {
-    positions: new Float32Array(positions),
-    normals: new Float32Array(normals),
-    normalsNormalized: false,
-    uvs: new Float32Array(uvs),
-    colors: new Uint8Array(colors),
-    slots: new Uint16Array(slots),
-    modelUvs: new Uint8Array(vertexCount).fill(1),
-    indices,
-    opaqueCount,
-    blendedCount
-  }
-}
-
-export type BakedVoxelModel = ReturnType<typeof bakeVoxelModel>
-
-/** Merge sparse variants without creating one draw call for every unique block state. */
-export function mergeBakedVoxelModels(
-  placements: readonly ModelPlacement[],
-  models: ReadonlyMap<number, BakedVoxelModel>
-) {
-  let vertexCount = 0
-  let opaqueCount = 0
-  let blendedCount = 0
-  for (const { paletteIndex, cells } of placements) {
-    const model = models.get(paletteIndex)
-    if (!model) continue
-    const instances = cells.length / 3
-    vertexCount += (model.positions.length / 3) * instances
-    opaqueCount += model.opaqueCount * instances
-    blendedCount += model.blendedCount * instances
-  }
-  const positions = new Float32Array(vertexCount * 3)
-  const normals = new Float32Array(vertexCount * 3)
-  const uvs = new Float32Array(vertexCount * 2)
-  const colors = new Uint8Array(vertexCount * 4)
-  const slots = new Uint16Array(vertexCount)
-  const modelUvs = new Uint8Array(vertexCount).fill(1)
-  const indices = new Uint32Array(opaqueCount + blendedCount)
-  let vertexOffset = 0
-  let opaqueOffset = 0
-  let blendOffset = opaqueCount
-  for (const { paletteIndex, cells } of placements) {
-    const model = models.get(paletteIndex)
-    if (!model) continue
-    const count = model.positions.length / 3
-    const modelPositions = model.positions
-    const modelIndices = model.indices
-    const modelOpaqueCount = model.opaqueCount
-    const modelIndexCount = modelIndices.length
-    for (let cell = 0; cell < cells.length; cell += 3) {
-      const x = cells[cell]! * 16
-      const y = cells[cell + 1]! * 16
-      const z = cells[cell + 2]! * 16
-      const base3 = vertexOffset * 3
-      for (let vertex = 0, from = 0; vertex < count; vertex++, from += 3) {
-        const to = base3 + from
-        positions[to] = modelPositions[from]! + x
-        positions[to + 1] = modelPositions[from + 1]! + y
-        positions[to + 2] = modelPositions[from + 2]! + z
+  const remap = new Uint32Array(sourceVertexCount)
+  const m = matrix,
+    src = geometry.positions,
+    ns = geometry.normals
+  let count = 0,
+    opaque = 0,
+    blended = opaqueCount
+  for (let face = 0; face < faces.count; face++) {
+    const flag = flags[face]!,
+      first = count
+    const start = faces.indexStart[face]!,
+      length = faces.indexCount[face]!
+    const offset = flag & 65536 ? blended : opaque
+    for (let i = 0; i < length; i++) {
+      const source = geometry.indices[start + i]!
+      let vertex = remap[source]! - 1
+      if (vertex < first) {
+        vertex = count++
+        remap[source] = count
+        const a = source * 3,
+          b = vertex * 3
+        const x = src[a]!,
+          y = src[a + 1]!,
+          z = src[a + 2]!
+        positions[b] = m[0] * x + m[4] * y + m[8] * z + m[12]
+        positions[b + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]
+        positions[b + 2] = m[2] * x + m[6] * y + m[10] * z + m[14]
+        const u = ns[a]! * nx,
+          v = ns[a + 1]! * ny,
+          w = ns[a + 2]! * nz
+        const dx = m[0] * u + m[4] * v + m[8] * w,
+          dy = m[1] * u + m[5] * v + m[9] * w,
+          dz = m[2] * u + m[6] * v + m[10] * w
+        const inv = 1 / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1)
+        normals[b] = dx * inv
+        normals[b + 1] = dy * inv
+        normals[b + 2] = dz * inv
+        uvs[vertex * 2] = geometry.uvs[source * 2]! * invWidth16
+        uvs[vertex * 2 + 1] = (1 - geometry.uvs[source * 2 + 1]! * invHeight) * 16
+        slots[vertex] = flag
+        colors[vertex * 4] = colorR
+        colors[vertex * 4 + 1] = colorG
+        colors[vertex * 4 + 2] = colorB
+        colors[vertex * 4 + 3] = 255
       }
-      normals.set(model.normals, base3)
-      uvs.set(model.uvs, vertexOffset * 2)
-      colors.set(model.colors, vertexOffset * 4)
-      slots.set(model.slots, vertexOffset)
-      for (let index = 0; index < modelOpaqueCount; index++)
-        indices[opaqueOffset++] = modelIndices[index]! + vertexOffset
-      for (let index = modelOpaqueCount; index < modelIndexCount; index++)
-        indices[blendOffset++] = modelIndices[index]! + vertexOffset
-      vertexOffset += count
+      indices[offset + i] = vertex
     }
+    if (mirrored)
+      for (let i = offset; i < offset + length; i += 3) {
+        const b = indices[i + 1]!
+        indices[i + 1] = indices[i + 2]!
+        indices[i + 2] = b
+      }
+    if (flag & 131072) {
+      const n = count - first
+      positions.copyWithin(count * 3, first * 3, count * 3)
+      uvs.copyWithin(count * 2, first * 2, count * 2)
+      colors.copyWithin(count * 4, first * 4, count * 4)
+      slots.copyWithin(count, first, count)
+      for (let i = 0; i < n * 3; i++) normals[count * 3 + i] = -normals[first * 3 + i]!
+      for (let i = offset; i < offset + length; i += 3) {
+        indices[i + length] = indices[i]! + n
+        indices[i + length + 1] = indices[i + 2]! + n
+        indices[i + length + 2] = indices[i + 1]! + n
+      }
+      count += n
+    }
+    const next = offset + (flag & 131072 ? length * 2 : length)
+    if (flag & 65536) blended = next
+    else opaque = next
   }
   return {
     positions,
@@ -425,11 +352,197 @@ export function mergeBakedVoxelModels(
     uvs,
     colors,
     slots,
-    modelUvs,
+    modelUvs: new Uint8Array(vertices).fill(1),
     indices,
     opaqueCount,
     blendedCount
   }
+}
+
+export type BakedVoxelModel = ReturnType<typeof bakeVoxelModel>
+
+/** Scratch fields are valid only for the current region build. Different
+ * palette entries may resolve to the same baked model. */
+export type RegionModel = {
+  buffers: ReturnType<typeof packBlockModel>
+  first: number
+  last: number
+  count: number
+  index: number
+}
+
+export function regionModel(buffers: BakedVoxelModel): RegionModel {
+  return { buffers: packBlockModel(buffers), first: 0, last: 0, count: 0, index: -1 }
+}
+
+export const MODEL_INSTANCE_THRESHOLD = 8
+
+/** The wire runs already own all the coordinates. Link runs by integer
+ * offsets, retaining neither per-run objects nor views of previous uploads. */
+export class ModelRuns<T extends RegionModel> {
+  readonly models: T[] = []
+  private marks = new Uint32Array(0)
+  private epoch = 0
+  private links = new Uint32Array(0)
+  size = 0
+  sparse = 0
+  has(index: number) {
+    return this.marks[index] === this.epoch
+  }
+  reset(runCount: number) {
+    this.size = this.sparse = this.models.length = 0
+    this.epoch = (this.epoch + 1) >>> 0
+    if (!this.epoch) {
+      this.marks.fill(0)
+      this.epoch = 1
+    }
+    if (this.links.length < runCount * 3)
+      this.links = new Uint32Array(Math.max(this.links.length * 2, runCount * 3))
+  }
+  add(model: T, paletteIndex: number, start: number, count: number) {
+    if (paletteIndex >= this.marks.length) {
+      const next = new Uint32Array(Math.max(paletteIndex + 1, this.marks.length * 2))
+      next.set(this.marks)
+      this.marks = next
+    }
+    this.marks[paletteIndex] = this.epoch
+    const at = this.size++ * 3
+    if (!model.buffers.indices.length || !count) return
+    if (this.models[model.index] !== model) {
+      model.index = this.models.length
+      this.models.push(model)
+      model.first = at
+      model.count = 0
+    } else {
+      this.links[model.last + 2] = at
+      if (model.count < MODEL_INSTANCE_THRESHOLD) this.sparse--
+    }
+    model.last = at
+    model.count += count
+    if (model.count < MODEL_INSTANCE_THRESHOLD) this.sparse++
+    this.links[at] = start
+    this.links[at + 1] = start + count * 3
+    this.links[at + 2] = 0
+  }
+  firstChanged = 0
+  lastChanged = 0
+  minX = 0
+  minY = 0
+  minZ = 0
+  maxX = 0
+  maxY = 0
+  maxZ = 0
+  /** One scan computes the update span and the translation bounds. */
+  writeCells(model: T, cells: Int16Array, values: Int16Array) {
+    let firstChanged = Infinity,
+      lastChanged = -1
+    let minX = Infinity,
+      minY = Infinity,
+      minZ = Infinity
+    let maxX = -Infinity,
+      maxY = -Infinity,
+      maxZ = -Infinity
+    let index = 0
+    let at = model.first
+    do {
+      const end = this.links[at + 1]!
+      for (let cell = this.links[at]!; cell < end; cell += 3, index++) {
+        const x = cells[cell]!,
+          y = cells[cell + 1]!,
+          z = cells[cell + 2]!
+        const offset = index * 3
+        if (values[offset] !== x || values[offset + 1] !== y || values[offset + 2] !== z) {
+          values[offset] = x
+          values[offset + 1] = y
+          values[offset + 2] = z
+          firstChanged = Math.min(firstChanged, offset)
+          lastChanged = offset + 2
+        }
+        minX = Math.min(minX, x)
+        maxX = Math.max(maxX, x)
+        minY = Math.min(minY, y)
+        maxY = Math.max(maxY, y)
+        minZ = Math.min(minZ, z)
+        maxZ = Math.max(maxZ, z)
+      }
+      at = this.links[at + 2]!
+    } while (at)
+    this.firstChanged = firstChanged
+    this.lastChanged = lastChanged
+    this.minX = minX
+    this.minY = minY
+    this.minZ = minZ
+    this.maxX = maxX
+    this.maxY = maxY
+    this.maxZ = maxZ
+  }
+  start(at: number) {
+    return this.links[at]!
+  }
+  end(at: number) {
+    return this.links[at + 1]!
+  }
+  next(at: number) {
+    return this.links[at + 2]!
+  }
+}
+
+/** Merge sparse variants without creating one draw call for every unique block state. */
+export function mergeBakedVoxelModels(runs: ModelRuns<RegionModel>, cells: Int16Array) {
+  let vertexCount = 0
+  let opaqueCount = 0
+  let blendedCount = 0
+  for (const { buffers: model, count: instances } of runs.models) {
+    if (instances >= MODEL_INSTANCE_THRESHOLD) continue
+    vertexCount += (model.vertices.length / BLOCK_WORDS) * instances
+    opaqueCount += model.opaqueCount * instances
+    blendedCount += model.blendedCount * instances
+  }
+  const vertices = new Float32Array(vertexCount * BLOCK_WORDS)
+  const words = new Uint32Array(vertices.buffer)
+  const bounds: BlockBounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+  const indices = new Uint32Array(opaqueCount + blendedCount)
+  let vertexOffset = 0
+  let opaqueOffset = 0
+  let blendOffset = opaqueCount
+  for (const entry of runs.models) {
+    if (entry.count >= MODEL_INSTANCE_THRESHOLD) continue
+    const model = entry.buffers
+    const count = model.vertices.length / BLOCK_WORDS
+    const b = model.bounds
+    const modelIndices = model.indices
+    const modelOpaqueCount = model.opaqueCount
+    const modelIndexCount = modelIndices.length
+    let at = entry.first
+    do {
+      const end = runs.end(at)
+      for (let cell = runs.start(at); cell < end; cell += 3) {
+        const x = cells[cell]! * 16
+        const y = cells[cell + 1]! * 16
+        const z = cells[cell + 2]! * 16
+        const start = vertexOffset * BLOCK_WORDS
+        words.set(model.words, start)
+        for (let v = start; v < start + model.vertices.length; v += BLOCK_WORDS) {
+          vertices[v]! += x
+          vertices[v + 1]! += y
+          vertices[v + 2]! += z
+        }
+        bounds[0] = Math.min(bounds[0], b[0] + x)
+        bounds[1] = Math.min(bounds[1], b[1] + y)
+        bounds[2] = Math.min(bounds[2], b[2] + z)
+        bounds[3] = Math.max(bounds[3], b[3] + x)
+        bounds[4] = Math.max(bounds[4], b[4] + y)
+        bounds[5] = Math.max(bounds[5], b[5] + z)
+        for (let index = 0; index < modelOpaqueCount; index++)
+          indices[opaqueOffset++] = modelIndices[index]! + vertexOffset
+        for (let index = modelOpaqueCount; index < modelIndexCount; index++)
+          indices[blendOffset++] = modelIndices[index]! + vertexOffset
+        vertexOffset += count
+      }
+      at = runs.next(at)
+    } while (at)
+  }
+  return { vertices, words, indices, opaqueCount, blendedCount, bounds }
 }
 
 /**

@@ -21,6 +21,7 @@
     "@iconify-json/simple-icons": "^1.2.107",
     "@salpland/model-viewer": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
+    "@salpland/pyrosome": "workspace:*",
     "@salpland/ui": "workspace:*",
     "@solidjs/signals": "2.0.4",
     "@solidjs/web": "2.0.4",

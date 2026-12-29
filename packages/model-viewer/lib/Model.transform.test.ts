@@ -1,4 +1,15 @@
-import { DataTexture, Mesh, RGBAFormat, Texture, UnsignedByteType, Vector3 } from 'three'
+import { EditorMarkers } from './three/editorMarkers'
+import {
+  Group,
+  type SphereGeometry,
+  type MeshBasicMaterial,
+  DataTexture,
+  Mesh,
+  RGBAFormat,
+  Texture,
+  UnsignedByteType,
+  Vector3
+} from 'three'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   biomeTintMethodMatchesCategory,
@@ -249,6 +260,9 @@ describe('Bedrock model transform semantics', () => {
     const model = new TestModel(geometry, 'skin.png')
     await model.create()
     expect(model.drawnSize()).toEqual([64, 64])
+    const compiled = model.getCompiledGeometry()
+    await model.setTexture('other-skin.png')
+    expect(model.getCompiledGeometry()).toBe(compiled)
     await model.setTexture('small.png')
     expect(model.drawnSize()).toEqual([32, 32])
     // Model Studio edits and saves the authored geometry: no size was added.
@@ -545,16 +559,40 @@ describe('Bedrock model transform semantics', () => {
     expect(locator?.name).toBe('#pivot.bone#locator.effect_locator')
     expect(locator?.getWorldPosition(new Vector3()).toArray()).toEqual([-2, 18, 4])
 
-    const marker = model.getGroup().getObjectByName('#locator-marker') as Mesh
-    model.setEditHelpersVisible(true)
-    expect(marker.visible).toBe(true)
-    expect(marker.renderOrder).toBe(1000)
-    model.setEditHelpersVisible(true, { bone: 'bone', locator: 'effect_locator' })
-    expect(marker.visible).toBe(true)
-    expect(marker.renderOrder).toBe(1001)
-    expect(marker.scale.x).toBe(1.75)
-    expect((marker.material as { color: { getHex: () => number } }).color.getHex()).toBe(0xf97316)
-
+    const markers = new EditorMarkers()
+    markers.bones(model.getBoneMap(), true)
+    markers.locators(model.getLocatorTargets(), true)
+    const scene = new Group()
+    markers.sync(scene)
+    const batches = markers.group.children
+    expect(batches.map(mesh => mesh.renderOrder)).toEqual([0, 1000])
+    markers.locators(model.getLocatorTargets(), true, locator)
+    markers.sync(scene)
+    expect(batches[1]!.visible).toBe(false)
+    expect(batches[2]!.renderOrder).toBe(1001)
+    expect((batches[2] as Mesh<SphereGeometry, MeshBasicMaterial>).material.color.getHex()).toBe(
+      0xf97316
+    )
+    expect((batches[2] as Mesh<SphereGeometry>).geometry.parameters.radius).toBeCloseTo(0.525)
+    markers.dispose()
+    expect(scene.children).toHaveLength(0)
+    const previous = model.getCompiledGeometry()!
+    const moved: IGeoSchema = {
+      description: { texture_width: 64, texture_height: 64 },
+      bones: [{ name: 'bone', locators: { effect_locator: [7, 3, 1] } }]
+    }
+    model.updateGeometry(moved, [{ kind: 'locator', bone: 'bone', locator: 'effect_locator' }])
+    expect(model.getCompiledGeometry()).toBe(previous)
+    expect(previous.locators[0]!.offset).toEqual([-7, 3, 1])
+    expect(model.getLocator('effect_locator')).toBe(locator)
+    expect(locator!.position.toArray()).toEqual([-7, 3, 1])
+    expect(locator!.rotation.z).toBeCloseTo(0)
+    model.updateGeometry(
+      { ...moved, bones: [{ name: 'bone', locators: { renamed: [4, 3, 2] } }] },
+      [{ kind: 'topology' }]
+    )
+    expect(model.getLocator('effect_locator')).toBeUndefined()
+    expect(model.getLocator('renamed')!.position.toArray()).toEqual([-4, 3, 2])
     model.dispose()
   })
 

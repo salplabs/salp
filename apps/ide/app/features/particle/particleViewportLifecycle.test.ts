@@ -23,13 +23,10 @@ const playback = vi.hoisted(() => ({
   texturePath: null as string | null,
   seek: null as ((time: number) => Promise<void>) | null
 }))
-vi.mock('three', async original => {
-  const three = await original<typeof import('three')>()
+vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
-  return {
-    ...three,
-    WebGLRenderer: mockParticleRenderer(counts, 'rendererDispose')
-  }
+  const Renderer = mockParticleRenderer(counts, 'rendererDispose')
+  return { openParticleViewport: async () => new Renderer() }
 })
 vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
   const { Vector3 } = await import('three')

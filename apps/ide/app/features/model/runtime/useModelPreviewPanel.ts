@@ -1,3 +1,4 @@
+import { geometryChanges } from './geometryChanges'
 import { untrack } from '@solidjs/signals'
 import { getOwner, onCleanup, runWithOwner, until } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
@@ -32,6 +33,7 @@ import type {
   ModelViewerTransformSpace
 } from '@salpland/model-viewer/editor'
 import {
+  assetPathsMatch,
   assetPathCandidates,
   type PreviewAssetStore,
   type PreviewTextureAsset
@@ -320,7 +322,10 @@ export type ViewerHandle = {
     onPasses?: (passes: EntityPassRequest[]) => void
   ) => void
   setTextureLayers?: (urls: readonly string[]) => void
-  captureFrame?: (width?: number, height?: number) => string | null
+  openFrameCapture?: (
+    width: number,
+    height: number
+  ) => Promise<{ frame(): HTMLCanvasElement | null; dispose(): void } | null>
   setGeometryPasses?: (
     passes: readonly {
       controller: string
@@ -1802,6 +1807,61 @@ export function useModelPreviewPanel(
     })
   )
 
+  // The viewed entity may reference geometry being edited in another pane.
+  // Read the event's draft directly. Waiting for the project index here loses
+  // both the frame and the opportunity to patch a single cube in place.
+  createEffect(
+    () => props.context,
+    ctx =>
+      untrack(() => {
+        if (!ctx?.subscribeAssetChanges) return
+        let serial = 0
+        const unsubscribe = ctx.subscribeAssetChanges(change => {
+          if (props.geometryOverride || !drawnGeometry) return
+          const id = selectedGeometry[0]()
+          const entry = groupedGeometries[0]().find(item => item.geometryId === id)
+          if (!entry || !assetPathsMatch(entry.geometryPath, change.path)) return
+          const request = ++serial
+          if (!change.parseDraft && typeof change.content !== 'string') return
+          const instance = viewerSnapshot()
+          const previous = drawnGeometry
+          const generation = runtimeSession.generation()
+          if (!instance || previous.description?.identifier !== id) return
+          void applyDraft()
+          async function applyDraft() {
+            try {
+              const document = await (change.parseDraft?.() ??
+                ctx!.parseJsonc(change.content as string))
+              if (request !== serial) return
+              const parent = await loadGeometryParents(ctx!, document)
+              if (
+                request !== serial ||
+                !runtimeSession.isCurrent(generation) ||
+                viewerSnapshot() !== instance ||
+                props.geometryOverride ||
+                drawnGeometry !== previous ||
+                selectedGeometry[0]() !== id
+              )
+                return
+              const next = geometryEntryFromValue(document, entry!.geometryId, { parent })
+              if (!next || !hasPreviewableGeometry(next)) return
+              const changes = geometryChanges(previous!, next)
+              if (changes.length && instance!.updateGeometry(next, changes)) {
+                drawnGeometry = next
+                geometry[1](next)
+              }
+            } catch {
+              // Incomplete JSONC is normal during typing. Keep the last good pose.
+            }
+          }
+        })
+        return () => {
+          serial++
+          unsubscribe()
+        }
+      })
+  )
+
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
   onBeforeUnmount(() => {
     if (indexReloadTimer) clearTimeout(indexReloadTimer)
@@ -3171,28 +3231,35 @@ export function useModelPreviewPanel(
     /** The clips the running entity plays now, by identifier; none while Play is off. */
     activeClips: (): readonly string[] => liveClips[0](),
     /**
-     * The entity drawn under each of `cells` (query values), as image URLs,
+     * The entity drawn under each of `cells` (query values), as canvases,
      * with the textures each cell's render controllers pick; the scenario,
      * textures and game view are restored afterwards. Needs the game view.
      */
     captureVariants: async (
       cells: readonly ScenarioValues[],
-      size = 160
-    ): Promise<(string | null)[]> => {
+      size = 160,
+      current: () => boolean = () => true
+    ): Promise<(HTMLCanvasElement | null)[]> => {
       const viewer = viewerSnapshot()
       const model = viewer?.getModel?.()
-      if (!viewer?.captureFrame || !model?.setTexture || !entityState[0]())
-        return cells.map(() => null)
+      if (!viewer?.openFrameCapture || !model?.setTexture || !entityState[0]() || !cells.length)
+        return []
+      const capture = await viewer.openFrameCapture(size, size).catch(() => null)
+      if (!capture) return []
+      const valid = () => viewerSnapshot() === viewer && viewer.getModel?.() === model
+      if (!current() || !valid()) {
+        capture.dispose()
+        return []
+      }
+      const images: (HTMLCanvasElement | null)[] = []
       const now = () => performance.now() / 1000
-      // Every cell enters its states again: Play's sounds and particles stay out
-      // of that, and `applyEntity` attaches them again afterwards.
-      releaseEntityEffects()
-      // While capturing, the model must not ask the host to load textures.
-      // The entity runs for the captures even while the studio edits (Play off).
-      viewer.setEntityRendering?.(true)
-      const images: (string | null)[] = []
       try {
+        // Each cell restarts the controller without firing Play effects or
+        // asking the live host to apply the capture's textures.
+        releaseEntityEffects()
+        viewer.setEntityRendering?.(true)
         for (const values of cells) {
+          if (!current() || !valid()) break
           // Each cell starts the entity over, so no state carries into the next.
           viewer.setEntityState?.(entityState[0]())
           viewer.setEntityScenario?.(scenarioFor(values, now), scenario.variables)
@@ -3209,18 +3276,26 @@ export function useModelPreviewPanel(
           )
           try {
             const urls = resolved.flatMap(entry => (entry?.loadedPath ? [entry.url] : []))
-            if (urls[0]) await model.setTexture(urls[0])
-            await model.setTextureLayers?.(urls.slice(1))
-            images.push(viewer.captureFrame(size, size))
+            if (!current() || !valid()) break
+            await Promise.all([
+              urls[0] ? model.setTexture(urls[0]) : undefined,
+              model.setTextureLayers?.(urls.slice(1))
+            ])
+            if (!current() || !valid()) break
+            images.push(capture.frame())
           } finally {
             for (const entry of resolved) entry?.asset?.release()
           }
         }
       } finally {
-        applyScenario(viewer)
-        const current = selectedTexture[0]()
-        if (current) await applyTexture(current, runtimeSession.generation()).catch(() => undefined)
-        applyEntity()
+        capture.dispose()
+        if (valid()) {
+          applyScenario(viewer)
+          const selected = selectedTexture[0]()
+          if (selected)
+            await applyTexture(selected, runtimeSession.generation()).catch(() => undefined)
+          if (valid()) applyEntity()
+        }
       }
       return images
     },

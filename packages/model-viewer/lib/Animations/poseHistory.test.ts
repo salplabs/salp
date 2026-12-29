@@ -24,6 +24,18 @@ describe('pose history', () => {
     expect(new PoseHistory().apply(0)).toBe(false)
   })
 
+  it('drops pages with the wrong stride on a skeleton change', () => {
+    const history = new PoseHistory()
+    history.record(0, [new Object3D()])
+    const a = new Object3D(),
+      b = new Object3D()
+    b.position.x = 42
+    history.record(1, [a, b])
+    b.position.x = 0
+    expect(history.apply(1)).toBe(true)
+    expect(b.position.x).toBe(42)
+  })
+
   it('keeps the latest 600 moments, forgetting the oldest', () => {
     const bones = [new Object3D(), new Object3D()]
     const history = new PoseHistory()

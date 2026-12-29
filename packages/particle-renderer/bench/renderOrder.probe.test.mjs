@@ -1,7 +1,8 @@
+import { ParticleBatch } from '../src/particleRendering'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
-import { DataTexture, InstancedMesh, PerspectiveCamera } from 'three'
+import { DataTexture, PerspectiveCamera } from 'three'
 import { ParticleRuntime } from '../src/runtime'
 
 // Manual paired-process probe; ordinary unit-test runs skip timing work.
@@ -99,15 +100,9 @@ it.skipIf(!process.env.SALP_PARTICLE_PROBE_OUTPUT)(
         const hash = createHash('sha256')
         let meshCount = 0
         instance.renderNode.traverse(node => {
-          if (!(node instanceof InstancedMesh)) return
+          if (!(node instanceof ParticleBatch)) return
           meshCount += node.count
-          for (const array of [
-            node.instanceMatrix.array,
-            node.geometry.getAttribute('instanceColor').array,
-            node.geometry.getAttribute('instanceUv').array
-          ]) {
-            hash.update(Buffer.from(array.buffer, array.byteOffset, array.byteLength))
-          }
+          hash.update(Buffer.from(node.stream.array.buffer, 0, node.count * node.stream.stride * 4))
         })
         results.push({
           count,

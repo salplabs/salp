@@ -1,0 +1,162 @@
+import type { EntityTextureMaterial } from '../entityTextureMaterial'
+import { DoubleSide, Matrix4, type Camera, type Object3D, type Texture } from 'three'
+import type { EntityDraw, EntityImage, EntityMesh } from '@salpland/pyrosome/entity'
+import { RigidMesh } from './rig'
+
+type Draw = EntityDraw & {
+  textures: Texture[]
+  images: EntityImage[]
+  order: number
+  depth: number
+}
+const layers = ['map', 'layer1', 'layer2', 'layer3']
+const compare = (a: Draw, b: Draw) =>
+  Number(a.blend) - Number(b.blend) ||
+  a.order - b.order ||
+  (a.blend ? b.depth - a.depth : a.depth - b.depth)
+
+/** Bounded lifetime of one capture request. Geometry and decoded pixels
+ * are borrowed. Poses, visibility and material uniforms can change per view. */
+export class EntityDrawList {
+  constructor(private readonly editable = false) {}
+  private readonly meshes = new WeakMap<RigidMesh, { mesh: EntityMesh; version: number }>()
+  private readonly vp = new Matrix4()
+  private readonly clip = new Matrix4()
+  private readonly draws: Draw[] = []
+  private count = 0
+  waterline?: number
+  paintedTexels?: number
+  private refreshPose = false
+  collect(root: Object3D, camera: Camera, refreshPose = false) {
+    this.refreshPose = refreshPose
+    this.count = 0
+    this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    root.traverseVisible(this.visit)
+    this.draws.length = this.count
+    if (this.count > 1) this.draws.sort(compare)
+    return this.draws
+  }
+  private readonly visit = (obj: Object3D) => {
+    if (!(obj instanceof RigidMesh) || !obj.isMesh) return
+    const geometry = obj.geometry,
+      index = geometry.index
+    if (!index || !index.count) return
+    if (this.refreshPose) obj.updatePose()
+    const pose = obj.rig.matrices
+    let entry = this.meshes.get(obj)
+    if (
+      !entry ||
+      (!this.editable && entry.version !== index.version) ||
+      entry.mesh.indices !== index.array ||
+      entry.mesh.pose !== pose
+    ) {
+      const mesh: EntityMesh = {
+        edits: this.editable
+          ? ([
+              geometry.getAttribute('position'),
+              geometry.getAttribute('normal'),
+              geometry.getAttribute('uv'),
+              index
+            ] as import('three').BufferAttribute[])
+          : undefined,
+        positions: geometry.getAttribute('position').array as Float32Array,
+        normals: geometry.getAttribute('normal').array as Float32Array,
+        uvs: geometry.getAttribute('uv').array as Float32Array,
+        bones: geometry.getAttribute('rigBone').array as Uint16Array,
+        indices: index.array as Uint32Array,
+        pose,
+        visibility: obj.rig.visibility
+      }
+      this.meshes.set(obj, (entry = { mesh, version: index.version }))
+    }
+    // A dense edit can replace the compiler's columns while retaining the
+    // attribute objects, the index layout and the GPU allocation.
+    if (this.editable) {
+      const live = entry.mesh.edits as import('three').BufferAttribute[]
+      entry.mesh.positions = live[0]!.array as Float32Array
+      entry.mesh.normals = live[1]!.array as Float32Array
+      entry.mesh.bones = geometry.getAttribute('rigBone').array as Uint16Array
+    }
+    entry.mesh.poseVersion = obj.rig.version
+    entry.mesh.stateVersion = obj.rig.stateVersion
+    this.clip.multiplyMatrices(this.vp, obj.matrixWorld)
+    const materials = obj.material
+    if (Array.isArray(materials)) {
+      for (const group of geometry.groups) {
+        const material = materials[group.materialIndex ?? 0]
+        if (material?.visible && group.count)
+          this.add(obj, entry.mesh, material as EntityTextureMaterial, group.start, group.count)
+      }
+    } else if (materials.visible)
+      this.add(obj, entry.mesh, materials as EntityTextureMaterial, 0, index.count)
+  }
+  private add(
+    obj: RigidMesh,
+    mesh: EntityMesh,
+    material: EntityTextureMaterial,
+    first: number,
+    count: number
+  ) {
+    const u = material.uniforms
+    const blend = material.transparent,
+      mirrored = obj.matrixWorld.determinant() < 0
+    const both = blend && material.side === DoubleSide && !material.forceSinglePass
+    // Blended double-sided geometry draws its back faces first.
+    for (let side = both ? 1 : 0; side >= 0; side--) {
+      const draw = (this.draws[this.count++] ??= {
+        mesh,
+        params: new Float32Array(56),
+        images: [],
+        textures: [],
+        first,
+        count,
+        blend,
+        cull: false,
+        mirrored,
+        order: 0,
+        depth: 0
+      })
+      draw.mesh = mesh
+      draw.first = first
+      draw.count = count
+      draw.blend = blend
+      draw.cull = both || material.side !== DoubleSide
+      draw.mirrored = side ? !mirrored : mirrored
+      draw.order = obj.renderOrder
+      draw.depth = this.clip.elements[14]!
+      const p = draw.params
+      this.clip.toArray(p, 0)
+      obj.matrixWorld.toArray(p, 16)
+      u.UVANIM!.value.toArray(p, 32)
+      u.LIGHTCOLOR!.value.toArray(p, 36)
+      u.TINTCOLOR!.value.toArray(p, 40)
+      u.ENTITYCOLOR!.value.toArray(p, 44)
+      u.ENTITYOVERLAY!.value.toArray(p, 48)
+      p[52] =
+        (u.SHADE!.value ? 1 : 0) |
+        (u.UVANIMATED!.value ? 2 : 0) |
+        (u.COLORMASK!.value ? 4 : 0) |
+        (u.EMISSIVE!.value ? 8 : 0) |
+        (u.TINTCOLORABLE!.value ? 16 : 0) |
+        (u.TINTNORMAL!.value ? 32 : 0) |
+        (u.GLINT!.value ? 64 : 0) |
+        (u.ALPHABLEND!.value ? 128 : 0)
+      if (this.waterline !== undefined) {
+        p[52] = p[52]! | 512
+        p[39] = this.waterline
+      }
+      if (this.paintedTexels !== undefined) {
+        p[52] = p[52]! | 256
+        p[55] = this.paintedTexels
+      }
+      p[53] = u.LAYERCOUNT!.value
+      p[54] = u.TIME!.value
+      draw.images.length = 1 + p[53]!
+      for (let i = 0; i < draw.images.length; i++) {
+        const texture = u[layers[i]!]!.value as Texture
+        if (this.editable) draw.textures[i] = texture
+        draw.images[i] = texture.image as EntityImage
+      }
+    }
+  }
+}

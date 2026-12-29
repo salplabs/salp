@@ -11,7 +11,8 @@ import type { BlockModelDefinition } from './blockModels'
 import {
   bakeVoxelModel,
   mergeBakedVoxelModels,
-  modelPlacements,
+  ModelRuns,
+  regionModel,
   terrainQuads,
   voxelModelGeometry,
   type CompiledBlockModel
@@ -246,20 +247,34 @@ describe('terrain quads and shared model templates', () => {
     const material = (value: { texture: string } | undefined) =>
       value?.texture === 'custom/front' ? 5 : 6
     const baked = bakeVoxelModel(model, block, material)
-    const merged = mergeBakedVoxelModels(
-      modelPlacements(input.modelInstances),
-      new Map([[0, baked]])
-    )
+    const runs = new ModelRuns()
+    const entry = regionModel(baked)
+    runs.reset(2)
+    runs.add(entry, 0, 0, 1)
+    runs.add(entry, 3, 3, 1)
+    expect(runs.has(0)).toBe(true)
+    expect(runs.has(3)).toBe(true)
+    expect(runs.models).toHaveLength(1)
+    expect(runs.sparse).toBe(1)
+    const merged = mergeBakedVoxelModels(runs, input.modelInstances.cells)
+    runs.reset(2)
+    runs.add(entry, 3, 0, 6)
+    runs.add(entry, 4, 18, 2)
+    expect(runs.has(0)).toBe(false)
+    expect(runs.sparse).toBe(0)
+    expect(entry.count).toBe(8)
     const expected = voxelModelGeometry(input, [block], new Map([[0, model]]), () => 0, material)
-    for (const attribute of [
-      'positions',
-      'normals',
-      'uvs',
-      'colors',
-      'slots',
-      'indices'
-    ] as const) {
-      expect([...merged[attribute]], attribute).toEqual([...expected[attribute]])
+    expect(merged.indices).toEqual(expected.indices)
+    for (let i = 0; i < expected.slots.length; i++) {
+      const v = i * 7
+      expect(merged.vertices.subarray(v, v + 3)).toEqual(
+        expected.positions.subarray(i * 3, i * 3 + 3)
+      )
+      expect(merged.vertices.subarray(v + 3, v + 5)).toEqual(
+        expected.uvs.subarray(i * 2, i * 2 + 2)
+      )
+      expect(merged.words[v + 6]! & 65535).toBe(expected.slots[i])
+      expect(merged.words[v + 5]).toBe(new Uint32Array(expected.colors.buffer)[i])
     }
     expect(merged.opaqueCount).toBe(expected.opaqueCount)
     expect(merged.blendedCount).toBe(expected.blendedCount)

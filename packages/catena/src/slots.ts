@@ -1,3 +1,5 @@
+import { grown } from '@salpland/columns'
+
 /** Slots that changed since they were last read. Adding one twice costs nothing. */
 export class SlotSet {
   /** The first {@link count} entries are the slots. */
@@ -14,25 +16,12 @@ export class SlotSet {
   }
 
   has(slot: number): boolean {
-    return this.marks[slot] === 1
+    return !!this.marks[slot]
   }
 
   clear(): void {
-    const { list, marks } = this
-    for (let index = 0; index < this.count; index++) marks[list[index]!] = 0
-    this.count = 0
+    while (this.count) this.marks[this.list[--this.count]!] = 0
   }
-}
-
-type Column = Int32Array<ArrayBuffer> | Float32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>
-
-/** A copy of a column with room for `size` entries. Doubles, so that growing is rare. */
-export function grown<T extends Column>(column: T, size: number, fill = 0): T {
-  const length = Math.max(size, column.length * 2)
-  const next = new (column.constructor as new (length: number) => T)(length)
-  next.set(column)
-  if (fill) next.fill(fill, column.length)
-  return next
 }
 
 /**
@@ -45,7 +34,7 @@ export class Ranges {
   private readonly free: number[][] = []
 
   static sizeFor(count: number): number {
-    return count < 2 ? 1 : 1 << (32 - Math.clz32(count - 1))
+    return 1 << (32 - Math.clz32(count - 1))
   }
 
   take(size: number): number {

@@ -16,6 +16,8 @@ export type AssetChange = {
   kind: AssetKind
   revision: AssetRevision
   content?: AssetContent
+  /** Shared, lazy JSONC snapshot for live document revisions. */
+  parseDraft?: () => Promise<unknown>
 }
 
 export type AssetSource = {

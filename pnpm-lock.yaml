@@ -86,6 +86,9 @@ importers:
       '@salpland/catena':
         specifier: workspace:*
         version: link:../../packages/catena
+      '@salpland/columns':
+        specifier: workspace:*
+        version: link:../../packages/columns
       '@salpland/editor-flow':
         specifier: workspace:*
         version: link:../../packages/editor-flow
@@ -140,6 +143,9 @@ importers:
       '@salpland/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@salpland/pyrosome':
+        specifier: workspace:*
+        version: link:../../packages/pyrosome
       '@salpland/task-queue':
         specifier: workspace:*
         version: link:../../packages/task-queue
@@ -249,6 +255,9 @@ importers:
       '@salpland/particle-renderer':
         specifier: workspace:*
         version: link:../../packages/particle-renderer
+      '@salpland/pyrosome':
+        specifier: workspace:*
+        version: link:../../packages/pyrosome
       '@salpland/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -446,6 +455,9 @@ importers:
       '@salpland/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@salpland/pyrosome':
+        specifier: workspace:*
+        version: link:../pyrosome
       '@salpland/ui':
         specifier: workspace:*
         version: link:../ui
@@ -516,6 +528,9 @@ importers:
 
   packages/catena:
     dependencies:
+      '@salpland/columns':
+        specifier: workspace:*
+        version: link:../columns
       '@salpland/gpu':
         specifier: workspace:*
         version: link:../gpu
@@ -532,6 +547,12 @@ importers:
       vite-plus:
         specifier: catalog:vite-plus
         version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
+
+  packages/columns:
+    devDependencies:
+      '@typescript/native':
+        specifier: npm:typescript@7.1.2
+        version: typescript@7.1.2
 
   packages/editor-flow:
     dependencies:
@@ -560,9 +581,9 @@ importers:
 
   packages/editor-json-form:
     dependencies:
-      '@salpland/catena':
+      '@salpland/columns':
         specifier: workspace:*
-        version: link:../catena
+        version: link:../columns
       '@salpland/editor-model':
         specifier: workspace:*
         version: link:../editor-model
@@ -741,13 +762,13 @@ importers:
 
   packages/json-source:
     dependencies:
+      '@salpland/columns':
+        specifier: workspace:*
+        version: link:../columns
       '@salpland/pegea':
         specifier: workspace:*
         version: link:../pegea
     devDependencies:
-      '@salpland/catena':
-        specifier: workspace:*
-        version: link:../catena
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
@@ -763,6 +784,9 @@ importers:
       '@salpland/particle-renderer':
         specifier: workspace:*
         version: link:../particle-renderer
+      '@salpland/pyrosome':
+        specifier: workspace:*
+        version: link:../pyrosome
       three:
         specifier: 0.188.0
         version: 0.188.0
@@ -803,6 +827,9 @@ importers:
       '@salpland/molang':
         specifier: workspace:*
         version: link:../molang
+      '@salpland/pyrosome':
+        specifier: workspace:*
+        version: link:../pyrosome
       '@salpland/task-queue':
         specifier: workspace:*
         version: link:../task-queue
@@ -860,6 +887,22 @@ importers:
 
   packages/protocol:
     devDependencies:
+      '@typescript/native':
+        specifier: npm:typescript@7.1.2
+        version: typescript@7.1.2
+      vite-plus:
+        specifier: catalog:vite-plus
+        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
+
+  packages/pyrosome:
+    dependencies:
+      '@salpland/gpu':
+        specifier: workspace:*
+        version: link:../gpu
+    devDependencies:
+      '@salpland/pegea':
+        specifier: workspace:*
+        version: link:../pegea
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2

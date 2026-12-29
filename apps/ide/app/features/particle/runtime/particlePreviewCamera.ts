@@ -1,3 +1,5 @@
+import { expandBillboardBounds } from '@salpland/particle-renderer/three'
+import type { ParticleViewport } from './particleViewport'
 import type { StoreSetter } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
@@ -9,8 +11,7 @@ import type {
   PerspectiveCamera,
   Camera,
   Group,
-  Object3DEventMap,
-  WebGLRenderer
+  Object3DEventMap
 } from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
@@ -28,7 +29,7 @@ type Context = {
   texturePath: string | null
   assetChangeUnsubscribe: (() => void) | undefined
   onAssetChange: (change: AssetChange) => Promise<void>
-  renderer: WebGLRenderer | null
+  renderer: ParticleViewport | null
   canvasSize: () => { width: number; height: number }
   projection: StudioCell<'perspective' | 'orthographic'>
   threeModule: typeof import('three') | null
@@ -81,7 +82,7 @@ export function createParticlePreviewCamera(bindings: Context) {
   function resize() {
     if (!bindings.renderer || !bindings.camera) return
     const { width, height } = bindings.canvasSize()
-    bindings.renderer.setSize(width, height, false)
+    bindings.renderer.setSize(width, height)
     if ('aspect' in bindings.camera) bindings.camera.aspect = width / height
     else {
       const halfHeight = (bindings.camera.top - bindings.camera.bottom) / 2
@@ -170,14 +171,12 @@ export function createParticlePreviewCamera(bindings: Context) {
       bounds.min.set(...covered.min)
       bounds.max.set(...covered.max)
     }
-    for (const effect of covered ? [] : (bindings.runtime()?.effects ?? [])) {
-      for (const particle of effect.particles) {
-        const extent = Math.max(particle.size.x, particle.size.y)
-        const margin = new bindings.threeModule.Vector3(extent, extent, extent)
-        bounds.expandByPoint(particle.worldPosition.clone().sub(margin))
-        bounds.expandByPoint(particle.worldPosition.clone().add(margin))
+    const effects = !covered && bindings.runtime()?.effects
+    if (effects)
+      for (const effect of effects) {
+        const batch = effect.billboardBatch
+        if (batch) expandBillboardBounds(bounds, batch.data, batch.count)
       }
-    }
     if (beside) bounds.union(beside)
     if (bounds.isEmpty())
       bounds.setFromCenterAndSize(

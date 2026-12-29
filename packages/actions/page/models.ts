@@ -1,10 +1,14 @@
 import { geometryEntryFromValue, geometryFormatVersion } from '@salpland/editor-model'
-import { ModelEditorViewport, type ISingleAnimation } from '@salpland/model-viewer'
+import type {
+  ISingleAnimation,
+  ModelViewerCameraState,
+  ModelViewerCameraView,
+  ModelViewerProjection
+} from '@salpland/model-viewer'
+import { Model, ModelSurface } from '@salpland/model-viewer/three'
 import { resolveEntityState, type EntityState } from '@salpland/model-viewer/core'
 import type { CiModelLook } from '@salpland/protocol'
-import { Group } from 'three'
 import type { Files } from './files'
-import { createGround } from './ground'
 import type { Size, View } from './view'
 
 type Json = Record<string, unknown>
@@ -18,73 +22,85 @@ const BLANK =
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#9aa4b2" d="M0 0h16v16H0z"/></svg>'
   )
 
-export class ModelView extends ModelEditorViewport implements View {
-  /** Radius of what is shown. The base constructor draws a ground before this is set. */
-  private footprint = 0
-
-  get reach() {
-    return this.camera.position.distanceTo(this.controls.target)
-  }
-
-  resize({ width, height }: Size) {
-    this.setSize(width, height)
-  }
-
-  follow(other: this) {
-    this.cameraTween = null
-    this.setProjection(other.projection, { notify: false })
-    this.camera.position.copy(other.camera.position)
-    this.camera.zoom = other.camera.zoom
-    this.controls.target.copy(other.controls.target)
-    this.camera.updateProjectionMatrix()
-    // Takes the new place as seen, or the next frame would report it as a move.
-    this.controls.update()
-    this.requestRendering()
-  }
-
-  onCamera(listener: () => void) {
-    return this.addCameraListener(listener)
-  }
-
-  setDark(dark: boolean) {
-    this.setColorMode(dark ? 'dark' : 'light')
-  }
-
-  reset() {
-    this.positionCamera(1.15)
-    this.requestRendering()
-  }
-
+export class ModelView implements View {
   gameState: EntityState | null = null
-
-  /** Exclusive playback only clears other manual clips. The entity runs underneath them. */
+  private readonly surface: ModelSurface
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly model: Model,
+    size: Size
+  ) {
+    this.surface = new ModelSurface(canvas, model, 0.92)
+    this.resize(size)
+  }
+  async open(dark: boolean) {
+    await this.surface.open(true)
+    this.setDark(dark)
+  }
+  get reach() {
+    return this.surface.reach
+  }
+  resize({ width, height }: Size) {
+    this.canvas.style.width = width + 'px'
+    this.canvas.style.height = height + 'px'
+    this.surface.resize(width, height, Math.min(devicePixelRatio || 1, 2))
+  }
+  follow(other: this) {
+    this.surface.follow(other.surface)
+  }
+  onCamera(listener: () => void) {
+    return this.surface.addCameraListener(listener)
+  }
+  addCameraListener(listener: (state: ModelViewerCameraState) => void) {
+    return this.surface.addCameraListener(listener)
+  }
+  setCameraView(view: ModelViewerCameraView) {
+    this.surface.setCameraView(view)
+  }
+  setProjection(next: ModelViewerProjection) {
+    this.surface.setProjection(next)
+  }
+  setDark(dark: boolean) {
+    this.surface.setGround(dark)
+  }
+  reset() {
+    this.surface.reset()
+  }
+  dispose() {
+    this.surface.dispose()
+    this.model.dispose()
+  }
+  listAnimationIds() {
+    return this.model.animator.listAnimationIds()
+  }
+  setClipPlaying(id: string, playing: boolean) {
+    this.model.animator.setClipPlaying(id, playing)
+    this.surface.invalidate(true)
+  }
+  pauseAnimation(id: string) {
+    this.model.animator.pause(id)
+    this.surface.invalidate(true)
+  }
+  seekAnimation(id: string, time: number) {
+    this.model.animator.seek(id, time)
+    this.surface.invalidate(true)
+  }
+  getAnimationState() {
+    const animator = this.model.animator
+    const id = animator.getActiveAnimationId() ?? animator.listAnimationIds()[0]
+    const animation = id ? animator.getAnimation(id) : undefined
+    return {
+      time: animation?.currentTime ?? 0,
+      length: animation?.length ?? 0,
+      playing: animation?.running ?? false
+    }
+  }
   chooseClip(id: string) {
-    this.stopAnimation()
-    this.setEntityState(id ? null : this.gameState)
-    // A clip may only exist on one side of the comparison.
-    if (!id || !this.playAnimation(id, { exclusive: true })) this.resetToBindPose()
-  }
-
-  /** Fit the ground and the camera to the model as it stands. */
-  settle() {
-    const { min, max } = this.sceneBounds()
-    this.footprint = Math.max(max.x, -min.x, max.z, -min.z, 0)
-    this.setColorMode(this.colorMode)
-    this.reset()
-  }
-
-  protected override replaceGroundGrid() {
-    this.clearGroundGrid()
-    const footprint = Number.isFinite(this.footprint) ? this.footprint : 0
-    const ground = createGround({
-      cell: 16,
-      reach: Math.max(112, footprint * 4),
-      shadow: footprint * 1.5,
-      dark: this.colorMode === 'dark'
-    })
-    this.groundGrid = new Group().add(ground)
-    this.groundGrid.visible = this.displayOptions.grid
-    this.scene.add(this.groundGrid)
+    const animator = this.model.animator
+    animator.stop()
+    animator.setEntity(id ? null : this.gameState)
+    if (!id || !animator.play(id, { exclusive: true })) animator.resetToBindPose()
+    this.surface.invalidate(true)
   }
 }
 
@@ -113,15 +129,8 @@ export async function openModel(
   const document = files.json(look.geometry)
   const geometry = geometryEntryFromValue(document, look.identifier)
   if (!geometry) throw new Error(`${look.identifier} can’t be read`)
-  const texture = look.textures[0]
-  const view = new ModelView(
-    canvas,
-    geometry as never,
-    texture === undefined ? BLANK : await files.url(texture),
-    { ...size, antialias: true, colorMode: dark ? 'dark' : 'light', transparentBackground: true }
-  )
-  await view.loadedModel
-  view.setGeometryFormat(geometryFormatVersion(document))
+  let texture = look.textures[0]
+  let gameState: EntityState | null = null
   const clips = clipsOf(files, look)
   const definition = look.owner === null ? undefined : files.json(look.owner)
   const body = isObject(definition) ? Object.values(definition).find(isObject) : undefined
@@ -135,17 +144,32 @@ export async function openModel(
       animations: async ids =>
         Object.fromEntries(ids.filter(id => id in clips).map(id => [id, clips[id]]))
     })
-    view.gameState = state
-    view.setEntityState(state)
+    gameState = state
     const stem = (path: string) => path.replace(/\.\w+$/, '')
     const picked = look.textures.find(
       index => state.texture && stem(files.path(index)).endsWith(`/${state.texture}`)
     )
-    if (picked !== undefined && picked !== texture) await view.setTexture(await files.url(picked))
+    if (picked !== undefined) texture = picked
   }
-  view.loadAnimations(clips)
-  view.settle()
-  return view
+  const model = new Model(
+    geometry as never,
+    texture === undefined ? BLANK : await files.url(texture),
+    undefined,
+    'off'
+  )
+  const view = new ModelView(canvas, model, size)
+  try {
+    await model.create()
+    model.setGeometryFormat(geometryFormatVersion(document))
+    view.gameState = gameState
+    model.animator.setEntity(gameState)
+    for (const id in clips) model.animator.addAnimation(id, clips[id]!)
+    await view.open(dark)
+    return view
+  } catch (error) {
+    view.dispose()
+    throw error
+  }
 }
 
 /** Bones and cubes of a model. */

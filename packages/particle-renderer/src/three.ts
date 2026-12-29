@@ -12,3 +12,6 @@ export type {
 } from './particleTrace'
 export { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 export type * from './types'
+export { expandBillboardBounds } from './particleRendering'
+export type { RendererBundle as BillboardBatch } from './particleRendering'
+export { ParticleDrawList } from './particleDrawList'

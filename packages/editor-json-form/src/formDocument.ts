@@ -8,7 +8,7 @@ import {
   STRING,
   Tape
 } from '@salpland/json-source/tape'
-import { Strings } from '@salpland/catena/strings'
+import { Strings } from '@salpland/columns'
 import {
   changesTo,
   singleSelection,

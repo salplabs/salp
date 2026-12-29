@@ -1,7 +1,7 @@
 import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import { Molang, type MolangEnvironment, type MolangValue } from '@salpland/molang'
 import type { BedrockFace, BedrockGeometry, Vec3 } from '@salpland/model-viewer/core'
-import { Euler, Matrix4 } from 'three'
+import { rotationMat4, type Mat4 } from '@salpland/model-viewer/core'
 import type { StudioBlock } from './studioTypes'
 import { resolveVanillaBlockModel } from './vanillaBlockModels'
 import {
@@ -326,20 +326,25 @@ export function resolveBlockModel(
  * Minecraft applies scale, rotation, then translation about the block center;
  * model-viewer reflects authored X and negates X/Y Euler rotations.
  */
-export function blockModelMatrix(model: BlockModelDefinition): Matrix4 {
-  const transform = model.transform
-  if (!transform) return new Matrix4().makeTranslation(8, 0, 8)
-  const pivot = ([x, y, z]: Vec3): Vec3 => [-x * 16, 8 + y * 16, z * 16]
-  const [sx, sy, sz] = pivot(transform.scalePivot)
-  const [rx, ry, rz] = pivot(transform.rotationPivot)
-  const [tx, ty, tz] = transform.translation
-  const [x, y, z] = transform.rotation.map(value => (value * Math.PI) / 180) as Vec3
-  return new Matrix4()
-    .makeTranslation(8 - tx * 16, ty * 16, 8 + tz * 16)
-    .multiply(new Matrix4().makeTranslation(rx, ry, rz))
-    .multiply(new Matrix4().makeRotationFromEuler(new Euler(-x, -y, z, 'ZYX')))
-    .multiply(new Matrix4().makeTranslation(-rx, -ry, -rz))
-    .multiply(new Matrix4().makeTranslation(sx, sy, sz))
-    .multiply(new Matrix4().makeScale(...transform.scale))
-    .multiply(new Matrix4().makeTranslation(-sx, -sy, -sz))
+export function blockModelMatrix(model: BlockModelDefinition): Mat4 {
+  const t = model.transform
+  if (!t) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 8, 0, 8, 1]
+  const m = rotationMat4([-t.rotation[0], -t.rotation[1], t.rotation[2]])
+  const [sx, sy, sz] = t.scale
+  const rx = -16 * t.rotationPivot[0],
+    ry = 8 + 16 * t.rotationPivot[1],
+    rz = 16 * t.rotationPivot[2]
+  // R * (S * v + (I-S) * scalePivot - rotationPivot) + rotationPivot + translation.
+  const x = -16 * t.scalePivot[0] * (1 - sx) - rx
+  const y = (8 + 16 * t.scalePivot[1]) * (1 - sy) - ry
+  const z = 16 * t.scalePivot[2] * (1 - sz) - rz
+  m[12] = 8 - 16 * t.translation[0] + rx + m[0] * x + m[4] * y + m[8] * z
+  m[13] = 16 * t.translation[1] + ry + m[1] * x + m[5] * y + m[9] * z
+  m[14] = 8 + 16 * t.translation[2] + rz + m[2] * x + m[6] * y + m[10] * z
+  for (let i = 0; i < 3; i++) {
+    m[i] = m[i]! * sx
+    m[4 + i] = m[4 + i]! * sy
+    m[8 + i] = m[8 + i]! * sz
+  }
+  return m
 }

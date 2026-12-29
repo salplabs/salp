@@ -5,6 +5,7 @@ import {
   FRAME,
   FRAME_HEADER,
   Graph,
+  grown,
   heightOf,
   HIDDEN,
   kindOf,
@@ -17,7 +18,7 @@ import {
   Strings,
   WARNING
 } from '@salpland/catena/graph'
-import type { EditorDocument, Update } from '@salpland/pegea/document'
+import type { EditorDocument, Update, Text } from '@salpland/pegea/document'
 import { readableName } from '@salpland/json-source'
 import {
   ADD_LINK,
@@ -95,7 +96,7 @@ export interface FlowPositions {
  */
 export class FlowDocument {
   readonly graph: Graph
-  readonly tape: Tape
+  readonly tape: Tape<Text>
   /** The last edit after which every card was still right. */
   private seen = new Int32Array(64)
   private round = 1
@@ -659,7 +660,7 @@ export class FlowDocument {
   // References by name
 
   private define(node: number, name: number): void {
-    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1)
+    if (node >= this.nameOf.length) this.nameOf = grown(this.nameOf, node + 1, NONE)
     const before = this.nameOf[node]!
     if (before === name && (name === NONE || this.target[name] === node)) return
     this.nameOf[node] = name
@@ -688,8 +689,8 @@ export class FlowDocument {
 
   private fitName(name: number): void {
     if (name < this.target.length) return
-    this.target = grown(this.target, name + 1)
-    this.firstMention = grown(this.firstMention, name + 1)
+    this.target = grown(this.target, name + 1, NONE)
+    this.firstMention = grown(this.firstMention, name + 1, NONE)
   }
 
   private wireAll(name: number): void {
@@ -706,7 +707,7 @@ export class FlowDocument {
 
   private referenceOf(node: number): number {
     if (node >= this.firstReference.length)
-      this.firstReference = grown(this.firstReference, node + 1)
+      this.firstReference = grown(this.firstReference, node + 1, NONE)
     return this.firstReference[node]!
   }
 
@@ -1196,13 +1197,3 @@ const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 
 
 /** What an event definition consists of, next to what it is for. */
 const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'
-
-function grown(
-  column: Int32Array<ArrayBuffer>,
-  size: number,
-  fill = NONE
-): Int32Array<ArrayBuffer> {
-  const next = new Int32Array(Math.max(size, column.length * 2)).fill(fill)
-  next.set(column)
-  return next
-}

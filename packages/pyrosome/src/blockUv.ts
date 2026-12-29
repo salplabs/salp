@@ -31,7 +31,7 @@ export function projectUv(face: UvFace, p: readonly [number, number, number]): [
 }
 
 /** The terrain shader's `faceUv(int face, vec3 p)`, generated from the same table. */
-export function glslFaceUv(): string {
+export function glslFaceUv(wgsl = false): string {
   const term = (axis: readonly number[]) =>
     axis
       .map((value, index) => (value ? `${value < 0 ? '-' : ''}p.${'xyz'[index]}` : ''))
@@ -39,12 +39,13 @@ export function glslFaceUv(): string {
       .join(' + ') || '0.0'
   const lines = UV_FACES.map((face, index) => {
     const { u, v } = UV_AXES[face]
+    if (wgsl) return `if(face==${index}){return vec2f(${term(u)},${term(v)});}`
     return `        if (face == ${index}) return vec2(${term(u)}, ${term(v)});`
   })
   return [
-    '      vec2 faceUv(int face, vec3 p) {',
+    wgsl ? 'fn faceUv(face:i32,p:vec3f)->vec2f{' : '      vec2 faceUv(int face, vec3 p) {',
     ...lines,
-    '        return vec2(p.x, p.y);',
+    wgsl ? 'return p.xy;' : '        return vec2(p.x, p.y);',
     '      }'
   ].join('\n')
 }

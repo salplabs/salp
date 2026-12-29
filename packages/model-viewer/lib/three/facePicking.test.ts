@@ -1,17 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { MeshBasicMaterial, Ray, Vector3 } from 'three'
+import { MeshBasicMaterial, Ray, Vector2, Vector3 } from 'three'
 import { BedrockModelInstance } from './BedrockModelInstance'
-import { decodePickPixel } from './gpuPicker'
-
-describe('decodePickPixel', () => {
-  it('reads face indices offset by one, and nothing where alpha is cleared', () => {
-    expect(decodePickPixel([1, 0, 0, 255])).toBe(0)
-    expect(decodePickPixel([0x34, 0x12, 0x01, 255])).toBe(0x011234 - 1)
-    expect(decodePickPixel([0, 0, 0, 255])).toBeNull()
-    expect(decodePickPixel([5, 0, 0, 0])).toBeNull()
-  })
-})
-
 describe('faceRayDistance', () => {
   it('places a picked face along the ray in the current pose', () => {
     const material = new MeshBasicMaterial()
@@ -31,6 +20,13 @@ describe('faceRayDistance', () => {
     instance.root.updateMatrixWorld(true)
     // The north face sits at z = 0, facing -Z; a ray from z = -10 meets it at 10.
     const ray = new Ray(new Vector3(-1, 1, -10), new Vector3(0, 0, 1))
+    const result = { distance: Infinity, texel: new Vector2() }
+    expect(instance.nearestFace(ray, 0, Infinity, result)).toBe(0)
+    expect(result.distance).toBeCloseTo(10)
+    expect(result.texel.toArray()).toEqual(instance.faceTexel(0, ray))
+    expect(instance.nearestFace(ray, 0, 9)).toBeNull()
+    expect(instance.nearestFace(ray, 11)).toBeNull()
+    expect(instance.nearestFace(new Ray(new Vector3(-1, 1, 1), new Vector3(0, 0, -1)))).toBe(0)
     expect(instance.faceRayDistance(0, ray)).toBeCloseTo(10)
     instance.root.position.z = 3
     instance.root.updateMatrixWorld(true)

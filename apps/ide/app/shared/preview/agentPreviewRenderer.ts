@@ -1,20 +1,10 @@
-import {
-  AmbientLight,
-  Box3,
-  Color,
-  OrthographicCamera,
-  Scene,
-  Vector3,
-  WebGLRenderer,
-  type Object3D
-} from 'three'
-import { RigidMesh } from '@salpland/model-viewer/three'
+import { Box3, OrthographicCamera, Vector3, type Object3D } from 'three'
+import { openEntityCapture, RigidMesh } from '@salpland/model-viewer/three'
 import {
   VisualPreviewError,
   type PreviewFrame,
   type PreviewView
 } from '~/workbench/agent/visualToolkit'
-import { releaseAll } from '~/workbench/resources/resourceOwnership'
 
 const directions: Record<PreviewView, [number, number, number]> = {
   front: [0, 0, 1],
@@ -28,6 +18,11 @@ const directions: Record<PreviewView, [number, number, number]> = {
 /** Each request owns its renderer/camera; no animation loop, controls, audio or editor state. */
 export async function renderAgentFrames(input: {
   root: Object3D
+  /** Optional direct renderer for streams without scene meshes. */
+  direct?: {
+    expandBounds(box: Box3): void
+    draw(camera: OrthographicCamera, size: number): Promise<HTMLCanvasElement>
+  }
   frames: readonly { label: string; time: number; view: PreviewView }[]
   beforeFrame(time: number, camera: OrthographicCamera): void | Promise<void>
   afterCamera?(camera: OrthographicCamera): void
@@ -40,7 +35,7 @@ export async function renderAgentFrames(input: {
   size?: number
 }): Promise<PreviewFrame[]> {
   const size = input.size ?? 256
-  let renderer: WebGLRenderer | undefined
+  let renderer: Awaited<ReturnType<typeof openEntityCapture>> | undefined
   try {
     if (
       input.frames.length > 4 ||
@@ -53,25 +48,16 @@ export async function renderAgentFrames(input: {
         'PREVIEW_UNAVAILABLE',
         'WebGL preview rendering is unavailable in this environment.'
       )
-    try {
-      renderer = new WebGLRenderer({
-        // Multisampling against a transparent clear leaves light fringes on cutout edges.
-        antialias: false,
-        alpha: !!input.transparent,
-        preserveDrawingBuffer: true
-      })
-    } catch {
-      throw new VisualPreviewError(
-        'PREVIEW_UNAVAILABLE',
-        'WebGL could not create an isolated preview renderer.'
-      )
+    if (!input.direct) {
+      try {
+        renderer = await openEntityCapture(size, size, !!input.transparent)
+      } catch {
+        throw new VisualPreviewError(
+          'PREVIEW_UNAVAILABLE',
+          'No GPU could create an isolated model preview.'
+        )
+      }
     }
-    renderer.setPixelRatio(1)
-    renderer.setSize(size, size, false)
-    const scene = new Scene()
-    if (input.transparent) renderer.setClearColor(0x000000, 0)
-    else scene.background = new Color('#252a33')
-    scene.add(new AmbientLight(0xffffff, 2), input.root)
     const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 100000)
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
@@ -84,10 +70,6 @@ export async function renderAgentFrames(input: {
       await input.beforeFrame(frame.time, camera)
       if (!input.isCurrent()) throw new Error('The preview request was retired.')
       input.root.updateWorldMatrix(true, true)
-      // Posed bounds read the rig, which otherwise updates only when drawn.
-      input.root.traverse(object => {
-        if (object instanceof RigidMesh) object.updatePose()
-      })
       // Only what is drawn: hidden bone and locator markers would shrink the model.
       const box = new Box3()
       input.root.traverseVisible(object => {
@@ -95,6 +77,7 @@ export async function renderAgentFrames(input: {
         if (object instanceof RigidMesh) object.expandByVisible(box)
         else if ((object as { isMesh?: boolean }).isMesh) box.expandByObject(object, true)
       })
+      input.direct?.expandBounds(box)
       const center = box.isEmpty() ? new Vector3() : box.getCenter(new Vector3())
       const extent = box.isEmpty() ? 16 : Math.max(1, box.getSize(new Vector3()).length())
       if (!Number.isFinite(extent) || !center.toArray().every(Number.isFinite))
@@ -112,18 +95,21 @@ export async function renderAgentFrames(input: {
       camera.updateProjectionMatrix()
       camera.updateMatrixWorld()
       input.afterCamera?.(camera)
-      renderer.render(scene, camera)
+      let image: HTMLCanvasElement
+      if (input.direct) {
+        image = await input.direct.draw(camera, size)
+        if (!input.isCurrent()) throw new Error('The preview request was retired.')
+      } else {
+        if (renderer!.lost)
+          throw new VisualPreviewError('PREVIEW_UNAVAILABLE', 'Model preview device lost.')
+        image = renderer!.draw(input.root, camera)
+      }
       context.clearRect(0, 0, size, size)
-      context.drawImage(renderer.domElement, 0, 0)
+      context.drawImage(image, 0, 0)
       frames.push({ image: context.getImageData(0, 0, size, size), label: frame.label })
     }
     return frames
   } finally {
-    input.root.removeFromParent()
-    if (renderer)
-      releaseAll([
-        { release: () => renderer!.dispose() },
-        { release: () => renderer!.forceContextLoss() }
-      ])
+    renderer?.dispose()
   }
 }

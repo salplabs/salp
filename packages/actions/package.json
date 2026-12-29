@@ -18,6 +18,7 @@
     "@salpland/model-viewer": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
     "@salpland/protocol": "workspace:*",
+    "@salpland/pyrosome": "workspace:*",
     "@salpland/ui": "workspace:*",
     "@solidjs/signals": "2.0.4",
     "@solidjs/vite-plugin": "3.0.1",

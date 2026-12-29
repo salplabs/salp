@@ -12,13 +12,10 @@ import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonic
 import { ParticleEditor } from './ParticleEditor'
 
 const counts = vi.hoisted(() => ({ renderer: 0, dispose: 0 }))
-vi.mock('three', async original => {
-  const three = await original<typeof import('three')>()
+vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
-  return {
-    ...three,
-    WebGLRenderer: mockParticleRenderer(counts, 'dispose')
-  }
+  const Renderer = mockParticleRenderer(counts, 'dispose')
+  return { openParticleViewport: async () => new Renderer() }
 })
 vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
   const { Vector3 } = await import('three')

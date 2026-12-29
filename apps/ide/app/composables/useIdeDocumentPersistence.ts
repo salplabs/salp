@@ -88,6 +88,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     generation: number
     operation: ProjectOperation
     notify: IdeDocumentPersistenceOptions['notifyWorkspaceFileChange']
+    notifyOverlay: (path: string, source: string) => Promise<void>
   }
   type PendingOverlay = { path: string; source: string; dirty?: boolean }
   type PendingImageOverlay = { path: string; bytes: Uint8Array; dirty: boolean }
@@ -160,12 +161,16 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
   function currentOverlayScope(): OverlayScope | null {
     const operation = captureProjectOperation(options.workspace.currentProject, options.documents)
     if (!operation?.isCurrent()) return null
+    const notify = options.captureFileChangeNotifications?.()
     return {
       projectId: operation.project.id,
       session: operation.project.session,
       generation: overlayGeneration,
       operation,
-      notify: options.captureFileChangeNotifications?.() ?? options.notifyWorkspaceFileChange
+      notify: notify ?? options.notifyWorkspaceFileChange,
+      notifyOverlay: notify
+        ? (path, source) => notify(path, source, { overlay: true })
+        : options.notifyWorkspaceFileChange
     }
   }
 
@@ -721,7 +726,8 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     const queue =
       notifyQueues.get(key) ??
       createLatestValueQueue<QueuedOverlay>(async next => {
-        if (isCurrentOverlayScope(next.scope)) await next.scope.notify(next.path, next.source)
+        if (isCurrentOverlayScope(next.scope))
+          await next.scope.notifyOverlay(next.path, next.source)
       })
     notifyQueues.set(key, queue)
     void queue
