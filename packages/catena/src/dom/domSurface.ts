@@ -15,7 +15,7 @@ import {
   SELECTED,
   WARNING
 } from '../graph'
-import { Visible, wireReach } from '../geometry'
+import { wireReach } from '../geometry'
 import {
   FONT_SIZE,
   HEADERS_SCALE,
@@ -47,10 +47,8 @@ interface Card {
   look: number
 }
 
-/** Keep distant cards in the same 3D context. Flattening thousands of sparse, transformed
- * cards into the world on every pan is especially costly in Chromium. All z positions stay zero. */
 const STYLE = `
-.catena-world{position:absolute;left:0;top:0;transform-origin:0 0}
+.catena-world{position:absolute;left:120px;top:120px;transform-origin:0 0}
 .catena-card{position:absolute;left:0;top:0;box-sizing:border-box;contain:strict;border-radius:8px;
  border:1px solid var(--catena-border);background:var(--catena-card);font:${FONT_SIZE}px var(--catena-font);
  color:var(--catena-muted);overflow:hidden;white-space:nowrap}
@@ -69,7 +67,6 @@ const STYLE = `
 .catena-warning{border-color:var(--catena-warning)}
 .catena-selected{border:2px solid var(--catena-accent)}
 .catena-near .catena-frame>div:first-child{font-size:${FONT_SIZE * 1.4}px}
-.catena-world.catena-far{transform-style:preserve-3d}
 .catena-far .catena-frame>div:first-child{font-size:${FONT_SIZE * 2.4}px}
 `
 
@@ -80,6 +77,8 @@ const STYLE = `
  */
 export class DomSurface implements Surface {
   readonly element = document.createElement('div')
+  // Flatten the sparse world into one viewport-sized layer before moving it.
+  readonly #camera = document.createElement('div')
   readonly #world = document.createElement('div')
   readonly #under = document.createElement('canvas')
   readonly #over = document.createElement('canvas')
@@ -89,8 +88,8 @@ export class DomSurface implements Surface {
   readonly #cards: (Card | undefined)[] = []
   readonly #spare: Card[] = []
   readonly #live: Card[] = []
-  readonly #list = new Visible()
   /** The wires of each style and those that stand out, and then the pins of each type. */
+  readonly #wires: (Path2D | undefined)[] = []
   readonly #paths: (Path2D | undefined)[] = []
   /** One dot of the background, which is drawn again and again. */
   #dot: CanvasPattern | null = null
@@ -100,7 +99,14 @@ export class DomSurface implements Surface {
   #theme: Theme | undefined
   #selectedRow: HTMLElement | undefined
   #detail = 2
-  #transform = ''
+  #x = 0
+  #y = 0
+  #scale = 0
+  #hover = NONE
+  #pin = NONE
+  #wire = NONE
+  #selected = NONE
+  #overlay = false
 
   constructor(private readonly graph: Graph) {
     this.#changes = graph.watch()
@@ -111,15 +117,17 @@ export class DomSurface implements Surface {
     element.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
     under.style.cssText = over.style.cssText =
       'position:absolute;left:0;top:0;width:100%;height:100%'
-    world.className = 'catena-world'
     const style = document.createElement('style')
     style.textContent = STYLE
-    element.append(style, under, world, over)
+    this.#camera.style.cssText =
+      'position:absolute;inset:-120px;contain:strict;overflow:clip;will-change:transform;transform-origin:0 0'
+    this.#camera.append(world)
+    element.append(style, under, this.#camera, over)
   }
 
   setTheme(theme: Theme): void {
     this.#theme = theme
-    this.#dotCell = 0
+    this.#scale = this.#dotCell = 0
     const { style } = this.element
     for (const name of [
       'card',
@@ -137,7 +145,7 @@ export class DomSurface implements Surface {
 
   resize(width: number, height: number, density: number): void {
     this.#density = density
-    this.#dotCell = 0
+    this.#scale = this.#dotCell = 0
     for (const canvas of [this.#under, this.#over]) {
       canvas.width = Math.max(1, Math.round(width * density))
       canvas.height = Math.max(1, Math.round(height * density))
@@ -149,13 +157,30 @@ export class DomSurface implements Surface {
     const world = this.#world
     const theme = this.#theme
     if (!theme) return false
-    this.#frame++
     const { scale } = scene
-    const transform = `translate(${-scene.x * scale}px,${-scene.y * scale}px) scale(${scale})`
-    if (transform !== this.#transform) world.style.transform = this.#transform = transform
-    const willChange = scene.isMoving ? 'transform' : ''
-    // Without its own layer, the browser draws the text again in its new size.
-    if (world.style.willChange !== willChange) world.style.willChange = willChange
+    const list = scene.visible
+    const updated = list.update(scene, changes)
+    // Keep the same raster during a gesture while the padded layer covers the view.
+    // Rebase at rest so fractional translations and zoom finish at native resolution.
+    const zoom = scale / this.#scale
+    const x = (this.#x - scene.x) * scale
+    const y = (this.#y - scene.y) * scale
+    if (
+      scene.isMoving &&
+      x <= 0 &&
+      y <= 0 &&
+      x + (scene.width + 240) * zoom >= scene.width &&
+      y + (scene.height + 240) * zoom >= scene.height &&
+      zoom <= 1.25
+    ) {
+      this.#camera.style.transform = `translate(${x + 120}px,${y + 120}px) scale(${zoom})`
+    } else {
+      this.#scale = scale
+      this.#x = scene.x - 120 / scale
+      this.#y = scene.y - 120 / scale
+      world.style.transform = `translate(${-scene.x * scale}px,${-scene.y * scale}px) scale(${scale})`
+      this.#camera.style.transform = ''
+    }
     // Don't build hidden rows or text nodes. The header background remains at every zoom.
     const detail = scale < HEADERS_SCALE ? 0 : scale < ROWS_SCALE ? 1 : 2
     const changed = this.#detail !== detail
@@ -164,38 +189,58 @@ export class DomSurface implements Surface {
     const className = `catena-world${names}`
     if (world.className !== className) world.className = className
 
-    this.#list.update(scene, changes)
-    const { count } = this.#list
-    for (let at = 0; at < count; at++) {
-      const node = this.#list.data[at]!
-      let card = this.#cards[node]
-      const isNew = !card
-      if (!card) {
-        card = this.#spare.pop() ?? this.#create()
-        card.node = node
-        this.#cards[node] = card
-        this.#live.push(card)
-        card.element.style.display = ''
+    const { count } = list
+    const dirty =
+      updated || !this.#dotCell || changes.nodes.count || this.#hover !== scene.hoveredNode
+    if (dirty || changed || changes.contents.count) {
+      this.#frame++
+      for (let at = 0; at < count; at++) {
+        const node = scene.visible.data[at]!
+        let card = this.#cards[node]
+        const isNew = !card
+        if (!card) {
+          card = this.#spare.pop() ?? this.#create()
+          card.node = node
+          this.#cards[node] = card
+          this.#live.push(card)
+          card.element.style.display = ''
+        }
+        card.seen = this.#frame
+        if (isNew || changed || changes.contents.has(node)) this.#write(card)
+        if (isNew || changes.nodes.has(node)) this.#place(card)
+        this.#classify(card, theme, scene.hoveredNode)
+        if (isNew || changes.order) this.#raise(card)
       }
-      card.seen = this.#frame
-      if (isNew || changed || changes.contents.has(node)) this.#write(card)
-      if (isNew || changes.nodes.has(node)) this.#place(card)
-      this.#classify(card, theme, scene.hoveredNode)
-      if (isNew || changes.order) this.#raise(card)
-    }
-    for (let at = this.#live.length - 1; at >= 0; at--) {
-      const card = this.#live[at]!
-      if (card.seen === this.#frame) continue
-      this.#cards[card.node] = undefined
-      this.#live[at] = this.#live[this.#live.length - 1]!
-      this.#live.pop()
-      card.element.style.display = 'none'
-      if (this.#spare.length < MOST_SPARE) this.#spare.push(card)
-      else card.element.remove()
+      for (let at = this.#live.length - 1; at >= 0; at--) {
+        const card = this.#live[at]!
+        if (card.seen === this.#frame) continue
+        this.#cards[card.node] = undefined
+        this.#live[at] = this.#live[this.#live.length - 1]!
+        this.#live.pop()
+        card.element.style.display = 'none'
+        if (this.#spare.length < MOST_SPARE) this.#spare.push(card)
+        else card.element.remove()
+      }
     }
     this.#selectRow(scene.selectedRow)
-    this.#drawWires(scene, theme)
-    this.#drawPins(scene, theme, count)
+    const overlay = scene.wirePin !== NONE || scene.right > scene.left
+    const redraw =
+      !!dirty ||
+      overlay ||
+      this.#overlay ||
+      !!changes.rows.count ||
+      this.#pin !== scene.hoveredPin ||
+      this.#wire !== scene.hoveredWire ||
+      this.#selected !== scene.selectedWire
+    if (redraw || scene.isMoving) {
+      this.#drawWires(scene, theme, redraw)
+      this.#drawPins(scene, theme, count, redraw)
+      this.#overlay = overlay
+      this.#hover = scene.hoveredNode
+      this.#pin = scene.hoveredPin
+      this.#wire = scene.hoveredWire
+      this.#selected = scene.selectedWire
+    }
     changes.clear()
     return false
   }
@@ -285,37 +330,41 @@ export class DomSurface implements Surface {
     while (rows.length > count) card.element.lastElementChild!.remove()
   }
 
-  #drawWires(scene: Scene, theme: Theme): void {
+  #drawWires(scene: Scene, theme: Theme, redraw: boolean): void {
     const { graph } = this
     const context = this.#underContext
     if (!context) return
     this.#clear(context, scene, theme)
     const { scale } = scene
-    const { data, count, end: limit } = this.#list
+    const { data, count, end: limit } = scene.visible
     // One path per style and strength, because every stroke costs a lot more than its length.
-    const paths = this.#paths
-    paths.fill(undefined)
-    for (let at = count + 2; at < limit; at += 3) {
-      const wire = data[at]!
-      if (wire === scene.movedWire) continue
-      const from = graph.wireFrom(wire)
-      const to = graph.wireTo(wire)
-      const y0 = graph.pinY(from)
-      const y1 = graph.pinY(to)
-      const x0 = graph.pinX(from)
-      const x1 = graph.pinX(to)
-      const reach = wireReach(x1 - x0, y1 - y0)
-      const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
-      const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
-      if (start === end && graph.hasFlag(start, COLLAPSED)) continue
-      const isActive = scene.isActive(wire)
-      const path = (paths[graph.wireStyle(wire) * 2 + Number(isActive)] ??= new Path2D())
-      path.moveTo(x0, y0)
-      if (graph.isBusy(wire) && !isActive) {
-        path.lineTo(x0 + STUB, y0)
-        path.moveTo(x1 - STUB, y1)
-        path.lineTo(x1, y1)
-      } else path.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
+    // Paths are expressed in graph coordinates. A camera move only changes the
+    // transform and stroke width until the draw list or interactive state changes.
+    const paths = this.#wires
+    if (redraw) {
+      paths.length = 0
+      for (let at = count + 2; at < limit; at += 3) {
+        const wire = data[at]!
+        if (wire === scene.movedWire) continue
+        const from = graph.wireFrom(wire)
+        const to = graph.wireTo(wire)
+        const y0 = graph.pinY(from)
+        const y1 = graph.pinY(to)
+        const x0 = graph.pinX(from)
+        const x1 = graph.pinX(to)
+        const reach = wireReach(x1 - x0, y1 - y0)
+        const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
+        const end = graph.visibleNode(graph.nodeOfRow(to >> 1))
+        if (start === end && graph.hasFlag(start, COLLAPSED)) continue
+        const isActive = scene.isActive(wire)
+        const path = (paths[graph.wireStyle(wire) * 2 + Number(isActive)] ??= new Path2D())
+        path.moveTo(x0, y0)
+        if (graph.isBusy(wire) && !isActive) {
+          path.lineTo(x0 + STUB, y0)
+          path.moveTo(x1 - STUB, y1)
+          path.lineTo(x1, y1)
+        } else path.bezierCurveTo(x0 + reach, y0, x1 - reach, y1, x1, y1)
+      }
     }
     for (let pass = 0; pass < paths.length; pass++) {
       const path = paths[pass]
@@ -336,7 +385,7 @@ export class DomSurface implements Surface {
     const { graph } = this
     const paths = this.#paths
     for (let at = 0; at < count; at++) {
-      const node = this.#list.data[at]!
+      const node = scene.visible.data[at]!
       const first = leftPin(graph.firstRow[node]!)
       const last = first + graph.rowCount[node]! * 2
       for (let pin = first; pin < last; pin++) {
@@ -366,13 +415,13 @@ export class DomSurface implements Surface {
     }
   }
 
-  #drawPins(scene: Scene, theme: Theme, count: number): void {
+  #drawPins(scene: Scene, theme: Theme, count: number, redraw: boolean): void {
     const { graph } = this
     const context = this.#overContext
     if (!context) return
     this.#clear(context, scene)
-    this.#paths.fill(undefined)
-    if (scene.scale > 0.2) this.#collectPins(scene, count)
+    if (redraw || scene.scale <= 0.2) this.#paths.length = 0
+    if (scene.scale > 0.2 && !this.#paths.length) this.#collectPins(scene, count)
     context.scale(1 / PART, 1 / PART)
     context.lineWidth = 1.4 * PART
     for (let at = 0; at < this.#paths.length; at++) {
@@ -424,7 +473,7 @@ export class DomSurface implements Surface {
     context.clearRect(0, 0, canvas.width, canvas.height)
     const scale = scene.scale * density
     if (theme) {
-      const step = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(10 / (20 * scene.scale)))) * scale
+      const step = scene.gridStep(density)
       const cell = Math.ceil(step)
       const dots = this.#dots(context, cell, theme.grid)
       if (dots) {

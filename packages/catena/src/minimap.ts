@@ -1,4 +1,4 @@
-import { FRAME, type Graph, HIDDEN, kindOf, SELECTED } from './graph'
+import { FRAME, HIDDEN, kindOf, SELECTED } from './graph'
 import { boundsOf } from './geometry'
 import type { Theme } from './scene'
 import type { GraphView } from './view'
@@ -17,15 +17,11 @@ export class Minimap {
   readonly #window = document.createElement('div')
   readonly #context = this.#canvas.getContext('2d')
   #revision = -1
-  readonly #graph: Graph
   #timer: ReturnType<typeof setTimeout> | undefined
   #drawnAt = -Infinity
   #left = 0
   #top = 0
   #scale = 1
-  #style = ''
-  #shownWidth = 0
-  #shownHeight = 0
 
   constructor(
     private readonly view: GraphView,
@@ -33,7 +29,6 @@ export class Minimap {
     private readonly width = 200,
     private readonly height = 130
   ) {
-    this.#graph = view.graph
     const { element } = this
     const canvas = this.#canvas
     const frame = this.#window
@@ -57,7 +52,7 @@ export class Minimap {
 
   /** Has to run after every frame of the view. */
   update(): void {
-    if (this.#graph.revision !== this.#revision && this.#timer === undefined) {
+    if (this.view.graph.revision !== this.#revision && this.#timer === undefined) {
       const wait = REDRAW_MS - (performance.now() - this.#drawnAt)
       if (wait <= 0) this.#draw()
       else
@@ -75,12 +70,7 @@ export class Minimap {
     const y = (scene.y - this.#top) * this.#scale
     const width = (scene.width / scene.scale) * this.#scale
     const height = (scene.height / scene.scale) * this.#scale
-    const style = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
-    if (style === this.#style && width === this.#shownWidth && height === this.#shownHeight) return
-    this.#style = style
-    this.#shownWidth = width
-    this.#shownHeight = height
-    this.#window.style.transform = style
+    this.#window.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
     this.#window.style.width = `${width}px`
     this.#window.style.height = `${height}px`
   }
@@ -89,9 +79,9 @@ export class Minimap {
     clearTimeout(this.#timer)
     this.#timer = undefined
     this.#drawnAt = performance.now()
-    this.#revision = this.#graph.revision
+    this.#revision = this.view.graph.revision
     const { theme } = this
-    const graph = this.#graph
+    const graph = this.view.graph
     const context = this.#context
     const canvas = this.#canvas
     if (!context) return
@@ -108,7 +98,6 @@ export class Minimap {
     this.#scale = scale
     this.#left = (left + right - this.width / scale) / 2
     this.#top = (top + bottom - this.height / scale) / 2
-    this.#style = ''
     context.setTransform(
       scale * density,
       0,

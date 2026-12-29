@@ -25,7 +25,7 @@ export class Atlas {
   #left = 0
   #top = 0
   readonly #context: OffscreenCanvasRenderingContext2D
-  readonly #baseline: number
+  readonly baseline: number
   #weight = -1
 
   /** `size` is the size of the font in device pixels. */
@@ -38,14 +38,9 @@ export class Atlas {
     const canvas = new OffscreenCanvas(WIDTH, this.height)
     this.#context = canvas.getContext('2d', { willReadFrequently: true })!
     this.#context.fillStyle = '#fff'
-    this.#baseline = Math.round(PADDING + size * 1.1)
+    this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.#createTexture(this.height)
     this.places = this.#createPlaces()
-  }
-
-  /** From the top of the line to where the letters stand, in units of the font size. */
-  get ascent(): number {
-    return this.#baseline / this.size
   }
 
   get isComplete(): boolean {
@@ -83,7 +78,7 @@ export class Atlas {
         this.#weight = weight
       }
       context.clearRect(this.#left, 0, width, height)
-      context.fillText(glyphs.clusters[glyph]!, this.#left + PADDING, this.#baseline)
+      context.fillText(glyphs.clusters[glyph]!, this.#left + PADDING, this.baseline)
       this.#data[glyph * PLACE] = this.#left | (this.#top << 16)
       this.#data[glyph * PLACE + 1] = width | (height << 16)
       this.#left += width

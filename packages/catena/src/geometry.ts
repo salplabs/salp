@@ -20,22 +20,9 @@ export function wireReach(dx: number, dy: number): number {
   return Math.min(Math.max(Math.abs(dx) * 0.5, Math.min(Math.abs(dy) * 0.5, 60), 24), 240)
 }
 
-/**
- * The highest node at a point, or {@link NONE}. All boxes are next to each other in memory, so
- * looking at every one is faster than keeping an index up to date.
- */
-export function nodeAt(graph: Graph, x: number, y: number): number {
-  const { order, box, look } = graph
-  for (let at = graph.nodeCount - 1; at >= 0; at--) {
-    const node = order[at]!
-    const place = node * 4
-    const dx = x - box[place]!
-    const dy = y - box[place + 1]!
-    if (dx < 0 || dy < 0 || dx > box[place + 2]! || dy > box[place + 3]!) continue
-    if (look[node * 2]! & HIDDEN) continue
-    return node
-  }
-  return NONE
+/** The highest node at a point, or {@link NONE}. */
+export function nodeAt(graph: Graph, x: number, y: number, visible?: Visible): number {
+  return hit(graph, x, y, visible)
 }
 
 /** The row of a node at a height, or {@link NONE}. Frames only have their header. */
@@ -49,9 +36,22 @@ export function rowAt(graph: Graph, node: number, y: number): number {
 }
 
 /** The pin within `reach` of a point, or {@link NONE}. Pins stick out of their nodes. */
-export function pinAt(graph: Graph, x: number, y: number, reach: number): number {
-  const { order, box, look } = graph
-  for (let at = graph.nodeCount - 1; at >= 0; at--) {
+export function pinAt(
+  graph: Graph,
+  x: number,
+  y: number,
+  reach: number,
+  visible?: Visible
+): number {
+  return hit(graph, x, y, visible, reach)
+}
+
+function hit(graph: Graph, x: number, y: number, visible?: Visible, pinReach?: number): number {
+  const reach = pinReach ?? 0
+  const clipped = visible?.covers(x, y, reach) ? visible : undefined
+  const { box, look } = graph
+  const order = clipped?.data ?? graph.order
+  for (let at = (clipped?.count ?? graph.nodeCount) - 1; at >= 0; at--) {
     const node = order[at]!
     const place = node * 4
     const dx = x - box[place]!
@@ -60,6 +60,7 @@ export function pinAt(graph: Graph, x: number, y: number, reach: number): number
     if (dx < -reach || dx > width + reach || dy < 0 || dy > box[place + 3]!) continue
     const bits = look[node * 2]!
     if (bits & HIDDEN) continue
+    if (pinReach === undefined) return node
     const row = rowAt(graph, node, y)
     if (row !== NONE) {
       if (dx <= reach && graph.pinType(leftPin(row))) return leftPin(row)
@@ -76,8 +77,14 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
   const { graph } = scene
   let nearest = reach * reach
   let found = NONE
-  for (let wire = 0; wire < graph.wireEnd; wire++) {
-    if (!graph.isWire(wire)) continue
+  // Between frames an input may arrive before a graph edit has painted. In that case
+  // (or outside the last view) the full graph remains authoritative.
+  const list = scene.visible
+  const clipped = list.covers(x, y, reach)
+  const end = clipped ? list.end : graph.wireEnd
+  for (let at = clipped ? list.count + 2 : 0; at < end; at += clipped ? 3 : 1) {
+    const wire = clipped ? list.data[at]! : at
+    if (!clipped && !graph.isWire(wire)) continue
     const from = graph.wireFrom(wire)
     const to = graph.wireTo(wire)
     const y0 = graph.pinY(from)
@@ -203,7 +210,24 @@ export class Visible {
   #right = -Infinity
   #bottom = -Infinity
 
+  #changes?: Changes
+
+  covers(x: number, y: number, reach: number): boolean {
+    const c = this.#changes
+    return (
+      !!c &&
+      !c.order &&
+      c.firstWire === Infinity &&
+      !c.travel &&
+      x - reach >= this.#left &&
+      y - reach >= this.#top &&
+      x + reach <= this.#right &&
+      y + reach <= this.#bottom
+    )
+  }
+
   update(scene: Scene, changes: Changes): boolean {
+    this.#changes = changes
     const { graph, scale, x, y } = scene
     const right = x + scene.width / scale
     const bottom = y + scene.height / scale
@@ -216,29 +240,35 @@ export class Visible {
     const edge = 8 + 8 / scale
     if (
       !changes.order &&
-      !changes.wires.count &&
       x - edge >= this.#left &&
       y - edge >= this.#top &&
       right + edge <= this.#right &&
       bottom + edge <= this.#bottom &&
       this.#right - this.#left <= (scene.width + 480) / scale
-    )
-      return false
+    ) {
+      const first = changes.firstWire
+      if (first === Infinity) return false
+      // IDs are drawn in ascending order. New connections usually append, so retain
+      // the entire prefix and visit just the changed tail, even after slot reuse.
+      const before = this.end
+      let end = before
+      while (end > this.count && this.data[end - 1]! >= first) end -= 3
+      this.#append(graph, first, end)
+      return end !== this.end || end !== before
+    }
     const margin = 120 / scale
     this.#left = x - margin
     this.#top = y - margin
     this.#right = right + margin
     this.#bottom = bottom + margin
     if (this.data.length < graph.nodeCount) this.data = new Int32Array(graph.order.length)
-    let end = (this.count = nodesIn(
-      graph,
-      this.#left,
-      this.#top,
-      this.#right,
-      this.#bottom,
-      this.data
-    ))
-    for (let wire = 0; wire < graph.wireEnd; wire++) {
+    this.count = nodesIn(graph, this.#left, this.#top, this.#right, this.#bottom, this.data)
+    this.#append(graph, 0, this.count)
+    return true
+  }
+
+  #append(graph: Graph, first: number, end: number): void {
+    for (let wire = first; wire < graph.wireEnd; wire++) {
       if (!graph.isWire(wire)) continue
       const from = graph.wireFrom(wire)
       const to = graph.wireTo(wire)
@@ -254,6 +284,5 @@ export class Visible {
       this.data[end++] = wire
     }
     this.end = end
-    return true
   }
 }

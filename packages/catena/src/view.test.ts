@@ -360,3 +360,25 @@ it('builds only visible DOM rows and restores changed labels after zooming in', 
   expect(rows()).toHaveLength(2)
   expect(rows()[1]!.textContent).toBe('updated')
 })
+
+it('keeps the DOM camera aligned through fractional pans, zoom and layer boundaries', () => {
+  const { view, card } = open()
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  card(0, 0)
+  view.draw()
+  const world = view.element.querySelector<HTMLElement>('.catena-world')!
+  const layer = world.parentElement!
+  const start = world.style.transform
+  view.pan(30.25, 10.5)
+  view.draw()
+  expect(world.style.transform).toBe(start)
+  expect(layer.style.transform).toContain('translate(-30.25px, -10.5px)')
+  view.zoom(1.1, 200, 200)
+  view.draw()
+  expect(layer.style.transform).toContain('scale(1.1)')
+  view.pan(300, -230)
+  view.draw()
+  expect(layer.style.transform).toBe('')
+  const { x, y, scale } = view.scene
+  expect(world.style.transform).toBe(`translate(${-x * scale}px, ${-y * scale}px) scale(${scale})`)
+})

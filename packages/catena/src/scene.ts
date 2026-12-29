@@ -1,7 +1,9 @@
+import { Visible } from './geometry'
 import { type Graph, NONE, SELECTED } from './graph'
 
 /** What is on the screen besides the graph. One object for the life of a view, changed in place. */
 export class Scene {
+  readonly visible = new Visible()
   /** Canvas position of the top left corner, and CSS pixels per unit. */
   x = 0
   y = 0
@@ -35,6 +37,11 @@ export class Scene {
   bottom = 0
 
   constructor(readonly graph: Graph) {}
+
+  /** Physical distance between grid dots, shared by both renderers. */
+  gridStep(density: number): number {
+    return 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / this.scale))) * this.scale * density
+  }
 
   /** Whether a wire stands out: it or one of its ends is selected or below the pointer. */
   isActive(wire: number): boolean {

@@ -2,6 +2,7 @@ import { expect, it } from 'vite-plus/test'
 import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt } from './geometry'
 import { Scene } from './scene'
 import {
+  Changes,
   FRAME,
   Graph,
   HIDDEN,
@@ -273,4 +274,83 @@ it('keeps a collapsed hub busy across row relocation until only eight wires rema
   graph.setFlag(hub, HIDDEN, false)
   expect(list.update(scene, changes)).toBe(true)
   expect(list.end).toBe(list.count)
+})
+
+it('matches fresh wire scans before paint, after slot reuse and outside the previous view', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1, 400)
+  const c = addCard(graph, 1, 1400)
+  const d = addCard(graph, 1, 1800)
+  const scene = new Scene(graph)
+  scene.width = scene.height = 600
+  const changes = graph.watch()
+  const list = scene.visible
+  const verify = () => {
+    const fresh = new Scene(graph)
+    fresh.width = fresh.height = 600
+    const y = graph.pinY(right(graph, a))
+    for (const x of [300, 1700]) expect(wireAt(scene, x, y, 4)).toBe(wireAt(fresh, x, y, 4))
+    list.update(scene, changes)
+    changes.clear()
+    fresh.visible.update(fresh, new Changes())
+    expect(list.data.slice(0, list.end)).toEqual(fresh.visible.data.slice(0, fresh.visible.end))
+    for (const x of [300, 1700]) expect(wireAt(scene, x, y, 4)).toBe(wireAt(fresh, x, y, 4))
+  }
+  verify()
+  const first = graph.connect(right(graph, a), left(graph, b))
+  verify()
+  graph.connect(right(graph, c), left(graph, d))
+  graph.connect(right(graph, a), left(graph, c))
+  verify()
+  graph.disconnect(first)
+  verify()
+  expect(graph.connect(right(graph, b), left(graph, a))).toBe(first)
+  verify()
+})
+
+it('grows each family of columns in one store without aliasing tags or geometry', () => {
+  const graph = new Graph()
+  const hub = addCard(graph, 1)
+  for (let n = 1; n < 650; n++) {
+    const node = addCard(graph, 3, n + 0.5, -n)
+    graph.tag[node] = n
+    graph.rowTag[graph.firstRow[node]!] = n * 3
+    const wire = graph.connect(right(graph, node), left(graph, hub))
+    graph.wireTag[wire] = n * 7
+  }
+  expect(graph.box.buffer).toBe(graph.order.buffer)
+  expect(graph.row.buffer).toBe(graph.firstWire.buffer)
+  expect(graph.wire.buffer).toBe(graph.wireTag.buffer)
+  for (let n = 1; n < 650; n++) {
+    expect(graph.box[n * 4]).toBe(n + 0.5)
+    expect(graph.tag[n]).toBe(n)
+    expect(graph.rowTag[graph.firstRow[n]!]).toBe(n * 3)
+    expect(graph.wireTag[n - 1]).toBe(n * 7)
+  }
+})
+
+it('matches full node and pin hits across a pending move and a raised card', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1)
+  const b = addCard(graph, 1, 1500)
+  const scene = new Scene(graph)
+  scene.width = scene.height = 500
+  const list = scene.visible
+  const changes = graph.watch()
+  const check = () => {
+    for (const x of [-1, 0, 100, 200, 201, 1500]) {
+      expect(nodeAt(graph, x, 12, list)).toBe(nodeAt(graph, x, 12))
+      expect(pinAt(graph, x, 12, 8, list)).toBe(pinAt(graph, x, 12, 8))
+    }
+    list.update(scene, changes)
+    changes.clear()
+  }
+  check()
+  check()
+  graph.moveNode(b, 0, 0)
+  check()
+  graph.raise(a)
+  check()
+  check()
 })

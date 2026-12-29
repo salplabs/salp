@@ -282,7 +282,7 @@ it('edits one property without disconnecting the other components in its group',
   const changes = flow.graph.watch()
   replace('123', '456')
   expect(changes.contents.count).toBe(1)
-  expect(changes.wires.count).toBe(0)
+  expect(changes.firstWire).toBe(Infinity)
   expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
 })
 
