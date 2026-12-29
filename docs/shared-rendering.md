@@ -10,6 +10,105 @@ Pegea, Catena and Pyrosome already use the same WebGPU device. The IDE now sched
 
 Reload when switching modes. These switches affect one window. Existing model previews can still pool their WebGL contexts in every mode. Terrain uses antialiasing and only joins antialiased views. The shared canvas is sized for each draw and copied to the output before another view can use it. Changing sizes can add allocation costs. The last user releases the context. A context loss affects every participant.
 
+## Editing while the preview moves
+
+Changing a digit in a JSON document and dragging a graph node now have a joint browser check. It runs both edits on every frame while two antialiased 3D views animate, repaint a texel, move a cube and replace a terrain page. All 60 frames sent four command buffers in one submission. The separate idle check saw no submissions. The 16.67 ms frame interval on this display cannot establish 120 Hz presentation, input latency or battery life.
+
+The model, guides and sprites now use one view-projection calculation. Level cameras can turn around the Y axis without constructing a new basis, and an affine transform that leaves Y independent can invert its horizontal block directly. Tilted views, other up vectors and parented camera aiming keep the general path. Sparse geometry edits write the 24 corners in a small numeric loop.
+
+### Default renderer and particle experiments
+
+The normal renderer still uses CPU ordering. Use the optional analytic renderer only for effects whose motion is known from their seeds and time. A texture containing multiple colors still requires sorting. An explicit final argument of `'mask'` to `createGpuParticles` samples only texture alpha. Within a tint, overlapping samples contribute the same straight RGB, so they can be composited in any order up to rounding. Different tints still draw in order. Passing a null texture skips sampling too. Neither option inspects the image or changes existing documents.
+
+The sorted path keeps exact keys and slot tie-breaking. Its vertex shader evaluates motion from the selected seed again instead of storing a second copy of every center. This trades arithmetic for **802,816 fewer GPU buffer bytes** per independent 50,000-sprite view, from 3,211,624 to 2,408,808 including shared storage. Four tints sharing motion use 602,328 bytes. Masks and flat sprites use 1,600,272. There is no new cache. The existing per-device pipeline map distinguishes the three shader variants.
+
+The table reports median run-level p95s and median sampled bytes per frame in fresh Chromium processes. Each of six pairs compared production code at `e3d91acc` with the changes here using the same measurement code. Three pairs ran each version first. Three used the listed order and three reversed it. The mask case only exists in the new version. Every case used 12 warm-up frames and 60 timed frames, 4× MSAA, two 1280 × 720 outputs, 50,000 cubes, 50,000 sprites, 262,144 terrain quads, 135 draws and one submission per frame.
+
+| Ordering and surface | CPU p95 before → after (ms) | GPU pass p95 before → after (ms) | Upload (B/frame) | Sampled allocation before → after (B/frame) |
+| -------------------- | --------------------------: | -------------------------------: | ---------------: | ------------------------------------------: |
+| CPU interleaved      |               1.123 → 1.060 |                    3.441 → 3.408 |          682,900 |                              10,662 → 8,954 |
+| CPU compact          |               1.195 → 1.310 |                    3.441 → 3.441 |          682,900 |                              10,453 → 8,956 |
+| GPU sorted           |               0.293 → 0.328 |                    3.572 → 3.539 |           82,500 |                              10,318 → 8,543 |
+| GPU layered          |               0.400 → 0.320 |                    3.539 → 3.539 |           82,500 |                              10,593 → 8,746 |
+| GPU mask             |                   — → 0.368 |                        — → 3.277 |           82,500 |                                   — → 8,955 |
+| GPU flat             |               0.363 → 0.290 |                    3.277 → 3.277 |           82,500 |                              10,728 → 8,881 |
+
+Masks and flat sprites each saved a median 0.131 ms of GPU time against CPU interleaved in the same process, winning all six pairs. The texture is white in this fixture. A separate readback checks overlapping sprites with transparent and half-opaque texels and deliberately different RGB. General GPU sorting **still cost 0.131 ms extra**, losing five pairs and tying once. The layered case lost six. CPU time also rose for compact CPU ordering and full-color GPU sorting. The runs were serialized, but unrelated compiler load was visible during parts of the series. CPU interleaved p95 spanned 1.04–4.385 ms. GPU sorted pass p95 spanned 3.539–4.260 ms. The medians hide missed budgets.
+
+Across 120 moving frames per variant the largest difference from the CPU compact image was 82 pixels of 921,600, with a maximum mean absolute channel difference of 0.00115 on a 0–255 scale. Exact order and indirect counts are checked separately without a tolerance. WebGL and WebGPU matched their isolated controls across 40 sampled frames each, including recovery. All four analytic variants recovered after device loss.
+
+### What the allocation profile measures
+
+The short trace wraps GPU calls. The driver now isolates the unchanged per-bone sine loop from the rest of the frame, reuses timestamp descriptors and indexes a fixed array for query boundaries. These changes affect the measurement itself. The following 480-frame runs do not wrap GPU calls. Each cell is the median of three fresh runs in bytes per frame. The first checkpoint is asynchronous and approximate.
+
+| Path and code                                    | First 120 | Remaining 360 | All 480 |
+| ------------------------------------------------ | --------: | ------------: | ------: |
+| Sorted, previous driver and renderer at a909e083 |    13,388 |         3,371 |   5,787 |
+| Sorted, current driver with e3d91acc renderer    |     9,792 |         3,713 |   5,233 |
+| Sorted, both current                             |     6,712 |         3,369 |   4,120 |
+| Flat, previous driver and renderer at a909e083   |    13,175 |         3,461 |   5,739 |
+| Flat, current driver with e3d91acc renderer      |     8,763 |         3,632 |   4,992 |
+| Flat, both current                               |     6,472 |         3,199 |   4,018 |
+| Mask, both current                               |     6,982 |         3,277 |   4,235 |
+
+Startup still exceeds 4 KB per frame. Allocation samples include boxed numbers in joint rotation, matrix composition, camera motion and the driver. Sorted live JS heap above baseline after collection changed from 8.55 to 8.51 MB, with observed peaks of 12.07 and 11.62 MB. Backing storage stayed near 65.82 MB live and 73.20 MB peak. For the default interleaved case, live JS changed from 8.97 to 8.92 MB, peak from 13.49 to 11.07 MB, and backing storage stayed near 67.99 MB live and 75.41 MB peak. These counters omit GPU storage and do not establish a retained memory win.
+
+### Editing, WebGL and distribution costs
+
+Two additional 60-frame comparisons, one in each order, exercised live model editing with 50,000 cubes. Both builds produced identical initial and final hashes on each backend. In the studio case the new CPU p95 medians were 0.323 ms on WebGPU and 0.225 ms on WebGL. Sampled bytes per frame fell from 11,206 to 5,679 and 9,021 to 5,949 respectively. The sparse joint case fell from 4,168 to 2,734 and 4,172 to 2,942. These small samples support the allocation finding but give little evidence for a timing improvement.
+
+The opt-in pooled WebGL stress test is still expensive. Across four comparisons the median CPU p95 increased from 1.308 to 2.703 ms and elapsed query p95 from 4.816 to 4.974 ms. CPU p95 varied from 0.99 to 4.195 ms across the two builds. In the last two comparisons, elapsed query p95 was within 0.01 ms across builds. Compiler activity overlapped this series. The copies are still required and pooling remains off by default.
+
+| Distribution                                        | Raw bytes before → after | Gzip bytes before → after |
+| --------------------------------------------------- | -----------------------: | ------------------------: |
+| Pyrosome and scene, chunks compressed separately    |          98,025 → 98,312 |           43,908 → 44,014 |
+| Pyrosome entries without scene                      |          78,306 → 78,445 |           37,836 → 37,884 |
+| Optional GPU particles, shared GPU package external |          11,137 → 11,056 |             4,333 → 4,389 |
+| Shared frame scheduler                              |            2,354 → 2,354 |             1,071 → 1,071 |
+
+The renderer and scene distribution has 36 bytes of headroom under the 44,050-byte limit. No limits changed.
+
+## Scheduling and GPU particles
+
+Input work in Pegea and Catena runs before ordinary draws. A caret blink can join the batch without laying out text. If the graph and camera are unchanged, Catena reuses visibility and glyph ranges. Editing a terrain section with the same quad count keeps its GPU address. Bounds, connectivity, material counts and visibility can still invalidate the draw list.
+
+The particle gallery compiles layout and animation changes into a paint mask. Hidden examples stop and the timer targets 30 Hz. Under pressure the scheduler defers background work up to three display callbacks. The next callback gets every outstanding change. This is a fixed 120 Hz budget estimate with a sampled queue fence. It cannot interrupt work already running or predict a browser's actual presentation deadline.
+
+With `?gpuGallery=1`, animated examples share one transparent WebGPU canvas. Visible tiles use viewport and scissor rectangles in one pass. DOM buttons own layout, labels, focus and pointer input. The canvas follows their scrolling container and has a clipped, single-sample color and depth target capped at 2048 pixels per axis. The experiment removes per-tile canvas copies. It changes antialiasing and can cost more attachment memory when the visible rows contain large gaps. Reduced motion, unsupported devices and recovery use the existing individual outputs. This tests direct presentation in the gallery only. The text editor, graph and 3D viewport keep separate canvases.
+
+### Compatibility and checks
+
+The CPU renderer sorts numeric active indices. The arena uses one column for active slots and the free stack. Nine probe cases spanning camera jumps, churn and coherent motion at 16, 1,000 and 5,000 particles matched the reference stream exactly.
+
+The opt-in `@salpland/particle-renderer/gpu` entry accepts fixed XY sprites with velocity, constant acceleration and optional sinusoidal Z motion. Call `createGpuParticles(device, format, sampleCount, textureView, effects)` and pass the result and time in seconds after the two ordinary particle arguments to `ViewportRenderer.render`. Use `view()` for an additional camera, `update(effect, firstSlot, seeds)` for a contiguous edit and `dispose()` on each view. The caller owns the texture and recreates the set after device loss. Scripted effects, collisions, changing appearance and CPU inspection continue through the existing runtime. There is no automatic conversion of arbitrary particle documents.
+
+Pass `null` for the texture of a solid-color effect. Its vertex shader evaluates motion directly and only the 80-byte frame uniform is private to each camera. Identical source-over writes within a layer can be reordered because the pass never writes depth. To draw more tints over the same population, set `overlays` to an ordered array of RGBA tuples. Each draw binds a constant tint with zero vertex stride. Edits to the population affect every layer.
+
+For full-color textures the compute pass evaluates positions, conservatively clips entire quads and sorts each effect by squared camera distance with slot order breaking ties. Local runs of 256 merge into a permutation that the vertex shader reads through a reusable indirect render bundle. An unchanged camera, time and seed revision replay the previous result. No production readback is needed.
+
+The diagnostic reads back exact sort order and indirect counts for ties, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames per variant, at most 82 of 921,600 pixels changed for any variant (0.0089%). The largest frame mean absolute difference was 0.00115 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
+
+## Reproduce
+
+From `packages/pyrosome`, with Chromium and hardware WebGPU available, run the following commands.
+
+```sh
+node bench/shared.mjs
+BACKENDS=gpu CASES='combined:50000 combinedBurst:50000 combinedGpu:50000 combinedLayers:50000 combinedMask:50000 combinedFlat:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
+BACKENDS=gpu CASES='combinedFlat:50000 combinedMask:50000 combinedLayers:50000 combinedGpu:50000 combinedBurst:50000 combined:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
+BACKENDS=gpu CASES='combinedFlat:50000 combinedMask:50000 combinedGpu:50000 combinedLayers:50000' FRAMES=8 node bench/browser.mjs --stress --aa --shared --loss
+CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa
+CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa --shared
+node bench/allocations.mjs
+```
+
+The first command checks all three engines in isolation and together, exercises 60 live edits, forces WebGL context and WebGPU device loss in the hosted combined fixture, and verifies recovery, draw counts, submissions, full initial and final hashes and sampled pixel fingerprints from both outputs every frame. The next three commands compare particle paths and force resident particle recovery. For the original host timings, alternate the two 40-frame commands. Add `--readback` to both for the separate blocking diagnostic. Run the final command three times for the continuous allocation measurements. To compare renderer versions, keep the current benchmark files and substitute the six changed production modules from `e3d91acc` in the baseline build. Omit the mask case in that build. Alternate fresh browser processes rather than measuring all controls first.
+
+Before enabling pooled terrain by default, measure presentation on high-refresh displays and WebKit, especially with differing canvas sizes, scrolling text and active model manipulation. Keep the isolated switch available while checking whether a slow view delays input feedback in another.
+
+<details>
+<summary>Earlier measurements and implementation notes through a909e083</summary>
+
 ## Initial shared host measurements in Chromium
 
 The three-engine check draws a real text editor, flow graph and Pyrosome entity pass. On one device the browser received **one submission with three command buffers** in place of three individual submissions. Disposing Catena with an invalidation pending left one submission with two buffers. Both runs passed WebGPU validation.
@@ -28,14 +127,6 @@ The heavier fixture draws two 1280 × 720 views with 50,000 cubes, 50,000 partic
 The WebGL control adds two context timers, which can include waits on each other. The pooled run measures one interval around both draws and copies. The difference cannot establish a presentation speedup. Two additional paired runs forced both outputs through a synchronous canvas readback. WebGL p95 rose from 9.77 and 13.70 ms to 13.51 and 14.50 ms. WebGPU moved from 13.44 and 13.03 ms to 12.91 and 13.24 ms. Readback includes the blocking copies and excludes fingerprinting. Neither test measures the compositor or establishes 120 Hz performance.
 
 Live JS heap above the starting point after collection was 10.77 → 10.79 MB for WebGPU and 10.74 → 10.78 MB for WebGL. These figures exclude graphics memory. There is no demonstrated memory win. The independently compressed Pyrosome and scene distribution grew from 43,907 to 44,000 bytes. Standalone distribution checks exclude the IDE's opt-in scheduler.
-
-## Scheduling and GPU particles
-
-Input work in Pegea and Catena runs before ordinary draws. A caret blink can join the batch without laying out text. If the graph and camera are unchanged, Catena reuses visibility and glyph ranges. Editing a terrain section with the same quad count keeps its GPU address. Bounds, connectivity, material counts and visibility can still invalidate the draw list.
-
-The particle gallery compiles layout and animation changes into a paint mask. Hidden examples stop and the timer targets 30 Hz. Under pressure the scheduler defers background work up to three display callbacks. The next callback gets every outstanding change. This is a fixed 120 Hz budget estimate with a sampled queue fence. It cannot interrupt work already running or predict a browser's actual presentation deadline.
-
-With `?gpuGallery=1`, animated examples share one transparent WebGPU canvas. Visible tiles use viewport and scissor rectangles in one pass. DOM buttons own layout, labels, focus and pointer input. The canvas follows their scrolling container and has a clipped, single-sample color and depth target capped at 2048 pixels per axis. The experiment removes per-tile canvas copies. It changes antialiasing and can cost more attachment memory when the visible rows contain large gaps. Reduced motion, unsupported devices and recovery use the existing individual outputs. This tests direct presentation in the gallery only. The text editor, graph and 3D viewport keep separate canvases.
 
 ### Results on the same Mac
 
@@ -63,18 +154,6 @@ All analytic runs met the 2 ms CPU and 100 KB upload targets. The second pass st
 
 Pyrosome and scene together measured 44,044 bytes gzip, up 38 bytes from the first resident pass. All existing distribution budgets passed. The optional gallery module is 1.02 kB gzip in the web build. The separate analytic particle entry measured 4,058 bytes gzip with the shared GPU package external. It stays out of the default IDE build.
 
-### Compatibility and checks
-
-The CPU renderer sorts numeric active indices. The arena uses one column for active slots and the free stack. Nine probe cases spanning camera jumps, churn and coherent motion at 16, 1,000 and 5,000 particles matched the reference stream exactly.
-
-The opt-in `@salpland/particle-renderer/gpu` entry accepts fixed XY sprites with velocity, constant acceleration and optional sinusoidal Z motion. Call `createGpuParticles(device, format, sampleCount, textureView, effects)` and pass the result and time in seconds after the two ordinary particle arguments to `ViewportRenderer.render`. Use `view()` for an additional camera, `update(effect, firstSlot, seeds)` for a contiguous edit and `dispose()` on each view. The caller owns the texture and recreates the set after device loss. Scripted effects, collisions, changing appearance and CPU inspection continue through the existing runtime. There is no automatic conversion of arbitrary particle documents.
-
-Pass `null` for the texture of a solid-color effect. Its vertex shader evaluates motion directly and only the 80-byte frame uniform is private to each camera. Identical source-over writes within a layer can be reordered because the pass never writes depth. To draw more tints over the same population, set `overlays` to an ordered array of RGBA tuples. Each draw binds a constant tint with zero vertex stride. Edits to the population affect every layer.
-
-For textured effects the compute pass evaluates positions, conservatively clips entire quads and sorts each effect by squared camera distance with slot order breaking ties. Local runs of 256 merge into a permutation that the vertex shader reads through a reusable indirect render bundle. An unchanged camera, time and seed revision replay the previous result. No production readback is needed.
-
-The diagnostic reads back exact sort order and indirect counts for ties, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames per variant, at most 112 of 921,600 pixels changed for sorted and layered draws (0.0122%) and 82 for flat draws (0.0089%). The largest frame mean absolute difference was 0.00239 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
-
 ### Third pass on terrain, sorting and live edits
 
 WebGPU now uses the same strip checks as WebGL. Each group of 16 adjacent opaque faces must have the same section, dimensions, material and constant corner lighting. A sparse edit invalidates the affected prefix. The draw uses the original records there and only the four outer vertices of each verified group after it. This keeps both pieces in one draw. Irregular terrain, crossed faces, cutouts and translucent draws keep their original geometry. A released single-row page can supply one 32 KiB buffer and binding to its replacement if the upload overwrites it completely.
@@ -100,20 +179,4 @@ Across three fresh runs per path, the first 120 frames averaged 13,388 bytes per
 
 Pyrosome and scene together measured 43,908 bytes gzip across separate chunks. The standalone build leaves backend preload policy to the host. The optional analytic particle entry rose from 4,058 to 4,333 bytes gzip with the shared GPU package external. No size limits changed.
 
-## Reproduce
-
-From `packages/pyrosome`, with Chromium and hardware WebGPU available, run the following commands.
-
-```sh
-node bench/shared.mjs
-BACKENDS=gpu CASES='combined:50000 combinedBurst:50000 combinedGpu:50000 combinedLayers:50000 combinedFlat:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
-BACKENDS=gpu CASES='combinedFlat:50000 combinedLayers:50000 combinedGpu:50000 combinedBurst:50000 combined:50000' FRAMES=60 RAW=1 node bench/browser.mjs --stress --aa --shared --rounds=3
-BACKENDS=gpu CASES='combinedFlat:50000 combinedGpu:50000 combinedLayers:50000' FRAMES=8 node bench/browser.mjs --stress --aa --shared --loss
-CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa
-CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa --shared
-node bench/allocations.mjs
-```
-
-The first command checks all three engines, forces WebGL context and WebGPU device loss in the hosted combined fixture, and verifies recovery, draw counts, submissions, full initial and final hashes and sampled pixel fingerprints from both outputs every frame. The next three commands compare particle paths and force resident particle recovery. For the original host timings, alternate the two 40-frame commands. Add `--readback` to both for the separate blocking diagnostic. Run the final command three times for the continuous allocation measurements.
-
-Before enabling pooled terrain by default, measure presentation on high-refresh displays and WebKit, especially with differing canvas sizes, scrolling text and active model manipulation. Keep the isolated switch available while checking whether a slow view delays input feedback in another.
+</details>
