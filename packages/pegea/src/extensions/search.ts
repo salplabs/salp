@@ -325,11 +325,7 @@ export class Search {
       this.#knownTo = this.#scannedTo > text.length ? Infinity : this.#scannedTo
       const { length } = pending
       pending.value.fill(MATCH, 0, length)
-      this.#matches.set(
-        pending.from.subarray(0, length),
-        pending.to.subarray(0, length),
-        pending.value.subarray(0, length)
-      )
+      this.#matches.set(pending.from, pending.to, pending.value, length)
       // Many matches would otherwise stay in memory twice.
       this.pending = new MarkBuffer()
       this.#near.refresh()

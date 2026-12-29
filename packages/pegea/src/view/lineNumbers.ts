@@ -1,3 +1,4 @@
+import { part } from './element'
 import type { Row } from './row'
 
 /**
@@ -5,10 +6,10 @@ import type { Row } from './row'
  * the page has hardly anything to lay out. Only blocks between the lines start another one.
  */
 export class LineNumbers {
-  readonly #container = document.createElement('div')
+  readonly #container = part('line-numbers')
   readonly #texts: HTMLElement[] = []
   /** Lies above the number in the text, so that moving the caret does not rewrite that. */
-  readonly #active = document.createElement('div')
+  readonly #active = part('line-number-active')
   #first = -1
   #last = -1
   #version = -1
@@ -17,8 +18,6 @@ export class LineNumbers {
   #activeTop = NaN
 
   constructor(private readonly gutter: HTMLElement) {
-    this.#container.className = 'salp-code-line-numbers'
-    this.#active.className = 'salp-code-line-number-active'
     this.#container.append(this.#active)
   }
 

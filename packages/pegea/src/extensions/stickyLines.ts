@@ -1,3 +1,4 @@
+import { part } from '../view/element'
 import type { Text } from '../text/text'
 import { singleSelection } from '../model/selection'
 import type { EditorView, EditorViewOptions } from '../view/editorView'
@@ -61,7 +62,7 @@ interface StickyRow {
  * they are written again when others take their place.
  */
 export class StickyLines {
-  private readonly element = document.createElement('div')
+  private readonly element = part('sticky')
   readonly #rows: StickyRow[] = []
   #hasColors = false
   /** The blocks around the last lines that were at the top, because scrolling asks for them again. */
@@ -90,7 +91,6 @@ export class StickyLines {
     private mostLines = 3
   ) {
     installStyle(CSS_TEXT)
-    this.element.className = 'salp-code-sticky'
     this.element.setAttribute('aria-hidden', 'true')
     this.element.addEventListener('mousedown', this.#clicked)
     view.canvas.prepend(this.element)
@@ -282,12 +282,9 @@ export class StickyLines {
   }
 
   #createRow(): StickyRow {
-    const element = document.createElement('div')
-    element.className = 'salp-code-sticky-row'
-    const number = document.createElement('div')
-    number.className = 'salp-code-sticky-number'
-    const code = document.createElement('div')
-    code.className = 'salp-code-sticky-code'
+    const element = part('sticky-row')
+    const number = part('sticky-number')
+    const code = part('sticky-code')
     element.append(code, number)
     return { element, number, code, line: -1, text: '', state: -1, depth: 0 }
   }

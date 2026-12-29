@@ -411,8 +411,9 @@ export class Rows {
     if (row.isDomDrawn && !row.isInPage) {
       // The place of a row in the page depends on those before it.
       const live = this.#live
-      const below = live.slice(live.indexOf(row) + 1).find(({ isInPage }) => isInPage)
-      this.container.insertBefore(row.element, below?.element ?? null)
+      let next = live.indexOf(row) + 1
+      while (next < live.length && !live[next]!.isInPage) next++
+      this.container.insertBefore(row.element, live[next]?.element ?? null)
       row.isInPage = true
     }
   }
@@ -421,8 +422,8 @@ export class Rows {
     row.clearLabels()
     const isFolded = row.endsLine && !!this.options.hiddenBelow?.(row.line)
     if (!this.labels.length && !isFolded) return
-    const labels: Label[] = []
-    const offsets: number[] = []
+    let labels: Label[] | undefined
+    let offsets: number[] | undefined
     for (let which = 0; which < this.labels.length; which++) {
       const set = this.labels[which]!
       marks.clear()
@@ -432,6 +433,8 @@ export class Rows {
         // At a wrap, the row below shows the label.
         if (at < row.from || (at >= to && !row.endsLine)) continue
         // Those of one set are in order already.
+        labels ??= []
+        offsets ??= []
         let place = offsets.length
         for (; place > 0 && offsets[place - 1]! > at - row.from; place--) {
           offsets[place] = offsets[place - 1]!
@@ -442,10 +445,10 @@ export class Rows {
       }
     }
     if (isFolded) {
-      offsets.push(row.text.length)
-      labels.push(FOLD_LABEL)
+      ;(offsets ??= []).push(row.text.length)
+      ;(labels ??= []).push(FOLD_LABEL)
     }
-    if (!labels.length) return
+    if (!labels || !offsets) return
     row.labels = labels
     row.labelOffsets = offsets
     row.prepared = 0

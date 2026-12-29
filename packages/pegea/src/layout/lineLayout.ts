@@ -1,3 +1,4 @@
+import { empty } from '../buffers'
 import type { Update } from '../model/document'
 
 /** Something of its own height above or below a line, such as a comment. */
@@ -35,7 +36,7 @@ interface Hidden {
  * the gap count from the end of the document, so an edit does not have to touch any of them.
  */
 export class LineLayout {
-  private data = new Int32Array(16 * FIELDS)
+  private data = empty
   private count = 0
   /** Index of the first entry behind the gap. */
   private gap = 0

@@ -1,3 +1,4 @@
+import { grow } from '../../buffers'
 /** Numbers per hunk: what it replaces in the old sequence, and what with in the new one. */
 export const FIELDS = 4
 
@@ -19,10 +20,7 @@ export class Hunks {
       return
     }
     const at = length * FIELDS
-    if (at === data.length) {
-      this.data = new Int32Array(at * 2)
-      this.data.set(data)
-    }
+    if (at === data.length) this.data = grow(data)
     this.data[at] = oldFrom
     this.data[at + 1] = oldTo
     this.data[at + 2] = newFrom
@@ -36,11 +34,8 @@ export class Hunks {
     if (count <= 0) return
     const at = this.length * FIELDS
     this.length += count
-    if (this.length * FIELDS > this.data.length) {
-      const larger = new Int32Array(this.length * 2 * FIELDS)
-      larger.set(this.data)
-      this.data = larger
-    }
+    if (this.length * FIELDS > this.data.length)
+      this.data = grow(this.data, this.length * 2 * FIELDS)
     const own = this.data
     own.set(data.subarray(first * FIELDS, end * FIELDS), at)
     if (!shift) return

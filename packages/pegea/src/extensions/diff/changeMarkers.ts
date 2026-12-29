@@ -1,3 +1,4 @@
+import { part } from '../../view/element'
 import { gitChanges } from '../overviewSources'
 import { VisibleMarks } from '../../features/visibleMarks'
 import { MarkBuffer, MarkSet } from '../../marks/markSet'
@@ -167,8 +168,8 @@ export class ChangeMarkers {
 
 /** The lines that a change replaced, above those that are there now. */
 class ChangeCard {
-  private readonly element = document.createElement('div')
-  private readonly header = document.createElement('div')
+  private readonly element = part('change')
+  private readonly header = part('change-header')
   private readonly body = document.createElement('div')
   private block: BlockHandle | undefined
   private isAtEnd = false
@@ -180,11 +181,8 @@ class ChangeCard {
     private readonly markers: ChangeMarkers,
     change: LineChange
   ) {
-    this.element.className = 'salp-code-change'
     this.element.setAttribute('role', 'region')
-    const card = document.createElement('div')
-    card.className = 'salp-code-change-card'
-    this.header.className = 'salp-code-change-header'
+    const card = part('change-card')
     card.append(this.header, this.body)
     this.element.append(card)
     this.#place(change)
@@ -247,8 +245,7 @@ class ChangeCard {
     this.described = described
     const position = `${index + 1} of ${length}`
     this.element.setAttribute('aria-label', `Change ${position}`)
-    const actions = document.createElement('div')
-    actions.className = 'salp-code-change-actions'
+    const actions = part('change-actions')
     const isOnly = length < 2
     actions.append(
       button('previous', 'Previous change', isOnly, () => markers.go(-1)),

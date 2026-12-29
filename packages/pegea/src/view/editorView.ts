@@ -1,3 +1,4 @@
+import { part } from './element'
 import { graphemes } from '../text/columns'
 import { FADED, INVALID, PLAIN } from '../language/tokens'
 import { LineLayout } from '../layout/lineLayout'
@@ -101,13 +102,6 @@ const ANYTHING = /^/
 
 /** What is at a point in the gutter. */
 export type GutterPart = 'stripe' | 'icon' | 'number' | 'fold'
-
-const element = (className: string, parent: HTMLElement): HTMLElement => {
-  const created = document.createElement('div')
-  created.className = className
-  parent.append(created)
-  return created
-}
 
 /** A place to scroll to. Without `left`, the text stays where it is horizontally. */
 export interface ScrollPlace {
@@ -239,11 +233,11 @@ export class EditorView {
     installStyle()
     this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
-    this.canvas = element('salp-code-canvas', this.dom)
+    this.canvas = part('canvas', this.dom)
     this.#underLayer = this.#createLayer()
-    this.#gutter = element('salp-code-gutter', this.canvas)
+    this.#gutter = part('gutter', this.canvas)
     this.#gutter.setAttribute('aria-hidden', 'true')
-    this.content = element('salp-code-content', this.canvas)
+    this.content = part('content', this.canvas)
     this.#overLayer = this.#createLayer()
     this.#caretLayer = this.#createLayer()
     this.blockLayer = this.#createLayer()
@@ -325,7 +319,7 @@ export class EditorView {
   }
 
   #createLayer(): HTMLElement {
-    const layer = element('salp-code-layer', this.canvas)
+    const layer = part('layer', this.canvas)
     this.#layers.push(layer)
     return layer
   }
@@ -523,7 +517,7 @@ export class EditorView {
 
   /** Reads the font and viewport size again, for example after the font or, with a surface, the colors changed. */
   measure(): void {
-    const probe = element('salp-code-row', this.content)
+    const probe = part('row', this.content)
     probe.style.cssText = 'position:absolute;visibility:hidden;width:auto;contain:none'
     probe.textContent = '0'.repeat(200)
     const charWidth = probe.getBoundingClientRect().width / 200

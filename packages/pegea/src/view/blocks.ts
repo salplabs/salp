@@ -1,3 +1,4 @@
+import { part } from './element'
 import type { Block, LineLayout } from '../layout/lineLayout'
 
 /** Something between two lines. It is as wide as the editor, and can have any height. */
@@ -37,8 +38,7 @@ class MountedBlock implements Block, BlockHandle {
   }
 
   mount(): HTMLElement {
-    const element = document.createElement('div')
-    element.className = 'salp-code-block'
+    const element = part('block')
     element.append(this.content.render())
     this.top = this.left = this.width = NaN
     return (this.element = element)
