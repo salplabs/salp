@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -30,4 +31,28 @@ export function inlineStartupScripts({ root }) {
         })
     }
   }
+}
+
+export function htmlModuleFiles(html) {
+  const files = new Set()
+  for (const tag of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+    const attributes = Object.fromEntries(
+      [...tag[0].matchAll(/([\w-]+)\s*=\s*["']([^"']*)["']/g)].map(([, name, value]) => [
+        name.toLowerCase(),
+        value
+      ])
+    )
+    const value =
+      attributes.type === 'module'
+        ? attributes.src
+        : attributes.rel === 'modulepreload'
+          ? attributes.href
+          : undefined
+    if (!value) continue
+    const url = new URL(value, 'https://salp.invalid/')
+    assert.equal(url.origin, 'https://salp.invalid', 'the IDE entry must load local modules')
+    files.add(decodeURIComponent(url.pathname).replace(/^\//, ''))
+  }
+  assert.notEqual(files.size, 0, 'the IDE HTML must contain an emitted module entry')
+  return files
 }

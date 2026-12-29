@@ -13,6 +13,7 @@ export {
 } from './model/changes'
 export { EditorDocument, type DocumentEdit, type History, type Update } from './model/document'
 export {
+  createSelection,
   isCaret,
   mainRange,
   rangeFrom,
