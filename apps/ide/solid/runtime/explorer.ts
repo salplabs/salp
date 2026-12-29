@@ -55,6 +55,8 @@ export function createExplorer(options: {
   clipboardStore?: ExplorerClipboardStore
   savedGroups?: SavedTabGroups | null
   touchedPaths?: () => Iterable<string>
+  /** Whether the user can see the Explorer. It follows the active tab only then. */
+  shown?: () => boolean
   /** Changes when the documents start over, even in the same project. */
   ownerRevision?: () => unknown
 }) {
@@ -159,7 +161,10 @@ export function createExplorer(options: {
   /** What someone asked for since the tab changed wins over following the tab. */
   let requests = 0
   // Another tab shows its text first. Finding its row in the tree costs as much again.
-  const active = inNextFrame(() => ({ path: host.activePath, requests }))
+  const followed = createMemo<string | null>(path =>
+    path === undefined || (options.shown?.() ?? true) ? host.activePath : path
+  )
+  const active = inNextFrame(() => ({ path: followed(), requests }))
   /** By path, so that another tab only reaches the row that it leaves and the one that it enters. */
   const activePaths = createProjection<Record<string, boolean>>(draft => {
     const { path } = active()

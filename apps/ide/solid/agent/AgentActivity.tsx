@@ -1,5 +1,5 @@
 import { createSignal, onSettled } from 'solid-js'
-import { Icon, classes } from '@salpland/ui'
+import { Icon, classes, whileShown } from '@salpland/ui'
 import { activityLine, formatElapsed } from '../../app/workbench/agent/outcomes'
 import type { AgentThreadView } from '../runtime/agent/agentView'
 
@@ -18,12 +18,14 @@ export function Elapsed(props: { since: number }) {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   })
-  return <span class="shrink-0 tabular-nums">{formatElapsed(now() - props.since)}</span>
+  const elapsed = whileShown(() => formatElapsed(now() - props.since))
+  return <span class="shrink-0 tabular-nums">{elapsed()}</span>
 }
 
 /** The live line under a running reply. Screen readers hear thread status changes, not each step. */
 export function AgentActivity(props: { thread: AgentThreadView }) {
   const waiting = () => !!(props.thread.run?.question || props.thread.run?.approval)
+  const activity = whileShown(() => threadActivity(props.thread))
   return (
     <div
       data-agent-activity
@@ -37,7 +39,7 @@ export function AgentActivity(props: { thread: AgentThreadView }) {
           !waiting() && 'motion-safe:animate-spin'
         )}
       />
-      <span class="min-w-0 truncate">{threadActivity(props.thread)}</span>
+      <span class="min-w-0 truncate">{activity()}</span>
       {props.thread.run && (
         <>
           <span aria-hidden="true">·</span>
