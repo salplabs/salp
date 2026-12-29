@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ControllerGraph } from '@salpland/editor-model'
+import { NONE, SELECTED } from '@salpland/catena/graph'
 import { ControllerCanvas, type ControllerCanvasHost } from './controllerCanvas'
 
 beforeEach(() => {
@@ -35,5 +36,24 @@ it('leaves no wire behind when the rows of a state move', () => {
   expect(canvas.graph.wireCount).toBe(2)
   canvas.show(controller([]), {})
   expect(canvas.graph.wireCount).toBe(2)
+  canvas.dispose()
+})
+
+it('removes one transition with Delete, and nothing with the next one', () => {
+  const edit = vi.fn()
+  const canvas = new ControllerCanvas({ edit, select() {} } as unknown as ControllerCanvasHost)
+  canvas.show(controller([]), {})
+  const { graph, view } = canvas
+  view.scene.selectedWire = 0
+  canvas.remove()
+  canvas.remove()
+  expect(edit).toHaveBeenCalledTimes(1)
+  const node = graph.nodeOfRow(graph.wireFrom(0) >> 1)
+  graph.setFlag(node, SELECTED, true)
+  view.scene.selectedRow = graph.wireFrom(0) >> 1
+  canvas.remove()
+  canvas.remove()
+  expect(edit).toHaveBeenCalledTimes(2)
+  expect(view.scene.selectedRow).toBe(NONE)
   canvas.dispose()
 })

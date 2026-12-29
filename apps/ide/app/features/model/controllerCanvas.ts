@@ -404,12 +404,16 @@ export class ControllerCanvas implements Host {
     const { scene, isReadonly } = this.view
     const { graph } = this
     if (isReadonly) return
-    if (scene.selectedWire !== NONE) {
-      this.disconnect(scene.selectedWire)
+    const { selectedWire: wire, selectedRow: row } = scene
+    // Their numbers belong to others as soon as they are gone.
+    scene.selectedWire = scene.selectedRow = NONE
+    if (wire !== NONE) {
+      this.disconnect(wire)
       return
     }
-    if (scene.selectedRow !== NONE && graph.rowTag[scene.selectedRow] !== NONE) {
-      this.disconnectPin(rightPin(scene.selectedRow))
+    if (row !== NONE && graph.rowTag[row] !== NONE) {
+      this.select(NONE)
+      this.disconnectPin(rightPin(row))
       return
     }
     const names = this.selection().map(node => this.nameOf(node))
