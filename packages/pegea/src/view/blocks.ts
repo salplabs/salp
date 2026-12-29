@@ -54,11 +54,11 @@ class MountedBlock implements Block, BlockHandle {
 
 /** Keeps the blocks near the screen in the DOM. The others only take up room. */
 export class Blocks {
-  private readonly mounted: MountedBlock[] = []
+  readonly #mounted: MountedBlock[] = []
   private frame = 0
-  private readonly observer = new ResizeObserver(entries => {
+  readonly #observer = new ResizeObserver(entries => {
     for (const { target } of entries) {
-      const block = this.mounted.find(({ element }) => element === target)
+      const block = this.#mounted.find(({ element }) => element === target)
       if (block) this.layout.resizeBlock(block, (target as HTMLElement).offsetHeight)
     }
     // The browser has not painted this frame yet, so nobody sees the wrong height.
@@ -91,7 +91,8 @@ export class Blocks {
 
   /** Shows the blocks between two places in the document. */
   place(from: number, to: number, base: number, left: number, width: number): void {
-    const { layout, mounted } = this
+    const layout = this.layout,
+      mounted = this.#mounted
     if (!layout.blocks.length && !mounted.length) return
     this.frame++
     const last = layout.lineAt(to)
@@ -110,7 +111,7 @@ export class Blocks {
         const isUsed = element.contains(document.activeElement) && layout.blocks.includes(block)
         if (isUsed && !layout.isHidden(block.line)) this.#placeLine(block.line, base, left, width)
         else {
-          this.observer.unobserve(element)
+          this.#observer.unobserve(element)
           element.remove()
           block.element = undefined
           continue
@@ -122,7 +123,7 @@ export class Blocks {
   }
 
   dispose(): void {
-    this.observer.disconnect()
+    this.#observer.disconnect()
   }
 
   #placeLine(line: number, base: number, left: number, width: number): void {
@@ -135,8 +136,8 @@ export class Blocks {
       block.frame = this.frame
       if (!block.element) {
         this.layer.append(block.mount())
-        this.observer.observe(block.element!)
-        this.mounted.push(block)
+        this.#observer.observe(block.element!)
+        this.#mounted.push(block)
       }
       block.place(block.isAbove ? above : below, left, width)
       if (block.isAbove) above += block.height

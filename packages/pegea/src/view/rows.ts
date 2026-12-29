@@ -47,10 +47,10 @@ export interface RowOptions {
 /** Keeps the rendered rows in document order and reuses them while scrolling. */
 export class Rows {
   /** Rendered rows, in order. All but those for the selection are consecutive. */
-  private live: Row[] = []
+  #live: Row[] = []
   /** The array that `live` was before, to be filled for the next frame. */
-  private previous: Row[] = []
-  private readonly spare: Row[] = []
+  #previous: Row[] = []
+  readonly #spare: Row[] = []
   #created = 0
   /** Columns of the longest line seen so far, for the width of the canvas. */
   widestColumn = 0
@@ -71,8 +71,8 @@ export class Rows {
 
   /** Has another painter write all rows again. */
   setPainter(painter: Painter): void {
-    for (const row of this.live) this.repair(row)
-    for (const row of this.spare) this.repair(row)
+    for (const row of this.#live) this.repair(row)
+    for (const row of this.#spare) this.repair(row)
     this.painter = painter
   }
 
@@ -80,7 +80,7 @@ export class Rows {
   open(): void {
     // A single short slice in a spare row can keep the entire previous
     // file alive. Keep the nodes and token buffers, release the strings.
-    for (const pool of [this.live, this.spare])
+    for (const pool of [this.#live, this.#spare])
       for (const row of pool) {
         row.stale = true
         row.setText('')
@@ -93,11 +93,11 @@ export class Rows {
   }
 
   get all(): readonly Row[] {
-    return this.live
+    return this.#live
   }
 
   get(line: number, segment = 0): Row | undefined {
-    const { live } = this
+    const live = this.#live
     let low = 0
     let high = live.length
     while (low < high) {
@@ -112,7 +112,7 @@ export class Rows {
 
   /** The row that shows an offset of a line. At a wrap, that is the one below it. */
   containing(line: number, offset: number): Row | undefined {
-    const { live } = this
+    const live = this.#live
     for (let index = live.length - 1; index >= 0; index--) {
       const row = live[index]!
       if (row.line === line && (row.start <= offset || row.segment === 0)) {
@@ -127,7 +127,7 @@ export class Rows {
   /** The row that contains a DOM node. */
   holding(node: Node | null): Row | undefined {
     while (node && node.parentNode !== this.container) node = node.parentNode
-    return node ? this.live.find(row => row.element === node) : undefined
+    return node ? this.#live.find(row => row.element === node) : undefined
   }
 
   /** Makes room for a line, or without one for a scroll position. */
@@ -153,12 +153,12 @@ export class Rows {
       const added = insert.lines - 1 - (last - first)
       if (this.#widestLine > last) this.#widestLine += added
       else if (this.#widestLine >= first || this.#widestLine < 0) this.#isWidestStale = true
-      const { live } = this
+      const live = this.#live
       let kept = 0
       for (let at = 0; at < live.length; at++) {
         const row = live[at]!
         if (row.line > first && row.line <= last) {
-          this.spare.push(row)
+          this.#spare.push(row)
           continue
         }
         if (row.line === first) row.stale = true
@@ -171,7 +171,9 @@ export class Rows {
 
   /** Renders the rows of a plan. `textChanged` rechecks rows whose own text did not change. */
   update(text: DocumentText, plan: RowPlan, textChanged: boolean): void {
-    const { live: old, previous: live, spare } = this
+    const old = this.#live,
+      live = this.#previous,
+      spare = this.#spare
 
     // Both are sorted, so what is no longer needed is found by going through them side by side.
     let kept = 0
@@ -220,8 +222,8 @@ export class Rows {
       } else row.leavePage()
     }
     // It keeps its rows until the next frame, so that it need not grow again then.
-    this.live = live
-    this.previous = old
+    this.#live = live
+    this.#previous = old
     this.#paintRows(text, plan, textChanged || this.isOutdated)
     if (this.#isWidestStale) {
       this.#isWidestStale = false
@@ -243,7 +245,8 @@ export class Rows {
   readonly pinned = { first: -1, firstSegment: 0, last: -1, lastSegment: 0 }
 
   #paintRows(text: DocumentText, plan: RowPlan, isChanged: boolean): void {
-    const { live, isOutdated } = this
+    const live = this.#live,
+      isOutdated = this.isOutdated
     this.isOutdated = false
     // If a row starts in the same lexer state as before, so do the unchanged rows right below it.
     let recheck = isChanged
@@ -275,7 +278,7 @@ export class Rows {
   }
 
   dispose(): void {
-    for (const row of this.live) this.painter.clear(row)
+    for (const row of this.#live) this.painter.clear(row)
   }
 
   /** The lexer state where a row starts. The row above it may already know. */
@@ -407,7 +410,7 @@ export class Rows {
     this.painter.paint(row, runs)
     if (row.isDomDrawn && !row.isInPage) {
       // The place of a row in the page depends on those before it.
-      const { live } = this
+      const live = this.#live
       const below = live.slice(live.indexOf(row) + 1).find(({ isInPage }) => isInPage)
       this.container.insertBefore(row.element, below?.element ?? null)
       row.isInPage = true

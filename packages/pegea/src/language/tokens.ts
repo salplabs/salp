@@ -52,21 +52,21 @@ export const AFTER_LABEL = 128
 export class TokenRuns {
   data = new Int32Array(24)
   length = 0
-  private end = 0
+  #end = 0
 
   reset(): void {
-    this.length = this.end = 0
+    this.length = this.#end = 0
   }
 
   /** Adds a token. Characters skipped since the last one become a plain run. */
   add(from: number, to: number, role: number): void {
-    if (from > this.end) this.push(from, PLAIN)
-    if (to > this.end) this.push(to, role)
+    if (from > this.#end) this.push(from, PLAIN)
+    if (to > this.#end) this.push(to, role)
   }
 
   /** Completes the runs up to the end of the text. */
   finish(length: number): void {
-    if (length > this.end) this.push(length, PLAIN)
+    if (length > this.#end) this.push(length, PLAIN)
   }
 
   push(end: number, role: number): void {
@@ -76,7 +76,7 @@ export class TokenRuns {
       this.data = larger
     }
     this.data[this.length++] = (end << ROLE_BITS) | role
-    this.end = end
+    this.#end = end
   }
 
   /**
@@ -119,25 +119,25 @@ export class TokenRuns {
    * then {@link endOverlay}.
    */
   overlay(under: TokenRuns, from: number, to: number, role: number): void {
-    from = Math.max(from, this.end)
+    from = Math.max(from, this.#end)
     if (to <= from) return
-    this.copyUntil(under, from)
+    this.#copyUntil(under, from)
     this.push(to, role)
   }
 
   endOverlay(under: TokenRuns): void {
-    this.copyUntil(under, under.length ? runEnd(under.data[under.length - 1]!) : 0)
-    this.next = 0
+    this.#copyUntil(under, under.length ? runEnd(under.data[under.length - 1]!) : 0)
+    this.#next = 0
   }
 
-  private next = 0
-  private copyUntil({ data, length }: TokenRuns, position: number): void {
-    while (this.next < length && this.end < position) {
-      const run = data[this.next]!
+  #next = 0
+  #copyUntil({ data, length }: TokenRuns, position: number): void {
+    while (this.#next < length && this.#end < position) {
+      const run = data[this.#next]!
       const end = runEnd(run)
-      if (end > this.end) this.push(Math.min(end, position), runRole(run))
+      if (end > this.#end) this.push(Math.min(end, position), runRole(run))
       if (end > position) return
-      this.next++
+      this.#next++
     }
   }
 }

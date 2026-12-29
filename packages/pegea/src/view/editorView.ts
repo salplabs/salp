@@ -132,14 +132,14 @@ export class EditorView {
   readonly layout: LineLayout
 
   readonly #gutter: HTMLElement
-  readonly #numbers: LineNumbers
+  #numbers?: LineNumbers
   readonly #underLayer: HTMLElement
   readonly #overLayer: HTMLElement
   readonly #caretLayer: HTMLElement
   readonly #layers: HTMLElement[] = []
   /** @internal */
   readonly rows: Rows
-  #painter: Painter
+  readonly #domPainter: Painter
   /** @internal */
   readonly input: InputHandler
   /** @internal */
@@ -168,7 +168,7 @@ export class EditorView {
   /** The same for the lines that stay at the top. */
   stickyHeight = 0
   #digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
-  private scrollDirection: -1 | 1 = 1
+  #scrollDirection: -1 | 1 = 1
   #canvasWidth = 0
   #canvasHeight = 0
   #lineCount = 0
@@ -202,7 +202,7 @@ export class EditorView {
   readonly #blocks: Blocks
   #shownModel: EditorModel
   /** Where the next frame starts. Until then, nothing has a place yet. */
-  private startsAt: ScrollPlace | undefined
+  #startsAt: ScrollPlace | undefined
   #blinkTimer = 0
   #isCaretShown = true
   #caretShownAt = 0
@@ -223,7 +223,7 @@ export class EditorView {
   #revealed = -1
   #caretMoved = true
   /** The line whose gutter the pointer is in, or -1. */
-  private hoveredLine = -1
+  #hoveredLine = -1
   #isDepthKnown = false
   #isDisposed = false
 
@@ -243,7 +243,6 @@ export class EditorView {
     this.#underLayer = this.#createLayer()
     this.#gutter = element('salp-code-gutter', this.canvas)
     this.#gutter.setAttribute('aria-hidden', 'true')
-    this.#numbers = new LineNumbers(this.#gutter)
     this.content = element('salp-code-content', this.canvas)
     this.#overLayer = this.#createLayer()
     this.#caretLayer = this.#createLayer()
@@ -254,8 +253,8 @@ export class EditorView {
       if (isUrgent) this.flush()
     })
     this.#createBoxes()
-    this.#painter = new SpanPainter(!this.nativeSelection, this)
-    this.rows = new Rows(this.content, this.#painter, {
+    this.#domPainter = new SpanPainter(!this.nativeSelection, this)
+    this.rows = new Rows(this.content, this.#domPainter, {
       language: () => this.#shownModel.language,
       tabSize: () => this.tabSize,
       colorsBrackets: () => this.colorsBrackets,
@@ -306,7 +305,7 @@ export class EditorView {
     this.structure++
     this.#digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
     this.#lineCount = this.#columns = this.#anchorLine = this.#anchorTop = 0
-    this.hoveredLine = this.#revealed = -1
+    this.#hoveredLine = this.#revealed = -1
     this.#brokenLine = this.#pairedAt = -1
     this.#brokenText = this.#pairedText = this.pair = undefined
     this.#breaks = null
@@ -314,14 +313,14 @@ export class EditorView {
     this.#revealCaret = this.#isDepthKnown = this.#isTyping = false
     this.#shownOffset = NaN
     this.#textChanged = this.#caretMoved = true
-    this.startsAt = place ?? { line: 0, offset: 0, left: 0 }
+    this.#startsAt = place ?? { line: 0, offset: 0, left: 0 }
     this.requestRender()
   }
 
   #hoverGutter(line: number): void {
-    const { hoveredLine } = this
+    const hoveredLine = this.#hoveredLine
     if (line === hoveredLine) return
-    this.hoveredLine = line
+    this.#hoveredLine = line
     if (this.gutterHint || line < 0 !== hoveredLine < 0) this.requestRender()
   }
 
@@ -345,7 +344,7 @@ export class EditorView {
   }
 
   focus(): void {
-    if (this.startsAt) return this.input.element.focus({ preventScroll: true })
+    if (this.#startsAt) return this.input.element.focus({ preventScroll: true })
     // A scroll event that is still on its way must not get lost.
     if (this.dom.scrollTop !== this.vertical.position) this.#scrolled()
     this.input.element.focus({ preventScroll: true })
@@ -372,9 +371,7 @@ export class EditorView {
     this.dom.classList.toggle('salp-code-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.#createBoxes()
-    const dom = new SpanPainter(!this.nativeSelection, this)
-    this.#painter = surface?.createPainter(dom) ?? dom
-    this.rows.setPainter(this.#painter)
+    this.rows.setPainter(surface?.createPainter(this.#domPainter) ?? this.#domPainter)
     clearTimeout(this.#blinkTimer)
     for (const row of this.rows.all) row.gap = row.left = NaN
     this.#configureSurface()
@@ -442,7 +439,7 @@ export class EditorView {
     this.layout.reset(this.lineHeight)
     this.rows.widestColumn = 0
     for (const row of this.rows.all) row.stale = true
-    this.#numbers.clear()
+    this.#numbers?.clear()
     this.measure()
   }
 
@@ -450,7 +447,7 @@ export class EditorView {
     const { tabSize, options: old } = this
     this.options = options
     if (old.lineNumbers !== options.lineNumbers || old.gutter !== options.gutter)
-      this.#numbers.clear()
+      this.#numbers?.clear()
     this.tabSize = options.tabSize ?? 4
     this.indentUnit = options.indentUnit ?? '  '
     if (this.tabSize !== tabSize) this.dom.style.tabSize = String(this.tabSize)
@@ -470,20 +467,20 @@ export class EditorView {
 
   /** Shows marks as boxes and icons. Their values come from `markValue`. */
   showMarks(marks: MarkSet): () => void {
-    return this.show(this.#markSets, marks)
+    return this.#show(this.#markSets, marks)
   }
 
   /** Gives marked text another color. The values of the marks are token roles. */
   showColors(colors: MarkSet): () => void {
-    return this.show(this.rows.colors, colors)
+    return this.#show(this.rows.colors, colors)
   }
 
   /** Shows text between the characters. */
   showLabels(labels: LabelSet): () => void {
-    return this.show(this.rows.labels, labels)
+    return this.#show(this.rows.labels, labels)
   }
 
-  private show<T extends MarkSet>(list: T[], marks: T): () => void {
+  #show<T extends MarkSet>(list: T[], marks: T): () => void {
     const untrack = this.model.document.track(marks)
     list.push(marks)
     marks.listeners.push(this.requestRender)
@@ -609,23 +606,23 @@ export class EditorView {
 
   /** The first visible line, and how many pixels of it are scrolled away. */
   get scrollPosition(): { line: number; offset: number } {
-    if (this.startsAt) return this.startsAt
+    if (this.#startsAt) return this.#startsAt
     const line = this.layout.lineAt(this.vertical.offset)
     return { line, offset: this.vertical.offset - this.layout.topOf(line) }
   }
 
   /** How far the text is scrolled, in pixels of the document. */
   get scrollTop(): number {
-    return this.startsAt ? 0 : this.vertical.offset
+    return this.#startsAt ? 0 : this.vertical.offset
   }
 
   get scrollLeft(): number {
-    return this.startsAt?.left ?? this.horizontal.offset
+    return this.#startsAt?.left ?? this.horizontal.offset
   }
 
   /** Without `left`, the text stays where it is horizontally. */
   scrollToLine(line: number, offset = 0, left?: number): void {
-    if (this.startsAt) this.startsAt = { line, offset, left: left ?? this.startsAt.left }
+    if (this.#startsAt) this.#startsAt = { line, offset, left: left ?? this.#startsAt.left }
     else this.#startAt(line, offset, left)
     this.requestRender()
   }
@@ -984,7 +981,7 @@ export class EditorView {
     if (newTop !== null) this.dom.scrollTop = newTop
     if (newLeft !== null) this.dom.scrollLeft = newLeft
     if (this.vertical.offset !== offset)
-      this.scrollDirection = this.vertical.offset > offset ? 1 : -1
+      this.#scrollDirection = this.vertical.offset > offset ? 1 : -1
     // The last frame scrolled here itself, for example to follow the caret, and shows it already.
     else if (this.horizontal.offset === oldLeft && !this.#frame) return
     // Scroll events arrive right before the frame that shows them.
@@ -1006,7 +1003,7 @@ export class EditorView {
     const bottom = offset + this.height
     return (
       base === this.#preparedBase &&
-      (this.scrollDirection < 0
+      (this.#scrollDirection < 0
         ? bottom <= this.preparedTo && Math.max(0, offset - ahead) >= this.preparedFrom
         : offset >= this.preparedFrom &&
           Math.min(this.layout.height, bottom + ahead) <= this.preparedTo)
@@ -1038,7 +1035,8 @@ export class EditorView {
 
   /** Decides which rows to show. Lines that were not on the screen before are measured. */
   #planRows(): void {
-    const { plan, layout, model, lineHeight, scrollDirection } = this
+    const { plan, layout, model, lineHeight } = this
+    const scrollDirection = this.#scrollDirection
     const { offset } = this.vertical
     // A surface only shows what is drawn for the current position, so rows ahead are no use.
     // After a jump, the rows on the screen are all new and come first. Others follow later.
@@ -1195,9 +1193,10 @@ export class EditorView {
     )
       return this.measure()
     const { text } = this.model
-    const { rows, layout, options, startsAt } = this
+    const { rows, layout, options } = this
+    const startsAt = this.#startsAt
     if (startsAt) {
-      this.startsAt = undefined
+      this.#startsAt = undefined
       this.#startAt(startsAt.line, startsAt.offset, startsAt.left)
     }
     if (this.#revealCaret && layout.isHidden(text.lineAt(this.#target))) {
@@ -1444,7 +1443,14 @@ export class EditorView {
     const active = rows.get(text.lineAt(mainRange(selection).head))
     const { firstVisible, lastVisible } = plan
     const { version } = this.layout
-    this.#numbers.update(all, firstVisible, lastVisible, this.lineHeight, version, active)
+    ;(this.#numbers ??= new LineNumbers(this.#gutter)).update(
+      all,
+      firstVisible,
+      lastVisible,
+      this.lineHeight,
+      version,
+      active
+    )
   }
 
   /** Everything but the text: selections, marks, guides, icons and carets. */
@@ -1462,7 +1468,7 @@ export class EditorView {
       this.#placeBracketPair()
       this.#placeUnusual()
       this.#placeFolds()
-      const hinted = this.gutterHint && this.rows.get(this.hoveredLine)
+      const hinted = this.gutterHint && this.rows.get(this.#hoveredLine)
       if (hinted) this.#placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
       const composed = this.input.composed
       if (composed && !this.nativeSelection)
@@ -1676,7 +1682,7 @@ export class EditorView {
     if (this.options.folding === false) return
     const { layout, plan, icons, lineHeight } = this
     const { all } = this.rows
-    const hoversGutter = this.hoveredLine >= 0
+    const hoversGutter = this.#hoveredLine >= 0
     if (!hoversGutter && !layout.isFolded) return
     const hasBrackets = this.colorsBrackets
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {

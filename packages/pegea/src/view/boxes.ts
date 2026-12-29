@@ -26,15 +26,15 @@ export const BOX_FIELDS = 5
  * boxes are kept in one array, so a box that did not move costs a few comparisons.
  */
 export class Shapes implements Boxes {
-  private readonly elements: HTMLElement[] = []
-  private readonly texts: (string | undefined)[] = []
-  private boxes = new Float64Array(8 * BOX_FIELDS).fill(NaN)
-  private count = 0
+  readonly #elements: HTMLElement[] = []
+  readonly #texts: (string | undefined)[] = []
+  readonly #boxes: number[] = []
+  #count = 0
 
   constructor(private readonly layer: HTMLElement) {}
 
   start(): void {
-    this.count = 0
+    this.#count = 0
   }
 
   place(
@@ -45,20 +45,16 @@ export class Shapes implements Boxes {
     height: number,
     text?: string
   ): void {
-    const index = this.count++
+    const index = this.#count++
     const at = index * BOX_FIELDS
-    const { elements, texts } = this
+    const elements = this.#elements,
+      texts = this.#texts
     let shape = elements[index]
     if (!shape) {
       shape = elements[index] = document.createElement('div')
       this.layer.append(shape)
-      if (at === this.boxes.length) {
-        const larger = new Float64Array(at * 2).fill(NaN)
-        larger.set(this.boxes)
-        this.boxes = larger
-      }
     }
-    const { boxes } = this
+    const boxes = this.#boxes
     const { style } = shape
     if (boxes[at] !== paint) {
       shape.className = `salp-code-box salp-code-${shapeName(paint)}`
@@ -73,11 +69,12 @@ export class Shapes implements Boxes {
   }
 
   finish(): void {
-    const { elements, count } = this
+    const elements = this.#elements,
+      count = this.#count
     if (elements.length === count) return
-    this.boxes.fill(NaN, count * BOX_FIELDS, elements.length * BOX_FIELDS)
+    this.#boxes.length = count * BOX_FIELDS
     for (let index = count; index < elements.length; index++) elements[index]!.remove()
-    elements.length = this.texts.length = count
+    elements.length = this.#texts.length = count
   }
 }
 

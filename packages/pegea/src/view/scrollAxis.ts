@@ -38,11 +38,11 @@ export class ScrollAxis {
     return Math.min(this.#total, this.limit)
   }
 
-  private get maxOffset(): number {
+  get #maxOffset(): number {
     return Math.max(0, this.#total - this.#viewport)
   }
 
-  private get maxPhysical(): number {
+  get #maxPhysical(): number {
     return Math.max(0, this.elementSize - this.#viewport)
   }
 
@@ -53,8 +53,8 @@ export class ScrollAxis {
     this.#viewport = viewport
     // The browser itself clamps the position of an element that fits.
     if (total <= this.limit && this.base === 0) return null
-    return this.offset > this.maxOffset || total <= this.limit
-      ? this.#anchor(Math.min(this.offset, this.maxOffset))
+    return this.offset > this.#maxOffset || total <= this.limit
+      ? this.#anchor(Math.min(this.offset, this.#maxOffset))
       : null
   }
 
@@ -66,21 +66,21 @@ export class ScrollAxis {
       return null
     }
     if (Math.abs(moved) > JUMP) {
-      this.base = Math.round((position / this.maxPhysical) * this.maxOffset) - position
+      this.base = Math.round((position / this.#maxPhysical) * this.#maxOffset) - position
       return null
     }
-    const offset = Math.max(0, Math.min(this.offset, this.maxOffset))
+    const offset = Math.max(0, Math.min(this.offset, this.#maxOffset))
     const atEdge =
-      position <= 0 ? offset > 0 : position >= this.maxPhysical && offset < this.maxOffset
+      position <= 0 ? offset > 0 : position >= this.#maxPhysical && offset < this.#maxOffset
     if (atEdge || offset !== this.offset) return this.#anchor(offset)
     return null
   }
 
   scrollTo(offset: number): number | null {
-    offset = Math.round(Math.max(0, Math.min(offset, this.maxOffset)))
+    offset = Math.round(Math.max(0, Math.min(offset, this.#maxOffset)))
     const near = offset - this.base
     if (this.#total <= this.limit) this.base = 0
-    else if (near <= 0 || near >= this.maxPhysical || Math.abs(near - this.#physical) > JUMP)
+    else if (near <= 0 || near >= this.#maxPhysical || Math.abs(near - this.#physical) > JUMP)
       return this.#anchor(offset)
     const position = offset - this.base
     if (position === this.#physical) return null
@@ -93,7 +93,8 @@ export class ScrollAxis {
    * keep scrolling in both directions.
    */
   #anchor(offset: number): number {
-    const { maxOffset, maxPhysical } = this
+    const maxOffset = this.#maxOffset
+    const maxPhysical = this.#maxPhysical
     const exact = Math.min(EXACT, maxPhysical / 4)
     const fromEnd = maxOffset - offset
     if (this.#total <= this.limit || offset < exact) this.#physical = offset

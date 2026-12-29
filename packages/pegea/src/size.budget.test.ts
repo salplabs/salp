@@ -145,8 +145,8 @@ it('fits the desktop editor and all extension entry points into their combined b
     all.bytes - base.bytes
   )
   expect(normal.ids.join()).not.toMatch(/extensions\/(peek|suggestions)\.ts/)
-  expect.soft(base.bytes).toBeLessThanOrEqual(50500)
+  expect.soft(base.bytes).toBeLessThanOrEqual(50250)
   expect.soft(all.bytes - base.bytes).toBeLessThanOrEqual(29900)
-  expect.soft(normal.bytes).toBeLessThanOrEqual(76600)
-  expect.soft(all.bytes).toBeLessThan(80300)
+  expect.soft(normal.bytes).toBeLessThanOrEqual(76250)
+  expect.soft(all.bytes).toBeLessThan(79950)
 }, 60000)
