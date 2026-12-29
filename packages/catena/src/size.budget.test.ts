@@ -9,14 +9,14 @@ import { expect, it } from 'vite-plus/test'
  */
 const LARGEST_ENGINE_KB = 24.9
 
-it('downloads little', async () => {
+async function bundle(entry: string) {
   const output = await build({
     configFile: false,
     logLevel: 'silent',
     build: {
       write: false,
       lib: {
-        entry: fileURLToPath(new URL('index.ts', import.meta.url)),
+        entry: fileURLToPath(new URL(entry, import.meta.url)),
         formats: ['es'],
         fileName: 'index'
       },
@@ -24,7 +24,19 @@ it('downloads little', async () => {
     }
   })
   const [{ output: chunks }] = output as unknown as [{ output: { code?: string }[] }]
-  const kilobytes = gzipSync(chunks.map(({ code = '' }) => code).join('')).length / 1024
+  return chunks.map(({ code = '' }) => code).join('')
+}
+
+it('keeps renderers out of public graph helpers', async () => {
+  const code = await bundle('../bench/headless.ts')
+  expect(code).toContain('leftPin')
+  expect(code).toContain('Strings')
+  expect(code).not.toContain('navigator')
+  expect(gzipSync(code).length).toBeLessThan(512)
+}, 60_000)
+
+it('downloads little', async () => {
+  const kilobytes = gzipSync(await bundle('index.ts')).length / 1024
   console.log(`Engine: ${kilobytes.toFixed(1)} KB compressed`)
   expect(kilobytes).toBeGreaterThan(5)
   expect(kilobytes).toBeLessThan(LARGEST_ENGINE_KB)
