@@ -32,6 +32,7 @@ await servePage(fileURLToPath(new URL('./geometry', import.meta.url)), async url
         const result = await page.evaluate('endDrag()')
         if (result !== ' twoone') errors.push('drag ' + pointerType + ' ' + result)
       }
+      if (gpu) console.log(await page.evaluate('transfer'))
       console.log(gpu ? 'GPU' : 'DOM', errors)
       if (errors.length) process.exitCode = 1
     }
