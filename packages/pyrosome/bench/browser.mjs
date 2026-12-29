@@ -143,6 +143,8 @@ await servePage(root, async url => {
                 (stats.sort[1] > 3 || report.sampledBytesPerFrame > 100000)
               )
                 failures.push('blend sort')
+              if (kind === 'worker' && Number(size) <= 50000 && result.opening.post > 4)
+                failures.push('worker dispatch')
               if (stats.controller?.[1] > 0.5) failures.push('controller evaluation')
               if (stats.cpu[1] > 4) failures.push('CPU')
               if (!stats.gpu || stats.gpu[1] > 6) failures.push('GPU')

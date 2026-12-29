@@ -3,6 +3,7 @@
  * worker and come back as transferred tables, so opening a big model does not
  * stall the page. Small ones, and hosts without workers, compile inline.
  */
+import { packBoxes } from './boxTransfer'
 import { compileBedrockGeometry } from './geometryCompiler'
 import type { CompiledBedrockGeometry } from './types'
 export { compiledTransfers } from './compiledTransfers'
@@ -66,13 +67,20 @@ export async function compileBedrockGeometryAsync(
   geometry: IGeoSchema,
   threshold = WORKER_CUBE_THRESHOLD
 ): Promise<CompiledBedrockGeometry> {
-  const active = cubeCount(geometry) >= threshold ? compileWorker() : null
+  const count = cubeCount(geometry)
+  const active = count >= threshold ? compileWorker() : null
   if (!active) return compileBedrockGeometry(geometry)
   const id = ++nextId
   try {
     return await new Promise<CompiledBedrockGeometry>((resolve, reject) => {
       // A synchronous structured-clone error has no reply to release the request.
-      active.postMessage({ id, geometry })
+      const packed = count >= WORKER_CUBE_THRESHOLD ? packBoxes(geometry, count) : undefined
+      if (packed)
+        active.postMessage({ id, ...packed }, [
+          packed.boxes.counts.buffer,
+          packed.boxes.values.buffer
+        ])
+      else active.postMessage({ id, geometry })
       pending.set(id, { resolve, reject })
     })
   } catch {

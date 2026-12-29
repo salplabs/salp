@@ -1,3 +1,4 @@
+import { boxCursor, type BoxTransfer } from './boxTransfer'
 import type { IGeoSchema, IUVConfig, IUVObj } from '../Schema/Model'
 import {
   FACE_UV_AXES,
@@ -384,6 +385,14 @@ export function compileBedrockGeometry(
   source: IGeoSchema,
   options: CompileGeometryOptions = {}
 ): CompiledBedrockGeometry {
+  return compileTables(source, options)
+}
+
+export function compileTables(
+  source: IGeoSchema,
+  options: CompileGeometryOptions,
+  boxes?: BoxTransfer
+): CompiledBedrockGeometry {
   const diagnostics: CompilerDiagnostic[] = []
   const fallback = options.fallbackTextureSize ?? [16, 16]
   const described: Vec2 = [
@@ -421,11 +430,13 @@ export function compileBedrockGeometry(
   }))
 
   // Size every table for the most the geometry can draw, then trim once.
+  const nextBox = boxes && boxCursor(boxes)
   let cubeCount = 0
   let polygonCount = 0
   let polyMeshCount = 0
-  for (const bone of rawBones) {
-    cubeCount += bone.cubes?.length ?? 0
+  for (let i = 0; i < rawBones.length; i++) {
+    const bone = rawBones[i]!
+    cubeCount += bone.cubes?.length ?? boxes?.counts[i] ?? 0
     if (bone.poly_mesh) polyMeshCount++
     if (Array.isArray(bone.poly_mesh?.polys)) polygonCount += bone.poly_mesh.polys.length
   }
@@ -597,12 +608,13 @@ export function compileBedrockGeometry(
       })
     }
     const rawCubes = bone.cubes
-    if (rawCubes && rawCubes.length > 0) {
+    const length = rawCubes?.length ?? boxes?.counts[boneIndex] ?? 0
+    if (length > 0) {
       computeAxes(boneMatrix, boneAxes)
       const boneMirror = bone.mirror ?? false
       const boneInflate = bone.inflate
-      for (let cubeIndex = 0; cubeIndex < rawCubes.length; cubeIndex++) {
-        const cube = rawCubes[cubeIndex]!
+      for (let cubeIndex = 0; cubeIndex < length; cubeIndex++) {
+        const cube = rawCubes ? rawCubes[cubeIndex]! : nextBox!()
         const element = startElement(ELEMENT_CUBE, boneIndex, cubeIndex)
         const rawSize = cube.size
         const sx = Array.isArray(rawSize) && rawSize.length >= 3 ? finiteNum(rawSize[0], 0) : 0
