@@ -127,7 +127,11 @@ export class Matcher {
       const far = Math.min(text.length, stop + (this.spansLines ? LOOK_AHEAD : 0))
       const end = Math.min(text.lineEnd(text.lineAt(far)), far + LONGEST_REST)
       const part = text.slice(start, Math.max(at, end))
-      pattern.lastIndex = at - start
+      // Unicode regexps rewind a lastIndex inside a surrogate pair. That
+      // would revisit the previous window's final match (even a lookahead).
+      const offset = at - start
+      pattern.lastIndex =
+        pattern.unicode && part.codePointAt(offset - 1)! > 0xffff ? offset + 1 : offset
       at = stop
       while (true) {
         let matchFrom: number

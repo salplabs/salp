@@ -3,6 +3,7 @@ import { beforeAll, expect, it } from 'vite-plus/test'
 import { createEditor, stubPage } from '../testPage'
 import { singleSelection } from '../model/selection'
 import { dropText } from './drag'
+import { linkedEditing } from './linkedEditing'
 beforeAll(() => stubPage())
 it('moves disjoint selections with one history entry, rejecting a drop inside', () => {
   const { model, view } = createEditor('abc DEF ghi')
@@ -41,6 +42,19 @@ it('protects both documents and uses their own undo stacks', () => {
   b.model.undo()
   expect(a.model.text.toString()).toBe('abc')
   expect(b.model.text.toString()).toBe('DEF')
+  a.view.dispose()
+  b.view.dispose()
+})
+
+it('moves only the dragged range when both documents have linked names', () => {
+  const a = createEditor('t.foo + t.foo')
+  const b = createEditor('t.bar + t.bar')
+  a.model.select(singleSelection(2, 5))
+  b.model.select(singleSelection(5))
+  for (const { view } of [a, b]) linkedEditing(Int32Array.of(2, 10), 3, () => false)(view)
+  expect(dropText(a.view, b.view, 5, false)).toBe(true)
+  expect(a.model.text.toString()).toBe('t. + t.foo')
+  expect(b.model.text.toString()).toBe('t.barfoo + t.bar')
   a.view.dispose()
   b.view.dispose()
 })

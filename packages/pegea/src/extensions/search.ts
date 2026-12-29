@@ -95,7 +95,6 @@ export class Search {
       this.changed()
       return
     }
-    this.matches.clear()
     this.restart()
   }
 
@@ -158,8 +157,10 @@ export class Search {
       this.select(match)
       return true
     }
-    const [insert = ''] = this.insertsFor(from, match.to)
-    if (!model.edit({ changes: [{ ...match, insert: model.text.create(insert) }] })) return false
+    const insert = this.insertFor(from, match.to)
+    if (insert === undefined) return false
+    if (!model.edit({ exact: true, changes: [{ ...match, insert: model.text.create(insert) }] }))
+      return false
     // An empty match must not be found in the same place again.
     const next = this.after(from + insert.length, match.from === match.to)
     if (next) this.select(next)
@@ -220,7 +221,8 @@ export class Search {
           }
           changes.push({ from, to, insert: text.create(insert) })
         }
-        if (cursor > text.length) return changes.length && model.edit({ changes }) ? count : 0
+        if (cursor > text.length)
+          return changes.length && model.edit({ exact: true, changes }) ? count : 0
       } while (performance.now() < end)
       return new Promise<void>(resolve => setTimeout(resolve)).then(step)
     }
@@ -250,11 +252,11 @@ export class Search {
     this.view.reveal()
   }
 
-  private insertsFor(from: number, to: number): string[] {
+  private insertFor(from: number, to: number): string | undefined {
     const inserts: string[] = []
     found.clear()
     this.matcher.find(this.view.model.text, from, Math.max(to, from + 1), found, inserts)
-    return inserts
+    return found.length && found.from[0] === from && found.to[0] === to ? inserts[0] : undefined
   }
 
   /** The first match that starts at a position or behind it, or else the first of all. */
@@ -291,6 +293,8 @@ export class Search {
   }
 
   private restart(): void {
+    // Navigation must never use hits from the previous text while the new scan yields.
+    this.matches.clear()
     clearTimeout(this.timer)
     this.timer = undefined
     this.knownTo = 0
