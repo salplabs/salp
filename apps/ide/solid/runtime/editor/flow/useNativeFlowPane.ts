@@ -16,6 +16,7 @@ import { codeOptionsOf } from '../json-form/codeOptions'
 import { jsonRowCommandForKey } from '../json-form/rowCommands'
 
 type FlowProps = {
+  serverTimeline?: boolean
   controllerSide?: ControllerSide
   controllerFocus?: { id: string }
   project?: ModelPreviewContext | null
@@ -47,7 +48,8 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       const kind = input.kind?.() ?? context?.tab.kind ?? session?.tab.kind
       const isReady = kind === 'flow' && !!context && documentKey === session?.tab.id
       const key = input.key()
-      if (!isReady || !filePath || !source || !layout) return { key, session }
+      if (!isReady || !filePath || !source || (!layout && !props().serverTimeline))
+        return { key, session }
       const waiting = waitForText(source, key, input.retry)
       return { key, session, filePath, source, layout, waiting }
     },
@@ -61,18 +63,19 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
     }
   )
   createEffect(admission, ({ key, session, filePath, source, layout, waiting }) => {
-    if (!session || !filePath || !source || !layout) return
+    if (!session || !filePath || !source) return
     if (waiting) {
       setPane(waiting)
       return () => setPane(null)
     }
     const isCurrent = () => input.isCurrent(session, key)
-    const side = untrack(props).controllerSide
-    if (side) {
+    const { controllerSide: side, serverTimeline } = untrack(props)
+    if (!serverTimeline && !layout) return
+    if (side || serverTimeline) {
       const model: ControllerFlowModel = {
         source,
         layout,
-        side,
+        side: serverTimeline ? 'timeline' : side!,
         get controllerFocus() {
           return props().controllerFocus
         },
@@ -109,6 +112,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
         setPane(null)
       }
     }
+    if (!layout) return
     const current = untrack(
       () =>
         new FlowPane({

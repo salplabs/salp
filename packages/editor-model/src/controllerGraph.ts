@@ -1,3 +1,5 @@
+import { editBlendCurve, validBlendCurve, type TimedChange } from './timedEntries'
+import { fieldLiteral, putJsoncValue } from './jsoncEdits'
 /**
  * Animation controllers as graphs: states as nodes, transitions as edges in
  * the order the game tries them. Edits rewrite the controller file's JSONC
@@ -23,7 +25,7 @@ import {
 } from '@salpland/json-source'
 
 type ControllerTransition = { target: string; condition: string }
-type ControllerStateAnimation = { name: string; weight: string | null }
+type ControllerStateAnimation = { name: string; weight: string | null; grouped?: boolean }
 
 export type ControllerState = {
   name: string
@@ -73,8 +75,12 @@ export function readControllerGraph(id: string, controller: unknown): Controller
       for (const entry of Array.isArray(state.animations) ? state.animations : [])
         if (typeof entry === 'string') animations.push({ name: entry, weight: null })
         else if (isObject(entry))
-          for (const [animation, weight] of Object.entries(entry))
-            animations.push({ name: animation, weight: text(weight) })
+          for (const [index, [animation, weight]] of Object.entries(entry).entries())
+            animations.push({
+              name: animation,
+              weight: text(weight),
+              ...(index ? { grouped: true } : {})
+            })
       const transitions: ControllerTransition[] = []
       for (const entry of Array.isArray(state.transitions) ? state.transitions : [])
         if (isObject(entry))
@@ -110,6 +116,8 @@ export function controllerProblem(value: unknown): string | null {
     typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
   for (const [name, state] of Object.entries(value.states)) {
     if (!name.trim() || !isObject(state)) return 'Expected named state objects.'
+    if (isObject(state.blend_transition) && !validBlendCurve(state.blend_transition))
+      return 'Check blend_transition in state ' + name + '.'
     for (const key of ['animations', 'transitions']) {
       const list = state[key]
       if (list === undefined) continue
@@ -333,42 +341,70 @@ export function controllerEdits(root: string, id: string) {
       if (animations.some(item => !item.name.trim())) return null
       const pointer = childPointer(state(name), 'animations')
       const before = jsoncNodeValue(source, pointer)
-      const value = animations.map(entry =>
-        entry.weight === null ? entry.name : { [entry.name]: entry.weight }
-      )
+      // Grouping moves weights between objects. Match by alias and occurrence so
+      // an unchanged numeric or boolean weight keeps its JSON type after a move.
+      const prior = new Map<string, unknown[]>()
+      if (Array.isArray(before))
+        for (const row of before) {
+          if (!isObject(row)) continue
+          for (const [key, weight] of Object.entries(row)) {
+            const matches = prior.get(key) ?? []
+            matches.push(weight)
+            prior.set(key, matches)
+          }
+        }
+      const value: (string | Json)[] = []
+      for (const entry of animations) {
+        const previous = entry.weight === null ? undefined : prior.get(entry.name)?.shift()
+        const weight =
+          previous !== undefined && text(previous) === entry.weight ? previous : entry.weight
+        if (!entry.grouped)
+          value.push(entry.weight === null ? entry.name : { [entry.name]: weight })
+        else {
+          const group = value.at(-1)
+          if (
+            !group ||
+            typeof group === 'string' ||
+            entry.weight === null ||
+            Object.hasOwn(group, entry.name)
+          )
+            return null
+          Object.defineProperty(group, entry.name, { value: weight, enumerable: true })
+        }
+      }
       if (before === undefined)
         return value.length
           ? appendJsoncObjectProperty(source, state(name), 'animations', value)
           : source
       if (!Array.isArray(before)) return null
-      // Keep the original literals and comments for unchanged rows, including grouped weights.
       let next: string | null = source
-      let index = 0
-      for (const [at, item] of before.entries()) {
-        const original =
-          typeof item === 'string'
-            ? [[item, null] as const]
-            : isObject(item)
-              ? Object.entries(item)
-              : []
-        if (!original.length || !next) return null
-        const unchanged = original.every(([key, weight], offset) => {
-          const row = animations[index + offset]
-          return row?.name === key && row.weight === (weight === null ? null : text(weight))
-        })
-        if (!unchanged) {
-          if (original.length !== 1) return null
-          if (index >= value.length) {
-            for (let tail = before.length - 1; tail >= at && next; tail--)
-              next = removeJsoncNode(next, childPointer(pointer, tail))
-            return next
+      for (let index = before.length - 1; index >= value.length && next; index--)
+        next = removeJsoncNode(next, childPointer(pointer, index))
+      for (const [index, item] of value.entries()) {
+        if (!next) return null
+        const original = before[index]
+        const target = childPointer(pointer, index)
+        if (original === undefined) next = appendJsoncArrayItem(next, pointer, item)
+        else if (isObject(original) && typeof item !== 'string') {
+          // Change only the affected members of a group. Keep sibling comments and typed literals.
+          for (const key of Object.keys(original))
+            if (next && !Object.hasOwn(item, key))
+              next = removeJsoncNode(next, childPointer(target, key))
+          for (const [key, expr] of Object.entries(item)) {
+            if (!next) return null
+            if (!Object.hasOwn(original, key))
+              next = appendJsoncObjectProperty(next, target, key, expr)
+            else if (text(original[key]) !== text(expr))
+              next = replaceJsoncValue(
+                next,
+                childPointer(target, key),
+                typeof original[key] === 'string' || typeof expr !== 'string'
+                  ? expr
+                  : fieldLiteral(expr)
+              )
           }
-          next = replaceJsoncValue(next, childPointer(pointer, at), value[index])
-        }
-        index += original.length
+        } else if (original !== item) next = replaceJsoncValue(next, target, item)
       }
-      for (; index < value.length && next; index++)
-        next = appendJsoncArrayItem(next, pointer, value[index])
       return next
     },
 
@@ -385,6 +421,16 @@ export function controllerEdits(root: string, id: string) {
       return present
         ? replaceJsoncValue(source, pointer, [...lines])
         : appendJsoncObjectProperty(source, state(name), key, [...lines])
+    },
+
+    editBlendPoint(source: string, name: string, change: TimedChange<number>) {
+      return editBlendCurve(source, state(name), change)
+    },
+    startBlendCurve(source: string, name: string) {
+      const blend = jsoncNodeValue(source, childPointer(state(name), 'blend_transition'))
+      if (isObject(blend)) return null
+      const end = typeof blend === 'number' && blend > 0 ? blend : 0.5
+      return putJsoncValue(source, state(name), ['blend_transition'], { '0.0': 1, [end]: 0 })
     },
 
     /** Set a state's crossfade out in seconds; null or 0 removes it. */

@@ -261,6 +261,10 @@ export class ControllerCanvas implements Host {
     this.view.invalidate()
   }
 
+  clearSelection() {
+    this.select(NONE)
+  }
+
   focusState(name: string): void {
     const node = this.nodes.get(name)
     if (node === undefined) return

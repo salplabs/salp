@@ -32,6 +32,8 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
   if (context.tab.kind !== 'flow')
     throw new Error('Flow session factory received another tab kind.')
   const { sourceResource, parseJson, readExternalText } = createSessionTools(context)
+  if (context.tab.serverTimeline)
+    return { resources: [sourceResource(context.tab.path, 'json', parseJson)] }
   const layoutPath = context.tab.controllerSide ? CONTROLLER_LAYOUT : FLOW_LAYOUT_FILE
   const readOptionalLayout = async () => {
     try {
@@ -68,7 +70,8 @@ export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {
   writeState: (viewState, state) => void Object.assign(viewState, state),
   createSettingsGroups: () => createFlowActionGroups(),
   createGroups: context =>
-    context.session.tab.kind === 'flow' && context.session.tab.controllerSide
+    context.session.tab.kind === 'flow' &&
+    (context.session.tab.controllerSide || context.session.tab.serverTimeline)
       ? []
       : createFlowActionGroups(
           context.pane?.capabilities?.flow as FlowEditorCapabilities | undefined
@@ -84,6 +87,7 @@ export const flowEditorDefinition: EditorPaneDefinition = {
         ? createFlowTab({
             ...input,
             documentId: stored.documentId,
+            serverTimeline: stored.serverTimeline === true,
             controllerSide:
               stored.controllerSide === 'client' || stored.controllerSide === 'server'
                 ? stored.controllerSide
@@ -113,6 +117,7 @@ export const flowEditorDefinition: EditorPaneDefinition = {
     return {
       documentKey: tab?.id ?? '',
       controllerSide: tab?.controllerSide,
+      serverTimeline: tab?.serverTimeline,
       controllerFocus: tab?.controllerFocus,
       project: tab?.controllerSide
         ? editorSessionContext<ModelPreviewContext>(context.session)

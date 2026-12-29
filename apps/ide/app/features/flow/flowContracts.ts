@@ -5,6 +5,7 @@ import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/
 export interface IdeFlowTab extends IdeTabBase {
   kind: 'flow'
   path: string
+  serverTimeline?: boolean
   controllerSide?: ControllerSide
   controllerFocus?: { id: string }
   documentId: string
@@ -13,6 +14,7 @@ export interface IdeFlowTab extends IdeTabBase {
 type IdeFlowTabInput = {
   id?: string
   path: string
+  serverTimeline?: boolean
   controllerSide?: ControllerSide
   controllerFocus?: { id: string }
   documentId: string
@@ -27,6 +29,7 @@ export function createFlowTab(input: IdeFlowTabInput): IdeFlowTab {
     presentation: { icon: 'i-lucide-git-branch', primary: true, titlePrefix: 'Flow' },
     path: input.path,
     documentId: input.documentId,
+    ...(input.serverTimeline ? { serverTimeline: true } : {}),
     ...(input.controllerFocus ? { controllerFocus: input.controllerFocus } : {}),
     ...(input.controllerSide ? { controllerSide: input.controllerSide } : {}),
     title: input.title ?? `Flow · ${titleFromPath(input.path)}`,

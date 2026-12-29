@@ -1,3 +1,5 @@
+import { StateAnimations } from './StateAnimations'
+import { BlendCurve } from './BlendCurve'
 import {
   createEffect,
   createMemo,
@@ -10,6 +12,10 @@ import {
 } from 'solid-js'
 import {
   Badge,
+  InspectorSection,
+  TabsRoot,
+  TabList,
+  TabTrigger,
   Button,
   createDockPopover,
   DockPopover,
@@ -32,7 +38,11 @@ export type TransitionEdit = { order?: { before: object[]; after: object[] } }
 /** Animation lines as the inspector edits them: `walk` or `walk: query.modified_move_speed`. */
 function animationLines(state: ControllerState) {
   return state.animations
-    .map(entry => (entry.weight === null ? entry.name : `${entry.name}: ${entry.weight}`))
+    .map(entry =>
+      entry.weight === null
+        ? entry.name
+        : `${entry.grouped ? '+ ' : ''}${entry.name}: ${entry.weight}`
+    )
     .join('\n')
 }
 
@@ -42,10 +52,13 @@ function parseAnimationLines(text: string) {
     .map(line => line.trim())
     .filter(Boolean)
     .map(line => {
+      const grouped = line.startsWith('+ ')
+      if (grouped) line = line.slice(2).trim()
       const separator = line.indexOf(':')
       return separator < 0
-        ? { name: line, weight: null }
+        ? { name: line, weight: null, grouped }
         : {
+            grouped,
             name: line.slice(0, separator).trim(),
             weight: line.slice(separator + 1).trim() || null
           }
@@ -55,6 +68,7 @@ function parseAnimationLines(text: string) {
 /** The state machine shared by Model Studio's live entity and Flow's source document. */
 export function ControllerEditor(props: {
   graph: ControllerGraph | null
+  docked?: boolean
   onMountCanvas?: (canvas: ControllerCanvas) => void
   positions: Positions
   onMove: (positions: Positions) => void
@@ -96,16 +110,59 @@ export function ControllerEditor(props: {
   )
   const canEdit = () => props.canEdit
   createEffect(canEdit, value => canvas.setReadonly(!value))
-  // The picked state edits in a panel beside its card, not in a column of the dock.
+  // Reframe once when the inspector takes space, preserving manual zoom between picks.
+  createEffect(
+    () => !!props.docked && !!selectedState(),
+    () => {
+      canvas.view.measure()
+      canvas.view.fit(false, false, canvas.view.startScale)
+    },
+    { defer: true }
+  )
   const popover = createDockPopover({
     pick: () => selectedState()?.name ?? null,
     selected: () => canvas.selectedRect(),
     pickable: '[role="application"]'
   })
 
+  const inspectorContents = () => {
+    return (
+      <Show when={selectedState()}>
+        {state => (
+          <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+            <StateInspector
+              ref={element => {
+                inspector = element
+              }}
+              state={state()}
+              states={props.graph?.states.map(entry => entry.name) ?? []}
+              initial={props.graph?.initial === state().name}
+              live={props.live?.state === state().name ? props.live!.transitions : null}
+              transitionRevision={props.revision}
+              order={props.order}
+              onEdit={(edit, transition) => {
+                const name = state().name
+                props.onEdit(
+                  (controller, text) => edit(controller, text, name),
+                  transition && { from: name, ...transition }
+                )
+              }}
+              onRenamed={name => props.onSelect(name)}
+              docked={props.docked}
+              onClose={() => canvas.clearSelection()}
+              locked={!canEdit()}
+              server={props.server}
+              openAnimation={props.openAnimation}
+              onRemove={() => canvas.remove()}
+            />
+          </div>
+        )}
+      </Show>
+    )
+  }
   return (
     <>
-      <div class="flex items-center gap-1 border-b border-[var(--salp-border)] px-2 py-1">
+      <div class="@container flex items-center gap-1 border-b border-[var(--salp-border)] px-3 py-1.5">
         <Select
           size="xs"
           class="min-w-0 max-w-48 flex-1"
@@ -125,7 +182,7 @@ export function ControllerEditor(props: {
           disabled={!canEdit()}
           onClick={() => canvas.addState()}
         />
-        <span class="ms-auto text-3xs text-[var(--salp-text-dimmed)]">
+        <span class="ms-auto hidden text-3xs text-[var(--salp-text-dimmed)] @3xl:block">
           Drag from the pin beside a name to add a transition
         </span>
 
@@ -136,38 +193,24 @@ export function ControllerEditor(props: {
           onClick={() => canvas.view.fit()}
         />
       </div>
-      <div ref={popover.root} class="flex min-h-0 flex-1" onClick={popover.onClick}>
-        <CanvasMount canvas={canvas} />
-        <Show when={selectedState()}>
-          {state => (
-            <DockPopover popover={popover} ariaLabel="State editor">
-              <fieldset disabled={!canEdit()} class="flex min-h-0 flex-col">
-                <StateInspector
-                  ref={element => {
-                    inspector = element
-                  }}
-                  state={state()}
-                  states={props.graph?.states.map(entry => entry.name) ?? []}
-                  initial={props.graph?.initial === state().name}
-                  live={props.live?.state === state().name ? props.live!.transitions : null}
-                  transitionRevision={props.revision}
-                  order={props.order}
-                  onEdit={(edit, transition) => {
-                    const name = state().name
-                    props.onEdit(
-                      (controller, text) => edit(controller, text, name),
-                      transition && { from: name, ...transition }
-                    )
-                  }}
-                  onRenamed={name => props.onSelect(name)}
-                  server={props.server}
-                  openAnimation={props.openAnimation}
-                  onRemove={() => canvas.remove()}
-                />
-              </fieldset>
-            </DockPopover>
-          )}
-        </Show>
+      <div ref={popover.root} class="@container flex min-h-0 flex-1" onClick={popover.onClick}>
+        <div class="flex min-h-0 w-full flex-col @3xl:flex-row">
+          <CanvasMount canvas={canvas} />
+          <Show when={selectedState()}>
+            <Show
+              when={props.docked}
+              fallback={
+                <DockPopover popover={popover} ariaLabel="State editor">
+                  {inspectorContents()}
+                </DockPopover>
+              }
+            >
+              <div class="flex h-[54%] min-h-0 min-w-0 shrink-0 flex-col border-t border-[var(--salp-border)] @3xl:h-auto @3xl:w-[min(44%,24rem)] @3xl:border-t-0 @3xl:border-l">
+                {inspectorContents()}
+              </div>
+            </Show>
+          </Show>
+        </div>
       </div>
     </>
   )
@@ -190,6 +233,9 @@ type Edits = ReturnType<typeof controllerEdits>
 function StateInspector(props: {
   ref: (element: HTMLElement) => void
   state: ControllerState
+  docked?: boolean
+  onClose: () => void
+  locked: boolean
   server?: boolean
   openAnimation?: (name: string) => void
   states: string[]
@@ -204,6 +250,8 @@ function StateInspector(props: {
   onRenamed: (name: string) => void
   onRemove: () => void
 }) {
+  const [section, setSection] = createSignal('State')
+  const [bulk, setBulk] = createSignal(false)
   const [name, setName] = createSignal(untrack(() => props.state.name))
   // Keep only unsubmitted typing. After blur the file owns the value, including undo.
   const [animations, setAnimations] = createSignal<string | null>(null)
@@ -227,6 +275,7 @@ function StateInspector(props: {
     () => props.state.name,
     (state, previous) => {
       if (state === previous) return
+      setNewTarget(null)
       setName(state)
       setAnimations(null)
       setEntry(null)
@@ -243,10 +292,11 @@ function StateInspector(props: {
     <aside
       ref={props.ref}
       aria-label={`State ${props.state.name}`}
-      class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
+      class="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div class="flex items-center gap-1">
+      <div class="flex shrink-0 items-center gap-1 px-3 pt-3 pb-2">
         <Input
+          disabled={props.locked}
           ariaLabel="State name"
           class="min-w-0 flex-1"
           size="xs"
@@ -266,6 +316,7 @@ function StateInspector(props: {
           when={props.initial}
           fallback={
             <Button
+              disabled={props.locked}
               label="Make initial"
               size="xs"
               variant="soft"
@@ -278,6 +329,7 @@ function StateInspector(props: {
           <Badge label="Initial" size="xs" tone="primary" />
         </Show>
         <ToolbarButton
+          disabled={props.locked}
           label={`Remove state ${props.state.name}`}
           tooltip="Remove"
           icon="trash-2"
@@ -285,163 +337,244 @@ function StateInspector(props: {
           tone="danger"
           onClick={props.onRemove}
         />
+        <Show when={props.docked}>
+          <ToolbarButton size="xs" label="Close inspector" icon="x" onClick={props.onClose} />
+        </Show>
       </div>
-      <Textarea
-        label="Animations"
-        description="One per line. For a weight, use walk: query.modified_move_speed"
-        size="xs"
-        rows={3}
-        value={animations() ?? animationLines(props.state)}
-        onValueChange={setAnimations}
-        inputProps={{
-          onBlur: () => {
-            const value = animations()
-            setAnimations(null)
-            if (value !== null && value !== animationLines(props.state))
-              props.onEdit((edits, text, state) =>
-                edits.setStateAnimations(text, state, parseAnimationLines(value))
-              )
-          }
-        }}
-      />
-      <Show when={props.openAnimation}>
-        <For each={props.state.animations}>
-          {animation => (
-            <Button
-              size="xs"
-              variant="ghost"
-              icon="arrow-up-right"
-              label={`Open ${animation.name}`}
-              onClick={() => props.openAnimation?.(animation.name)}
-            />
-          )}
-        </For>
+      <Show when={props.docked}>
+        <TabsRoot class="shrink-0 px-3 pb-2" value={section()} onValueChange={setSection}>
+          <TabList ariaLabel="State properties" variant="panel" size="sm">
+            <For each={props.server ? ['State', 'Scripts'] : ['State', 'Blend', 'Scripts']}>
+              {tab => (
+                <TabTrigger class="flex-1" value={tab}>
+                  {tab}
+                </TabTrigger>
+              )}
+            </For>
+          </TabList>
+        </TabsRoot>
       </Show>
-      <section aria-label="Transitions" class="flex flex-col gap-1">
-        <span class="text-2xs font-medium text-[var(--salp-text-muted)]">
-          Transitions, tried in order
-        </span>
-        <For each={transitionKeys().keys}>
-          {(_key, index) => {
-            const transition = () => props.state.transitions[index()]!
-            function edit(
-              change: (edits: Edits, text: string, state: string, at: number) => string | null,
-              order?: TransitionEdit['order']
-            ) {
-              const at = index()
-              props.onEdit((edits, text, state) => change(edits, text, state, at), { order })
+      <fieldset
+        disabled={props.locked}
+        class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [&>*]:shrink-0"
+      >
+        <Show when={!props.docked || section() === 'State'}>
+          <InspectorSection
+            label="Animations"
+            class="-mx-3"
+            density="dense"
+            actions={
+              <Show when={props.docked}>
+                <ToolbarButton
+                  size="xs"
+                  icon={bulk() ? 'list' : 'file-pen'}
+                  label={bulk() ? 'Show rows' : 'Edit as text'}
+                  onClick={() => setBulk(!bulk())}
+                />
+              </Show>
             }
-            function changeOrder(delta?: -1 | 1) {
-              const original = transitionKeys().keys
-              const keys = original.filter(key => key !== _key)
-              if (delta) keys.splice(index() + delta, 0, _key)
-              edit(
-                (edits, text, state, at) =>
-                  delta
-                    ? edits.moveTransition(text, state, at, delta)
-                    : edits.removeTransition(text, state, at),
-                { before: original, after: keys }
-              )
-            }
-            return (
-              <TransitionRow
-                target={transition().target}
-                condition={transition().condition}
-                value={props.live?.[index()]?.value}
-                first={index() === 0}
-                last={index() === props.state.transitions.length - 1}
-                onCondition={condition =>
-                  edit((edits, text, state, at) =>
-                    edits.setTransitionCondition(text, state, at, condition)
+          >
+            <Show
+              when={!props.docked || bulk()}
+              fallback={
+                <StateAnimations
+                  rows={props.state.animations}
+                  open={props.openAnimation}
+                  change={rows =>
+                    props.onEdit((edits, text, state) =>
+                      edits.setStateAnimations(text, state, rows)
+                    )
+                  }
+                />
+              }
+            >
+              <Textarea
+                label="Animations"
+                description="Use walk: query.modified_move_speed for a weight. Start the next line with + and a space to group weights."
+                size="xs"
+                rows={3}
+                value={animations() ?? animationLines(props.state)}
+                onValueChange={setAnimations}
+                inputProps={{
+                  onBlur: () => {
+                    const value = animations()
+                    setAnimations(null)
+                    if (value !== null && value !== animationLines(props.state))
+                      props.onEdit((edits, text, state) =>
+                        edits.setStateAnimations(text, state, parseAnimationLines(value))
+                      )
+                  }
+                }}
+              />
+              <Show when={props.openAnimation}>
+                <For each={props.state.animations}>
+                  {animation => (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon="arrow-up-right"
+                      label={`Open ${animation.name}`}
+                      onClick={() => props.openAnimation?.(animation.name)}
+                    />
+                  )}
+                </For>
+              </Show>
+            </Show>
+          </InspectorSection>
+          <InspectorSection label="Transitions" class="-mx-3" density="dense">
+            <For each={transitionKeys().keys}>
+              {(_key, index) => {
+                const transition = () => props.state.transitions[index()]!
+                function edit(
+                  change: (edits: Edits, text: string, state: string, at: number) => string | null,
+                  order?: TransitionEdit['order']
+                ) {
+                  const at = index()
+                  props.onEdit((edits, text, state) => change(edits, text, state, at), { order })
+                }
+                function changeOrder(delta?: -1 | 1) {
+                  const original = transitionKeys().keys
+                  const keys = original.filter(key => key !== _key)
+                  if (delta) keys.splice(index() + delta, 0, _key)
+                  edit(
+                    (edits, text, state, at) =>
+                      delta
+                        ? edits.moveTransition(text, state, at, delta)
+                        : edits.removeTransition(text, state, at),
+                    { before: original, after: keys }
                   )
                 }
-                onMove={changeOrder}
-                onRemove={() => changeOrder()}
+                return (
+                  <TransitionRow
+                    target={transition().target}
+                    condition={transition().condition}
+                    value={props.live?.[index()]?.value}
+                    first={index() === 0}
+                    last={index() === props.state.transitions.length - 1}
+                    onCondition={condition =>
+                      edit((edits, text, state, at) =>
+                        edits.setTransitionCondition(text, state, at, condition)
+                      )
+                    }
+                    onMove={changeOrder}
+                    onRemove={() => changeOrder()}
+                  />
+                )
+              }}
+            </For>
+            <div class="flex items-center gap-1">
+              <Select
+                ariaLabel="New transition target"
+                class="min-w-0 flex-1"
+                size="xs"
+                placeholder="Add transition to…"
+                value={newTarget()}
+                options={props.states.map(state => ({ value: state, label: state }))}
+                onValueChange={setNewTarget}
               />
-            )
-          }}
-        </For>
-        <div class="flex items-center gap-1">
-          <Select
-            ariaLabel="New transition target"
-            class="min-w-0 flex-1"
+              <Button
+                label="Add"
+                size="xs"
+                variant="soft"
+                disabled={!newTarget()}
+                onClick={() => {
+                  const target = newTarget()
+                  if (target)
+                    props.onEdit((edits, text, state) => edits.addTransition(text, state, target))
+                  setNewTarget(null)
+                }}
+              />
+            </div>
+          </InspectorSection>
+        </Show>
+        <Show when={!props.server && (!props.docked || section() === 'Blend')}>
+          <Show
+            when={
+              props.state.blend && typeof props.state.blend === 'object' ? props.state.blend : null
+            }
+            fallback={
+              <>
+                <NumberScrubField
+                  label="Blend out"
+                  ariaLabel="Blend transition seconds"
+                  value={typeof props.state.blend === 'number' ? props.state.blend : 0}
+                  step={0.05}
+                  min={0}
+                  digits={2}
+                  unit="s"
+                  onValueChange={seconds =>
+                    props.onEdit((edits, text, state) =>
+                      edits.setBlendTransition(text, state, seconds || null)
+                    )
+                  }
+                />
+                <Button
+                  size="xs"
+                  label="Use blend curve"
+                  onClick={() =>
+                    props.onEdit((edits, text, state) => edits.startBlendCurve(text, state))
+                  }
+                />
+              </>
+            }
+          >
+            {curve => (
+              <BlendCurve
+                locked={props.locked}
+                curve={curve()}
+                name={props.state.name}
+                edit={change =>
+                  props.onEdit((edits, text, state) => edits.editBlendPoint(text, state, change))
+                }
+                linear={seconds =>
+                  props.onEdit((edits, text, state) =>
+                    edits.setBlendTransition(text, state, seconds)
+                  )
+                }
+              />
+            )}
+          </Show>
+        </Show>
+        <Show when={!props.docked || section() === 'Scripts'}>
+          <Textarea
+            description={
+              props.server ? 'One command or event per line' : 'One Molang expression per line'
+            }
+            label="On entry"
             size="xs"
-            placeholder="Add transition to…"
-            value={newTarget()}
-            options={props.states.map(state => ({ value: state, label: state }))}
-            onValueChange={setNewTarget}
-          />
-          <Button
-            label="Add"
-            size="xs"
-            variant="soft"
-            disabled={!newTarget()}
-            onClick={() => {
-              const target = newTarget()
-              if (target)
-                props.onEdit((edits, text, state) => edits.addTransition(text, state, target))
-              setNewTarget(null)
+            rows={props.docked ? 4 : 2}
+            value={entry() ?? props.state.onEntry.join('\n')}
+            onValueChange={setEntry}
+            inputProps={{
+              onBlur: () => {
+                const value = entry()
+                setEntry(null)
+                if (value !== null && value !== props.state.onEntry.join('\n'))
+                  props.onEdit((edits, text, state) =>
+                    edits.setStateScript(text, state, 'on_entry', lines(value))
+                  )
+              }
             }}
           />
-        </div>
-      </section>
-      <Show
-        when={
-          !props.server && (props.state.blend === null || typeof props.state.blend === 'number')
-        }
-      >
-        <NumberScrubField
-          label="Blend out"
-          ariaLabel="Blend transition seconds"
-          value={typeof props.state.blend === 'number' ? props.state.blend : 0}
-          step={0.05}
-          min={0}
-          digits={2}
-          unit="s"
-          onValueChange={seconds =>
-            props.onEdit((edits, text, state) =>
-              edits.setBlendTransition(text, state, seconds || null)
-            )
-          }
-        />
-      </Show>
-      <Textarea
-        description={
-          props.server ? 'One command or event per line' : 'One Molang expression per line'
-        }
-        label="On entry"
-        size="xs"
-        rows={2}
-        value={entry() ?? props.state.onEntry.join('\n')}
-        onValueChange={setEntry}
-        inputProps={{
-          onBlur: () => {
-            const value = entry()
-            setEntry(null)
-            if (value !== null && value !== props.state.onEntry.join('\n'))
-              props.onEdit((edits, text, state) =>
-                edits.setStateScript(text, state, 'on_entry', lines(value))
-              )
-          }
-        }}
-      />
-      <Textarea
-        label="On exit"
-        size="xs"
-        rows={2}
-        value={exit() ?? props.state.onExit.join('\n')}
-        onValueChange={setExit}
-        inputProps={{
-          onBlur: () => {
-            const value = exit()
-            setExit(null)
-            if (value !== null && value !== props.state.onExit.join('\n'))
-              props.onEdit((edits, text, state) =>
-                edits.setStateScript(text, state, 'on_exit', lines(value))
-              )
-          }
-        }}
-      />
+          <Textarea
+            label="On exit"
+            size="xs"
+            rows={props.docked ? 4 : 2}
+            value={exit() ?? props.state.onExit.join('\n')}
+            onValueChange={setExit}
+            inputProps={{
+              onBlur: () => {
+                const value = exit()
+                setExit(null)
+                if (value !== null && value !== props.state.onExit.join('\n'))
+                  props.onEdit((edits, text, state) =>
+                    edits.setStateScript(text, state, 'on_exit', lines(value))
+                  )
+              }
+            }}
+          />
+        </Show>
+      </fieldset>
     </aside>
   )
 }

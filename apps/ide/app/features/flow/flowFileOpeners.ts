@@ -27,7 +27,8 @@ export const flowFileOpeners: readonly FileOpenerDefinition[] = [
         'state'
       ]
     },
-    supports: ({ fileType }) => fileType === 'entity' || !!controllerSide(fileType),
+    supports: ({ fileType }) =>
+      fileType === 'entity' || fileType === 'animation' || !!controllerSide(fileType),
     open: (request, host) =>
       openSourceDocument(
         host,
@@ -36,14 +37,20 @@ export const flowFileOpeners: readonly FileOpenerDefinition[] = [
         (input, documents) => {
           const path = input.path
           const side = controllerSide(request.fileType)
-          if (!side && !ENTITY_FILE.test(path))
-            throw new Error('Flow Editor supports behavior entities and animation controllers.')
+          const serverTimeline = request.fileType === 'animation'
+          if (!side && !serverTimeline && !ENTITY_FILE.test(path))
+            throw new Error(
+              'Flow Editor supports behavior entities, animation controllers and server animations.'
+            )
           const controllerFocus =
-            side && request.focusPart?.kind === 'controller'
+            request.focusPart &&
+            ((side && request.focusPart.kind === 'controller') ||
+              (serverTimeline && request.focusPart.kind === 'clip'))
               ? { id: request.focusPart.id }
               : undefined
           const opened = documents.openSourceEditor(input, document =>
             createFlowTab({
+              serverTimeline,
               controllerFocus,
               controllerSide: side,
               path: document.path,

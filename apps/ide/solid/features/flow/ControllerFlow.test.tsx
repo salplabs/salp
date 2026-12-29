@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { screen, waitFor } from '@testing-library/dom'
+import { screen, waitFor, within } from '@testing-library/dom'
 import { flush } from 'solid-js'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { jsoncNodeValue } from '@salpland/json-source'
@@ -79,7 +79,7 @@ it.each(['client', 'server'] as const)(
       fireEvent.keyDown(canvas, { key: 'ArrowRight' })
       flush()
       const input = await screen.findByRole('textbox', { name: 'Condition for moving' })
-      expect(!!screen.queryByLabelText('Blend transition seconds')).toBe(side === 'client')
+      expect(!!screen.queryByText('Blend')).toBe(side === 'client')
       input.focus()
       fireEvent.input(input, { target: { value: 'q.speed > 2' } })
       flush()
@@ -148,5 +148,133 @@ it('opens the requested controller in a shared file and keeps a read-only graph 
     expect(f.source.document.text.toString()).toBe(initial)
   } finally {
     f.close()
+  }
+})
+
+function typeInto(input: HTMLElement, value: string) {
+  input.focus()
+  fireEvent.input(input, { target: { value } })
+  flush()
+  input.blur()
+  flush()
+}
+it('edits grouped weights and adds points through the shared curve inspector', async () => {
+  const text = initial
+    .replace('{"walk":"q.speed"}', '{"walk":"q.speed", /* preserve */ "idle":0.50}')
+    .replace('"particle_effects"', '"blend_transition":{"0.0":1,"0.4":0},"particle_effects"')
+  const f = await show('client', text)
+  try {
+    const canvas = await screen.findByRole('application', { name: 'Controller states' })
+    fireEvent.keyDown(canvas, { key: 'ArrowRight' })
+    flush()
+    const input = await screen.findByRole('textbox', { name: 'Weight for walk' })
+    typeInto(input, 'q.speed * 2')
+    expect(f.source.document.text.toString()).toBe(text.replace('"q.speed"', '"q.speed * 2"'))
+    fireEvent.click(screen.getByRole('button', { name: 'Ungroup idle' }))
+    flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Group idle' }))
+    flush()
+    expect(
+      jsoncNodeValue(
+        f.source.document.text.toString(),
+        '/animation_controllers/controller.animation.pig/states/default/animations'
+      )
+    ).toEqual(['unknown', { walk: 'q.speed * 2', idle: 0.5 }])
+    const sections = within(screen.getByRole('tablist', { name: 'State properties' }))
+    fireEvent.click(sections.getByRole('tab', { name: 'Scripts' }))
+    flush()
+    typeInto(screen.getByRole('textbox', { name: 'On exit' }), 'v.speed = 0;')
+    expect(f.source.document.text.toString()).toContain('v.speed = 0;')
+    fireEvent.click(sections.getByRole('tab', { name: 'Blend' }))
+    flush()
+    expect(sections.getByRole('tab', { name: 'Blend' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('img', { name: 'Outgoing weight over time' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add point' }))
+    flush()
+    expect(
+      jsoncNodeValue(
+        f.source.document.text.toString(),
+        '/animation_controllers/controller.animation.pig/states/default/blend_transition'
+      )
+    ).toEqual({ '0.0': 1, '0.4': 0, '0.5': 0 })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove point at 0.5' }))
+    flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Use linear blend' }))
+    flush()
+    expect(
+      jsoncNodeValue(
+        f.source.document.text.toString(),
+        '/animation_controllers/controller.animation.pig/states/default/blend_transition'
+      )
+    ).toBe(0.4)
+  } finally {
+    f.close()
+  }
+})
+
+it('edits, moves and saves server events on the requested clip without a layout file', async () => {
+  const path = 'BP/animations/pig.jsonc'
+  const text = `{"animations":{"animation.other":{},"animation.tick":{"loop":true,"timeline":{"0.0":"/say hello","0.5":["@s start",/*keep*/"/say run"]}}}}`
+  const disk = new Map([[path, text]])
+  const store = new EditorResourceRegistry()
+  const session = createFlowSession({
+    tab: createFlowTab({ path, serverTimeline: true, documentId: 'clip' }),
+    resources: store,
+    services: {
+      readExternalText: async key => disk.get(key),
+      saveText: async (key, value) => {
+        disk.set(key, value)
+      }
+    }
+  })
+  const source = session.resources[0]!
+    .resource as import('~/workbench/resources/editorResources').DocumentResource<unknown>
+  await source.flush()
+  const view = render(() => (
+    <ControllerFlow
+      model={{
+        side: 'timeline',
+        source,
+        controllerFocus: { id: 'animation.tick' },
+        readonly: false,
+        openFile: vi.fn(),
+        openSource: vi.fn()
+      }}
+    />
+  ))
+  try {
+    const ruler = await screen.findByLabelText('Animation timeline')
+    fireEvent.keyDown(ruler, { key: ']' })
+    flush()
+    expect(
+      screen.getByRole('button', { name: 'Go to 0.5 seconds' }).getAttribute('aria-pressed')
+    ).toBe('true')
+    fireEvent.keyDown(ruler, { key: '[' })
+    flush()
+    fireEvent.click(await screen.findByRole('button', { name: 'Go to 0.5 seconds' }))
+    flush()
+    typeInto(await screen.findByRole('textbox', { name: 'Command or event 2' }), '/say stop')
+    typeInto(screen.getByRole('textbox', { name: 'Time at 0.5' }), '0.00')
+    expect(screen.getByRole('status').textContent).toContain('unique')
+    typeInto(screen.getByRole('textbox', { name: 'Time at 0.5' }), '1.5')
+    await source.save()
+    expect(disk.get(path)).toBe(text.replace('0.5', '1.5').replace('/say run', '/say stop'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    flush()
+    typeInto(screen.getByRole('textbox', { name: 'New event time' }), '2')
+    typeInto(screen.getByRole('textbox', { name: 'Commands and events' }), '/say done')
+    fireEvent.click(screen.getByRole('button', { name: 'Create event' }))
+    flush()
+    expect(
+      jsoncNodeValue(source.document.text.toString(), '/animations/animation.tick/timeline/2')
+    ).toBe('/say done')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove events at 2' }))
+    flush()
+    expect(
+      jsoncNodeValue(source.document.text.toString(), '/animations/animation.tick/timeline/2')
+    ).toBeUndefined()
+  } finally {
+    view.unmount()
+    store.clear()
   }
 })

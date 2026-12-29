@@ -1,3 +1,4 @@
+import { ServerTimeline } from './ServerTimeline'
 import { createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { Button, Input, Select, ToolbarButton } from '@salpland/ui'
 import { changesTo } from '@salpland/pegea/document'
@@ -12,8 +13,8 @@ import { ControllerEditor, type TransitionOrder } from '../studio/ControllerEdit
 
 export interface ControllerFlowModel {
   source: DocumentResource<unknown>
-  layout: DocumentResource<unknown>
-  side: ControllerSide
+  layout?: DocumentResource<unknown>
+  side: ControllerSide | 'timeline'
   controllerFocus?: { id: string }
   readonly: boolean
   project?: ModelPreviewContext | null
@@ -35,19 +36,34 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
   const focus = createMemo(() => model.controllerFocus)
   const [chosen, choose] = createSignal<string | null>(() => focus()?.id ?? null)
 
-  const ids = createMemo(() => jsoncObjectKeys(text(), '/' + ROOT))
+  const timeline = model.side === 'timeline'
+  const ids = createMemo(() => jsoncObjectKeys(text(), timeline ? '/animations' : '/' + ROOT))
   const current = createMemo(() => (ids().includes(chosen() ?? '') ? chosen() : (ids()[0] ?? null)))
   const [error, setError] = createSignal<string | null>(() => (current(), null))
   const [selected, select] = createSignal<string | null>(() => (current(), null))
   const [order, setOrder] = createSignal<TransitionOrder>()
   const edits = createMemo(() => controllerEdits(ROOT, current() ?? ''))
   const problem = createMemo(() =>
-    jsoncValueKind(text(), '/' + ROOT) !== 'object'
-      ? 'Expected an animation_controllers object in valid JSON or JSONC.'
-      : current()
-        ? edits().problem(text())
-        : null
+    timeline
+      ? null
+      : jsoncValueKind(text(), '/' + ROOT) !== 'object'
+        ? 'Expected an animation_controllers object in valid JSON or JSONC.'
+        : current()
+          ? edits().problem(text())
+          : null
   )
+  if (timeline)
+    return (
+      <ServerTimeline
+        model={model}
+        text={text()}
+        ids={ids()}
+        current={current()}
+        choose={choose}
+        apply={apply}
+      />
+    )
+  const layout = model.layout!
   const graph = createMemo(() => (current() && !problem() ? edits().read(text()) : null))
   const warning = createMemo(() => {
     const data = graph()
@@ -60,7 +76,7 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
         if (!names.has(target)) return 'Missing transition target ' + target + ' in ' + state.name
     return null
   })
-  const layouts = createMemo(() => readLayouts(model.layout.source.value))
+  const layouts = createMemo(() => readLayouts(layout.source.value))
   const layoutKey = () => (model.side === 'client' ? current()! : 'server:' + current())
   const [links, setLinks] = createSignal<ControllerLink[]>(() => (current(), []))
   let request = 0
@@ -71,7 +87,7 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
   async function navigate(animation?: string) {
     const project = model.project
     const id = current()
-    if (!project || !id) return
+    if (!project || !id || model.side === 'timeline') return
     const token = ++request
     const version = document.version
     setLinks([])
@@ -127,8 +143,8 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
     }
   }
   return (
-    <div class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]">
-      <div class="flex items-center gap-2 border-b border-[var(--salp-border)] px-2 py-1">
+    <div class="@container flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]">
+      <div class="flex items-center gap-2 border-b border-[var(--salp-border)] px-3 py-2">
         <span class="text-xs">{model.side === 'client' ? 'Client' : 'Server'}</span>
         <Select
           ariaLabel="Animation controller"
@@ -150,12 +166,24 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
           disabled={model.readonly || !!problem()}
           onClick={startController}
         />
+        <span class="ms-auto" />
         <Show when={model.project && current()}>
-          <Button
-            size="xs"
-            label={model.side === 'client' ? 'Preview in Model Studio' : 'Open entity'}
-            onClick={() => void navigate()}
-          />
+          <span class="@2xl:hidden">
+            <ToolbarButton
+              size="xs"
+              icon={model.side === 'client' ? 'box' : 'external-link'}
+              label={model.side === 'client' ? 'Preview in Model Studio' : 'Open entity'}
+              tooltip={model.side === 'client' ? 'Preview' : 'Open entity'}
+              onClick={() => void navigate()}
+            />
+          </span>
+          <span class="hidden @2xl:inline-flex">
+            <Button
+              size="xs"
+              label={model.side === 'client' ? 'Preview in Model Studio' : 'Open entity'}
+              onClick={() => void navigate()}
+            />
+          </span>
         </Show>
         <ToolbarButton
           size="xs"
@@ -210,6 +238,7 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
       <Show when={current() && !problem() ? current() : null} keyed>
         {_id => (
           <ControllerEditor
+            docked
             graph={graph()}
             selected={selected()}
             onSelect={select}
@@ -223,7 +252,7 @@ export function ControllerFlow(props: { model: ControllerFlowModel }) {
             onMove={positions => {
               const key = layoutKey()
               if (model.readonly || !layouts()) return
-              void model.layout
+              void layout
                 .transform(source => writeLayout(source, key, positions), { addHistory: false })
                 .then(
                   saved => {

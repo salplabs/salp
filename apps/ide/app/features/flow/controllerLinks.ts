@@ -73,7 +73,7 @@ export async function controllerLinks(
       links.push(
         nested
           ? { path, openerId: 'flow', focusPart: { kind: 'controller', id } }
-          : { path, openerId: client ? 'animation' : 'text' }
+          : { path, openerId: client ? 'animation' : 'flow', focusPart: { kind: 'clip', id } }
       )
   }
   return links

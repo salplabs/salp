@@ -3,11 +3,13 @@ import { controllerLinks } from './controllerLinks'
 import { flowFileOpeners } from './flowFileOpeners'
 
 const id = 'controller.animation.pig'
-it('offers Flow on both controller types, keeping ordinary animation files with their own tools', () => {
+it('offers Flow on both controller types, keeping client animation files with their own tools', () => {
   const supports = (fileType: string) =>
     flowFileOpeners[0]!.supports({ path: 'nested/file.jsonc', fileType })
-  expect(['animationController', 'clientAnimationController', 'entity'].every(supports)).toBe(true)
-  expect(['animation', 'clientAnimation', 'renderController'].some(supports)).toBe(false)
+  expect(
+    ['animationController', 'clientAnimationController', 'animation', 'entity'].every(supports)
+  ).toBe(true)
+  expect(['clientAnimation', 'renderController'].some(supports)).toBe(false)
 })
 it('keeps client aliases local to each owner and focuses the right Model Studio part', async () => {
   const project = {
@@ -33,7 +35,7 @@ it('keeps client aliases local to each owner and focuses the right Model Studio 
   })
   expect(await controllerLinks(project, 'client', id, 'missing')).toEqual([])
 })
-it('opens server timelines as source and follows nested server controllers through Flow', async () => {
+it('opens server timelines in Flow and follows nested server controllers through Flow', async () => {
   const project = {
     requestLightningFindMultiple: vi.fn(async () => ['BP/entities/pig.json']),
     requestLightningFind: vi.fn(async ({ fileType }: { fileType: string }) => [fileType + '.json']),
@@ -47,7 +49,7 @@ it('opens server timelines as source and follows nested server controllers throu
       })
   }
   expect(await controllerLinks(project, 'server', id, 'walk')).toEqual([
-    { path: 'animation.json', openerId: 'text' }
+    { path: 'animation.json', openerId: 'flow', focusPart: { kind: 'clip', id: 'animation.walk' } }
   ])
   expect(project.requestLightningFindMultiple).toHaveBeenCalledWith({
     fileTypes: ['entity'],

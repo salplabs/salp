@@ -86,13 +86,18 @@
 										},
 										"blend_transition": {
 											"title": "Blend Transition",
-											"description": "Specifies the cross-fade time in seconds when transitioning to another state.",
+											"description": "Cross-fade duration in seconds or outgoing weights keyed by time in seconds.",
 											"anyOf": [
 												{
 													"type": "boolean"
 												},
 												{
 													"type": "number"
+												},
+												{
+													"type": "object",
+													"propertyNames": { "pattern": "^\\d+(\\.\\d+)?$" },
+													"additionalProperties": { "type": "number" }
 												}
 											]
 										},
