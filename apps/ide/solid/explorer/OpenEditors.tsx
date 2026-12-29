@@ -30,8 +30,8 @@ export function OpenEditors(props: { explorer: Explorer }) {
           id: 'close-all',
           icon: 'copy-x',
           label: 'Close All Editors',
-          disabled: !editors().rows().length,
-          run: () => editors().close(editors().rows())
+          disabled: !editors().any(),
+          run: () => editors().closeAll()
         }
       ]}
     >

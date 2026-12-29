@@ -171,7 +171,9 @@ export function createExplorer(options: {
     const paths = new Set<string>()
     for (const path of options.touchedPaths?.() ?? []) {
       paths.add(path)
-      for (let parent = parentPath(path); parent; parent = parentPath(parent)) paths.add(parent)
+      // The folders above a known one are known too.
+      for (let parent = parentPath(path); parent && !paths.has(parent); parent = parentPath(parent))
+        paths.add(parent)
     }
     return paths
   })
@@ -548,6 +550,8 @@ function createOpenEditors(host: SidebarHost, activation: () => unknown, menuIte
       if (row.type === 'editor') host.activateEditor(row.groupId, row.tabId)
     },
     close: (rows: readonly OpenEditorRow[]) => host.closeEditors(editorsOf(rows)),
+    any: () => host.openEditors.length > 0,
+    closeAll: () => host.closeEditors(host.openEditors),
     menu(row: OpenEditorRow | null, selected: readonly OpenEditorRow[]) {
       if (!row) return []
       const targets = editorsOf(selected.includes(row) ? selected : [row])
