@@ -2,17 +2,22 @@ import { corners, masks, refresh, entityFragment, EntityUniforms } from './entit
 import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
-import { glSurface, linkProgram, glTexture, paintTexture } from './program'
+import {
+  uploadRows,
+  watchContext,
+  instanceColumns,
+  glSurface,
+  linkProgram,
+  glTexture,
+  paintTexture
+} from './program'
 /** Layout in vec4 units: clip, world, UV transform, light, tint, dye,
  * overlay and flags/layer count/time. Authoring pixels are top-down sRGB. */
 const common = `
 layout(std140) uniform Draw {mat4 clip;mat4 world;vec4 anim;vec4 light;vec4 tint;vec4 dye;vec4 overlay;vec4 options;};
 bool flag(int bit){return (int(options.x)&bit)!=0;}
 `
-const vertex = `#version 300 es
-precision highp float;
-precision highp int;
-${common}
+const vertex = `${common}
 layout(location=0) in vec4 lo;
 layout(location=1) in vec4 hi;
 ${Array.from('ABCDEF', (name, i) => `layout(location=${i + 2}) in vec4 ${name};`).join('')}
@@ -27,7 +32,7 @@ vec4 row(int i){return texelFetch(pose,slot(i),0);}
 void main(){
  vec3 origin=lo.xyz,normal=hi.xyz;
  vec2 uv=A.xy;
- int joint=int(B.x);
+ int joint=int(box?lo.w:B.x);
  if(box){
   int v=gl_VertexID,f=v>>2;
   origin=mix(lo.xyz,hi.xyz,notEqual(ivec3(${masks})>>v&1,ivec3(0)));
@@ -35,7 +40,7 @@ void main(){
   normal[f>>1]=float((f&1)*2-1);
   vec4 r=vec4[6](A,B,C,D,E,F)[f];
   uv=vec2((v&1)==0?r.x:r.z,(v&2)==0?r.y:r.w);
-  joint=int(lo.w);
+
  }
  int i=joint*3;
  vec4 a=row(i),b=row(i+1),c=row(i+2);
@@ -43,13 +48,10 @@ void main(){
  vec3 n=normalize(mat3(world)*basis*normal);
  shade=flag(1)?0.75+n.y*0.25-0.15*n.x*n.x+0.05*n.z*n.z:1.;
  tex=vec2(uv.x,1.-uv.y)*anim.zw+anim.xy;
- depth=light.w-(basis*origin+vec3(a.w,b.w,c.w)).y;
- gl_Position=texelFetch(visible,slot(int(joint)),0).r>0.?clip*vec4(basis*origin+vec3(a.w,b.w,c.w),1.):vec4(0.,0.,-2.,1.);
+ vec3 pos=basis*origin+vec3(a.w,b.w,c.w);depth=light.w-pos.y;
+ gl_Position=texelFetch(visible,slot(joint),0).r>0.?clip*vec4(pos,1.):vec4(0.,0.,-2.,1.);
 }`
-const fragment = `#version 300 es
-precision highp float;
-precision highp int;
-${common}
+const fragment = `${common}
 uniform sampler2D base,layer1,layer2,layer3;
 in vec2 tex;
 in float shade;
@@ -90,17 +92,43 @@ export function glEntity(
     gl!.bufferData(target, data, gl!.STATIC_DRAW)
     return b
   }
+  // A sparse edit can straddle rows. Upload at most two partial rows
+  // and a rectangle of complete rows, even for the largest skeleton.
+  function column(
+    unit: number,
+    texture: WebGLTexture,
+    data: Float32Array | Uint8Array,
+    version: number,
+    next: number | undefined,
+    start = 0,
+    end = 0
+  ) {
+    gl!.activeTexture(gl!.TEXTURE0 + unit)
+    gl!.bindTexture(gl!.TEXTURE_2D, texture)
+    if (version === (next ?? frame)) return
+    const pose = unit === 4,
+      lanes = pose ? 4 : 1
+    if (version < 0 || next !== version + 1 || end <= start) {
+      start = 0
+      end = data.length / lanes
+    }
+    uploadRows(
+      gl!,
+      data,
+      4096,
+      pose ? gl!.RGBA : gl!.RED,
+      pose ? gl!.FLOAT : gl!.UNSIGNED_BYTE,
+      start,
+      end
+    )
+  }
   function prepare(m: EntityMesh) {
     const buffers: WebGLBuffer[] = []
     const vao = gl!.createVertexArray()!
     gl!.bindVertexArray(vao)
     if (m.boxes) {
       buffers.push(buffer(gl!.ARRAY_BUFFER, m.boxes))
-      for (let i = 0; i < 8; i++) {
-        gl!.enableVertexAttribArray(i)
-        gl!.vertexAttribPointer(i, 4, gl!.FLOAT, false, 128, i * 16)
-        gl!.vertexAttribDivisor(i, 1)
-      }
+      instanceColumns(gl!, 0, 8)
     } else {
       for (const [location, data, size] of [
         [0, m.positions, 3],
@@ -134,10 +162,6 @@ export function glEntity(
         gl!.bindBuffer(target, buffers[m.boxes ? 0 : k === 3 ? 4 : k]!)
         gl!.bufferSubData(target, offset, data, start, count)
       }) as Parameters<typeof refresh>[2],
-      pw,
-      ph,
-      sw,
-      sh,
       pose: glTexture(gl!, 4, gl!.RGBA32F, pw, ph),
       visibility: glTexture(gl!, 5, gl!.R8, sw, sh),
       poseVersion: -1,
@@ -173,7 +197,7 @@ export function glEntity(
     gl.bufferData(gl.UNIFORM_BUFFER, 0, gl.DYNAMIC_DRAW)
     capacity = 0
   }
-  canvas.addEventListener('webglcontextlost', lost)
+  const releaseContext = watchContext(canvas, gl, lost, !shared)
   return {
     draw(list, ground, matrix, after) {
       frame++
@@ -217,64 +241,24 @@ export function glEntity(
           gl.bindVertexArray(obj.vao)
           gl.uniform1i(box, Number(!!m.boxes))
           refresh(m, obj.versions, obj.write)
-          gl.activeTexture(gl.TEXTURE4)
-          gl.bindTexture(gl.TEXTURE_2D, obj.pose)
-          if (obj.poseVersion !== (m.poseVersion ?? frame)) {
-            const first = (m.poseStart ?? 0) / 4,
-              end = (m.poseEnd ?? 0) / 4
-            if (
-              obj.poseVersion >= 0 &&
-              m.poseVersion === obj.poseVersion + 1 &&
-              end > first &&
-              first >> 12 === (end - 1) >> 12
-            )
-              gl.texSubImage2D(
-                gl.TEXTURE_2D,
-                0,
-                first & 4095,
-                first >> 12,
-                end - first,
-                1,
-                gl.RGBA,
-                gl.FLOAT,
-                m.pose,
-                first * 4
-              )
-            else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, obj.pw, obj.ph, gl.RGBA, gl.FLOAT, m.pose)
-          }
-          gl.activeTexture(gl.TEXTURE5)
-          gl.bindTexture(gl.TEXTURE_2D, obj.visibility)
-          if (obj.stateVersion !== (m.stateVersion ?? frame)) {
-            if (
-              obj.stateVersion >= 0 &&
-              m.stateVersion === obj.stateVersion + 1 &&
-              m.stateSlot !== undefined
-            )
-              gl.texSubImage2D(
-                gl.TEXTURE_2D,
-                0,
-                m.stateSlot & 4095,
-                m.stateSlot >> 12,
-                1,
-                1,
-                gl.RED,
-                gl.UNSIGNED_BYTE,
-                m.visibility,
-                m.stateSlot
-              )
-            else
-              gl.texSubImage2D(
-                gl.TEXTURE_2D,
-                0,
-                0,
-                0,
-                obj.sw,
-                obj.sh,
-                gl.RED,
-                gl.UNSIGNED_BYTE,
-                m.visibility
-              )
-          }
+          column(
+            4,
+            obj.pose,
+            m.pose,
+            obj.poseVersion,
+            m.poseVersion,
+            (m.poseStart ?? 0) / 4,
+            (m.poseEnd ?? 0) / 4
+          )
+          column(
+            5,
+            obj.visibility,
+            m.visibility,
+            obj.stateVersion,
+            m.stateVersion,
+            m.stateSlot,
+            m.stateSlot === undefined ? 0 : m.stateSlot + 1
+          )
           obj.poseVersion = m.poseVersion ?? frame
           obj.stateVersion = m.stateVersion ?? frame
         }
@@ -320,11 +304,10 @@ export function glEntity(
     dispose() {
       sprites?.dispose()
       grid?.dispose()
-      canvas.removeEventListener('webglcontextlost', lost)
       releaseModels()
       gl.deleteBuffer(uniform)
       gl.deleteProgram(program)
-      if (!shared) gl.getExtension('WEBGL_lose_context')?.loseContext()
+      releaseContext()
     }
   }
 }

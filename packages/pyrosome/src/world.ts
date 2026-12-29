@@ -1,3 +1,4 @@
+import { wg } from './shader'
 import { tryGpu } from './fallback'
 import { glslFaceUv } from './blockUv'
 import type { Primitive, PrimitiveDraw } from './primitive'
@@ -86,12 +87,5 @@ export function terrainVertex(gpu: boolean) {
    shade=${gpu ? 'array<float,6>' : 'float[6]'}(.66,.66,.5,1.,.82,.82)[kind];
    if(kind<2){p=vec3(base.x,x,y);}else if(kind<4){p=vec3(x,base.x,y);}else{p=vec3(x,y,base.x);}
  }`
-  return gpu
-    ? code
-        .replace(/\b(float|bool|int|uint|vec[23]) (\w+)=/g, 'var $2:$1=')
-        .replace(/\bfloat\b/g, 'f32')
-        .replace(/\bint\b/g, 'i32')
-        .replace(/\buint\b/g, 'u32')
-        .replace(/\b(vec[23])\b/g, '$1f')
-    : code
+  return gpu ? wg(code) : code
 }

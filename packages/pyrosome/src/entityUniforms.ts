@@ -1,3 +1,4 @@
+import { wg } from './shader'
 import type { EntityDraw, EntityMesh } from './entity'
 
 /** One queue write per pass. Single draws borrow the source directly.
@@ -52,10 +53,7 @@ export function entityFragment(gpu: boolean, solid = false) {
  return vec4(rgb*alpha,alpha)*fade;
 `
   return gpu
-    ? body
-        .replace(/\b(float|bool|vec[234]) (\w+)=/g, 'var $2:$1=')
-        .replace(/\bfloat\b/g, 'f32')
-        .replace(/\b(vec[234])\b/g, '$1f')
+    ? wg(body)
         .replace(/\b(options|light|tint|dye|overlay)\b/g, 'u.$1')
         .replace('dimensions', 'textureDimensions(base)')
         .replace(/sampleAt\((\w+),/g, 'textureSample($1,pixels,')

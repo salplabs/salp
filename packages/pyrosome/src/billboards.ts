@@ -1,3 +1,4 @@
+import { wg } from './shader'
 import { tryGpu } from './fallback'
 import type { Primitive, PrimitiveDraw } from './primitive'
 /** Float offsets in the shared vertex stream. Keep HDR color, signed UVs and arbitrary rotations. */
@@ -24,26 +25,22 @@ export function billboardMode(name: string): BillboardMode {
 // Keep the arithmetic in one place. Only declarations, builtins and the
 // output convention differ between these shader languages.
 export function spriteShader(gpu: boolean) {
-  const f = gpu ? 'f' : '',
-    v2 = 'vec2' + f,
-    v3 = 'vec3' + f,
-    v4 = 'vec4' + f
   const vertex = `
- ${gpu ? 'let' : 'vec3'} v=${v3}((uv*2.-1.)*${v2}(1.,-1.)*extent,0.);
- ${gpu ? 'let' : 'vec3'} r=v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
- ${gpu ? 'var' : 'vec4'} p=transform*${v4}(center+r,1.);`
+ vec3 v=vec3((uv*2.-1.)*vec2(1.,-1.)*extent,0.);
+ vec3 r=v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
+ vec4 p=transform*vec4(center+r,1.);`
   const emit = gpu ? 'return ' : 'result='
   const fragment = `
  if(mode==3){
- ${gpu ? 'let' : 'float'} a=0.36*pow(max(0.,1.-length(uv-0.5)*(64./31.)),2.);
- ${gpu ? 'let' : 'float'} g=fract(sin(dot(${gpu ? 'input.clip' : 'gl_FragCoord'}.xy,${v2}(12.9898,78.233)))*43758.5453)-0.5;
- ${emit}${v4}(tint.rgb,max(0.,a+g*min(a,0.012)));
+ float a=0.36*pow(max(0.,1.-length(uv-0.5)*(64./31.)),2.);
+ float g=fract(sin(dot(${gpu ? 'input.clip' : 'gl_FragCoord'}.xy,vec2(12.9898,78.233)))*43758.5453)-0.5;
+ ${emit}vec4(tint.rgb,max(0.,a+g*min(a,0.012)));
  }else{
- ${gpu ? 'let t=textureSample(sprite,pixels,uv)' : 'vec4 t=texture(sprite,uv)'};
+ vec4 t=${gpu ? 'textureSample(sprite,pixels,uv)' : 'texture(sprite,uv)'};
  if(mode==1 && t.a<0.5){discard;}
- if(mode!=0){${emit}${v4}(t.rgb*tint.rgb,1.);}else{${emit}t*tint;}
+ if(mode!=0){${emit}vec4(t.rgb*tint.rgb,1.);}else{${emit}t*tint;}
  }`
-  return { vertex, fragment }
+  return gpu ? { vertex: wg(vertex), fragment: wg(fragment) } : { vertex, fragment }
 }
 
 export type SpriteImage = HTMLImageElement | { width: number; height: number; data: Uint8Array }
