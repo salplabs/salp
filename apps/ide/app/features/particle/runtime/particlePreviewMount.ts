@@ -7,7 +7,7 @@ import {
   parseParticleDocument,
   type ParticleDocument
 } from '@salpland/particle-renderer/core'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import type {
   AxesHelper,
   GridHelper,
@@ -245,7 +245,6 @@ export function createParticlePreviewMount(bindings: Context) {
       bindings.appliedSourceRevision = sourceRevision
       loadingRuntime = undefined
       if (!bindings.runtimeSession.attach(activeRuntime, generation)) return
-      bindings.scene.add(activeRuntime.renderRoot)
       bindings.syncEmitterGizmo()
       const playbackToRestore = bindings.pendingPlayback ?? restorePlayback
       if (playbackToRestore) {

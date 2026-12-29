@@ -8,7 +8,7 @@ import type {
   ParticleEffectInstanceOptions,
   ParticleFiring,
   ParticleRuntimeOptions
-} from '@salpland/particle-renderer/three'
+} from '@salpland/particle-renderer'
 import type { Matrix4, Object3D } from 'three'
 import {
   SCENARIO_PRESETS,

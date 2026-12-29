@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { DataTexture } from 'three'
 import { EntityRuntime, type EntityDefinition } from './entityRuntime'
-import type { BedrockModelInstance } from '../three/BedrockModelInstance'
+import type { BedrockModelInstance } from '../scene/BedrockModelInstance'
 import type { EntityTextureMaterial } from '../entityTextureMaterial'
 import { Model, type GeometryPass } from '../Model'
 import type { IBoneSchema, IGeoSchema, TVector } from '../Schema/Model'

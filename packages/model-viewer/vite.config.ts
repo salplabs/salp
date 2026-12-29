@@ -8,7 +8,7 @@ export default defineConfig({
       entry: {
         index: resolve(__dirname, 'lib/main.ts'),
         core: resolve(__dirname, 'lib/core/index.ts'),
-        three: resolve(__dirname, 'lib/three/index.ts'),
+        scene: resolve(__dirname, 'lib/scene/index.ts'),
         orbit: resolve(__dirname, 'lib/viewportOrbit.ts'),
         editor: resolve(__dirname, 'lib/editor/index.ts')
       },

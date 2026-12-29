@@ -22,7 +22,7 @@ import {
 } from 'three'
 import { Animator, type BoneRestPose } from './Animations/Animator'
 import { PoseHistory } from './Animations/poseHistory'
-import { loadSharedImage } from './three/imageCache'
+import { loadSharedImage } from './scene/imageCache'
 import type { EntityState } from './Animations/entityState'
 
 import {
@@ -63,7 +63,7 @@ import {
   type BedrockMaterialBinding,
   type BedrockModelHit,
   type GeometryChange
-} from './three/BedrockModelInstance'
+} from './scene/BedrockModelInstance'
 
 /** What Molang's `this` reads for a bone's channels before any clip applies. */
 export type BoneBindPose = {

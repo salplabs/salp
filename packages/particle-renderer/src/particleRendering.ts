@@ -1,8 +1,13 @@
-import type { Box3, Texture } from 'three'
-import { type BillboardMode, BILLBOARD_STRIDE, billboardMode } from '@salpland/pyrosome/billboards'
+import type { Box3 } from 'three'
+import {
+  type SpriteImage,
+  type BillboardMode,
+  BILLBOARD_STRIDE,
+  billboardMode
+} from '@salpland/pyrosome/billboards'
 
 export type RendererBundle = {
-  texture: Texture
+  texture: SpriteImage
   mode: BillboardMode
   data: Float32Array<ArrayBuffer>
   count: number
@@ -18,7 +23,7 @@ export function commitBatch(batch: RendererBundle, count: number) {
 }
 
 export function createRenderer(
-  texture: Texture,
+  texture: SpriteImage,
   capacity: number,
   materialName: string
 ): RendererBundle {
@@ -28,10 +33,6 @@ export function createRenderer(
     data: new Float32Array(capacity * BILLBOARD_STRIDE),
     count: 0
   }
-}
-
-export function disposeRendererBundle(bundle: RendererBundle) {
-  bundle.texture.dispose()
 }
 
 export function expandBillboardBounds(box: Box3, data: ArrayLike<number>, count: number) {

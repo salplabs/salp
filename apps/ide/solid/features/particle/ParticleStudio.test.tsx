@@ -27,14 +27,12 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer/three', async original => {
-  const { Group } = await import('three')
+vi.mock('@salpland/particle-renderer', async original => {
   // The traces behind the Timeline run the real simulator; only the stage is faked.
-  const real = await original<typeof import('@salpland/particle-renderer/three')>()
+  const real = await original<typeof import('@salpland/particle-renderer')>()
   return {
     ...real,
     ParticleRuntime: class {
-      renderRoot = new Group()
       diagnostics = []
       effect = {
         definition: { rateMode: 'steady' },

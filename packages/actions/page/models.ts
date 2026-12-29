@@ -5,7 +5,7 @@ import type {
   ModelViewerCameraView,
   ModelViewerProjection
 } from '@salpland/model-viewer'
-import { Model, ModelSurface } from '@salpland/model-viewer/three'
+import { Model, ModelSurface } from '@salpland/model-viewer/scene'
 import { resolveEntityState, type EntityState } from '@salpland/model-viewer/core'
 import type { CiModelLook } from '@salpland/protocol'
 import type { Files } from './files'

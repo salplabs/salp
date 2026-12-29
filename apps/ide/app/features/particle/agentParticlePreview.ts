@@ -1,8 +1,11 @@
-import { DataTexture, Group, Matrix4, RGBAFormat, UnsignedByteType } from 'three'
+import { Matrix4 } from 'three'
 import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
-import { ParticleDrawList } from '@salpland/particle-renderer/three'
 import { VisualPreviewError } from '~/workbench/agent/visualToolkit'
-import { ParticleRuntime, expandBillboardBounds } from '@salpland/particle-renderer/three'
+import {
+  ParticleDrawList,
+  ParticleRuntime,
+  expandBillboardBounds
+} from '@salpland/particle-renderer'
 import { SeededRandom } from '@salpland/particle-renderer/core'
 import { DEFAULT_PARTICLE_PREVIEW_SETTINGS, readParticleEffect } from '@salpland/editor-particle'
 import type { ParticleRecipeReport, ParticleToolkit } from '~/workbench/agent/visualToolkit'
@@ -89,19 +92,18 @@ function linkedEffects(sources: Input['sources']) {
 
 export async function previewAgentParticle(input: Input) {
   const pixels = input.texture
-  const texture = new DataTexture(
-    pixels ? new Uint8Array(pixels.data) : new Uint8Array([255, 255, 255, 255]),
-    pixels?.width ?? 1,
-    pixels?.height ?? 1,
-    RGBAFormat,
-    UnsignedByteType
-  )
-  texture.needsUpdate = true
-  const blank = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-  blank.needsUpdate = true
+  const blank = { imageData: { data: new Uint8Array([255, 255, 255, 255]), width: 1, height: 1 } }
+  const texture = pixels
+    ? {
+        imageData: {
+          data: new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength),
+          width: pixels.width,
+          height: pixels.height
+        }
+      }
+    : blank
   const find = linkedEffects(input.sources)
   const { world } = createParticleStageRun(DEFAULT_PARTICLE_PREVIEW_SETTINGS).runtime
-  const root = new Group()
   let runtime: ParticleRuntime | undefined
   let surface: BillboardSurface | null = null
   let lost = false
@@ -126,7 +128,6 @@ export async function previewAgentParticle(input: Input) {
           'No explicit texture supplied; using the isolated white fallback rather than resolving project texture aliases.'
       })
     const frames = await renderAgentFrames({
-      root,
       direct: {
         expandBounds(box) {
           for (const effect of runtime!.effects) {
@@ -172,7 +173,6 @@ export async function previewAgentParticle(input: Input) {
       async beforeFrame(time, camera) {
         // Restart each sample: adding a contact-sheet time cannot change another sample.
         runtime?.dispose()
-        runtime?.renderRoot.removeFromParent()
         const random = new SeededRandom(input.seed)
         const number = (value: unknown) => Number(value) || 0
         const between = (low: unknown, high: unknown) =>
@@ -210,7 +210,6 @@ export async function previewAgentParticle(input: Input) {
             resolveParticle: find
           }
         })
-        root.add(runtime.renderRoot)
         runtime.setCamera(camera)
         await runtime.loadEffect({ path: input.path, source }, { retainOnCompletion: true })
         await runtime.seek(time, input.isCurrent)
@@ -232,9 +231,7 @@ export async function previewAgentParticle(input: Input) {
     releaseAll([
       { release: () => list.dispose() },
       { release: () => surface?.dispose() },
-      { release: () => runtime?.dispose() },
-      { release: () => texture.dispose() },
-      { release: () => blank.dispose() }
+      { release: () => runtime?.dispose() }
     ])
   }
 }

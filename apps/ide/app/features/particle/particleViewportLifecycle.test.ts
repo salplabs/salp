@@ -49,11 +49,9 @@ vi.mock('@salpland/model-viewer/orbit', async () => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer/three', async () => {
-  const { Group } = await import('three')
+vi.mock('@salpland/particle-renderer', async () => {
   return {
     ParticleRuntime: class {
-      renderRoot = new Group()
       diagnostics = []
       effect = {
         definition: { rateMode: playback.rateMode },

@@ -10,7 +10,7 @@
 import type { AssetChange } from '@salpland/asset-source'
 import { captureOwnedOperation, type CapturedOperation } from '@salpland/ide-core/workspace'
 import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'

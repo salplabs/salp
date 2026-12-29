@@ -19,7 +19,7 @@ import {
   type PerspectiveCamera,
   type OrthographicCamera
 } from 'three'
-import { AXIS_COLORS, ACTIVE_COLOR, closestLineParameter, handleSize } from './three/resizeHandles'
+import { AXIS_COLORS, ACTIVE_COLOR, closestLineParameter, handleSize } from './scene/resizeHandles'
 
 type Camera = PerspectiveCamera | OrthographicCamera
 type Mode = 'translate' | 'scale' | 'rotate'

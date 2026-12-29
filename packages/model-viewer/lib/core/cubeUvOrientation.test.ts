@@ -2,7 +2,7 @@ import { Euler, MeshBasicMaterial, Vector3 } from 'three'
 import { compiledFaces } from './compiledRecords'
 import { describe, expect, it } from 'vite-plus/test'
 import type { IGeoSchema, IUVObj } from '../Schema/Model'
-import { BedrockModelInstance } from '../three/BedrockModelInstance'
+import { BedrockModelInstance } from '../scene/BedrockModelInstance'
 import { compileBedrockGeometry } from './geometryCompiler'
 import type { BedrockFace, Vec2, Vec3 } from './types'
 

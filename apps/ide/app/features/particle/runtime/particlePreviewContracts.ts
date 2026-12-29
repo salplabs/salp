@@ -2,7 +2,7 @@ import type { ParticleHandleKey, ParticleStageGuides } from '@salpland/editor-pa
 import type {
   ParticlePath,
   ParticleRuntime as ParticleRuntimeType
-} from '@salpland/particle-renderer/three'
+} from '@salpland/particle-renderer'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewResource } from '~/workbench/resources/editorResources'

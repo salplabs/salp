@@ -1,7 +1,7 @@
 import { mapConcurrent, SerialQueue } from '@salpland/task-queue'
 import type { AssetChange } from '@salpland/asset-source'
 import type { Camera } from 'three'
-import { Group, Vector3 } from 'three'
+import { Vector3 } from 'three'
 import { visitEventRecords } from './config'
 import { ParticleEffectInstance } from './emitter'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
@@ -104,7 +104,6 @@ const maxLiveChildren = 256
 type RegisteredDocument = { document: ParticleDocument; editedAt: number; edited: boolean }
 
 export class ParticleRuntime {
-  readonly renderRoot = new Group()
   /** Runtime-level problems, such as a source or event effect that failed to resolve. */
   private readonly runtimeDiagnostics: ParticleDiagnostic[] = []
 
@@ -239,14 +238,10 @@ export class ParticleRuntime {
           void this.handleEffectEvent(event)
         },
         onSoundEvent: event => this.options.onSoundEvent?.(event)
-      },
-      this.renderRoot
+      }
     )
     this.effects.add(instance)
     this.trackInstance(instance, document)
-    const attachment = options.attachment?.transform
-    if (attachment) attachment.add(instance.node)
-    this.renderRoot.add(instance.renderNode)
     // Effects can be attached after the viewer camera was configured. Seed the
     // instance with that camera before play() creates its first particles so
     // camera-facing modes do not render one frame in the fallback orientation.
@@ -297,7 +292,6 @@ export class ParticleRuntime {
     while (this.accumulator >= fixedStep && steps < maxSubSteps) {
       const intermediate = steps + 1 < maxSubSteps && this.accumulator - fixedStep >= fixedStep
       this.liveStep++
-      this.renderRoot.updateWorldMatrix(true, false)
       for (const effect of this.effects) {
         if (effect.clock) {
           hasClockedEffects = true
@@ -369,7 +363,6 @@ export class ParticleRuntime {
       this.liveStep++
       const stepStart = state.simulatedTime
       const stepEnd = stepStart + fixedStep
-      this.renderRoot.updateWorldMatrix(true, false)
       for (const effect of [...this.effects]) {
         if (
           effect.clock !== clock ||
@@ -507,12 +500,10 @@ export class ParticleRuntime {
   }
 
   private updateFacingRotation(camera: Camera, updateBatch = true) {
-    this.renderRoot.updateWorldMatrix(true, false)
     for (const effect of this.effects) effect.updateFacingRotation(camera, updateBatch)
   }
 
   private updateClockedFacingRotation(camera: Camera) {
-    this.renderRoot.updateWorldMatrix(true, false)
     for (const effect of this.effects) {
       if (effect.clock) effect.updateFacingRotation(camera)
     }
@@ -1076,14 +1067,12 @@ export class ParticleRuntime {
     this.textureGeneration++
     this.textureSources.clear()
     this.particleReferenceCache.clear()
-    this.renderRoot.clear()
   }
 
   dispose() {
     if (this.disposed) return
     this.disposed = true
     this.clearEffects()
-    this.renderRoot.clear()
   }
 
   private registerDocument(document: ParticleDocument, edited = false) {

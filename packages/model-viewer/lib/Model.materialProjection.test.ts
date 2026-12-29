@@ -1,7 +1,7 @@
 import { DataTexture, MeshBasicMaterial } from 'three'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Model } from './Model'
-import { BedrockModelInstance } from './three/BedrockModelInstance'
+import { BedrockModelInstance } from './scene/BedrockModelInstance'
 import type { IGeoSchema } from './Schema/Model'
 
 class PreviewModel extends Model {

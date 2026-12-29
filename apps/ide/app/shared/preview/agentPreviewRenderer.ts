@@ -1,5 +1,5 @@
 import { Box3, OrthographicCamera, Vector3, type Object3D } from 'three'
-import { openEntityCapture, RigidMesh } from '@salpland/model-viewer/three'
+import { openEntityCapture, RigidMesh } from '@salpland/model-viewer/scene'
 import {
   VisualPreviewError,
   type PreviewFrame,
@@ -16,24 +16,32 @@ const directions: Record<PreviewView, [number, number, number]> = {
 }
 
 /** Each request owns its renderer/camera; no animation loop, controls, audio or editor state. */
-export async function renderAgentFrames(input: {
-  root: Object3D
-  /** Optional direct renderer for streams without scene meshes. */
-  direct?: {
-    expandBounds(box: Box3): void
-    draw(camera: OrthographicCamera, size: number): Promise<HTMLCanvasElement>
+export async function renderAgentFrames(
+  input: (
+    | {
+        root: Object3D
+        direct?: never
+      }
+    | {
+        root?: never
+        direct: {
+          expandBounds(box: Box3): void
+          draw(camera: OrthographicCamera, size: number): Promise<HTMLCanvasElement>
+        }
+      }
+  ) & {
+    frames: readonly { label: string; time: number; view: PreviewView }[]
+    beforeFrame(time: number, camera: OrthographicCamera): void | Promise<void>
+    afterCamera?(camera: OrthographicCamera): void
+    isCurrent(): boolean
+    /** Leave the background transparent, for thumbnails over UI surfaces. */
+    transparent?: boolean
+    /** A camera direction to use instead of each frame's view. */
+    direction?: [number, number, number]
+    /** Square frame size in pixels. Defaults to 256. */
+    size?: number
   }
-  frames: readonly { label: string; time: number; view: PreviewView }[]
-  beforeFrame(time: number, camera: OrthographicCamera): void | Promise<void>
-  afterCamera?(camera: OrthographicCamera): void
-  isCurrent(): boolean
-  /** Leave the background transparent, for thumbnails over UI surfaces. */
-  transparent?: boolean
-  /** A camera direction to use instead of each frame's view. */
-  direction?: [number, number, number]
-  /** Square frame size in pixels. Defaults to 256. */
-  size?: number
-}): Promise<PreviewFrame[]> {
+): Promise<PreviewFrame[]> {
   const size = input.size ?? 256
   let renderer: Awaited<ReturnType<typeof openEntityCapture>> | undefined
   try {
@@ -46,7 +54,7 @@ export async function renderAgentFrames(input: {
     if (typeof document === 'undefined')
       throw new VisualPreviewError(
         'PREVIEW_UNAVAILABLE',
-        'WebGL preview rendering is unavailable in this environment.'
+        'GPU preview rendering is unavailable in this environment.'
       )
     if (!input.direct) {
       try {
@@ -65,22 +73,31 @@ export async function renderAgentFrames(input: {
     if (!context)
       throw new VisualPreviewError('PREVIEW_UNAVAILABLE', 'Canvas preview capture is unavailable.')
     const frames: PreviewFrame[] = []
+    const box = new Box3()
+    const center = new Vector3()
+    const scratch = new Vector3()
+    function expand(object: Object3D) {
+      if (object instanceof RigidMesh) object.expandByVisible(box)
+      else if ((object as { isMesh?: boolean }).isMesh) box.expandByObject(object, true)
+    }
     for (const frame of input.frames) {
       if (!input.isCurrent()) throw new Error('The preview request was retired.')
       await input.beforeFrame(frame.time, camera)
       if (!input.isCurrent()) throw new Error('The preview request was retired.')
-      input.root.updateWorldMatrix(true, true)
-      // Only what is drawn: hidden bone and locator markers would shrink the model.
-      const box = new Box3()
-      input.root.traverseVisible(object => {
-        // A rig hides bones in its shader: measure only the ones drawn.
-        if (object instanceof RigidMesh) object.expandByVisible(box)
-        else if ((object as { isMesh?: boolean }).isMesh) box.expandByObject(object, true)
-      })
-      input.direct?.expandBounds(box)
-      const center = box.isEmpty() ? new Vector3() : box.getCenter(new Vector3())
-      const extent = box.isEmpty() ? 16 : Math.max(1, box.getSize(new Vector3()).length())
-      if (!Number.isFinite(extent) || !center.toArray().every(Number.isFinite))
+      box.makeEmpty()
+      if (input.direct) input.direct.expandBounds(box)
+      else {
+        input.root.updateWorldMatrix(true, true)
+        input.root.traverseVisible(expand)
+      }
+      box.getCenter(center)
+      const extent = box.isEmpty() ? 16 : Math.max(1, box.getSize(scratch).length())
+      if (
+        !Number.isFinite(extent) ||
+        !Number.isFinite(center.x) ||
+        !Number.isFinite(center.y) ||
+        !Number.isFinite(center.z)
+      )
         throw new Error('Preview bounds are not finite.')
       const half = extent * (input.transparent ? 0.5 : 0.6)
       camera.left = camera.bottom = -half
@@ -88,7 +105,7 @@ export async function renderAgentFrames(input: {
       camera.position
         .copy(center)
         .addScaledVector(
-          new Vector3(...(input.direction ?? directions[frame.view])).normalize(),
+          scratch.fromArray(input.direction ?? directions[frame.view]).normalize(),
           extent * 3
         )
       camera.lookAt(center)

@@ -1,67 +1,14 @@
-import {
-  ClampToEdgeWrapping,
-  DataTexture,
-  NearestFilter,
-  NoColorSpace,
-  RGBAFormat,
-  Texture,
-  TextureLoader,
-  UnsignedByteType
-} from 'three'
+import type { SpriteImage } from '@salpland/pyrosome/billboards'
 import type { ParticleTextureStatus, TextureSource } from './types'
-import { number } from './particleEvaluation'
 
-export type TextureLoadResult = {
-  texture: Texture
-  status: ParticleTextureStatus
-}
+export type TextureLoadResult = { texture: SpriteImage; status: ParticleTextureStatus }
 
-function fallbackTexture(): Texture {
-  // A checkerboard is intentionally obvious in the editor so confirmed
-  // missing texture data cannot be mistaken for a valid texture.
-  const texture = new DataTexture(
-    new Uint8Array([255, 0, 255, 255, 24, 24, 24, 255, 24, 24, 24, 255, 255, 0, 255, 255]),
-    2,
-    2,
-    RGBAFormat,
-    UnsignedByteType
-  )
-  texture.flipY = false
-  texture.colorSpace = NoColorSpace
-  texture.wrapS = ClampToEdgeWrapping
-  texture.wrapT = ClampToEdgeWrapping
-  texture.magFilter = NearestFilter
-  texture.minFilter = NearestFilter
-  texture.generateMipmaps = false
-  texture.needsUpdate = true
-  return texture
-}
-
-/**
- * Nearest-filtered pixel art settings for particle billboards (`flipY = false`).
- *
- * The particle shader tints and blends stored color values like Bedrock and
- * writes the result unconverted, so textures must not be decoded to linear.
- */
-export function configureNearestPixelTexture(texture: Texture): Texture {
-  texture.flipY = false
-  texture.colorSpace = NoColorSpace
-  texture.wrapS = ClampToEdgeWrapping
-  texture.wrapT = ClampToEdgeWrapping
-  texture.generateMipmaps = false
-  texture.magFilter = NearestFilter
-  texture.minFilter = NearestFilter
-  texture.needsUpdate = true
-  return texture
-}
-
-function textureDimensions(texture: Texture): { width: number; height: number } | null {
-  const image = texture.image as
-    | { width?: unknown; height?: unknown; naturalWidth?: unknown; naturalHeight?: unknown }
-    | undefined
-  const width = number(image?.width) || number(image?.naturalWidth)
-  const height = number(image?.height) || number(image?.naturalHeight)
-  return width > 0 && height > 0 ? { width, height } : null
+// Pyrosome owns nearest sampling and the GPU lifetime. Borrow immutable
+// decoded pixels by identity so all missing sprites share a single upload.
+const checker = {
+  width: 2,
+  height: 2,
+  data: new Uint8Array([255, 0, 255, 255, 24, 24, 24, 255, 24, 24, 24, 255, 255, 0, 255, 255])
 }
 
 type TextureImageEventTarget = {
@@ -108,14 +55,11 @@ export async function loadTexture(
   sourcePath?: string
 ): Promise<TextureLoadResult> {
   const resolvedPath =
-    source &&
-    typeof source !== 'string' &&
-    !(source instanceof Uint8Array) &&
-    !(source instanceof Texture)
+    source && typeof source !== 'string' && !(source instanceof Uint8Array) && !('image' in source)
       ? source.resolvedPath
       : undefined
   const fallback = () => ({
-    texture: fallbackTexture(),
+    texture: checker,
     status: {
       state: 'fallback',
       reference,
@@ -130,62 +74,62 @@ export async function loadTexture(
     } satisfies ParticleTextureStatus
   })
 
-  if (source instanceof Texture) {
-    try {
-      await waitForTextureImage(source.image)
-    } catch {
+  if (!source) return fallback()
+  let texture: SpriteImage
+  try {
+    if (typeof source !== 'string' && 'image' in source) {
+      texture = source.image as SpriteImage
+      if (!texture) return fallback()
+      await waitForTextureImage(texture)
+    } else if (typeof source !== 'string' && 'imageData' in source && source.imageData) {
+      texture = source.imageData
+    } else {
+      if (typeof Image === 'undefined') return fallback()
+      const asset =
+        typeof source === 'string'
+          ? { url: source }
+          : source instanceof Uint8Array
+            ? { bytes: source }
+            : source
+      if (asset.ready) await asset.ready
+      const bytes = asset.bytes
+      // Blob snapshots ordinary views itself. Shared buffers need a copy.
+      const objectUrl = bytes
+        ? URL.createObjectURL(
+            new Blob(
+              [
+                bytes.buffer instanceof ArrayBuffer
+                  ? (bytes as Uint8Array<ArrayBuffer>)
+                  : bytes.slice()
+              ],
+              { type: asset.mime ?? 'image/png' }
+            )
+          )
+        : undefined
+      try {
+        const url = objectUrl ?? asset.url
+        if (!url) return fallback()
+        const image = new Image()
+        image.crossOrigin = 'anonymous'
+        image.src = url
+        await waitForTextureImage(image)
+        if (image.naturalWidth === 0) return fallback()
+        texture = image
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl)
+      }
+    }
+    const { width, height } = texture
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0)
       return fallback()
-    }
-    const clone = configureNearestPixelTexture(source.clone())
-    const dimensions = textureDimensions(clone)
-    if (!dimensions) return fallback()
-    return {
-      texture: clone,
-      status: { state: 'ready', reference, sourcePath, resolvedPath, ...dimensions }
-    }
-  }
-  if (source instanceof Uint8Array)
-    return loadTexture({ bytes: source, resolvedPath }, reference, sourcePath)
-  if (source && typeof source !== 'string' && source.imageData) {
-    const { data, width, height } = source.imageData
-    if (width <= 0 || height <= 0 || data.length < width * height * 4) return fallback()
-    const texture = configureNearestPixelTexture(
-      new DataTexture(new Uint8Array(data), width, height, RGBAFormat, UnsignedByteType)
+    if (
+      'data' in texture &&
+      (!(texture.data instanceof Uint8Array) || texture.data.length < width * height * 4)
     )
+      return fallback()
     return {
       texture,
       status: { state: 'ready', reference, sourcePath, resolvedPath, width, height }
-    }
-  }
-  if (source && typeof source !== 'string' && source.bytes) {
-    if (typeof Blob === 'undefined' || typeof URL === 'undefined') return fallback()
-    const bytes = new Uint8Array(source.bytes)
-    const url = URL.createObjectURL(
-      new Blob([bytes.buffer as ArrayBuffer], { type: source.mime ?? 'image/png' })
-    )
-    try {
-      return await loadTexture({ url, resolvedPath }, reference, sourcePath)
-    } finally {
-      URL.revokeObjectURL(url)
-    }
-  }
-
-  const url = typeof source === 'string' ? source : source?.url
-  if (!url || typeof Image === 'undefined') {
-    return fallback()
-  }
-  try {
-    if (source && typeof source !== 'string' && source.ready) await source.ready
-    const texture = configureNearestPixelTexture(
-      await new Promise<Texture>((resolve, reject) => {
-        new TextureLoader().load(url, resolve, undefined, reject)
-      })
-    )
-    const dimensions = textureDimensions(texture)
-    if (!dimensions) return fallback()
-    return {
-      texture,
-      status: { state: 'ready', reference, sourcePath, resolvedPath, ...dimensions }
     }
   } catch {
     return fallback()

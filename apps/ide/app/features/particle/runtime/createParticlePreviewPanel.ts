@@ -6,7 +6,7 @@ import { createSignal, createMemo, createStore, onCleanup } from '@solidjs/signa
 import type { AssetChange } from '@salpland/asset-source'
 import { createParticleSeekController, inferParticleDuration } from '@salpland/editor-particle'
 import { parseParticleDocument, type ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleEffectInstance, TextureSource } from '@salpland/particle-renderer/three'
+import type { ParticleEffectInstance, TextureSource } from '@salpland/particle-renderer'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
@@ -113,17 +113,11 @@ export function createParticlePreviewPanel(
     return null
   }
 
-  /** Effects this panel hid; others may hide themselves while they load. */
-  const muted = new WeakSet<ParticleEffectInstance>()
   function applyVisibility() {
-    if (!props.isShown) return
-    for (const effect of runtime()?.effects ?? []) {
-      if (props.isShown(effect.path ?? props.path) === false) {
-        if (!effect.renderNode.visible) continue
-        effect.renderNode.visible = false
-        muted.add(effect)
-      } else if (muted.delete(effect)) effect.renderNode.visible = true
-    }
+    const active = runtime()
+    if (!active || !props.isShown) return
+    for (const effect of active.effects)
+      effect.hidden = props.isShown(effect.path ?? props.path) === false
   }
 
   const picking = createParticlePicking({
@@ -209,8 +203,6 @@ export function createParticlePreviewPanel(
     rafId = 0
     assetChangeUnsubscribe?.()
     assetChangeUnsubscribe = undefined
-    const active = runtime()
-    if (active && scene) scene.remove(active.renderRoot)
     runtimeSession.reset()
     if (releaseViewport) {
       disposeParticleGuides(emitterGizmo)

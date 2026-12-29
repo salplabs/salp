@@ -1,6 +1,6 @@
 import type { MolangEnvironment, MolangValue } from '@salpland/molang'
 import type { AssetChange, AssetSource } from '@salpland/asset-source'
-import type { Object3D, Quaternion, Texture, Vector2, Vector3, Vector4 } from 'three'
+import type { Object3D, Quaternion, Vector2, Vector3, Vector4 } from 'three'
 
 // Raw coordinates use Bedrock model/world space: +X east, +Y up, +Z south.
 // Three.js render values use the same 16-model-units-per-block scale as models.
@@ -12,7 +12,7 @@ export type Vec4 = [number, number, number, number]
 export type TextureSource =
   | string
   | Uint8Array
-  | Texture
+  | { image: unknown }
   | {
       url?: string
       bytes?: Uint8Array
@@ -270,8 +270,9 @@ export type ParticleAttachmentOptions = {
 export type ParticleEffectInstanceOptions = ParticleAttachmentOptions
 
 export type ParticleEffectInstance = {
-  readonly node: Object3D
-  readonly renderNode: Object3D
+  hidden: boolean
+  readonly visible: boolean
+  readonly billboardBatch: import('./particleRendering').RendererBundle | null
   readonly path?: string
   readonly clock?: ParticleClock
   readonly clockStart?: number

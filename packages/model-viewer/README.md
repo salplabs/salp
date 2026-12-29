@@ -10,7 +10,7 @@ Compiles Minecraft Bedrock geometry and animation data for rendering and editing
 pnpm build
 ```
 
-Produces separate `core`, `three`, and `editor` ES modules.
+Produces separate `core`, `scene`, and `editor` ES modules.
 
 ## API
 
@@ -21,7 +21,7 @@ Produces separate `core`, `three`, and `editor` ES modules.
   Compiled geometry uses Bedrock model space
   (+X east, +Y up, +Z south, 16 units per block) and top-left-origin logical
   texel UVs.
-- `@salpland/model-viewer/three` — `BedrockModelInstance`, material-bucketed
+- `@salpland/model-viewer/scene` — `BedrockModelInstance`, material-bucketed
   meshes posed through `RigPose` (one bone per vertex and one visibility byte per bone), picking metadata, and `updateGeometry` dirty hints. It accepts
   either raw geometry or a structured-cloned `CompiledBedrockGeometry` directly.
 - `@salpland/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
@@ -36,7 +36,7 @@ policy remain host responsibilities.
 
 ```ts
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
-import { BedrockModelInstance } from '@salpland/model-viewer/three'
+import { BedrockModelInstance } from '@salpland/model-viewer/scene'
 
 const compiled = compileBedrockGeometry(geometry)
 const instance = new BedrockModelInstance(compiled, resolveMaterial)

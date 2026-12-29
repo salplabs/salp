@@ -2,7 +2,7 @@ import {
   ParticleRuntime,
   ParticleDrawList,
   expandBillboardBounds
-} from '@salpland/particle-renderer/three'
+} from '@salpland/particle-renderer'
 import type { CiParticleLook } from '@salpland/protocol'
 import { Box3, PerspectiveCamera, Matrix4, Sphere, Vector3 } from 'three'
 import { orbit } from '@salpland/pyrosome/orbit'

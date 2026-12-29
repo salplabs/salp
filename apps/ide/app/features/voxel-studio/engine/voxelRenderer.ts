@@ -1,5 +1,5 @@
 import { openWorld, type BlockShape, type BlockBatch } from '@salpland/pyrosome/world'
-import { GuideList } from '@salpland/model-viewer/three'
+import { GuideList } from '@salpland/model-viewer/scene'
 import type * as Three from 'three'
 import type { VoxelGpuMesh, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'

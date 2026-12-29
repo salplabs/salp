@@ -2,7 +2,7 @@
   "name": "@salpland/model-viewer",
   "version": "0.7.7",
   "private": true,
-  "description": "Renders Minecraft Bedrock geometry to a Three.js scene or canvas",
+  "description": "Bedrock model compilation, editing and Pyrosome rendering",
   "license": "MIT",
   "type": "module",
   "main": "./lib/main.ts",
@@ -15,7 +15,7 @@
   "exports": {
     ".": "./lib/main.ts",
     "./core": "./lib/core/index.ts",
-    "./three": "./lib/three/index.ts",
+    "./scene": "./lib/scene/index.ts",
     "./orbit": "./lib/viewportOrbit.ts",
     "./editor": "./lib/editor/index.ts"
   },

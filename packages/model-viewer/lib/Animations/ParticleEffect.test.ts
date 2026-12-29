@@ -9,7 +9,7 @@ import {
   Vector3
 } from 'three'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import { Model } from '../Model'
 import { ParticleEffect } from './ParticleEffect'
 
@@ -104,13 +104,15 @@ describe('Bedrock particle animation effects', () => {
     effects.tick()
     effects.flushPending()
     expect(runtime.effects).toHaveLength(1)
-    expect(modelRoot.children).toHaveLength(1)
+    expect([...runtime.effects][0]?.attachment?.transform).toBe(modelRoot)
+    expect(modelRoot.children).toHaveLength(0)
 
     ;(animation as { currentTime: number }).currentTime = 1
     effects.tick()
     effects.flushPending()
     expect(runtime.effects).toHaveLength(2)
-    expect(locator.children).toHaveLength(1)
+    expect([...runtime.effects][1]?.attachment?.transform).toBe(locator)
+    expect(locator.children).toHaveLength(0)
 
     effects.dispose()
     expect(runtime.effects).toHaveLength(0)
@@ -186,9 +188,8 @@ describe('Bedrock particle animation effects', () => {
     const runtime = locatorRuntime()
     const scene = new Scene()
     scene.add(model.getGroup())
-    runtime.renderRoot.position.set(3, 7, -2)
-    runtime.renderRoot.rotation.set(0.2, -0.3, 0.1)
-    scene.add(runtime.renderRoot)
+    scene.position.set(3, 7, -2)
+    scene.rotation.set(0.2, -0.3, 0.1)
     const document = {
       path: 'model-height.json',
       source: {
@@ -228,9 +229,7 @@ describe('Bedrock particle animation effects', () => {
     const locatorPosition = locator.getWorldPosition(new Vector3())
     expect(instance!.particles[0]!.worldPosition.toArray()).toEqual(locatorPosition.toArray())
     const batch = instance!.billboardBatch!
-    const renderedPosition = new Vector3()
-      .fromArray(batch.data)
-      .applyMatrix4(instance!.renderNode.matrixWorld)
+    const renderedPosition = new Vector3().fromArray(batch.data)
     expect(renderedPosition.x).toBeCloseTo(locatorPosition.x, 5)
     expect(renderedPosition.y).toBeCloseTo(locatorPosition.y, 5)
     expect(renderedPosition.z).toBeCloseTo(locatorPosition.z, 5)
@@ -310,7 +309,7 @@ describe('Bedrock particle animation effects', () => {
     expect(runtime.effects).toHaveLength(0)
   })
 
-  it('places unbound effects in the runtime render root', () => {
+  it('keeps unbound effects independent of the model', () => {
     const { animation, modelRoot, runtime } = createAnimation()
     const effects = new ParticleEffect(animation as never, {
       '0': { effect: 'world_effect', bind_to_actor: false }
@@ -319,7 +318,8 @@ describe('Bedrock particle animation effects', () => {
     effects.tick()
     effects.flushPending()
     expect(modelRoot.children).toHaveLength(0)
-    expect(runtime.renderRoot.children).toHaveLength(1)
+    expect(runtime.effects.size).toBe(1)
+    expect([...runtime.effects][0]?.attachment?.transform).toBeUndefined()
     effects.dispose()
   })
 
@@ -445,13 +445,13 @@ describe('Bedrock particle animation effects', () => {
     effects.flushPending()
     const instance = [...runtime.effects][0]
     expect(instance!.billboardBatch).toBeNull()
-    expect(instance!.renderNode.visible).toBe(false)
+    expect(instance!.visible).toBe(false)
 
     const texture = whitePixel()
     resolveTexture(texture)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(instance!.billboardBatch).not.toBeNull()
-    expect(instance!.renderNode.visible).toBe(true)
+    expect(instance!.visible).toBe(true)
     expect(instance!.billboardBatch!.count).toBe(1)
 
     effects.dispose()

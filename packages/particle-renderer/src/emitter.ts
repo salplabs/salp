@@ -1,5 +1,5 @@
 import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
-import { type Camera, Group, Matrix4, Object3D, Quaternion, Texture, Vector3 } from 'three'
+import { type Camera, Matrix4, Quaternion, Vector3 } from 'three'
 import {
   Molang,
   molangRandomBuiltins,
@@ -51,13 +51,7 @@ import {
   isSpawnConstantExpression
 } from './particleEvaluation'
 import { type ResolvedColor, resolveParticleColor, writeParticleColor } from './particleColors'
-import {
-  type RendererBundle,
-  commitBatch,
-  growBatch,
-  createRenderer,
-  disposeRendererBundle
-} from './particleRendering'
+import { type RendererBundle, commitBatch, growBatch, createRenderer } from './particleRendering'
 import { profileNow, spawnParticles } from './emitter/spawn'
 import { ParticleRenderOrder } from './particleRenderOrder'
 import {
@@ -151,9 +145,11 @@ function resolveTimeline(timeline: Record<string, unknown>): TimelineEntry[] {
 }
 
 export class ParticleEffectInstance {
-  readonly node = new Group()
-  /** Render batch root. `node` remains the attachment anchor for callers. */
-  readonly renderNode = new Group()
+  /** Host visibility survives reloads, independently of sprite readiness. */
+  hidden = false
+  get visible() {
+    return !this.hidden && this.renderer !== null
+  }
   readonly diagnostics: ParticleDiagnostic[] = []
   readonly path?: string
   readonly clock?: ParticleClock
@@ -169,7 +165,6 @@ export class ParticleEffectInstance {
   private readonly uvRandom = new SeededRandom()
   private expressionRandom: SeededRandom
   private readonly seed: number
-  private readonly renderRoot: Object3D
   readonly attachment?: ParticleAttachment
   private readonly eventStack: {
     definition: unknown
@@ -334,9 +329,6 @@ export class ParticleEffectInstance {
    * clone the particle variable tree for every scalar expression. */
   private activeParticle: ParticleState | null = null
   private variableEpoch = 0
-  private readonly rootInverse = new Matrix4()
-  private readonly rootQuaternion = new Quaternion()
-  private readonly inverseRootQuaternion = new Quaternion()
   readonly cameraQuaternion = new Quaternion()
   /** World position of `camera`, read once per step rather than per particle. */
   readonly cameraPosition = new Vector3()
@@ -705,8 +697,7 @@ export class ParticleEffectInstance {
   constructor(
     document: ParticleDocument | Record<string, unknown>,
     options: ParticleAttachmentOptions = {},
-    runtimeOptions: ParticleRuntimeOptions = {},
-    renderRoot?: Object3D
+    runtimeOptions: ParticleRuntimeOptions = {}
   ) {
     this.path =
       options.path ??
@@ -780,11 +771,9 @@ export class ParticleEffectInstance {
     })
     this.preEffectExpression = options.preEffectExpression
     this.rebuildConfigState()
-    this.renderRoot = renderRoot ?? new Group()
     // An attached instance may be rendered before its caller gets a chance to
     // start it. Keep the anchor hidden until a completed texture handoff makes
     // the render batch visible.
-    this.renderNode.visible = false
     this.attachment = options.attachment
     this.eventHandler = runtimeOptions.onEffectEvent
     this.soundHandler = runtimeOptions.onSoundEvent
@@ -882,12 +871,10 @@ export class ParticleEffectInstance {
       if (!hasRenderer) {
         // Keep the simulation alive while the source is being resolved, but do
         // not create a fallback render batch that could leak into a frame.
-        this.renderNode.visible = false
         this.disposeRenderer()
       } else {
         // A current texture is a safe visual handoff while a replacement source
         // is loading. The new texture is committed atomically below.
-        this.renderNode.visible = true
         if (reuseRenderer) commitBatch(this.renderer!, 0)
       }
       this.emitterVariables = cloneVariables(this.baseVariables)
@@ -959,7 +946,6 @@ export class ParticleEffectInstance {
       generation !== this.playGeneration ||
       textureGeneration !== this.textureGeneration
     ) {
-      if (loaded.texture !== this.renderer?.texture) loaded.texture.dispose()
       return
     }
     this.commitLoadedTexture(loaded)
@@ -1101,12 +1087,10 @@ export class ParticleEffectInstance {
       sourcePath: this.path
     }
     if (!hasRenderer) {
-      this.renderNode.visible = false
       this.disposeRenderer()
     }
     const loaded = await this.loadTextureSource(source)
     if (this.disposed || generation !== this.textureGeneration) {
-      if (loaded.texture !== this.renderer?.texture) loaded.texture.dispose()
       return
     }
     this.commitLoadedTexture(loaded)
@@ -1535,13 +1519,10 @@ export class ParticleEffectInstance {
     for (const release of this.pendingTextureReleases) release()
     this.pendingTextureReleases.clear()
     this.disposeRenderer()
-    this.node.parent?.remove(this.node)
-    this.renderNode.parent?.remove(this.renderNode)
   }
 
   /** Commit a completed texture only after the replacement batch is prepared. */
   private commitLoadedTexture(loaded: TextureLoadResult) {
-    const previous = this.renderer
     const next = createRenderer(loaded.texture, this.arena.capacity, this.config.material)
 
     // Populate the new stream before swapping it into the draw list.
@@ -1549,8 +1530,6 @@ export class ParticleEffectInstance {
     this.renderer = next
     this.textureStatusValue = loaded.status
     this.recordTextureStatus(loaded.status)
-    this.renderNode.visible = true
-    if (previous) disposeRendererBundle(previous)
   }
 
   private prepareTextureRenderData(bundle: RendererBundle) {
@@ -1561,7 +1540,7 @@ export class ParticleEffectInstance {
         (rawX || rawY) &&
         (this.config.textureUvEnabled || this.config.textureMode === 'animated')
       ) {
-        const image = bundle.texture.image as { width?: unknown; height?: unknown } | undefined
+        const image = bundle.texture
         const width = Math.max(1, number(image?.width, 1))
         const height = Math.max(1, number(image?.height, 1))
         const rect = this.uvRect
@@ -1595,15 +1574,15 @@ export class ParticleEffectInstance {
     this.updateRenderBatch(bundle)
   }
 
-  private trackTextureSource(source: TextureSource | null | undefined): () => void {
+  private trackTextureSource(source: TextureSource | null | undefined): (() => void) | undefined {
     if (
       !source ||
       typeof source === 'string' ||
       source instanceof Uint8Array ||
-      source instanceof Texture ||
+      'image' in source ||
       !source.release
     ) {
-      return () => undefined
+      return undefined
     }
     let released = false
     const release = () => {
@@ -1631,13 +1610,11 @@ export class ParticleEffectInstance {
     try {
       return await loadTexture(resolvedSource, this.config.texture, this.path)
     } finally {
-      releaseSource()
+      releaseSource?.()
     }
   }
 
   private disposeRenderer() {
-    const renderer = this.renderer
-    if (renderer) disposeRendererBundle(renderer)
     this.renderer = null
   }
 
@@ -2316,9 +2293,8 @@ export class ParticleEffectInstance {
   }
 
   private writeRenderBatch(bundle: RendererBundle | null, reuseUv: boolean) {
-    const texture = bundle?.texture ?? this.renderer?.texture
-    if (!texture && !this.pendingUvUpload) return
-    const image = texture?.image as { width?: unknown; height?: unknown } | undefined
+    const image = bundle?.texture ?? this.renderer?.texture
+    if (!image && !this.pendingUvUpload) return
     const imageWidth = Math.max(1, number(image?.width, 1))
     const imageHeight = Math.max(1, number(image?.height, 1))
     const fullTexture =
@@ -2335,11 +2311,7 @@ export class ParticleEffectInstance {
         )
       return
     }
-    // Texture commits and initial effect playback can happen between scene
-    // graph updates. The instance transform below is expressed in renderRoot
-    // space, so use the root's current world transform rather than relying on
-    // the host having refreshed it in the same tick.
-    this.renderRoot.updateWorldMatrix(true, false)
+    // The shader consumes world coordinates directly, including locator poses.
     let renderParticles: readonly ParticleState[] = this.arena.activeParticles
     if (this.requiresTransparencySort) {
       const cameraPosition = this.camera?.getWorldPosition(this.tempCameraPosition)
@@ -2352,9 +2324,6 @@ export class ParticleEffectInstance {
         )
       }
     }
-    this.rootInverse.copy(this.renderRoot.matrixWorld).invert()
-    this.renderRoot.getWorldQuaternion(this.rootQuaternion)
-    this.inverseRootQuaternion.copy(this.rootQuaternion).invert()
     if (renderParticles.length * BILLBOARD_STRIDE > bundle.data.length)
       growBatch(bundle, this.arena.capacity)
     const stream = bundle.data
@@ -2380,44 +2349,6 @@ export class ParticleEffectInstance {
     }
     const uv = this.constantUvRect
     const uvConstantPerParticle = this.uvConstantPerParticle || reuseUv
-    const r = this.rootInverse.elements
-    const r0 = r[0]!,
-      r1 = r[1]!,
-      r2 = r[2]!,
-      r3 = r[3]!,
-      r4 = r[4]!,
-      r5 = r[5]!,
-      r6 = r[6]!,
-      r7 = r[7]!,
-      r8 = r[8]!,
-      r9 = r[9]!,
-      r10 = r[10]!,
-      r11 = r[11]!,
-      r12 = r[12]!,
-      r13 = r[13]!,
-      r14 = r[14]!,
-      r15 = r[15]!
-    const identityRoot =
-      r0 === 1 &&
-      r1 === 0 &&
-      r2 === 0 &&
-      r3 === 0 &&
-      r4 === 0 &&
-      r5 === 1 &&
-      r6 === 0 &&
-      r7 === 0 &&
-      r8 === 0 &&
-      r9 === 0 &&
-      r10 === 1 &&
-      r11 === 0 &&
-      r12 === 0 &&
-      r13 === 0 &&
-      r14 === 0 &&
-      r15 === 1
-    const iqx = this.inverseRootQuaternion.x
-    const iqy = this.inverseRootQuaternion.y
-    const iqz = this.inverseRootQuaternion.z
-    const iqw = this.inverseRootQuaternion.w
     const count = renderParticles.length
     for (let index = 0; index < count; index++) {
       const particle = renderParticles[index]!
@@ -2426,41 +2357,13 @@ export class ParticleEffectInstance {
       const slot2 = slot * 2
       const slot3 = slot * 3
       const slot4 = slot * 4
-      const wx = worldPositions[slot3]!
-      const wy = worldPositions[slot3 + 1]!
-      const wz = worldPositions[slot3 + 2]!
-      let px: number
-      let py: number
-      let pz: number
-      let qx = worldQuaternions[slot4]!
-      let qy = worldQuaternions[slot4 + 1]!
-      let qz = worldQuaternions[slot4 + 2]!
-      let qw = worldQuaternions[slot4 + 3]!
-      if (identityRoot) {
-        px = wx
-        py = wy
-        pz = wz
-      } else {
-        const invW = 1 / (r3 * wx + r7 * wy + r11 * wz + r15)
-        px = (r0 * wx + r4 * wy + r8 * wz + r12) * invW
-        py = (r1 * wx + r5 * wy + r9 * wz + r13) * invW
-        pz = (r2 * wx + r6 * wy + r10 * wz + r14) * invW
-        const bqx = qx
-        const bqy = qy
-        const bqz = qz
-        const bqw = qw
-        qx = iqx * bqw + iqw * bqx + iqy * bqz - iqz * bqy
-        qy = iqy * bqw + iqw * bqy + iqz * bqx - iqx * bqz
-        qz = iqz * bqw + iqw * bqz + iqx * bqy - iqy * bqx
-        qw = iqw * bqw - iqx * bqx - iqy * bqy - iqz * bqz
-      }
-      stream[offset + 0] = px
-      stream[offset + 1] = py
-      stream[offset + 2] = pz
-      stream[offset + 3] = qx
-      stream[offset + 4] = qy
-      stream[offset + 5] = qz
-      stream[offset + 6] = qw
+      stream[offset + 0] = worldPositions[slot3 + 0]!
+      stream[offset + 1] = worldPositions[slot3 + 1]!
+      stream[offset + 2] = worldPositions[slot3 + 2]!
+      stream[offset + 3] = worldQuaternions[slot4 + 0]!
+      stream[offset + 4] = worldQuaternions[slot4 + 1]!
+      stream[offset + 5] = worldQuaternions[slot4 + 2]!
+      stream[offset + 6] = worldQuaternions[slot4 + 3]!
       stream[offset + 7] = sizes[slot2]!
       stream[offset + 8] = sizes[slot2 + 1]!
       stream[offset + 9] = colors[slot4]!

@@ -1,6 +1,6 @@
 import { Texture } from 'three'
 import { describe, expect, it } from 'vitest'
-import { Model } from '@salpland/model-viewer/three'
+import { Model } from '@salpland/model-viewer/scene'
 import { createAnimationPoseCommands } from './runtime/animationPoseCommands'
 
 class TestModel extends Model {

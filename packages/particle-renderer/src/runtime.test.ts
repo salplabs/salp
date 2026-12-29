@@ -4,7 +4,6 @@ import {
   Box3,
   DataTexture,
   Group,
-  NoColorSpace,
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
@@ -73,7 +72,7 @@ describe('ParticleRuntime', () => {
     const direct = new ParticleRuntime({ maxParticles: 32 })
     try {
       const a = await direct.loadEffect(source)
-      expect(a.renderNode.children).toHaveLength(0)
+      expect(a).not.toHaveProperty('renderNode')
       const batch = a.billboardBatch!
       expect(batch.count).toBe(2)
       expect(batch.data.byteLength).toBe(2 * 68)
@@ -2053,7 +2052,7 @@ describe('ParticleRuntime', () => {
 
     expect(instance.particles).toHaveLength(1)
     const batch = instance.billboardBatch!
-    expect(instance.renderNode.visible).toBe(true)
+    expect(instance.visible).toBe(true)
     expect(batch.count).toBe(1)
     expect(batch.data[14]).toBeCloseTo(0, 5)
     runtime.advance(1 / 12)
@@ -2291,7 +2290,7 @@ describe('ParticleRuntime', () => {
     const childInstance = [...runtime.effects].find(
       effect => effect !== parent && effect.path === child.path
     )
-    expect(childInstance!.renderNode.visible).toBe(true)
+    expect(childInstance!.visible).toBe(true)
     expect(childInstance!.particles).toHaveLength(1)
     expect(childInstance!.billboardBatch!.count).toBe(1)
     runtime.dispose()
@@ -2448,7 +2447,7 @@ describe('ParticleRuntime', () => {
       expect(instance.textureStatus.state).toBe('ready')
       expect(instance.active).toBe(false)
       const batch = instance.billboardBatch!
-      expect((batch.texture.image as { data: Uint8Array }).data[0]).toBe(20)
+      expect((batch.texture as { data: Uint8Array }).data[0]).toBe(20)
     } finally {
       runtime.dispose()
     }
@@ -3070,7 +3069,9 @@ describe('ParticleRuntime', () => {
       const runtime = new ParticleRuntime({ assets: { resolveTexture: () => source } })
       const instance = await runtime.loadEffect(document('colors.json', [], 'textures/particle/a'))
       const batch = instance.billboardBatch!
-      expect(batch.texture.colorSpace).toBe(NoColorSpace)
+      if (source === image) expect(batch.texture).toBe(image.imageData)
+      else if (source === decoded) expect(batch.texture).toBe(decoded.image)
+      else expect(batch.texture).toMatchObject({ width: 2, height: 2 })
       runtime.dispose()
     }
     expect(decoded.colorSpace).toBe(SRGBColorSpace)
@@ -3262,7 +3263,6 @@ describe('ParticleRuntime', () => {
     const runtime = new ParticleRuntime()
     const attachment = new Group()
     attachment.rotation.set(0.2, 0.7, -0.15)
-    runtime.renderRoot.add(attachment)
     const instance = await runtime.loadEffect(
       {
         path: 'billboard.json',
@@ -3496,7 +3496,6 @@ describe('ParticleRuntime', () => {
     const runtime = new ParticleRuntime({ maxSubSteps: 60 })
     const attachment = new Group()
     attachment.position.x = 5
-    runtime.renderRoot.add(attachment)
     const source = {
       particle_effect: {
         description: { basic_render_parameters: {} },
@@ -4524,7 +4523,7 @@ describe('ParticleRuntime', () => {
     await childTextureRequest
     const child = [...runtime.effects].find(effect => effect.path === 'child.json')
     expect(child!.billboardBatch).toBeNull()
-    expect(child!.renderNode.visible).toBe(false)
+    expect(child!.visible).toBe(false)
 
     const texture = new DataTexture(
       new Uint8Array([0, 255, 0, 255]),
@@ -4537,7 +4536,7 @@ describe('ParticleRuntime', () => {
     resolveChildTexture(texture)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(child!.billboardBatch).not.toBeNull()
-    expect(child!.renderNode.visible).toBe(true)
+    expect(child!.visible).toBe(true)
     expect(child!.billboardBatch!.count).toBe(1)
     runtime.dispose()
   })
@@ -4652,7 +4651,7 @@ describe('ParticleRuntime', () => {
     expect(missing.textureStatus.missing).toBe(true)
     expect(missing.diagnostics.some(entry => entry.code === 'texture-missing')).toBe(true)
     expect(missing.billboardBatch).not.toBeNull()
-    expect(missing.renderNode.visible).toBe(true)
+    expect(missing.visible).toBe(true)
     missingRuntime.dispose()
 
     const samples: Array<Record<string, unknown>> = []
@@ -4844,11 +4843,12 @@ describe('ParticleRuntime', () => {
         queueMicrotask(() => listeners.get('load')?.call(image))
       }
     }
-    vi.stubGlobal('Image', class Image {})
-    vi.stubGlobal('document', { createElementNS: () => image })
+    vi.stubGlobal('Image', function Image() {
+      return image
+    })
   }
 
-  it('waits for a browser TextureLoader URL before replacing the fallback texture', async () => {
+  it('waits for a browser image URL before replacing the fallback texture', async () => {
     stubBrowserImage()
     const release = vi.fn()
     try {
@@ -4909,7 +4909,7 @@ describe('ParticleRuntime', () => {
     const instance = attachStoppedAtlas(runtime, 'texture-gate.json')
     const pendingPlay = instance.play()
     expect(instance.billboardBatch).toBeNull()
-    expect(instance.renderNode.visible).toBe(false)
+    expect(instance.visible).toBe(false)
 
     const texture = new DataTexture(
       new Uint8Array([255, 255, 255, 255]),
@@ -4934,7 +4934,7 @@ describe('ParticleRuntime', () => {
     expect(resolveTexture).toHaveBeenCalledOnce()
     expect(instance.textureStatus.state).toBe('fallback')
     expect(instance.billboardBatch).not.toBeNull()
-    expect(instance.renderNode.visible).toBe(true)
+    expect(instance.visible).toBe(true)
     runtime.dispose()
   })
 
@@ -4958,7 +4958,7 @@ describe('ParticleRuntime', () => {
 
     const play = instance.play()
     expect(instance.billboardBatch).toBeNull()
-    expect(instance.renderNode.visible).toBe(false)
+    expect(instance.visible).toBe(false)
     await Promise.resolve()
     image.width = 1
     image.height = 1
@@ -4967,7 +4967,7 @@ describe('ParticleRuntime', () => {
     await play
     expect(instance.textureStatus.state).toBe('ready')
     expect(instance.billboardBatch).not.toBeNull()
-    expect(instance.renderNode.visible).toBe(true)
+    expect(instance.visible).toBe(true)
     runtime.dispose()
   })
 
@@ -4984,7 +4984,7 @@ describe('ParticleRuntime', () => {
     expect(instance.textureStatus.state).toBe('fallback')
     expect(instance.diagnostics.some(entry => entry.code === 'texture-decode-failed')).toBe(true)
     expect(instance.billboardBatch).not.toBeNull()
-    expect(instance.renderNode.visible).toBe(true)
+    expect(instance.visible).toBe(true)
     runtime.dispose()
   })
 
@@ -5007,7 +5007,7 @@ describe('ParticleRuntime', () => {
       const instance = attachStoppedAtlas(runtime, 'decode-gate.json')
       const pendingPlay = instance.play()
       expect(instance.billboardBatch).toBeNull()
-      expect(instance.renderNode.visible).toBe(false)
+      expect(instance.visible).toBe(false)
       resolveReady()
       await pendingPlay
       expect(instance.billboardBatch!.count).toBeGreaterThan(0)
@@ -5053,7 +5053,7 @@ describe('ParticleRuntime', () => {
     })
     const batch = instance.billboardBatch!
     const stableTexture = batch.texture
-    const stableSource = (stableTexture as Texture).source
+    instance.hidden = true
     const reload = instance.updateTexture()
     const replacement = new DataTexture(
       new Uint8Array([0, 255, 0, 255]),
@@ -5066,10 +5066,14 @@ describe('ParticleRuntime', () => {
     resolveNext(replacement)
     await reload
     const nextBatch = instance.billboardBatch!
-    const nextTexture = nextBatch.texture as Texture
+    const nextTexture = nextBatch.texture
     expect(nextBatch).not.toBe(batch)
     expect(nextTexture).not.toBe(stableTexture)
-    expect((batch.texture as Texture).source).toBe(stableSource)
+    expect(batch.texture).toBe(stableTexture)
+    expect(nextTexture).toBe(replacement.image)
+    expect(instance.visible).toBe(false)
+    instance.hidden = false
+    expect(instance.visible).toBe(true)
     runtime.dispose()
   })
 
@@ -5114,7 +5118,7 @@ describe('ParticleRuntime', () => {
       content: source(2)
     })
     await reload
-    expect(instance.renderNode.visible).toBe(true)
+    expect(instance.visible).toBe(true)
     expect(instance.billboardBatch).not.toBeNull()
     expect(instance.billboardBatch).toBe(batch)
     expect(instance.billboardBatch!.count).toBe(2)
@@ -5255,7 +5259,7 @@ describe('ParticleRuntime', () => {
       }
     })
     const batch = instance.billboardBatch!
-    const stableTexture = batch.texture as Texture
+    const stableTexture = batch.texture
 
     const oldRefresh = instance.updateTexture()
     const newRefresh = instance.updateTexture()
@@ -5312,7 +5316,6 @@ describe('ParticleRuntime', () => {
     )
 
     const attachment = new Group()
-    runtime.renderRoot.add(attachment)
     const inherited = await runtime.loadEffect(
       {
         path: 'inherited.json',

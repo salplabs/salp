@@ -4,7 +4,7 @@
  * come as pixels, so no preview fetches a file of its own.
  */
 import { DataTexture, RGBAFormat, UnsignedByteType } from 'three'
-import { Model } from '@salpland/model-viewer/three'
+import { Model } from '@salpland/model-viewer/scene'
 import type { IGeoSchema } from '@salpland/model-viewer/core'
 
 /** The texture key the main texture draws under. */

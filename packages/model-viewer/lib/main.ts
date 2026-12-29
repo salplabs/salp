@@ -1,6 +1,6 @@
-import { openEntityCapture } from './three/entityCapture'
-import { EditorMarkers } from './three/editorMarkers'
-import { CAMERA_VIEW_DIRECTIONS } from './three/directions'
+import { openEntityCapture } from './scene/entityCapture'
+import { EditorMarkers } from './scene/editorMarkers'
+import { CAMERA_VIEW_DIRECTIONS } from './scene/directions'
 import {
   Box3,
   BoxHelper,
@@ -40,16 +40,16 @@ import type { EntityTextureTintLayers } from './entityTextureMaterial'
 import type { IGeoSchema } from './Schema/Model'
 import type { ISingleAnimation } from './Schema/Animation'
 import type { EntityState } from './Animations/entityState'
-import type { GeometryChange } from './three'
+import type { GeometryChange } from './scene'
 import type { Mat4 } from './core/types'
 import type { ClipScenario, EntityScenario } from './Animations/entityRuntime'
-import { ViewportRenderer } from './three/viewportRenderer'
-import { closestLineParameter, ResizeHandles, type ResizeHandle } from './three/resizeHandles'
+import { ViewportRenderer } from './scene/viewportRenderer'
+import { closestLineParameter, ResizeHandles, type ResizeHandle } from './scene/resizeHandles'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   type ParticleDocument
 } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { AnimationEventCallbacks } from './Animations/Animator'
 
 export type { EntityTextureTintLayers } from './entityTextureMaterial'
@@ -1609,11 +1609,8 @@ export class ModelEditorViewport {
     }
     const animator = this.model.animator
     if (runtime) {
-      const previous = this.layerRuntime(layer)
-      if (previous && previous !== runtime) previous.renderRoot.parent?.remove(previous.renderRoot)
       if (layer === 'editor') animator.setupParticleRuntime(runtime)
       else animator.setupEntityParticleRuntime(runtime)
-      if (runtime.renderRoot.parent !== this.scene) this.scene.add(runtime.renderRoot)
     }
     if (player) {
       if (layer === 'editor') animator.setSoundPlayer(player)
@@ -1637,14 +1634,10 @@ export class ModelEditorViewport {
     const runtime = this.layerRuntime(layer)
     try {
       if (runtime && runtime === expected.runtime) {
-        try {
-          cleared.runtime =
-            layer === 'editor'
-              ? animator.clearParticleRuntime(runtime)
-              : animator.clearEntityParticleRuntime(runtime)
-        } finally {
-          runtime.renderRoot.parent?.remove(runtime.renderRoot)
-        }
+        cleared.runtime =
+          layer === 'editor'
+            ? animator.clearParticleRuntime(runtime)
+            : animator.clearEntityParticleRuntime(runtime)
       }
     } finally {
       if (expected.player)

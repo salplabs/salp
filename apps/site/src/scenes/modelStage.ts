@@ -3,7 +3,7 @@
  * page says where each one stands and how finished it is; this draws that moment.
  */
 import { Color, Group, MathUtils, Matrix4, type Object3D, PerspectiveCamera, Vector3 } from 'three'
-import { Model, EntityDrawList, RigidMesh } from '@salpland/model-viewer/three'
+import { Model, EntityDrawList, RigidMesh } from '@salpland/model-viewer/scene'
 import { openEntity, type EntityDraw } from '@salpland/pyrosome/entity'
 import {
   BILLBOARD_STRIDE,

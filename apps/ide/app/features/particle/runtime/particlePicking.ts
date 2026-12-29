@@ -1,6 +1,6 @@
 import { createSignal, type Accessor } from '@solidjs/signals'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
-import type { ParticleEffectInstance, ParticlePath } from '@salpland/particle-renderer/three'
+import type { ParticleEffectInstance, ParticlePath } from '@salpland/particle-renderer'
 import type { Line, Vector3 } from 'three'
 import type { ThreeModule } from './particlePreviewContracts'
 

@@ -1,6 +1,6 @@
 import type { IParticleEffect } from '../Schema/Animation'
 import { AnimationEffect } from './AnimationEffect'
-import type { ParticleClock, ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleClock, ParticleRuntime } from '@salpland/particle-renderer'
 
 type PendingParticleEntry = {
   entry: IParticleEffect

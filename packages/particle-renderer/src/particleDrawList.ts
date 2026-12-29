@@ -1,6 +1,6 @@
 import type { RendererBundle as Batch } from './particleRendering'
 import type { ParticleRuntime } from './runtime'
-import type { BillboardDraw, BillboardSurface, SpriteImage } from '@salpland/pyrosome/billboards'
+import type { BillboardDraw, BillboardSurface } from '@salpland/pyrosome/billboards'
 import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 
 type Draw = { source: Batch; draw: BillboardDraw }
@@ -29,7 +29,7 @@ export class ParticleDrawList {
     let changed = false
     for (const effect of runtime.effects) {
       const source = effect.billboardBatch
-      if (!source || !effect.renderNode.visible) continue
+      if (!source || effect.hidden) continue
       if (entries[count]?.source !== source) {
         changed = true
         let index = count + 1
@@ -40,7 +40,7 @@ export class ParticleDrawList {
           entries[count] = moved
         } else {
           const pass = renderer.batch(
-            source.texture.image as SpriteImage,
+            source.texture,
             source.data.length / BILLBOARD_STRIDE,
             source.mode
           )

@@ -1,5 +1,5 @@
 /** Particle effects in guides, played by Particle Studio's own runtime. */
-import { ParticleRuntime, ParticleDrawList } from '@salpland/particle-renderer/three'
+import { ParticleRuntime, ParticleDrawList } from '@salpland/particle-renderer'
 import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from 'three'
 
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'

@@ -3,7 +3,7 @@ import {
   DEFAULT_PARTICLE_PREVIEW_SETTINGS
 } from '@salpland/editor-particle'
 import { parseParticleDocument } from '@salpland/particle-renderer/core'
-import { traceParticleEffect } from '@salpland/particle-renderer/three'
+import { traceParticleEffect } from '@salpland/particle-renderer'
 import { createStore, flush } from '@solidjs/signals'
 import { Group, Vector3 } from 'three'
 import { expect, it, vi } from 'vite-plus/test'

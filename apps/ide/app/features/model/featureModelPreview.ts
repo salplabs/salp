@@ -8,7 +8,7 @@
  */
 import { type EntityScenario, type IGeoSchema } from '@salpland/model-viewer/core'
 import type { Object3D } from 'three'
-import { ModelSurface } from '@salpland/model-viewer/three'
+import { ModelSurface } from '@salpland/model-viewer/scene'
 import type { EntityPassRequest, GeometryPass } from '@salpland/model-viewer'
 import type { ModelAssetOwner } from '@salpland/ide-runtime/protocol'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'

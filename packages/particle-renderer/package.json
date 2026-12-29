@@ -6,8 +6,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./core": "./src/core.ts",
-    "./three": "./src/three.ts"
+    "./core": "./src/core.ts"
   },
   "scripts": {
     "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",

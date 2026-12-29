@@ -1,7 +1,7 @@
-import { EntityDrawList } from './three/entityDrawList'
-import * as captureApi from './three/entityCapture'
+import { EntityDrawList } from './scene/entityDrawList'
+import * as captureApi from './scene/entityCapture'
 import type { Camera, Object3D } from 'three'
-import { EditorMarkers } from './three/editorMarkers'
+import { EditorMarkers } from './scene/editorMarkers'
 import {
   Group,
   LineBasicMaterial,
@@ -14,7 +14,7 @@ import {
   type Mesh
 } from 'three'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import { Animator } from './Animations/Animator'
 import type { Mat4 } from './core/types'
 import { ModelEditorViewport } from './main'
@@ -361,7 +361,7 @@ describe('ModelEditorViewport scheduling', () => {
   })
 })
 
-it('detaches a particle render root after failed disposal without touching sibling or replacement roots', () => {
+it('clears a failed particle runtime without touching its replacement', () => {
   const animator = new Animator({} as ConstructorParameters<typeof Animator>[0])
   const viewport = Object.create(ModelEditorViewport.prototype) as {
     disposed: boolean
@@ -379,10 +379,8 @@ it('detaches a particle render root after failed disposal without touching sibli
   viewport.scene = new Scene()
   viewport.requestRendering = () => {}
   const runtime = new ParticleRuntime(),
-    sibling = new ParticleRuntime(),
     replacement = new ParticleRuntime()
   viewport.setEffectLayer('editor', { runtime })
-  viewport.scene.add(sibling.renderRoot)
   const release = runtime.dispose.bind(runtime)
   const failure = new Error('Particle unsubscribe failed')
   const dispose = vi.spyOn(runtime, 'dispose').mockImplementation(() => {
@@ -391,17 +389,13 @@ it('detaches a particle render root after failed disposal without touching sibli
   })
   expect(() => viewport.clearEffectLayer('editor', { runtime })).toThrow(failure)
   expect(animator.particleRuntime).toBeUndefined()
-  expect(runtime.renderRoot.parent).toBeNull()
-  expect(sibling.renderRoot.parent).toBe(viewport.scene)
   expect(viewport.clearEffectLayer('editor', { runtime }).runtime).toBe(false)
   expect(dispose).toHaveBeenCalledOnce()
   viewport.setEffectLayer('editor', { runtime: replacement })
   expect(viewport.clearEffectLayer('editor', { runtime }).runtime).toBe(false)
   expect(animator.particleRuntime).toBe(replacement)
-  expect(replacement.renderRoot.parent).toBe(viewport.scene)
   expect(viewport.clearEffectLayer('editor', { runtime: replacement }).runtime).toBe(true)
-  expect(replacement.renderRoot.parent).toBeNull()
-  sibling.dispose()
+  expect(animator.particleRuntime).toBeUndefined()
 })
 
 it('shows the model as an item and returns to the camera it left', () => {

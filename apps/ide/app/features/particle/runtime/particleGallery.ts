@@ -7,10 +7,10 @@ import {
   BEDROCK_MODEL_UNITS_PER_BLOCK as BLOCK,
   parseParticleDocument
 } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleRuntime } from '@salpland/particle-renderer'
 import type { BillboardSurface } from '@salpland/pyrosome/billboards'
 import { openBillboardSurface } from '@salpland/pyrosome/billboards'
-import { ParticleDrawList } from '@salpland/particle-renderer/three'
+import { ParticleDrawList } from '@salpland/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
 import {
   PARTICLE_SPRITE_LAYOUT,
@@ -98,7 +98,7 @@ export function createParticleGallery(options: { still: boolean }) {
     try {
       const [three, particles] = await Promise.all([
         import('~/shared/preview/scenePrimitives'),
-        import('@salpland/particle-renderer/three')
+        import('@salpland/particle-renderer')
       ])
       if (disposed || !examples.has(example)) return
       const { template } = example

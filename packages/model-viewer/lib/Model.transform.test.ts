@@ -1,4 +1,4 @@
-import { EditorMarkers } from './three/editorMarkers'
+import { EditorMarkers } from './scene/editorMarkers'
 import {
   Group,
   type SphereGeometry,

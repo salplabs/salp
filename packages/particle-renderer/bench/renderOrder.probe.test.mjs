@@ -1,4 +1,4 @@
-import { ParticleBatch } from '../src/particleRendering'
+import { BILLBOARD_STRIDE } from '@salpland/pyrosome/billboards'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { it } from 'vite-plus/test'
@@ -98,12 +98,11 @@ it.skipIf(!process.env.SALP_PARTICLE_PROBE_OUTPUT)(
           cpuSamples.push((cpu.user + cpu.system) / 1000 / frames)
         }
         const hash = createHash('sha256')
-        let meshCount = 0
-        instance.renderNode.traverse(node => {
-          if (!(node instanceof ParticleBatch)) return
-          meshCount += node.count
-          hash.update(Buffer.from(node.stream.array.buffer, 0, node.count * node.stream.stride * 4))
-        })
+        const batch = instance.billboardBatch
+        const meshCount = batch.count
+        hash.update(
+          Buffer.from(batch.data.buffer, batch.data.byteOffset, meshCount * BILLBOARD_STRIDE * 4)
+        )
         results.push({
           count,
           motion,
