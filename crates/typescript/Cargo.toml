@@ -25,6 +25,8 @@ sha2.workspace = true
 semver = "1.0.28"
 tar = "0.4.47"
 oxc = { version = "0.164.0", default-features = false, features = ["ast_visit"] }
+oxc_formatter = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
+oxc_formatter_core = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
 tsrs_ast = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_binder = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_core = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }

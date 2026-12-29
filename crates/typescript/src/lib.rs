@@ -22,6 +22,7 @@ use tsrs_vfs::{bundled, vfsmatch, FS};
 
 mod acquisition;
 mod autoimport;
+mod formatting;
 mod sources;
 mod typings;
 mod vfs;
@@ -33,6 +34,7 @@ pub use acquisition::{
     AcquisitionFuture, AcquisitionMemo, AcquisitionReport, GameBuild, TypeAcquisitionHost,
     ACQUIRED_SOURCES_PATH, NPM_PARTITION, SCRIPT_TYPES_CACHE,
 };
+pub use formatting::format_script;
 pub use sources::{
     affects_input_selection, load_sources, load_sources_with_captured, load_sources_with_config,
     select_inputs, InputSelection,
@@ -516,14 +518,6 @@ impl TypeScriptProject {
             "textDocument/foldingRange" => {
                 let p = parse!(protocol::FoldingRangeParams);
                 result!(service.provide_folding_range(&self.context, &p.text_document.uri))
-            }
-            "textDocument/formatting" => {
-                let p = parse!(protocol::DocumentFormattingParams);
-                result!(service.provide_format_document(
-                    &self.context,
-                    &p.text_document.uri,
-                    p.options
-                ))
             }
             _ => Err(TypeScriptError::Analysis(format!(
                 "unsupported request {method}"

@@ -194,3 +194,7 @@ opt-level = 3
 
 [profile.wasm-release.package.tsrs_checker]
 opt-level = 3
+
+# Keep Oxc and the unpublished Oxfmt crates on the same parser and AST.
+[patch.crates-io]
+oxc = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }

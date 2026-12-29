@@ -80,8 +80,13 @@ pub(crate) async fn handle<H: Host>(
                 .config
                 .and_then(|config| salp_project_config::parse_indent(&config).ok())
                 .unwrap_or_default();
-            let text = salp_analysis::format_source(&req.path, &req.source, indent)
-                .map_err(error::jsonc)?;
+            let text =
+                salp_analysis::format_source(&req.path, &req.source, indent).map_err(|error| {
+                    match error {
+                        salp_analysis::FormatError::Json(error) => error::jsonc(error),
+                        salp_analysis::FormatError::Script(error) => error::invalid(error),
+                    }
+                })?;
             Ok(LanguageResponse::Formatted { text })
         }
         LanguageRequest::ParseTextureSet(req) => {

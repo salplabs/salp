@@ -1527,7 +1527,13 @@ impl DocumentSnapshot {
                         .map_or_else(|| self.source.to_string(), CommandDocument::formatted);
                 }
                 if let DocumentPayload::Script(script) = &self.payload {
-                    return crate::formatting::format_script(&script.path, &self.source);
+                    return crate::formatting::format_script(
+                        &script.path,
+                        &self.source,
+                        tab_size,
+                        insert_spaces,
+                    )
+                    .unwrap_or_else(|_| self.source.to_string());
                 }
                 let tokens = self.json_tokens();
                 if let (Some(tokens), Some(doc)) = (tokens, self.json_document_of(&self.source)) {

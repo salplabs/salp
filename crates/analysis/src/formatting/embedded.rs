@@ -74,16 +74,22 @@ impl Strings {
     }
 }
 
-pub(crate) fn script(path: &str, source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
+pub(crate) fn script<'a>(path: &str, source: &'a str) -> std::borrow::Cow<'a, str> {
+    let mut out = String::new();
     let mut copied = 0;
     script_edits(path, source, |range, text| {
+        if copied == 0 {
+            out.reserve(source.len());
+        }
         out.push_str(&source[copied..range.start]);
         out.push_str(text);
         copied = range.end;
     });
+    if copied == 0 {
+        return source.into();
+    }
     out.push_str(&source[copied..]);
-    out
+    out.into()
 }
 
 pub(crate) fn script_edits(
@@ -196,6 +202,25 @@ mod tests {
     }
 
     #[test]
+    fn scripts_format_the_host_and_embedded_literals_together() {
+        let source = r#"// Keep me
+function tick(){player.runCommand('tag  @s add demo');player.playAnimation('demo',{stopExpression:'q.life_time>2'})}"#;
+        for path in ["BP/scripts/demo.ts", "BP/scripts/demo.js"] {
+            let pretty = check(path, source);
+            assert!(
+                pretty.starts_with(
+                    "// Keep me\nfunction tick() {\n\tplayer.runCommand(\"tag @s add demo\");\n"
+                ),
+                "{pretty}"
+            );
+            assert!(
+                pretty.contains(r#"stopExpression: "q.life_time > 2""#),
+                "{pretty}"
+            );
+        }
+    }
+
+    #[test]
     fn script_edits_only_static_arguments() {
         let source = r#"const untouched = 'say  hi';
 const logger = { runCommand(s) { console.log(s); } }; logger.runCommand("keep  spaces");
@@ -210,7 +235,7 @@ player.playAnimation("demo", {stopExpression: "q.life_time> 2"});
 player.runCommand(prefix + "say  hi");
 other("v.x=1;");"#;
         for path in ["BP/scripts/demo.ts", "BP/scripts/demo.js"] {
-            let pretty = check(path, source);
+            let pretty = super::script(path, source);
             let expected = source
                 .replace("tag  @s   add  demo", "tag @s add demo")
                 .replace(r#"say  \"hello  world\"  "#, r#"say \"hello  world\""#);

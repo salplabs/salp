@@ -83,11 +83,7 @@ impl Analysis {
         }]
     }
 
-    pub(crate) fn script_format_edits(
-        &self,
-        uri: &str,
-        selection: Option<lsp_types::Range>,
-    ) -> Vec<TextEdit> {
+    fn script_format_edits(&self, uri: &str, selection: lsp_types::Range) -> Vec<TextEdit> {
         let mut edits = Vec::new();
         if let Some(d) = self
             .document(uri)
@@ -97,7 +93,7 @@ impl Analysis {
             let position = |offset| snapshot.line_index.position(&d.text, offset);
             crate::formatting::embedded::script_edits(uri, &d.text, |span, text| {
                 let range = lsp_types::Range::new(position(span.start), position(span.end));
-                if selection.is_none_or(|s| s.start <= range.start && range.end <= s.end) {
+                if selection.start <= range.start && range.end <= selection.end {
                     edits.push(TextEdit::new(range, text.to_owned()));
                 }
             });
@@ -111,7 +107,7 @@ impl Analysis {
             .document(&uri)
             .is_some_and(|d| d.language == Language::Script)
         {
-            return self.script_format_edits(&uri, Some(params.range));
+            return self.script_format_edits(&uri, params.range);
         }
         if let Some(document) = self
             .document(&uri)

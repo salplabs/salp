@@ -2,26 +2,46 @@
 
 pub(crate) mod embedded;
 mod order;
-pub(crate) use embedded::script as format_script;
+
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum FormatError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Json(#[from] salp_json::JsonParseError),
+    #[error("{0}")]
+    Script(String),
+}
+
+pub(crate) fn format_script(
+    path: &str,
+    source: &str,
+    tab_size: usize,
+    insert_spaces: bool,
+) -> Result<String, FormatError> {
+    // Let Oxfmt wrap calls based on the final lengths of their string arguments.
+    let text = embedded::script(path, source);
+    salp_typescript::format_script(path, &text, tab_size, insert_spaces)
+        .map_err(FormatError::Script)
+}
 
 /// Format a supported source without creating a project or language server.
 /// JSON comments and command semantics are preserved by the
 /// same formatters used for document formatting in [`crate::Analysis`].
-/// Unsupported file extensions return `Ok(None)`. Invalid JSONC returns its
-/// parse error before the editor formatter runs; comments and trailing
-/// commas are accepted.
+/// Unsupported file extensions return `Ok(None)`. Invalid scripts and JSONC return
+/// parse errors. JSONC accepts comments and trailing commas.
 pub fn format_source(
     path: &str,
     source: &str,
     indent: salp_json::Indent,
-) -> Result<Option<String>, salp_json::JsonParseError> {
+) -> Result<Option<String>, FormatError> {
     let (tab_size, insert_spaces) = (indent.tab_size(), indent.insert_spaces());
     let formatted = match camino::Utf8Path::new(path).extension() {
         Some("json" | "jsonc" | "material") => {
             let (document, tokens) = salp_json::JsonDocument::parse_with_tokens(source);
             if !document.is_tolerant() {
                 return Err(salp_json::JsonParseError::from_document(&document, None)
-                    .expect("a non-tolerant document has an error"));
+                    .expect("a non-tolerant document has an error")
+                    .into());
             }
             Some(format_json(
                 &document,
@@ -36,7 +56,9 @@ pub fn format_source(
             ))
         }
         Some("mcfunction") => Some(salp_mcfunction::format_document(source)),
-        _ if salp_typescript::is_script(path) => Some(format_script(path, source)),
+        _ if salp_typescript::is_script(path) => {
+            Some(format_script(path, source, tab_size, insert_spaces)?)
+        }
         _ => None,
     };
     Ok(formatted)
@@ -128,6 +150,29 @@ mod tests {
             .unwrap();
         assert!(formatted.contains("// Keep me"));
         assert_eq!(value(&formatted), value(source));
+    }
+
+    #[test]
+    fn scripts_use_their_extension_and_configured_indentation() {
+        for (path, source) in [
+            ("demo.mjs", "export function f(){return 1}"),
+            ("demo.cjs", "function f(){return 1}"),
+            ("demo.jsx", "function f(){return <div/>}"),
+            ("demo.tsx", "function f(): JSX.Element{return <div/>}"),
+            ("demo.mts", "export function f():number{return 1}"),
+            ("demo.cts", "function f():number{return 1}"),
+        ] {
+            let pretty = format_source(path, source, Indent::Spaces(3))
+                .unwrap()
+                .unwrap();
+            assert!(pretty.contains("\n   return "), "{path}: {pretty}");
+            assert_eq!(
+                format_source(path, &pretty, Indent::Spaces(3))
+                    .unwrap()
+                    .unwrap(),
+                pretty
+            );
+        }
     }
 
     #[test]

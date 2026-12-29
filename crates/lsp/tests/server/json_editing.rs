@@ -197,7 +197,7 @@ fn embedded_formatting_reaches_scripts_and_selected_literals() {
         (
             "file:///workspace/BP/scripts/main.ts",
             "typescript",
-            "player.runCommand('tag  @s add test');",
+            "function tick(){player.runCommand('tag  @s add test')}",
             "tag @s add test",
         ),
         (
@@ -213,6 +213,17 @@ fn embedded_formatting_reaches_scripts_and_selected_literals() {
         ));
         for method in ["textDocument/formatting", "textDocument/rangeFormatting"] {
             let result=server.handle(request(2,method,json!({"textDocument":{"uri":uri},"options":{"tabSize":2,"insertSpaces":true},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":source.len()}}})));
+            if language == "typescript" {
+                let text = &result[0]["result"][0]["newText"];
+                if method == "textDocument/formatting" {
+                    assert_eq!(
+                        text,
+                        "function tick() {\n  player.runCommand(\"tag @s add test\");\n}\n"
+                    );
+                } else {
+                    assert_eq!(text, expected);
+                }
+            }
             assert!(
                 result[0]["result"].to_string().contains(expected),
                 "{method} {result:?}"

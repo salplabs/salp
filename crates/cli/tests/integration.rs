@@ -2035,9 +2035,60 @@ fn formatting_embedded_scripts_and_animation_strings() {
         .contains("v.demo = 1 + 2;"));
     assert_eq!(
         fs::read_to_string(cwd.join("BP/scripts/main.ts")).unwrap(),
-        "player.runCommand('tag @s add test');"
+        "player.runCommand(\"tag @s add test\");\n"
     );
     run(&["fmt", "--check", "BP"]);
+    fs::remove_dir_all(cwd).unwrap();
+}
+
+#[test]
+fn formatting_scripts_checks_before_writing_and_reports_invalid_input() {
+    let cwd = unique_test_dir("format-scripts");
+    support::write(
+        &cwd,
+        "config.json",
+        r#"{"name":"format","packs":{"behaviorPack":"BP"},"salp":{"format":{"indent":2}}}"#,
+    );
+    let js = "function tick(){return 1}";
+    support::write(&cwd, "BP/a.js", js);
+    support::write(&cwd, "BP/b.ts", "const n:number=1");
+    let run = |args: &[&str]| {
+        let output = isolated(Command::new(binary_path()))
+            .args(["fmt", "BP", "--json"])
+            .args(args)
+            .current_dir(&cwd)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.success(), report["success"], "{report}");
+        report
+    };
+    let report = run(&["--check"]);
+    assert_eq!(report["success"], false);
+    assert_eq!(
+        report["result"]["changedFiles"],
+        serde_json::json!(["BP/a.js", "BP/b.ts"])
+    );
+    assert_eq!(fs::read_to_string(cwd.join("BP/a.js")).unwrap(), js);
+    support::write(&cwd, "BP/b.ts", "const n: = 1");
+    let report = run(&[]);
+    assert_eq!(report["success"], false);
+    assert!(report["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("BP/b.ts"));
+    assert_eq!(fs::read_to_string(cwd.join("BP/a.js")).unwrap(), js);
+    support::write(&cwd, "BP/b.ts", "const n:number=1");
+    assert_eq!(run(&[])["success"], true);
+    assert_eq!(
+        fs::read_to_string(cwd.join("BP/a.js")).unwrap(),
+        "function tick() {\n  return 1;\n}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(cwd.join("BP/b.ts")).unwrap(),
+        "const n: number = 1;\n"
+    );
+    assert_eq!(run(&["--check"])["success"], true);
     fs::remove_dir_all(cwd).unwrap();
 }
 
