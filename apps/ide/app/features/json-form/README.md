@@ -1,8 +1,8 @@
 # Visual JSON editor
 
 A schema-driven form for JSON documents. It powers the **Visual Editor** tab
-(`json-form` tab kind, any `.json`/`.jsonc` file), the Flow inspector and
-Particle Studio's structured event values.
+(`json-form` tab kind, any `.json`/`.jsonc` file), the forms of the
+flow editor and Particle Studio's structured event values.
 
 ## Where schema logic lives
 
@@ -26,7 +26,7 @@ embedded languages and, in shallow models, the item schema of lists.
     row's widget and reuses unchanged rows by identity.
   - `formEdits.ts` / `jsoncSourceEdit.ts`: `FormEdit` gestures (set, remove,
     append, rename, move, reorder) applied to JSONC source (comments and layout
-    preserved) or to in-memory values (Flow drafts).
+    preserved) or to in-memory values.
 - **Components** (`../../../solid/features/json-form/`). `SolidJsonForm.tsx`
   renders schema-derived rows and passes edits to the host.
 - **Visual Editor tab**. `JsonVisualEditor.tsx` renders the form and outline

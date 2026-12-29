@@ -19,7 +19,7 @@ Paths are below `apps/ide/app`, except `solid/`, which is in `apps/ide`.
 
 Start from the existing editor closest to yours:
 
-- **Flow** edits a text file. It shares that file, with its undo history, with the code editor.
+- **Flow** edits a text file. It shares that file, with its undo history, with the code editor. It draws with [Catena](../packages/catena) and shares the graphics card with it, too.
 - **Texture** edits a binary file.
 - **Model** edits several files as one.
 
