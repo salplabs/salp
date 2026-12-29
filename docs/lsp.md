@@ -49,6 +49,8 @@ A tab followed by `#` starts a comment at the end of a line. Any other `#` belon
 
 The server lists them in `capabilities.experimental.salpLanguages` when it starts and sends `salp/languages` when they change. VS Code uses this to know which files to open.
 
+A projected scalar edit can add a span even when the decoded string is empty. The JSON arena compacts its span table when it exceeds twice the node count. After 4,096 edits alternating one scalar between `null` and `''`, the final table held 2 spans (16 bytes), down from 2,048 (16,384 bytes). This counts the span records alone.
+
 ## Check
 
 ```sh
