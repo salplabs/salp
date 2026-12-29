@@ -170,7 +170,8 @@ impl Analysis {
     ) {
         // The previous version's parse (completed analysis or shared deferred
         // JSON parse) is the base the new revision's parse splices into.
-        let base = self.documents.get(&uri).and_then(|previous| {
+        let previous = self.documents.get(&uri);
+        let base = previous.and_then(|previous| {
             let snapshot = previous.effective_snapshot();
             if let Some(document) = snapshot.cached_json_document() {
                 return Some(salp_source::ParseBase::json(
@@ -188,8 +189,13 @@ impl Analysis {
         // One input per resource: inside the project this is the overlay of
         // the project's input, so the index and this view share its parse.
         // The document and the input share this version's one allocation.
-        let input =
-            self.write_document_input(&uri, Arc::clone(&text), base, Self::overlay_due(defer));
+        let input = self.write_document_input(
+            &uri,
+            Arc::clone(&text),
+            base,
+            Self::overlay_due(defer),
+            previous.is_none(),
+        );
         // A JSON view whose tokens could not be updated in place takes them
         // from the revision's shared parse (a splice after most edits)
         // instead of lexing the text a second time.

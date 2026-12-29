@@ -216,11 +216,15 @@ impl Analysis {
         content: Arc<str>,
         base: Option<salp_source::ParseBase>,
         due: Instant,
+        opening: bool,
     ) -> DocumentInput {
         self.revoke_lint_leases();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
                 self.detached.remove(uri);
+                if opening {
+                    project.open_editor(&path, uri, &self.documents);
+                }
                 return DocumentInput {
                     file: project
                         .set_overlay(&mut self.db, path, content, base, due)
@@ -317,7 +321,8 @@ impl Analysis {
             .iter()
             .filter_map(|uri| {
                 let path = relative_path_in(&root_uri, uri, self.case_insensitive_paths)?;
-                (!path.is_empty()).then(|| (path, Arc::clone(&self.documents[uri].text)))
+                (!path.is_empty())
+                    .then(|| (path, uri.as_str(), Arc::clone(&self.documents[uri].text)))
             })
             .collect::<Vec<_>>();
         let project = Project::new(
@@ -334,7 +339,7 @@ impl Analysis {
         let now = Instant::now();
         for uri in uris {
             let text = Arc::clone(&self.documents[&uri].text);
-            let input = self.write_document_input(&uri, text, None, now);
+            let input = self.write_document_input(&uri, text, None, now, false);
             if let Some(document) = self.documents.get_mut(&uri) {
                 document.input = Some(input);
             }
@@ -504,20 +509,36 @@ impl Analysis {
         }
     }
 
-    /// Drop a closed buffer's overlay so the file reverts to its disk text.
+    /// Keep a surviving editor's overlay until the last view closes.
     /// Returns whether project inputs changed.
     pub(crate) fn remove_document_overlay(&mut self, document: &Document) -> bool {
         let Some(input) = document.input.filter(|input| input.workspace.is_some()) else {
             return false;
         };
+        let path = input.file.path(&self.db);
+        let surviving = self
+            .project
+            .as_mut()
+            .expect("checked above")
+            .close_editor(path, &document.uri);
         // Another editor of the same file wrote it last and keeps its text.
-        if input.file.content(&self.db) != &document.text {
+        if !document.matches_content(input.file.content(&self.db)) {
             return false;
         }
-        let path = input.file.path(&self.db).clone();
+        let path = path.clone();
         self.revoke_lint_leases();
         let project = self.project.as_mut().expect("checked above");
-        project.remove_overlay(&mut self.db, &path);
+        if let Some(other) = surviving.and_then(|uri| self.documents.get(&uri)) {
+            project.set_overlay(
+                &mut self.db,
+                path,
+                Arc::clone(&other.text),
+                None,
+                Instant::now(),
+            );
+        } else {
+            project.remove_overlay(&mut self.db, &path);
+        }
         self.commit_project(None)
     }
 

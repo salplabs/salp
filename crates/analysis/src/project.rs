@@ -140,6 +140,8 @@ pub(crate) struct Project {
     /// The host filesystem ignores case: a path names the input spelled
     /// like it except for case, so one file has one input.
     pub(crate) fold_case: bool,
+    /// Only paths with multiple editors need an explicit set of owner URIs.
+    shared_editors: BTreeMap<String, BTreeSet<String>>,
     source_revision: u64,
     config_source: Option<Arc<str>>,
     pub(crate) loader_names: Option<BTreeSet<String>>,
@@ -233,13 +235,13 @@ impl Project {
     /// Install `snapshot` with the overlays of open buffers, reusing the
     /// inputs of `previous` so a re-seed does not allocate a second salsa
     /// input per file. Unchanged text keeps its existing allocation.
-    pub(crate) fn new(
+    pub(crate) fn new<'a>(
         db: &mut SalpDatabase,
         snapshot: WorkspaceSnapshot,
         config_only: bool,
         config: &ProjectConfig,
         previous: Option<Project>,
-        overlays: impl IntoIterator<Item = (String, Arc<str>)>,
+        overlays: impl IntoIterator<Item = (String, &'a str, Arc<str>)>,
         fold_case: bool,
     ) -> Self {
         let (mut sources, config_source, effective) = previous
@@ -272,7 +274,8 @@ impl Project {
         // Only open buffers need a second lane. Merge that sparse set with
         // the sorted disk stream; never build a path map of all disk files.
         let mut edits = BTreeMap::new();
-        for (mut path, text) in overlays {
+        let mut shared_editors = BTreeMap::new();
+        for (mut path, uri, text) in overlays {
             if fold_case
                 && files.binary_search_by(|f| f.path.cmp(&path)).is_err()
                 && !edits.contains_key(&path)
@@ -287,11 +290,20 @@ impl Project {
                     path = spelling.clone();
                 }
             }
-            edits.insert(path, text);
+            if let Some((held, &(first, _))) = edits.get_key_value(&path) {
+                shared_editors
+                    .entry(held.clone())
+                    .or_insert_with(|| BTreeSet::from([String::from(first)]))
+                    .insert(uri.to_owned());
+            }
+            edits.insert(path, (uri, text));
         }
         let opened = edits.keys().cloned().collect::<Vec<_>>();
         let mut disk = files.into_iter().peekable();
-        let mut edits = edits.into_iter().peekable();
+        let mut edits = edits
+            .into_iter()
+            .map(|(path, (_, text))| (path, text))
+            .peekable();
         sources.sync_lanes(
             db,
             std::iter::from_fn(|| {
@@ -348,6 +360,7 @@ impl Project {
         let mut project = Self {
             root_uri: snapshot.root_uri,
             fold_case,
+            shared_editors,
             source_revision: snapshot.revision,
             config_source,
             loader_names: config.loader_names.clone(),
@@ -995,6 +1008,41 @@ impl Project {
 
     pub(crate) fn file_uri(&self, relative_path: &str) -> String {
         join_workspace_uri(&self.root_uri, relative_path)
+    }
+
+    pub(crate) fn open_editor(
+        &mut self,
+        path: &str,
+        uri: &str,
+        documents: &BTreeMap<String, crate::documents::Document>,
+    ) {
+        if self.sources.overlay(path).is_none() {
+            return;
+        }
+        // Only the first collision needs to locate the original owner.
+        let file = self.sources.file(path);
+        if let Some(owners) = self.shared_editors.get_mut(path) {
+            owners.insert(uri.to_owned());
+        } else if let Some(first) = documents
+            .values()
+            .find(|doc| doc.input.is_some_and(|input| Some(input.file) == file))
+        {
+            self.shared_editors.insert(
+                path.to_owned(),
+                BTreeSet::from([first.uri.clone(), uri.to_owned()]),
+            );
+        }
+    }
+
+    /// Prefer the last surviving URI in the same order used for a reseed.
+    pub(crate) fn close_editor(&mut self, path: &str, uri: &str) -> Option<String> {
+        let owners = self.shared_editors.get_mut(path)?;
+        owners.remove(uri);
+        if owners.len() == 1 {
+            self.shared_editors.remove(path)?.pop_last()
+        } else {
+            owners.last().cloned()
+        }
     }
 
     /// Write an editor buffer as the overlay of its input. The project view
