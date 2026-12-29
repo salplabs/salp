@@ -77,19 +77,31 @@ export class Changes {
   readonly nodes = new SlotSet()
   /** Nodes with other texts, rows or pins. */
   readonly contents = new SlotSet()
+  /** Rows whose packed GPU data changed, including vacated slots. */
+  readonly rows = new SlotSet()
   readonly wires = new SlotSet()
   /** A node was added, removed or raised. */
   order = true
+  /** Upper bound on displacement since the last frame, in graph units. */
+  travel = 0
 
   get isEmpty(): boolean {
-    return !this.nodes.count && !this.contents.count && !this.wires.count && !this.order
+    return (
+      !this.nodes.count &&
+      !this.contents.count &&
+      !this.rows.count &&
+      !this.wires.count &&
+      !this.order
+    )
   }
 
   clear(): void {
     this.nodes.clear()
     this.contents.clear()
+    this.rows.clear()
     this.wires.clear()
     this.order = false
+    this.travel = 0
   }
 }
 
@@ -118,8 +130,8 @@ export class Graph {
   /** The first wire of every pin. */
   firstWire = new Int32Array(512).fill(NONE)
 
-  /** How many wires end at the left pin of every row. */
-  private endCount = new Int32Array(256)
+  /** Minimap readers need no lists of edits, only whether any node changed. */
+  revision = 0
 
   /** The pins a wire starts and ends at. How it looks is above the first one. */
   wire = new Int32Array(256).fill(NONE)
@@ -130,11 +142,11 @@ export class Graph {
   wireEnd = 0
 
   readonly strings: Strings
-  private readonly rows = new Ranges()
-  private freeNodes: number[] = []
-  private freeWires: number[] = []
-  private level = 1
-  private readonly watchers: Changes[] = []
+  readonly #rows = new Ranges()
+  #freeNodes: number[] = []
+  #freeWires: number[] = []
+  #level = 1
+  readonly #watchers: Changes[] = []
 
   constructor(strings = new Strings()) {
     this.strings = strings
@@ -142,34 +154,29 @@ export class Graph {
 
   /** No row has a slot from here on. */
   get rowEnd(): number {
-    return this.rows.end
+    return this.#rows.end
   }
 
   /** Collects what changes from now on. */
   watch(): Changes {
     const changes = new Changes()
-    for (let at = 0; at < this.nodeCount; at++) {
-      changes.nodes.add(this.order[at]!)
-      changes.contents.add(this.order[at]!)
-    }
-    for (let wire = 0; wire < this.wireEnd; wire++) changes.wires.add(wire)
-    this.watchers.push(changes)
+    this.#watchers.push(changes)
     return changes
   }
 
   unwatch(changes: Changes): void {
-    const at = this.watchers.indexOf(changes)
-    if (at >= 0) this.watchers.splice(at, 1)
+    const at = this.#watchers.indexOf(changes)
+    if (at >= 0) this.#watchers.splice(at, 1)
   }
 
   // Nodes
 
   addNode(kind: number, flags = 0, parent = NONE): number {
-    const node = this.freeNodes.pop() ?? this.nodeEnd++
+    const node = this.#freeNodes.pop() ?? this.nodeEnd++
     if (node > SLOT_MASK) throw new RangeError('The graph has too many nodes')
-    if (node >= this.parent.length) this.growNodes(node + 1)
+    if (node >= this.parent.length) this.#growNodes(node + 1)
     this.look[node * 2] = node | (kind << SLOT_BITS) | LIVE | flags
-    this.look[node * 2 + 1] = this.level++
+    this.look[node * 2 + 1] = this.#level++
     this.box.fill(0, node * 4, node * 4 + 4)
     this.parent[node] = parent
     this.rowCount[node] = 0
@@ -179,8 +186,8 @@ export class Graph {
       this.order[this.frameCount++] = node
     } else this.order[this.nodeCount] = node
     this.nodeCount++
-    this.markOrder()
-    this.markNode(node)
+    this.#markOrder()
+    this.#markNode(node)
     return node
   }
 
@@ -191,9 +198,9 @@ export class Graph {
     this.nodeCount--
     if (at < this.frameCount) this.frameCount--
     this.look[node * 2] = 0
-    this.freeNodes.push(node)
-    this.markOrder()
-    this.markNode(node)
+    this.#freeNodes.push(node)
+    this.#markOrder()
+    this.#markNode(node)
   }
 
   isLive(node: number): boolean {
@@ -204,9 +211,11 @@ export class Graph {
     const at = node * 4
     const { box } = this
     if (box[at] === left && box[at + 1] === top) return
+    const x = box[at]!
+    const y = box[at + 1]!
     box[at] = left
     box[at + 1] = top
-    this.markNode(node)
+    this.#markNode(node, Math.max(Math.abs(box[at]! - x), Math.abs(box[at + 1]! - y)))
   }
 
   sizeNode(node: number, width: number, height: number): void {
@@ -214,10 +223,10 @@ export class Graph {
     const { box } = this
     if (box[at + 2] === width && box[at + 3] === height) return
     // Texts are cut off at the width.
-    if (box[at + 2] !== width) this.markContent(node)
+    if (box[at + 2] !== width) this.#markContent(node)
     box[at + 2] = width
     box[at + 3] = height
-    this.markNode(node)
+    this.#markNode(node)
   }
 
   setFlag(node: number, flag: number, isOn: boolean): void {
@@ -225,7 +234,7 @@ export class Graph {
     const next = isOn ? look | flag : look & ~flag
     if (next === look) return
     this.look[node * 2] = next
-    this.markNode(node)
+    this.#markNode(node, flag & (HIDDEN | FRAME) ? Infinity : 0)
   }
 
   setKind(node: number, kind: number): void {
@@ -233,7 +242,7 @@ export class Graph {
     const next = (look & ~(KIND_MASK << SLOT_BITS)) | (kind << SLOT_BITS)
     if (next === look) return
     this.look[node * 2] = next
-    this.markNode(node)
+    this.#markNode(node, 0)
   }
 
   hasFlag(node: number, flag: number): boolean {
@@ -243,8 +252,8 @@ export class Graph {
   setParent(node: number, parent: number): void {
     if (this.parent[node] === parent) return
     this.parent[node] = parent
-    this.markOrder()
-    this.markNode(node)
+    this.#markOrder()
+    this.#markNode(node)
   }
 
   /** Puts a node above all others. */
@@ -255,9 +264,9 @@ export class Graph {
     if (at === end - 1) return
     order.copyWithin(at, at + 1, end)
     order[end - 1] = node
-    this.look[node * 2 + 1] = this.level++
-    this.markOrder()
-    this.markNode(node)
+    this.look[node * 2 + 1] = this.#level++
+    this.#markOrder()
+    this.#markNode(node)
   }
 
   // Rows
@@ -268,15 +277,15 @@ export class Graph {
     if (before === count) return
     if (count > MOST_ROWS) throw new RangeError('The node has too many rows')
     const first = this.firstRow[node]!
-    for (let row = first + count; row < first + before; row++) this.clearRow(row)
+    for (let row = first + count; row < first + before; row++) this.#clearRow(row)
     const size = before ? Ranges.sizeFor(before) : 0
     const nextSize = count ? Ranges.sizeFor(count) : 0
     if (size !== nextSize) {
-      const next = nextSize ? this.rows.take(nextSize) : 0
-      if (this.rows.end > this.label.length) this.growRows(this.rows.end)
+      const next = nextSize ? this.#rows.take(nextSize) : 0
+      if (this.#rows.end > this.label.length) this.#growRows(this.#rows.end)
       for (let index = 0; index < Math.min(before, count); index++)
-        this.moveRow(first + index, next + index)
-      if (size) this.rows.release(first, size)
+        this.#moveRow(first + index, next + index)
+      if (size) this.#rows.release(first, size)
       this.firstRow[node] = next
     }
     const start = this.firstRow[node]!
@@ -284,11 +293,16 @@ export class Graph {
       const row = start + index
       this.row[row * 2] = node | (index << INDEX_SHIFT)
       this.row[row * 2 + 1] = 0
-      this.label[row] = this.detail[row] = this.endCount[row] = 0
+      this.label[row] = this.detail[row] = 0
       this.rowTag[row] = NONE
     }
+    for (let at = 0; at < this.#watchers.length; at++) {
+      const { rows } = this.#watchers[at]!
+      for (let i = 0; i < before; i++) rows.add(first + i)
+      for (let i = 0; i < count; i++) rows.add(start + i)
+    }
     this.rowCount[node] = count
-    this.markContent(node)
+    this.#markContent(node)
   }
 
   setRow(row: number, label: number, detail: number, bits: number): void {
@@ -298,8 +312,9 @@ export class Graph {
       return
     this.label[row] = label
     this.detail[row] = detail
+    if (this.row[row * 2 + 1] !== next) this.#markRow(row)
     this.row[row * 2 + 1] = next
-    this.markContent(this.nodeOfRow(row))
+    this.#markContent(this.nodeOfRow(row))
   }
 
   nodeOfRow(row: number): number {
@@ -334,19 +349,18 @@ export class Graph {
     return this.look[node * 2]! & HIDDEN ? this.parent[node]! : node
   }
 
-  private clearRow(row: number): void {
+  #clearRow(row: number): void {
     for (let pin = row * 2; pin < row * 2 + 2; pin++)
       while (this.firstWire[pin] !== NONE) this.disconnect(this.firstWire[pin]!)
     this.row[row * 2] = this.row[row * 2 + 1] = 0
   }
 
-  private moveRow(from: number, to: number): void {
+  #moveRow(from: number, to: number): void {
     this.row[to * 2] = this.row[from * 2]!
     this.row[to * 2 + 1] = this.row[from * 2 + 1]!
     this.label[to] = this.label[from]!
     this.detail[to] = this.detail[from]!
     this.rowTag[to] = this.rowTag[from]!
-    this.endCount[to] = this.endCount[from]!
     for (let side = 0; side < 2; side++) {
       const first = this.firstWire[from * 2 + side]!
       this.firstWire[to * 2 + side] = first
@@ -356,7 +370,7 @@ export class Graph {
       for (let wire = first; wire !== NONE; wire = this.nextWire[wire * 2 + end]!) {
         const at = wire * 2 + end
         this.wire[at] = (this.wire[at]! & ~PIN_MASK) | (to * 2 + side)
-        for (const watcher of this.watchers) watcher.wires.add(wire)
+        for (const watcher of this.#watchers) watcher.wires.add(wire)
       }
     }
     this.row[from * 2] = this.row[from * 2 + 1] = 0
@@ -366,8 +380,8 @@ export class Graph {
 
   /** From a pin on the right of a node to one on the left of another. */
   connect(from: number, to: number, style = 0): number {
-    const wire = this.freeWires.pop() ?? this.wireEnd++
-    if (wire >= this.wireTag.length) this.growWires(wire + 1)
+    const wire = this.#freeWires.pop() ?? this.wireEnd++
+    if (wire >= this.wireTag.length) this.#growWires(wire + 1)
     this.wire[wire * 2] = from | (style << PIN_BITS)
     this.wire[wire * 2 + 1] = to
     this.nextWire[wire * 2] = this.firstWire[from]!
@@ -375,25 +389,25 @@ export class Graph {
     this.firstWire[from] = this.firstWire[to] = wire
     this.wireTag[wire] = NONE
     this.wireCount++
-    this.setWired(from, true)
-    this.setWired(to, true)
-    this.countEnds(to >> 1, 1)
-    this.markWire(wire)
+    this.#setWired(from, true)
+    this.#setWired(to, true)
+    this.#checkBusy(to)
+    this.#markWire(wire)
     return wire
   }
 
   disconnect(wire: number): void {
     const from = this.wireFrom(wire)
     const to = this.wireTo(wire)
-    this.unlink(wire, from, 0)
-    this.unlink(wire, to, 1)
+    this.#unlink(wire, from, 0)
+    this.#unlink(wire, to, 1)
     this.wire[wire * 2] = this.wire[wire * 2 + 1] = NONE
-    this.freeWires.push(wire)
+    this.#freeWires.push(wire)
     this.wireCount--
-    if (this.firstWire[from] === NONE) this.setWired(from, false)
-    if (this.firstWire[to] === NONE) this.setWired(to, false)
-    this.countEnds(to >> 1, -1)
-    this.markWire(wire)
+    if (this.firstWire[from] === NONE) this.#setWired(from, false)
+    if (this.firstWire[to] === NONE) this.#setWired(to, false)
+    this.#checkBusy(to)
+    this.#markWire(wire)
   }
 
   isWire(wire: number): boolean {
@@ -415,7 +429,7 @@ export class Graph {
   setWireStyle(wire: number, style: number): void {
     if (this.wireStyle(wire) === style) return
     this.wire[wire * 2] = this.wireFrom(wire) | (style << PIN_BITS)
-    this.markWire(wire)
+    this.#markWire(wire)
   }
 
   /** The wire between two pins, or {@link NONE}. */
@@ -425,7 +439,7 @@ export class Graph {
     return wire
   }
 
-  private unlink(wire: number, pin: number, end: 0 | 1): void {
+  #unlink(wire: number, pin: number, end: 0 | 1): void {
     const next = this.nextWire[wire * 2 + end]!
     let other = this.firstWire[pin]!
     if (other === wire) {
@@ -436,9 +450,11 @@ export class Graph {
     this.nextWire[other * 2 + end] = next
   }
 
-  private countEnds(row: number, change: number): void {
-    const count = (this.endCount[row] = this.endCount[row]! + change)
-    this.setBit(row, BUSY, count > MOST_WIRES_SHOWN)
+  /** The ninth link answers the only question we need about degree, even for a huge hub. */
+  #checkBusy(pin: number): void {
+    let wire = this.firstWire[pin]!
+    for (let n = 0; wire !== NONE && n < MOST_WIRES_SHOWN; n++) wire = this.nextWire[wire * 2 + 1]!
+    this.#setBit(pin >> 1, BUSY, wire !== NONE)
   }
 
   /** Whether only the ends of a wire are drawn while nobody looks at its nodes. */
@@ -446,38 +462,50 @@ export class Graph {
     return (this.row[(this.wireTo(wire) >> 1) * 2 + 1]! & BUSY) !== 0
   }
 
-  private setWired(pin: number, isWired: boolean): void {
-    this.setBit(pinRow(pin), isRight(pin) ? RIGHT_WIRED : LEFT_WIRED, isWired)
+  #setWired(pin: number, isWired: boolean): void {
+    this.#setBit(pinRow(pin), isRight(pin) ? RIGHT_WIRED : LEFT_WIRED, isWired)
   }
 
-  private setBit(row: number, flag: number, isOn: boolean): void {
+  #setBit(row: number, flag: number, isOn: boolean): void {
     const at = row * 2 + 1
     const bits = this.row[at]!
     const next = isOn ? bits | flag : bits & ~flag
     if (next === bits) return
     this.row[at] = next
-    this.markContent(this.nodeOfRow(row))
+    this.#markRow(row)
   }
 
   // Changes. Loops over an index, because an iterator would be garbage in every frame.
 
-  private markNode(node: number): void {
-    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.nodes.add(node)
+  #markRow(row: number): void {
+    for (let at = 0; at < this.#watchers.length; at++) this.#watchers[at]!.rows.add(row)
   }
 
-  private markContent(node: number): void {
-    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.contents.add(node)
+  #markNode(node: number, travel = Infinity): void {
+    this.revision++
+    for (let at = 0; at < this.#watchers.length; at++) {
+      const changes = this.#watchers[at]!
+      // A group moves once as a unit. A second move of the same node could add to the first.
+      changes.travel = changes.nodes.has(node)
+        ? changes.travel + travel
+        : Math.max(changes.travel, travel)
+      changes.nodes.add(node)
+    }
   }
 
-  private markWire(wire: number): void {
-    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.wires.add(wire)
+  #markContent(node: number): void {
+    for (let at = 0; at < this.#watchers.length; at++) this.#watchers[at]!.contents.add(node)
   }
 
-  private markOrder(): void {
-    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.order = true
+  #markWire(wire: number): void {
+    for (let at = 0; at < this.#watchers.length; at++) this.#watchers[at]!.wires.add(wire)
   }
 
-  private growNodes(size: number): void {
+  #markOrder(): void {
+    for (let at = 0; at < this.#watchers.length; at++) this.#watchers[at]!.order = true
+  }
+
+  #growNodes(size: number): void {
     this.box = grown(this.box, size * 4)
     this.look = grown(this.look, size * 2)
     this.parent = grown(this.parent, size)
@@ -487,16 +515,23 @@ export class Graph {
     this.order = grown(this.order, size)
   }
 
-  private growRows(size: number): void {
-    this.row = grown(this.row, size * 2)
-    this.label = grown(this.label, size)
-    this.detail = grown(this.detail, size)
-    this.rowTag = grown(this.rowTag, size)
-    this.endCount = grown(this.endCount, size)
-    this.firstWire = grown(this.firstWire, size * 2, NONE)
+  #growRows(size: number): void {
+    // One allocation for the seven words that grow together. Rows dominate graph memory,
+    // so reserve half as many again instead of doubling all seven columns.
+    const capacity = Math.max(size, Math.ceil(this.label.length * 1.5))
+    const data = new Int32Array(capacity * 7)
+    let offset = 0
+    for (const name of ['row', 'firstWire', 'label', 'detail', 'rowTag'] as const) {
+      const length = name === 'row' || name === 'firstWire' ? capacity * 2 : capacity
+      const next = data.subarray(offset, offset + length)
+      next.set(this[name])
+      if (name === 'firstWire') next.fill(NONE, this[name].length)
+      this[name] = next
+      offset += length
+    }
   }
 
-  private growWires(size: number): void {
+  #growWires(size: number): void {
     this.wire = grown(this.wire, size * 2, NONE)
     this.nextWire = grown(this.nextWire, size * 2)
     this.wireTag = grown(this.wireTag, size)

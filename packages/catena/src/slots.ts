@@ -36,8 +36,8 @@ export function grown<T extends Column>(column: T, size: number, fill = 0): T {
 }
 
 /**
- * Hands out ranges of an array. Sizes are powers of two, and a range that is given back is the next
- * one of its size to be used again.
+ * Small cards pay for exactly their rows. Larger ranges grow geometrically, so a long card
+ * does not move on every insertion. Returned ranges are reused by size.
  */
 export class Ranges {
   /** Everything from here on was never used. */
@@ -45,17 +45,17 @@ export class Ranges {
   private readonly free: number[][] = []
 
   static sizeFor(count: number): number {
-    return count < 2 ? 1 : 1 << (32 - Math.clz32(count - 1))
+    return count <= 8 ? count : 1 << (32 - Math.clz32(count - 1))
   }
 
   take(size: number): number {
-    const range = this.free[Math.clz32(size)]?.pop()
+    const range = this.free[size]?.pop()
     if (range !== undefined) return range
     this.end += size
     return this.end - size
   }
 
   release(start: number, size: number): void {
-    ;(this.free[Math.clz32(size)] ??= []).push(start)
+    ;(this.free[size] ??= []).push(start)
   }
 }

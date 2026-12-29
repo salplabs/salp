@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { neighbour, nodeAt, nodesIn, pinAt, wireAt } from './geometry'
+import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt } from './geometry'
 import { Scene } from './scene'
 import {
   FRAME,
@@ -166,4 +166,78 @@ it('gives a card another kind and a wire another style without changing anything
   expect(kindOf(graph.look[a * 2]!)).toBe(9)
   expect(graph.hasFlag(a, SELECTED)).toBe(true)
   expect([graph.wireFrom(wire), graph.wireStyle(wire)]).toEqual([right(graph, a), 2])
+})
+
+it('keeps crossing wires and reuses the draw list until the viewport or geometry leaves it', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 1, -900, -400)
+  const b = addCard(graph, 1, 1200, 900)
+  const wire = graph.connect(right(graph, a), left(graph, b), 3)
+  for (let i = 0; i < 200; i++) {
+    const node = addCard(graph, 5, 2000, 2000 + i * 120)
+    graph.connect(right(graph, node), left(graph, b))
+  }
+  const scene = new Scene(graph)
+  scene.width = scene.height = 500
+  const changes = graph.watch()
+  const list = new Visible()
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.count).toBe(0)
+  expect([...list.data.subarray(0, list.end)]).toEqual([graph.wire[0], graph.wire[1], wire])
+  changes.clear()
+  scene.x += 50
+  expect(list.update(scene, changes)).toBe(false)
+  graph.setWireStyle(wire, 5)
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.data[0]).toBe(graph.wire[0])
+  changes.clear()
+  graph.moveNode(a, 2000, 2000)
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.end).toBe(0)
+  changes.clear()
+  scene.x = scene.y = 2000
+  expect(list.update(scene, changes)).toBe(true)
+  expect(list.count).toBeGreaterThan(1)
+})
+
+it('tracks the exact pin rows without invalidating labels, including vacated rows', () => {
+  const graph = new Graph()
+  const a = addCard(graph, 3)
+  const b = addCard(graph, 5)
+  const changes = graph.watch()
+  const first = graph.firstRow[a]!
+  const revision = graph.revision
+  const wire = graph.connect(right(graph, a), left(graph, b))
+  expect(changes.rows.count).toBe(2)
+  expect(changes.contents.count).toBe(0)
+  expect(graph.revision).toBe(revision)
+  changes.clear()
+  graph.setRow(first, graph.strings.id('new label'), 0, rowBits(1, 2))
+  expect(changes.rows.count).toBe(0)
+  expect(changes.contents.count).toBe(1)
+  changes.clear()
+  graph.setRowCount(a, 12)
+  expect(changes.rows.has(first)).toBe(true)
+  expect(changes.rows.has(graph.firstRow[a]!)).toBe(true)
+  expect(graph.row[first * 2 + 1]).toBe(0)
+  expect(graph.wireFrom(wire)).toBe(right(graph, a))
+})
+
+it('spends the viewport margin once per group move and never misses an entering node', () => {
+  const graph = new Graph()
+  const scene = new Scene(graph)
+  scene.width = scene.height = 500
+  const nodes = Array.from({ length: 500 }, () => addCard(graph, 1, 630, 20))
+  const changes = graph.watch()
+  const list = new Visible()
+  list.update(scene, changes)
+  expect(list.count).toBe(0)
+  changes.clear()
+  for (const node of nodes) graph.moveNode(node, 570, 20)
+  expect(list.update(scene, changes)).toBe(false)
+  changes.clear()
+  graph.moveNode(nodes[0]!, 530, 20)
+  graph.moveNode(nodes[0]!, 490, 20)
+  expect(list.update(scene, changes)).toBe(true)
+  expect([...list.data.subarray(0, list.count)]).toContain(nodes[0])
 })

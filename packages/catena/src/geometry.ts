@@ -1,5 +1,7 @@
 import {
+  type Changes,
   COLLAPSED,
+  grown,
   FRAME,
   FRAME_HEADER,
   type Graph,
@@ -75,7 +77,7 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
   let nearest = reach * reach
   let found = NONE
   for (let wire = 0; wire < graph.wireEnd; wire++) {
-    if (!graph.isWire(wire) || (graph.isBusy(wire) && !scene.isActive(wire))) continue
+    if (!graph.isWire(wire)) continue
     const from = graph.wireFrom(wire)
     const to = graph.wireTo(wire)
     const y0 = graph.pinY(from)
@@ -85,6 +87,7 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
     const x1 = graph.pinX(to)
     const bend = wireReach(x1 - x0, y1 - y0)
     if (x < Math.min(x0, x1) - bend - reach || x > Math.max(x0, x1) + bend + reach) continue
+    if (graph.isBusy(wire) && !scene.isActive(wire)) continue
     let px = x0
     let py = y0
     for (let step = 1; step <= 24; step++) {
@@ -184,4 +187,73 @@ export function neighbour(
     }
   }
   return best
+}
+
+/**
+ * Cards followed by wire triples in paint order. Keep a border around the view so small
+ * camera steps can reuse the same draw list and GPU buffer. Curves may cross the screen
+ * with neither end visible. Their controls extend at most 240 units horizontally.
+ */
+export class Visible {
+  data = new Int32Array(64)
+  count = 0
+  end = 0
+  #left = Infinity
+  #top = Infinity
+  #right = -Infinity
+  #bottom = -Infinity
+
+  update(scene: Scene, changes: Changes): boolean {
+    const { graph, scale, x, y } = scene
+    const right = x + scene.width / scale
+    const bottom = y + scene.height / scale
+    // Every card and both wire endpoints stayed within this distance. Spend the
+    // overscan once for a group move, regardless of how many cards were dragged.
+    this.#left += changes.travel
+    this.#top += changes.travel
+    this.#right -= changes.travel
+    this.#bottom -= changes.travel
+    const edge = 8 + 8 / scale
+    if (
+      !changes.order &&
+      !changes.wires.count &&
+      x - edge >= this.#left &&
+      y - edge >= this.#top &&
+      right + edge <= this.#right &&
+      bottom + edge <= this.#bottom &&
+      this.#right - this.#left <= (scene.width + 480) / scale
+    )
+      return false
+    const margin = 120 / scale
+    this.#left = x - margin
+    this.#top = y - margin
+    this.#right = right + margin
+    this.#bottom = bottom + margin
+    if (this.data.length < graph.nodeCount) this.data = new Int32Array(graph.order.length)
+    let end = (this.count = nodesIn(
+      graph,
+      this.#left,
+      this.#top,
+      this.#right,
+      this.#bottom,
+      this.data
+    ))
+    for (let wire = 0; wire < graph.wireEnd; wire++) {
+      if (!graph.isWire(wire)) continue
+      const from = graph.wireFrom(wire)
+      const to = graph.wireTo(wire)
+      const a = graph.pinY(from)
+      const b = graph.pinY(to)
+      if (Math.max(a, b) < this.#top || Math.min(a, b) > this.#bottom) continue
+      const c = graph.pinX(from)
+      const d = graph.pinX(to)
+      if (Math.max(c, d) + 240 < this.#left || Math.min(c, d) - 240 > this.#right) continue
+      if (end + 3 > this.data.length) this.data = grown(this.data, end + 3)
+      this.data[end++] = graph.wire[wire * 2]!
+      this.data[end++] = to
+      this.data[end++] = wire
+    }
+    this.end = end
+    return true
+  }
 }

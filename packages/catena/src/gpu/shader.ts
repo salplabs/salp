@@ -183,6 +183,7 @@ struct Dot {
   let bits = rows[pin >> 1].y;
   let side = pin & 1;
   let kind = (bits >> (side * 5)) & 31;
+  if (kind == 0) { return dot; }
   let place = pinPlace(pin);
   let owner = rows[pin >> 1].x & ${SLOT_MASK};
   let isUsed = ((bits >> side) & ${LEFT_WIRED}) != 0;
@@ -194,7 +195,7 @@ struct Dot {
     if (isLegal) { radius *= 1.35; } else if (!isActive) { color *= 0.25; }
   }
   if (isActive) { radius *= 1.5; }
-  if (kind == 0 || radius < 1.2 || owner != place.node) { return dot; }
+  if (radius < 1.2 || owner != place.node) { return dot; }
   let at = (corner(index) * 2 - 1) * (radius + 1);
   let depth = select(f32(looks[owner].y) / DEPTHS, 0, has(looks[owner].x, ${FRAME}));
   dot.position = clip(pixel(place.at) + at, depth);
@@ -253,17 +254,18 @@ fn curve(index: u32, start: vec2f, end: vec2f, color: vec4f, width: f32, isDashe
   return result;
 }
 @vertex fn wireVertex(
-  @builtin(vertex_index) index: u32, @builtin(instance_index) wire: u32, @location(0) ends: vec2i
+  @builtin(vertex_index) index: u32, @location(0) ends: vec3i
 ) -> Curve {
   var none: Curve;
-  if (ends.x < 0 || i32(wire) == scene.movedWire) { return none; }
+  let wire = ends.z;
+  if (wire == scene.movedWire) { return none; }
   let from_ = u32(ends.x) & ${PIN_MASK};
   let start = pinPlace(from_);
   let end = pinPlace(u32(ends.y));
   if (start.node == end.node && has(looks[start.node].x, ${COLLAPSED})) { return none; }
   let style = u32(ends.x) >> 21;
   let isBusy = (rows[u32(ends.y) >> 1].y & ${BUSY}) != 0;
-  let isActive = i32(wire) == scene.hoveredWire || i32(wire) == scene.selectedWire
+  let isActive = wire == scene.hoveredWire || wire == scene.selectedWire
     || (isBusy && (i32(start.node) == scene.hoveredNode || i32(end.node) == scene.hoveredNode))
     || i32(from_) == scene.hoveredPin || ends.y == scene.hoveredPin
     || has(looks[start.node].x, ${SELECTED}) || has(looks[end.node].x, ${SELECTED});
