@@ -1,0 +1,16 @@
+{
+  "switch tab": 60,
+  "switch tab in one folder": 32,
+  "type in the editor": 6,
+  "move the caret": 4.5,
+  "open or close the palette": 34,
+  "type in the palette": 5,
+  "arrow key in the palette": 3,
+  "switch sidebar view": 29,
+  "toggle the sidebar": 20,
+  "toggle the bottom panel": 8,
+  "open or close a menu": 14,
+  "scroll the explorer": 7.5,
+  "point at an explorer row": 4.5,
+  "arrow key in the explorer": 14
+}

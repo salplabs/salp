@@ -13,6 +13,7 @@ For people who work on Salp itself. If you make add-ons, read <https://salp.app/
 | --- | --- |
 | [App development](ide.md) | Add commands, panels, settings and studios |
 | [Solid rules](solid-frontend.md) | State, components and styling |
+| [UI performance plan](ui-performance.md) | Speed targets for the interface, and the steps to get there |
 | [Language server](lsp.md) | Editor features, completion and speed |
 | [Salp Agent](agent.md) | Drafts, tools and testing |
 | [Browser host](browser-host.md) | Run Salp's WebAssembly in another web page |

@@ -1,4 +1,4 @@
-import { createMemo, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, For, Show } from 'solid-js'
 import {
   Button,
   CommandKeyHints,
@@ -72,22 +72,23 @@ const PREFIX_HINTS = [
 ] as const
 
 /** A row owns only its visible icon request; classification stays with the session. */
-function CommandBarItemIcon(props: SolidCommandBarProps & { item: WorkbenchCommandBarItem }) {
-  onSettled(() => {
-    if (props.item.filePath) props.host.commands.requestCommandFileIcon(props.item.filePath)
-  })
-  const appearance = () =>
-    props.item.filePath
-      ? (props.state.fileIcons[props.item.filePath] ?? {
-          icon: props.item.icon,
-          color: props.item.iconColor
-        })
-      : { icon: props.item.icon, color: props.item.iconColor }
+function CommandBarItemIcon(props: SolidCommandBarProps & { item: () => WorkbenchCommandBarItem }) {
+  createEffect(
+    () => props.item().filePath,
+    path => {
+      if (path) props.host.commands.requestCommandFileIcon(path)
+    }
+  )
+  const known = () => {
+    const path = props.item().filePath
+    return path === undefined ? undefined : props.state.fileIcons[path]
+  }
+  const color = () => known()?.color ?? (known() ? undefined : props.item().iconColor)
   return (
     <span class={panelListStyles.iconTile} aria-hidden="true">
       <Icon
-        name={appearance().icon}
-        style={appearance().color ? { color: appearance().color } : undefined}
+        name={known()?.icon ?? props.item().icon}
+        style={color() ? { color: color() } : undefined}
       />
     </span>
   )
@@ -152,7 +153,7 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
       )}
       renderLabel={item => (
         <>
-          <Show when={item.prefix}>
+          <Show when={item().prefix}>
             {prefix => (
               <span class="salp-command-prefix font-normal text-[var(--salp-text-muted)]">
                 {prefix()}{' '}
@@ -160,11 +161,11 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
             )}
           </Show>
           <span class="salp-command-label">
-            <For each={highlightSegments(item.label, searchText())}>
+            <For each={highlightSegments(item().label, searchText())}>
               {segment => (segment.match ? <Mark>{segment.text}</Mark> : segment.text)}
             </For>
           </span>
-          <Show when={item.suffix}>
+          <Show when={item().suffix}>
             {suffix => (
               <span class="salp-command-suffix font-normal text-[var(--salp-text-muted)]">
                 {' '}
@@ -175,9 +176,9 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
         </>
       )}
       renderShortcut={item => (
-        <Show when={item.kbds.length}>
+        <Show when={item().kbds.length}>
           <span class="salp-command-shortcut flex shrink-0 items-center gap-0.5" aria-hidden="true">
-            <Kbd size="xs" keys={item.kbds} />
+            <Kbd size="xs" keys={item().kbds} />
           </span>
         </Show>
       )}

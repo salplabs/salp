@@ -20,6 +20,7 @@
     "preview": "vp preview --host 127.0.0.1 --port 3000",
     "typecheck": "node ../../packages/molang/scripts/build-compiler.mjs && tsc --noEmit",
     "test": "node ../../packages/molang/scripts/build-compiler.mjs && vp test --fsModuleCachePath=node_modules/.cache/vitest",
+    "bench:ui": "node bench/ui.mjs",
     "check:studio-data": "vp test --fsModuleCachePath=node_modules/.cache/vitest app/features/particle/particleStudioData.test.ts",
     "dev:solid": "pnpm -C ../../packages/salp-wasm build && vp dev --host 127.0.0.1 --port 3001 --open /solid/",
     "typecheck:solid": "tsc --noEmit",

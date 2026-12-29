@@ -1,3 +1,5 @@
+import type { CommandResultList } from '@salpland/ui'
+import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
 import type { NotificationServices } from '../notifications/contracts'
 import type { AgentServices } from '../agent/contracts'
@@ -51,18 +53,7 @@ export type WorkbenchPanelTab = {
   status?: 'busy' | 'error' | 'warning' | 'success' | null
 }
 
-export type WorkbenchCommandBarItem = {
-  id: string
-  label: string
-  prefix?: string
-  suffix?: string
-  description?: string
-  icon: string
-  iconColor?: string
-  kbds: string[]
-  disabled: boolean
-  filePath?: string
-}
+export type WorkbenchCommandBarItem = CommandBarPaletteItem
 export type WorkbenchCommandBarSnapshot = {
   open: boolean
   mode: 'commands' | 'quickOpen'
@@ -71,7 +62,7 @@ export type WorkbenchCommandBarSnapshot = {
   loading: boolean
   error?: string | null
   hasProject: boolean
-  items: WorkbenchCommandBarItem[]
+  items: CommandResultList<WorkbenchCommandBarItem>
   fileSource?: 'all' | 'project' | 'vanilla'
   featureTypes?: { kind: string; label: string; icon: string; selected: boolean }[]
   fileIcons: Record<string, { icon: string; color?: string }>

@@ -5,17 +5,27 @@ import {
 import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
 import { whenSettled } from '~/runtime/settled'
 import { vanillaPacks } from '~/shared/vanillaPacks'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  markRaw,
+  onCleanup,
+  untrack
+} from '@solidjs/signals'
 
 import type { CommandBarDependencies } from './serviceContracts'
 import {
-  commandBarFileGroups,
-  commandBarGroups,
+  commandBarFiles,
+  commandBarResults,
   commandBarScope,
   commandBarSearchText,
-  createCommandBarFileIndex,
-  resolveCommandBarItems
+  joinResults,
+  NO_RESULTS,
+  resolveCommandBarItems,
+  type CommandBarResults
 } from '../../app/components/commandBarItems'
+import { createFileSearch } from '../../app/components/fileSearch'
 import { displayKeybindParts, resolveActionValue } from '../../app/utils/actions'
 import { createFileIcons } from './fileIcons'
 import type { WorkbenchCommandBarSnapshot, WorkbenchCommands } from './host'
@@ -39,13 +49,12 @@ export function useWorkbenchCommandBar(
   const query = createSignal('')
   const [fileSource, setFileSource] = createSignal<'all' | 'project' | 'vanilla'>('project')
   const [vanillaLoading, setVanillaLoading] = createSignal(false)
-  const [vanillaFiles, setVanillaFiles] = createSignal<Array<{ path: string; label: string }>>([])
+  const [vanillaFiles, setVanillaFiles] = createSignal<readonly string[]>([])
   const selectedFeatureTypes = createSignal<readonly string[]>([])
   const featureRefreshing = createSignal(false)
   let featureRequest = 0
   let pendingAction: string | null = null
   let disposed = false
-  const emptyItems: WorkbenchCommandBarSnapshot['items'] = []
   onCleanup(() => {
     disposed = true
     pendingAction = null
@@ -62,9 +71,10 @@ export function useWorkbenchCommandBar(
   }
   const scope = createMemo(() => commandBarScope(page.command.mode, query[0]()))
   const searchText = createMemo(() => commandBarSearchText(scope(), query[0]()))
-  const fileIndex = createMemo(() => createCommandBarFileIndex(page.command.commandFiles))
-  const vanillaIndex = createMemo(() => createCommandBarFileIndex(vanillaFiles()))
-  const knownFiles = createMemo(() => new Set(page.command.commandFiles.map(file => file.path)))
+  // Nobody searches a closed palette, so the files are only prepared once it opens.
+  const projectFiles = createMemo(() => createFileSearch(page.command.commandFiles), { lazy: true })
+  const allVanillaFiles = createMemo(() => createFileSearch(vanillaFiles()), { lazy: true })
+  const knownFiles = createMemo(() => new Set(page.command.commandFiles), { lazy: true })
   // Feature categories and classifier icons both come from file-definition JSON.
   const featureTypes = createMemo(() => [
     ...new Map(
@@ -81,36 +91,30 @@ export function useWorkbenchCommandBar(
   const selectedTypes = createMemo(() =>
     selectedFeatureTypes[0]().filter(kind => featureTypes().some(type => type.kind === kind))
   )
-  const groups = createMemo(() => {
+  // The rows leave out how files look: an icon that arrives must not reset the highlight.
+  const results = createMemo((): CommandBarResults => {
     // A closed palette must not follow the files, the caret or anything else.
-    if (!page.command.open) return []
+    if (!page.command.open) return NO_RESULTS
     void page.command.revision
     if (scope() === 'files') {
-      if (!page.shell.hasProject) return []
-      return [
-        ...(fileSource() !== 'vanilla' ? commandBarFileGroups(fileIndex(), searchText()) : []),
-        ...(fileSource() !== 'project'
-          ? commandBarFileGroups(vanillaIndex(), searchText()).map(group => ({
-              ...group,
-              id: 'vanilla',
-              label: 'Vanilla files',
-              items: group.items.map(item => {
-                const resource =
-                  item.entry.kind === 'file' ? parseVanillaResourcePath(item.entry.path) : null
-                return {
-                  ...item,
-                  icon: 'i-mdi-minecraft',
-                  description: resource
-                    ? `${resource.path} · ${resource.version.version}`
-                    : item.description
-                }
-              })
-            }))
-          : [])
-      ]
+      if (!page.shell.hasProject) return NO_RESULTS
+      return joinResults(
+        fileSource() === 'vanilla' ? NO_RESULTS : commandBarFiles(projectFiles(), searchText()),
+        fileSource() === 'project'
+          ? NO_RESULTS
+          : commandBarFiles(allVanillaFiles(), searchText(), (item, path) => {
+              const resource = parseVanillaResourcePath(path)
+              return {
+                ...item,
+                icon: 'i-mdi-minecraft',
+                description: resource
+                  ? `${resource.path} · ${resource.version.version}`
+                  : item.description
+              }
+            })
+      )
     }
-    return commandBarGroups({
-      scope: scope(),
+    return commandBarResults({
       items: resolveCommandBarItems({
         mode: page.command.mode,
         query: query[0](),
@@ -125,33 +129,12 @@ export function useWorkbenchCommandBar(
       }),
       resolveAction: action => ({
         title: resolveActionValue(action.title, ''),
-        icon: resolveActionValue(action.icon, undefined)
+        icon: resolveActionValue(action.icon, undefined),
+        disabled: resolveActionValue(action.disabled, false)
       }),
       keybindParts: displayKeybindParts
     })
   })
-  const entries = createMemo(
-    () => new Map(groups().flatMap(group => group.items.map(item => [item.id, item] as const)))
-  )
-  // Keep rows separate from icon appearance: classification updates must not
-  // reset the Solid palette's selection or regenerate the complete file list.
-  const items = createMemo(() =>
-    groups().flatMap(group =>
-      group.items.map(item => ({
-        id: item.id,
-        label: item.label,
-        prefix: item.prefix,
-        suffix: item.suffix,
-        description: item.description,
-        icon: item.icon,
-        iconColor: item.iconColor,
-        kbds: item.kbds ?? [],
-        disabled:
-          item.entry.kind === 'action' && resolveActionValue(item.entry.action.disabled, false),
-        filePath: item.entry.kind === 'file' ? item.entry.path : undefined
-      }))
-    )
-  )
   const loading = createMemo(() =>
     scope() === 'files'
       ? (fileSource() !== 'vanilla' && page.command.commandFilesLoading) ||
@@ -187,10 +170,7 @@ export function useWorkbenchCommandBar(
             // Only the release the settings select, as the service resolves it.
             const catalog = await vanillaPacks.installedCatalog()
             const files = catalog
-              ? catalog.files.map(file => ({
-                  path: vanillaResourcePath(catalog.version, file.path),
-                  label: file.path.split('/').pop()!
-                }))
+              ? catalog.files.map(file => vanillaResourcePath(catalog.version, file.path))
               : []
             if (current && !disposed) setVanillaFiles(files)
           } catch {
@@ -292,9 +272,8 @@ export function useWorkbenchCommandBar(
     },
     selectCommandItem(id) {
       if (disposed || !page.command.open) return
-      const item = entries().get(id)
-      if (!item) return
-      const entry = item.entry
+      const entry = results().entry(id)
+      if (!entry) return
       if (entry.kind === 'action' && resolveActionValue(entry.action.disabled, false)) return
       pendingAction = null
       if (entry.kind === 'file') safely(() => page.command.openFile(entry.path))
@@ -328,7 +307,8 @@ export function useWorkbenchCommandBar(
     loading: loading(),
     error: scope() === 'features' ? page.command.featureGroupsError : null,
     hasProject: page.shell.hasProject,
-    items: page.command.open ? items() : emptyItems,
+    // A list that makes its rows on demand must not be wrapped or compared item by item.
+    items: markRaw(results()),
     fileIcons: fileIcons.icons()
   }))
   return { snapshot, commands }

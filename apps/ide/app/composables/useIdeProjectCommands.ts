@@ -156,7 +156,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   })
   onCleanup(stopContext)
 
-  const commandFiles = createSignal<Array<{ path: string }>>([])
+  const commandFiles = createSignal<readonly string[]>([])
   const commandFilesLoading = createSignal(false)
   const commandFilesError = createSignal<string | null>(null)
   const commandSymbols = createSignal<CommandBarSymbol[]>([])
@@ -178,7 +178,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     commandFilesError[1](() => null)
     try {
       const paths = await operation.run(() => listProjectFiles(operation.project))
-      if (isCurrent()) commandFiles[1](() => [...paths].sort().map(path => ({ path })))
+      if (isCurrent()) commandFiles[1](() => [...paths].sort())
     } catch (cause) {
       if (isCurrent()) {
         commandFiles[1](() => [])

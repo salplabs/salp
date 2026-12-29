@@ -12,7 +12,7 @@ export type MorphBox = {
   transform?: string
 }
 export const morphTimings = {
-  panel: { open: 260, close: 260, companion: 200, fold: 160, settle: 20 },
+  panel: { open: 180, close: 140, companion: 200, fold: 160, settle: 20 },
   summon: { open: 380, close: 280, companion: 200, fold: 160, settle: 0 }
 } as const
 const px = (value: number) => `${value}px`
@@ -176,7 +176,11 @@ export function animateMorphBox(
           ? { transform: [from.transform ?? 'none', to.transform ?? 'none'] }
           : {})
       },
-      { type: 'spring', duration: 0.26, bounce: 0.12 }
+      {
+        type: 'spring',
+        duration: morphTimings.panel[opening ? 'open' : 'close'] / 1000,
+        bounce: 0.12
+      }
     )
   if (opening) {
     // Unfolding widens before it rises. An open surface growing in place rises at once: held first, streamed content
