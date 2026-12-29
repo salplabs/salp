@@ -1,0 +1,131 @@
+// Instrument only the benchmark realm. Read all pass timestamps in one transfer after the trace.
+let device,
+  querySet,
+  cursor,
+  uploads = 0,
+  draws = 0
+function hook(proto, key, count) {
+  const original = proto[key]
+  proto[key] = function () {
+    count(arguments)
+    return original.apply(this, arguments)
+  }
+}
+export function install(backend) {
+  if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
+  else if (window.GPUAdapter) {
+    const request = GPUAdapter.prototype.requestDevice
+    GPUAdapter.prototype.requestDevice = async function (options) {
+      device = await request.call(
+        this,
+        this.features.has('timestamp-query')
+          ? { ...options, requiredFeatures: ['timestamp-query'] }
+          : options
+      )
+      return device
+    }
+    const begin = GPUCommandEncoder.prototype.beginRenderPass
+    GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
+      if (!querySet) return begin.call(this, desc)
+      const timestampWrites = {
+        querySet,
+        beginningOfPassWriteIndex: cursor++,
+        endOfPassWriteIndex: cursor++
+      }
+      return begin.call(this, { ...desc, timestampWrites })
+    }
+    hook(
+      GPUQueue.prototype,
+      'writeBuffer',
+      a =>
+        (uploads +=
+          (a[4] ?? (a[2].length ?? a[2].byteLength) - (a[3] ?? 0)) * (a[2].BYTES_PER_ELEMENT ?? 1))
+    )
+    hook(GPUQueue.prototype, 'writeTexture', a => (uploads += a[3][0] * a[3][1] * 4))
+    for (const key of ['draw', 'drawIndexed'])
+      hook(GPURenderPassEncoder.prototype, key, () => draws++)
+  }
+  const gl = WebGL2RenderingContext.prototype
+  hook(
+    gl,
+    'bufferSubData',
+    a => (uploads += (a[4] || a[2].length - (a[3] ?? 0)) * (a[2].BYTES_PER_ELEMENT ?? 1))
+  )
+  hook(
+    gl,
+    'texSubImage2D',
+    a => (uploads += a[4] * a[5] * (a[6] === gl.RED ? 1 : 4) * (a[8]?.BYTES_PER_ELEMENT ?? 1))
+  )
+  for (const key of ['drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawArrays'])
+    hook(gl, key, () => draws++)
+}
+export function destroyDevice() {
+  device.destroy()
+}
+export function meters(frames, canvases, backend) {
+  const ends = [0],
+    contexts = []
+  cursor = 0
+  if (backend === 'gpu' && device?.features.has('timestamp-query'))
+    querySet = device.createQuerySet({ type: 'timestamp', count: frames * 8 })
+  if (backend === 'gl')
+    for (const canvas of canvases) {
+      const gl = canvas.getContext('webgl2'),
+        ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+      if (ext)
+        contexts.push({ gl, ext, queries: Array.from({ length: frames }, () => gl.createQuery()) })
+    }
+  return {
+    begin(i) {
+      uploads = draws = 0
+      for (const { gl, ext, queries } of contexts) gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[i])
+    },
+    end(row) {
+      for (const { gl, ext } of contexts) gl.endQuery(ext.TIME_ELAPSED_EXT)
+      ends.push(cursor)
+      row.bytes = uploads
+      row.draws = draws
+    },
+    async finish(rows) {
+      if (querySet) {
+        const size = cursor * 8
+        const resolve = device.createBuffer({
+          size,
+          usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC
+        })
+        const read = device.createBuffer({
+          size,
+          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+        })
+        const encoder = device.createCommandEncoder()
+        encoder.resolveQuerySet(querySet, 0, cursor, resolve, 0)
+        encoder.copyBufferToBuffer(resolve, 0, read, 0, size)
+        device.queue.submit([encoder.finish()])
+        await read.mapAsync(GPUMapMode.READ)
+        const timestamps = new BigUint64Array(read.getMappedRange())
+        for (let i = 0; i < frames; i++) {
+          let ns = 0n
+          for (let j = ends[i]; j < ends[i + 1]; j += 2) ns += timestamps[j + 1] - timestamps[j]
+          rows[i].gpu = Number(ns) / 1e6
+        }
+        read.unmap()
+        read.destroy()
+        resolve.destroy()
+        querySet.destroy()
+        querySet = undefined
+      }
+      if (contexts.length && contexts.length === canvases.length) {
+        for (const { gl, queries } of contexts)
+          while (!gl.getQueryParameter(queries.at(-1), gl.QUERY_RESULT_AVAILABLE))
+            await new Promise(r => requestAnimationFrame(r))
+        if (contexts.every(({ gl, ext }) => !gl.getParameter(ext.GPU_DISJOINT_EXT)))
+          for (let i = 0; i < frames; i++) {
+            rows[i].gpu = 0
+            for (const { gl, queries } of contexts)
+              rows[i].gpu += gl.getQueryParameter(queries[i], gl.QUERY_RESULT) / 1e6
+          }
+      }
+      for (const { gl, queries } of contexts) for (const q of queries) gl.deleteQuery(q)
+    }
+  }
+}
