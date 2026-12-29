@@ -1,3 +1,4 @@
+import { reserveOverview } from '../../src/features/afterPaint'
 import { drag } from '../../src/extensions/drag'
 import * as map from '../../src/extensions/minimap'
 import { overview } from '../../src/extensions/overview'
@@ -15,6 +16,28 @@ import { connectGpu, drawWithGpu } from '../../src/gpu'
 async function check(gpu: boolean) {
   const errors: string[] = []
   if (gpu && !(await connectGpu())) throw new Error('WebGPU unavailable')
+  for (const mode of ['marks', 'map']) {
+    const parent = document.getElementById('editor')!
+    reserveOverview(parent, mode)
+    const model = new EditorModel(new EditorDocument(''))
+    const view = new EditorView(parent, model)
+    try {
+      if (gpu) drawWithGpu(view)
+      view.flush()
+      const room = Math.floor((view.width - view.gutterWidth - 2) / view.charWidth)
+      if (view.width !== parent.clientWidth - (mode === 'map' ? 89 : 9))
+        errors.push(mode + ' reservation')
+      for (const n of [room, 1]) {
+        model.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('x'.repeat(n)) }] })
+        view.flush()
+        if (view.dom.scrollWidth > view.width !== (n === 1)) errors.push(mode + ' overflow ' + n)
+      }
+    } finally {
+      view.dispose()
+      model.dispose()
+      reserveOverview(parent, '')
+    }
+  }
   for (const text of [
     'abc אבגדה xyz',
     'abc مرحبا 123 xyz',
