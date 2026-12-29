@@ -1,16 +1,20 @@
 import { isFocusFromKeyboard } from '@ui-sdk/core'
-import { Tooltip, TooltipContent } from '@ui-sdk/solid/tooltip'
+import { Portal } from '@solidjs/web'
 import {
   children,
   createEffect,
   createRoot,
   createSignal,
   onCleanup,
+  onSettled,
   Show,
   untrack
 } from 'solid-js'
+import { classes } from '../classes'
+import { bindLayer } from '../layer'
 import { overlayStyles as o } from '../overlays.styles'
 import { Kbd } from '../primitives'
+import { placePopup } from './place-popup'
 import { placementSide } from './placement'
 import type { OverlayPlacement } from './types'
 
@@ -190,7 +194,6 @@ function mount() {
 }
 
 function HintPopup() {
-  const side = () => placementSide(shown()?.props.placement ?? 'bottom')
   createEffect(
     () => {
       const props = shown()?.props
@@ -201,34 +204,59 @@ function HintPopup() {
     }
   )
   return (
-    <Show when={container()} keyed>
+    <Show when={open() && container()} keyed>
       {host => (
-        <Tooltip open={open()} onOpenChange={next => !next && hide()}>
-          <TooltipContent
-            ref={(element: HTMLElement) => {
-              popup = element
-            }}
-            id={HINT_ID}
-            container={host.element as HTMLElement}
-            anchor={shown()?.element}
-            side={side().side}
-            align={side().align}
-            sideOffset={6}
-            collisionPadding={8}
-            // The hint repeats its trigger's name, so agents act on the trigger alone.
-            data-agent-hidden=""
-            class={`${o.tooltip} ${shown()?.props.class ?? ''}`}
-          >
-            <span class={o.tooltipText}>{shown()?.props.content}</span>
-            <Show when={shown()?.props.shortcuts?.length}>
-              <span class={o.tooltipShortcuts} aria-hidden="true">
-                <Kbd size="xs" class="salp-menu-kbd" keys={shown()!.props.shortcuts} />
-              </span>
-            </Show>
-          </TooltipContent>
-        </Tooltip>
+        <Portal mount={host.element}>
+          <HintBox />
+        </Portal>
       )}
     </Show>
+  )
+}
+
+function HintBox() {
+  let element!: HTMLDivElement
+  const place = () => {
+    const { side, align } = placementSide(current?.props.placement ?? 'bottom')
+    if (current) placePopup(element, current.element, { side, align, offset: 6 })
+  }
+  createEffect(
+    () => [shown(), shown()?.props.content, shown()?.props.shortcuts],
+    () => {
+      element.showPopover()
+      place()
+    }
+  )
+  onSettled(() => {
+    // Escape closes a hint before what is around it, but in a menu it closes both.
+    const release = element.closest('[role="menu"]')
+      ? undefined
+      : bindLayer(element, { onDismiss: hide })
+    document.addEventListener('scroll', place, { capture: true, passive: true })
+    return () => {
+      release?.()
+      document.removeEventListener('scroll', place, { capture: true })
+    }
+  })
+  return (
+    <div
+      ref={node => {
+        element = popup = node
+      }}
+      popover="manual"
+      role="tooltip"
+      id={HINT_ID}
+      // The hint repeats its trigger's name, so agents act on the trigger alone.
+      data-agent-hidden=""
+      class={classes(o.tooltip, shown()?.props.class)}
+    >
+      <span class={o.tooltipText}>{shown()?.props.content}</span>
+      <Show when={shown()?.props.shortcuts?.length}>
+        <span class={o.tooltipShortcuts} aria-hidden="true">
+          <Kbd size="xs" class="salp-menu-kbd" keys={shown()!.props.shortcuts} />
+        </span>
+      </Show>
+    </div>
   )
 }
 

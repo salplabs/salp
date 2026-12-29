@@ -1,22 +1,13 @@
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import {
-  Menu as UiMenu,
-  MenuContent,
-  MenuContextTrigger,
-  MenuGroup as UiMenuGroup,
-  MenuGroupLabel,
-  MenuItem as UiMenuItem,
-  MenuSeparator
-} from '@ui-sdk/solid/menu'
-import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Icon } from '../primitives'
-import { MenuEntries } from './menu-entries'
-import { usePopupContainer } from './placement'
+import { afterMenuClose } from './menu-close'
+import { MenuEntries, MenuSeparator, useMenuItem } from './menu-entries'
+import { MenuPopup, type MenuFocus } from './menu-popup'
 import { Tooltip } from './tooltip'
-import type { Size } from '../primitives'
-import type { MenuDensity, MenuHeader, MenuItem, MenuProps } from './menu-types'
+import type { PopupAnchor } from './place-popup'
+import type { MenuHeader, MenuItem, MenuProps } from './menu-types'
 import { classes } from '../classes'
 
 export type ContextMenuProps = Omit<
@@ -37,73 +28,76 @@ export type ContextMenuProps = Omit<
 }
 
 /**
- * ui-sdk's context menu: a right-click, long press or Shift+F10 opens it at the pointer.
+ * A right-click or Shift+F10 opens it at the pointer or the focused element.
  * Items marked `quick` leave the list for an icon bar under the optional header.
  */
 export function ContextMenu(props: ContextMenuProps) {
-  const container = usePopupContainer()
-  const [contentElement, setContentElement] = createSignal<HTMLElement | undefined>(undefined, {
-    ownedWrite: true
-  })
-  const [internalOpen, setInternalOpen] = createSignal(false, { ownedWrite: true })
-  let trigger: HTMLElement | undefined
-  const open = () => !props.disabled && (props.open ?? internalOpen())
+  const [internalOpen, setInternalOpen] = createSignal(false)
+  const [at, setAt] = createSignal<{ anchor: PopupAnchor; focus: MenuFocus }>()
+  let trigger!: HTMLDivElement
+  const open = createMemo(() => !props.disabled && (props.open ?? internalOpen()))
+  const setOpen = (next: boolean) =>
+    untrack(() => {
+      if (next === open()) return
+      setInternalOpen(next)
+      props.onOpenChange?.(next)
+    })
+  afterMenuClose(
+    open,
+    () => props.returnFocus?.() ?? trigger,
+    () => props.onAfterClose?.()
+  )
   return (
-    <UiMenu
-      container={container()}
-      open={open()}
-      onOpenChange={next => {
-        if (props.open === undefined) setInternalOpen(next)
-        props.onOpenChange?.(next)
-      }}
-      onOpenChangeComplete={next => {
-        if (next) return
-        // Follow-up actions run once focus is back where the menu was opened.
-        const active = document.activeElement
-        if (!active || active === document.body || contentElement()?.contains(active))
-          (props.returnFocus?.() ?? trigger)?.focus({ preventScroll: true })
-        queueMicrotask(() => props.onAfterClose?.())
-      }}
-    >
-      <MenuContextTrigger
-        ref={(element: HTMLElement) => {
+    <>
+      <div
+        ref={element => {
           trigger = element
         }}
-        disabled={props.disabled}
-        class={classes(o.contextTrigger, props.triggerClass)}
-        tabindex={props.disabled ? undefined : (props.triggerTabIndex ?? 0)}
         role="group"
         aria-label={props.ariaLabel}
+        tabindex={props.disabled ? undefined : (props.triggerTabIndex ?? 0)}
+        class={classes(o.contextTrigger, props.triggerClass)}
         data-menu-disabled={props.disabled ? '' : undefined}
+        data-open={open() ? '' : undefined}
+        onContextMenu={event => {
+          if (props.disabled || event.defaultPrevented) return
+          // A right-click inside the open menu reaches its owner through the portal.
+          if (!event.currentTarget.contains(event.target as Node)) return
+          event.preventDefault()
+          // The keyboard asks without a position.
+          const byKeyboard = !event.clientX && !event.clientY
+          setAt(
+            byKeyboard
+              ? { anchor: document.activeElement ?? trigger, focus: 'first' }
+              : { anchor: { x: event.clientX, y: event.clientY }, focus: 'menu' }
+          )
+          setOpen(true)
+        }}
       >
         {props.children}
-      </MenuContextTrigger>
-      <OverlayMountContext value={contentElement}>
-        <MenuContent
-          ref={setContentElement}
-          collisionPadding={8}
-          class={`${o.menuContent} ${props.class ?? ''}`}
-          data-size={props.size ?? 'sm'}
-          data-density={props.density ?? 'default'}
-          aria-label={props.ariaLabel}
-          finalFocus={
-            untrack(() => props.returnFocus) ? () => props.returnFocus?.() ?? null : undefined
-          }
-        >
-          <MenuBody
-            header={props.header}
-            groups={props.groups}
-            size={props.size}
-            density={props.density}
-            onSelect={props.onSelect}
-          />
-        </MenuContent>
-      </OverlayMountContext>
-    </UiMenu>
+      </div>
+      <Show when={open()}>
+        <Show when={at()} keyed>
+          {at => (
+            <MenuPopup
+              anchor={() => at.anchor}
+              placement={{ side: 'bottom', align: 'start', offset: 2 }}
+              focus={at.focus}
+              ariaLabel={props.ariaLabel}
+              class={props.class}
+              size={props.size}
+              density={props.density}
+              onSelect={props.onSelect}
+              onClose={() => setOpen(false)}
+            >
+              <MenuBody header={props.header} groups={props.groups} />
+            </MenuPopup>
+          )}
+        </Show>
+      </Show>
+    </>
   )
 }
-
-type MenuDispatch = (path: readonly string[], item: MenuItem, run: () => void) => void
 
 /** A menu's contents: the optional header and icon bar of `quick` items, then the list. */
 export function MenuBody(props: {
@@ -111,48 +105,39 @@ export function MenuBody(props: {
   groups: readonly (readonly MenuItem[])[]
   /** A name above each listed group, by its index in `groups`. */
   labels?: readonly (string | undefined)[]
-  size?: Size
-  density?: MenuDensity
-  onSelect?: (id: string) => void
-  dispatch?: MenuDispatch
 }) {
+  const id = createUniqueId()
   const quick = createMemo(() => props.groups.flatMap(group => group.filter(item => item.quick)))
   const listed = createMemo(() => props.groups.map(group => group.filter(item => !item.quick)))
   const hasList = () => listed().some(group => group.length)
   return (
     <>
       <Show when={props.header || quick().length}>
-        <UiMenuGroup class={o.menuQuickGroup} aria-label={props.header?.title ?? 'Quick actions'}>
-          <Show when={props.header}>{header => <MenuHeaderLabel header={header()} />}</Show>
+        <div
+          role="group"
+          class={o.menuQuickGroup}
+          aria-labelledby={props.header ? id : undefined}
+          aria-label={props.header ? undefined : 'Quick actions'}
+        >
+          <Show when={props.header}>{header => <MenuHeaderLabel id={id} header={header()} />}</Show>
           <Show when={quick().length}>
             <div class={o.menuQuickBar}>
-              <For each={quick()}>
-                {item => (
-                  <QuickMenuItem item={item} onSelect={props.onSelect} dispatch={props.dispatch} />
-                )}
-              </For>
+              <For each={quick()}>{item => <QuickMenuItem item={item} path={[item.id]} />}</For>
             </div>
           </Show>
-        </UiMenuGroup>
+        </div>
         <Show when={hasList()}>
-          <MenuSeparator class="salp-menu-separator mx-1 my-1 h-px bg-[var(--salp-divider-color)]" />
+          <MenuSeparator />
         </Show>
       </Show>
-      <MenuEntries
-        groups={listed()}
-        labels={props.labels}
-        size={props.size}
-        density={props.density}
-        onSelect={props.onSelect}
-        dispatch={props.dispatch}
-      />
+      <MenuEntries groups={listed()} labels={props.labels} />
     </>
   )
 }
 
-function MenuHeaderLabel(props: { header: MenuHeader }) {
+function MenuHeaderLabel(props: { id: string; header: MenuHeader }) {
   return (
-    <MenuGroupLabel class={o.menuHeader}>
+    <div id={props.id} class={o.menuHeader}>
       <Show when={props.header.icon}>
         {icon => (
           <span class={o.menuHeaderIcon} aria-hidden="true">
@@ -166,45 +151,36 @@ function MenuHeaderLabel(props: { header: MenuHeader }) {
           <span class={o.menuHeaderDetail}>{props.header.detail}</span>
         </Show>
       </span>
-    </MenuGroupLabel>
+    </div>
   )
 }
 
 /** An icon-only menu item; its tooltip names it for pointer users. */
-function QuickMenuItem(props: {
-  item: MenuItem
-  onSelect?: (id: string) => void
-  dispatch?: MenuDispatch
-}) {
-  const disabled = () => props.item.disabled || props.item.loading
+function QuickMenuItem(props: { item: MenuItem; path: readonly string[] }) {
+  const { disabled, choose, point } = useMenuItem(props)
   return (
     <Tooltip
       content={props.item.label}
       shortcuts={props.item.shortcuts ?? (props.item.shortcut ? [props.item.shortcut] : undefined)}
       placement="top"
       trigger={attributes => (
-        <UiMenuItem
-          {...(attributes as Omit<JSX.HTMLAttributes<HTMLDivElement>, 'style'>)}
-          value={props.item.id}
-          label={props.item.label}
+        <div
+          {...(attributes as JSX.HTMLAttributes<HTMLDivElement>)}
+          role="menuitem"
+          tabindex="-1"
           aria-label={props.item.label}
-          disabled={disabled()}
-          destructive={props.item.danger}
-          closeOnSelect={props.item.closeOnSelect ?? true}
+          aria-disabled={disabled() ? 'true' : undefined}
           class={o.menuQuickItem}
           data-danger={props.item.danger ? '' : undefined}
-          onSelect={() => {
-            if (disabled()) return
-            const run = () => {
-              props.item.onSelect?.()
-              props.onSelect?.(props.item.id)
-            }
-            if (props.dispatch) props.dispatch([props.item.id], props.item, run)
-            else run()
+          data-disabled={disabled() ? '' : undefined}
+          onPointerMove={point}
+          onClick={event => {
+            event.stopPropagation()
+            choose()
           }}
         >
           <Icon name={props.item.iconName ?? 'circle'} size={16} />
-        </UiMenuItem>
+        </div>
       )}
     />
   )
