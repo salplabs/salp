@@ -21,6 +21,7 @@ function fixture(count: number) {
     }
     return {
       dispose,
+      slots: () => pool.slots(),
       shown: () => pool.slots().map(slot => pool.rowAt(slot)),
       rows: () =>
         pool
@@ -67,5 +68,16 @@ it('keeps the pinned row wherever the list scrolls, and shows it once', () => {
   expect(pool.rows()).toEqual([0, 1])
   pool.resize(0)
   expect(pool.rows()).toEqual([])
+  pool.dispose()
+})
+
+it('keeps the elements of a list that got shorter for the next longer one', () => {
+  const pool = fixture(1000)
+  const slots = pool.slots()
+  pool.resize(3)
+  expect(pool.rows()).toEqual([0, 1, 2])
+  expect(pool.slots()).toBe(slots)
+  pool.resize(1000)
+  expect(pool.slots()).toBe(slots)
   pool.dispose()
 })

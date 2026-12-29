@@ -68,6 +68,7 @@ export type CommandPaletteProps<TItem extends CommandItem = CommandItem> = {
   renderShortcut?: (item: () => TItem) => JSX.Element
 }
 
+const NO_RESULTS: CommandResultList<never> = []
 const ROW_HEIGHT = PANEL_LIST_ROW_HEIGHT
 export const COMMAND_RESULTS_HEIGHT = 336
 
@@ -263,7 +264,8 @@ export function CommandSearchField(props: CommandSearchFieldProps) {
       <Field
         ref={(element: HTMLInputElement) => props.inputRef?.(element)}
         expanded={props.expanded}
-        value={view.items().at(view.current())?.id ?? null}
+        // A folded field shows no results, so it has no value.
+        value={props.expanded ? (view.items().at(view.current())?.id ?? null) : null}
         onValueChange={(id: string) => view.highlight(indexOf(id))}
         query={view.query()}
         onQueryChange={view.search}
@@ -271,7 +273,7 @@ export function CommandSearchField(props: CommandSearchFieldProps) {
         onKey={keyDown}
         results={() =>
           untrack(() => {
-            const items = view.items()
+            const items = props.expanded ? view.items() : NO_RESULTS
             return Array.from({ length: items.length }, (_, index) => {
               const { id, label, disabled } = items.at(index)!
               return { value: id, label, disabled }
@@ -381,21 +383,18 @@ export function CommandResults<TItem extends CommandItem>(props: CommandResultsP
           style={{ height: `${items().length * ROW_HEIGHT}px` }}
         >
           <For each={pool.slots()}>
-            {slot => {
-              const index = createMemo(() => pool.rowAt(slot))
-              return (
-                <Show when={index() >= 0}>
-                  <CommandRow
-                    {...props}
-                    id={view.id}
-                    index={index()}
-                    count={items().length}
-                    items={items()}
-                    highlighted={index() === view.current()}
-                  />
-                </Show>
-              )
-            }}
+            {slot => (
+              <CommandRow
+                id={view.id}
+                row={pool.rowAt(slot)}
+                count={items().length}
+                items={items()}
+                current={view.current()}
+                renderLeading={props.renderLeading}
+                renderLabel={props.renderLabel}
+                renderShortcut={props.renderShortcut}
+              />
+            )}
           </For>
         </div>
       </div>
@@ -403,32 +402,36 @@ export function CommandResults<TItem extends CommandItem>(props: CommandResultsP
   )
 }
 
-/** One reused row. Everything in it follows `index`. */
+/** One reused row. Everything in it follows `row`; without one it hides and keeps what it showed. */
 function CommandRow<TItem extends CommandItem>(
   props: Pick<CommandResultsProps<TItem>, 'renderLeading' | 'renderLabel' | 'renderShortcut'> & {
     id: string
-    index: number
+    /** The result it shows, or -1. */
+    row: number
     count: number
     items: CommandResultList<TItem>
-    highlighted: boolean
+    current: number
   }
 ) {
-  const item = createMemo<TItem>(previous => props.items.at(props.index) ?? previous!)
+  const row = createMemo(() => props.row)
+  const highlighted = createMemo(() => row() >= 0 && row() === props.current)
+  const item = createMemo<TItem>(previous => props.items.at(row()) ?? previous!)
   return (
     <div
-      id={`${props.id}-${props.index}`}
+      id={row() < 0 ? undefined : `${props.id}-${row()}`}
       role="option"
-      data-index={props.index}
+      hidden={row() < 0}
+      data-index={row()}
       aria-label={item().label}
       aria-description={item().description}
-      aria-selected={props.highlighted ? 'true' : 'false'}
+      aria-selected={highlighted() ? 'true' : 'false'}
       aria-disabled={item().disabled ? 'true' : undefined}
-      aria-posinset={props.index + 1}
+      aria-posinset={row() + 1}
       aria-setsize={props.count}
-      data-highlighted={props.highlighted ? '' : undefined}
+      data-highlighted={highlighted() ? '' : undefined}
       data-disabled={item().disabled ? '' : undefined}
-      class="salp-command-item group/command absolute inset-x-1.5 flex h-12 cursor-default select-none items-center gap-3 rounded-md px-3 [contain:layout_style] hover:bg-[var(--salp-state-hover)] data-[highlighted]:bg-[var(--salp-state-selected)] data-[highlighted]:text-[var(--salp-state-text)] data-[highlighted]:shadow-[var(--salp-shadow-raised)] data-[highlighted]:hover:bg-[var(--salp-state-selected-hover)] data-[disabled]:opacity-40 [&>.salp-icon]:size-[1.125rem] [&>.salp-icon]:shrink-0 [&>.salp-icon]:text-[var(--salp-text-muted)] data-[highlighted]:[&>.salp-icon]:text-[var(--salp-state-text)]"
-      style={{ top: `${props.index * ROW_HEIGHT}px` }}
+      class="salp-command-item group/command absolute inset-x-1.5 flex h-12 [&[hidden]]:hidden cursor-default select-none items-center gap-3 rounded-md px-3 [contain:layout_style] hover:bg-[var(--salp-state-hover)] data-[highlighted]:bg-[var(--salp-state-selected)] data-[highlighted]:text-[var(--salp-state-text)] data-[highlighted]:shadow-[var(--salp-shadow-raised)] data-[highlighted]:hover:bg-[var(--salp-state-selected-hover)] data-[disabled]:opacity-40 [&>.salp-icon]:size-[1.125rem] [&>.salp-icon]:shrink-0 [&>.salp-icon]:text-[var(--salp-text-muted)] data-[highlighted]:[&>.salp-icon]:text-[var(--salp-state-text)]"
+      style={{ top: `${row() * ROW_HEIGHT}px` }}
     >
       {props.renderLeading ? (
         props.renderLeading(item)

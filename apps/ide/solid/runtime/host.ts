@@ -50,7 +50,7 @@ export function initialWorkbenchSnapshot(): WorkbenchShellSnapshot {
       loading: false,
       hasProject: false,
       items: [],
-      fileIcons: {}
+      fileIcon: () => ({ icon: 'i-lucide-file' })
     },
     menus: [],
     library: { visible: true, loading: true, error: null },
@@ -209,7 +209,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
       setCommandFeatureType: (kind, selected) => call('setCommandFeatureType', kind, selected),
       selectCommandItem: id => call('selectCommandItem', id),
       commandBarAfterClose: () => call('commandBarAfterClose'),
-      requestCommandFileIcon: path => call('requestCommandFileIcon', path),
       openCommandPalette: mode => call('openCommandPalette', mode),
       toggleColorMode: () => call('toggleColorMode'),
       runBuild: () => call('runBuild'),

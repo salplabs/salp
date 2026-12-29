@@ -30,6 +30,8 @@ export const commandField = definePrimitive({
     results: 'callback'
   },
   controlled: ['value', 'query'],
+  // Only agents read them, so a key or a letter doesn't build the field's attributes again.
+  live: ['value', 'query'],
   state: (options: CommandFieldOptions) => ({
     expanded: options.expanded,
     value: options.value,

@@ -1,8 +1,9 @@
-import { createEffect, createSignal, onCleanup } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
 import type { NativeMenuEntry, NativeMenuGroup } from '@salpland/ide-runtime/protocol'
 
 import {
   compactKeybind,
+  createMenuModel,
   onKeybindChange,
   resolveAction,
   resolveActionValue,
@@ -126,13 +127,19 @@ export function useNativeMenu(page: NativeMenuServices) {
     isMacPlatform() &&
     (waited[0]() || (page.shell.restorePhase ?? 'idle') === 'idle')
   const painted = afterFirstPaint(enabled)
+  const active = createMemo(() => painted() && enabled())
+  const menus = createMenuModel(includes => {
+    if (!active()) return []
+    void revision[0]()
+    const context = page.shell.actionContext()
+    const groups = page.shell.ideActions.registry.menuGroups(context, includes)
+    return groups.map(group => ({
+      id: group.id,
+      native: nativeMenuGroups([group], context, true)[0]!
+    }))
+  })
   createEffect(
-    () => {
-      if (!painted() || !enabled()) return null
-      void revision[0]()
-      const context = page.shell.actionContext()
-      return nativeMenuGroups(page.shell.ideActions.registry.menuGroups(context), context, true)
-    },
+    () => (active() ? menus().map(menu => menu.native) : null),
     groups => {
       if (groups) sync.request(groups)
     }

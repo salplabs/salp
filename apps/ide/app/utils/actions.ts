@@ -1,4 +1,4 @@
-import { createContext, createSignal, runWithOwner } from '@solidjs/signals'
+import { createContext, createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 
 import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salpland/ui'
 import { isMacPlatform, normalizeKeyboardShortcut } from './keyboard'
@@ -609,6 +609,22 @@ function byTitle(left: IdeAction, right: IdeAction): number {
   return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
 }
 
+/**
+ * The menus, made by `build`. The Edit menu follows the focus and the selection, which change all
+ * the time, so it is made apart from the others.
+ */
+export function createMenuModel<Group extends { id: string }>(
+  build: (includes: (label: string) => boolean) => readonly Group[]
+): () => readonly Group[] {
+  const place = (id: string) => IDE_MENU_GROUP_INDEX.get(id) ?? IDE_MENU_GROUP_ORDER.length
+  const edit = createMemo(() => build(label => label === 'Edit'))
+  const others = createMemo(() => build(label => label !== 'Edit'))
+  return createMemo(() => {
+    const after = others().findIndex(group => place(group.id) > place('Edit'))
+    return others().toSpliced(after < 0 ? others().length : after, 0, ...edit())
+  })
+}
+
 export function createActionRegistry() {
   const sources = new Map<string, IdeActionSource>()
   const revision = createSignal(0)
@@ -673,7 +689,10 @@ export function createActionRegistry() {
     return list().filter(action => actionIsAvailable(action, ctx))
   }
 
-  function menuGroups(ctx: ActionContext): IdeMenuGroup[] {
+  function menuGroups(
+    ctx: ActionContext,
+    includes: (label: string) => boolean = () => true
+  ): IdeMenuGroup[] {
     void revision[0]()
     const result: IdeMenuGroup[] = []
     const byLabel = new Map<string, IdeMenuGroup>()
@@ -706,7 +725,7 @@ export function createActionRegistry() {
     }
     for (const source of sources.values()) {
       for (const action of source.actions?.() ?? []) {
-        if (action.menuGroup) addActions(action.menuGroup, [action])
+        if (action.menuGroup && includes(action.menuGroup)) addActions(action.menuGroup, [action])
       }
     }
     return result

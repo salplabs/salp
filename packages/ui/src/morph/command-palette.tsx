@@ -231,7 +231,7 @@ export function MorphCommandPalette<TItem extends CommandItem>(
           <div
             aria-hidden="true"
             class={classes(
-              'salp-morph-command-backdrop fixed inset-0 z-[100] bg-black/30 transition-opacity duration-[var(--salp-motion-normal)] starting:opacity-0 motion-reduce:transition-none',
+              'salp-morph-command-backdrop fixed inset-0 z-[100] bg-black/30 backdrop-blur-[2px] transition-opacity duration-[var(--salp-motion-normal)] starting:opacity-0 motion-reduce:transition-none',
               !props.open && 'pointer-events-none opacity-0'
             )}
             onPointerDown={event => {
@@ -275,6 +275,7 @@ export function MorphCommandPalette<TItem extends CommandItem>(
           >
             <MorphSurface
               expanded={props.open && !props.disabled}
+              keepPanel
               ready={rect().width > 0}
               anchor="top-center"
               origin="top-center"

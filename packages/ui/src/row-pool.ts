@@ -6,15 +6,16 @@ const STEP = 4
 const PINNED = -1
 
 export type RowPool = {
-  /** One entry per mounted row element. An entry keeps its element while the list scrolls. */
+  /** One entry per row element. An entry keeps its element for as long as the list exists. */
   slots(): readonly number[]
-  /** The row that a slot shows now, or -1 while it shows none. */
+  /** The row that a slot shows now, or -1 while its element has to hide. */
   rowAt(slot: number): number
 }
 
 /**
  * A fixed set of row elements for a scrolling list of any length. Every row has its own slot,
  * `row % size`, so scrolling by one row hands one element new data and leaves the others alone.
+ * Elements that a shorter list doesn't need stay for the next longer one.
  */
 export function createRowPool(options: {
   count(): number
@@ -39,24 +40,28 @@ export function createRowPool(options: {
       )
     )
   )
-  const mounted = createMemo(() => Math.min(size(), options.count()))
-  const slots = createMemo(() => {
-    const all: number[] = []
-    for (let slot = 0; slot < mounted(); slot++) all.push(slot)
-    all.push(PINNED)
+  /** The pinned row while the window doesn't show it, or -1. */
+  const outside = createMemo(() => {
+    const row = options.pinned()
+    return row < options.count() && (row < first() || row >= first() + size()) ? row : -1
+  })
+  const slots = createMemo<readonly number[]>((before = []) => {
+    const isPinned = before[0] === PINNED
+    const mounted = before.length - (isPinned ? 1 : 0)
+    const needed = Math.max(mounted, Math.min(size(), options.count()))
+    if (needed === mounted && (isPinned || outside() < 0)) return before
+    const all: number[] = isPinned || outside() >= 0 ? [PINNED] : []
+    for (let slot = 0; slot < needed; slot++) all.push(slot)
     return all
   })
   return {
     slots,
     rowAt(slot) {
+      if (slot === PINNED) return outside()
+      if (slot >= size()) return -1
       const start = first()
-      const count = options.count()
-      if (slot === PINNED) {
-        const row = options.pinned()
-        return row < count && (row < start || row >= start + size()) ? row : -1
-      }
       const row = start + ((slot - (start % size()) + size()) % size())
-      return row < count ? row : -1
+      return row < options.count() ? row : -1
     }
   }
 }

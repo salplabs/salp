@@ -1,4 +1,4 @@
-import { createEffect, createMemo, For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import {
   Button,
   CommandKeyHints,
@@ -71,25 +71,20 @@ const PREFIX_HINTS = [
   { prefix: '>', label: 'Commands', icon: 'chevron-right' }
 ] as const
 
-/** A row owns only its visible icon request; classification stays with the session. */
-function CommandBarItemIcon(props: SolidCommandBarProps & { item: () => WorkbenchCommandBarItem }) {
-  createEffect(
-    () => props.item().filePath,
-    path => {
-      if (path) props.host.commands.requestCommandFileIcon(path)
-    }
-  )
-  const known = () => {
+function CommandBarItemIcon(props: {
+  state: WorkbenchCommandBarSnapshot
+  item: () => WorkbenchCommandBarItem
+}) {
+  const file = createMemo(() => {
     const path = props.item().filePath
-    return path === undefined ? undefined : props.state.fileIcons[path]
-  }
-  const color = () => known()?.color ?? (known() ? undefined : props.item().iconColor)
+    return path === undefined ? undefined : props.state.fileIcon(path)
+  })
+  // Compared as text, so a row that shows another file of the same kind leaves its icon alone.
+  const color = createMemo(() => (file() ? file()!.color : props.item().iconColor))
+  const style = createMemo(() => (color() ? { color: color() } : undefined))
   return (
     <span class={panelListStyles.iconTile} aria-hidden="true">
-      <Icon
-        name={known()?.icon ?? props.item().icon}
-        style={color() ? { color: color() } : undefined}
-      />
+      <Icon name={file()?.icon ?? props.item().icon} style={style()} />
     </span>
   )
 }
@@ -148,9 +143,7 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
       inputRef={element => {
         input = element
       }}
-      renderLeading={item => (
-        <CommandBarItemIcon item={item} state={props.state} host={props.host} />
-      )}
+      renderLeading={item => <CommandBarItemIcon item={item} state={props.state} />}
       renderLabel={item => (
         <>
           <Show when={item().prefix}>
@@ -161,8 +154,13 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
             )}
           </Show>
           <span class="salp-command-label">
-            <For each={highlightSegments(item().label, searchText())}>
-              {segment => (segment.match ? <Mark>{segment.text}</Mark> : segment.text)}
+            {/* By position, so the next key changes the texts instead of making new elements. */}
+            <For each={highlightSegments(item().label, searchText())} keyed={false}>
+              {segment => (
+                <Show when={segment().match} fallback={segment().text}>
+                  <Mark>{segment().text}</Mark>
+                </Show>
+              )}
             </For>
           </span>
           <Show when={item().suffix}>

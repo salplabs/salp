@@ -33,4 +33,10 @@ describe('file search', () => {
     search.find('pig')
     expect([...cows]).toEqual([0])
   })
+
+  it('finds files after a name that is longer in lowercase', () => {
+    const search = createFileSearch(['İİİ.json', 'cow.json', 'pig.json'], ['İ', '', 'Pig'])
+    expect(find(search, 'cow')).toEqual([1])
+    expect(find(search, 'pig')).toEqual([2])
+  })
 })

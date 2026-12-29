@@ -25,9 +25,8 @@ import {
   resolveCommandBarItems,
   type CommandBarResults
 } from '../../app/components/commandBarItems'
-import { createFileSearch } from '../../app/components/fileSearch'
+import { createFileSearch, type FileSearch } from '../../app/components/fileSearch'
 import { displayKeybindParts, resolveActionValue } from '../../app/utils/actions'
-import { createFileIcons } from './fileIcons'
 import type { WorkbenchCommandBarSnapshot, WorkbenchCommands } from './host'
 
 type CommandBarCommands = Pick<
@@ -38,7 +37,6 @@ type CommandBarCommands = Pick<
   | 'setCommandOpen'
   | 'selectCommandItem'
   | 'commandBarAfterClose'
-  | 'requestCommandFileIcon'
 >
 
 /** Adapts the existing session's command sources without creating document owners. */
@@ -71,10 +69,14 @@ export function useWorkbenchCommandBar(
   }
   const scope = createMemo(() => commandBarScope(page.command.mode, query[0]()))
   const searchText = createMemo(() => commandBarSearchText(scope(), query[0]()))
-  // Nobody searches a closed palette, so the files are only prepared once it opens.
-  const projectFiles = createMemo(() => createFileSearch(page.command.commandFiles), { lazy: true })
+  // Prepared when someone searches, and once for each list: a lazy memo would forget it on close.
+  let projectSearch: FileSearch | undefined
+  const projectFiles = () => {
+    const paths = page.command.commandFiles
+    if (projectSearch?.paths !== paths) projectSearch = createFileSearch(paths)
+    return projectSearch
+  }
   const allVanillaFiles = createMemo(() => createFileSearch(vanillaFiles()), { lazy: true })
-  const knownFiles = createMemo(() => new Set(page.command.commandFiles), { lazy: true })
   // Feature categories and classifier icons both come from file-definition JSON.
   const featureTypes = createMemo(() => [
     ...new Map(
@@ -107,6 +109,8 @@ export function useWorkbenchCommandBar(
               return {
                 ...item,
                 icon: 'i-mdi-minecraft',
+                // It isn't in the project, which decides how files look.
+                filePath: undefined,
                 description: resource
                   ? `${resource.path} · ${resource.version.version}`
                   : item.description
@@ -151,14 +155,6 @@ export function useWorkbenchCommandBar(
             ? page.command.workspaceSymbolsLoading
             : false
   )
-  const fileIcons = createFileIcons(
-    path => {
-      const { icon, color } = page.command.resolveProjectFileIcon(path)
-      return { icon, color }
-    },
-    path => page.command.open && scope() === 'files' && knownFiles().has(path)
-  )
-
   createEffect(
     () => page.command.open && page.command.mode === 'quickOpen',
     open => {
@@ -190,7 +186,6 @@ export function useWorkbenchCommandBar(
   const resetSession = () => {
     query[1](() => '')
     setFileSource('project')
-    fileIcons.clear()
     selectedFeatureTypes[1]([])
     pendingAction = null
   }
@@ -267,9 +262,6 @@ export function useWorkbenchCommandBar(
       if (!open && page.command.open) untrack(resetSession)
       page.command.open = open
     },
-    requestCommandFileIcon(path) {
-      if (!disposed && page.command.open && knownFiles().has(path)) fileIcons.request(path)
-    },
     selectCommandItem(id) {
       if (disposed || !page.command.open) return
       const entry = results().entry(id)
@@ -309,7 +301,7 @@ export function useWorkbenchCommandBar(
     hasProject: page.shell.hasProject,
     // A list that makes its rows on demand must not be wrapped or compared item by item.
     items: markRaw(results()),
-    fileIcons: fileIcons.icons()
+    fileIcon: page.command.resolveProjectFileIcon
   }))
   return { snapshot, commands }
 }

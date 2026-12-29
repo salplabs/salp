@@ -12,19 +12,24 @@ export type FileSearch = {
  */
 export function createFileSearch(paths: readonly string[], labels?: readonly string[]): FileSearch {
   const { length } = paths
-  const names: string[] = []
   /** Where each file's names end. */
   const ends = new Uint32Array(length)
   const all = new Uint32Array(length)
+  const joined = labels
+    ? paths.map((path, index) => `${path} ${labels[index]}`).join('\n')
+    : paths.join('\n')
+  const text = joined.toLowerCase()
+  // Lowercase is longer for a few letters, such as İ. Then each name has to be measured again.
+  const isSameLength = text.length === joined.length
   let end = 0
   for (let index = 0; index < length; index++) {
-    const name = (labels ? `${paths[index]} ${labels[index]}` : paths[index]!).toLowerCase()
-    names.push(name)
-    end += name.length + 1
+    const name = paths[index]!
+    const label = labels?.[index]
+    end += (isSameLength ? name : name.toLowerCase()).length + 1
+    if (label !== undefined) end += (isSameLength ? label : label.toLowerCase()).length + 1
     ends[index] = end
     all[index] = index
   }
-  const text = names.join('\n')
   const found = new Uint32Array(length)
   return {
     paths,

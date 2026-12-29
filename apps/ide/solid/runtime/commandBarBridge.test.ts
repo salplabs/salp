@@ -138,7 +138,7 @@ describe('command bar session bridge', () => {
     expect(title).toHaveBeenCalled()
   })
 
-  it('keeps the closed snapshot empty and classifies only requested visible files without replacing rows', async () => {
+  it('keeps the closed snapshot empty and leaves out how files look, which each row reads by itself', async () => {
     const test = await fixture({ open: false, mode: 'quickOpen' })
     const closed = test.bridge.snapshot().items
     expect(closed).toHaveLength(0)
@@ -148,17 +148,11 @@ describe('command bar session bridge', () => {
     const items = test.bridge.snapshot().items
     expect(items.length).toBe(1000)
     expect(test.resolveIcon).not.toHaveBeenCalled()
-    test.bridge.commands.requestCommandFileIcon('BP/entities/0.json')
-    test.bridge.commands.requestCommandFileIcon('BP/entities/0.json')
-    test.bridge.commands.requestCommandFileIcon('not-a-result.json')
-    await whenSettled()
-    expect(test.bridge.snapshot().fileIcons).toEqual({
-      'BP/entities/0.json': { icon: 'i-mdi-code-json', color: '#00aa00' }
-    })
-    expect(test.resolveIcon).toHaveBeenCalledTimes(1)
+    const { fileIcon } = test.bridge.snapshot()
+    expect(fileIcon('BP/entities/0.json').color).toBe('#00aa00')
     test.color[1](() => '#00bb00')
     await whenSettled()
-    expect(test.bridge.snapshot().fileIcons['BP/entities/0.json']?.color).toBe('#00bb00')
+    expect(fileIcon('BP/entities/0.json').color).toBe('#00bb00')
     expect(test.bridge.snapshot().items).toBe(items)
     test.bridge.commands.setCommandOpen(false)
     await whenSettled()

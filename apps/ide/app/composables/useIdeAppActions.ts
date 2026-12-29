@@ -434,9 +434,16 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
 
   const actionContext = (): ActionContext => ({
     hasProject: !!workspace.project(),
-    nativeInputFocused: inputTarget[0]() !== null,
-    nativeCopyAvailable: nativeCopyAvailable[0]() && !clipboardTarget(),
-    nativePasteAvailable: nativePasteAvailable[0]() && !clipboardTarget(),
+    // Read on demand: only the Edit actions ask, so nothing else follows the focus and the selection.
+    get nativeInputFocused() {
+      return inputTarget[0]() !== null
+    },
+    get nativeCopyAvailable() {
+      return nativeCopyAvailable[0]() && !clipboardTarget()
+    },
+    get nativePasteAvailable() {
+      return nativePasteAvailable[0]() && !clipboardTarget()
+    },
     dirtyCount: dirtyCount(),
     actionRevision: menuActionRevision(),
     editorGroupId: options.focusedGroupId?.() ?? undefined

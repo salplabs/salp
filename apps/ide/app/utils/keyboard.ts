@@ -217,12 +217,21 @@ export function nativeCopyTarget(): Document | null {
   const input = nativeEditTarget()
   if (input) return input.canCopy ? input.element.ownerDocument : null
   const selection = document.getSelection()
-  if (!selection || selection.isCollapsed || !selection.toString()) return null
-  for (const node of [selection.anchorNode, selection.focusNode]) {
-    const element = selectionElement(node)
-    if (!element?.isConnected || element.closest('.salp-code-content')) return null
-  }
-  return document
+  // `isCollapsed` and `toString()` wait for the layout, which every key and focus change would pay.
+  if (
+    !selection ||
+    (selection.anchorNode === selection.focusNode &&
+      selection.anchorOffset === selection.focusOffset) ||
+    !isUiText(selection.anchorNode) ||
+    !isUiText(selection.focusNode)
+  )
+    return null
+  return selection.toString() ? document : null
+}
+
+function isUiText(node: Node | null) {
+  const element = selectionElement(node)
+  return !!element?.isConnected && !element.closest('.salp-code-content')
 }
 
 /**

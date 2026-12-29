@@ -151,10 +151,9 @@ export function commandBarFiles(
     },
     entry(id) {
       if (!id.startsWith(FILE_ID)) return
-      const file = found.find(file => id === FILE_ID + search.paths[file]!)
-      return file === undefined
-        ? undefined
-        : { kind: 'file', path: search.paths[file]!, label: labelOf(file) }
+      const path = id.slice(FILE_ID.length)
+      const file = found.find(file => path === search.paths[file])
+      return file === undefined ? undefined : { kind: 'file', path, label: labelOf(file) }
     }
   }
 }

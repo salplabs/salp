@@ -142,10 +142,7 @@ describe('useShellState', () => {
           ]
         }
       ],
-      commandBar: {
-        ...initial.commandBar,
-        fileIcons: { a: { icon: 'files' }, b: { icon: 'folder' } }
-      }
+      windowStyle: { a: 1, b: 2 }
     })
     let state!: Store<WorkbenchShellSnapshot>
     createRoot(dispose => {
@@ -178,7 +175,7 @@ describe('useShellState', () => {
           ]
         }
       ],
-      commandBar: { ...host.getSnapshot().commandBar, fileIcons: { a: { icon: 'file' } } }
+      windowStyle: { a: 3 }
     })
     flush()
     expect(state.menus[0]!.items[0]![0] === open).toBe(true)
@@ -186,7 +183,7 @@ describe('useShellState', () => {
     expect(recent.label).toBe('Latest')
     expect(open.checked).toBeUndefined()
     expect('checked' in open).toBe(false)
-    expect(Object.keys(state.commandBar.fileIcons)).toEqual(['a'])
+    expect(Object.keys(state.windowStyle)).toEqual(['a'])
   })
 
   it('pulls a change made during subscription and stops all callbacks with its owner', () => {

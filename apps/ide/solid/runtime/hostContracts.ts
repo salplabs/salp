@@ -65,7 +65,8 @@ export type WorkbenchCommandBarSnapshot = {
   items: CommandResultList<WorkbenchCommandBarItem>
   fileSource?: 'all' | 'project' | 'vanilla'
   featureTypes?: { kind: string; label: string; icon: string; selected: boolean }[]
-  fileIcons: Record<string, { icon: string; color?: string }>
+  /** How a project file looks. Reactive, so only the rows that read it follow a change. */
+  fileIcon(path: string): { icon: string; color?: string }
 }
 
 export type WorkbenchProject = {
@@ -181,7 +182,6 @@ export type WorkbenchCommands = ExplorerCommands & {
   setCommandOpen(open: boolean): void
   selectCommandItem(id: string): void
   commandBarAfterClose(): void
-  requestCommandFileIcon(path: string): void
   openCommandPalette(mode?: 'commands' | 'quickOpen'): void
   toggleColorMode(): void
   runBuild(): void
