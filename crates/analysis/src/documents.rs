@@ -99,8 +99,8 @@ impl Document {
         self.analysis.get().unwrap_or(&self.snapshot)
     }
 
-    pub(crate) fn matches_content(&self, content: &Arc<str>) -> bool {
-        Arc::ptr_eq(content, &self.text) || content == &self.text
+    pub(crate) fn matches_content(&self, content: &salp_source::Revision) -> bool {
+        content == &self.text
     }
 
     /// Queued workers can hold a different source revision. Query only the
@@ -113,7 +113,7 @@ impl Document {
     ) -> Option<T> {
         let (db, file) = db.zip(file)?;
         salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-            let content = file.content(db);
+            let content = file.revision(db);
             if !self.matches_content(content) {
                 return None;
             }

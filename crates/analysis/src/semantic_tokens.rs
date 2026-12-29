@@ -65,7 +65,7 @@ pub(crate) fn document_tokens(
                 return Box::default();
             };
             // URI aliases share one project input, but can have different buffers.
-            let data = if document.matches_content(file.content(db.borrow())) {
+            let data = if document.matches_content(file.revision(db.borrow())) {
                 let tokens = crate::queries::semantic_token_data(
                     db.borrow(),
                     file,
