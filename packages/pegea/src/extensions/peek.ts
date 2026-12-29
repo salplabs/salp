@@ -14,6 +14,8 @@ export interface PeekLease {
   retainUnsaved(): void
 }
 let active: (() => void) | undefined
+// The last request owns focus, even if an earlier document loads later.
+let latest = 0
 /** Lines are zero based. Only activation acquires a document and mounts an editor. */
 export function peek(
   outer: EditorView,
@@ -76,14 +78,18 @@ export function peek(
   const unregister = outer.use(() => close)
   async function edit(event?: MouseEvent) {
     if (inner || pending || controller.signal.aborted) return
+    const request = ++latest
     pending = true
     let opened: PeekLease | null
     try {
       opened = await acquire(controller.signal)
+    } catch (error) {
+      if (request === latest && !controller.signal.aborted) throw error
+      return
     } finally {
       pending = false
     }
-    if (!opened || controller.signal.aborted || !opened.document.canEdit()) {
+    if (!opened || request !== latest || controller.signal.aborted || !opened.document.canEdit()) {
       opened?.release()
       return
     }

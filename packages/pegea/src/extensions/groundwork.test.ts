@@ -71,3 +71,31 @@ it('shares unsaved edits immediately and retains them before releasing the peek'
   expect(events).toEqual(['keep', 'release', 'release', 'release'])
   model.dispose()
 })
+
+it('keeps the most recently requested preview when document loads finish out of order', async () => {
+  const { view, model } = createEditor('shared')
+  const lease = { document: model.document, release: vi.fn(), retainUnsaved: vi.fn() }
+  let finish!: (value: typeof lease) => void
+  const slow = new Promise<typeof lease>(resolve => {
+    finish = resolve
+  })
+  const first = peek(view, model.text, model.language, 0, 0, 1, () => slow)
+  const second = peek(view, model.text, model.language, 0, 0, 1, async () => lease)
+  document.body.append(first.element, second.element)
+  try {
+    const opening = first.edit()
+    await second.edit()
+    const editor = second.view
+    expect(editor).toBeDefined()
+    finish(lease)
+    await opening
+    expect(second.view).toBe(editor)
+    expect(first.view).toBeUndefined()
+    expect(lease.release).toHaveBeenCalledTimes(1)
+  } finally {
+    first.close()
+    second.close()
+    view.dispose()
+    model.dispose()
+  }
+})
