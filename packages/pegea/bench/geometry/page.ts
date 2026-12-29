@@ -1,3 +1,4 @@
+import { suggestions } from '../../src/extensions/suggestions'
 import { codeLens } from '../../src/extensions/codeLens'
 import { checkTransfer } from './transfer'
 import { DiffView } from '../../src/extensions/diff'
@@ -311,7 +312,67 @@ async function check(gpu: boolean) {
   }
   return errors
 }
-Object.assign(window, { check })
+/** Touch keeps the focused row in the page even when it is far outside the viewport. */
+async function checkTouch() {
+  const errors: string[] = []
+  const line = 'text '.repeat(24) + '\n'
+  const model = new EditorModel(new EditorDocument(line.repeat(2000)))
+  const view = new EditorView(document.getElementById('editor')!, model)
+  const ghost = suggestions(
+    view,
+    async () => 'first\nsecond',
+    () => false
+  )
+  try {
+    if (!view.nativeSelection) throw new Error('Expected native selection')
+    model.select(singleSelection(line.length * 10))
+    view.focus()
+    await new Promise(resolve => setTimeout(resolve, 350))
+    for (const [left, top] of [
+      [0, 0],
+      [112, 90],
+      [40, 9120],
+      [144, 16450],
+      [0, 39]
+    ] as const) {
+      view.dom.scrollTo(left, top)
+      await new Promise(requestAnimationFrame)
+      view.flush()
+      const numbers = view.canvas.querySelector(
+        '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
+      )!
+      const first = view.rows.all[view.plan.firstVisible]!
+      if (
+        parseInt(numbers.textContent!) !== first.line + 1 ||
+        Math.abs(numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top) >
+          1
+      )
+        errors.push('touch gutter at ' + top)
+      const block = view.blockLayer.querySelector('.salp-code-block')
+      if (top > 1000) {
+        if (block) errors.push('offscreen suggestion at ' + top)
+        continue
+      }
+      const row = view.content.querySelector('[data-label]')?.closest('.salp-code-row')
+      if (!block || !row) {
+        errors.push('missing suggestion at ' + top)
+        continue
+      }
+      const rect = block.getBoundingClientRect()
+      const anchor = row.getBoundingClientRect()
+      if (Math.abs(rect.x - anchor.x) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
+        errors.push('detached suggestion at ' + top)
+      if (left && !document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-gutter'))
+        errors.push('suggestion covers gutter')
+    }
+  } finally {
+    ghost.dispose()
+    view.dispose()
+    model.dispose()
+  }
+  return errors
+}
+Object.assign(window, { check, checkTouch })
 
 function startDrag(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('one two'))
