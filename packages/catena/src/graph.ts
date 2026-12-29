@@ -138,7 +138,9 @@ export class Graph {
   wire = new Int32Array(256).fill(NONE)
   /** The next wire at the pin it starts at, and at the one it ends at. */
   nextWire = new Int32Array(256)
-  wireTag = new Int32Array(128)
+  /** Incoming wires can share a pin by the thousands. Keep their predecessor for constant-time removal. */
+  private previousIn = new Int32Array(new ArrayBuffer(256 * 4), 0, 128)
+  wireTag = new Int32Array(this.previousIn.buffer, this.previousIn.byteLength)
   wireCount = 0
   wireEnd = 0
 
@@ -394,11 +396,13 @@ export class Graph {
   connect(from: number, to: number, style = 0): number {
     const wire = this.#freeWires.pop() ?? this.wireEnd++
     if (wire >= this.wireTag.length)
-      this.#grow(this.wireTag.length * 2, 5, ['wire', 'nextWire', 'wireTag'])
+      this.#grow(this.wireTag.length * 2, 6, ['wire', 'nextWire', 'previousIn', 'wireTag'])
     this.wire[wire * 2] = from | (style << PIN_BITS)
     this.wire[wire * 2 + 1] = to
     this.nextWire[wire * 2] = this.firstWire[from]!
-    this.nextWire[wire * 2 + 1] = this.firstWire[to]!
+    const head = this.firstWire[to]!
+    this.nextWire[wire * 2 + 1] = head
+    if (head !== NONE) this.previousIn[head] = wire
     this.firstWire[from] = this.firstWire[to] = wire
     this.wireTag[wire] = NONE
     this.wireCount++
@@ -412,8 +416,19 @@ export class Graph {
   disconnect(wire: number): void {
     const from = this.wireFrom(wire)
     const to = this.wireTo(wire)
-    this.#unlink(wire, from, 0)
-    this.#unlink(wire, to, 1)
+    let other = this.firstWire[from]!
+    if (other === wire) this.firstWire[from] = this.nextWire[wire * 2]!
+    else {
+      while (this.nextWire[other * 2] !== wire) other = this.nextWire[other * 2]!
+      this.nextWire[other * 2] = this.nextWire[wire * 2]!
+    }
+    const next = this.nextWire[wire * 2 + 1]!
+    if (this.firstWire[to] === wire) this.firstWire[to] = next
+    else {
+      const previous = this.previousIn[wire]!
+      this.nextWire[previous * 2 + 1] = next
+      if (next !== NONE) this.previousIn[next] = previous
+    }
     this.wire[wire * 2] = this.wire[wire * 2 + 1] = NONE
     this.#freeWires.push(wire)
     this.wireCount--
@@ -450,17 +465,6 @@ export class Graph {
     let wire = this.firstWire[from]!
     while (wire !== NONE && this.wireTo(wire) !== to) wire = this.nextWire[wire * 2]!
     return wire
-  }
-
-  #unlink(wire: number, pin: number, end: 0 | 1): void {
-    const next = this.nextWire[wire * 2 + end]!
-    let other = this.firstWire[pin]!
-    if (other === wire) {
-      this.firstWire[pin] = next
-      return
-    }
-    while (this.nextWire[other * 2 + end] !== wire) other = this.nextWire[other * 2 + end]!
-    this.nextWire[other * 2 + end] = next
   }
 
   /** The ninth link answers the only question we need about degree, even for a huge hub. */
@@ -535,6 +539,7 @@ export class Graph {
       | 'rowTag'
       | 'wire'
       | 'nextWire'
+      | 'previousIn'
       | 'wireTag'
     )[]
   ): void {

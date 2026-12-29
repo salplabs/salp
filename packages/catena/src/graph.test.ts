@@ -420,3 +420,39 @@ it('sizes the visible list for the viewport and grows it without losing cards or
   for (let i = 0; i < graph.nodeCount; i++) expect(list.data[i]).toBe(i)
   for (let i = 0; i < graph.wireCount; i++) expect(list.data[list.count + 3 * i + 2]).toBe(i)
 })
+
+it('keeps incoming order and dirty ranges when unlinking and reusing slots across hubs', () => {
+  const graph = new Graph()
+  const hub = addCard(graph, 1)
+  const other = addCard(graph, 1)
+  const sources = addCard(graph, 160)
+  const wires = Array.from({ length: 160 }, (_, i) =>
+    graph.connect(right(graph, sources, i), left(graph, hub))
+  ).reverse()
+  const incoming = (node: number) => {
+    const list: number[] = []
+    let wire = graph.firstWire[left(graph, node)]!
+    while (wire !== NONE) {
+      list.push(wire)
+      wire = graph.nextWire[wire * 2 + 1]!
+    }
+    return list
+  }
+  graph.setRowCount(hub, 9)
+  const changes = graph.watch()
+  const moved: number[] = []
+  while (wires.length) {
+    const index = wires.length % 3 === 0 ? 0 : wires.length >> 1
+    const wire = wires.splice(index, 1)[0]!
+    changes.clear()
+    graph.disconnect(wire)
+    expect(changes.firstWire).toBe(wire)
+    expect(changes.rows.has(graph.firstRow[sources]! + wire)).toBe(true)
+    expect(incoming(hub)).toEqual(wires)
+    if (wires.length) expect(graph.isBusy(wires[0]!)).toBe(wires.length > 8)
+    expect(graph.connect(right(graph, sources, wire), left(graph, other))).toBe(wire)
+    moved.unshift(wire)
+  }
+  expect(incoming(other)).toEqual(moved)
+  graph.unwatch(changes)
+})
