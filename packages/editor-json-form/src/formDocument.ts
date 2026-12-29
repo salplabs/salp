@@ -52,6 +52,11 @@ const MOST_GROUPS = 8
 export interface FormOptions {
   /** The part of the file that the form shows. */
   readonly root?: string
+  /**
+   * How far {@link FormDocument.widen} can go from the root. The root of such a form has a row of its
+   * own, so that somebody can go to it and on to what is around it.
+   */
+  readonly outermost?: string
   /** Shows one group at a time instead of a tree. */
   readonly isPaged?: boolean
   /** Groups that were open the last time. */
@@ -97,6 +102,8 @@ export class FormDocument {
   /** Lists every setting that the file could have, not only those that it has. */
   showsAll: boolean
   isPaged: boolean
+  /** The form shows more than it has started with. */
+  isWide = false
   /** The value that somebody edits, which a search keeps showing until that is over. */
   held = NONE
 
@@ -108,7 +115,8 @@ export class FormDocument {
   private readonly part = new Rows()
   private target = this.rows
   private offset = 0
-  private readonly base: string
+  private base: string
+  private readonly outermost: string | undefined
   private baseHandle = NONE
   private readonly isRootFixed: boolean
   private readonly rootLabel: string | undefined
@@ -158,6 +166,7 @@ export class FormDocument {
     options: FormOptions = {}
   ) {
     this.base = options.root ?? ''
+    this.outermost = options.outermost
     this.isRootFixed = !!options.isRootFixed
     this.rootLabel = options.rootLabel
     this.isPaged = !!options.isPaged
@@ -167,6 +176,7 @@ export class FormDocument {
     this.isFresh = !options.open
     if (options.open) for (const pointer of options.open) this.openAt(pointer)
     else this.openFirst()
+    if (this.hasRootRow) this.openAt(this.base)
     this.list()
     this.stop = document.subscribe(update => this.follow(update))
   }
@@ -386,6 +396,34 @@ export class FormDocument {
     entry = tape.find(base)
     if (entry !== NONE) this.baseHandle = this.handleOf(entry)
     return entry
+  }
+
+  /** The root is the first row, and not only what is around all rows. */
+  private get hasRootRow(): boolean {
+    return this.outermost !== undefined && !this.isPaged
+  }
+
+  /** Whether there is a group around the root that the form can show as well. */
+  get canWiden(): boolean {
+    const { outermost, tape, root } = this
+    if (!this.hasRootRow || this.isBroken || this.query || root === NONE) return false
+    const top = tape.find(outermost!)
+    return top !== NONE && isWithin(tape, root, top)
+  }
+
+  /** Shows the group around the root as well, with everything else as it is. */
+  widen(): boolean {
+    if (!this.canWiden) return false
+    const { tape } = this
+    const around = tape.parent(this.root)
+    this.base = tape.pointer(around)
+    this.baseHandle = this.handleOf(around)
+    this.isFresh = false
+    this.isWide = true
+    this.pointers = null
+    this.setFlag(around, OPEN)
+    this.relist()
+    return true
   }
 
   /** The page is the outermost one. */
@@ -816,13 +854,22 @@ export class FormDocument {
     if (isPaged && !isSearch) this.root = this.findPage()
     const isGroup = tape.kind(this.root) <= ARRAY
     const schema = this.root === 0 ? null : this.schemaAt(this.root)
-    if (!isGroup) this.add(this.root, 0, NONE, 0, schema)
+    if (this.hasRootRow) this.listRoot(schema)
+    else if (!isGroup) this.add(this.root, 0, NONE, 0, schema)
     else {
       if (!query) this.addProblems(this.root, 0, NONE)
       if (isPaged && isSearch) this.listMatches(this.root, schema)
       else this.listMembers(this.root, this.shapeOf(this.root, schema), 0, NONE, false)
     }
     this.active = this.findPlace()
+  }
+
+  private listRoot(schema: FormSchema | null): void {
+    const { tape, root } = this
+    const row = this.add(root, 0, NONE, root ? tape.indexOf(root) : 0, schema)
+    if (tape.kind(root) > ARRAY || isVector(tape, root, schema)) return
+    if (this.matches || this.isOpen(root))
+      this.listMembers(root, this.shapeOf(root, schema), 1, row, false)
   }
 
   private findPage(): number {
@@ -1151,7 +1198,8 @@ export class FormDocument {
     const entry = rows.entry[row]!
     const key = tape.key(entry)
     if (key >= 0) return title || this.labelOf(key)
-    return entry === 0 || entry === this.root ? title || 'Value' : `${rows.detail[row]! + 1}`
+    const isNameless = entry === 0 || (entry === this.root && !this.hasRootRow)
+    return isNameless ? title || 'Value' : `${rows.detail[row]! + 1}`
   }
 
   /** The name of a value that may have no row. */

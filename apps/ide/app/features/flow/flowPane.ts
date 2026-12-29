@@ -97,6 +97,8 @@ export type FlowOverlay =
       readonly node: number
       index: number
       readonly pointer: string
+      /** It shows more than its row by now, so it can stay without it. */
+      isWide?: boolean
     }
 
 export interface FlowSelection {
@@ -258,9 +260,13 @@ export class FlowPane implements Host {
       const row = this.rowOf(this.overlayMark)
       const entry = row === NONE ? NONE : flow.entryOfRow(row)
       const isThere =
-        entry !== NONE && (overlay.kind === 'value' || flow.tape.pointer(entry) === overlay.pointer)
-      if (!isThere) this.close()
-      else {
+        entry !== NONE &&
+        (overlay.kind === 'value' || overlay.isWide || flow.tape.pointer(entry) === overlay.pointer)
+      if (!isThere) {
+        // It stays where it is on the screen.
+        if (overlay.kind === 'form' && overlay.isWide) this.overlayMark = null
+        else this.close()
+      } else {
         overlay.index = graph.indexOfRow(row)
         this.overlayMark = this.markRow(row)
       }
@@ -1102,6 +1108,7 @@ export class FlowPane implements Host {
       this.putOverlay((overlay.x - scene.x) * scene.scale, (overlay.y - scene.y) * scene.scale)
       return
     }
+    if (!this.overlayMark) return
     const node = graph.visibleNode(overlay.node) * 4
     const pin = leftPin(graph.firstRow[overlay.node]! + overlay.index)
     const left = (graph.box[node]! - scene.x) * scene.scale
