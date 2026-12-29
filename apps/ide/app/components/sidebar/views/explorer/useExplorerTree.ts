@@ -118,7 +118,6 @@ export function useExplorerTree(options: {
     if (!fs) return []
     const entries = await fs.list(path)
     return entries
-      .filter(entry => shouldShowExplorerEntry(entry.name))
       .map((entry): FileTreeEntry => {
         const kind =
           entry.kind === 'directory' || (entry as { kind?: string }).kind === 'Directory'
@@ -126,6 +125,7 @@ export function useExplorerTree(options: {
             : 'file'
         return { path: entry.path || entry.name, name: entry.name, kind }
       })
+      .filter(shouldShowExplorerEntry)
       .sort(compareFileTreeEntries)
   }
 
