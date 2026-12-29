@@ -1,4 +1,4 @@
-import { glSurface, tileAttributes, linkProgram } from './program'
+import { glTexture, glSurface, tileAttributes, linkProgram } from './program'
 import { glPrimitives } from './primitive'
 import {
   terrainVertex,
@@ -6,9 +6,15 @@ import {
   FADE_MS,
   PAGE_WIDTH,
   type WorldPass,
-  type WorldFrame,
   type WorldAtlas
 } from './world'
+// WorldFrame is already laid out in std140 lanes for the two backends.
+const uniforms = `layout(std140) uniform Frame {
+ mat4 uView,uProjection;
+ ivec4 block;
+ vec4 fraction,fog;
+ vec3 uTints[6];
+};`
 const vertex = (uv: string) => /* glsl */ `#version 300 es
 precision highp float;
 precision highp int;
@@ -16,11 +22,7 @@ precision highp usampler2D;
 precision highp isampler2D;
 uniform usampler2D uQuads;
 uniform isampler2D uOrigins;
-uniform mat4 uView;
-uniform mat4 uProjection;
-uniform ivec3 uCameraBlock;
-uniform vec3 uCameraFraction;
-uniform int uFadeNow;
+${uniforms}
 out vec2 vVoxelUv;
 flat out int vMaterial;
 out float vLight;
@@ -48,9 +50,9 @@ void main() {
   ivec4 originRecord = texelFetch(uOrigins, ivec2(slot & 255, slot >> 8), 0);
   vFar = originRecord.w & 1;
   vFade = (originRecord.w >> 1) & 3;
-  int elapsed = (uFadeNow - ((originRecord.w >> 3) & ${CLOCK_MASK})) & ${CLOCK_MASK};
+  int elapsed = (block.w - ((originRecord.w >> 3) & ${CLOCK_MASK})) & ${CLOCK_MASK};
   vFadeProgress = min(1.0, float(elapsed) / ${FADE_MS.toFixed(1)});
-  vec3 relative = vec3(originRecord.xyz - uCameraBlock) - uCameraFraction;
+  vec3 relative = vec3(originRecord.xyz - block.xyz) - fraction.xyz;
   vec4 view = uView * vec4(relative + p / 16.0, 1.0);
   vFogDepth = -view.z;
   gl_Position = uProjection * view;
@@ -66,10 +68,7 @@ uniform sampler2D uMaterialTable;
 uniform sampler2D uColorTable;
 ${solidPass ? '' : 'uniform float uTranslucent;'}
 ${model ? 'in vec4 fallback;' : ''}
-uniform vec3 uTints[6];
-uniform vec3 uFogColor;
-uniform float uFogNear;
-uniform float uFogFar;
+${uniforms}
 in vec2 vVoxelUv;
 flat in int vMaterial;
 in float vLight;
@@ -127,9 +126,9 @@ ${
 }
   float ambient = 0.42 + 0.58 * vLight;
   vec3 lit = surface.rgb * vShade * ambient;
-  float fogAmount = smoothstep(uFogNear, uFogFar, vFogDepth);
+  float fogAmount = smoothstep(fraction.w, fog.w, vFogDepth);
   float alpha = ${solidPass ? '1.0' : 'uTranslucent > 0.5 ? ' + (model ? 'surface.a' : 'max(surface.a,0.55)*0.78') + ' : 1.0'};
-  vec3 color = mix(lit, uFogColor, fogAmount);
+  vec3 color = mix(lit, fog.xyz, fogAmount);
   fragColor = vec4(linearToSrgb(color)*alpha, alpha);
 }
 `
@@ -141,9 +140,10 @@ layout(location=1) in vec2 uv;
 layout(location=2) in vec4 color;
 layout(location=3) in uint flags;
 layout(location=4) in vec3 cell;
-uniform mat4 uView,uProjection;
-uniform ivec3 uOrigin,uCameraBlock;
-uniform vec3 uCameraFraction;
+precision highp float;
+precision highp int;
+${uniforms}
+uniform ivec3 uOrigin;
 out vec2 vVoxelUv;flat out int vMaterial;out float vLight;flat out float vShade;
 flat out int vFar;flat out int vFade;flat out float vFadeProgress;out float vFogDepth;out vec4 fallback;
 void main(){
@@ -151,7 +151,7 @@ void main(){
  int face=int(flags>>16u);
  vShade=face==0?1.:face==1?.5:face==2?.82:.66;
  vFar=0;vFade=0;vFadeProgress=0.;
- vec4 view=uView*vec4(vec3(uOrigin-uCameraBlock)-uCameraFraction+cell+point/16.,1.);
+ vec4 view=uView*vec4(vec3(uOrigin-block.xyz)-fraction.xyz+cell+point/16.,1.);
  vFogDepth=-view.z;gl_Position=uProjection*view;
 }`
 export function glWorld(
@@ -232,16 +232,8 @@ export function glWorld(
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(array ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, texture)
   }
-  function allocate(unit: number, format: number, width: number, rows: number) {
-    const texture = gl.createTexture()
-    bind(unit, texture)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, rows)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-    return texture
-  }
-  const table = allocate(2, gl.RGBA8, 256, 16),
-    colors = allocate(3, gl.RGBA8, 256, 16)
+  const table = glTexture(gl, 2, gl.RGBA8, 256, 16),
+    colors = glTexture(gl, 3, gl.RGBA8, 256, 16)
   let atlas: WebGLTexture | null = null,
     pixels: Uint8Array | undefined,
     uploaded = 0,
@@ -293,7 +285,9 @@ export function glWorld(
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 16, gl.RGBA, gl.UNSIGNED_BYTE, a.colors)
     version = a.version
   }
-  const tints = new Float32Array(18)
+  const frame = gl.createBuffer()
+  gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, frame)
+  gl.bufferData(gl.UNIFORM_BUFFER, 272, gl.DYNAMIC_DRAW)
   const programs = [0, 1, 2].map(i => {
     const p = linkProgram(gl, i === 2 ? modelVertex : vertex(uv), fragmentSource(i === 0, i === 2))
     gl.useProgram(p)
@@ -303,21 +297,11 @@ export function glWorld(
     )
     return {
       p,
-      view: u('View'),
-      proj: u('Projection'),
-      block: u('CameraBlock'),
-      fraction: u('CameraFraction'),
-      now: u('FadeNow'),
-      tints: u('Tints'),
-      fog: u('FogColor'),
-      near: u('FogNear'),
-      far: u('FogFar'),
       alpha: u('Translucent'),
       origin: u('Origin')
     }
   })
-  let current = -1,
-    frame: WorldFrame
+  let current = -1
   function use(mode: number) {
     const program = programs[mode === 0 ? 0 : mode <= 2 ? 1 : 2]!
     if (mode === current) return program
@@ -326,17 +310,7 @@ export function glWorld(
     if (blend) gl.enable(gl.BLEND)
     else gl.disable(gl.BLEND)
     gl.depthMask(!blend)
-    const { data: d, words: w } = frame
     gl.useProgram(program.p)
-    gl.uniformMatrix4fv(program.view, false, d, 0, 16)
-    gl.uniformMatrix4fv(program.proj, false, d, 16, 16)
-    gl.uniform3i(program.block, w[32]!, w[33]!, w[34]!)
-    gl.uniform3fv(program.fraction, d, 36, 3)
-    gl.uniform1i(program.now, w[35]!)
-    gl.uniform3fv(program.fog, d, 40, 3)
-    gl.uniform1f(program.near, d[39]!)
-    gl.uniform1f(program.far, d[43]!)
-    gl.uniform3fv(program.tints, tints)
     gl.uniform1f(program.alpha, +blend)
     return program
   }
@@ -346,7 +320,7 @@ export function glWorld(
     primitive: helpers.create,
     page(id, rows) {
       gl.deleteTexture(pages[id] ?? null)
-      pages[id] = rows ? allocate(0, gl.RGBA32UI, PAGE_WIDTH, rows) : null
+      pages[id] = rows ? glTexture(gl, 0, gl.RGBA32UI, PAGE_WIDTH, rows) : null
       ensureIndices(rows * PAGE_WIDTH)
     },
     upload,
@@ -354,7 +328,7 @@ export function glWorld(
       const rows = data.length / 1024
       if (rows !== originRows) {
         gl.deleteTexture(origin)
-        origin = allocate(1, gl.RGBA32I, 256, rows)
+        origin = glTexture(gl, 1, gl.RGBA32I, 256, rows)
         originRows = rows
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, rows, gl.RGBA_INTEGER, gl.INT, data)
       } else {
@@ -375,8 +349,8 @@ export function glWorld(
     },
     begin(input, a) {
       current = -1
-      frame = input
-      for (let i = 0; i < 18; i++) tints[i] = frame.data[44 + i + Math.floor(i / 3)]!
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, frame)
+      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, input.data)
       sync(a)
       bind(1, origin)
       gl.enable(gl.CULL_FACE)
@@ -461,6 +435,7 @@ export function glWorld(
       helpers.dispose()
       for (const p of programs) gl.deleteProgram(p.p)
       for (const t of [...pages, origin, atlas, table, colors]) gl.deleteTexture(t)
+      gl.deleteBuffer(frame)
       gl.deleteBuffer(indexBuffer)
       gl.deleteVertexArray(vao)
     }
