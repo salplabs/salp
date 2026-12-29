@@ -91,8 +91,48 @@ export const spriteLayouts = [
   [3, 0, -14, -10, -8, -4]
 ] as const
 
+// The complete 280-byte module is inline, including standalone reports.
+// Source and reproduction command in ../bench/pack.rs. Memory never grows,
+// so a client can retain its writable 17-float view between frames.
+let kernel: WebAssembly.Module | undefined
+const streams = new WeakMap<
+  Float32Array,
+  { data: Float32Array<ArrayBuffer>; pack: (n: number) => number }
+>()
+export function interleaved(capacity: number) {
+  const length = capacity * 17
+  if (capacity >= 2048)
+    try {
+      kernel ??= new WebAssembly.Module(
+        Uint8Array.from(
+          atob(
+            'AGFzbQEAAAABCAFgA39/fwF/Ag8BA2VudgZtZW1vcnkCAAADAgEABwgBBHBhY2sAAArkAQHhAQEKeyAA/QAANCEDIAD9AAAkIQQgAP0AABwhBSAA/QAADCEGIAEgAEEMakE4/AoAACABQThqIQH9DAAAAAAAAAAAAAAAAAAAAAAiByEIAkADQCACRQ0BIABBHGr9AAAAIQkgAEEkav0AAAAhCiAAQTRq/QAAACELIABBDGr9AAAAIQwgASAA/QAAAP0LAAAgCCALIAP9USAMIAb9Uf1Q/VAhCCAHIAkgBf1RIAogBP1R/VD9UCEHIAJBf2ohAiABQQxqIQEgAEHEAGohAAwACwtBAEEBQQIgB/1TGyAI/VMbCw=='
+          ),
+          c => c.charCodeAt(0)
+        )
+      )
+      const memory = new WebAssembly.Memory({ initial: Math.ceil((capacity * 80 + 76) / 65536) })
+      const src = new Float32Array(memory.buffer, 16, length)
+      const data = new Float32Array(memory.buffer, 16 + src.byteLength, 14 + capacity * 3)
+      const { pack } = new WebAssembly.Instance(kernel, { env: { memory } }).exports
+      streams.set(src, {
+        data,
+        pack: (pack as (src: number, out: number, n: number) => number).bind(
+          null,
+          16,
+          data.byteOffset
+        )
+      })
+      return src
+    } catch {
+      /* SIMD unavailable or blocked by policy. */
+    }
+  return new Float32Array(length)
+}
+
 export class SpriteStream {
-  data = new Float32Array(0)
+  #scratch = new Float32Array(0)
+  data = this.#scratch
   layout = 0
 
   pack(src: Float32Array, count: number, centersOnly = false) {
@@ -102,59 +142,39 @@ export class SpriteStream {
     }
     this.layout = 0
     if (count < 32) return false
-    const last = (count - 1) * 17
-    for (let k = 0; k < 4; k++)
-      if (src[last + 3 + k] !== src[3 + k] || src[last + 13 + k] !== src[13 + k]) return false
-
-    // A uniform burst needs only the new sorted centres. A single different
-    // extent or tint retries with the general camera-facing layout.
-    for (let mode = 2; mode; mode--) {
-      const stride = spriteLayouts[mode]![0]
-      const prefix = 17 - stride
-      if (this.data.length < stride * count + prefix)
-        this.data = new Float32Array(stride * (src.length / 17) + prefix)
-      const out = this.data
-      for (let k = 0; k < prefix; k++) out[k] = src[k < 4 ? k + 3 : k + stride]!
-      let i = 0
-      for (let j = prefix; i < count * 17; i += 17, j += stride) {
-        if (
-          src[i + 3] !== src[3] ||
-          src[i + 4] !== src[4] ||
-          src[i + 5] !== src[5] ||
-          src[i + 6] !== src[6] ||
-          src[i + 13] !== src[13] ||
-          src[i + 14] !== src[14] ||
-          src[i + 15] !== src[15] ||
-          src[i + 16] !== src[16]
-        )
-          return false
-        if (mode === 2) {
-          if (
-            src[i + 7] !== src[7] ||
-            src[i + 8] !== src[8] ||
-            src[i + 9] !== src[9] ||
-            src[i + 10] !== src[10] ||
-            src[i + 11] !== src[11] ||
-            src[i + 12] !== src[12]
-          )
-            break
-        } else {
-          out[j + 3] = src[i + 7]!
-          out[j + 4] = src[i + 8]!
-          out[j + 5] = src[i + 9]!
-          out[j + 6] = src[i + 10]!
-          out[j + 7] = src[i + 11]!
-          out[j + 8] = src[i + 12]!
-        }
-        out[j] = src[i]!
-        out[j + 1] = src[i + 1]!
-        out[j + 2] = src[i + 2]!
-      }
-      if (i === count * 17) {
-        this.layout = mode
+    if (count * 17 > src.length) return false
+    const fast = streams.get(src)
+    if (fast) {
+      this.layout = fast.pack(count)
+      if (!this.layout) return false
+      if (this.layout === 2) {
+        this.data = fast.data
         return true
       }
+    } else {
+      const last = (count - 1) * 17
+      for (let k = 3; k < 17; k++)
+        if ((k < 7 || k >= 13) && !Object.is(src[last + k], src[k])) return false
+      this.layout = 2
+      for (let i = 17; i < count * 17; i += 17)
+        for (let k = 3; k < 17; k++) {
+          if (!Object.is(src[i + k], src[k]) || Number.isNaN(src[i + k])) {
+            if (k < 7 || k >= 13) {
+              this.layout = 0
+              return false
+            }
+            this.layout = 1
+          }
+        }
     }
-    return false
+    const stride = spriteLayouts[this.layout]![0],
+      prefix = 17 - stride
+    if (this.#scratch.length < stride * count + prefix)
+      this.#scratch = new Float32Array(stride * (src.length / 17) + prefix)
+    const out = (this.data = this.#scratch)
+    for (let k = 0; k < prefix; k++) out[k] = src[k < 4 ? k + 3 : k + stride]!
+    for (let i = 0, j = prefix; i < count * 17; i += 17, j += stride)
+      for (let k = 0; k < stride; k++) out[j + k] = src[i + (k < 3 ? k : k + 4)]!
+    return true
   }
 }

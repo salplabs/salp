@@ -3,6 +3,7 @@ import {
   type SpriteImage,
   type BillboardMode,
   BILLBOARD_STRIDE,
+  interleaved,
   billboardMode
 } from '@salpland/pyrosome/billboards'
 
@@ -27,7 +28,7 @@ export class RendererBundle {
   }
 
   private interleaved() {
-    return (this.full ??= new Float32Array(this.capacity * BILLBOARD_STRIDE))
+    return (this.full ??= interleaved(this.capacity))
   }
 
   get data() {
