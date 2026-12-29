@@ -39,6 +39,8 @@ export interface Question {
   readonly event: string
   /** What the event does if it has to be added first. */
   readonly creates?: object
+  /** The wire that gets another start, which goes once there is an answer. */
+  readonly replaces?: number
 }
 
 export interface ConnectOptions {
@@ -356,11 +358,16 @@ export class FlowActions {
     for (const [names, section] of [
       [events, 'events'],
       [groups, 'component_groups']
-    ] as const)
-      for (const name of Object.keys(clip[section] ?? {})) {
-        const next = this.freeName(section, name)
-        if (next !== name) names.set(name, next)
+    ] as const) {
+      // A new name must not be one of the others in the copy either.
+      const taken = new Set(Object.keys(clip[section] ?? {}))
+      for (const name of [...taken]) {
+        const next = this.freeName(section, name, taken)
+        if (next === name) continue
+        names.set(name, next)
+        taken.add(next)
       }
+    }
     const edits = new Edits(tape)
     const missing: [string, unknown][] = []
     for (const section of ['components', 'component_groups', 'events'] as const) {
@@ -492,7 +499,8 @@ export class FlowActions {
       if (redirected) return redirected
     }
     const added = this.connect(from, to)
-    if (!added || 'kind' in added) return added
+    if (!added) return null
+    if ('kind' in added) return { ...added, replaces: wire }
     const removed = this.disconnect(wire)
     if (!removed) return null
     const changes = [...removed, ...added].sort((a, b) => a.from - b.from || a.to - b.to)
@@ -518,13 +526,18 @@ export class FlowActions {
 
   // Cards
 
-  /** A name that nothing in the section has yet. */
-  freeName(section: 'events' | 'component_groups', base: string): string {
+  /** A name that nothing in the section has yet, and that is not taken by something else. */
+  freeName(
+    section: 'events' | 'component_groups',
+    base: string,
+    taken?: ReadonlySet<string>
+  ): string {
     const container = this.section(section)
-    let name = base
-    for (let index = 2; container !== NONE && this.tape.named(container, name) !== NONE; index++)
-      name = `${base}_${index}`
-    return name
+    const isFree = (name: string) => container === NONE || this.tape.named(container, name) === NONE
+    if (isFree(base)) return base
+    let index = 2
+    while (!isFree(`${base}_${index}`) || taken?.has(`${base}_${index}`)) index++
+    return `${base}_${index}`
   }
 
   private section(name: string): number {
@@ -786,8 +799,9 @@ function renamed(
   groups: ReadonlyMap<string, string>,
   key = ''
 ): unknown {
-  const names =
-    key === 'event' || key === 'trigger' ? events : key === 'component_groups' ? groups : null
+  // `add` and `remove` have a short form, in which the names come right away.
+  const isGroups = key === 'component_groups' || key === 'add' || key === 'remove'
+  const names = key === 'event' || key === 'trigger' ? events : isGroups ? groups : null
   if (typeof value === 'string') return names?.get(value) ?? value
   if (Array.isArray(value))
     return value.map(item => renamed(item, events, groups, typeof item === 'string' ? key : ''))

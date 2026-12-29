@@ -276,7 +276,8 @@ export function questionPalette(
           id: `${name} ${slot.path.join('/')}`,
           label: slotName(name.replace(/^minecraft:/, ''), slot),
           icon: 'plus',
-          run: () => void pane.apply(actions.answerWithNew(question, name, slot, value))
+          run: () =>
+            pane.settleQuestion(question, () => actions.answerWithNew(question, name, slot, value))
         })
     }
     sections.push({ id: 'new', label: `New ${flowComponentCategoryLabel('components')}`, items })

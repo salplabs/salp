@@ -82,7 +82,7 @@ export class Edits {
     let last = container + 1
     for (let at = last; at < tape.after(container); at = tape.after(at)) last = at
     const end = tape.end(last)
-    const comma = commaAfter(tape, end)
+    const comma = commaAfter(tape, container, last)
     const line = text.lineAt(open)
     // As it is in the container so far: everything on one line, or each on its own.
     const isOnOneLine =
@@ -107,14 +107,14 @@ export class Edits {
     let tail = entries.length
     if (
       tape.after(entries[tail - 1]!) === tape.after(container) &&
-      commaAfter(tape, tape.end(entries[tail - 1]!)) < 0
+      commaAfter(tape, container, entries[tail - 1]!) < 0
     ) {
       tail--
       while (tail && tape.after(entries[tail - 1]!) === entries[tail]) tail--
     }
     for (let index = 0; index < tail; index++) {
       let from = tape.memberStart(entries[index]!)
-      let to = commaAfter(tape, tape.end(entries[index]!)) + 1
+      let to = commaAfter(tape, container, entries[index]!) + 1
       const start = text.lineStart(text.lineAt(from))
       const after = text.slice(to, text.lineEnd(text.lineAt(to)))
       if (start > open && !text.slice(start, from).trim() && !after.trim()) {
@@ -134,11 +134,7 @@ export class Edits {
       this.write(isEmpty ? open : from, isEmpty ? close : to, '')
       return
     }
-    const comma = commaAfter(tape, tape.end(previous))
-    if (tail && entries[tail - 1] === previous) {
-      this.write(from, to, '')
-      return
-    }
+    const comma = commaAfter(tape, container, previous)
     if (!text.slice(comma + 1, from).trim()) this.write(comma, to, '')
     else {
       this.write(comma, comma + 1, '')
@@ -187,13 +183,16 @@ function keyLength(tape: Tape, entry: number): number {
   return /^"(?:[^"\\]|\\.)*"/.exec(tape.text.slice(start, tape.start(entry)))![0].length
 }
 
-/** Where the comma behind an entry is, or -1. */
-function commaAfter(tape: Tape, position: number): number {
-  const { text } = tape
-  const end = Math.min(text.length, position + 4096)
-  const source = text.slice(position, end)
-  const match = /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*,/.exec(source)
-  return match ? position + match[0].length - 1 : -1
+/** Where the comma behind an entry of a container is, or -1. Those in comments do not count. */
+function commaAfter(tape: Tape, container: number, entry: number): number {
+  const start = tape.end(entry)
+  const next = tape.after(entry)
+  const end = next < tape.after(container) ? tape.memberStart(next) : tape.end(container) - 1
+  for (const { 0: part, index } of tape.text
+    .slice(start, end)
+    .matchAll(/\/\/[^\n]*|\/\*[^]*?\*\/|,/g))
+    if (part === ',') return start + index
+  return -1
 }
 
 /** How the file indents: as its first member that is on a line of its own. */

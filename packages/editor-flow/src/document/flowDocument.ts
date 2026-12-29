@@ -554,6 +554,7 @@ export class FlowDocument {
     let node = tape.node(entry)
     if (node !== NONE && kindOf(graph.look[node * 2]!) === kind) {
       this.seen[node] = this.round
+      if (kind !== COMPONENT) this.pointers.set(node, tape.pointer(entry))
       return node
     }
     if (node !== NONE) this.remove(node)

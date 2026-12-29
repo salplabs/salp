@@ -412,3 +412,59 @@ it('removes everything at a pin, and nothing next to it', () => {
   apply(actions.disconnectAll(leftPin(pin('a:two'))))
   expect(events()['a:one']).toEqual({})
 })
+
+describe('comments between values', () => {
+  const events = (inner: string) => `{ "minecraft:entity": { "events": {
+  ${inner}
+} } }`
+
+  it('does not take a comma behind a later comment for its own', () => {
+    const source = events(`"a:one": { "weight": 1, "trigger": "a:three" /* one */ },
+  "a:two": { "add": { "component_groups": ["a:x"] } } /* two */,
+  "a:three": {}`)
+    const { actions, apply, pin } = open(source)
+    const text = apply(actions.disconnectAll(leftPin(pin('a:three'))))
+    expect(text).toContain('"a:two": { "add": { "component_groups": ["a:x"] } } /* two */,')
+    expect(text).not.toContain('"trigger"')
+  })
+
+  it('finds a comma behind a long comment', () => {
+    const { actions, nodeAt, apply } = open(
+      events(`"a:one": {} /* ${'x'.repeat(9000)}, */,\n  "a:two": {}`)
+    )
+    const text = apply(actions.remove([nodeAt('/minecraft:entity/events/a:one')]))
+    expect(text).toContain('"a:two": {}')
+    expect(text).not.toContain('a:one')
+  })
+})
+
+describe('pasting names', () => {
+  it('never writes one twice', () => {
+    const { actions, apply } = open(ENTITY)
+    const clip = { events: { 'a:one': {}, 'a:one_2': { trigger: 'a:one' } } }
+    const { events } = JSON.parse(
+      apply(actions.paste(clip, NONE))
+        .replaceAll(/\/\/.*/g, '')
+        .replaceAll(/,(\s*})/g, '$1')
+    )['minecraft:entity']
+    expect(events['a:one_2']).toEqual({ trigger: 'a:one_3' })
+    expect(events['a:one_3']).toEqual({})
+  })
+
+  it('follows them into the short forms', () => {
+    const { actions, apply } = open(ENTITY)
+    const clip = { component_groups: { 'a:x': {} }, events: { 'a:new': { add: ['a:x'] } } }
+    expect(apply(actions.paste(clip, NONE))).toContain('"add": ["a:x_2"]')
+  })
+})
+
+it('remembers a renamed card by its new name', () => {
+  const { actions, flow, document, graph, nodeAt } = open(ENTITY)
+  const node = nodeAt('/minecraft:entity/events/a:one')
+  graph.moveNode(node, 3000, 700)
+  document.edit({ changes: actions.rename(node, 'a:other')! })
+  document.edit({ changes: actions.remove([flow.cardOf('a:other', false)])! })
+  document.history.undo(document, null as never)
+  const back = flow.cardOf('a:other', false)
+  expect([graph.box[back * 4], graph.box[back * 4 + 1]]).toEqual([3000, 700])
+})
