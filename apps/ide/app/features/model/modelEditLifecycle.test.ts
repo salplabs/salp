@@ -11,7 +11,6 @@ import {
   cloneAnimationDocument,
   parseAnimationDocument,
   parseGeometryDocument,
-  serializeGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
 } from '@salpland/editor-model'
@@ -62,6 +61,7 @@ async function setup(
     save?: (source: string) => Promise<void>
     animationSource?: string
     texts?: Record<string, string>
+    readonly?: () => boolean
   } = {}
 ) {
   const store = new EditorResourceRegistry()
@@ -77,6 +77,7 @@ async function setup(
         identity: `document:${path}`,
         sourcePath: path,
         initialSource: texts[path] ?? '',
+        readonly: options.readonly,
         parse: async source => source,
         onOverlay: ({ source, dirty }) => overlay(path, source, dirty),
         save: async () => {
@@ -270,7 +271,7 @@ it('coalesces live gesture publication into one canonical history transition', a
   await vi.advanceTimersByTimeAsync(700)
   expect(h.overlay).toHaveBeenCalledWith(
     geometryPath,
-    serializeGeometryDocument(h.document[0]()!),
+    authored.replace(/("size": \[\s*)1/, (_, prefix) => prefix + h.size()),
     true
   )
   expect(h.resource.history.undoSize).toBe(0)
@@ -292,7 +293,8 @@ it('accepts a held gesture before save and starts a new segment for subsequent p
   const h = await setup({
     save: async source => {
       saved.push(
-        parseGeometryDocument(JSON.parse(source))!.geometries[0]!.bones[0]!.cubes[0]!.size[0]!
+        parseGeometryDocument(JSON.parse(source.replace(/^\s*\/\/.*$/gm, '')))!.geometries[0]!
+          .bones[0]!.cubes[0]!.size[0]!
       )
     }
   })
@@ -382,7 +384,7 @@ it('keeps the latest local geometry and combined history while an older publicat
   await h.session.flush()
   expect(h.size()).toBe(3)
   expect(h.resource.value.value?.geometrySourceSnapshot).toBe(
-    serializeGeometryDocument(h.document[0]()!)
+    authored.replace(/("size": \[\s*)1/, (_, prefix) => prefix + h.size())
   )
   expect(h.resource.history.undoSize).toBe(2)
   await h.session.undo()
@@ -464,7 +466,7 @@ it('surfaces publication failure at the save boundary without losing the accepte
   expect(h.resource.dirty.value).toBe(true)
   expect(h.size()).toBe(2)
   expect(h.resource.sourceDocument(geometryPath)?.snapshot().source).toBe(
-    serializeGeometryDocument(h.document[0]()!)
+    authored.replace(/("size": \[\s*)1/, (_, prefix) => prefix + h.size())
   )
 })
 
@@ -487,7 +489,7 @@ it('recovers from a rejected edit once the newer queued edit publishes successfu
   await recovered
   expect(h.resource.error.value).toBeNull()
   expect(h.resource.value.value?.geometrySourceSnapshot).toBe(
-    serializeGeometryDocument(h.document[0]()!)
+    authored.replace(/("size": \[\s*)1/, (_, prefix) => prefix + h.size())
   )
   await expect(h.session.flush()).resolves.toBeUndefined()
 })
@@ -798,4 +800,246 @@ it('restarts a completed clip from the accepted zero playhead before asking the 
     h.scope.dispose()
     h.store.clear()
   }
+})
+
+it('writes only the changed coordinate and replays its exact bytes', async () => {
+  const source = authored
+    .replaceAll('\n', '\r\n')
+    .replace(/("size": \[\s*)1,\s*1,/, '$11e0, 1.000,')
+  const h = await setup({ texts: { [geometryPath]: source } })
+  const geometry = h.resource.sourceDocument(geometryPath)!
+  const spans: number[] = []
+  const stop = geometry.document.subscribe(({ changes }) =>
+    spans.push(...changes.map(c => c.to - c.from))
+  )
+  h.session.beginGesture()
+  h.setSize(2)
+  h.setSize(4)
+  h.session.endGesture()
+  await h.session.flush()
+  expect(spans).toEqual([3])
+  expect(h.resource.history.undoSize).toBe(1)
+  expect(h.resource.history.peek('undo')!.rewrites.size).toBe(0)
+  expect(geometry.snapshot().source).toBe(source.replace('1e0', '4'))
+  await h.session.undo()
+  expect(geometry.snapshot().source).toBe(source)
+  await h.session.redo()
+  expect(geometry.snapshot().source).toBe(source.replace('1e0', '4'))
+  stop()
+})
+
+it('retires a gesture when the code editor changes the file', async () => {
+  const h = await setup()
+  h.session.beginGesture()
+  h.setSize(5)
+  const geometry = h.resource.sourceDocument(geometryPath)!
+  const external = authored.replace(/("size": \[\s*)1/, '$19')
+  await geometry.commit(external)
+  await h.resource.flush()
+  await settledTick()
+  h.session.endGesture()
+  await h.session.flush()
+  expect(h.size()).toBe(9)
+  expect(geometry.snapshot().source).toBe(external)
+  expect(h.resource.history.undoSize).toBe(1)
+})
+
+it('recovers the canonical projection after admission was refused', async () => {
+  let locked = true
+  const h = await setup({ readonly: () => locked })
+  h.setSize(7)
+  await h.session.flush()
+  await settledTick()
+  expect(h.size()).toBe(1)
+  expect(h.resource.history.undoSize).toBe(0)
+  locked = false
+  h.setSize(3)
+  await h.session.flush()
+  expect(h.size()).toBe(3)
+  expect(h.resource.history.undoSize).toBe(1)
+})
+
+it('preserves animation JSONC when a key moves or changes', async () => {
+  const source =
+    '// header\r\n{"animations":{"walk":{"animation_length":2,"bones":{"root":{"rotation":{"0.0":[1,2.0,3],"1":[3,4,5]}}}}}}'
+  const h = await setup({ animationSource: source })
+  const doc = await parseAnimationDocument(source.split('\n')[1]!)
+  await h.session.bindAnimationSource(doc, animationPath, source)
+  const { setBoneKeyframeChannelValue, moveKeyframe } = await import('@salpland/editor-model')
+  const walk = setBoneKeyframeChannelValue(doc.animations.walk!, 'root', 0, 'rotation', [6, 2, 3])
+  h.session.applyAnimationEdit({ ...doc, animations: { walk } })
+  await h.session.flush()
+  const child = h.resource.sourceDocument(animationPath)!
+  expect(child.snapshot().source).toBe(source.replace('[1,', '[6,'))
+  const moved = moveKeyframe(walk, 1, 1.5, ['root'])
+  h.session.applyAnimationEdit({ ...doc, animations: { walk: moved } })
+  await h.session.flush()
+  expect(child.snapshot().source).toBe(source.replace('[1,', '[6,').replace('"1":', '"1.5":'))
+  await h.session.undo()
+  await h.session.undo()
+  expect(child.snapshot().source).toBe(source)
+})
+
+it('budgets model source edits', async () => {
+  // Median, p95 and maximum in milliseconds after four warm-ups.
+  const report = (label: string, times: number[], limit: number) => {
+    times.sort((a, b) => a - b)
+    console.log(label, ...[times[9]!, times[18]!, times[19]!].map(n => n.toFixed(3)))
+    expect.soft(times[18], label).toBeLessThan(limit)
+  }
+  const measure = async (label: string, run: (i: number) => Promise<void>, limit: number) => {
+    const times: number[] = []
+    for (let i = 0; i < 24; i++) {
+      const start = performance.now()
+      await run(i)
+      if (i >= 4) times.push(performance.now() - start)
+    }
+    report(label, times, limit)
+  }
+  for (const count of [100, 500, 2000]) {
+    const cube = geometryJson['minecraft:geometry'][0]!.bones[0]!.cubes[0]
+    const data = {
+      ...geometryJson,
+      'minecraft:geometry': [
+        {
+          ...geometryJson['minecraft:geometry'][0],
+          bones: Array.from({ length: count }, (_, i) => ({
+            name: 'b' + i,
+            cubes: Array(4).fill(cube)
+          }))
+        }
+      ]
+    }
+    const source = JSON.stringify(data, null, 2)
+    const h = await setup({ texts: { [geometryPath]: source } })
+    await h.resource.load({
+      ...h.resource.snapshot().value!,
+      geometry: parseGeometryDocument(data),
+      geometrySourceSnapshot: source
+    })
+    await settledTick()
+    await measure(
+      count + ' edit',
+      async i => {
+        h.setSize(i + 2)
+        await h.session.flush()
+      },
+      8
+    )
+    expect(h.resource.history.undoSize).toBe(24)
+    await measure(count + ' undo', async () => h.session.undo(), 8)
+    expect(h.size()).toBe(1)
+    await measure(
+      count + ' empty',
+      async () => {
+        h.session.beginGesture()
+        h.session.endGesture()
+      },
+      1
+    )
+    const start: number[] = [],
+      move: number[] = [],
+      release: number[] = []
+    await measure(
+      count + ' drag',
+      async i => {
+        const t = performance.now()
+        h.session.beginGesture()
+        const held = performance.now()
+        h.setSize(i + 2)
+        const end = performance.now()
+        h.session.endGesture()
+        await h.session.flush()
+        if (i >= 4) {
+          start.push(held - t)
+          move.push(end - held)
+          release.push(performance.now() - end)
+        }
+      },
+      8
+    )
+    report(count + ' start', start, 1)
+    report(count + ' move', move, 1)
+    report(count + ' release', release, 8)
+    expect(h.resource.history.undoSize).toBe(24)
+    h.store.clear()
+  }
+  const { setBoneKeyframeChannelValue } = await import('@salpland/editor-model')
+  const source = JSON.stringify(
+    {
+      animations: {
+        walk: {
+          bones: Object.fromEntries(
+            Array.from({ length: 300 }, (_, i) => [
+              'b' + i,
+              { rotation: Object.fromEntries(Array.from({ length: 60 }, (_, t) => [t, [1, 2, 3]])) }
+            ])
+          )
+        }
+      }
+    },
+    null,
+    2
+  )
+  const h = await setup({ animationSource: source })
+  await h.session.bindAnimationSource(await parseAnimationDocument(source), animationPath, source)
+  await measure(
+    'key',
+    async i => {
+      const doc = h.animationDocument[0]()!
+      h.session.applyAnimationEdit({
+        ...doc,
+        animations: {
+          walk: setBoneKeyframeChannelValue(doc.animations.walk!, 'b123', 12, 'rotation', [i, 2, 3])
+        }
+      })
+      await h.session.flush()
+    },
+    8
+  )
+  expect(h.resource.history.undoSize).toBe(24)
+}, 60000)
+
+it('stages baked keys and authored curves together without touching neighboring bones', async () => {
+  const {
+    setGraphInterpolation,
+    restoreAnimationEditorData,
+    animationEditorDataPath,
+    serializeAnimationDocument
+  } = await import('@salpland/editor-model')
+  const source =
+    '{"animations":{"walk":{"bones":{"arm":{"position":{"0":[0,0,0],"1":[1,1,1]}},"leg":{"position":{"0":[1,2,3],"1":[4,5,6]}},"opaque": 1.00}}}}'
+  const h = await setup({ animationSource: source })
+  const doc = await parseAnimationDocument(source)
+  await h.session.bindAnimationSource(doc, animationPath, source)
+  const file = h.resource.sourceDocument(animationPath)!
+  const sidecar = h.resource.sourceDocument(animationEditorDataPath(animationPath))!
+  const edits = [
+    ['arm', 'bezier'],
+    ['leg', 'bezier'],
+    ['arm', 'linear']
+  ] as const
+  for (const [bone, mode] of edits) {
+    const walk = setGraphInterpolation(
+      h.animationDocument[0]()!.animations.walk!,
+      bone,
+      'position',
+      0,
+      mode
+    ).clip
+    const next = { ...doc, editorDataPresent: true, animations: { walk } }
+    h.session.applyAnimationEdit(next)
+    await h.session.flush()
+    expect(file.snapshot().source).toContain('"opaque": 1.00')
+    const native = await parseAnimationDocument(file.snapshot().source)
+    const restored = await restoreAnimationEditorData(native, sidecar.snapshot().source)
+    expect(JSON.parse(serializeAnimationDocument(restored, { bake: false }))).toEqual(
+      JSON.parse(serializeAnimationDocument(next, { bake: false }))
+    )
+    expect(restored.animations.walk!.bones.leg!.editorBezier).toEqual(walk.bones.leg!.editorBezier)
+  }
+  expect(h.resource.history.undoSize).toBe(3)
+  for (let i = 0; i < 3; i++) await h.session.undo()
+  expect(file.snapshot().source).toBe(source)
+  expect(sidecar.snapshot().source).toBe('')
 })
