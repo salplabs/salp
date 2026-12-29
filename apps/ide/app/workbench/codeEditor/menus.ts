@@ -1,4 +1,5 @@
-import { editorCommands, mainRange, runCommand, wordAt, isCaret } from '@salpland/pegea'
+import { editorCommands } from '@salpland/pegea/commands'
+import { mainRange, runCommand, wordAt, isCaret } from '@salpland/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
@@ -77,6 +78,32 @@ export function editorMenu(editor: CodeEditor): EditorMenuGroup[] {
           title: 'Select All',
           icon: 'i-lucide-maximize-2',
           run: focused(() => runCommand(view, editorCommands.selectAll))
+        },
+        {
+          id: 'editor.insertLineAbove',
+          title: 'Insert line above',
+          icon: 'i-lucide-arrow-up-to-line',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.insertLineAbove))
+        },
+        {
+          id: 'editor.insertLineBelow',
+          title: 'Insert line below',
+          icon: 'i-lucide-arrow-down-to-line',
+          disabled: isReadOnly,
+          run: focused(() => runCommand(view, editorCommands.insertLineBelow))
+        },
+        {
+          id: 'editor.selectNextOccurrence',
+          title: 'Select next occurrence',
+          icon: 'i-lucide-text-select',
+          run: focused(() => runCommand(view, editorCommands.selectNextOccurrence))
+        },
+        {
+          id: 'editor.skipOccurrence',
+          title: 'Skip occurrence',
+          icon: 'i-lucide-skip-forward',
+          run: focused(() => runCommand(view, editorCommands.skipOccurrence))
         },
         {
           id: 'editor.find',
