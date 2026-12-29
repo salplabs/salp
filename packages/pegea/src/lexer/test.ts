@@ -27,6 +27,7 @@ export function verifyLanguage(
   check(examples.length, 'Supply at least one independent example')
   const runs = new TokenRuns()
   const found = new BracketList()
+  const partial = new BracketList()
   const pieces = [
     ...'\'"`/*\\${}[]()=#.~@-;\t \n',
     'word',
@@ -94,9 +95,22 @@ export function verifyLanguage(
         stateAfter(flow, state) === end && end >= 0 && end < stateCount!,
         'Wrong destination ' + JSON.stringify([source, state])
       )
-      if (!findBrackets) continue
+      if (!source.includes('\n')) paint(doc, 0, source.length, 0, source.length, state)
+      if (!findBrackets) {
+        if (example) check(!example.brackets.length, 'Expected a bracket finder')
+        continue
+      }
       found.count = 0
       check(findBrackets(source, 0, source.length, state, found) === end, 'Wrong bracket state')
+      partial.count = 0
+      const middle = findBrackets(source, 0, cut, state, partial)
+      const before = partial.count
+      check(
+        middle === advance(source, 0, cut, state) &&
+          findBrackets(source, cut, source.length, middle, partial) === end &&
+          partial.count === found.count,
+        'Wrong split bracket state'
+      )
       let depth = 0,
         min = 0,
         previous = -1,
@@ -104,6 +118,10 @@ export function verifyLanguage(
       for (let i = 0; i < found.count; i++) {
         const entry = found.data[i]!,
           at = entry >> 1
+        check(
+          partial.data[i]! + (i < before ? 0 : cut * 2) === entry,
+          'Wrong split bracket position'
+        )
         const char = source[at]!
         check(
           at > previous && '{}[]()'.includes(char) && (entry & 1) === Number('}])'.includes(char)),
