@@ -597,3 +597,61 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
   view.flush()
   expect(popup.isConnected && !popup.hidden).toBe(false)
 })
+
+it('bounds translation windows, cancels obsolete scrolls and leaves swatches alone', async () => {
+  const { server, view } = await open('entry\n'.repeat(5000), {
+    caret: 0,
+    capabilities: { colorProvider: true }
+  })
+  const method = 'textDocument/inlayHint'
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.line).toBeLessThan(170)
+  view.scrollToLine(1200)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  const range = server.last(method).range
+  expect(range.start.line).toBeGreaterThan(1100)
+  expect(range.end.line - range.start.line).toBeLessThan(170)
+  expect(server.methods().filter(m => m === 'textDocument/documentColor')).toHaveLength(1)
+  expect(server.methods()).toContain('$/cancelRequest')
+  server.answer(
+    method,
+    Array.from({ length: 1000 }, (_, i) => ({
+      position: { line: 1200, character: i % 4 },
+      label: 'hello'
+    }))
+  )
+  await vi.advanceTimersByTimeAsync(20)
+  expect(view.rows.labels[0]!.length).toBe(512)
+})
+
+it('keeps huge folded gaps and clipped tails out of translation requests', async () => {
+  const { server, view } = await open('a\n'.repeat(5000) + 'x'.repeat(100000), { caret: 0 })
+  const method = 'textDocument/inlayHint'
+  view.fold(0, 4900)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.line).toBe(0)
+  server.answer(method, [{ position: { line: 0, character: 0 }, label: 'first' }])
+  await vi.advanceTimersByTimeAsync(5)
+  expect(server.last(method).range.start.line).toBe(4901)
+  server.answer(method, [{ position: { line: 4901, character: 0 }, label: 'last' }])
+  await vi.advanceTimersByTimeAsync(5)
+  expect(view.rows.labels[0]!.labels.map(l => l.text)).toEqual([' first', ' last'])
+  view.scrollToLine(5000)
+  view.flush()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(server.last(method).range.end.character).toBeLessThanOrEqual(65536)
+})
+
+it('bounds retained translation text across labels and tooltips', async () => {
+  const { server, view } = await open('entry')
+  await vi.advanceTimersByTimeAsync(60)
+  server.answer('textDocument/inlayHint', [
+    { position: { line: 0, character: 2 }, label: 'a'.repeat(50000), tooltip: 'b'.repeat(50000) }
+  ])
+  await vi.advanceTimersByTimeAsync(30)
+  const label = view.rows.labels[0]!.labels[0]!
+  expect(label.text.length + label.title!.length).toBe(65536)
+})

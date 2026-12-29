@@ -1,49 +1,123 @@
-import type { Update } from '@salpland/pegea'
+import type { EditorView, Text, Update } from '@salpland/pegea'
 import type { Call } from './connection'
 import type { OpenDocument } from './documents'
 
-/**
- * Asks the server something about a file when it opens, and again when the user stops typing.
- * Only the last answer counts.
- */
-export class AfterPause {
+const MARGIN = 60
+const MAX_LINES = 170
+const MAX_LENGTH = 65536
+
+/** One request per feature. An edit leaves the previous decorations mapped until its answer. */
+export class AfterPause<T> {
   private timer: ReturnType<typeof setTimeout> | undefined
-  private readonly calls = new Set<Call<any>>()
-  private readonly unsubscribe: () => void
-  private isDisposed = false
+  private call?: Call<any>
+  private from = 0
+  private to = -1
+  private failed = false
+  private layout = 0
+  private readonly cleanups: (() => void)[]
 
   constructor(
     private readonly file: OpenDocument,
     private readonly delay: number,
-    private readonly ask: () => void
+    private readonly request: (text: Text, from: number, to: number) => Call<any>,
+    private readonly show: (
+      text: Text,
+      answer: T,
+      from: number,
+      to: number,
+      first: boolean,
+      last: boolean
+    ) => void,
+    private readonly view?: EditorView,
+    private readonly limit = Infinity
   ) {
-    this.unsubscribe = file.document.subscribe(this.updated)
+    this.cleanups = [file.document.subscribe(this.updated)]
+    if (view) this.cleanups.push(view.onRendered(this.rendered))
     this.schedule(0)
   }
 
-  /** The answer to a request, or undefined if it failed or came too late to be of use. */
-  async latest<T>(call: Call<any> & { orUndefined(): Promise<T> }): Promise<T | undefined> {
-    this.calls.add(call)
-    const { version } = this.file.document
-    const answer = await call.orUndefined()
-    this.calls.delete(call)
-    return this.isDisposed || this.file.document.version !== version ? undefined : answer
-  }
-
-  schedule(delay: number): void {
-    for (const call of this.calls) call.cancel()
-    clearTimeout(this.timer)
-    this.timer = setTimeout(this.ask, delay)
-  }
-
   dispose(): void {
-    this.isDisposed = true
     clearTimeout(this.timer)
-    for (const call of this.calls) call.cancel()
-    this.unsubscribe()
+    this.call?.cancel()
+    this.call = undefined
+    for (const cleanup of this.cleanups) cleanup()
   }
 
   private readonly updated = ({ changes }: Update): void => {
     if (changes.length) this.schedule(this.delay)
+  }
+
+  private readonly rendered = (): void => {
+    if (this.timer !== undefined || this.file.document.text.length > this.limit) return
+    const { from, to } = this.view!.visibleRange
+    if (from < this.from || to > this.to || this.layout !== this.view!.layout.version)
+      this.schedule(40)
+  }
+
+  schedule(delay: number): void {
+    this.call?.cancel()
+    this.call = undefined
+    clearTimeout(this.timer)
+    this.timer = setTimeout(this.ask, delay)
+  }
+
+  private readonly ask = async (): Promise<void> => {
+    this.timer = undefined
+    const { view, file } = this
+    const { text, version } = file.document
+    if (text.length > this.limit) return
+    const windows: number[] = []
+    if (view) {
+      this.layout = view.layout.version
+      const { from, to } = view.visibleRange
+      const { plan, rows } = view
+      let start = from,
+        line = text.lineAt(from)
+      for (let i = plan.firstVisible; i <= plan.lastVisible; i++) {
+        const row = rows.all[i]
+        if (!row || row.from <= start) continue
+        if (
+          row.from + row.text.length - start > MAX_LENGTH ||
+          row.line - line >= MAX_LINES ||
+          (i > plan.firstVisible && row.line > plan.lines[i - 1]! + 1)
+        ) {
+          const previous = rows.all[i - 1]!
+          windows.push(start, previous.from + previous.text.length)
+          start = row.from
+          line = row.line
+        }
+      }
+      windows.push(start, to)
+      const first = text.lineAt(from),
+        last = text.lineAt(to)
+      windows[0] = Math.max(
+        0,
+        text.lineStart(Math.max(0, first - MARGIN, text.lineAt(windows[1]!) - MAX_LINES + 1)),
+        windows[1]! - MAX_LENGTH
+      )
+      const final = windows.at(-2)!
+      this.from = windows[0]
+      this.to = windows[windows.length - 1] = Math.min(
+        text.lineEnd(Math.min(text.lines - 1, last + MARGIN, text.lineAt(final) + MAX_LINES - 1)),
+        final + MAX_LENGTH
+      )
+    } else windows.push(0, text.length)
+
+    // Folded gaps are never sent. Publish all hint windows together.
+    for (let i = 0; i < windows.length; i += 2) {
+      const from = windows[i]!,
+        to = windows[i + 1]!
+      const call = (this.call = this.request(text, from, to))
+      const answer = await call.orUndefined()
+      if (this.call !== call || file.document.version !== version) return
+      this.call = undefined
+      if (answer === undefined) {
+        if (!this.failed) this.schedule(this.delay)
+        this.failed = true
+        return
+      }
+      this.show(text, answer, from, to, i === 0, i + 2 === windows.length)
+    }
+    this.failed = false
   }
 }
