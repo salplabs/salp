@@ -420,7 +420,13 @@ pub(crate) fn schema_value_completions(
         .or_else(|| {
             json_value
                 .and_then(|value| value.document_of(source))
-                .and_then(|document| document.value_path_at(replace.start))
+                .and_then(|document| {
+                    if in_string && document.issues().is_empty() && index.has_path_index() {
+                        index.value_path_at_offset(source, replace.start)
+                    } else {
+                        document.value_path_at(replace.start)
+                    }
+                })
         })
         // A value not typed yet (`"name": |`) belongs to the member before it.
         .or_else(|| enclosing_property_name(source, replace.start, index).map(member_of))?;
@@ -1223,6 +1229,9 @@ pub(crate) fn completion_prefix(source: &str, replace: &std::ops::Range<usize>) 
 /// strings use serde_json for Unicode and surrogate-pair correctness; the
 /// fallback keeps incomplete escapes usable while the user is still typing.
 pub(crate) fn decode_json_string_prefix(value: &str) -> String {
+    if !value.as_bytes().contains(&b'\\') {
+        return value.to_owned();
+    }
     let quoted = format!("\"{value}\"");
     if let Some(decoded) =
         salp_json::decode_string_literal(&quoted).map(std::borrow::Cow::into_owned)
@@ -1271,7 +1280,7 @@ pub(crate) fn json_member_context(source: &str, offset: usize, index: &JsonSourc
     matches!(
         previous,
         Some(JsonSourceTokenKind::OpenObject | JsonSourceTokenKind::Comma)
-    ) && index.container_stack_at_offset(source, offset).last() == Some(&b'{')
+    ) && index.container_at_offset(source, offset) == Some(b'{')
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

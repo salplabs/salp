@@ -105,7 +105,8 @@ impl JsonSourceIndex {
     fn metadata(&self) -> &SourceMetadata {
         self.metadata.get_or_init(|| {
             let tokens = self.tokens();
-            let (string_value_tokens, key_tokens, path_checkpoints) = build_source_metadata(tokens);
+            let (string_value_tokens, key_tokens, path_checkpoints) =
+                build_source_metadata(tokens.structure());
             SourceMetadata {
                 string_value_tokens,
                 key_tokens,
@@ -349,17 +350,55 @@ impl JsonSourceIndex {
             .map(|token| token.kind);
         match previous {
             Some(JsonSourceTokenKind::OpenObject) => false,
-            Some(JsonSourceTokenKind::Comma) => path_state_at_offset(
-                source,
-                tokens,
-                tokens.at(at).range.start,
-                &self.metadata().path_checkpoints,
-            )
-            .containers
-            .last()
-            .is_none_or(|container| container.kind != b'{'),
+            Some(JsonSourceTokenKind::Comma) => self.container_before(at) != Some(b'{'),
             _ => true,
         }
+    }
+
+    /// Innermost container only. Completion never needs the full path
+    /// just to tell a property from an array element.
+    pub fn container_at_offset(&self, source: &str, offset: usize) -> Option<u8> {
+        let limit = offset.min(source.len());
+        self.container_before(self.tokens().partition_point(|t| t.range.start < limit))
+    }
+
+    fn container_before(&self, end: usize) -> Option<u8> {
+        use JsonSourceTokenKind::{CloseArray, CloseObject, OpenArray, OpenObject};
+        let tokens = self.tokens().structure();
+        // Match nearby complete pairs backwards. A mismatched closer may
+        // have been ignored by recovery, so fall back to the forward parser.
+        let mut stack = 1u64;
+        for token in tokens[..end].iter().rev().take(128) {
+            match token.kind {
+                OpenObject | OpenArray => {
+                    let array = token.kind == OpenArray;
+                    if stack == 1 {
+                        return Some(if array { b'[' } else { b'{' });
+                    }
+                    if (stack & 1 != 0) != array {
+                        break;
+                    }
+                    stack >>= 1;
+                }
+                CloseObject | CloseArray => {
+                    if stack >> 63 != 0 {
+                        break;
+                    }
+                    stack = (stack << 1) | u64::from(token.kind == CloseArray);
+                }
+                _ => {}
+            }
+        }
+        path_state_at_token(tokens, end, &self.metadata().path_checkpoints)
+            .containers
+            .last()
+            .map(|c| c.kind)
+    }
+
+    /// The editor may already have checkpoints from embedded-language
+    /// classification. Do not initialize a cold path index for a single lookup.
+    pub fn has_path_index(&self) -> bool {
+        self.metadata.get().is_some()
     }
 
     pub fn container_stack_at_offset(&self, source: &str, offset: usize) -> Vec<u8> {

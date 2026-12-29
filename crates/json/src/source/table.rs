@@ -40,6 +40,12 @@ impl JsonTokens {
         }
     }
 
+    /// Width edits preserve token kinds and ordinals. Structural walks never
+    /// need to apply displacements or reconstruct the absolute ranges.
+    pub(super) fn structure(&self) -> &[JsonSourceToken] {
+        &self.base
+    }
+
     pub fn len(&self) -> usize {
         self.base.len()
     }

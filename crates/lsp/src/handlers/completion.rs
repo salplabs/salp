@@ -1,7 +1,6 @@
 //! Completion and completion-resolution requests.
 
 use crate::completion::{CompletionRequestOrigin, CompletionResolveData, ScriptCompletionOrigin};
-use crate::rpc::decode;
 use crate::Dispatcher;
 use crate::Language;
 use salp_analysis::CompletionOrigin;
@@ -131,10 +130,10 @@ impl Dispatcher {
     }
 
     pub(crate) fn completion_item_resolve(&self, mut item: CompletionItem) -> CompletionItem {
-        let Some(data) = item.data.clone() else {
+        let Some(data) = item.data.as_ref() else {
             return item;
         };
-        let origin = decode::<CompletionResolveData>(data.clone())
+        let origin = <CompletionResolveData as serde::Deserialize>::deserialize(data)
             .ok()
             .and_then(|data| {
                 let origin = self.completion_origins.get(&data.salp.0)?.clone();
@@ -148,7 +147,7 @@ impl Dispatcher {
             })
             // Accept items produced by an older server instance during a hot
             // reload, but only emit compact handles for new responses.
-            .or_else(|| decode::<CompletionOrigin>(data).ok());
+            .or_else(|| <CompletionOrigin as serde::Deserialize>::deserialize(data).ok());
         match origin {
             Some(origin) => {
                 // The wire encoder may have added a trigger that the analysis

@@ -722,3 +722,29 @@ fn edits_at_many_pivots_and_undo_keep_positions_keys_and_exports() {
         std::borrow::Cow::Borrowed(_)
     ));
 }
+
+#[test]
+fn enclosing_container_matches_recovery_without_scanning_cold_paths() {
+    let source = r#"{"a":[1,{"b":2},3],"c":"x"}"#;
+    let index = JsonSourceIndex::scan(source);
+    assert_eq!(
+        index.container_at_offset(source, source.find('3').unwrap()),
+        Some(b'[')
+    );
+    assert!(!index.has_path_index());
+    for text in [
+        source.to_owned(),
+        "{[}]}[[]{}]//\n[[{},[},\"p\"".to_owned(),
+        format!("{{{}{}", "[".repeat(80), "]".repeat(80)),
+        format!("[{}]", "0,".repeat(200)),
+    ] {
+        let index = JsonSourceIndex::scan(&text);
+        for at in 0..=text.len() {
+            assert_eq!(
+                index.container_at_offset(&text, at),
+                index.container_stack_at_offset(&text, at).last().copied(),
+                "{text} at {at}"
+            );
+        }
+    }
+}
