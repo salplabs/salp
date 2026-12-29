@@ -340,7 +340,7 @@ describe('overlay semantics', () => {
     const dialogChanged = vi.fn()
     render(() => {
       const [dialogOpen, setDialogOpen] = createSignal(true)
-      const [comboOpen, setComboOpen] = createSignal(true)
+      const [comboOpen, setComboOpen] = createSignal(false)
       const [query, setQuery] = createSignal('')
       return (
         <Dialog
@@ -367,6 +367,9 @@ describe('overlay semantics', () => {
     flush()
     const input = await screen.findByRole('combobox', { name: 'Asset choice' })
     input.focus()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    flush()
+    await screen.findByRole('listbox')
     fireEvent.keyDown(input, { key: 'Escape' })
     fireEvent.keyUp(input, { key: 'Escape' })
     flush()
@@ -697,6 +700,39 @@ it('disables context menu invocation without disabling or replacing its interact
   flush()
   expect(field.value).toBe('Keep editing')
   expect(select).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('leaves the page as it is, keeps Tab inside and gives focus back', async () => {
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <button>Open</button>
+      <Dialog open={open()} onOpenChange={setOpen} title="Rename">
+        <input aria-label="Name" />
+      </Dialog>
+    </>
+  ))
+  const opener = view.getByRole('button', { name: 'Open' })
+  opener.focus()
+  setOpen(true)
+  await settled()
+  // `inert` on the app would restyle all of it.
+  expect(document.querySelector('[inert]')).toBeNull()
+  const close = view.getByRole('button', { name: 'Close dialog' })
+  const field = view.getByRole('textbox', { name: 'Name' })
+  expect(document.activeElement).toBe(close)
+  fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(field)
+  fireEvent.keyDown(field, { key: 'Tab' })
+  expect(document.activeElement).toBe(close)
+
+  setOpen(false)
+  await settled()
+  expect(document.activeElement).toBe(opener)
+  // The closing dialog is still the same one, so that it can fade out.
+  expect(close.isConnected).toBe(true)
+  await waitFor(() => expect(close.isConnected).toBe(false))
   view.unmount()
 })
 

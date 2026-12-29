@@ -4,8 +4,10 @@ const floating =
   'z-[110] max-w-[min(30rem,var(--available-width,calc(100vw-1rem)))] max-h-[var(--available-height,calc(100dvh-1rem))] rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] p-1 text-ui leading-5 text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-overlay)] outline-none origin-[var(--transform-origin,center)] motion-safe:animate-[salp-overlay-in_var(--salp-motion-normal)_var(--salp-ease-out)]'
 
 export const overlayStyles = {
+  dialogLayer:
+    'pointer-events-none fixed inset-0 m-0 size-full max-h-none max-w-none overflow-visible border-0 bg-transparent p-0 text-inherit',
   dialogOverlay:
-    'salp-dialog-overlay fixed inset-0 z-[100] bg-[color-mix(in_oklab,var(--salp-color-neutral-950)_42%,transparent)] backdrop-blur-[3px] dark:bg-black/55 motion-safe:animate-[salp-fade-in_var(--salp-motion-normal)_var(--salp-ease)] motion-safe:data-[closed]:animate-[salp-fade-out_var(--salp-motion-fast)_var(--salp-ease)_forwards] data-[closed]:pointer-events-none',
+    'salp-dialog-overlay pointer-events-auto fixed inset-0 bg-[color-mix(in_oklab,var(--salp-color-neutral-950)_42%,transparent)] backdrop-blur-[3px] dark:bg-black/55 motion-safe:animate-[salp-fade-in_var(--salp-motion-normal)_var(--salp-ease)] motion-safe:data-[closed]:animate-[salp-fade-out_var(--salp-motion-fast)_var(--salp-ease)_forwards] data-[closed]:pointer-events-none',
   dialog:
     'salp-dialog pointer-events-auto fixed inset-0 m-auto flex h-fit max-h-[calc(100dvh-1.5rem)] w-[min(40rem,calc(100%-1.5rem))] flex-col overflow-visible rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)] text-[length:var(--salp-text-size)] leading-normal text-[var(--salp-text)] [font-family:var(--salp-font)] shadow-[var(--salp-shadow-dialog)] outline-none origin-center motion-safe:animate-[salp-dialog-in_var(--salp-motion-slow)_var(--salp-ease-out)] motion-safe:data-[closed]:animate-[salp-dialog-out_var(--salp-motion-fast)_var(--salp-ease)_forwards] md:max-h-[calc(100dvh-3rem)] data-[size=sm]:w-[min(28rem,calc(100%-1.5rem))] data-[size=lg]:w-[min(56rem,calc(100%-1.5rem))] data-[size=xl]:w-[min(72rem,calc(100%-1.5rem))] data-[size=full]:h-[calc(100dvh-1.5rem)] data-[size=full]:w-[calc(100%-1.5rem)] md:data-[size=full]:h-[calc(100dvh-3rem)]',
   dialogHeader:

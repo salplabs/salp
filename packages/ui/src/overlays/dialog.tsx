@@ -1,7 +1,7 @@
-import { createEffect, createSignal, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import * as UiAlertDialog from '@ui-sdk/solid/alert-dialog'
-import * as UiDialog from '@ui-sdk/solid/dialog'
+import { bindLayer } from '../layer'
+import { createExitPresence } from '../motion'
 import { OverlayMountContext } from '../overlay-mount'
 import { overlayStyles as o } from '../overlays.styles'
 import { Icon } from '../primitives'
@@ -47,87 +47,126 @@ export type DialogProps = {
   onHeaderPointerDown?: (event: PointerEvent) => void
 }
 
-const dialogParts = {
-  Root: UiDialog.Dialog,
-  Backdrop: UiDialog.DialogBackdrop,
-  Content: UiDialog.DialogContent,
-  Title: UiDialog.DialogTitle,
-  Description: UiDialog.DialogDescription,
-  Close: UiDialog.DialogClose
-}
-const alertParts = {
-  Root: UiAlertDialog.AlertDialog,
-  Backdrop: UiAlertDialog.AlertDialogBackdrop,
-  Content: UiAlertDialog.AlertDialogContent,
-  Title: UiAlertDialog.AlertDialogTitle,
-  Description: UiAlertDialog.AlertDialogDescription,
-  Close: UiAlertDialog.AlertDialogClose
-} as unknown as typeof dialogParts
+const FOCUSABLE =
+  'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable="true"]'
+const tabStops = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    element => element.tabIndex >= 0 && !element.matches(':disabled') && element.checkVisibility()
+  )
 
-/** ui-sdk's dialog: top layer, focus trap, Escape and outside dismissal, focus return; or beside the page with `modal={false}`. */
+/**
+ * A window over the app, in the browser's top layer. The app beneath stays as it is: the backdrop
+ * takes its presses and Tab stays inside. Making it `inert` would restyle every element of the app,
+ * which costs half a frame each time a dialog opens or closes.
+ */
 export function Dialog(props: DialogProps) {
-  const P = untrack(() => props.alert) ? alertParts : dialogParts
-  // Popups opened inside render in place, and portaled surfaces mount here, within the modal.
-  const [contentElement, setContentElement] = createSignal<HTMLElement | undefined>(undefined, {
-    ownedWrite: true
+  const present = createExitPresence(() => props.open)
+  createEffect(present, shown => {
+    // Runs once the content is gone, so the action sees the page without it.
+    if (shown) return () => queueMicrotask(() => props.onAfterClose?.())
   })
-  const refuses = () => props.dismissible === false
-  let previousFocus: HTMLElement | undefined
+  return (
+    <Show when={present()}>
+      <DialogLayer {...props} />
+    </Show>
+  )
+}
+
+function DialogLayer(props: DialogProps) {
+  const id = createUniqueId()
+  const modal = untrack(() => props.modal !== false)
+  // Popups opened inside render in place, and portaled surfaces mount here, within the modal.
+  const [panel, setPanel] = createSignal<HTMLElement | undefined>(undefined, { ownedWrite: true })
+  const opener = document.activeElement
+  let layer!: HTMLDivElement
+
+  const returnFocus = (element: HTMLElement) => {
+    // Focus that moved on since then stays where it is.
+    const active = document.activeElement
+    if (active && active !== document.body && !element.contains(active)) return
+    const target = props.returnFocus?.() ?? opener
+    if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true })
+  }
+  const dismiss = (reason: string) => {
+    if (!props.open) return
+    const outside = reason === 'outside-press'
+    if (outside && !modal) return
+    if (
+      props.dismissible === false ||
+      (outside ? props.preventOutsideClose : props.preventEscapeClose)
+    )
+      return props.onClosePrevented?.()
+    props.onOpenChange(false)
+  }
+  onSettled(() => {
+    const element = untrack(panel)!
+    layer.showPopover()
+    // Not earlier: until the element is on the page, it belongs to the document of its template.
+    const release = bindLayer(element, { modal, onDismiss: dismiss })
+    const target =
+      props.initialFocus?.() ??
+      element.querySelector<HTMLElement>('[autofocus]') ??
+      tabStops(element)[0] ??
+      element
+    if (!element.contains(document.activeElement)) target.focus({ preventScroll: true })
+    return () => {
+      release()
+      returnFocus(element)
+    }
+  })
   createEffect(
     () => props.open,
     open => {
-      if (open && document.activeElement instanceof HTMLElement)
-        previousFocus = document.activeElement
-    }
+      if (!open) returnFocus(untrack(panel)!)
+    },
+    { defer: true }
   )
+  const keepTabInside = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (!modal || event.key !== 'Tab' || event.defaultPrevented) return
+    const stops = tabStops(event.currentTarget)
+    const edge = event.shiftKey ? stops[0] : stops.at(-1)
+    const active = document.activeElement
+    if (stops.length && active !== edge && active !== event.currentTarget) return
+    if (stops.length && active === event.currentTarget && !event.shiftKey) return
+    event.preventDefault()
+    ;(event.shiftKey ? stops.at(-1) : stops[0])?.focus()
+  }
+
   return (
-    <P.Root
-      open={props.open}
-      modal={props.modal ?? true}
-      dismissible={!refuses()}
-      onDismissAttempt={() => props.onClosePrevented?.()}
-      onOpenChange={(open, details) => {
-        if (
-          !open &&
-          ((details.reason === 'outside-press' && props.preventOutsideClose) ||
-            (details.reason === 'escape-key' && props.preventEscapeClose))
-        ) {
-          details.cancel()
-          props.onClosePrevented?.()
-          return
-        }
-        props.onOpenChange(open)
+    <div
+      ref={element => {
+        layer = element
       }}
-      onOpenChangeComplete={open => {
-        if (open) return
-        // Callers close it through `open`; return focus before their after-close action runs.
-        // Focus the closing content dropped to the body comes back too.
-        const content = contentElement()
-        const active = document.activeElement
-        if (!active || active === document.body || content?.contains(active)) {
-          const target = props.returnFocus?.() ?? previousFocus
-          if (target?.isConnected) target.focus({ preventScroll: true })
-        }
-        // After ui-sdk unmounts the content, so the action sees the page without it.
-        queueMicrotask(() => props.onAfterClose?.())
-      }}
+      popover="manual"
+      class={o.dialogLayer}
+      data-closed={props.open ? undefined : ''}
     >
-      <Show when={props.modal !== false}>
-        <P.Backdrop
+      {modal && (
+        <div
           class={o.dialogOverlay}
+          data-slot="dialog-backdrop"
+          data-closed={props.open ? undefined : ''}
           data-drop-through={props.dropThrough ? '' : undefined}
         />
-      </Show>
-      <OverlayMountContext value={contentElement}>
-        <P.Content
-          ref={setContentElement}
-          class={`${o.dialog} ${props.class ?? ''}`}
+      )}
+      <OverlayMountContext value={panel}>
+        <div
+          ref={setPanel}
+          role={untrack(() => props.alert) ? 'alertdialog' : 'dialog'}
+          tabindex="-1"
+          aria-modal={modal ? 'true' : undefined}
+          aria-labelledby={`${id}-title`}
+          aria-describedby={props.description ? `${id}-description` : undefined}
+          class={classes(o.dialog, props.class)}
+          data-slot="dialog-content"
           data-size={props.size ?? 'md'}
+          data-closed={props.open ? undefined : ''}
           data-drop-through={props.dropThrough ? '' : undefined}
           style={props.style}
-          onKeyDown={(event: KeyboardEvent) => props.onKeyDown?.(event)}
-          initialFocus={untrack(() => props.initialFocus) ? () => props.initialFocus?.() : 'auto'}
-          finalFocus={untrack(() => props.returnFocus) ? () => props.returnFocus?.() : undefined}
+          onKeyDown={event => {
+            props.onKeyDown?.(event)
+            keepTabInside(event)
+          }}
         >
           <div
             class={classes(o.dialogHeader, props.headerSeparator && 'pb-4')}
@@ -138,10 +177,14 @@ export function Dialog(props: DialogProps) {
             }}
           >
             <div class={o.dialogHeading}>
-              <P.Title class={o.dialogTitle}>{props.title}</P.Title>
+              <h2 id={`${id}-title`} class={o.dialogTitle}>
+                {props.title}
+              </h2>
               <Show when={props.description}>
                 {description => (
-                  <P.Description class={o.dialogDescription}>{description()}</P.Description>
+                  <p id={`${id}-description`} class={o.dialogDescription}>
+                    {description()}
+                  </p>
                 )}
               </Show>
             </div>
@@ -149,13 +192,15 @@ export function Dialog(props: DialogProps) {
               {actions => <div class={o.dialogActions}>{actions()}</div>}
             </Show>
             <Show when={!props.hideClose}>
-              <P.Close
+              <button
+                type="button"
                 class={o.dialogClose}
                 disabled={props.closeDisabled}
                 aria-label={props.closeLabel ?? 'Close dialog'}
+                onClick={() => props.onOpenChange(false)}
               >
                 <Icon name="x" />
-              </P.Close>
+              </button>
             </Show>
           </div>
           <Show when={props.headerSeparator}>
@@ -165,8 +210,8 @@ export function Dialog(props: DialogProps) {
             {props.children}
           </div>
           <Show when={props.footer}>{footer => <div class={o.dialogFooter}>{footer()}</div>}</Show>
-        </P.Content>
+        </div>
       </OverlayMountContext>
-    </P.Root>
+    </div>
   )
 }

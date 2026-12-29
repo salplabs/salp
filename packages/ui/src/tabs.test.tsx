@@ -65,7 +65,7 @@ describe('composable tab surfaces', () => {
           <TabsRoot value={value()} onValueChange={setValue}>
             <TabList ariaLabel="Documents" variant="strip">
               <TabTrigger value="other">Other.json</TabTrigger>
-              <TabTrigger value="draft" as="div" disabled={disabled()}>
+              <TabTrigger value="draft" disabled={disabled()}>
                 <Label />
                 <TabStatus dirty />
                 <TabAction icon="x" label="Close draft" reveal="hover" onClick={closed} />
@@ -108,7 +108,7 @@ describe('composable tab surfaces', () => {
           <TabList ariaLabel="Documents" variant="strip">
             <TabTrigger
               value="group"
-              as="div"
+
               onClick={clicked}
               onDblClick={pinned}
               onContextMenu={menu}

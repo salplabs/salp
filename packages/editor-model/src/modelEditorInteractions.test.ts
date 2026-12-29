@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
-  hasLockedAncestor,
+  bonesUnderLocks,
   renameElementLockKeys,
   toggleLockState,
   wouldCreateHierarchyCycle
@@ -14,8 +14,10 @@ describe('Model Studio interaction state', () => {
   ])
 
   it('enforces inherited locks and lets the owning ancestor release them', () => {
-    expect(hasLockedAncestor('hand', parents, new Set(['root']))).toBe(true)
-    expect(hasLockedAncestor('root', parents, new Set(['root']))).toBe(false)
+    const bones = [...parents].map(([name, parent]) => ({ name, parent }))
+    expect([...bonesUnderLocks(bones, { root: true })]).toEqual(['arm', 'hand'])
+    expect([...bonesUnderLocks(bones, { arm: true })]).toEqual(['hand'])
+    expect(bonesUnderLocks(bones, {}).size).toBe(0)
     expect(toggleLockState({}, 'root')).toEqual({ root: true })
     expect(toggleLockState({ root: true }, 'root')).toEqual({})
   })

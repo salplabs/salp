@@ -158,7 +158,7 @@ describe('tab strip composition', () => {
                 />
                 <For each={items()} keyed={item => item}>
                   {item => (
-                    <TabTrigger value={item()} as="div">
+                    <TabTrigger value={item()}>
                       <TabLabel>{item()}.json</TabLabel>
                       {location === 'tab' && item() === 'first' ? <Picker /> : undefined}
                     </TabTrigger>
@@ -221,7 +221,7 @@ describe('tab strip composition', () => {
               actions={<TabAction icon="columns-2" label="Split editor" />}
             >
               <TabList ariaLabel="Editor files" variant="strip">
-                <TabTrigger value="first" as="div">
+                <TabTrigger value="first">
                   <TabAction label="Connected files" onClick={opened}>
                     <Layers />
                   </TabAction>
