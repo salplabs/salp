@@ -1,4 +1,5 @@
-import { editorCommands, runCommand, type EditorView } from '@salpland/pegea'
+import { editorCommands } from '@salpland/pegea/commands'
+import { runCommand, type EditorView } from '@salpland/pegea'
 import {
   onKeybindChange,
   pressedKeys,

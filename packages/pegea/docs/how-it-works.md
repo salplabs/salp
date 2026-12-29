@@ -26,3 +26,10 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 - Questions about brackets and lexer states inside a chunk use `src/text/reading.ts`, which remembers what each block of 512 characters adds up to. Leaves cut from a chunk share it.
 - Code that runs per keystroke or frame avoids allocations: it reuses rows, buffers and the window object, and keeps numbers in typed arrays. Measure with Chromium's allocation profiler before and after you change it.
 - Touch devices keep the browser's own caret, selection handles and magnifier.
+
+## Keyboard commands
+
+Import `editorCommands` from `@salpland/pegea/commands` when binding application shortcuts
+for comments, line operations or multiple selections. Import it statically with the key handler.
+The root export contains the basic commands used by editing fields. Both use the same
+`runCommand` read-only check.
