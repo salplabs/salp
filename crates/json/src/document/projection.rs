@@ -314,8 +314,11 @@ impl JsonDocument {
                 .push(Span::new(start, u32::try_from(arena.strings.len()).ok()?));
         }
         arena.nodes[id.index()] = node;
-        // Repeated edits must not accumulate an unbounded decoded-text pool.
-        if arena.strings.len() > source.len().saturating_mul(2).saturating_add(65_536) {
+        // Empty decoded strings still append a span. Bound the slot count
+        // separately since the decoded bytes alone may never grow.
+        if arena.escapes.len() > arena.nodes.len().saturating_mul(2)
+            || arena.strings.len() > source.len().saturating_mul(2).saturating_add(65_536)
+        {
             let mut strings = String::new();
             let mut escapes = Vec::new();
             for node in &mut arena.nodes {
@@ -473,6 +476,30 @@ mod tests {
             document.root().unwrap().number_text(),
             Some("-2037147245094021.2")
         );
+    }
+
+    #[test]
+    fn projected_empty_strings_do_not_retain_a_span_per_edit() {
+        let scalar = |source: &str| {
+            let mut builder = DocumentBuilder::new(source).unwrap();
+            let span = Span::from_usize(0, source.len());
+            if source == "null" {
+                builder.null(span).unwrap();
+            } else {
+                builder.string("", span).unwrap();
+            }
+            builder.finish().unwrap()
+        };
+        let empty = scalar("''");
+        let null = scalar("null");
+        let mut current = scalar("null");
+        for next in [&empty, &null].into_iter().cycle().take(129) {
+            current = current
+                .replace_projected_scalar(NodeId::ROOT, next.shared_source().clone(), next)
+                .unwrap();
+            assert!(current.root().unwrap().json_eq(next.root().unwrap()));
+        }
+        assert!(current.escaped_strings().1.len() <= 2 * current.node_count());
     }
 
     /// `{abc}` has one range for the key and its value.
