@@ -3367,3 +3367,63 @@ fn ui_texture_sidecar_completion_and_visual_model_share_the_schema() {
     assert!(edited.starts_with(source.trim_end_matches('}').trim_end()));
     assert!(edited.contains("nineslice_size"));
 }
+
+#[test]
+fn ui_texture_first_property_completions_insert_usable_values() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/RP/textures/ui/button.json";
+    let source = "{  }";
+    server.handle(jsonc_update(uri, 1, source));
+    let response = server.handle(request(
+        72,
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": position_at(source, 2)}),
+    ));
+    let items = completion_items(&response[0]);
+    for name in ["nineslice_size", "base_size"] {
+        let item = items
+            .iter()
+            .find(|item| item["label"] == name)
+            .unwrap_or_else(|| panic!("{items:?}"));
+        let edited = apply_completion_text_edit(source, item);
+        let text = edited.replace("${0}", "").replace("${1:1}", "1");
+        let value: Value =
+            serde_json::from_str(&text).unwrap_or_else(|_| panic!("missing value in {edited}"));
+        if name == "base_size" {
+            assert_eq!(value[name].as_array().unwrap().len(), 2);
+        } else {
+            assert_eq!(value[name], 1);
+        }
+    }
+}
+
+#[test]
+fn ui_texture_value_completions_offer_scalar_and_sized_arrays() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/RP/textures/ui/card.jsonc";
+    for (version, name, expected) in [
+        (1, "nineslice_size", vec![json!(1), json!([1, 1, 1, 1])]),
+        (2, "base_size", vec![json!([16, 16])]),
+    ] {
+        let source = format!(r#"{{"{name}": }}"#);
+        server.handle(jsonc_update(uri, version, &source));
+        let response = server.handle(request(
+            80 + version, "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position_at(&source, source.len() - 1)}),
+        ));
+        let values = completion_items(&response[0])
+            .iter()
+            .map(|item| {
+                let edit = apply_completion_text_edit(&source, item);
+                let mut document = serde_json::from_str::<Value>(&edit)
+                    .unwrap_or_else(|_| panic!("invalid edit: {edit}"));
+                document[name].take()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(values.len(), expected.len(), "{name}: {values:?}");
+        assert!(
+            expected.iter().all(|value| values.contains(value)),
+            "{name}: {values:?}"
+        );
+    }
+}

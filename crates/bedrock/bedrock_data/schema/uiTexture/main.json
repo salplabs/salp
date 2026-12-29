@@ -7,6 +7,7 @@
 			"title": "Nine-slice border",
 			"description": "Border thickness in pixels. Use one value for all edges or four values for individual edges.",
 			"type": ["integer", "array"],
+			"defaultSnippets": [{ "body": 1 }, { "body": [1, 1, 1, 1] }],
 			"minimum": 0,
 			"minItems": 4,
 			"maxItems": 4,
@@ -16,6 +17,7 @@
 			"title": "Base size",
 			"description": "Original width and height of the texture in pixels, before stretching.",
 			"type": "array",
+			"defaultSnippets": [{ "body": [16, 16] }],
 			"minItems": 2,
 			"maxItems": 2,
 			"items": { "type": "integer", "minimum": 1 }

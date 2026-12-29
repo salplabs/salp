@@ -6851,6 +6851,15 @@ fn ui_texture_sidecars_need_the_resource_path_and_metadata() {
     };
     let classify = |path: &str, text: &str| catalog.classify_with_pack_roots(path, text, &roots);
     let source = r#"{ /* custom */ "nineslice_size": 3, "vendor": true }"#;
+    // The IDE can ask for a file type without supplying project roots.
+    for path in ["art/textures/ui/panel.json", "textures/ui/panel.jsonc"] {
+        assert_eq!(catalog.classify(path, source), Some("uiTexture"));
+        assert_eq!(catalog.classify(path, r#"{"frames":[]}"#), None);
+        assert_eq!(
+            catalog.classify(path, r#"{"minecraft:geometry":[], "base_size":[2,3]}"#),
+            Some("geometry")
+        );
+    }
     let path = "content/art/textures/ui/dialogs/panel.jsonc";
     assert_eq!(classify(path, source), Some("uiTexture"));
     assert_eq!(classify(path, "{}"), Some("uiTexture"));
@@ -6867,9 +6876,10 @@ fn ui_texture_sidecars_need_the_resource_path_and_metadata() {
     ] {
         assert_ne!(classify(other, source), Some("uiTexture"), "{other}");
     }
-    for extension in ["json", "jsonc"] {
+    for extension in ["json", "jsonc", "JSON", "JsOnC"] {
         let path = format!("content/art/textures/ui/panel.texture_set.{extension}");
         assert_eq!(classify(&path, source), Some("textureSet"));
+        assert_eq!(catalog.classify(&path, "{}"), Some("textureSet"));
     }
     assert_eq!(classify("content/art/ui/panel.json", source), Some("ui"));
     assert_eq!(
