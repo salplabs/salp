@@ -286,10 +286,20 @@ fn workspace_files_by_kind(db: &dyn IndexDb, workspace: IndexWorkspace) -> Works
         } else if is_language_catalog_path(path) {
             lang_catalog_files.push(file);
         }
-        if classify_pack_file(db, file, roots).kind() == Some("script") {
+        // Asset classification is used here once. Avoid a memo per image
+        // while still applying the catalog's actual root and content rules.
+        let classification = if path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| salp_protocol::is_image_extension(ext))
+        {
+            classify_path(db, file, roots).path
+        } else {
+            classify_pack_file(db, file, roots).path
+        };
+        if matches!(classification, FileClassification::Definition("script")) {
             script_files.push(file);
         }
-        if let Some(kind) = file_definition(db, file, roots) {
+        if let Some(kind) = classified_definition(db, file, roots, classification) {
             if let Some(list) = by_kind.get_mut(kind) {
                 list.push(file);
             } else {
@@ -362,7 +372,22 @@ struct KindBuckets {
 
 #[salsa::tracked]
 fn kind_buckets(db: &dyn IndexDb, workspace: IndexWorkspace, kind: String) -> KindBuckets {
+    let assets = matches!(kind.as_str(), "texture" | "sound");
     let files = &files_of_kind(db, workspace, kind).files;
+    // Asset stubs belong to the inventory but cannot emit rows. Drop them
+    // before copying paths or allocating bucket slots. Only asset kinds read
+    // the two source lanes here, so text edits do not repartition their kind.
+    let present;
+    let files = if assets {
+        present = files
+            .iter()
+            .copied()
+            .filter(|&file| !empty_stub(db, file))
+            .collect::<Vec<_>>();
+        present.as_slice()
+    } else {
+        files.as_ref()
+    };
     let count = kind_bucket_count(files.len());
     let mut buckets: Vec<Vec<SourceFile>> = vec![Vec::new(); count];
     let mut paths = Vec::with_capacity(files.len());
@@ -697,12 +722,18 @@ fn index_json(db: &dyn IndexDb, file: SourceFile) -> Option<&Arc<salp_json::Json
     document.is_tolerant().then_some(document)
 }
 
+fn empty_stub(db: &dyn IndexDb, file: SourceFile) -> bool {
+    file.content(db).is_empty() && file.bytes(db).is_none()
+}
+
 /// Warm one file's facts and contributions using the workspace's filtered
 /// inventory so background warmup shares the exact memos read by indexing.
 pub fn warm_file(db: &dyn IndexDb, workspace: IndexWorkspace, file: SourceFile) {
     let roots = *pack_roots_id(db, workspace);
-    if let Some(kind) = file_definition(db, file, roots) {
-        file_facts_query(db, file, roots, kind_inventory(db, workspace, Some(kind)));
+    if !empty_stub(db, file) {
+        if let Some(kind) = file_definition(db, file, roots) {
+            file_facts_query(db, file, roots, kind_inventory(db, workspace, Some(kind)));
+        }
     }
     if is_lang_path(file.path(db)) {
         file_contribution_query(db, file);
@@ -2352,6 +2383,14 @@ pub fn classify_pack_file<'db>(
     file: SourceFile,
     roots: PackRootsId<'db>,
 ) -> ClassifiedFile {
+    classify_path(db, file, roots)
+}
+
+fn classify_path<'db>(
+    db: &'db dyn IndexDb,
+    file: SourceFile,
+    roots: PackRootsId<'db>,
+) -> ClassifiedFile {
     ClassifiedFile {
         path: indexing_catalog().map_or(FileClassification::Unknown, |catalog| {
             catalog.classify_pack_path(file.path(db), roots.roots(db))
@@ -2366,8 +2405,16 @@ pub fn file_definition<'db>(
     file: SourceFile,
     roots: PackRootsId<'db>,
 ) -> Option<&'static str> {
-    let path = classify_pack_file(db, file, roots);
-    match path.path {
+    classified_definition(db, file, roots, classify_pack_file(db, file, roots).path)
+}
+
+fn classified_definition<'db>(
+    db: &'db dyn IndexDb,
+    file: SourceFile,
+    roots: PackRootsId<'db>,
+    path: FileClassification<'static>,
+) -> Option<&'static str> {
+    match path {
         FileClassification::Definition(id) => Some(id),
         FileClassification::JsonContent { .. } => *content_definition(db, file, roots),
         FileClassification::Unknown => None,

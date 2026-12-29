@@ -55,8 +55,7 @@ pub(crate) fn entity_findings(
         return Vec::new();
     };
     let mut findings = Vec::new();
-    let mut pointer = String::from("/minecraft:entity");
-    foreign_property_findings(entity, &mut pointer, pointers, index, &mut findings);
+    foreign_property_findings(entity, index, &mut findings);
     let events = entity.get("events").and_then(JsonNode::as_object);
     let groups = entity.get("component_groups").and_then(JsonNode::as_object);
     if events.is_none_or(|events| events.is_empty())
@@ -102,7 +101,10 @@ pub(crate) fn entity_findings(
         }
         findings.push(finding(
             pointers,
-            format!("/minecraft:entity/events/{}", escape(name)),
+            format!(
+                "/minecraft:entity/events/{}",
+                salp_json::escape_pointer_segment_cow(name)
+            ),
             "unreferenced-event",
             message,
             keep_help(name),
@@ -124,7 +126,7 @@ pub(crate) fn entity_findings(
         }
         findings.push(finding(
             pointers,
-            format!("/minecraft:entity/component_groups/{}", escape(name)),
+            format!("/minecraft:entity/component_groups/{}", salp_json::escape_pointer_segment_cow(name)),
             "unreferenced-component-group",
             format!(
                 "No event of this entity adds or removes component group \"{name}\", and no transformation into it adds it."
@@ -139,18 +141,12 @@ pub(crate) fn entity_findings(
 /// the property.
 fn foreign_property_findings(
     node: JsonNode<'_>,
-    pointer: &mut String,
-    pointers: &SourcePointers<'_>,
     index: &BedrockProjectIndex,
     findings: &mut Vec<Finding>,
 ) {
     if let Some(items) = node.as_array() {
-        for (position, item) in items.iter().enumerate() {
-            let len = pointer.len();
-            pointer.push('/');
-            pointer.push_str(&position.to_string());
-            foreign_property_findings(item, pointer, pointers, index, findings);
-            pointer.truncate(len);
+        for item in items.iter() {
+            foreign_property_findings(item, index, findings);
         }
         return;
     }
@@ -166,17 +162,29 @@ fn foreign_property_findings(
     };
     // The subjects the filter schema resolves against other entities; a
     // misspelled one is a schema error, not a property question.
-    let foreign = matches!(
-        node.get("subject").and_then(JsonNode::as_str),
-        Some("other" | "target" | "baby" | "parent" | "holder" | "block" | "damager" | "player")
-    );
-    if let Some((member, name)) = member
-        .filter(|_| foreign)
-        .and_then(|member| Some((member, node.get(member)?.as_str()?)))
+    if let Some((key, name)) = member
+        .filter(|_| {
+            matches!(
+                node.get("subject").and_then(JsonNode::as_str),
+                Some(
+                    "other"
+                        | "target"
+                        | "baby"
+                        | "parent"
+                        | "holder"
+                        | "block"
+                        | "damager"
+                        | "player"
+                )
+            )
+        })
+        .and_then(|key| members.members().find(|field| field.key.as_str() == key))
+        .and_then(|field| Some((field.key, field.value.as_str()?)))
         .filter(|(_, name)| index.declares_entity_property(name).is_missing())
     {
         findings.push(Finding {
-            range: pointers.range(&format!("{pointer}/{member}")),
+            // The same containing key that a source pointer would resolve.
+            range: key.span().range(),
             severity: Severity::Warning,
             code: Some("salp.entity.unknown-property".into()),
             source: Some("salp".into()),
@@ -189,12 +197,8 @@ fn foreign_property_findings(
             ..Default::default()
         });
     }
-    for (name, member) in members.iter() {
-        let len = pointer.len();
-        pointer.push('/');
-        pointer.push_str(&escape(name));
-        foreign_property_findings(member, pointer, pointers, index, findings);
-        pointer.truncate(len);
+    for field in members.members() {
+        foreign_property_findings(field.value, index, findings);
     }
 }
 
@@ -274,8 +278,4 @@ fn collect_local<'d>(
             collect_local(member, Some(name), component, events, groups);
         }
     }
-}
-
-fn escape(segment: &str) -> String {
-    segment.replace('~', "~0").replace('/', "~1")
 }

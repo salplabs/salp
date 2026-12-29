@@ -86,15 +86,21 @@ pub struct FunctionWorkspaceIndex {
 }
 
 impl FunctionWorkspaceIndex {
-    /// Combine the same shared names and paths as the per-file indexes.
-    pub fn from_indices<'a>(indices: impl IntoIterator<Item = &'a Self>) -> Self {
-        let mut result = Self::default();
-        for index in indices {
-            result.definitions.extend_from_slice(&index.definitions);
-            result.references.extend_from_slice(&index.references);
-            result.files.extend_from_slice(&index.files);
+    /// Index a run of workspace files directly from their shared parses.
+    pub fn from_documents<'a>(
+        documents: impl IntoIterator<Item = (&'a str, &'a str, &'a CommandDocument)>,
+    ) -> Self {
+        let mut index = Self::default();
+        for (path, source, document) in documents {
+            if is_function_path(path) {
+                if path.contains('\\') {
+                    index.add_document(&normalize_slashes(path), source, document);
+                } else {
+                    index.add_document(path, source, document);
+                }
+            }
         }
-        result.finish()
+        index.finish()
     }
 
     fn finish(mut self) -> Self {
@@ -127,14 +133,6 @@ impl FunctionWorkspaceIndex {
         }
         let document = CommandDocument::new(source);
         self.add_document(&path, source, &document);
-    }
-
-    pub fn from_document(path: &str, source: &str, document: &CommandDocument) -> Self {
-        let mut index = Self::default();
-        if is_function_path(path) {
-            index.add_document(&normalize_slashes(path), source, document);
-        }
-        index.finish()
     }
 
     fn add_document(&mut self, path: &str, source: &str, document: &CommandDocument) {

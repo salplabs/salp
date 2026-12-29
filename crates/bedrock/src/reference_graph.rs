@@ -190,28 +190,24 @@ fn report(
     incoming: impl IntoIterator<Item = String>,
     outgoing: impl IntoIterator<Item = String>,
 ) -> FileReferences {
-    let kind = |path: &str| {
-        store
-            .get(path)
-            .map(|entry| entry.file_type.clone())
-            .unwrap_or_else(|| classify(path))
-    };
+    let current = store.get(path);
     let link = |other: String, incoming: bool| {
+        let peer = store.get(&other);
         let sites = if incoming {
-            reference_sites(store, &other, path)
+            sites_for_entries(peer, path, current)
         } else {
-            reference_sites(store, path, &other)
+            sites_for_entries(current, &other, peer)
         };
         ReferenceLink {
-            kind: kind(&other),
-            indexed: store.get(&other).is_some(),
+            kind: peer.map_or_else(|| classify(&other), |entry| entry.file_type.clone()),
+            indexed: peer.is_some(),
             path: other,
             sites,
         }
     };
     FileReferences {
         path: path.to_owned(),
-        kind: kind(path),
+        kind: current.map_or_else(|| classify(path), |entry| entry.file_type.clone()),
         incoming: incoming
             .into_iter()
             .map(|other| link(other, true))
@@ -227,10 +223,18 @@ fn report(
 /// to project paths), the path without its extension (texture references),
 /// or an identifier `to` declares. In source order.
 pub fn reference_sites(store: &LightningStore, from: &str, to: &str) -> Vec<ReferenceSite> {
-    let Some(entry) = store.get(from) else {
+    sites_for_entries(store.get(from), to, store.get(to))
+}
+
+fn sites_for_entries(
+    from: Option<&crate::LightningFileEntry>,
+    to: &str,
+    target: Option<&crate::LightningFileEntry>,
+) -> Vec<ReferenceSite> {
+    let Some(entry) = from else {
         return Vec::new();
     };
-    let identifiers = store.get(to).and_then(|target| target.data("identifier"));
+    let identifiers = target.and_then(|target| target.data("identifier"));
     let stem = to
         .rsplit_once('.')
         .filter(|(_, extension)| !extension.contains('/'))

@@ -201,9 +201,9 @@ impl KeyTable {
             return Self::default();
         }
         pairs.sort_unstable();
-        pairs.dedup();
-        let mut distinct: Vec<&str> = Vec::new();
-        let mut offsets = Vec::new();
+        // Each entry already has distinct values for this key.
+        let mut distinct = Vec::with_capacity(pairs.len());
+        let mut offsets = Vec::with_capacity(pairs.len() + 1);
         let mut slots = Vec::with_capacity(pairs.len());
         offsets.push(0);
         let mut iter = pairs.into_iter().peekable();
@@ -215,7 +215,7 @@ impl KeyTable {
             }
             offsets.push(slots.len() as u32);
         }
-        let values = crate::SortedNames::new(distinct);
+        let values = crate::SortedNames::from_sorted(&distinct);
         Self {
             values,
             offsets: offsets.into(),
@@ -981,43 +981,44 @@ pub(crate) fn resolve_entry_textures(
             for catalog_type in rule.find.as_slice() {
                 append_unique(
                     &mut rule_paths,
-                    catalog_lookup(catalog_type, rule, &reference, element.as_deref()),
+                    catalog_lookup(catalog_type, rule, reference, element),
                 );
             }
             if rule.resolve_direct_resource_pack {
-                if let Some(path) = direct_lookup(&reference) {
+                if let Some(path) = direct_lookup(reference) {
                     append_unique(&mut rule_paths, [path]);
                 }
             }
         }
-        append_unique(&mut paths, rule_paths.clone_items());
         if rule.include_in_feature_group {
-            append_unique(&mut feature_group_paths, rule_paths.into_vec());
+            feature_group_paths.extend(rule_paths.as_slice().iter().cloned());
         }
+        paths.extend(rule_paths.into_vec());
     }
     // Image sidecars belong to the feature graph, but are not images in
     // the existing lightning texturePath projection.
-    let mut group_textures = feature_group_paths.clone();
-    for cache_key in &instruction.include_files {
-        append_unique(
-            &mut group_textures,
-            entry
-                .data(cache_key)
-                .into_iter()
-                .flatten()
-                .map(str::to_owned),
-        );
-    }
-    for texture in group_textures.as_slice() {
+    let mut sidecars = Vec::new();
+    let direct = instruction
+        .include_files
+        .iter()
+        .filter_map(|key| entry.data(key))
+        .flatten();
+    for texture in feature_group_paths
+        .as_slice()
+        .iter()
+        .map(String::as_str)
+        .chain(direct)
+    {
         if let Some((stem, extension)) = texture.rsplit_once('.') {
             if salp_protocol::is_image_extension(extension) {
                 let sidecar = format!("{stem}.texture_set.json");
                 if has_sidecar(&sidecar) {
-                    append_unique(&mut feature_group_paths, [sidecar]);
+                    sidecars.push(sidecar);
                 }
             }
         }
     }
+    feature_group_paths.extend(sidecars);
     let paths = paths.into_vec();
     let feature_group_paths = feature_group_paths.into_vec();
     if entry.resolved_texture_paths == paths
@@ -1664,17 +1665,17 @@ fn pointer_parent(path: &str) -> &str {
 /// Order-preserving unique string list: `items` in first-seen order, and once
 /// it grows, `sorted` positions of `items` ordered by value for binary search.
 #[derive(Clone, Debug, Default)]
-struct UniqueList {
-    items: Vec<String>,
+struct UniqueList<V = String> {
+    items: Vec<V>,
     sorted: Option<Vec<u32>>,
 }
 
-impl UniqueList {
+impl<V: Ord + Default> UniqueList<V> {
     fn new() -> Self {
         Self::default()
     }
 
-    fn extend<T: IntoIterator<Item = String>>(&mut self, values: T) {
+    fn extend<T: IntoIterator<Item = V>>(&mut self, values: T) {
         const INDEX_THRESHOLD: usize = 32;
         for value in values {
             match &mut self.sorted {
@@ -1704,15 +1705,11 @@ impl UniqueList {
         }
     }
 
-    fn as_slice(&self) -> &[String] {
+    fn as_slice(&self) -> &[V] {
         &self.items
     }
 
-    fn clone_items(&self) -> Vec<String> {
-        self.items.clone()
-    }
-
-    fn into_vec(self) -> Vec<String> {
+    fn into_vec(self) -> Vec<V> {
         self.items
     }
 }
@@ -1723,17 +1720,17 @@ fn append_unique<T: IntoIterator<Item = String>>(target: &mut UniqueList, values
 
 /// `rule.matches` values in source order, each with the element its
 /// `element_key` value beside it picks.
-fn references_with_elements(
-    entry: &LightningFileEntry,
+fn references_with_elements<'a>(
+    entry: &'a LightningFileEntry,
     rule: &IncludeResolvedFile,
-) -> Vec<(String, Option<String>)> {
+) -> Vec<(&'a str, Option<&'a str>)> {
     let Some(element_key) = &rule.element_key else {
         return cache_values_in_source_order(entry, &rule.matches)
             .into_iter()
             .map(|reference| (reference, None))
             .collect();
     };
-    let mut references: Vec<(String, Option<String>)> = Vec::new();
+    let mut references: Vec<(&'a str, Option<&'a str>)> = Vec::new();
     for row in entry.rows_for_key(&rule.matches) {
         let parent = pointer_parent(row.path);
         // The first element row beside it: under the same parent, one level.
@@ -1749,8 +1746,8 @@ fn references_with_elements(
             })
             .min()
             .and_then(|other| entry.row(other as usize))
-            .map(|other| other.value.to_owned());
-        let reference = (row.value.to_owned(), element);
+            .map(|other| other.value);
+        let reference = (row.value, element);
         if !references.contains(&reference) {
             references.push(reference);
         }
@@ -1758,19 +1755,14 @@ fn references_with_elements(
     references
 }
 
-fn cache_values_in_source_order(entry: &LightningFileEntry, cache_key: &str) -> Vec<String> {
+fn cache_values_in_source_order<'a>(
+    entry: &'a LightningFileEntry,
+    cache_key: &str,
+) -> Vec<&'a str> {
     let mut values = UniqueList::new();
-    for value in entry.rows_for_key(cache_key) {
-        append_unique(&mut values, [value.value.to_owned()]);
-    }
+    values.extend(entry.rows_for_key(cache_key).map(|row| row.value));
     if values.as_slice().is_empty() {
-        append_unique(
-            &mut values,
-            entry
-                .data(cache_key)
-                .map(LightningValues::to_vec)
-                .unwrap_or_default(),
-        );
+        values.extend(entry.data(cache_key).into_iter().flatten());
     }
     values.into_vec()
 }
@@ -1829,11 +1821,11 @@ fn path_matches_scope(path: &str, scope: &str) -> bool {
 /// Return values only within records whose exact identifier matched. The
 /// source pointer distinguishes entries even when they share one physical file.
 /// Reads the entry's row index, so a catalog is never scanned per reference.
-fn matched_catalog_values(
-    entry: &LightningFileEntry,
+fn matched_catalog_values<'a>(
+    entry: &'a LightningFileEntry,
     lookup: &MatchedFileLookup,
     reference: &str,
-) -> Option<Vec<String>> {
+) -> Option<Vec<&'a str>> {
     let scopes: BTreeSet<&str> = entry
         .rows_with_value(&lookup.where_key, reference)
         .iter()
@@ -1854,7 +1846,7 @@ fn matched_catalog_values(
             .filter(|values| values.contains(reference))
             .and_then(|_| entry.data(&lookup.include_key))
             .filter(|values| values.len() == 1)
-            .map(LightningValues::to_vec);
+            .map(|values| values.iter().collect());
     }
     // Included rows within any scope, in row (source) order.
     let mut rows: Vec<u32> = scopes
@@ -1868,7 +1860,7 @@ fn matched_catalog_values(
     let mut values = UniqueList::new();
     for row in rows {
         if let Some(row) = entry.row(row as usize) {
-            append_unique(&mut values, [row.value.to_owned()]);
+            values.extend([row.value]);
         }
     }
     Some(values.into_vec())
@@ -1877,59 +1869,43 @@ fn matched_catalog_values(
 fn resolve_matched_files<S: GroupSource + ?Sized>(
     source: &S,
     lookup: &MatchedFileLookup,
-    references: &[String],
+    references: &[&str],
     connected: &mut BTreeSet<String>,
 ) {
     if references.is_empty() {
         return;
     }
-    // Catalogs such as `blocks.json` name vanilla records without the default
-    // `minecraft` namespace.
-    let short_names: Vec<String> = references
+    // A vanilla catalog may omit the default namespace. Keep full names
+    // first and skip aliases the source already supplied.
+    let short = references
         .iter()
-        .filter_map(|reference| reference.strip_prefix("minecraft:"))
-        .filter(|short| !references.iter().any(|reference| reference == short))
-        .map(str::to_owned)
-        .collect();
-    let references: Vec<String> = if short_names.is_empty() {
-        references.to_vec()
-    } else {
-        references.iter().cloned().chain(short_names).collect()
-    };
-    // A fallback catalog (vanilla's, under the project's) only answers the
-    // records no primary catalog has: the project's record of a key wins.
-    let mut answered: HashSet<String> = HashSet::new();
+        .filter_map(|name| name.strip_prefix("minecraft:"))
+        .filter(|name| !references.contains(name));
+    let mut answered = HashSet::new();
     for file_type in lookup.find.as_slice() {
         for (catalog_path, catalog) in source.files_of_type(file_type) {
             let fallback = source.fallback(&catalog_path);
-            let open: Cow<'_, [String]> = if fallback && !answered.is_empty() {
-                references
-                    .iter()
-                    .filter(|reference| !answered.contains(*reference))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .into()
-            } else {
-                references.as_slice().into()
-            };
-            let mut found = |reference: &String, values: &[String]| {
-                connected.insert(catalog_path.to_string());
+            for reference in references.iter().copied().chain(short.clone()) {
+                if fallback && answered.contains(reference) {
+                    continue;
+                }
+                let Some(values) = matched_catalog_values(catalog, lookup, reference) else {
+                    continue;
+                };
+                if !connected.contains(catalog_path.as_ref()) {
+                    connected.insert(catalog_path.to_string());
+                }
                 if !fallback {
-                    answered.insert(reference.clone());
+                    answered.insert(reference);
                 }
                 if let Some(next) = &lookup.then_lookup {
-                    resolve_matched_files(source, next, values, connected);
+                    resolve_matched_files(source, next, &values, connected);
                 } else {
                     connected.extend(
                         values
-                            .iter()
+                            .into_iter()
                             .map(|value| source.resolve_path(&catalog_path, value)),
                     );
-                }
-            };
-            for reference in open.iter() {
-                if let Some(values) = matched_catalog_values(catalog, lookup, reference) {
-                    found(reference, &values);
                 }
             }
         }
@@ -1969,6 +1945,26 @@ pub(crate) trait GroupSource {
     }
 }
 
+impl LightningStore {
+    fn first_matching(
+        &self,
+        kinds: &[String],
+        key: &str,
+        values: LightningValues<'_>,
+    ) -> Option<&str> {
+        kinds.iter().find_map(|kind| {
+            let table = self.by_kind.get(kind)?;
+            let index = table.key_table(key);
+            // Each posting is already in path order.
+            let slot = values
+                .iter()
+                .filter_map(|value| index.slots_for(value).first())
+                .min()?;
+            Some(table.paths[*slot as usize].as_str())
+        })
+    }
+}
+
 impl GroupSource for LightningStore {
     fn entry(&self, path: &str) -> Option<&LightningFileEntry> {
         self.get(path)
@@ -1980,6 +1976,13 @@ impl GroupSource for LightningStore {
         matches: LightningValues<'_>,
         all: bool,
     ) -> Vec<String> {
+        if !all {
+            return self
+                .first_matching(kinds, key, matches)
+                .map(str::to_owned)
+                .into_iter()
+                .collect();
+        }
         let mut paths = Vec::new();
         for kind in kinds {
             let Some(table) = self.by_kind.get(kind) else {
@@ -1989,13 +1992,8 @@ impl GroupSource for LightningStore {
             let slots = matches
                 .iter()
                 .flat_map(|value| index.slots_for(value).iter().copied());
-            if all {
-                // The caller already deduplicates and sorts all edges together.
-                paths.extend(slots.map(|slot| table.paths[slot as usize].clone()));
-            } else if let Some(slot) = slots.min() {
-                paths.push(table.paths[slot as usize].clone());
-                break;
-            }
+            // The caller already deduplicates and sorts all edges together.
+            paths.extend(slots.map(|slot| table.paths[slot as usize].clone()));
         }
         paths
     }
@@ -2051,7 +2049,12 @@ pub(crate) fn incoming_files<'a>(store: &'a LightningStore, path: &str) -> BTree
                 for &slot in index.slots_for(value) {
                     let source = table.paths[slot as usize].as_str();
                     if rule.should_find_multiple != Some(false)
-                        || connected_files(store, source).contains(path)
+                        || table.entries[slot as usize]
+                            .data(&rule.matches)
+                            .is_some_and(|matches| {
+                                store.first_matching(rule.find.as_slice(), &rule.where_key, matches)
+                                    == Some(path)
+                            })
                     {
                         incoming.insert(source);
                     }
@@ -4689,7 +4692,10 @@ mod tests {
                     "",
                 ] {
                     assert_eq!(
-                        matched_catalog_values(catalog, lookup, reference),
+                        matched_catalog_values(catalog, lookup, reference).map(|values| values
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()),
                         matched_catalog_values_by_scan(catalog, lookup, reference),
                         "{} match_value_is_property={} ref={reference}",
                         catalog
@@ -4705,17 +4711,17 @@ mod tests {
         assert!(checked >= 28, "{checked}");
         for references in [
             vec![],
-            vec!["demo:a".to_owned()],
-            vec!["demo:a".to_owned(), "demo:b".to_owned()],
-            vec!["demo:a".to_owned(); 24],
-            vec!["demo:a".to_owned(); 25],
+            vec!["demo:a"],
+            vec!["demo:a", "demo:b"],
+            vec!["demo:a"; 24],
+            vec!["demo:a"; 25],
         ] {
             let mut expected = BTreeSet::new();
             for (path, catalog) in store.entries_of_type("soundDefinition") {
                 for reference in &references {
                     if let Some(values) = matched_catalog_values(catalog, &lookup, reference) {
                         expected.insert(path.clone());
-                        expected.extend(values);
+                        expected.extend(values.into_iter().map(str::to_owned));
                     }
                 }
             }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use salp_bedrock::BedrockProjectIndex;
-use salp_mcfunction::FunctionWorkspaceIndex;
+use salp_mcfunction::{FunctionDefinition, FunctionWorkspaceIndex, IndexedFunctionReference};
 use salp_project_config::{RequiresCacheKey, RequiresContext};
 
 use salp_source::SourceFile;
@@ -87,54 +87,114 @@ pub use salp_bedrock::index_queries::{
     index_snapshot as project_index, IndexSnapshot as ProjectIndexView,
 };
 
-/// Compact function navigation index derived from the project index.
-#[derive(Debug, Clone, salsa::SalsaValue)]
+/// Runs are in workspace order. A lookup visits only a binary search per
+/// nonempty page. No reference rows or path strings are copied across pages.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FunctionPages(Box<[Arc<FunctionWorkspaceIndex>]>);
+
+impl FunctionPages {
+    pub fn definition(&self, name: &str) -> Option<&FunctionDefinition> {
+        self.0.iter().find_map(|page| page.definition(name))
+    }
+
+    pub fn definitions(&self) -> impl Iterator<Item = &FunctionDefinition> {
+        // Only a workspace symbol search needs all definitions in name order.
+        let mut rows: Vec<_> = self.0.iter().flat_map(|page| page.definitions()).collect();
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        rows.dedup_by(|a, b| a.name == b.name);
+        rows.into_iter()
+    }
+
+    pub fn references<'a>(&'a self, name: &'a str) -> FunctionReferences<'a> {
+        FunctionReferences { pages: self, name }
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.0.iter().map(|page| page.file_count()).sum()
+    }
+}
+
+pub struct FunctionReferences<'a> {
+    pages: &'a FunctionPages,
+    name: &'a str,
+}
+
+impl<'a> FunctionReferences<'a> {
+    pub fn iter(&self) -> impl Iterator<Item = &'a IndexedFunctionReference> + 'a {
+        let name = self.name;
+        self.pages
+            .0
+            .iter()
+            .flat_map(move |page| page.references(name))
+    }
+    pub fn len(&self) -> usize {
+        self.pages
+            .0
+            .iter()
+            .map(|page| page.references(self.name).len())
+            .sum()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
 pub struct FunctionWorkspaceIndexView {
     #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    pub index: Arc<FunctionWorkspaceIndex>,
+    pub index: Arc<FunctionPages>,
 }
 
-impl PartialEq for FunctionWorkspaceIndexView {
-    fn eq(&self, other: &Self) -> bool {
-        self.index == other.index
-    }
+#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
+struct FunctionPage {
+    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
+    index: Arc<FunctionWorkspaceIndex>,
 }
 
-impl Eq for FunctionWorkspaceIndexView {}
+const PAGE_FILES: usize = 64;
 
-impl std::hash::Hash for FunctionWorkspaceIndexView {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.index.hash(state);
-    }
-}
-
-/// Function workspace index derived from the current project index.
 #[salsa::tracked]
 pub fn function_workspace_index(
     db: &dyn crate::queries::Db,
     workspace: ProjectWorkspaceInput,
 ) -> FunctionWorkspaceIndexView {
-    let index = Arc::new(FunctionWorkspaceIndex::from_indices(
-        workspace
-            .files(db)
-            .iter()
-            .filter(|file| salp_language_analysis::is_function_path(file.path(db)))
-            .map(|file| function_file_index(db, *file).index.as_ref()),
-    ));
-    FunctionWorkspaceIndexView { index }
+    let count = workspace.files(db).len().div_ceil(PAGE_FILES);
+    let pages = (0..count)
+        .map(|page| &function_page(db, workspace, page).index)
+        .filter(|page| page.file_count() != 0)
+        .cloned()
+        .collect();
+    FunctionWorkspaceIndexView {
+        index: Arc::new(FunctionPages(pages)),
+    }
 }
 
+// Replace one memo per function with one per range. Check membership again
+// on revalidation: the workspace can shrink past an old page boundary.
 #[salsa::tracked]
-fn function_file_index(
+fn function_page(
     db: &dyn crate::queries::Db,
-    file: SourceFile,
-) -> FunctionWorkspaceIndexView {
-    FunctionWorkspaceIndexView {
-        index: Arc::new(FunctionWorkspaceIndex::from_document(
-            file.path(db),
-            file.content(db),
-            &salp_bedrock::index_queries::mcfunction_analysis(db, file).document,
-        )),
+    workspace: ProjectWorkspaceInput,
+    page: usize,
+) -> FunctionPage {
+    let files = workspace
+        .files(db)
+        .get(page * PAGE_FILES..)
+        .unwrap_or_default();
+    let documents = files.iter().take(PAGE_FILES).filter_map(|&file| {
+        let path = file.path(db).as_str();
+        salp_language_analysis::is_function_path(path).then(|| {
+            (
+                path,
+                file.content(db).as_ref(),
+                salp_bedrock::index_queries::mcfunction_analysis(db, file)
+                    .document
+                    .as_ref(),
+            )
+        })
+    });
+    FunctionPage {
+        index: Arc::new(FunctionWorkspaceIndex::from_documents(documents)),
     }
 }
 
@@ -193,7 +253,7 @@ mod tests {
 
     #[test]
     fn salsa_function_index_matches_a_rebuild() {
-        fn summary(index: &FunctionWorkspaceIndex, names: &[&str]) -> Vec<String> {
+        fn summary(index: &FunctionPages, names: &[&str]) -> Vec<String> {
             names
                 .iter()
                 .map(|name| {
@@ -245,9 +305,51 @@ mod tests {
                 .iter()
                 .map(|file| (file.path(&db).as_str(), file.content(&db).as_ref())),
         );
-        assert_eq!(summary(&updated, &names), summary(&rebuilt, &names));
+        assert_eq!(
+            summary(&updated, &names),
+            summary(&FunctionPages(Box::new([Arc::new(rebuilt)])), &names)
+        );
         assert!(updated.definition("f39").is_none());
         assert_eq!(updated.references("new").len(), 1);
+    }
+
+    #[test]
+    fn function_pages_preserve_precedence_order_and_old_snapshots() {
+        let mut db = SalpDatabase::default();
+        let mut files: Vec<_> = (0..=PAGE_FILES)
+            .map(|i| {
+                let path = if i == 0 {
+                    "BP/functions/same.mcfunction".to_owned()
+                } else if i == PAGE_FILES {
+                    "RP/functions/same.mcfunction".to_owned()
+                } else {
+                    format!("BP/other/{i}.json")
+                };
+                SourceFile::new(&db, path, "function same".into(), false)
+            })
+            .collect();
+        let workspace = entity_workspace(&db, files.clone());
+        let index = Arc::clone(&function_workspace_index(&db, workspace).index);
+        let winner = |index: &FunctionPages| Arc::clone(&index.definition("same").unwrap().path);
+        assert_eq!(index.definitions().count(), 1);
+        assert_eq!(winner(&index).as_ref(), "BP/functions/same.mcfunction");
+        assert_eq!(
+            index
+                .references("same")
+                .iter()
+                .map(|row| row.path.as_ref())
+                .collect::<Vec<_>>(),
+            [
+                "BP/functions/same.mcfunction",
+                "RP/functions/same.mcfunction"
+            ]
+        );
+        files.remove(0);
+        workspace.set_files(&mut db).to(files);
+        let updated = &function_workspace_index(&db, workspace).index;
+        assert_eq!(winner(updated).as_ref(), "RP/functions/same.mcfunction");
+        assert_eq!(updated.references("same").len(), 1);
+        assert_eq!(index.references("same").len(), 2);
     }
 
     #[test]
@@ -265,12 +367,18 @@ mod tests {
             "say two".into(),
             false,
         );
-        let workspace = entity_workspace(&db, vec![first, second]);
-        let before = Arc::clone(&function_file_index(&db, second).index);
+        let mut files = vec![first];
+        files.extend(
+            (1..PAGE_FILES)
+                .map(|i| SourceFile::new(&db, format!("BP/{i}.json"), "{}".into(), false)),
+        );
+        files.push(second);
+        let workspace = entity_workspace(&db, files);
+        let before = Arc::clone(&function_page(&db, workspace, 1).index);
         first.set_content(&mut db).to("function new".into());
         assert!(Arc::ptr_eq(
             &before,
-            &function_file_index(&db, second).index
+            &function_page(&db, workspace, 1).index
         ));
         let index = &function_workspace_index(&db, workspace).index;
         assert!(index.references("old").is_empty());

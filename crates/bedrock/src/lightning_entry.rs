@@ -115,8 +115,7 @@ impl<'e> Values<'e> {
     }
 
     pub fn iter(self) -> impl DoubleEndedIterator<Item = &'e str> + ExactSizeIterator + Clone + 'e {
-        let entry = self.entry;
-        self.spans.iter().map(move |span| entry.text(*span))
+        self.into_iter()
     }
 
     /// Whether `value` is one of these; the values are sorted.
@@ -144,12 +143,37 @@ impl<'e> Values<'e> {
     }
 }
 
+#[derive(Clone)]
+pub struct ValueIter<'e> {
+    entry: &'e LightningFileEntry,
+    spans: std::slice::Iter<'e, Span>,
+}
+
+impl<'e> Iterator for ValueIter<'e> {
+    type Item = &'e str;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.spans.next().map(|span| self.entry.text(*span))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.spans.size_hint()
+    }
+}
+impl DoubleEndedIterator for ValueIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.spans.next_back().map(|span| self.entry.text(*span))
+    }
+}
+impl ExactSizeIterator for ValueIter<'_> {}
+
 impl<'e> IntoIterator for Values<'e> {
     type Item = &'e str;
-    type IntoIter = Box<dyn DoubleEndedIterator<Item = &'e str> + 'e>;
+    type IntoIter = ValueIter<'e>;
 
     fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.iter())
+        ValueIter {
+            entry: self.entry,
+            spans: self.spans.iter(),
+        }
     }
 }
 
@@ -275,7 +299,12 @@ impl LightningFileEntry {
             cache_key: self.text(self.keys[self.row_keys[index] as usize].name),
             path: self.text(self.row_paths[index]),
             value: self.text(self.row_values[index]),
-            range: self.row_ranges[index].map(|range| range.start as usize..range.end as usize),
+            range: self
+                .row_ranges
+                .get(index)
+                .copied()
+                .flatten()
+                .map(|range| range.start as usize..range.end as usize),
         }
     }
 
@@ -607,17 +636,16 @@ impl EntryBuilder {
         for key in &mut self.row_keys {
             *key = rank[*key as usize];
         }
-        let mut pairs: Vec<(u32, Span)> = self
-            .row_keys
-            .iter()
-            .copied()
-            .zip(self.row_values.iter().copied())
-            .chain(
-                self.data
-                    .iter()
-                    .map(|&(key, value)| (rank[key as usize], value)),
-            )
-            .collect();
+        let pairs = &mut self.data;
+        for (key, _) in pairs.iter_mut() {
+            *key = rank[*key as usize];
+        }
+        pairs.extend(
+            self.row_keys
+                .iter()
+                .copied()
+                .zip(self.row_values.iter().copied()),
+        );
         pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| slice(a.1).cmp(slice(b.1))));
         pairs.dedup_by(|b, a| a.0 == b.0 && slice(a.1) == slice(b.1));
         let mut groups: Vec<KeyGroup> = order
@@ -639,12 +667,16 @@ impl EntryBuilder {
         }
         let entry = LightningFileEntry {
             file_type,
-            data: pairs.into_iter().map(|(_, value)| value).collect(),
+            data: pairs.iter().map(|&(_, value)| value).collect(),
             keys: groups.into(),
             row_keys: self.row_keys.as_slice().into(),
             row_paths: self.row_paths.as_slice().into(),
             row_values: self.row_values.as_slice().into(),
-            row_ranges: self.row_ranges.as_slice().into(),
+            row_ranges: if self.row_ranges.iter().any(Option::is_some) {
+                self.row_ranges.as_slice().into()
+            } else {
+                Box::default()
+            },
             text: self.text.as_str().into(),
             source: if self.uses_source {
                 self.source.take()
