@@ -10,7 +10,7 @@ import type { Windows } from '../windows/contracts'
 import type { CommandBar } from './commandBar'
 import type { Output } from './output'
 import type { Panels } from './panels'
-import type { EditorWorkspaceServices, EditorWorkspaceSnapshot } from '../editor/contracts'
+import type { EditorWorkspace } from './editor/group'
 import type { ShellRegionId } from '@salpland/ide-core/layout'
 import type { SidebarHost } from '../../app/shared/sidebarHost'
 import type { Explorer } from './explorer'
@@ -83,7 +83,7 @@ export type WorkbenchState = {
   explorer: Explorer | null
   panels: Panels | null
   outputContent: Output | null
-  editor: EditorWorkspaceSnapshot | null
+  editor: EditorWorkspace | null
   menus: WorkbenchMenuGroup[]
   library: { visible: boolean; loading: boolean; error: string | null }
   output: {
@@ -172,7 +172,6 @@ export type WorkbenchHost = {
   /** Reads the session directly, so whoever reads a field follows that field alone. */
   readonly state: WorkbenchState
   commands: WorkbenchCommands
-  getEditorServices?(): EditorWorkspaceServices | null
   getWindows?(): Windows | null
   getNotifications?(): Notifications | null
   getAgentServices?(): AgentServices | null
@@ -183,7 +182,6 @@ export type WorkbenchSessionServices = {
   notifications?: Notifications
   agent?: AgentServices
   windows?: Windows
-  editor?: EditorWorkspaceServices
 }
 
 /** Only the canonical session bridge provides the state and installs command implementations. */

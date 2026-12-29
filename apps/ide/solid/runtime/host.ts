@@ -138,7 +138,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
     configureUiExtensions: runtime => {
       uiExtensions = runtime
     },
-    getEditorServices: () => activeServices.editor ?? null,
     getWindows: () => activeServices.windows ?? null,
     getAgentServices: () => activeServices.agent ?? null,
     getNotifications: () => activeServices.notifications ?? null,

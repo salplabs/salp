@@ -299,11 +299,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
           </nav>
           <Show when={editorMounted()}>
             <Portal mount={props.outlets.editor}>
-              <SolidEditorWorkspace
-                snapshot={snapshot().editor}
-                services={snapshot().ready ? (props.host.getEditorServices?.() ?? null) : null}
-                runAction={commands.runAction}
-              />
+              <SolidEditorWorkspace workspace={snapshot().editor} runAction={commands.runAction} />
             </Portal>
           </Show>
           <Show when={outputMounted()}>

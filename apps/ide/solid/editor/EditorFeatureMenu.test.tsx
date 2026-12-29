@@ -1,11 +1,12 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { editorGroupServices as services } from '../../test/editorGroupServices'
+import { featureMenuActions } from '../../test/editorGroup'
+import { testModel } from '../testState'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush, OBSERVE, onSettled, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IconButton } from '@salpland/ui'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
-import type { EditorFeatureMenu as Snapshot, EditorGroupServices } from './contracts'
+import type { FeatureMenu, FeatureMenuContent } from '../runtime/editor/featureMenu'
 
 /** The tree hands focus to a row a microtask after it's focused; keys go to that row. */
 async function settled() {
@@ -16,20 +17,23 @@ async function settled() {
   flush()
 }
 
-const menu = (patch: Partial<Snapshot> = {}): Snapshot => ({
+const rename = vi.fn()
+const menu = (patch: Partial<FeatureMenuContent> = {}): FeatureMenuContent => ({
   open: false,
   tabId: 'one',
   group: false,
   title: 'Wolf',
   path: 'BP/wolf.json',
   icon: 'file',
+  color: undefined,
+  members: undefined,
   mode: 'connected',
   groups: [],
   selectedGroupId: null,
   sections: [],
   actions: [
     [
-      { id: 'rename', label: 'Rename group' },
+      { id: 'rename', label: 'Rename group', onSelect: rename },
       { id: 'disabled', label: 'Unavailable', disabled: true }
     ]
   ],
@@ -44,6 +48,7 @@ const menu = (patch: Partial<Snapshot> = {}): Snapshot => ({
 })
 const captures: ReturnType<NonNullable<typeof OBSERVE>['diagnostics']['capture']>[] = []
 afterEach(() => {
+  rename.mockReset()
   for (const capture of captures.splice(0)) {
     expect(
       capture.events.filter(event =>
@@ -58,12 +63,11 @@ afterEach(() => {
     capture.stop()
   }
 })
-function mount(initial: Snapshot, browse = true) {
-  const commands = services()
-  let publish!: (next: Snapshot) => unknown
-  let replace!: (next: EditorGroupServices) => unknown
+function mount(initial: FeatureMenuContent, browse = true) {
+  const commands = featureMenuActions()
+  let publish!: (next: FeatureMenuContent | null) => unknown
   let showEditor!: (open: boolean) => unknown
-  let current = initial
+  let current: FeatureMenuContent | null = initial
   function NextEditor() {
     let input!: HTMLInputElement
     onSettled(() => {
@@ -80,21 +84,18 @@ function mount(initial: Snapshot, browse = true) {
   }
   captures.push(OBSERVE!.diagnostics.capture())
   const view = render(() => {
-    const [snapshot, setSnapshot] = createSignal(initial)
-    const [owner, setOwner] = createSignal(commands)
+    const [shown, setShown] = createSignal<FeatureMenuContent | null>(initial)
     const [editor, setEditor] = createSignal(false)
     publish = next => {
       current = next
-      setSnapshot(next)
+      setShown(next)
     }
-    replace = setOwner
     showEditor = setEditor
     return (
       <>
         <EditorFeatureMenu
-          menu={snapshot()}
+          menu={testModel<FeatureMenu>(() => ({ shown: shown() }), commands)}
           tabId="one"
-          services={owner()}
           browse={browse}
           renderTrigger={attributes => <IconButton {...attributes} icon="files" label="Tab menu" />}
         />
@@ -104,10 +105,10 @@ function mount(initial: Snapshot, browse = true) {
       </>
     )
   })
-  vi.mocked(commands.openMenu).mockImplementation(() => publish({ ...current, open: true }))
-  vi.mocked(commands.setMenuOpen).mockImplementation(open => publish({ ...current, open }))
+  commands.show.mockImplementation(() => void publish({ ...current!, open: true }))
+  commands.close.mockImplementation(() => void publish({ ...current!, open: false }))
   flush()
-  return { view, commands, publish, replace, showEditor, current: () => current }
+  return { view, commands, publish, showEditor, current: () => current! }
 }
 async function open(test: ReturnType<typeof mount>, plain = false) {
   const trigger = test.view.getByRole('button', { name: 'Tab menu' })
@@ -139,41 +140,28 @@ const row = (label: string) => screen.getByRole('treeitem', { name: rowName(labe
 describe('editor feature menus', () => {
   it('shows actions-only menus for ordinary tabs and runs commands after focus release', async () => {
     const test = mount(menu(), false)
-    vi.mocked(test.commands.runMenu).mockImplementation(() => test.showEditor(true))
+    rename.mockImplementation(() => test.showEditor(true))
     await open(test, true)
     expect(screen.queryByRole('textbox', { name: 'Find a connected file' })).toBeNull()
     fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Unavailable' }), { key: 'Enter' })
-    expect(test.commands.runMenu).not.toHaveBeenCalled()
+    expect(rename).not.toHaveBeenCalled()
     fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Rename group' }), { key: 'Enter' })
     flush()
-    await waitFor(() => expect(test.commands.runMenu).toHaveBeenCalledExactlyOnceWith('rename'))
+    await waitFor(() => expect(rename).toHaveBeenCalledOnce())
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Renamed group' }))
-    test.view.unmount()
-  })
-  it('rejects a closing action if its editor service is replaced before focus is released', async () => {
-    const test = mount(menu(), false)
-    await open(test, true)
-    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Rename group' }), { key: 'Enter' })
-    const replacement = services()
-    test.replace(replacement)
-    flush()
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-    expect(test.commands.runMenu).not.toHaveBeenCalled()
-    expect(replacement.runMenu).not.toHaveBeenCalled()
     test.view.unmount()
   })
   it('revalidates removed, disabled and replaced commands including their ancestors after dismissal', async () => {
     for (const actions of [
       [],
-      [[{ id: 'rename', label: 'Rename group', disabled: true }]],
-      [[{ id: 'rename', label: 'Delete group' }]],
+      [[{ id: 'rename', label: 'Rename group', disabled: true, onSelect: rename }]],
       [
         [
           {
             id: 'parent',
             label: 'Group',
             disabled: true,
-            children: [[{ id: 'rename', label: 'Rename group' }]]
+            children: [[{ id: 'rename', label: 'Rename group', onSelect: rename }]]
           }
         ]
       ]
@@ -184,24 +172,24 @@ describe('editor feature menus', () => {
       test.publish({ ...test.current(), actions })
       flush()
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-      expect(test.commands.runMenu).not.toHaveBeenCalled()
+      expect(rename).not.toHaveBeenCalled()
       test.view.unmount()
     }
   })
   it('offers every tab and group action in one click from the strip below the header', async () => {
     const test = mount(menu())
-    vi.mocked(test.commands.runMenu).mockImplementation(() => test.showEditor(true))
+    rename.mockImplementation(() => test.showEditor(true))
     await open(test)
     const strip = screen.getByRole('toolbar', { name: 'Tab actions' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(screen.getByRole('button', { name: 'Unavailable' }).getAttribute('aria-disabled')).toBe(
       'true'
     )
-    const rename = screen.getByRole('button', { name: 'Rename group' })
-    expect(strip.contains(rename)).toBe(true)
-    fireEvent.click(rename)
+    const button = screen.getByRole('button', { name: 'Rename group' })
+    expect(strip.contains(button)).toBe(true)
+    fireEvent.click(button)
     flush()
-    await waitFor(() => expect(test.commands.runMenu).toHaveBeenCalledExactlyOnceWith('rename'))
+    await waitFor(() => expect(rename).toHaveBeenCalledOnce())
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Renamed group' }))
     )
@@ -309,7 +297,7 @@ describe('editor feature menus', () => {
       flush()
       expect(screen.getByRole('treeitem', { name: /Wolf behavior/ })).toBe(row)
       const header = document.querySelector('[data-feature-menu-header]')!
-      test.publish(null as unknown as Snapshot)
+      test.publish(null)
       flush()
       await Promise.resolve()
       flush()
@@ -384,17 +372,13 @@ describe('editor feature menus', () => {
     fireEvent.input(input, { target: { value: 'angry' } })
     flush()
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(test.commands.feature).toHaveBeenCalledWith('selectFile', 'RP/wolf_angry.png', undefined)
+    expect(test.commands.selectFile).toHaveBeenCalledWith('RP/wolf_angry.png', undefined)
     fireEvent.input(input, { target: { value: '' } })
     flush()
     fireEvent.click(row('Wolf texture'))
-    expect(test.commands.feature).toHaveBeenLastCalledWith(
-      'selectFile',
-      'RP/wolf.png',
-      'wolf-texture'
-    )
+    expect(test.commands.selectFile).toHaveBeenLastCalledWith('RP/wolf.png', 'wolf-texture')
     fireEvent.click(screen.getByRole('button', { name: 'Remove Wolf texture from group' }))
-    expect(test.commands.feature).toHaveBeenLastCalledWith('detachFile', undefined, 'wolf-texture')
+    expect(test.commands.detachFile).toHaveBeenCalledWith('wolf-texture')
     test.view.unmount()
   })
   it('labels unavailable connected files and does not offer to open them', async () => {
@@ -419,11 +403,8 @@ describe('editor feature menus', () => {
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Find a connected file' }), {
       key: 'Enter'
     })
-    expect(
-      vi
-        .mocked(test.commands.feature)
-        .mock.calls.filter(([command]) => command === 'selectFile' || command === 'addFile')
-    ).toEqual([])
+    expect(test.commands.selectFile).not.toHaveBeenCalled()
+    expect(test.commands.addFile).not.toHaveBeenCalled()
     test.view.unmount()
   })
   it('switches to members and adds files to a regular group, focusing files already open elsewhere', async () => {
@@ -445,24 +426,13 @@ describe('editor feature menus', () => {
     )
     await open(test)
     expect(row('Current')).toBeDefined()
-    vi.mocked(test.commands.feature).mockClear()
     fireEvent.click(row('Retained'))
-    expect(test.commands.feature).toHaveBeenCalledExactlyOnceWith(
-      'selectFile',
-      'retained.json',
-      'retained'
-    )
-    vi.mocked(test.commands.feature).mockClear()
+    expect(test.commands.selectFile).toHaveBeenCalledExactlyOnceWith('retained.json', 'retained')
     // A row in "Add files" adds that file; it does not navigate away.
     fireEvent.click(screen.getByText('New'))
-    expect(test.commands.feature).toHaveBeenCalledExactlyOnceWith('addFile', 'new.json')
-    vi.mocked(test.commands.feature).mockClear()
+    expect(test.commands.addFile).toHaveBeenCalledExactlyOnceWith('new.json')
     fireEvent.click(screen.getByRole('button', { name: 'Focus tab Other · Other group' }))
-    expect(test.commands.feature).toHaveBeenCalledExactlyOnceWith(
-      'focusFile',
-      'other.json',
-      'other-view'
-    )
+    expect(test.commands.focusFile).toHaveBeenCalledExactlyOnceWith('other.json', 'other-view')
     test.view.unmount()
   })
   it('moves background additions into the group without closing the panel, while switching to a member closes it', async () => {
@@ -475,9 +445,9 @@ describe('editor feature menus', () => {
         ]
       })
     )
-    vi.mocked(test.commands.feature).mockImplementation((type, path) => {
-      if (type === 'addFile')
-        test.publish({
+    test.commands.addFile.mockImplementation(
+      path =>
+        void test.publish({
           ...test.current(),
           fileItems: test
             .current()
@@ -485,25 +455,23 @@ describe('editor feature menus', () => {
               item.path === path ? { ...item, added: true, tabId: path } : { ...item }
             )
         })
-      if (type === 'selectFile') test.commands.setMenuOpen(false)
-    })
+    )
+    test.commands.selectFile.mockImplementation(() => test.commands.close())
     await open(test)
     const input = screen.getByRole('textbox', { name: 'Find a project file' })
     fireEvent.click(screen.getByRole('button', { name: 'Add One to group' }))
     flush()
-    expect(test.commands.feature).toHaveBeenCalledWith('addFile', 'one.json', undefined)
+    expect(test.commands.addFile).toHaveBeenCalledWith('one.json', undefined)
     expect(screen.getByRole('dialog')).toBeDefined()
     expect(screen.getByRole('textbox', { name: 'Find a project file' })).toBe(input)
     expect(row('One')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Add Two to group' }))
     flush()
-    expect(test.commands.feature).toHaveBeenCalledWith('addFile', 'two.json', undefined)
-    expect(
-      vi.mocked(test.commands.feature).mock.calls.filter(([type]) => type === 'selectFile')
-    ).toEqual([])
+    expect(test.commands.addFile).toHaveBeenCalledWith('two.json', undefined)
+    expect(test.commands.selectFile).not.toHaveBeenCalled()
     fireEvent.click(row('Two'))
     flush()
-    expect(test.commands.feature).toHaveBeenCalledWith('selectFile', 'two.json', 'two.json')
+    expect(test.commands.selectFile).toHaveBeenCalledWith('two.json', 'two.json')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     test.view.unmount()
   })
@@ -535,15 +503,11 @@ describe('editor feature menus', () => {
     const added = await screen.findByRole('menuitem', { name: /Add as Model Studio/ })
     expect(added.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(added)
-    expect(test.commands.feature).not.toHaveBeenCalledWith(
-      'addFile',
-      'RP/fox.geo.json',
-      'model-edit'
-    )
+    expect(test.commands.addFile).not.toHaveBeenCalledWith('RP/fox.geo.json', 'model-edit')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add as Animation Studio' }))
     flush()
     await waitFor(() =>
-      expect(test.commands.feature).toHaveBeenCalledWith('addFile', 'RP/fox.geo.json', 'animation')
+      expect(test.commands.addFile).toHaveBeenCalledWith('RP/fox.geo.json', 'animation')
     )
     expect(screen.getByRole('dialog')).toBeDefined()
     await waitFor(() =>
@@ -581,35 +545,8 @@ describe('editor feature menus', () => {
     await waitFor(() =>
       expect(screen.queryByRole('menu', { name: 'Add file with editor' })).toBeNull()
     )
-    expect(test.commands.feature).not.toHaveBeenCalledWith('addFile', 'fox.json', 'text')
+    expect(test.commands.addFile).not.toHaveBeenCalledWith('fox.json', 'text')
     expect(screen.getByRole('dialog')).toBeDefined()
-    test.view.unmount()
-  })
-  it('does not send a closing editor choice to a replaced service owner', async () => {
-    const test = mount(
-      menu({
-        mode: 'add-files',
-        fileItems: [
-          { path: 'fox.json', label: 'Fox', editors: [{ id: 'text', label: 'Text editor' }] }
-        ]
-      })
-    )
-    await open(test)
-    fireEvent.contextMenu(screen.getByRole('treeitem', { name: /Fox/ }), {
-      clientX: 120,
-      clientY: 90
-    })
-    flush()
-    const editor = await screen.findByRole('menuitem', { name: 'Add as Text editor' })
-    fireEvent.keyDown(editor, { key: 'Enter' })
-    const replacement = services()
-    test.replace(replacement)
-    flush()
-    await waitFor(() =>
-      expect(screen.queryByRole('menu', { name: 'Add file with editor' })).toBeNull()
-    )
-    expect(test.commands.feature).not.toHaveBeenCalledWith('addFile', 'fox.json', 'text')
-    expect(replacement.feature).not.toHaveBeenCalled()
     test.view.unmount()
   })
   it('keeps represented source paths distinct when one composite editor owns them all', async () => {
@@ -628,22 +565,14 @@ describe('editor feature menus', () => {
     expect(rows).toHaveLength(3)
     for (let index = 0; index < paths.length; index++) {
       fireEvent.click(row(`Source ${index}`))
-      expect(
-        vi
-          .mocked(test.commands.feature)
-          .mock.calls.filter(([type]) => type === 'selectFile')
-          .at(-1)
-      ).toEqual(['selectFile', paths[index], 'model'])
+      expect(test.commands.selectFile).toHaveBeenLastCalledWith(paths[index], 'model')
     }
-    test.publish({
-      ...test.current(),
-      fileIcons: { [paths[1]!]: { icon: 'box', color: '#123456' } }
-    })
+    test.publish({ ...test.current(), status: 'Build to include more files' })
     flush()
     expect(paths.map((_, index) => row(`Source ${index}`))).toEqual(rows)
     test.view.unmount()
   })
-  it('bounds project-file DOM and icon requests and retains keyboard focus when an icon arrives', async () => {
+  it('bounds project-file DOM and icon lookups and retains keyboard focus when an icon arrives', async () => {
     const test = mount(
       menu({
         mode: 'add-files',
@@ -653,12 +582,15 @@ describe('editor feature menus', () => {
         }))
       })
     )
+    const [loaded, setLoaded] = createSignal(false)
+    test.commands.icon.mockImplementation(path =>
+      loaded() && path === 'BP/999.json'
+        ? { icon: 'i-lucide-braces', color: '#123456' }
+        : { icon: 'file' }
+    )
     await open(test)
     expect(screen.getAllByRole('treeitem').length).toBeLessThan(40)
-    expect(
-      vi.mocked(test.commands.feature).mock.calls.filter(([type]) => type === 'requestFileIcon')
-        .length
-    ).toBeLessThan(40)
+    expect(test.commands.icon.mock.calls.length).toBeLessThan(40)
     const input = screen.getByRole('textbox', { name: 'Find a project file' })
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     await settled()
@@ -668,18 +600,15 @@ describe('editor feature menus', () => {
     await settled()
     const last = screen.getByRole('treeitem', { name: /File 999/ })
     const scroll = tree.scrollTop
-    expect(test.commands.feature).toHaveBeenCalledWith('requestFileIcon', 'BP/999.json')
-    test.publish({
-      ...test.current(),
-      fileIcons: { 'BP/999.json': { icon: 'i-lucide-braces', color: '#123456' } }
-    })
+    expect(test.commands.icon).toHaveBeenCalledWith('BP/999.json')
+    setLoaded(true)
     flush()
     expect(screen.getByRole('treeitem', { name: /File 999/ })).toBe(last)
     expect(document.activeElement).toBe(last)
     expect(tree.scrollTop).toBe(scroll)
     expect(last.querySelector<HTMLElement>('[data-icon]')?.style.color).toBe('rgb(18, 52, 86)')
     fireEvent.keyDown(last, { key: 'Enter' })
-    expect(test.commands.feature).toHaveBeenCalledWith('addFile', 'BP/999.json')
+    expect(test.commands.addFile).toHaveBeenCalledWith('BP/999.json')
     test.view.unmount()
   })
 })
@@ -710,6 +639,6 @@ it('virtualizes and scrolls large group member lists while keeping the build hin
   expect(screen.getByText('File 999')).toBeTruthy()
   expect(tree.querySelectorAll('[role="treeitem"]').length).toBeLessThan(30)
   fireEvent.click(row('File 999'))
-  expect(test.commands.feature).toHaveBeenCalledWith('selectFile', 'BP/files/999.json', 'tab-999')
+  expect(test.commands.selectFile).toHaveBeenCalledWith('BP/files/999.json', 'tab-999')
   test.view.unmount()
 })

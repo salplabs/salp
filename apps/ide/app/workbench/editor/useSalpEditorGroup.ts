@@ -162,9 +162,7 @@ export function useSalpEditorGroup(
     else emit('request-close-many', targets.map(tabClosePayload))
     return true
   }
-  function onTabGroupContextMenu(event: MouseEvent | KeyboardEvent, tab: IdeTab) {
-    event.preventDefault()
-    event.stopPropagation()
+  function openGroupMenu(tab: IdeTab) {
     const record = tabGroup(tab)
     if (!record) return
     headerMenuGroupId[1](() => record.id)
@@ -364,11 +362,6 @@ export function useSalpEditorGroup(
     )
   })
 
-  function tabMorphId(tab: IdeTab): string {
-    const group = featureNavigation.state?.().groupForTab(tab.id)
-    return `tab:${props.group.id}:${group && !group.expanded ? group.id : tab.id}`
-  }
-
   function tabGroup(tab: IdeTab) {
     return (
       featureNavigation
@@ -376,11 +369,6 @@ export function useSalpEditorGroup(
         .read()
         .groups.find(group => group.tabIds.includes(tab.id)) ?? null
     )
-  }
-
-  function tabGroupCollapsed(tab: IdeTab): boolean {
-    const group = tabGroup(tab)
-    return !!group && !group.expanded
   }
 
   function toggleTabGroup(tab: IdeTab) {
@@ -1092,7 +1080,7 @@ export function useSalpEditorGroup(
     emit('select', tab.id)
   }
 
-  function onTabMouseDown(event: MouseEvent, _tab: IdeTab) {
+  function onTabMouseDown(event: MouseEvent) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return
     }
@@ -1117,13 +1105,6 @@ export function useSalpEditorGroup(
     emit('request-close', tabClosePayload(tab))
   }
 
-  function onTabContextMenu(event: MouseEvent, tab: IdeTab) {
-    event.preventDefault()
-    event.stopPropagation()
-    onSelectTab(tab)
-    setTabMenuOpen(tab, true)
-  }
-
   /** Moves a tab one place along its strip, as dropping it beside its neighbour would. */
   function moveTabBy(tab: IdeTab, delta: -1 | 1) {
     const list = groupTabs()
@@ -1140,25 +1121,20 @@ export function useSalpEditorGroup(
     return true
   }
 
-  function onTabKeydown(event: KeyboardEvent, index: number) {
-    const list = groupTabs()
-    if (list.length === 0) {
-      return
-    }
+  function onTabKeydown(event: KeyboardEvent, tab: IdeTab) {
     if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      const tab = list[index]
-      if (tab && moveTabBy(tab, event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
+      if (moveTabBy(tab, event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
       return
     }
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
-      const tab = list[index]
-      if (tab) {
-        onSelectTab(tab)
-        setTabMenuOpen(tab, true)
-      }
+      onSelectTab(tab)
+      setTabMenuOpen(tab, true)
       return
     }
+    const list = groupTabs()
+    const index = tabIndex(tab)
+    if (index < 0) return
     const next =
       event.key === 'ArrowRight'
         ? (index + 1) % list.length
@@ -1381,18 +1357,15 @@ export function useSalpEditorGroup(
     fileIcon,
     setTabMenuOpen,
     tabMenuMode,
-    onTabGroupContextMenu,
+    openGroupMenu,
     toolbarControls,
     tablistEl,
     tabInsertLineEl,
     groupTabs,
     tabSections,
-    tabMorphId,
     tabGroup,
-    tabGroupCollapsed,
     toggleTabGroup,
     tabGroupDirty,
-    tabIndex,
     activeTab,
     tabIcon,
     tabBackIcon,
@@ -1402,15 +1375,16 @@ export function useSalpEditorGroup(
     tabDirty,
     tabDocumentId,
     tabPath,
+    actionContext: groupActionContext,
     localActionGroups,
     tabMenuItems,
     paneActions,
     paneServices,
+    onSelectTab,
     onTabMouseDown,
     onTabClick,
     onPinTab,
     requestClose,
-    onTabContextMenu,
     onTabKeydown,
     startTabDrag,
     bindTabStrip,

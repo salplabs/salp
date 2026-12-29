@@ -1,4 +1,4 @@
-import { Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import {
   Badge,
   Button,
@@ -8,46 +8,79 @@ import {
   type ButtonProps,
   mergeOverlayTriggerProps
 } from '@salpland/ui'
-import type { EditorGroupServices, EditorToolbarEntry } from './contracts'
-import { editorMenuItems } from './menuItems'
-import { useEditorServices } from './useEditorServices'
+import {
+  actionIsAvailable,
+  actionMenuEntries,
+  invokeAction,
+  keybindParts,
+  resolveActionBadge,
+  resolveActionValue,
+  resolveKeybind,
+  trackKeybinds,
+  type ActionContext,
+  type IdeAction
+} from '~/utils/actions'
+import { menuSectionsFromEntries } from '~/utils/contextMenu'
+import { menuGroups } from '../shell/menuItems'
 import { actionTone } from './actionTone'
 
+/** An action as a button, or as a menu of its submenu. */
 export function EditorToolbarAction(props: {
-  entry: EditorToolbarEntry
-  services: EditorGroupServices | undefined
+  action: IdeAction
+  /** With its title beside the icon. */
+  expanded?: boolean
+  context: ActionContext
 }) {
-  const { current: commands } = useEditorServices(() => props.services)
-  const tone = () => actionTone(props.entry.tone)
+  const title = () => resolveActionValue(props.action.title, '')
+  const active = () => resolveActionValue<boolean | undefined>(props.action.active, undefined)
+  const pressed = () =>
+    props.action.control === 'toggle' && resolveActionValue(props.action.pressed, false)
+  const badge = () => resolveActionBadge(props.action)
+  const shortcuts = () => {
+    trackKeybinds()
+    const keybind = resolveKeybind(props.action)
+    return keybind ? keybindParts(keybind) : []
+  }
+  const submenu = () => {
+    if (!props.action.submenu) return []
+    const [item] = actionMenuEntries(
+      [{ id: 'toolbar', actions: [props.action] }],
+      props.context,
+      'tabBar'
+    )
+    return item?.type === 'submenu' ? item.entries : []
+  }
+  const hasMenu = createMemo(() => submenu().length > 0)
+  const run = () => void invokeAction(props.action, props.context)
   const control: ButtonProps = {
     size: 'xs',
     variant: 'ghost',
     get tone() {
-      return tone()
+      return actionTone(props.action.color)
     },
     get active() {
-      return props.entry.active
+      return active()
     },
     get icon() {
-      return props.entry.icon
+      return resolveActionValue(props.action.icon, undefined)
     },
     get disabled() {
-      return props.entry.disabled
+      return !actionIsAvailable(props.action, props.context)
     },
     get 'aria-label'() {
-      return props.entry.title
+      return title()
     },
     get label() {
-      return props.entry.expanded ? props.entry.title : undefined
+      return props.expanded ? title() : undefined
     },
     get 'data-editor-action'() {
-      return props.entry.id
+      return props.action.id
     },
     get trailing() {
-      return props.entry.badge !== undefined ? (
+      return badge() !== undefined ? (
         <Badge
-          label={props.entry.badge}
-          tone={actionTone(props.entry.badgeTone ?? props.entry.tone)}
+          label={badge()}
+          tone={actionTone(resolveActionValue(props.action.badgeColor, props.action.color))}
           size="xs"
           variant="soft"
           data-action-badge
@@ -57,28 +90,23 @@ export function EditorToolbarAction(props: {
   }
   return (
     <Show
-      when={props.entry.menu}
+      when={hasMenu()}
       fallback={
         <Tooltip
-          content={props.entry.title}
-          shortcuts={props.entry.shortcuts}
-          disabled={props.entry.expanded && !props.entry.shortcuts?.length}
+          content={title()}
+          shortcuts={shortcuts()}
+          disabled={props.expanded && !shortcuts().length}
           trigger={attributes => (
             <Show
-              when={props.entry.control === 'toggle'}
-              fallback={
-                <Button
-                  {...mergeOverlayTriggerProps(attributes, control)}
-                  onClick={() => commands()?.runAction(props.entry.id)}
-                />
-              }
+              when={props.action.control === 'toggle'}
+              fallback={<Button {...mergeOverlayTriggerProps(attributes, control)} onClick={run} />}
             >
               <ToggleButton
                 {...mergeOverlayTriggerProps(attributes, control)}
                 activeAppearance="primary"
-                tone={props.entry.pressed ? 'primary' : 'default'}
-                pressed={!!props.entry.pressed}
-                onPressedChange={() => commands()?.runAction(props.entry.id)}
+                tone={pressed() ? 'primary' : 'default'}
+                pressed={pressed()}
+                onPressedChange={run}
               />
             </Show>
           )}
@@ -86,19 +114,18 @@ export function EditorToolbarAction(props: {
       }
     >
       <Menu
-        groups={editorMenuItems(props.entry.menu?.() ?? [])}
-        onSelect={id => commands()?.runMenu(id)}
-        ariaLabel={props.entry.title}
+        groups={menuGroups(menuSectionsFromEntries(submenu(), props.context))}
+        ariaLabel={title()}
         renderTrigger={attributes => (
           <Tooltip
-            content={props.entry.title}
-            shortcuts={props.entry.shortcuts}
-            disabled={props.entry.expanded && !props.entry.shortcuts?.length}
+            content={title()}
+            shortcuts={shortcuts()}
+            disabled={props.expanded && !shortcuts().length}
             trigger={hint => (
               <Button
                 {...mergeOverlayTriggerProps(hint, mergeOverlayTriggerProps(attributes, control))}
-                active={props.entry.control === 'toggle' ? props.entry.pressed : props.entry.active}
-                trailingIcon={props.entry.expanded ? 'chevron-down' : undefined}
+                active={props.action.control === 'toggle' ? pressed() : active()}
+                trailingIcon={props.expanded ? 'chevron-down' : undefined}
               />
             )}
           />

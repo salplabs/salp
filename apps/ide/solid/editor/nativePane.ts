@@ -1,4 +1,3 @@
-import type { NativeEditorRenderer } from './nativeRegistrations'
 import type { CodeEditorHost, CodeEditorOptions } from '../../app/workbench/codeEditor/types'
 type EditorPaneIdentity = {
   key: string
@@ -36,9 +35,3 @@ export type NativePane =
       message: string
       retry?(): void
     }
-export type NativePaneServices = {
-  getNativeRenderer?(id: string): NativeEditorRenderer | undefined
-  subscribeNativeRenderers?(listener: () => void): () => void
-  getNativePane(): NativePane | null
-  subscribeNativePane(listener: () => void): () => void
-}

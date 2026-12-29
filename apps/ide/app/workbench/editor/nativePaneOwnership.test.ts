@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorkbenchPane } from '../../../solid/runtime/editor/pane'
 import { registerNativeEditorAdapter } from '../../../solid/runtime/editor/nativeAdapterRegistry'
 import { useNativeTextPane } from '../../../solid/runtime/editor/useNativeTextPane'
-import type { WorkbenchEditorGroupBinding } from '../../../solid/runtime/editor/bridge'
+import type { EditorPaneBinding } from '../../../solid/runtime/editor/group'
 import { createDocumentResource, type DocumentResource } from '../resources/editorResources'
 import type { EditorDefinition, EditorSessionFactoryContext } from './editorDefinitions'
 import type { EditorPaneActionBridge, EditorPaneHandle, EditorPaneServices } from './editorRegistry'
@@ -103,7 +103,7 @@ async function mountPane(
     actions: actionBridge,
     tabHost,
     binding: {
-      publishPane(pane: import('../../../solid/editor/nativePane').NativePane | null) {
+      showPane(pane: import('../../../solid/editor/nativePane').NativePane | null) {
         source =
           pane?.type === 'feature'
             ? () =>
@@ -113,8 +113,8 @@ async function mountPane(
                 )
             : undefined
       },
-      elements: createSignal(null)
-    } as unknown as WorkbenchEditorGroupBinding
+      elements: () => null
+    } as unknown as EditorPaneBinding
   }
   const handle = owner.run(() => createWorkbenchPane(props))!
   await whenSettled()
