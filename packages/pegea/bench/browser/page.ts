@@ -1,4 +1,6 @@
 import { EditorDocument, EditorModel, EditorView, singleSelection } from '../../src/index'
+import { molang } from '../../src/language/molang'
+import { jsonSpec, molangSpec } from '../../src/lexer/examples'
 import { json } from '../../src/language/json'
 import { connectGpu, drawWithGpu } from '../../src/gpu'
 
@@ -6,6 +8,7 @@ import { connectGpu, drawWithGpu } from '../../src/gpu'
 let view: EditorView
 let model: EditorModel
 let text = ''
+let language = json
 
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
@@ -59,7 +62,13 @@ const bench = {
     return taken
   },
   length: () => model.text.length,
-  generate(size: number): void {
+  generate(size: number, kind = 'json', compiled = false): void {
+    language = kind === 'molang' ? (compiled ? molangSpec : molang) : compiled ? jsonSpec : json
+    if (kind === 'molang') {
+      const expression = 'return math.sin(query.anim_time * 90) + variable.speed * 0.25; // speed\n'
+      text = expression.repeat(Math.ceil(size / expression.length))
+      return
+    }
     const lines = ['{']
     for (let index = 0, length = 0; length < size; index++) {
       const line = `  "minecraft:thing_${index}": { "value": ${index}, "name": "entry ${index}", "on": true },`
@@ -72,7 +81,7 @@ const bench = {
   async open(usesGpu: boolean): Promise<Record<string, number>> {
     for (let index = 0; index < 5; index++) probe()
     const start = performance.now()
-    model = new EditorModel(new EditorDocument(text, json))
+    model = new EditorModel(new EditorDocument(text, language))
     const loaded = performance.now()
     if (usesGpu && !(await connectGpu())) throw new Error('This browser has no WebGPU')
     const connected = performance.now()

@@ -11,6 +11,8 @@ export interface LinePart {
 }
 
 export interface Language extends Lexer {
+  /** Number of finite states, including the initial state zero. */
+  readonly stateCount?: number
   readonly name: string
   readonly lineComment?: string
   readonly blockComment?: readonly [open: string, close: string]
