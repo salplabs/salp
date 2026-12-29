@@ -69,7 +69,7 @@ pub use handlers::queries::{
 };
 pub use handlers::quick_fixes::plain_snippet;
 pub use handlers::usages::{
-    unused_file_reason, FileReferenceLink, FileReferenceReport, FileReferenceSite,
+    unused_file_reason, FileReferenceLink, FileReferenceReport, FileReferenceSite, LensRequest,
     FILE_REFERENCE_COVERAGE,
 };
 pub use jobs::{

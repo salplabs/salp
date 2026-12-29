@@ -832,6 +832,19 @@ impl Dispatcher {
             "textDocument/definition" => {
                 reply(id, params, encoding, |p| self.analysis.definition(p))
             }
+            "textDocument/codeLens" => {
+                reply(id, params, encoding, |p: lsp_types::CodeLensParams| {
+                    self.analysis.lens_places(p.text_document.uri.as_str())
+                })
+            }
+            "salp/lensReferences" => {
+                reply(id, params, encoding, |p| self.analysis.lens_references(p))
+            }
+            "salp/codeLensCounts" => {
+                reply(id, params, encoding, |p: salp_analysis::LensRequest| {
+                    self.analysis.lens_counts(&p)
+                })
+            }
             "textDocument/selectionRange" => {
                 reply(id, params, encoding, |p| self.analysis.selection_ranges(p))
             }

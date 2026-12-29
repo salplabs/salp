@@ -50,6 +50,9 @@ pub(crate) fn initialize_result() -> InitializeResult {
             retrigger_characters: Some(vec![",".into(), " ".into()]),
             ..Default::default()
         }),
+        code_lens_provider: Some(lsp_types::CodeLensOptions {
+            resolve_provider: Some(false),
+        }),
         document_symbol_provider: Some(OneOf::Left(true)),
         folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
