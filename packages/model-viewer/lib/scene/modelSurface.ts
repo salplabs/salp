@@ -1,6 +1,7 @@
-import { Box3, Vector3, Matrix4, PerspectiveCamera, OrthographicCamera } from 'three'
+import { Box3, Vector3 } from 'three'
 import { openEntity, type EntityPass } from '@salpland/pyrosome/entity'
-import { orbit } from '@salpland/pyrosome/orbit'
+import { Quaternion } from '@salpland/pyrosome/spatial'
+import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
 import type { ModelViewerCameraState, ModelViewerCameraView, ModelViewerProjection } from '../main'
 import type { Model } from '../Model'
 import { CAMERA_VIEW_DIRECTIONS } from './directions'
@@ -10,15 +11,13 @@ import { RigidMesh } from './rig'
 /** One compiled model, potentially many animation poses and camera views.
  * Hosts own model disposal. Only changes and running clips request frames. */
 export class ModelSurface {
-  private readonly perspective = new PerspectiveCamera(70, 1, 0.01, 1000)
-  private readonly ortho = new OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
+  private readonly camera = new OrbitCamera()
+  private readonly rotation = new Quaternion()
+  private aspect = 1
   private readonly list = new EntityDrawList()
-  private readonly axes = new Float32Array(16)
   private readonly state = new Float64Array(6)
   private readonly center = new Vector3()
   private readonly target = new Vector3()
-  private readonly matrix = new Matrix4()
-  private readonly clip = new Float32Array(16)
   private readonly controls: ReturnType<typeof orbit>
   private readonly listeners = new Set<(state: ModelViewerCameraState) => void>()
   private readonly bounds = new Box3()
@@ -84,7 +83,7 @@ export class ModelSurface {
       h = Math.max(1, Math.round(height * ratio))
     if (this.canvas.width !== w) this.canvas.width = w
     if (this.canvas.height !== h) this.canvas.height = h
-    this.perspective.aspect = w / h
+    this.aspect = w / h
     this.movement = true
     this.invalidate()
   }
@@ -105,7 +104,7 @@ export class ModelSurface {
     }
   }
   private cameraState(): ModelViewerCameraState {
-    const q = this.perspective.quaternion
+    const q = this.rotation.setFromRotationMatrix(this.camera.matrixWorld)
     return { quaternion: [q.x, q.y, q.z, q.w], projection: this.projection }
   }
   setProjection(next: ModelViewerProjection) {
@@ -120,7 +119,7 @@ export class ModelSurface {
     this.frameView('perspective', this.margin)
   }
   private frameView(view: Exclude<ModelViewerCameraView, 'side'>, margin: number) {
-    const half = Math.min(this.halfFov, Math.atan(Math.tan(this.halfFov) * this.perspective.aspect))
+    const half = Math.min(this.halfFov, Math.atan(Math.tan(this.halfFov) * this.aspect))
     const distance =
       (this.radius * margin) / (view === 'perspective' ? Math.sin(half) : Math.tan(half))
     this.controls.frame(
@@ -134,29 +133,11 @@ export class ModelSurface {
     this.updateCamera()
   }
   private updateCamera() {
-    const a = this.axes
-    this.movement = this.controls.write(a)
-    const camera = this.perspective
-    camera.position.fromArray(a, 12)
-    camera.up.fromArray(a, 4)
-    camera.lookAt(this.target.set(a[12]! - a[8]!, a[13]! - a[9]!, a[14]! - a[10]!))
-    camera.far = Math.max(1000, this.reach * 12)
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld()
-    if (this.projection === 'orthographic') {
-      const o = this.ortho
-      const half = Math.tan(this.halfFov) * this.reach
-      o.top = half
-      o.bottom = -half
-      o.right = half * camera.aspect
-      o.left = -o.right
-      o.near = -camera.far
-      o.far = camera.far
-      o.position.copy(camera.position)
-      o.quaternion.copy(camera.quaternion)
-      o.updateProjectionMatrix()
-      o.updateMatrixWorld()
-    }
+    this.movement = this.camera.update(
+      this.controls,
+      Math.max(1000, this.reach * 12),
+      this.projection === 'orthographic'
+    )
     if (this.notify && this.listeners.size) {
       const state = this.cameraState()
       for (const listener of this.listeners) listener(state)
@@ -180,12 +161,8 @@ export class ModelSurface {
       this.root.traverseVisible(this.pose)
       this.dirty = false
     }
-    const camera = this.projection === 'perspective' ? this.perspective : this.ortho
-    if (this.grid)
-      this.matrix
-        .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-        .toArray(this.clip)
-    this.pass!.draw(this.list.collect(this.root, camera), this.grid, this.clip)
+    const clip = this.camera.clip
+    this.pass!.draw(this.list.collect(this.root, clip), this.grid, clip)
     this.last = this.model.shouldTick ? now : 0
     if (this.movement || this.last) this.invalidate()
   }

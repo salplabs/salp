@@ -5,12 +5,12 @@ export type Rotation = Point3 & { w: number }
 export type Transform = { elements: ArrayLike<number> }
 export type WorldTransform = {
   matrixWorld: Transform
-  updateWorldMatrix(parents: boolean, children: boolean): void
+  updateWorldMatrix?(parents: boolean, children: boolean): void
 }
 type Output = number[] | Float32Array | Float64Array
 
 export function worldMatrix(node: WorldTransform) {
-  node.updateWorldMatrix(true, false)
+  node.updateWorldMatrix?.(true, false)
   return node.matrixWorld
 }
 

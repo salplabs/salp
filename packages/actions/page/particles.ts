@@ -4,13 +4,15 @@ import {
   expandBillboardBounds
 } from '@salpland/particle-renderer'
 import type { CiParticleLook } from '@salpland/protocol'
-import { Box3, PerspectiveCamera, Matrix4, Sphere, Vector3 } from 'three'
-import { orbit } from '@salpland/pyrosome/orbit'
+import { Vector3 } from '@salpland/pyrosome/spatial'
+import { orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
 import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
 import type { Files } from './files'
 
 import type { Size, View } from './view'
 
+const FOV = 45
+type Sphere = { center: Vector3; radius: number }
 const PERIOD = 6
 /** Bounds hold the centres of particles, so leave room for their size. */
 const MARGIN = 3.4
@@ -18,20 +20,17 @@ const MARGIN = 3.4
 export class ParticleView implements View {
   private surface: BillboardSurface | null = null
   private readonly list = new ParticleDrawList()
-  private readonly matrix = new Float32Array(16)
-  private readonly clip = new Matrix4()
-  private readonly axes = new Float32Array(16)
-  private readonly target = new Vector3()
+  private aspect = 1
   private readonly snapshot = new Float64Array(6)
   private readonly grid = new Float32Array([1, 4, 0, 0])
   private dirty = true
   private moved = false
   private listener: (() => void) | undefined
   private lost = false
-  private readonly camera = new PerspectiveCamera(45, 1, 0.01, 2000)
+  private readonly camera = new OrbitCamera()
   private runtime: ParticleRuntime | undefined
   private readonly controls: ReturnType<typeof orbit>
-  private sphere = new Sphere(new Vector3(), 1)
+  private sphere = { center: new Vector3(), radius: 1 }
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -46,7 +45,7 @@ export class ParticleView implements View {
         this.dirty = true
         this.moved = true
       },
-      this.camera.fov
+      FOV
     )
     this.resize(size)
   }
@@ -64,8 +63,7 @@ export class ParticleView implements View {
     this.dirty = true
     this.canvas.style.width = `${width}px`
     this.canvas.style.height = `${height}px`
-    this.camera.aspect = width / height
-    this.camera.updateProjectionMatrix()
+    this.aspect = width / height
   }
 
   follow(other: this) {
@@ -89,15 +87,7 @@ export class ParticleView implements View {
   }
 
   private updateCamera() {
-    const a = this.axes
-    const moving = this.controls.write(a)
-    this.camera.position.fromArray(a, 12)
-    this.camera.up.fromArray(a, 4)
-    this.camera.lookAt(this.target.set(a[12]! - a[8]!, a[13]! - a[9]!, a[14]! - a[10]!))
-    this.camera.updateMatrixWorld()
-    this.clip
-      .multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
-      .toArray(this.matrix)
+    const moving = this.camera.update(this.controls, 2000)
     this.dirty = moving
     if (this.moved) this.listener?.()
     this.moved = moving
@@ -140,7 +130,10 @@ export class ParticleView implements View {
 
   /** How far the effect reaches in its first seconds. */
   async measure() {
-    const bounds = new Box3()
+    const bounds = {
+      min: new Vector3(Infinity, Infinity, Infinity),
+      max: new Vector3(-Infinity, -Infinity, -Infinity)
+    }
     await this.restart()
     for (let step = 0; step < 90; step++) {
       this.runtime?.advance(1 / 30)
@@ -150,21 +143,23 @@ export class ParticleView implements View {
           if (batch) expandBillboardBounds(bounds, batch.data, batch.count)
         }
     }
-    const sphere = bounds.getBoundingSphere(new Sphere())
+    const { min, max } = bounds
+    const radius = min.distanceTo(max) * 0.5
+    const sphere = { center: min.addScaledVector(max.sub(min), 0.5), radius }
     return Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere : undefined
   }
 
   /** Show an effect of this size. */
   frame(sphere: Sphere) {
-    this.sphere = new Sphere(sphere.center, Math.max(sphere.radius, 0.1))
+    this.sphere = { center: sphere.center, radius: Math.max(sphere.radius, 0.1) }
     this.setDark(this.dark)
     this.reset()
   }
 
   reset() {
     const { center, radius } = this.sphere
-    const narrow = Math.min(1, this.camera.aspect)
-    const distance = (MARGIN * radius) / Math.sin((this.camera.fov * Math.PI) / 360) / narrow
+    const narrow = Math.min(1, this.aspect)
+    const distance = (MARGIN * radius) / Math.sin((FOV * Math.PI) / 360) / narrow
     this.controls.frame(center.x, center.y, center.z, distance, [-0.5, 0.35, -0.8])
     this.dirty = this.moved = true
     this.updateCamera()
@@ -175,7 +170,7 @@ export class ParticleView implements View {
     if (!this.runtime || !this.surface || this.lost || (!seconds && !this.dirty)) return
     if (this.dirty) this.updateCamera()
     this.runtime.advance(seconds, this.camera)
-    this.list.render(this.surface, this.runtime, this.matrix, this.grid)
+    this.list.render(this.surface, this.runtime, this.camera.clip, this.grid)
   }
 
   stop() {
@@ -206,7 +201,7 @@ export async function frameParticles(views: readonly ParticleView[]) {
   const largest = spheres
     .filter(sphere => sphere !== undefined)
     .sort((a, b) => b.radius - a.radius)[0]
-  for (const view of views) view.frame(largest ?? new Sphere(new Vector3(), 1))
+  for (const view of views) view.frame(largest ?? { center: new Vector3(), radius: 1 })
 }
 
 /** Plays the views together, over and over. */

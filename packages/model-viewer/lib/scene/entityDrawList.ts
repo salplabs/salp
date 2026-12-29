@@ -27,10 +27,11 @@ export class EntityDrawList {
   waterline?: number
   paintedTexels?: number
   private refreshPose = false
-  collect(root: Object3D, camera: Camera, refreshPose = false) {
+  collect(root: Object3D, camera: Camera | Float32Array, refreshPose = false) {
     this.refreshPose = refreshPose
     this.count = 0
-    this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    if (camera instanceof Float32Array) this.vp.fromArray(camera)
+    else this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     root.traverseVisible(this.visit)
     this.draws.length = this.count
     if (this.count > 1) this.draws.sort(compare)

@@ -1697,8 +1697,7 @@ export class ParticleEffectInstance {
     const transform = this.attachment?.transform
     if (!transform) this.cachedAttachmentMatrix.identity()
     else {
-      transform.updateWorldMatrix(true, false)
-      this.cachedAttachmentMatrix.copy(transform.matrixWorld)
+      this.cachedAttachmentMatrix.copy(worldMatrix(transform))
     }
     this.attachmentRotation.setFromRotationMatrix(this.cachedAttachmentMatrix)
     if (transform && this.facingPlane)

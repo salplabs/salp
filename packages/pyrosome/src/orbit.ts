@@ -208,3 +208,40 @@ export function bindOrbit(
     }
   }
 }
+
+/** One rigid camera for model and particle previews. The orbit supplies an
+ * orthonormal basis, so the inverse rotation is just its transpose. */
+export class OrbitCamera {
+  readonly matrixWorld = {
+    elements: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+  }
+  readonly clip = new Float32Array(16)
+
+  update(controls: ReturnType<typeof orbit>, far: number, orthographic = false) {
+    const m = this.matrixWorld.elements
+    const moving = controls.write(m)
+    const scale = orthographic ? 1 / controls.distance : 1
+    const x = m[3]! * scale,
+      y = m[7]! * scale
+    m[3] = m[7] = 0
+    const near = 0.01
+    const z = orthographic ? -1 / far : -(far + near) / (far - near)
+    const p = this.clip
+    for (let i = 0; i < 3; i++) {
+      const k = i * 4
+      p[k] = x * m[i]!
+      p[k + 1] = y * m[i + 4]!
+      p[k + 2] = z * m[i + 8]!
+      p[k + 3] = orthographic ? 0 : -m[i + 8]!
+    }
+    const a = m[12]!,
+      b = m[13]!,
+      c = m[14]!
+    const depth = a * m[8]! + b * m[9]! + c * m[10]!
+    p[12] = -x * (a * m[0]! + b * m[1]! + c * m[2]!)
+    p[13] = -y * (a * m[4]! + b * m[5]! + c * m[6]!)
+    p[14] = -z * depth - (orthographic ? 0 : (2 * far * near) / (far - near))
+    p[15] = orthographic ? 1 : depth
+    return moving
+  }
+}

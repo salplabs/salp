@@ -45,7 +45,7 @@ export default defineConfig({
   plugins: [solid({ performanceTracks: false }), tailwindcss(), iconLicenses(), previewBudget],
   resolve: {
     conditions: ['salp-standalone', ...defaultClientConditions],
-    dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals', 'three']
+    dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals']
   },
   define: {
     'process.env.NODE_ENV': '"production"',
