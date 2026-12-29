@@ -20,6 +20,10 @@ export function compareLines(
   const newStart = next.lineStart(newFrom)
   const oldEnd = endOf(old, oldTo)
   const newEnd = endOf(next, newTo)
+  // The entire comparison on an ordinary key. Differing lengths alone
+  // establish the hunk, even for a single line several megabytes long.
+  if (oldTo - oldFrom === 1 && newTo - newFrom === 1 && oldEnd - oldStart !== newEnd - newStart)
+    return hunks.add(oldFrom, oldTo, newFrom, newTo)
   // Most of a file is the same as before, so that is skipped a chunk at a time.
   const same = sameStart(old, oldStart, oldEnd, next, newStart, newEnd)
   let first = old.lineAt(oldStart + same)
@@ -37,7 +41,12 @@ export function compareLines(
   const kept = end ? Math.min(oldTo - oldLast, newTo - newLast) - Number(!isWhole) : 0
   const oldRest = Math.max(oldFrom, oldTo - kept)
   const newRest = Math.max(first, newTo - kept)
-  if (oldFrom === oldRest || first === newRest) return hunks.add(oldFrom, oldRest, first, newRest)
+  if (
+    oldFrom === oldRest ||
+    first === newRest ||
+    (oldRest - oldFrom === 1 && newRest - first === 1)
+  )
+    return hunks.add(oldFrom, oldRest, first, newRest)
 
   const names = new LineNames(oldRest - oldFrom + newRest - first)
   const oldIds = names.read(old, oldFrom, oldRest)
