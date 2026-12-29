@@ -1,3 +1,4 @@
+import { openParticleViewport, type ParticleViewport } from './particleViewport'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
 import { inferParticleDuration } from '@salpland/editor-particle'
@@ -6,19 +7,16 @@ import {
   parseParticleDocument,
   type ParticleDocument
 } from '@salpland/particle-renderer/core'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import type {
   AxesHelper,
   GridHelper,
   Group,
   PerspectiveCamera,
   Scene,
-  WebGLRenderer,
-  Camera,
-  Object3DEventMap,
   OrthographicCamera
-} from 'three'
-import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+} from '@salpland/scene'
+import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewBinding } from '../../studio/runtime/featureRuntime'
@@ -36,10 +34,10 @@ type Context = {
   captureCameraSnapshot: () => void
   cameraSnapshot: CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
-  renderer: WebGLRenderer | null
-  scene: Scene<Object3DEventMap> | null
+  renderer: ParticleViewport | null
+  scene: Scene | null
   camera: PerspectiveCamera | OrthographicCamera | null
-  controls: OrbitControls<Camera> | null
+  controls: ViewportOrbit | null
   disposeRuntime: (releaseViewport?: boolean) => void
   loading: StudioCell<boolean>
   error: StudioCell<string | null>
@@ -48,12 +46,12 @@ type Context = {
   canvasRef: StudioCell<HTMLCanvasElement | null>
   replaceCanvas: () => HTMLCanvasElement | null
   bindTexturePath: (path: string | null) => void
-  threeModule: typeof import('three') | null
+  threeModule: typeof import('~/shared/preview/scenePrimitives') | null
   canvasSize: () => { width: number; height: number }
   gridHelper: GridHelper | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   axesHelper: AxesHelper | null
-  attachmentGroup: Group<Object3DEventMap> | null
+  attachmentGroup: Group | null
   cameraView: StudioCell<PreviewCameraView>
   setProjection: (value: 'perspective' | 'orthographic') => void
   projection: StudioCell<'perspective' | 'orthographic'>
@@ -126,29 +124,43 @@ export function createParticlePreviewMount(bindings: Context) {
       return
     }
 
+    let loadingRuntime: ParticleRuntime | undefined
     try {
       bindings.status[1]('Resolving texture…')
       // Subscribe before any async resolution so source/texture edits during a
       // remount are queued instead of being lost while runtime.value is null.
       bindings.bindTexturePath(null)
-      const assets = await resolveParticleAssets(context, bindings.props.path)
+      // A draft may change while decoding. Only acknowledge the revision
+      // actually read, leaving later queued edits eligible for replay.
+      const sourceText = bindings.currentSourceText()
+      const sourceRevision = context.revision?.()
+      const [assets, three, controlsModule, document] = await Promise.all([
+        resolveParticleAssets(context, bindings.props.path),
+        import('~/shared/preview/scenePrimitives'),
+        import('@salpland/model-viewer/orbit'),
+        bindings.readParticleDocument(context)
+      ])
       if (!bindings.runtimeSession.isCurrent(generation)) return
       bindings.bindTexturePath(assets.texturePath)
-      const three = await import('three')
       bindings.threeModule = three
-      const controlsModule = await import('three/examples/jsm/controls/OrbitControls.js')
-      if (!bindings.runtimeSession.isCurrent(generation)) return
 
       const { width, height } = bindings.canvasSize()
       // Keep the WebGL scene transparent like the model preview. The host
       // surface owns the background, so theme changes repaint this
       // preview without rebuilding the particle runtime or its canvas.
       if (!reuseViewport) {
-        bindings.renderer = new three.WebGLRenderer({ canvas, antialias: true, alpha: true })
-        bindings.renderer.setPixelRatio(window.devicePixelRatio)
-        bindings.renderer.setSize(width, height, false)
+        const viewport = await openParticleViewport(canvas, () => {
+          if (bindings.renderer !== viewport) return
+          bindings.disposeRuntime()
+          bindings.error[1]('Particle preview device lost.')
+        })
+        if (!bindings.runtimeSession.isCurrent(generation)) {
+          viewport.dispose()
+          return
+        }
+        bindings.renderer = viewport
+        viewport.setSize(width, height)
         bindings.scene = new three.Scene()
-        bindings.scene.add(new three.AmbientLight(0xffffff))
         bindings.gridHelper = new three.GridHelper(
           10 * BEDROCK_MODEL_UNITS_PER_BLOCK,
           20,
@@ -174,10 +186,12 @@ export function createParticlePreviewMount(bindings: Context) {
             4 * BEDROCK_MODEL_UNITS_PER_BLOCK
           )
         }
-        bindings.controls = new controlsModule.OrbitControls(bindings.camera, canvas)
+        bindings.controls = new controlsModule.ViewportOrbit(
+          bindings.camera,
+          canvas,
+          bindings.requestFrame
+        )
         bindings.controls.enableDamping = true
-        bindings.controls.addEventListener('change', bindings.requestFrame)
-        canvas.addEventListener('webglcontextrestored', bindings.requestFrame)
         if (restoreCamera) bindings.controls.target.set(...restoreCamera.target)
         else bindings.controls.target.set(0, 0, 0)
         bindings.camera.lookAt(bindings.controls.target)
@@ -204,6 +218,8 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.previewSettings(),
         bindings.props.entity?.locator() ?? null
       )
+      const parsed = parseParticleDocument(document)
+      bindings.previewDuration[1](inferParticleDuration(parsed))
       const activeRuntime = new ParticleRuntime({
         ...stageRun.runtime,
         maxSubSteps: 8,
@@ -214,13 +230,7 @@ export function createParticlePreviewMount(bindings: Context) {
             bindings.resolveTexture(context, reference, sourcePath)
         }
       })
-      const document = await bindings.readParticleDocument(context)
-      const parsed = parseParticleDocument(document)
-      bindings.previewDuration[1](inferParticleDuration(parsed))
-      if (!bindings.runtimeSession.isCurrent(generation)) {
-        activeRuntime.dispose()
-        return
-      }
+      loadingRuntime = activeRuntime
       const instance = await activeRuntime.loadEffect(
         document,
         stageRun.instance(parsed, bindings.attachmentGroup)
@@ -234,10 +244,10 @@ export function createParticlePreviewMount(bindings: Context) {
       // the PNG that was actually decoded rather than optional cache metadata.
       const linkedTexturePath = instance.textureStatus.resolvedPath ?? assets.texturePath
       bindings.bindTexturePath(linkedTexturePath)
-      bindings.appliedSourceText = bindings.currentSourceText()
-      bindings.appliedSourceRevision = context.revision?.()
+      bindings.appliedSourceText = sourceText
+      bindings.appliedSourceRevision = sourceRevision
+      loadingRuntime = undefined
       if (!bindings.runtimeSession.attach(activeRuntime, generation)) return
-      bindings.scene.add(activeRuntime.renderRoot)
       bindings.syncEmitterGizmo()
       const playbackToRestore = bindings.pendingPlayback ?? restorePlayback
       if (playbackToRestore) {
@@ -283,19 +293,20 @@ export function createParticlePreviewMount(bindings: Context) {
         )
           return false
         const delta = lastFrame ? Math.min(0.1, Math.max(0, (now - lastFrame) / 1000)) : 0
-        // Damping lets the camera glide on after the pointer let go.
-        const gliding = bindings.controls.update()
-        const quaternion = bindings.camera.quaternion.toArray() as [number, number, number, number]
+        // Damping lets the camera glide on after the pointer let go. After a rest it moves at once.
+        const gliding = bindings.controls.step(delta || 1 / 60)
+        const q = bindings.camera.quaternion
+        const previous = bindings.cameraQuaternion[0]()
         if (
-          quaternion.some(
-            (value, index) => Math.abs(value - bindings.cameraQuaternion[0]()[index]!) > 0.00001
-          )
+          Math.abs(q.x - previous[0]) > 0.00001 ||
+          Math.abs(q.y - previous[1]) > 0.00001 ||
+          Math.abs(q.z - previous[2]) > 0.00001 ||
+          Math.abs(q.w - previous[3]) > 0.00001
         )
-          bindings.cameraQuaternion[1](quaternion)
+          bindings.cameraQuaternion[1]([q.x, q.y, q.z, q.w])
         const runtime = bindings.runtime()!
-        runtime.setCamera(bindings.camera)
-        runtime.advance(delta * bindings.previewSettings().playbackSpeed)
-        const effect = [...runtime.effects][0]
+        runtime.advance(delta * bindings.previewSettings().playbackSpeed, bindings.camera)
+        const effect = runtime.effects.values().next().value
         if (effect && bindings.playing[0]()) {
           // A one-shot effect starts over once its last particle is gone.
           const over =
@@ -305,14 +316,19 @@ export function createParticlePreviewMount(bindings: Context) {
           const repeats =
             bindings.previewSettings().loop && effect.definition.lifetimeMode !== 'looping'
           // What it started plays on; only a looping part would never end.
-          const waiting = [...runtime.effects].some(
-            other => other.particles.length && other.definition.lifetimeMode !== 'looping'
-          )
-          if (over && repeats && !effect.particles.length && !waiting) bindings.replay()
+          let waiting = false
+          if (over && !effect.activeParticleCount)
+            for (const other of runtime.effects) {
+              if (other.activeParticleCount && other.definition.lifetimeMode !== 'looping') {
+                waiting = true
+                break
+              }
+            }
+          if (over && repeats && !effect.activeParticleCount && !waiting) bindings.replay()
           else if (effect.finished && !waiting) bindings.playing[1](false)
         }
         bindings.onFrame(bindings.scene, effect?.elapsedTimeSeconds ?? 0)
-        bindings.renderer.render(bindings.scene, bindings.camera)
+        bindings.renderer.render(bindings.scene, bindings.camera, runtime)
         const moving = gliding || bindings.playing[0]()
         // The readouts are text, which costs more to show than the frame and cannot be read faster.
         if (!moving || now - published >= 100) {
@@ -338,6 +354,7 @@ export function createParticlePreviewMount(bindings: Context) {
       bindings.publishFrame(activeRuntime)
       bindings.requestFrame()
     } catch (err) {
+      loadingRuntime?.dispose()
       if (!bindings.runtimeSession.isCurrent(generation)) return
       bindings.disposeRuntime()
       bindings.error[1](err instanceof Error ? err.message : String(err))

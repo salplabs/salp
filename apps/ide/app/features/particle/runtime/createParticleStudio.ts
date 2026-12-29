@@ -15,7 +15,7 @@ import {
 } from '@salpland/particle-renderer/core'
 import { isVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
 import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
-import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer/three'
+import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer'
 import { whenSettled } from '~/runtime/settled'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'

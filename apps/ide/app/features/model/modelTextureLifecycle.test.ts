@@ -20,6 +20,7 @@ let viewerReady: Promise<void> = Promise.resolve()
 const viewers: Array<{
   texture: string
   options: { materialContext?: { defaultTintMethod?: string; textures?: Record<string, string> } }
+  updateGeometry: ReturnType<typeof vi.fn>
   setTexture: ReturnType<typeof vi.fn>
   setModel: ReturnType<typeof vi.fn>
   dispose: ReturnType<typeof vi.fn>
@@ -27,6 +28,7 @@ const viewers: Array<{
 vi.mock('./loadModelViewer', () => ({
   loadModelViewer: async () => ({
     ModelEditorViewport: class {
+      updateGeometry = vi.fn(() => true)
       loadedModel = viewerReady
       dispose = vi.fn()
       setTexture = vi.fn(async (url: string) => {
@@ -295,6 +297,36 @@ it('renames an unshared animation to a dotted name with the index available', as
 })
 
 describe('model texture lifecycle', () => {
+  it('patches a linked geometry draft without waiting for the index or recreating the viewer', async () => {
+    const bus = new AssetChangeBus()
+    const path = 'RP/models/test.geo.json'
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+      geometries: [{ geometryId: 'geometry.test', geometryPath: path, texturePaths: [] }]
+    } as never)
+    const f = fixture(true, {
+      path: 'RP/models/linked.geo.json',
+      context: { subscribeAssetChanges: listener => bus.subscribe(listener) }
+    })
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    const instance = viewers[0]!
+    const source = JSON.stringify({
+      'minecraft:geometry': [
+        {
+          description: { identifier: 'geometry.test', texture_width: 16, texture_height: 16 },
+          bones: [{ name: 'root', cubes: [{ origin: [0, 0, 0], size: [1, 1, 1], uv: [1, 0] }] }]
+        }
+      ]
+    })
+    bus.emit({ path, kind: 'unknown', revision: 1, content: '{' })
+    bus.emit({ path, kind: 'unknown', revision: 2, content: source })
+    await vi.waitFor(() =>
+      expect(instance.updateGeometry).toHaveBeenCalledWith(expect.anything(), [
+        { kind: 'cube-uv', bone: 'root', cube: 0 }
+      ])
+    )
+    expect(instance.dispose).not.toHaveBeenCalled()
+  })
+
   it('retires the stale viewer when a refresh no longer finds geometry', async () => {
     const [revision, setRevision] = createSignal(0)
     vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({

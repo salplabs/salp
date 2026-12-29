@@ -6,7 +6,8 @@
  */
 
 /** Quads per row of a page texture (one RGBA32UI texel each). */
-export const ARENA_ROW_QUADS = 2048
+import { PAGE_WIDTH as ARENA_ROW_QUADS } from '@salpland/pyrosome/world'
+export { ARENA_ROW_QUADS }
 const FIRST_PAGE_ROWS = 64
 // 8 MB pages keep the shared index buffer (24 bytes per quad of the largest
 // page) small; more pages only add one draw call each.

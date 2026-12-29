@@ -1,18 +1,12 @@
+import { expandBillboardBounds } from '@salpland/particle-renderer'
+import type { ParticleViewport } from './particleViewport'
 import type { StoreSetter } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
 import type { AssetChange } from '@salpland/asset-source'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
-import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer/three'
-import type {
-  Box3,
-  OrthographicCamera,
-  PerspectiveCamera,
-  Camera,
-  Group,
-  Object3DEventMap,
-  WebGLRenderer
-} from 'three'
-import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { ParticleBounds, ParticleRuntime } from '@salpland/particle-renderer'
+import type { Box3, OrthographicCamera, PerspectiveCamera, Group } from '@salpland/scene'
+import type { ViewportOrbit } from '@salpland/model-viewer/orbit'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
 import { createParticleGuides, disposeParticleGuides } from '../particleStageGuides'
@@ -21,22 +15,22 @@ import type { CameraSnapshot, ParticlePreviewPanelInput } from './particlePrevie
 
 type Context = {
   camera: PerspectiveCamera | OrthographicCamera | null
-  controls: OrbitControls<Camera> | null
+  controls: ViewportOrbit | null
   cameraSnapshot: CameraSnapshot | null
   props: Readonly<ParticlePreviewPanelInput>
   cameraView: StudioCell<PreviewCameraView>
   texturePath: string | null
   assetChangeUnsubscribe: (() => void) | undefined
   onAssetChange: (change: AssetChange) => Promise<void>
-  renderer: WebGLRenderer | null
+  renderer: ParticleViewport | null
   canvasSize: () => { width: number; height: number }
   projection: StudioCell<'perspective' | 'orthographic'>
-  threeModule: typeof import('three') | null
+  threeModule: typeof import('~/shared/preview/scenePrimitives') | null
   runtime: Accessor<ParticleRuntime | null>
   setLocalSettings: StoreSetter<ParticlePreviewSettings>
-  emitterGizmo: Group<Object3DEventMap> | null
+  emitterGizmo: Group | null
   previewSettings: StudioReadCell<ParticlePreviewSettings>
-  attachmentGroup: Group<Object3DEventMap> | null
+  attachmentGroup: Group | null
   requestFrame: () => void
 }
 /** Shared particle preview camera algorithms, retaining the controller's single state owner. */
@@ -82,7 +76,7 @@ export function createParticlePreviewCamera(bindings: Context) {
   function resize() {
     if (!bindings.renderer || !bindings.camera) return
     const { width, height } = bindings.canvasSize()
-    bindings.renderer.setSize(width, height, false)
+    bindings.renderer.setSize(width, height)
     if ('aspect' in bindings.camera) bindings.camera.aspect = width / height
     else {
       const halfHeight = (bindings.camera.top - bindings.camera.bottom) / 2
@@ -173,14 +167,12 @@ export function createParticlePreviewCamera(bindings: Context) {
       bounds.min.set(...covered.min)
       bounds.max.set(...covered.max)
     }
-    for (const effect of covered ? [] : (bindings.runtime()?.effects ?? [])) {
-      for (const particle of effect.particles) {
-        const extent = Math.max(particle.size.x, particle.size.y)
-        const margin = new bindings.threeModule.Vector3(extent, extent, extent)
-        bounds.expandByPoint(particle.worldPosition.clone().sub(margin))
-        bounds.expandByPoint(particle.worldPosition.clone().add(margin))
+    const effects = !covered && bindings.runtime()?.effects
+    if (effects)
+      for (const effect of effects) {
+        const batch = effect.billboardBatch
+        if (batch) expandBillboardBounds(bounds, batch.data, batch.count)
       }
-    }
     if (beside) bounds.union(beside)
     if (bounds.isEmpty())
       bounds.setFromCenterAndSize(

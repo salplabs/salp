@@ -10,8 +10,8 @@ import type {
   ParticleLife,
   ParticlePath,
   ParticleTraceInput
-} from '@salpland/particle-renderer/three'
-import type { Object3D } from 'three'
+} from '@salpland/particle-renderer'
+import type { Object3D } from '@salpland/scene'
 import { createParticleStageRun, type FiredEffect, type LocatorTrack } from './particleStageScene'
 
 /** Longest stretch of effect time to simulate ahead of the stage. */
@@ -106,8 +106,8 @@ export function createParticleTraces(options: {
       return
     }
     const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
-      import('three'),
-      import('@salpland/particle-renderer/three')
+      import('~/shared/preview/scenePrimitives'),
+      import('@salpland/particle-renderer')
     ])
     if (token !== generation) return
     const locator = options.locator()

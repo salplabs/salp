@@ -1,3 +1,5 @@
+import type { ParticleViewport } from './particleViewport'
+import { parsePreviewChange } from '~/shared/preview/documentFrames'
 import { untrack } from '@solidjs/signals'
 import { createEffect } from '@solidjs/signals'
 import { createSignal, createMemo, createStore, onCleanup } from '@solidjs/signals'
@@ -13,7 +15,7 @@ import type {
   ParticleEffectInstance,
   ParticleRuntime,
   TextureSource
-} from '@salpland/particle-renderer/three'
+} from '@salpland/particle-renderer'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
@@ -24,7 +26,7 @@ import { createParticlePicking } from './particlePicking'
 import { createParticlePreviewCamera } from './particlePreviewCamera'
 import type {
   CameraSnapshot,
-  OrbitControlsModule,
+  ViewportOrbitModule,
   ParticlePreviewPanelProps,
   ThreeModule
 } from './particlePreviewContracts'
@@ -67,8 +69,8 @@ export function createParticlePreviewPanel(
 
   const runtimeSession = features.preview(() => props.previewResource)
   const runtime = runtimeSession.snapshot
-  let renderer: InstanceType<ThreeModule['WebGLRenderer']> | null = null
-  let controls: InstanceType<OrbitControlsModule['OrbitControls']> | null = null
+  let renderer: ParticleViewport | null = null
+  let controls: InstanceType<ViewportOrbitModule['ViewportOrbit']> | null = null
   let scene: InstanceType<ThreeModule['Scene']> | null = null
   let camera:
     | InstanceType<ThreeModule['PerspectiveCamera']>
@@ -119,28 +121,23 @@ export function createParticlePreviewPanel(
     )
       return
     if (!playing[0]()) active.pause()
-    previewTime[1]([...active.effects][0]?.timeSeconds ?? time)
+    previewTime[1](active.effects.values().next().value?.timeSeconds ?? time)
     requestFrame()
   })
 
   /** The instance the studio shows: the file's own, or a linked effect's oldest. */
   function shownEffect(): ParticleEffectInstance | null {
-    const effects = [...(runtime()?.effects ?? [])]
-    const part = props.part
-    return (part ? effects.find(effect => effect.path === part) : effects[0]) ?? null
+    const effects = runtime()?.effects
+    if (effects)
+      for (const effect of effects) if (!props.part || effect.path === props.part) return effect
+    return null
   }
 
-  /** Effects this panel hid; others may hide themselves while they load. */
-  const muted = new WeakSet<ParticleEffectInstance>()
   function applyVisibility() {
-    if (!props.isShown) return
-    for (const effect of runtime()?.effects ?? []) {
-      if (props.isShown(effect.path ?? props.path) === false) {
-        if (!effect.renderNode.visible) continue
-        effect.renderNode.visible = false
-        muted.add(effect)
-      } else if (muted.delete(effect)) effect.renderNode.visible = true
-    }
+    const active = runtime()
+    if (!active || !props.isShown) return
+    for (const effect of active.effects)
+      effect.hidden = props.isShown(effect.path ?? props.path) === false
   }
 
   const picking = createParticlePicking({
@@ -155,9 +152,9 @@ export function createParticlePreviewPanel(
 
   function publishFrame(active: ParticleRuntime | null) {
     let count = 0
-    for (const effect of active?.effects ?? []) count += effect.particles.length
+    if (active) for (const effect of active.effects) count += effect.activeParticleCount
     particleCount[1](count)
-    const effect = active && [...active.effects][0]
+    const effect = active?.effects.values().next().value
     previewTime[1](effect?.timeSeconds ?? 0)
     elapsed[1](effect?.elapsedTimeSeconds ?? 0)
     diagnostics[1](active?.diagnostics ?? [])
@@ -238,8 +235,6 @@ export function createParticlePreviewPanel(
     drawFrame = null
     assetChangeUnsubscribe?.()
     assetChangeUnsubscribe = undefined
-    const active = runtime()
-    if (active && scene) scene.remove(active.renderRoot)
     runtimeSession.reset()
     if (releaseViewport) {
       disposeParticleGuides(emitterGizmo)
@@ -468,39 +463,59 @@ export function createParticlePreviewPanel(
     return linkedPath ? null : 'No texture is set, so particles render untextured.'
   }
 
+  let sourceRequest = 0
   async function updateParticleSource(
     content?: unknown,
     revision?: number | string,
-    force = false
+    force = false,
+    change?: AssetChange
   ) {
     const active = runtime()
     if (!active || !props.context) return
     const generation = runtimeSession.generation()
+    const request = ++sourceRequest
     try {
-      const liveText = currentSourceText()
+      const liveText = change?.parseDraft ? null : currentSourceText()
       if (typeof content === 'string' && content === liveText && content === appliedSourceText)
         return
-      if (content === undefined && revision !== undefined && revision === appliedSourceRevision)
+      if (
+        !change?.parseDraft &&
+        content === undefined &&
+        revision !== undefined &&
+        revision === appliedSourceRevision
+      )
         return
       if (!force && content === undefined && liveText && liveText === appliedSourceText) return
-      let nextContent = content
+      let nextContent = change?.parseDraft ? await change.parseDraft() : content
       if (typeof nextContent === 'string') {
         try {
-          nextContent = await props.context.parseJsonc(nextContent)
+          nextContent = change
+            ? await parsePreviewChange(change, nextContent, props.context)
+            : await props.context.parseJsonc(nextContent)
         } catch {
           nextContent = JSON.parse(nextContent as string)
         }
       } else if (nextContent === undefined) {
         nextContent = (await parseLiveDocument()).source
       }
-      if (!runtimeSession.isCurrent(generation) || runtime() !== active) return
+      if (
+        request !== sourceRequest ||
+        !runtimeSession.isCurrent(generation) ||
+        runtime() !== active
+      )
+        return
       await active.particleUpdated({
         path: props.path,
         kind: 'particle',
         content: nextContent,
         revision: revision ?? nextRevision()
       })
-      if (!runtimeSession.isCurrent(generation) || runtime() !== active) return
+      if (
+        request !== sourceRequest ||
+        !runtimeSession.isCurrent(generation) ||
+        runtime() !== active
+      )
+        return
       appliedSourceText = typeof content === 'string' ? content : liveText
       appliedSourceRevision = revision
       if (nextContent && typeof nextContent === 'object' && !Array.isArray(nextContent)) {
@@ -513,7 +528,7 @@ export function createParticlePreviewPanel(
           )
         )
       }
-      const effect = [...active.effects][0]
+      const effect = active.effects.values().next().value
       if (effect) {
         const resolvedPath = effect.textureStatus.resolvedPath ?? null
         if (resolvedPath && (!texturePath || !assetPathsMatch(texturePath, resolvedPath))) {
@@ -524,6 +539,7 @@ export function createParticlePreviewPanel(
       error[1](null)
       requestFrame()
     } catch (err) {
+      if (request !== sourceRequest || !runtimeSession.isCurrent(generation)) return
       error[1](err instanceof Error ? err.message : String(err))
     }
   }
@@ -575,7 +591,14 @@ export function createParticlePreviewPanel(
     }
     const generation = runtimeSession.generation()
     if (assetPathsMatch(change.path, props.path)) {
-      await updateParticleSource(change.content, change.revision)
+      if (liveReloadFrame !== null) cancelAnimationFrame(liveReloadFrame)
+      liveReloadFrame = null
+      await updateParticleSource(
+        change.parseDraft ? undefined : change.content,
+        change.revision,
+        false,
+        change
+      )
       return
     }
     if (texturePath && assetPathsMatch(change.path, texturePath)) {
@@ -587,7 +610,7 @@ export function createParticlePreviewPanel(
         ...(change.content !== undefined ? { content: change.content as TextureSource } : {})
       })
       if (!runtimeSession.isCurrent(generation) || runtime() !== active) return
-      const effect = [...active.effects][0]
+      const effect = active.effects.values().next().value
       if (effect) status[1](previewStatus(effect.textureStatus, texturePath))
       requestFrame()
       return
@@ -601,20 +624,25 @@ export function createParticlePreviewPanel(
     }
     if (change.kind !== 'particle') return
     // The project publishes text; a linked effect that does not parse keeps its last version.
-    let { content } = change
-    if (typeof content === 'string')
+    let content = change.parseDraft ? undefined : change.content
+    if (change.parseDraft || typeof content === 'string')
       try {
-        content = (await context.parseJsonc(content)) as typeof content
+        content = await (change.parseDraft?.() ?? context.parseJsonc(content as string))
       } catch {
         return
       }
     if (runtimeSession.isCurrent(generation) && runtime() === active) {
-      await active.sourceUpdated({ ...change, content })
+      await active.sourceUpdated({
+        path: change.path,
+        kind: change.kind,
+        revision: change.revision,
+        content
+      })
       requestFrame()
     }
   }
 
-  let liveReloadTimer: ReturnType<typeof setTimeout> | null = null
+  let liveReloadFrame: number | null = null
   createEffect(
     () => ({ path: props.path, context: props.context, host: canvasHostRef[0]() }),
     () => {
@@ -622,17 +650,15 @@ export function createParticlePreviewPanel(
     }
   )
   createEffect(
-    () => sharedDocument()?.source.value,
+    () =>
+      props.context?.subscribeAssetChanges && sharedDocument()?.previewSnapshot
+        ? undefined
+        : sharedDocument()?.source.value,
     () => {
-      if (liveReloadTimer && props.liveEdit) return
-      if (liveReloadTimer) clearTimeout(liveReloadTimer)
-      liveReloadTimer = setTimeout(
-        () => {
-          liveReloadTimer = null
-          void updateParticleSource()
-        },
-        props.liveEdit ? 50 : 150
-      )
+      liveReloadFrame ??= requestAnimationFrame(() => {
+        liveReloadFrame = null
+        void updateParticleSource()
+      })
     },
     { defer: true }
   )
@@ -722,7 +748,7 @@ export function createParticlePreviewPanel(
     requestFrame
   )
   onCleanup(() => {
-    if (liveReloadTimer) clearTimeout(liveReloadTimer)
+    if (liveReloadFrame !== null) cancelAnimationFrame(liveReloadFrame)
     resizeObserver?.disconnect()
     resizeObserver = null
     disposeRuntime()

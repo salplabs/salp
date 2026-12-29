@@ -1,9 +1,7 @@
-import { grown, Ranges, SlotSet } from './slots'
+import { grown, Strings } from '@salpland/columns'
+import { Ranges, SlotSet } from './slots'
 
-export { grown, SlotSet }
-import { Strings } from './strings'
-
-export { Strings }
+export { grown, SlotSet, Strings }
 
 /**
  * A graph as flat arrays. A node, a row and a wire are numbers: the place of their data, which
@@ -474,7 +472,7 @@ export class Graph {
   }
 
   private markOrder(): void {
-    for (let at = 0; at < this.watchers.length; at++) this.watchers[at]!.order = true
+    for (const changes of this.watchers) changes.order = true
   }
 
   private growNodes(size: number): void {

@@ -856,3 +856,59 @@ it.each([
   await services.modelPreviewContext()!.writeText!(path, '{"a":1}')
   expect(opened.fs.writeText).toHaveBeenCalledWith(path, expected)
 })
+
+it('publishes background drafts to model and particle views before indexing, even with late service binding', async () => {
+  const documents = createIdeDocuments()
+  const path = 'RP/particles/test.json'
+  documents.openInBackground({ path, content: '{}', dirty: false, preview: false })
+  documents.open({ path: 'RP/models/visible.geo.json', content: '{}', dirty: false })
+  const request = vi.fn((_callback: FrameRequestCallback) => 1)
+  vi.stubGlobal('requestAnimationFrame', request)
+  try {
+    const services = previewServices(createTestProjectWorkspace(project('drafts')), {
+      documents,
+      captureWorkspaceFileChanges: () => vi.fn(async () => {})
+    })
+    documents.configureDocuments({ previewEdit: services.projectResourceServices()!.previewEdit })
+    const model = vi.fn(),
+      particles = vi.fn()
+    const stopModel = services.modelPreviewContext()!.subscribeAssetChanges!(model)
+    const stopParticles = services.particlePreviewContext()!.subscribeAssetChanges!(particles)
+    const resource = documents.getResource(path)!
+    const notify = services.captureFileChangeNotifications()
+    await resource.commitSource('{"n":1}', { deferParse: true })
+    await notify(path, '{"n":1}', { overlay: true })
+    await resource.commitSource('{"n":2}', { deferParse: true })
+    expect(model).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledOnce()
+    request.mock.calls[0]![0](1)
+    expect(model).toHaveBeenCalledWith(
+      expect.objectContaining({ path, kind: 'particle', content: '{"n":2}' })
+    )
+    expect(particles.mock.calls[0]![0]).toBe(model.mock.calls[0]![0])
+    await notify(path, '{"n":1}', { overlay: true })
+    await notify(path, '{"n":2}', { overlay: true })
+    expect(model).toHaveBeenCalledOnce()
+    const { document } = resource
+    const replace = (from: number, to: number, insert: string) =>
+      document.edit({ changes: [{ from, to, insert: document.text.create(insert) }] })
+    replace(0, document.text.length, '{"a":[1],"b":[2]}')
+    request.mock.calls.at(-1)![0](2)
+    const first = model.mock.calls.at(-1)![0]
+    const before = await first.parseDraft()
+    expect(before).toEqual({ a: [1], b: [2] })
+    expect(await particles.mock.calls.at(-1)![0].parseDraft()).toBe(before)
+    replace(6, 7, '-')
+    replace(7, 7, '12')
+    request.mock.calls.at(-1)![0](3)
+    const after = await model.mock.calls.at(-1)![0].parseDraft()
+    expect(after.a).toEqual([-12])
+    expect(after.b).toBe(before.b)
+    expect(before.a).toEqual([1])
+    stopModel()
+    stopParticles()
+  } finally {
+    vi.unstubAllGlobals()
+    await documents.dispose()
+  }
+})

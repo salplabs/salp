@@ -1,4 +1,6 @@
-import { DataTexture, Mesh, RGBAFormat, Texture, UnsignedByteType, Vector3 } from 'three'
+import { rgba } from './fixtures/rgba'
+import { EditorMarkers } from './scene/editorMarkers'
+import { Group, type SphereGeometry, type MeshBasicMaterial, Mesh, Vector3 } from '@salpland/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   biomeTintMethodMatchesCategory,
@@ -24,16 +26,13 @@ describe('Bedrock model transform semantics', () => {
       data[index + 2] = 255
       data[index + 3] = alpha
     }
-    const result = new DataTexture(data, 16, 16, RGBAFormat, UnsignedByteType)
-    result.needsUpdate = true
+    const result = rgba(16, 16, data)
     return result
   }
 
   class SizedTextureModel extends Model {
     protected override async loadTexture() {
-      const texture = new Texture()
-      texture.image = { width: 16, height: 16 }
-      return texture
+      return rgba(16, 16)
     }
   }
 
@@ -67,8 +66,7 @@ describe('Bedrock model transform semantics', () => {
         data[index + 3] = x < 8 ? 128 : 255
       }
     }
-    const result = new DataTexture(data, 16, 16, RGBAFormat, UnsignedByteType)
-    result.needsUpdate = true
+    const result = rgba(16, 16, data)
     return result
   }
 
@@ -91,9 +89,7 @@ describe('Bedrock model transform semantics', () => {
 
   class GeometryModel extends Model {
     protected override async loadTexture() {
-      const skin = new Texture()
-      skin.image = { width: 64, height: 64 }
-      return skin
+      return rgba(64, 64)
     }
   }
 
@@ -225,10 +221,8 @@ describe('Bedrock model transform semantics', () => {
   it('derives texture-driven UV size again when the texture changes, never editing the geometry', async () => {
     class TestModel extends Model {
       protected override async loadTexture(url: string) {
-        const texture = new Texture()
         const size = url === 'small.png' ? 32 : 64
-        texture.image = { width: size, height: size }
-        return texture
+        return rgba(size, size)
       }
       authored() {
         return this.modelData
@@ -249,6 +243,9 @@ describe('Bedrock model transform semantics', () => {
     const model = new TestModel(geometry, 'skin.png')
     await model.create()
     expect(model.drawnSize()).toEqual([64, 64])
+    const compiled = model.getCompiledGeometry()
+    await model.setTexture('other-skin.png')
+    expect(model.getCompiledGeometry()).toBe(compiled)
     await model.setTexture('small.png')
     expect(model.drawnSize()).toEqual([32, 32])
     // Model Studio edits and saves the authored geometry: no size was added.
@@ -270,7 +267,7 @@ describe('Bedrock model transform semantics', () => {
   it('reads position `this` in the legacy frame only for legacy geometry formats', async () => {
     class TestModel extends Model {
       protected override async loadTexture() {
-        return new Texture()
+        return rgba(1, 1)
       }
     }
     const model = new TestModel(
@@ -457,14 +454,7 @@ describe('Bedrock model transform semantics', () => {
   it('passes selected tint layers to matching model materials', async () => {
     class TintModel extends Model {
       protected override async loadTexture() {
-        const result = new DataTexture(
-          new Uint8Array([255, 255, 255, 255]),
-          1,
-          1,
-          RGBAFormat,
-          UnsignedByteType
-        )
-        result.needsUpdate = true
+        const result = rgba(1, 1, new Uint8Array([255, 255, 255, 255]))
         return result
       }
     }
@@ -479,15 +469,15 @@ describe('Bedrock model transform semantics', () => {
 
     const material = (
       model as unknown as {
-        material?: { uniforms: Record<string, { value: unknown }> }
+        material: { params: Float32Array }
       }
     ).material
-    expect(material?.uniforms.TINTNORMAL?.value).toBe(false)
-    expect(material?.uniforms.TINTCOLORABLE?.value).toBe(true)
+    expect(Boolean(material.params[20]! & 32)).toBe(false)
+    expect(Boolean(material.params[20]! & 16)).toBe(true)
 
     model.setTintColor([0.5, 0.5, 0.5], 'water', { normal: true, colorable: true })
-    expect(material?.uniforms.TINTNORMAL?.value).toBe(false)
-    expect(material?.uniforms.TINTCOLORABLE?.value).toBe(false)
+    expect(Boolean(material.params[20]! & 32)).toBe(false)
+    expect(Boolean(material.params[20]! & 16)).toBe(false)
     model.dispose()
   })
 
@@ -521,9 +511,7 @@ describe('Bedrock model transform semantics', () => {
   it('loads locator-only geometry without requiring a renderable cube', async () => {
     class TestModel extends Model {
       protected override async loadTexture() {
-        const texture = new Texture()
-        texture.image = { width: 64, height: 64 }
-        return texture
+        return rgba(64, 64)
       }
     }
     const model = new TestModel(
@@ -545,16 +533,40 @@ describe('Bedrock model transform semantics', () => {
     expect(locator?.name).toBe('#pivot.bone#locator.effect_locator')
     expect(locator?.getWorldPosition(new Vector3()).toArray()).toEqual([-2, 18, 4])
 
-    const marker = model.getGroup().getObjectByName('#locator-marker') as Mesh
-    model.setEditHelpersVisible(true)
-    expect(marker.visible).toBe(true)
-    expect(marker.renderOrder).toBe(1000)
-    model.setEditHelpersVisible(true, { bone: 'bone', locator: 'effect_locator' })
-    expect(marker.visible).toBe(true)
-    expect(marker.renderOrder).toBe(1001)
-    expect(marker.scale.x).toBe(1.75)
-    expect((marker.material as { color: { getHex: () => number } }).color.getHex()).toBe(0xf97316)
-
+    const markers = new EditorMarkers()
+    markers.bones(model.getBoneMap(), true)
+    markers.locators(model.getLocatorTargets(), true)
+    const scene = new Group()
+    markers.sync(scene)
+    const batches = markers.group.children
+    expect(batches.map(mesh => mesh.renderOrder)).toEqual([0, 1000])
+    markers.locators(model.getLocatorTargets(), true, locator)
+    markers.sync(scene)
+    expect(batches[1]!.visible).toBe(false)
+    expect(batches[2]!.renderOrder).toBe(1001)
+    expect((batches[2] as Mesh<SphereGeometry, MeshBasicMaterial>).material.color.getHex()).toBe(
+      0xf97316
+    )
+    expect((batches[2] as Mesh<SphereGeometry>).geometry.parameters.radius).toBeCloseTo(0.525)
+    markers.dispose()
+    expect(scene.children).toHaveLength(0)
+    const previous = model.getCompiledGeometry()!
+    const moved: IGeoSchema = {
+      description: { texture_width: 64, texture_height: 64 },
+      bones: [{ name: 'bone', locators: { effect_locator: [7, 3, 1] } }]
+    }
+    model.updateGeometry(moved, [{ kind: 'locator', bone: 'bone', locator: 'effect_locator' }])
+    expect(model.getCompiledGeometry()).toBe(previous)
+    expect(previous.locators[0]!.offset).toEqual([-7, 3, 1])
+    expect(model.getLocator('effect_locator')).toBe(locator)
+    expect(locator!.position.toArray()).toEqual([-7, 3, 1])
+    expect(locator!.rotation.z).toBeCloseTo(0)
+    model.updateGeometry(
+      { ...moved, bones: [{ name: 'bone', locators: { renamed: [4, 3, 2] } }] },
+      [{ kind: 'topology' }]
+    )
+    expect(model.getLocator('effect_locator')).toBeUndefined()
+    expect(model.getLocator('renamed')!.position.toArray()).toEqual([-4, 3, 2])
     model.dispose()
   })
 

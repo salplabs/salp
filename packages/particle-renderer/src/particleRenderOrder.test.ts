@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test'
-import { Vector3 } from 'three'
+import { Vector3 } from '@salpland/scene'
 import { ParticleArena } from './arena'
 import { ParticleRenderOrder } from './particleRenderOrder'
 

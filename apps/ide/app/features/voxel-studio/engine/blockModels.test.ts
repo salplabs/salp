@@ -5,7 +5,7 @@ import {
   compiledFaces,
   type BedrockGeometry
 } from '@salpland/model-viewer/core'
-import { Vector3 } from 'three'
+import { transformPoint } from '@salpland/model-viewer/core'
 import { loadVanillaModelFixture } from '~/features/shared/vanillaModelFixture'
 import {
   blockConditionHolds,
@@ -78,10 +78,9 @@ function requiredModel(result: BlockModelDefinition | null): BlockModelDefinitio
 }
 
 function point(model: BlockModelDefinition, value: [number, number, number]): number[] {
-  return new Vector3(...value)
-    .applyMatrix4(blockModelMatrix(model))
-    .toArray()
-    .map(coordinate => Math.round(coordinate * 1e6) / 1e6)
+  return transformPoint(blockModelMatrix(model), value).map(
+    coordinate => Math.round(coordinate * 1e6) / 1e6
+  )
 }
 
 beforeAll(loadVanillaModelFixture)

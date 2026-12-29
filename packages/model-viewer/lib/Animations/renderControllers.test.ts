@@ -1,7 +1,8 @@
+import { BoneColumns } from './renderControllers'
+import { rgba } from '../fixtures/rgba'
 import { describe, expect, it } from 'vite-plus/test'
-import { DataTexture } from 'three'
 import { EntityRuntime, type EntityDefinition } from './entityRuntime'
-import type { BedrockModelInstance } from '../three/BedrockModelInstance'
+import type { BedrockModelInstance } from '../scene/BedrockModelInstance'
 import type { EntityTextureMaterial } from '../entityTextureMaterial'
 import { Model, type GeometryPass } from '../Model'
 import type { IBoneSchema, IGeoSchema, TVector } from '../Schema/Model'
@@ -77,6 +78,28 @@ describe('render controllers at runtime', () => {
     ).toEqual({ ignore: true, multiplier: 0.5 })
   })
 
+  it('reuses draw columns without mutating retained snapshots or leaking prior rules', () => {
+    const runtime = new EntityRuntime(pig, { is_saddled: 0 })
+    runtime.tick(0)
+    const columns = new BoneColumns(['eye_left', 'saddle', 'body'])
+    const snapshot = runtime.render(columns.names)
+    const { shown, materials } = columns
+    runtime.draw(columns)
+    expect([...shown]).toEqual([1, 0, 1])
+    expect(materials).toEqual(['entity_alphablend', 'pig', 'pig'])
+    runtime.setScenario({ is_saddled: 1 })
+    runtime.tick(0.05)
+    runtime.draw(columns)
+    expect(columns.shown).toBe(shown)
+    expect(columns.materials).toBe(materials)
+    expect([...shown]).toEqual([1, 1, 1])
+    expect(snapshot.hiddenBones).toEqual(['saddle'])
+    const other = new BoneColumns(['body', 'saddle', 'eye_left'])
+    runtime.draw(other)
+    expect(other.materials).toEqual(['pig', 'pig', 'entity_alphablend'])
+    expect(snapshot.boneMaterials.get('eye_left')).toBe('entity_alphablend')
+  })
+
   it('lets a later material rule win for the bones it matches', () => {
     const runtime = new EntityRuntime(pig)
     expect([...runtime.render(['body', 'eye_left', 'eye_right']).boneMaterials]).toEqual([
@@ -127,9 +150,8 @@ describe('render controllers at runtime', () => {
 
 class TestModel extends Model {
   protected override loadTexture() {
-    const texture = new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
-    texture.needsUpdate = true
-    return Promise.resolve(this.configureTexture(texture))
+    const texture = rgba(16, 16, new Uint8Array(16 * 16 * 4).fill(255))
+    return Promise.resolve(texture)
   }
 }
 
@@ -258,10 +280,11 @@ describe('Model geometry passes', () => {
     disposedTextures: string[] = []
     protected override loadTexture(url: string) {
       if (url === 'missing.png') return Promise.reject(new Error('decode failed'))
-      const texture = new DataTexture(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
-      texture.addEventListener('dispose', () => this.disposedTextures.push(url))
-      texture.needsUpdate = true
-      return Promise.resolve(this.configureTexture(texture))
+      const texture = rgba(16, 16, new Uint8Array(16 * 16 * 4).fill(255))
+      texture.dispose = () => {
+        this.disposedTextures.push(url)
+      }
+      return Promise.resolve(texture)
     }
   }
   const cube = (name: string, pivot: TVector): IBoneSchema => ({
@@ -366,7 +389,7 @@ describe('Model geometry passes', () => {
     await model.setGeometryPasses([wool()])
     const { instance, material } = drawn(model)!
     expect(instance.renderMeshes[0]!.rig.isVisible(1)).toBe(false)
-    expect(material.uniforms.SHADE!.value).toBe(false)
+    expect(Boolean(material.params[20]! & 1)).toBe(false)
     model.dispose()
   })
 
@@ -445,9 +468,9 @@ describe('Model geometry passes', () => {
     expect(woolBody.rotation.x).toBeCloseTo(0.5)
     // The pass draws its upper texture layer over its bottom one.
     const woolMesh = wool.getObjectByName('#bedrock-model') as unknown as {
-      material: { uniforms: { LAYERCOUNT: { value: number } } }[]
+      material: EntityTextureMaterial[]
     }
-    expect(woolMesh.material[0]!.uniforms.LAYERCOUNT.value).toBe(1)
+    expect(woolMesh.material[0]!.params[21]).toBe(1)
     await model.setGeometryPasses([])
     expect(model.getGroup().children.some(child => child.name === 'geometry.sheep')).toBe(false)
     model.dispose()

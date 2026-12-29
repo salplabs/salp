@@ -1,4 +1,4 @@
-import type { Vector3 } from 'three'
+import type { Vector3 } from '@salpland/pyrosome/spatial'
 import type { ParticleState } from './arena'
 
 /** Retain coherent billboard order, repairing small crossings before a bounded sort. */

@@ -2,14 +2,21 @@
   "name": "@salpland/model-viewer",
   "version": "0.7.7",
   "private": true,
-  "description": "Renders Minecraft Bedrock geometry to a Three.js scene or canvas",
+  "description": "Bedrock model compilation, editing and Pyrosome rendering",
   "license": "MIT",
   "type": "module",
   "main": "./lib/main.ts",
+  "imports": {
+    "#geometry-compiler": {
+      "salp-standalone": "./lib/core/compileInline.ts",
+      "default": "./lib/core/compileAsync.ts"
+    }
+  },
   "exports": {
     ".": "./lib/main.ts",
     "./core": "./lib/core/index.ts",
-    "./three": "./lib/three/index.ts",
+    "./scene": "./lib/scene/index.ts",
+    "./orbit": "./lib/viewportOrbit.ts",
     "./editor": "./lib/editor/index.ts"
   },
   "scripts": {
@@ -22,11 +29,11 @@
   "dependencies": {
     "@salpland/molang": "workspace:*",
     "@salpland/particle-renderer": "workspace:*",
-    "three": "^0.188.0"
+    "@salpland/pyrosome": "workspace:*",
+    "@salpland/scene": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/three": "^0.188.0",
     "@typescript/native": "npm:typescript@7.1.2",
     "vite": "catalog:vite-plus",
     "vite-plus": "catalog:vite-plus"

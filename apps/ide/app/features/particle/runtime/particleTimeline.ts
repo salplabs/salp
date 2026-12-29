@@ -10,7 +10,7 @@ import {
   type ParticleGradientStop,
   type ParticleSectionId
 } from '@salpland/editor-particle'
-import type { ParticlePathPoint } from '@salpland/particle-renderer/three'
+import type { ParticlePathPoint } from '@salpland/particle-renderer'
 import { adjacentTimelineTime } from '@salpland/ui'
 import type { TimelineSurfaceTrack } from '~/features/timeline/timelineContracts'
 import type { ParticleDocument } from './particleDocument'

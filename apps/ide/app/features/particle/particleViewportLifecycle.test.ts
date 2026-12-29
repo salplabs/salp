@@ -23,23 +23,22 @@ const playback = vi.hoisted(() => ({
   texturePath: null as string | null,
   seek: null as ((time: number) => Promise<void>) | null
 }))
-vi.mock('three', async original => {
-  const three = await original<typeof import('three')>()
+vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
-  return {
-    ...three,
-    WebGLRenderer: mockParticleRenderer(counts, 'rendererDispose')
-  }
+  const Renderer = mockParticleRenderer(counts, 'rendererDispose')
+  return { openParticleViewport: async () => new Renderer() }
 })
-vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
-  const { Vector3 } = await import('three')
+vi.mock('@salpland/model-viewer/orbit', async () => {
+  const { Vector3 } = await import('@salpland/scene')
   return {
-    OrbitControls: class {
+    ViewportOrbit: class {
       target = new Vector3()
       enableDamping = false
-      addEventListener() {}
-      constructor(public object: import('three').Camera) {
+      constructor(public object: import('@salpland/scene').Camera) {
         counts.controls++
+      }
+      step() {
+        return this.update()
       }
       update() {
         playback.direction = this.object.position.clone().sub(this.target).normalize().toArray()
@@ -51,15 +50,13 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer/three', async () => {
-  const { Group } = await import('three')
+vi.mock('@salpland/particle-renderer', async () => {
   return {
     ParticleRuntime: class {
-      renderRoot = new Group()
       diagnostics = []
       effect = {
         definition: { rateMode: playback.rateMode },
-        particles: [],
+        activeParticleCount: 0,
         timeSeconds: 0,
         textureStatus: { state: 'ready', resolvedPath: playback.texturePath ?? undefined },
         emit() {

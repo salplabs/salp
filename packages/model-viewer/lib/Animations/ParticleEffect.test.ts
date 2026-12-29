@@ -1,17 +1,7 @@
-import {
-  DataTexture,
-  Group,
-  InstancedMesh,
-  Matrix4,
-  PerspectiveCamera,
-  RGBAFormat,
-  Scene,
-  Texture,
-  UnsignedByteType,
-  Vector3
-} from 'three'
+import { rgba } from '../fixtures/rgba'
+import { Group, PerspectiveCamera, Scene, Vector3 } from '@salpland/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { ParticleRuntime } from '@salpland/particle-renderer/three'
+import { ParticleRuntime } from '@salpland/particle-renderer'
 import { Model } from '../Model'
 import { ParticleEffect } from './ParticleEffect'
 
@@ -57,9 +47,7 @@ function createAnimation() {
 function locatorModel() {
   class TestModel extends Model {
     protected override async loadTexture() {
-      const texture = new Texture()
-      texture.image = { width: 16, height: 16 }
-      return texture
+      return rgba(16, 16)
     }
   }
   return new TestModel(
@@ -77,14 +65,7 @@ function locatorModel() {
 }
 
 function whitePixel() {
-  const texture = new DataTexture(
-    new Uint8Array([255, 255, 255, 255]),
-    1,
-    1,
-    RGBAFormat,
-    UnsignedByteType
-  )
-  texture.needsUpdate = true
+  const texture = rgba(1, 1, new Uint8Array([255, 255, 255, 255]))
   return texture
 }
 
@@ -106,13 +87,15 @@ describe('Bedrock particle animation effects', () => {
     effects.tick()
     effects.flushPending()
     expect(runtime.effects).toHaveLength(1)
-    expect(modelRoot.children).toHaveLength(1)
+    expect([...runtime.effects][0]?.attachment?.transform).toBe(modelRoot)
+    expect(modelRoot.children).toHaveLength(0)
 
     ;(animation as { currentTime: number }).currentTime = 1
     effects.tick()
     effects.flushPending()
     expect(runtime.effects).toHaveLength(2)
-    expect(locator.children).toHaveLength(1)
+    expect([...runtime.effects][1]?.attachment?.transform).toBe(locator)
+    expect(locator.children).toHaveLength(0)
 
     effects.dispose()
     expect(runtime.effects).toHaveLength(0)
@@ -188,9 +171,8 @@ describe('Bedrock particle animation effects', () => {
     const runtime = locatorRuntime()
     const scene = new Scene()
     scene.add(model.getGroup())
-    runtime.renderRoot.position.set(3, 7, -2)
-    runtime.renderRoot.rotation.set(0.2, -0.3, 0.1)
-    scene.add(runtime.renderRoot)
+    scene.position.set(3, 7, -2)
+    scene.rotation.set(0.2, -0.3, 0.1)
     const document = {
       path: 'model-height.json',
       source: {
@@ -229,12 +211,8 @@ describe('Bedrock particle animation effects', () => {
     const instance = [...runtime.effects][0]
     const locatorPosition = locator.getWorldPosition(new Vector3())
     expect(instance!.particles[0]!.worldPosition.toArray()).toEqual(locatorPosition.toArray())
-    const batch = instance!.renderNode.children[0] as InstancedMesh
-    const localMatrix = new Matrix4()
-    batch.getMatrixAt(0, localMatrix)
-    const renderedPosition = new Vector3()
-      .setFromMatrixPosition(localMatrix)
-      .applyMatrix4(instance!.renderNode.matrixWorld)
+    const batch = instance!.billboardBatch!
+    const renderedPosition = new Vector3().fromArray(batch.data)
     expect(renderedPosition.x).toBeCloseTo(locatorPosition.x, 5)
     expect(renderedPosition.y).toBeCloseTo(locatorPosition.y, 5)
     expect(renderedPosition.z).toBeCloseTo(locatorPosition.z, 5)
@@ -314,7 +292,7 @@ describe('Bedrock particle animation effects', () => {
     expect(runtime.effects).toHaveLength(0)
   })
 
-  it('places unbound effects in the runtime render root', () => {
+  it('keeps unbound effects independent of the model', () => {
     const { animation, modelRoot, runtime } = createAnimation()
     const effects = new ParticleEffect(animation as never, {
       '0': { effect: 'world_effect', bind_to_actor: false }
@@ -323,7 +301,8 @@ describe('Bedrock particle animation effects', () => {
     effects.tick()
     effects.flushPending()
     expect(modelRoot.children).toHaveLength(0)
-    expect(runtime.renderRoot.children).toHaveLength(1)
+    expect(runtime.effects.size).toBe(1)
+    expect([...runtime.effects][0]?.attachment?.transform).toBeUndefined()
     effects.dispose()
   })
 
@@ -418,8 +397,8 @@ describe('Bedrock particle animation effects', () => {
   })
 
   it('does not expose a fallback batch while a model animation particle loads', async () => {
-    let resolveTexture!: (texture: DataTexture) => void
-    const pendingTexture = new Promise<DataTexture>(resolve => {
+    let resolveTexture!: (texture: ReturnType<typeof rgba>) => void
+    const pendingTexture = new Promise<ReturnType<typeof rgba>>(resolve => {
       resolveTexture = resolve
     })
     const runtime = new ParticleRuntime({ assets: { resolveTexture: () => pendingTexture } })
@@ -448,15 +427,15 @@ describe('Bedrock particle animation effects', () => {
     effects.tick()
     effects.flushPending()
     const instance = [...runtime.effects][0]
-    expect(instance!.renderNode.children).toHaveLength(0)
-    expect(instance!.renderNode.visible).toBe(false)
+    expect(instance!.billboardBatch).toBeNull()
+    expect(instance!.visible).toBe(false)
 
     const texture = whitePixel()
     resolveTexture(texture)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
-    expect(instance!.renderNode.children).toHaveLength(1)
-    expect(instance!.renderNode.visible).toBe(true)
-    expect((instance!.renderNode.children[0] as InstancedMesh).count).toBe(1)
+    expect(instance!.billboardBatch).not.toBeNull()
+    expect(instance!.visible).toBe(true)
+    expect(instance!.billboardBatch!.count).toBe(1)
 
     effects.dispose()
     runtime.dispose()

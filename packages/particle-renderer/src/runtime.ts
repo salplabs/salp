@@ -1,7 +1,6 @@
 import { mapConcurrent, SerialQueue } from '@salpland/task-queue'
 import type { AssetChange } from '@salpland/asset-source'
-import type { Camera } from 'three'
-import { Group, Vector3 } from 'three'
+import { worldMatrix, type WorldTransform as Camera } from '@salpland/pyrosome/spatial'
 import { visitEventRecords } from './config'
 import { ParticleEffectInstance } from './emitter'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
@@ -104,7 +103,6 @@ const maxLiveChildren = 256
 type RegisteredDocument = { document: ParticleDocument; editedAt: number; edited: boolean }
 
 export class ParticleRuntime {
-  readonly renderRoot = new Group()
   /** Runtime-level problems, such as a source or event effect that failed to resolve. */
   private readonly runtimeDiagnostics: ParticleDiagnostic[] = []
 
@@ -239,14 +237,10 @@ export class ParticleRuntime {
           void this.handleEffectEvent(event)
         },
         onSoundEvent: event => this.options.onSoundEvent?.(event)
-      },
-      this.renderRoot
+      }
     )
     this.effects.add(instance)
     this.trackInstance(instance, document)
-    const attachment = options.attachment?.transform
-    if (attachment) attachment.add(instance.node)
-    this.renderRoot.add(instance.renderNode)
     // Effects can be attached after the viewer camera was configured. Seed the
     // instance with that camera before play() creates its first particles so
     // camera-facing modes do not render one frame in the fallback orientation.
@@ -280,8 +274,11 @@ export class ParticleRuntime {
     if (camera && updateBatch) this.updateFacingRotation(camera)
   }
 
-  advance(deltaSeconds: number) {
+  /** Set the frame camera and simulate in one pass. A separate setCamera() call
+   * would reorient, sort and upload every live particle immediately before simulation. */
+  advance(deltaSeconds: number, frameCamera?: Camera) {
     if (this.disposed) return
+    if (frameCamera) this.camera = frameCamera
     const fixedStep = this.getFixedStep()
     const maxSubSteps = this.options.maxSubSteps ?? 8
     // Keep unprocessed time when the substep budget is exhausted. Dropping
@@ -292,8 +289,8 @@ export class ParticleRuntime {
     let steps = 0
     let hasClockedEffects = false
     while (this.accumulator >= fixedStep && steps < maxSubSteps) {
+      const intermediate = steps + 1 < maxSubSteps && this.accumulator - fixedStep >= fixedStep
       this.liveStep++
-      this.renderRoot.updateWorldMatrix(true, false)
       for (const effect of this.effects) {
         if (effect.clock) {
           hasClockedEffects = true
@@ -309,7 +306,11 @@ export class ParticleRuntime {
             (this.parentEffects.get(child.parent)?.start ?? 0) + child.parent.elapsedTimeSeconds
         )
           continue
-        effect.advance(fixedStep)
+        if (frameCamera && steps === 0) {
+          if (effect.active) effect.prepareCamera(frameCamera)
+          else effect.updateFacingRotation(frameCamera)
+        }
+        effect.advance(fixedStep, intermediate)
       }
       for (const effect of this.effects) {
         if (!effect.clock && effect.finished && !this.retainedEffects.has(effect))
@@ -361,7 +362,6 @@ export class ParticleRuntime {
       this.liveStep++
       const stepStart = state.simulatedTime
       const stepEnd = stepStart + fixedStep
-      this.renderRoot.updateWorldMatrix(true, false)
       for (const effect of [...this.effects]) {
         if (
           effect.clock !== clock ||
@@ -486,25 +486,23 @@ export class ParticleRuntime {
   private countEffectParticles(instance?: ParticleEffectInstance): number {
     if (!instance) return 0
     const type = instance.definition.identifier ?? instance.path
-    if (!type) return instance.particles.length
+    if (!type) return instance.activeParticleCount
     let count = 0
     let included = false
     for (const effect of this.effects) {
       if ((effect.definition.identifier ?? effect.path) !== type) continue
-      count += effect.particles.length
+      count += effect.activeParticleCount
       included ||= effect === instance
     }
-    if (!included) count += instance.particles.length
+    if (!included) count += instance.activeParticleCount
     return count
   }
 
   private updateFacingRotation(camera: Camera, updateBatch = true) {
-    this.renderRoot.updateWorldMatrix(true, false)
     for (const effect of this.effects) effect.updateFacingRotation(camera, updateBatch)
   }
 
   private updateClockedFacingRotation(camera: Camera) {
-    this.renderRoot.updateWorldMatrix(true, false)
     for (const effect of this.effects) {
       if (effect.clock) effect.updateFacingRotation(camera)
     }
@@ -872,16 +870,11 @@ export class ParticleRuntime {
     const bound = type === 'emitter_bound'
     let eventPosition = event.position
     if (bound && eventPosition && event.attachment?.transform) {
-      const attachmentPosition = event.attachment.transform.getWorldPosition(new Vector3())
-      const attachmentBedrock: [number, number, number] = [
-        attachmentPosition.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-        attachmentPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-        attachmentPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-      ]
+      const matrix = worldMatrix(event.attachment.transform).elements
       eventPosition = [
-        eventPosition[0] - attachmentBedrock[0],
-        eventPosition[1] - attachmentBedrock[1],
-        eventPosition[2] - attachmentBedrock[2]
+        eventPosition[0] - matrix[12]! / BEDROCK_MODEL_UNITS_PER_BLOCK,
+        eventPosition[1] - matrix[13]! / BEDROCK_MODEL_UNITS_PER_BLOCK,
+        eventPosition[2] - matrix[14]! / BEDROCK_MODEL_UNITS_PER_BLOCK
       ]
     }
     const instance = this.attachEffect(
@@ -1068,14 +1061,12 @@ export class ParticleRuntime {
     this.textureGeneration++
     this.textureSources.clear()
     this.particleReferenceCache.clear()
-    this.renderRoot.clear()
   }
 
   dispose() {
     if (this.disposed) return
     this.disposed = true
     this.clearEffects()
-    this.renderRoot.clear()
   }
 
   private registerDocument(document: ParticleDocument, edited = false) {

@@ -3,10 +3,10 @@ import type { BlockTextureStore } from './blockTextures'
 import type { StudioBlock } from './studioTypes'
 import { compileBedrockGeometry } from '@salpland/model-viewer/core'
 import { bakeVoxelModel } from './voxelModelGeometry'
-import { createVoxelGeometry } from './voxelGpuBuffers'
-import { createVoxelAtlas } from './voxelAtlas'
+import { BLOCK_TEXTURE_TILE, TINT_COLORS, writeBlockTile } from './blockTextures'
+import { openTiles, type TileStream } from '@salpland/pyrosome/tiles'
 
-/** The same compiler, voxel buffers, materials and shader as world/structure. */
+/** The same compiler, voxel buffers, materials and directional lighting as world/structure. */
 export async function prepareBlockModelIcon(
   store: BlockTextureStore,
   block: StudioBlock,
@@ -29,119 +29,159 @@ export async function prepareBlockModelIcon(
   return { buffers, materials, textures }
 }
 
-/** One lazy, serialized WebGL context per inventory, released on invalidation. */
+type Icon = Awaited<ReturnType<typeof prepareBlockModelIcon>>
+const tileBytes = BLOCK_TEXTURE_TILE * BLOCK_TEXTURE_TILE * 4
+const right = Math.SQRT1_2
+const forward = 32 / Math.hypot(32, 26, 32)
+const up = 26 / Math.hypot(32, 26, 32)
+const slope = up * right
+const vertical = 2 * forward * right
+
+/** Borrowed staging storage. Every icon has a fixed view, so project once
+ * while packing. No per-icon camera, scene nodes or material bindings. */
+export function iconStream() {
+  const stream: TileStream = {
+    vertices: new Float32Array(),
+    count: 0,
+    indices: new Uint32Array(),
+    solid: 0,
+    pixels: new Uint8Array(),
+    size: BLOCK_TEXTURE_TILE,
+    layers: 0
+  }
+  let bytes = new Uint8Array()
+  return ({ buffers, materials, textures }: Icon) => {
+    const { positions, normals, uvs, colors, slots } = buffers
+    const count = positions.length / 3
+    if (count > stream.vertices.length / 6) {
+      stream.vertices = new Float32Array(count * 6)
+      bytes = new Uint8Array(stream.vertices.buffer)
+    }
+    const layers = Math.min(64, materials.length + 1)
+    if (stream.pixels.length < tileBytes * layers) {
+      stream.pixels = new Uint8Array(tileBytes * layers)
+      stream.pixels.fill(255, 0, tileBytes)
+    }
+    for (let i = 1; i < layers; i++) {
+      const texture = textures[i - 1]
+      if (texture) writeBlockTile(stream.pixels, texture, i * tileBytes)
+    }
+    let x0 = Infinity,
+      y0 = Infinity,
+      z0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity,
+      z1 = -Infinity
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i]!,
+        y = positions[i + 1]!,
+        z = positions[i + 2]!
+      x0 = Math.min(x0, x)
+      y0 = Math.min(y0, y)
+      z0 = Math.min(z0, z)
+      x1 = Math.max(x1, x)
+      y1 = Math.max(y1, y)
+      z1 = Math.max(z1, z)
+    }
+    const cx = (x0 + x1) / 2,
+      cy = (y0 + y1) / 2,
+      cz = (z0 + z1) / 2
+    // Exact projected extents of the enclosing box for the (32,26,32) view.
+    const span = x1 - x0 + z1 - z0
+    const scale = 1 / (0.56 * Math.max(right * span, slope * span + vertical * (y1 - y0)) || 8)
+    const depth = 1 / (forward * span + up * (y1 - y0) + 1)
+    const vertices = stream.vertices
+    for (let i = 0; i < count; i++) {
+      const j = i * 6,
+        k = i * 3,
+        x = positions[k]! - cx,
+        y = positions[k + 1]! - cy,
+        z = positions[k + 2]! - cz
+      vertices[j] = right * (x - z) * scale
+      vertices[j + 1] = (vertical * y - slope * (x + z)) * scale
+      vertices[j + 2] = 0.5 - (forward * (x + z) + up * y) * depth
+      vertices[j + 3] = uvs[i * 2]! / 16
+      vertices[j + 4] = 1 - uvs[i * 2 + 1]! / 16
+      const slot = slots[i]!
+      const texture = slot > 0 && slot < layers ? textures[slot - 1] : null
+      const tint = texture ? TINT_COLORS[texture.tint] : null
+      const ny = normals[k + 1]!
+      const shade = ny > 0.5 ? 1 : ny < -0.5 ? 0.5 : Math.abs(normals[k + 2]!) > 0.5 ? 0.82 : 0.66
+      const at = j * 4 + 20
+      for (let c = 0; c < 3; c++)
+        bytes[at + c] = Math.round(shade * (tint ? tint[c]! * 255 : colors[i * 4 + c]!))
+      const mode = materials[slot - 1]?.renderMethod
+      bytes[at + 3] = texture ? slot | (mode === 'blend' ? 128 : mode === 'alpha_test' ? 64 : 0) : 0
+    }
+    stream.layers = layers
+    stream.count = count
+    stream.indices = buffers.indices
+    stream.solid = buffers.opaqueCount
+    return stream
+  }
+}
+
+/** One surface per inventory. Draws serialize because they share staging buffers. */
 export function createBlockModelIconRenderer(store: BlockTextureStore) {
   let pending = Promise.resolve<string | null>(null)
   let state: Awaited<ReturnType<typeof initialize>> | null = null
-  let generation = 0
-
+  let generation = 0,
+    glOnly = false
   async function initialize() {
-    const three = await import('three')
     const canvas = document.createElement('canvas')
-    const renderer = new three.WebGLRenderer({ canvas, alpha: true, antialias: true })
-    renderer.setClearColor(0x000000, 0)
-    renderer.outputColorSpace = three.SRGBColorSpace
-    // Each icon needs only its own handful of sheets; reuse these layers.
-    const atlas = createVoxelAtlas(three, 32)
-    const scene = new three.Scene()
-    const camera = new three.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000)
-    return { three, canvas, renderer, atlas, scene, camera }
+    const pass = await openTiles(
+      canvas,
+      () => {
+        if (state?.canvas === canvas) {
+          glOnly = true
+          clear()
+        }
+      },
+      glOnly
+    )
+    return { canvas, pass, pack: iconStream() }
   }
-
   async function draw(
     block: StudioBlock,
     definition: BlockModelDefinition,
     size: number,
-    requestedGeneration: number
+    request: number
   ) {
-    const prepared = await prepareBlockModelIcon(store, block, definition)
-    if (requestedGeneration !== generation || !prepared.buffers.indices.length) return null
-    if (!state) {
-      const initialized = await initialize()
-      if (requestedGeneration !== generation) {
-        initialized.atlas.dispose()
-        initialized.renderer.dispose()
-        initialized.renderer.forceContextLoss()
-        return null
-      }
-      state = initialized
-    }
-    const { three, canvas, renderer, atlas, scene, camera } = state
-    atlas.clear()
-    for (const [index, material] of prepared.materials.entries()) {
-      const id = atlas.material(String(index))
-      const texture = prepared.textures[index]
-      if (texture)
-        atlas.resolveMaterial(
-          id,
-          texture.key,
-          texture,
-          texture.tint,
-          material.renderMethod ?? 'opaque'
-        )
-      else atlas.markMissing(id)
-    }
-    atlas.flush()
-    const geometry = createVoxelGeometry(prepared.buffers)
-    const mesh = new three.Mesh(geometry, atlas.materials)
-    scene.add(mesh)
-    try {
-      geometry.computeBoundingBox()
-      const box = geometry.boundingBox!
-      const center = box.getCenter(new three.Vector3())
-      camera.position.copy(center).add(new three.Vector3(32, 26, 32))
-      camera.lookAt(center)
-      camera.updateMatrixWorld()
-      // Fit projected corners, including tall signs and overhanging flowers.
-      const projected = new three.Box3()
-      for (const x of [box.min.x, box.max.x])
-        for (const y of [box.min.y, box.max.y])
-          for (const z of [box.min.z, box.max.z]) {
-            projected.expandByPoint(
-              new three.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse)
-            )
-          }
-      const half =
-        Math.max(projected.max.x - projected.min.x, projected.max.y - projected.min.y) * 0.56 || 8
-      camera.left = -half
-      camera.right = half
-      camera.top = half
-      camera.bottom = -half
-      camera.updateProjectionMatrix()
-      const ratio = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
-      renderer.setSize(
-        Math.max(1, Math.round(size * ratio)),
-        Math.max(1, Math.round(size * ratio)),
-        false
-      )
-      renderer.render(scene, camera)
-      return canvas.toDataURL()
-    } finally {
-      scene.remove(mesh)
-      geometry.dispose()
-    }
+    const opening =
+      state ??
+      initialize().then(next => {
+        if (generation !== request) {
+          next.pass.dispose()
+          return null
+        }
+        return (state = next)
+      })
+    const [model, device] = await Promise.allSettled([
+      prepareBlockModelIcon(store, block, definition),
+      opening
+    ])
+    if (model.status === 'rejected') throw model.reason
+    if (device.status === 'rejected') throw device.reason
+    const prepared = model.value,
+      renderer = device.value
+    if (!renderer || generation !== request || !prepared.buffers.indices.length) return null
+    const { canvas, pass, pack } = renderer
+    const edge = Math.max(1, Math.round(size * Math.min(2, window.devicePixelRatio || 1)))
+    if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
+    pass.draw(pack(prepared))
+    return canvas.toDataURL()
   }
-
   function clear() {
     generation++
-    if (state) {
-      state.atlas.dispose()
-      state.renderer.dispose()
-      state.renderer.forceContextLoss()
-      state = null
-    }
+    state?.pass.dispose()
+    state = null
   }
-
   return {
     render(block: StudioBlock, definition: BlockModelDefinition, size: number) {
-      const requestedGeneration = generation
+      const request = generation
       pending = pending
         .catch(() => null)
-        .then(() =>
-          requestedGeneration === generation
-            ? draw(block, definition, size, requestedGeneration)
-            : null
-        )
+        .then(() => (request === generation ? draw(block, definition, size, request) : null))
       return pending
     },
     clear
