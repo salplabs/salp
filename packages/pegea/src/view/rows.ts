@@ -51,12 +51,12 @@ export class Rows {
   /** The array that `live` was before, to be filled for the next frame. */
   private previous: Row[] = []
   private readonly spare: Row[] = []
-  private created = 0
+  #created = 0
   /** Columns of the longest line seen so far, for the width of the canvas. */
   widestColumn = 0
-  private widestLine = -1
+  #widestLine = -1
   /** Whether the longest line may have become shorter, so that the visible ones have to tell. */
-  private isWidestStale = false
+  #isWidestStale = false
   /** Marks whose values are the roles of their text, instead of those that the lexer found. */
   readonly colors: MarkSet[] = []
   readonly labels: LabelSet[] = []
@@ -80,8 +80,8 @@ export class Rows {
   open(): void {
     for (const row of this.live) row.stale = true
     this.widestColumn = 0
-    this.widestLine = -1
-    this.isWidestStale = false
+    this.#widestLine = -1
+    this.#isWidestStale = false
   }
 
   get all(): readonly Row[] {
@@ -126,10 +126,10 @@ export class Rows {
   widen(columns: number, line = -1): void {
     if (columns < this.widestColumn) return
     this.widestColumn = columns
-    this.widestLine = line
+    this.#widestLine = line
   }
 
-  private fit(row: Row): void {
+  #fit(row: Row): void {
     const { length } = row.text
     // Of a long line only a part is known. The rest counts as one column per character.
     if (!row.isWrapped)
@@ -143,8 +143,8 @@ export class Rows {
       const first = before.lineAt(from)
       const last = from === to ? first : before.lineAt(to)
       const added = insert.lines - 1 - (last - first)
-      if (this.widestLine > last) this.widestLine += added
-      else if (this.widestLine >= first || this.widestLine < 0) this.isWidestStale = true
+      if (this.#widestLine > last) this.#widestLine += added
+      else if (this.#widestLine >= first || this.#widestLine < 0) this.#isWidestStale = true
       const { live } = this
       let kept = 0
       for (let at = 0; at < live.length; at++) {
@@ -190,7 +190,7 @@ export class Rows {
       let isPlaced = true
       if (row?.line === line && row.segment === segment) kept--
       else {
-        row = spare.pop() ?? new Row(this.created++)
+        row = spare.pop() ?? new Row(this.#created++)
         row.line = line
         row.segment = segment
         row.stale = true
@@ -214,11 +214,11 @@ export class Rows {
     // It keeps its rows until the next frame, so that it need not grow again then.
     this.live = live
     this.previous = old
-    this.paintRows(text, plan, textChanged || this.isOutdated)
-    if (this.isWidestStale) {
-      this.isWidestStale = false
+    this.#paintRows(text, plan, textChanged || this.isOutdated)
+    if (this.#isWidestStale) {
+      this.#isWidestStale = false
       this.widestColumn = 0
-      for (let index = 0; index < live.length; index++) this.fit(live[index]!)
+      for (let index = 0; index < live.length; index++) this.#fit(live[index]!)
     }
 
     // Rows that were not needed again leave the DOM, but keep their nodes for when they return.
@@ -234,7 +234,7 @@ export class Rows {
   /** Lines at both ends of the native selection, which have to be in the DOM. */
   readonly pinned = { first: -1, firstSegment: 0, last: -1, lastSegment: 0 }
 
-  private paintRows(text: DocumentText, plan: RowPlan, isChanged: boolean): void {
+  #paintRows(text: DocumentText, plan: RowPlan, isChanged: boolean): void {
     const { live, isOutdated } = this
     this.isOutdated = false
     // If a row starts in the same lexer state as before, so do the unchanged rows right below it.
@@ -251,11 +251,11 @@ export class Rows {
         row.from = above ? above.from + above.length - above.start + 1 : text.lineStart(row.line)
       else row.from = text.lineStart(row.line) + plan.starts[index]!
       if (row.stale || isOutdated) {
-        this.fill(row, above, text, plan, index, isOutdated)
+        this.#fill(row, above, text, plan, index, isOutdated)
         recheck = isChanged
       } else if (row.length > LONGEST_WHOLE_LINE && !row.isWrapped)
-        this.fill(row, above, text, plan, index, isOutdated)
-      else if (recheck) recheck = this.recolor(row, above, text)
+        this.#fill(row, above, text, plan, index, isOutdated)
+      else if (recheck) recheck = this.#recolor(row, above, text)
       above = row
     }
   }
@@ -271,28 +271,28 @@ export class Rows {
   }
 
   /** The lexer state where a row starts. The row above it may already know. */
-  private stateBelow(above: Row | undefined, text: DocumentText, row: Row): number {
+  #stateBelow(above: Row | undefined, text: DocumentText, row: Row): number {
     return above && row.segment === 0 ? above.nextState : text.stateAt(row.from)
   }
 
-  private depthBelow(above: Row | undefined, text: DocumentText, row: Row): number {
+  #depthBelow(above: Row | undefined, text: DocumentText, row: Row): number {
     const { findBrackets } = this.options.language()
     if (!findBrackets || !this.options.colorsBrackets()) return 0
     return above ? above.nextDepth : text.depthAt(row.from)
   }
 
   /** Returns whether the lexer state or depth changed. */
-  private recolor(row: Row, above: Row | undefined, text: DocumentText): boolean {
-    const state = this.stateBelow(above, text, row)
-    const depth = this.depthBelow(above, text, row)
+  #recolor(row: Row, above: Row | undefined, text: DocumentText): boolean {
+    const state = this.#stateBelow(above, text, row)
+    const depth = this.#depthBelow(above, text, row)
     if (state === row.state && depth === row.depth) return false
     row.state = state
     row.depth = depth
-    this.paint(row, text)
+    this.#paint(row, text)
     return true
   }
 
-  private fill(
+  #fill(
     row: Row,
     above: Row | undefined,
     text: DocumentText,
@@ -326,8 +326,8 @@ export class Rows {
     }
     const isWhole = start === 0 && row.segment === 0
     row.from = lineStart + start
-    const state = isWhole ? this.stateBelow(above, text, row) : text.stateAt(row.from)
-    const depth = isWhole || row.segment ? this.depthBelow(above, text, row) : 0
+    const state = isWhole ? this.#stateBelow(above, text, row) : text.stateAt(row.from)
+    const depth = isWhole || row.segment ? this.#depthBelow(above, text, row) : 0
     if (
       !row.stale &&
       start === row.start &&
@@ -335,7 +335,7 @@ export class Rows {
       state === row.state &&
       depth === row.depth
     ) {
-      if (marksChanged) this.paint(row, text)
+      if (marksChanged) this.#paint(row, text)
       return
     }
     const content = text.slice(row.from, lineStart + end)
@@ -349,10 +349,10 @@ export class Rows {
     const tabSize = this.options.tabSize()
     const indent = content.search(/[^ \t]/)
     row.indent = indent > 0 && row.hasTabs ? columnAt(content, indent, tabSize) : indent
-    this.paint(row, text)
+    this.#paint(row, text)
   }
 
-  private paint(row: Row, document: DocumentText): void {
+  #paint(row: Row, document: DocumentText): void {
     const { text } = row
     const language = this.options.language()
     runs.reset()
@@ -394,8 +394,8 @@ export class Rows {
         )
       swapRuns()
     }
-    this.placeLabels(row, to)
-    this.fit(row)
+    this.#placeLabels(row, to)
+    this.#fit(row)
     this.painter.paint(row, runs)
     if (row.isDomDrawn && !row.isInPage) {
       // The place of a row in the page depends on those before it.
@@ -406,7 +406,7 @@ export class Rows {
     }
   }
 
-  private placeLabels(row: Row, to: number): void {
+  #placeLabels(row: Row, to: number): void {
     row.clearLabels()
     const isFolded = row.endsLine && !!this.options.hiddenBelow?.(row.line)
     if (!this.labels.length && !isFolded) return

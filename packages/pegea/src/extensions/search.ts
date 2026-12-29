@@ -40,20 +40,20 @@ const found = new MarkBuffer()
  */
 export class Search {
   private matcher = new Matcher({ text: '' })
-  private readonly matches = new MarkSet()
+  readonly #matches = new MarkSet()
   private readonly selected = new MarkSet()
   /** Matches that are visible but not known to `matches` yet. */
-  private readonly near: VisibleMarks
+  readonly #near: VisibleMarks
   /** Matches that start before this are known. Beyond the text, there are no others. */
-  private knownTo = 0
+  #knownTo = 0
   private pending = new MarkBuffer()
-  private timer: ReturnType<typeof setTimeout> | undefined
-  private readonly cleanups: (() => void)[]
-  private readonly scopes: { from: number; to: number }[] = []
+  #timer: ReturnType<typeof setTimeout> | undefined
+  readonly #cleanups: (() => void)[]
+  readonly #scopes: { from: number; to: number }[] = []
   get hasSelection(): boolean {
-    return this.scopes.length > 0
+    return this.#scopes.length > 0
   }
-  private current: SearchQuery = { text: '' }
+  #current: SearchQuery = { text: '' }
   /** Called when there are more or fewer matches, or another one is selected. */
   onChange: (() => void) | undefined
 
@@ -61,15 +61,15 @@ export class Search {
     for (const range of view.model.selection.ranges) {
       const from = rangeFrom(range),
         to = rangeTo(range)
-      if (from < to) this.scopes.push({ from, to })
+      if (from < to) this.#scopes.push({ from, to })
     }
-    this.cleanups = [
-      view.showMarks(this.matches),
+    this.#cleanups = [
+      view.showMarks(this.#matches),
       view.showMarks(this.selected),
-      view.model.subscribe(update => this.updated(update))
+      view.model.subscribe(update => this.#updated(update))
     ]
-    this.near = new VisibleMarks(view, (from, to, marks) => {
-      const start = Math.max(from, this.knownTo)
+    this.#near = new VisibleMarks(view, (from, to, marks) => {
+      const start = Math.max(from, this.#knownTo)
       if (start >= to) return
       this.matcher.find(view.model.text, start, to, marks)
       marks.value.fill(MATCH, 0, marks.length)
@@ -77,13 +77,13 @@ export class Search {
   }
 
   get query(): SearchQuery {
-    return this.current
+    return this.#current
   }
 
   set query(query: SearchQuery) {
-    const old = this.current
-    this.current = query
-    this.matcher = new Matcher(query, query.inSelection ? this.scopes : undefined)
+    const old = this.#current
+    this.#current = query
+    this.matcher = new Matcher(query, query.inSelection ? this.#scopes : undefined)
     // The replacement does not change what is found.
     if (
       old.text === query.text &&
@@ -92,11 +92,11 @@ export class Search {
       !old.matchesCase === !query.matchesCase &&
       !old.wholeWord === !query.wholeWord
     ) {
-      this.changed()
+      this.#changed()
       return
     }
-    this.matches.clear()
-    this.restart()
+    this.#matches.clear()
+    this.#restart()
   }
 
   /** What is wrong with a regular expression. */
@@ -106,33 +106,33 @@ export class Search {
 
   /** How many matches are known, which is all of them once the search `isComplete`. */
   get count(): number {
-    return this.matches.length || this.pending.length
+    return this.#matches.length || this.pending.length
   }
 
   get isComplete(): boolean {
-    return this.knownTo > this.view.model.text.length
+    return this.#knownTo > this.view.model.text.length
   }
 
   /** Whether there are too many matches to count them. */
   get isCapped(): boolean {
-    return !this.isComplete && this.matches.length > 0
+    return !this.isComplete && this.#matches.length > 0
   }
 
   /** Which match is selected, starting at 1, or 0. */
   get index(): number {
     const range = mainRange(this.view.model.selection)
     const from = rangeFrom(range)
-    const match = from < this.knownTo ? this.matches.nearest(from, 1) : null
+    const match = from < this.#knownTo ? this.#matches.nearest(from, 1) : null
     return match?.from === from && match.to === rangeTo(range)
-      ? countBefore(this.matches, from) + 1
+      ? countBefore(this.#matches, from) + 1
       : 0
   }
 
   dispose(): void {
-    this.replacement++
-    clearTimeout(this.timer)
-    this.near.dispose()
-    for (const cleanup of this.cleanups) cleanup()
+    this.#replacement++
+    clearTimeout(this.#timer)
+    this.#near.dispose()
+    for (const cleanup of this.#cleanups) cleanup()
   }
 
   /** Selects the match behind the selection or in front of it, going around at the end. */
@@ -140,9 +140,9 @@ export class Search {
     const range = mainRange(this.view.model.selection)
     const match =
       direction > 0
-        ? this.after(rangeTo(range), rangeTo(range) > rangeFrom(range))
-        : this.before(rangeFrom(range))
-    if (match) this.select(match)
+        ? this.#after(rangeTo(range), rangeTo(range) > rangeFrom(range))
+        : this.#before(rangeFrom(range))
+    if (match) this.#select(match)
     return !!match
   }
 
@@ -152,21 +152,21 @@ export class Search {
     if (options.readOnly) return false
     const range = mainRange(model.selection)
     const from = rangeFrom(range)
-    const match = this.after(from)
+    const match = this.#after(from)
     if (!match) return false
     if (match.from !== from || match.to !== rangeTo(range)) {
-      this.select(match)
+      this.#select(match)
       return true
     }
-    const [insert = ''] = this.insertsFor(from, match.to)
+    const [insert = ''] = this.#insertsFor(from, match.to)
     if (!model.edit({ changes: [{ ...match, insert: model.text.create(insert) }] })) return false
     // An empty match must not be found in the same place again.
-    const next = this.after(from + insert.length, match.from === match.to)
-    if (next) this.select(next)
+    const next = this.#after(from + insert.length, match.from === match.to)
+    if (next) this.#select(next)
     return true
   }
 
-  private replacement = 0
+  #replacement = 0
 
   /** Large replacements prepare in slices and publish one undoable edit. */
   replaceAll(): number | Promise<number> {
@@ -174,7 +174,7 @@ export class Search {
     const { matcher } = this
     if (options.readOnly || matcher.isEmpty) return 0
     const { text } = model
-    const job = ++this.replacement
+    const job = ++this.#replacement
     const all = new MarkBuffer()
     const inserts: string[] = []
     const changes: Change[] = []
@@ -183,7 +183,7 @@ export class Search {
       count = 0
     const step = (): number | Promise<number> => {
       if (
-        this.replacement !== job ||
+        this.#replacement !== job ||
         this.matcher !== matcher ||
         this.view.model !== model ||
         model.text !== text ||
@@ -205,8 +205,8 @@ export class Search {
         const joinsNear = count > FEW_REPLACEMENTS
         for (let index = 0; index < all.length;) {
           const from = all.from[index]!
-          while (this.current.inSelection && this.scopes[scope]!.to < from) scope++
-          const boundary = this.current.inSelection ? this.scopes[scope]!.to : text.length
+          while (this.#current.inSelection && this.#scopes[scope]!.to < from) scope++
+          const boundary = this.#current.inSelection ? this.#scopes[scope]!.to : text.length
           let to = all.to[index]!
           let insert = inserts[index++]!
           while (
@@ -230,12 +230,12 @@ export class Search {
   selectAll(): boolean {
     const { model } = this.view
     const all = new MarkBuffer()
-    if (this.isComplete) this.matches.collect(0, model.text.length, all)
+    if (this.isComplete) this.#matches.collect(0, model.text.length, all)
     else
       for (let at = 0; at <= model.text.length && all.length < MOST_CARETS;)
         at = this.matcher.find(model.text, at, at + WINDOW, all)
     if (!all.length) return false
-    const { from } = this.after(rangeFrom(mainRange(model.selection)))!
+    const { from } = this.#after(rangeFrom(mainRange(model.selection)))!
     let main = 0
     const ranges = Array.from({ length: Math.min(all.length, MOST_CARETS) }, (_, index) => {
       if (all.from[index] === from) main = index
@@ -245,12 +245,12 @@ export class Search {
     return true
   }
 
-  private select({ from, to }: Match): void {
+  #select({ from, to }: Match): void {
     this.view.model.select({ ranges: [{ anchor: from, head: to }], main: 0 })
     this.view.reveal()
   }
 
-  private insertsFor(from: number, to: number): string[] {
+  #insertsFor(from: number, to: number): string[] {
     const inserts: string[] = []
     found.clear()
     this.matcher.find(this.view.model.text, from, Math.max(to, from + 1), found, inserts)
@@ -258,15 +258,15 @@ export class Search {
   }
 
   /** The first match that starts at a position or behind it, or else the first of all. */
-  private after(position: number, skipsEmpty = false): Match | null {
+  #after(position: number, skipsEmpty = false): Match | null {
     const { text } = this.view.model
     for (const start of position ? [position, 0] : [0]) {
       let at = start
-      for (let match = this.matches.nearest(at, 1); match; match = this.matches.nearest(at, 1)) {
+      for (let match = this.#matches.nearest(at, 1); match; match = this.#matches.nearest(at, 1)) {
         if (match.to > match.from || !skipsEmpty || match.from !== position) return match
         at = match.from + 1
       }
-      for (at = Math.max(at, this.knownTo); at <= text.length;) {
+      for (at = Math.max(at, this.#knownTo); at <= text.length;) {
         found.clear()
         at = this.matcher.find(text, at, at + WINDOW, found)
         if (found.length) return { from: found.from[0]!, to: found.to[0]! }
@@ -275,69 +275,69 @@ export class Search {
     return null
   }
 
-  private before(position: number): Match | null {
+  #before(position: number): Match | null {
     const { text } = this.view.model
     for (const start of position <= text.length ? [position, text.length + 1] : [position]) {
-      for (let at = start; at > this.knownTo; at -= WINDOW) {
+      for (let at = start; at > this.#knownTo; at -= WINDOW) {
         found.clear()
-        this.matcher.find(text, Math.max(this.knownTo, at - WINDOW), at, found)
+        this.matcher.find(text, Math.max(this.#knownTo, at - WINDOW), at, found)
         const last = found.length - 1
         if (last >= 0) return { from: found.from[last]!, to: found.to[last]! }
       }
-      const match = this.matches.nearest(start, -1)
+      const match = this.#matches.nearest(start, -1)
       if (match) return match
     }
     return null
   }
 
-  private restart(): void {
-    clearTimeout(this.timer)
-    this.timer = undefined
-    this.knownTo = 0
+  #restart(): void {
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    this.#knownTo = 0
     this.pending.clear()
-    this.scannedTo = 0
-    if (this.matcher.isEmpty) this.knownTo = Infinity
-    else this.scan()
-    this.near.refresh()
-    this.changed()
+    this.#scannedTo = 0
+    if (this.matcher.isEmpty) this.#knownTo = Infinity
+    else this.#scan()
+    this.#near.refresh()
+    this.#changed()
   }
-  private scannedTo = 0
+  #scannedTo = 0
 
   /** Searches for a few milliseconds. The rest follows when the page had its turn. */
-  private readonly scan = (): void => {
-    const isFirst = !this.scannedTo
-    this.timer = undefined
+  readonly #scan = (): void => {
+    const isFirst = !this.#scannedTo
+    this.#timer = undefined
     const { text } = this.view.model
     const { pending } = this
     // Leave the first frame to visible matches on large documents.
     const opening = isFirst && text.length > WINDOW * 4
     const end = opening ? 0 : performance.now() + SLICE_MS
-    do this.scannedTo = this.matcher.find(text, this.scannedTo, this.scannedTo + WINDOW, pending)
+    do this.#scannedTo = this.matcher.find(text, this.#scannedTo, this.#scannedTo + WINDOW, pending)
     while (
-      this.scannedTo <= text.length &&
+      this.#scannedTo <= text.length &&
       pending.length < MOST_MATCHES &&
       performance.now() < end
     )
-    if (this.scannedTo <= text.length && pending.length < MOST_MATCHES)
+    if (this.#scannedTo <= text.length && pending.length < MOST_MATCHES)
       // A zero-delay task can run before the browser paints the first matches.
-      this.timer = setTimeout(this.scan, opening ? 16 : 0)
+      this.#timer = setTimeout(this.#scan, opening ? 16 : 0)
     else {
-      this.knownTo = this.scannedTo > text.length ? Infinity : this.scannedTo
+      this.#knownTo = this.#scannedTo > text.length ? Infinity : this.#scannedTo
       const { length } = pending
       pending.value.fill(MATCH, 0, length)
-      this.matches.set(
+      this.#matches.set(
         pending.from.subarray(0, length),
         pending.to.subarray(0, length),
         pending.value.subarray(0, length)
       )
       // Many matches would otherwise stay in memory twice.
       this.pending = new MarkBuffer()
-      this.near.refresh()
+      this.#near.refresh()
     }
-    if (!isFirst) this.changed()
+    if (!isFirst) this.#changed()
   }
 
-  private changed(): void {
+  #changed(): void {
     const { selected } = this
     if (this.index) {
       const range = mainRange(this.view.model.selection)
@@ -349,8 +349,8 @@ export class Search {
     this.onChange?.()
   }
 
-  private updated({ before, after, changes }: Update): void {
-    if (changes.length && this.scopes.length) {
+  #updated({ before, after, changes }: Update): void {
+    if (changes.length && this.#scopes.length) {
       // Both lists are sorted. Map the endpoints in a single pass, even on replace-all.
       let i = 0,
         shift = 0
@@ -366,26 +366,26 @@ export class Search {
         }
         return point + shift
       }
-      for (const scope of this.scopes) {
+      for (const scope of this.#scopes) {
         scope.from = map(scope.from, false)
         scope.to = map(scope.to, true)
       }
     }
     if (this.matcher.isEmpty) return
     if (!changes.length) {
-      if (before === after) this.changed()
+      if (before === after) this.#changed()
       return
     }
-    if (!this.knownTo) {
+    if (!this.#knownTo) {
       // The search is still going through a text that is no longer current.
-      clearTimeout(this.timer)
-      this.timer = setTimeout(() => this.restart(), RESTART_MS)
-      return this.near.refresh()
+      clearTimeout(this.#timer)
+      this.#timer = setTimeout(() => this.#restart(), RESTART_MS)
+      return this.#near.refresh()
     }
-    if (this.knownTo !== Infinity) this.knownTo = mapPosition(this.knownTo, changes, 1)
+    if (this.#knownTo !== Infinity) this.#knownTo = mapPosition(this.#knownTo, changes, 1)
     let size = 0
     for (const { insert } of changes) size += insert.length
-    if (size > LARGEST_EDIT || changes.length > FEW_REPLACEMENTS) return this.restart()
+    if (size > LARGEST_EDIT || changes.length > FEW_REPLACEMENTS) return this.#restart()
     const reach = this.matcher.spansLines ? LOOK_AHEAD : 0
     let shift = 0
     let searchedTo = 0
@@ -395,15 +395,15 @@ export class Search {
       shift += insert.length - (to - from)
       const first = Math.max(searchedTo, after.lineStart(after.lineAt(Math.max(0, start - reach))))
       const last = after.lineEnd(after.lineAt(Math.min(after.length, end + reach))) + 1
-      searchedTo = Math.min(last, this.knownTo)
+      searchedTo = Math.min(last, this.#knownTo)
       if (first >= searchedTo) continue
       found.clear()
       this.matcher.find(after, first, searchedTo, found)
       found.value.fill(MATCH, 0, found.length)
-      this.matches.replace(first, searchedTo, found)
+      this.#matches.replace(first, searchedTo, found)
     }
-    if (this.knownTo !== Infinity) this.near.refresh()
-    this.changed()
+    if (this.#knownTo !== Infinity) this.#near.refresh()
+    this.#changed()
   }
 }
 

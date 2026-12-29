@@ -84,25 +84,25 @@ export class MarkSet {
     return this.total
   }
 
-  private changed(): void {
+  #changed(): void {
     this.version++
     for (let index = 0; index < this.listeners.length; index++) this.listeners[index]!()
   }
 
   /** Replaces all marks. They have to be sorted by their start. */
   set(from: ArrayLike<number>, to: ArrayLike<number>, value: ArrayLike<number>): void {
-    this.fill(from, to, value, from.length, CHUNK)
+    this.#fill(from, to, value, from.length, CHUNK)
   }
 
   /** Leaves room in each chunk, if marks are about to be added here and there. */
-  private fill(
+  #fill(
     from: ArrayLike<number>,
     to: ArrayLike<number>,
     value: ArrayLike<number>,
     length: number,
     perChunk: number
   ): void {
-    this.changed()
+    this.#changed()
     this.total = length
     this.chunks = Math.ceil(length / perChunk)
     this.shiftedFrom = this.chunks
@@ -118,11 +118,11 @@ export class MarkSet {
     }
     for (let chunk = 0; chunk < this.chunks; chunk++) {
       const first = chunk * perChunk
-      this.write(chunk, from, to, value, first, Math.min(length, first + perChunk))
+      this.#write(chunk, from, to, value, first, Math.min(length, first + perChunk))
     }
   }
 
-  private write(
+  #write(
     chunk: number,
     from: ArrayLike<number>,
     to: ArrayLike<number>,
@@ -148,7 +148,7 @@ export class MarkSet {
 
   clear(): void {
     if (!this.total) return
-    this.changed()
+    this.#changed()
     this.total = this.chunks = 0
   }
 
@@ -158,17 +158,17 @@ export class MarkSet {
    * written again.
    */
   replace(from: number, to: number, marks: MarkBuffer): void {
-    if (!this.chunks) return this.fill(marks.from, marks.to, marks.value, marks.length, ROOMY)
+    if (!this.chunks) return this.#fill(marks.from, marks.to, marks.value, marks.length, ROOMY)
     const first = Math.max(0, this.chunkFrom(from) - 1)
     const end = Math.max(first + 1, this.chunkFrom(to))
-    this.merge(first, end, from, to, marks)
+    this.#merge(first, end, from, to, marks)
     const { length } = merged
     if (length > (end - first) * CHUNK) {
-      this.merge(0, this.chunks, from, to, marks)
-      return this.fill(merged.from, merged.to, merged.value, merged.length, ROOMY)
+      this.#merge(0, this.chunks, from, to, marks)
+      return this.#fill(merged.from, merged.to, merged.value, merged.length, ROOMY)
     }
-    this.changed()
-    this.moveShift(end)
+    this.#changed()
+    this.#moveShift(end)
     const size = this.chunks * CHUNK * FIELDS
     if (this.marks.length < size) {
       const larger = new Int32Array(size)
@@ -179,7 +179,7 @@ export class MarkSet {
     for (let chunk = first, index = 0; chunk < end; chunk++) {
       const next = Math.min(length, index + perChunk)
       this.total += next - index - this.counts[chunk]!
-      if (next > index) this.write(chunk, merged.from, merged.to, merged.value, index, next)
+      if (next > index) this.#write(chunk, merged.from, merged.to, merged.value, index, next)
       else {
         this.counts[chunk] = this.reach[chunk] = 0
         // An empty chunk still has to be in order.
@@ -190,7 +190,7 @@ export class MarkSet {
   }
 
   /** Collects the marks of some chunks, with those in part of the text replaced by others. */
-  private merge(first: number, end: number, from: number, to: number, marks: MarkBuffer): void {
+  #merge(first: number, end: number, from: number, to: number, marks: MarkBuffer): void {
     merged.clear()
     let isInserted = false
     const insert = () => {
@@ -216,7 +216,7 @@ export class MarkSet {
     if (!this.total || !changes.length) return
     const { base, reach } = this
     let chunk = this.chunkFrom(changes[0]!.from - this.longestReach)
-    this.moveShift(chunk)
+    this.#moveShift(chunk)
     let shift = 0
     let next = 0
     for (; chunk < this.chunks; chunk++) {
@@ -229,7 +229,7 @@ export class MarkSet {
       if (next === changes.length) break
       base[chunk] = start
       this.shiftedFrom = chunk + 1
-      if (changes[next]!.from <= start + reach[chunk]!) this.rewrite(chunk, changes, next, shift)
+      if (changes[next]!.from <= start + reach[chunk]!) this.#rewrite(chunk, changes, next, shift)
       else base[chunk] = start + shift
     }
     this.shift += shift
@@ -286,14 +286,14 @@ export class MarkSet {
     return low
   }
 
-  private moveShift(to: number): void {
+  #moveShift(to: number): void {
     const { base, shift, shiftedFrom } = this
     for (let chunk = shiftedFrom; chunk < to; chunk++) base[chunk]! += shift
     for (let chunk = to; chunk < shiftedFrom; chunk++) base[chunk]! -= shift
     this.shiftedFrom = to
   }
 
-  private rewrite(chunk: number, changes: Changes, first: number, shift: number): void {
+  #rewrite(chunk: number, changes: Changes, first: number, shift: number): void {
     const { marks, base } = this
     const oldBase = base[chunk]!
     // Only the changes that reach the chunk matter, but there may be many.

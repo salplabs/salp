@@ -27,32 +27,32 @@ export interface LineChange {
 export class LineChanges {
   private hunks = new Hunks()
   private spare = new Hunks()
-  private currentBase: Text | null = null
-  private pause = 0
-  private readonly unsubscribe: () => void
-  private readonly listeners = new Set<() => void>()
+  #currentBase: Text | null = null
+  #pause = 0
+  readonly #unsubscribe: () => void
+  readonly #listeners = new Set<() => void>()
 
   constructor(private readonly document: EditorDocument) {
-    this.unsubscribe = document.subscribe(update => this.updated(update))
+    this.#unsubscribe = document.subscribe(update => this.#updated(update))
   }
 
   /** The version to compare with, or null. */
   get base(): Text | null {
-    return this.currentBase
+    return this.#currentBase
   }
 
   set base(base: Text | null) {
-    this.currentBase = base
+    this.#currentBase = base
     this.hunks.clear()
     const { text } = this.document
     if (base && base !== text) compareLines(base, 0, base.lines, text, 0, text.lines, this.hunks)
-    this.notify()
+    this.#notify()
   }
 
   /** Calls a listener after every edit, and whenever the lines were compared again. */
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 
   /** Only line boundaries, independent of edits within a changed line. */
@@ -60,9 +60,9 @@ export class LineChanges {
   get positions() {
     return this.hunks.data
   }
-  private notify(moved = true): void {
+  #notify(moved = true): void {
     if (moved) this.geometry++
-    for (const listener of this.listeners) listener()
+    for (const listener of this.#listeners) listener()
   }
 
   get length(): number {
@@ -98,31 +98,31 @@ export class LineChanges {
   /** Index of the change that a line belongs to, or -1. */
   indexAt(line: number): number {
     const index = this.indexFrom(line)
-    if (index === this.length) return this.isAtEnd(index - 1, line) ? index - 1 : -1
-    return this.hunks.data[index * FIELDS + 2]! <= line || this.isAtEnd(index, line) ? index : -1
+    if (index === this.length) return this.#isAtEnd(index - 1, line) ? index - 1 : -1
+    return this.hunks.data[index * FIELDS + 2]! <= line || this.#isAtEnd(index, line) ? index : -1
   }
 
   /** Lines that were deleted at the very end belong to the last one that is left. */
-  private isAtEnd(index: number, line: number): boolean {
+  #isAtEnd(index: number, line: number): boolean {
     const { lines } = this.document.text
     return index >= 0 && line === lines - 1 && this.hunks.data[index * FIELDS + 2] === lines
   }
 
   /** The edit that takes a change back. */
   revert(index: number): Change | null {
-    const base = this.currentBase
+    const base = this.#currentBase
     if (!base || index < 0 || index >= this.length) return null
     const { oldFrom, oldTo, from, to } = this.at(index)
     return changeOf(this.document.text, base, Int32Array.of(from, to, oldFrom, oldTo), 0)
   }
 
   dispose(): void {
-    clearTimeout(this.pause)
-    this.unsubscribe()
+    clearTimeout(this.#pause)
+    this.#unsubscribe()
   }
 
-  private updated({ before, after, changes }: Update): void {
-    const base = this.currentBase
+  #updated({ before, after, changes }: Update): void {
+    const base = this.#currentBase
     if (!base || !changes.length) return
     const { hunks: old, spare: next } = this
     const { data } = old
@@ -176,15 +176,15 @@ export class LineChanges {
     this.hunks = next
     this.spare = old
     if (isLarge) {
-      clearTimeout(this.pause)
-      this.pause = window.setTimeout(() => this.refine(), PAUSE_MS)
+      clearTimeout(this.#pause)
+      this.#pause = window.setTimeout(() => this.#refine(), PAUSE_MS)
     }
-    this.notify(moved)
+    this.#notify(moved)
   }
 
   /** Compares the lines of large changes, which edits only extend. */
-  private refine(): void {
-    const base = this.currentBase
+  #refine(): void {
+    const base = this.#currentBase
     if (!base) return
     const { hunks: old, spare: next } = this
     const { text } = this.document
@@ -197,6 +197,6 @@ export class LineChanges {
     }
     this.hunks = next
     this.spare = old
-    this.notify()
+    this.#notify()
   }
 }

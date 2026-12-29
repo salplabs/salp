@@ -69,7 +69,7 @@ export class GlyphAtlas {
     private readonly scale: number,
     private readonly smoothing: string
   ) {
-    this.texture = this.createTexture(HEIGHT)
+    this.texture = this.#createTexture(HEIGHT)
     this.context = createContext(height)
     this.readFont()
   }
@@ -97,7 +97,7 @@ export class GlyphAtlas {
     this.baseline = Math.round((height - ascent - descent) / 2 + ascent)
   }
 
-  private createTexture(height: number): GPUTexture {
+  #createTexture(height: number): GPUTexture {
     const { TEXTURE_BINDING, COPY_DST, COPY_SRC } = GPUTextureUsage
     return this.device.createTexture({
       size: [WIDTH, height],
@@ -107,9 +107,9 @@ export class GlyphAtlas {
   }
 
   /** Continues in a larger texture, where all glyphs keep their places. */
-  private enlarge(): void {
+  #enlarge(): void {
     const { device, texture } = this
-    this.texture = this.createTexture(texture.height * 2)
+    this.texture = this.#createTexture(texture.height * 2)
     const encoder = device.createCommandEncoder()
     encoder.copyTextureToTexture({ texture }, { texture: this.texture }, [WIDTH, texture.height])
     device.queue.submit([encoder.finish()])
@@ -172,7 +172,7 @@ export class GlyphAtlas {
       (this.nextLine + 1) * height > this.texture.height &&
       this.texture.height < LARGEST_HEIGHT
     )
-      this.enlarge()
+      this.#enlarge()
     if (this.nextLine >= MOST_LINES || (this.nextLine + 1) * height > this.texture.height) {
       this.overflowed = true
       return NO_GLYPH

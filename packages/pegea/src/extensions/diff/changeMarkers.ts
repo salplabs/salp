@@ -50,8 +50,8 @@ export class ChangeMarkers {
   ) {
     installDiffStyle()
     gitChanges.set(view, changes)
-    this.stripes = new VisibleMarks(view, (from, to, found) => this.collect(from, to, found))
-    const onKey = (event: KeyboardEvent) => this.handleKey(event)
+    this.stripes = new VisibleMarks(view, (from, to, found) => this.#collect(from, to, found))
+    const onKey = (event: KeyboardEvent) => this.#handleKey(event)
     view.keyHandlers.push(onKey)
     const onClick = (line: number, part: string) => {
       const index = part === 'stripe' ? changes.indexAt(line) : -1
@@ -61,12 +61,12 @@ export class ChangeMarkers {
     view.gutterHandlers.push(onClick)
     this.cleanups = [
       view.showMarks(this.insertedMarks),
-      changes.subscribe(() => this.update()),
+      changes.subscribe(() => this.#update()),
       () => view.keyHandlers.splice(view.keyHandlers.indexOf(onKey), 1),
       () => view.gutterHandlers.splice(view.gutterHandlers.indexOf(onClick), 1),
       () => this.stripes.dispose()
     ]
-    this.update()
+    this.#update()
   }
 
   dispose(): void {
@@ -91,7 +91,7 @@ export class ChangeMarkers {
     this.card?.remove()
     this.card = undefined
     if (index >= 0) this.card = new ChangeCard(this.view, this, this.changes.at(index))
-    this.update()
+    this.#update()
   }
 
   /** Goes to another change, from the one that is shown or else from the caret. */
@@ -130,7 +130,7 @@ export class ChangeMarkers {
     return !!change && model.edit({ changes: [change] })
   }
 
-  private handleKey(event: KeyboardEvent): boolean {
+  #handleKey(event: KeyboardEvent): boolean {
     if (event.key === 'F5' && event.altKey && !event.ctrlKey && !event.metaKey)
       return this.go(event.shiftKey ? -1 : 1)
     if (event.key !== 'Escape' || !this.card) return false
@@ -138,7 +138,7 @@ export class ChangeMarkers {
     return true
   }
 
-  private update(): void {
+  #update(): void {
     this.view.requestRender()
     this.stripes.refresh()
     const { inserted, insertedMarks, card } = this
@@ -151,7 +151,7 @@ export class ChangeMarkers {
     insertedMarks.replace(0, Infinity, inserted)
   }
 
-  private collect(from: number, to: number, found: MarkBuffer): void {
+  #collect(from: number, to: number, found: MarkBuffer): void {
     const { changes } = this
     const { text } = this.view.model
     const last = text.lineAt(to)
@@ -187,7 +187,7 @@ class ChangeCard {
     this.header.className = 'salp-code-change-header'
     card.append(this.header, this.body)
     this.element.append(card)
-    this.place(change)
+    this.#place(change)
   }
 
   get line(): number {
@@ -205,8 +205,8 @@ class ChangeCard {
     const { text, language } = this.view.model
     const base = changes.base!
     if (this.isAtEnd !== from >= text.lines || (!this.isAtEnd && from !== this.line))
-      this.place(change)
-    this.describe(change, index)
+      this.#place(change)
+    this.#describe(change, index)
     const { removed } = this
     if (oldFrom === oldTo) {
       if (removed) this.body.replaceChildren()
@@ -231,14 +231,14 @@ class ChangeCard {
       inserted.push(start + words.added[at]!, start + words.added[at + 1]!, INSERTED_TEXT)
   }
 
-  private place({ from }: LineChange): void {
+  #place({ from }: LineChange): void {
     const { lines } = this.view.model.text
     this.block?.remove()
     this.isAtEnd = from >= lines
     this.block = this.view.addBlock(Math.min(from, lines - 1), !this.isAtEnd, this.element)
   }
 
-  private describe({ kind, oldFrom, oldTo, from, to }: LineChange, index: number): void {
+  #describe({ kind, oldFrom, oldTo, from, to }: LineChange, index: number): void {
     const { markers, header, view } = this
     const { length } = markers.changes
     const isReadOnly = !!view.options.readOnly

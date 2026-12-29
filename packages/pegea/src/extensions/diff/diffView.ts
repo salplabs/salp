@@ -36,19 +36,19 @@ const found = new MarkBuffer()
 export class DiffView {
   readonly view: EditorView
   split?: Split
-  private timer = 0
-  private readonly untrack: () => void
-  private readonly shared: boolean
+  #timer = 0
+  readonly #untrack: () => void
+  readonly #shared: boolean
   private readonly changes: LineChanges
-  private readonly plus: VisibleMarks
+  readonly #plus: VisibleMarks
   private readonly lines = new MarkBuffer()
   private readonly parts = new MarkBuffer()
   private readonly marks = new MarkSet()
   private readonly words = new MarkSet()
-  private blocks: BlockHandle[] = []
-  private comment: BlockHandle | undefined
+  #blocks: BlockHandle[] = []
+  #comment: BlockHandle | undefined
   /** Where the user opened unchanged lines, which stay open when the text changes. */
-  private readonly opened = new MarkSet()
+  readonly #opened = new MarkSet()
 
   constructor(
     parent: HTMLElement,
@@ -58,7 +58,7 @@ export class DiffView {
   ) {
     installDiffStyle()
     const document = typeof next === 'string' ? new EditorDocument(next, options.language) : next
-    this.shared = typeof next !== 'string'
+    this.#shared = typeof next !== 'string'
     this.view = new EditorView(parent, new EditorModel(document), {
       wraps: true,
       folding: false,
@@ -66,11 +66,11 @@ export class DiffView {
       indentGuides: false,
       label: 'Text comparison',
       ...options,
-      readOnly: !this.shared || !!options.readOnly
+      readOnly: !this.#shared || !!options.readOnly
     })
     this.changes = new LineChanges(document)
     this.changes.base = Text.of(baseline, options.language)
-    this.plus = new VisibleMarks(this.view, (from, to, buffer) => {
+    this.#plus = new VisibleMarks(this.view, (from, to, buffer) => {
       const { text } = document
       const first = text.lineAt(from),
         last = text.lineAt(to)
@@ -85,17 +85,17 @@ export class DiffView {
     })
     this.view.showMarks(this.marks)
     this.view.showMarks(this.words)
-    this.untrack = document.track(this.opened)
-    if (this.shared)
+    this.#untrack = document.track(this.#opened)
+    if (this.#shared)
       this.changes.subscribe(() => {
-        clearTimeout(this.timer)
-        this.timer = window.setTimeout(() => this.show(), 160)
+        clearTimeout(this.#timer)
+        this.#timer = window.setTimeout(() => this.#show(), 160)
       })
     if (options.onComment) {
       this.view.gutterHint = HINT
-      this.view.gutterHandlers.push(line => this.openComment(line))
+      this.view.gutterHandlers.push(line => this.#openComment(line))
     }
-    this.show()
+    this.#show()
   }
 
   get old() {
@@ -106,7 +106,7 @@ export class DiffView {
     if (!!this.split === enabled) return
     this.split?.dispose()
     this.split = enabled ? new Split(this.view, this.changes.base!) : undefined
-    this.show()
+    this.#show()
   }
 
   /** Changes both texts, without losing the selection and what is on the screen. */
@@ -114,7 +114,7 @@ export class DiffView {
     const { document } = this.view.model
     const { text } = document
     const isSameOld = old === this.old
-    const changes = this.shared ? [] : changesBetween(text, Text.of(next))
+    const changes = this.#shared ? [] : changesBetween(text, Text.of(next))
     if (isSameOld && !changes.length) return
     if (changes.length) document.edit({ changes, history: false })
     if (!isSameOld) {
@@ -125,21 +125,21 @@ export class DiffView {
       this.split.dispose()
       this.split = new Split(this.view, this.changes.base!)
     }
-    this.show()
+    this.#show()
   }
 
   dispose(): void {
-    clearTimeout(this.timer)
-    this.untrack()
-    this.plus.dispose()
+    clearTimeout(this.#timer)
+    this.#untrack()
+    this.#plus.dispose()
     this.split?.dispose()
     this.view.model.dispose()
     this.changes.dispose()
     this.view.dispose()
   }
 
-  private show(): void {
-    clearTimeout(this.timer)
+  #show(): void {
+    clearTimeout(this.#timer)
     const { view, changes, marks, words, split } = this
     split?.reset()
     const { text, language } = view.model
@@ -149,10 +149,10 @@ export class DiffView {
     parts.clear()
     const blocks: BlockContent[] = []
     view.unfoldAll()
-    view.removeBlocks(this.blocks)
+    view.removeBlocks(this.#blocks)
     const isOpened = (from: number, to: number) => {
       found.clear()
-      this.opened.collect(text.lineStart(from), text.lineEnd(to - 1), found)
+      this.#opened.collect(text.lineStart(from), text.lineEnd(to - 1), found)
       return found.length > 0
     }
     let unchangedFrom = 0,
@@ -162,7 +162,7 @@ export class DiffView {
       const first = unchangedFrom && unchangedFrom + MARGIN
       const last = change ? change.from - MARGIN : text.lines
       if (changes.length && last - first >= FEWEST_HIDDEN && !isOpened(first, last)) {
-        const block = this.hide(first, last)
+        const block = this.#hide(first, last)
         blocks.push(block)
         split?.hide(block.line + offset, last - block.line - 1, block)
       }
@@ -216,16 +216,16 @@ export class DiffView {
         })
       }
     }
-    this.plus.refresh()
+    this.#plus.refresh()
     marks.replace(0, Infinity, lines)
     words.replace(0, Infinity, parts)
     split?.finish()
-    this.blocks = view.addBlocks(blocks)
+    this.#blocks = view.addBlocks(blocks)
     view.requestRender()
   }
 
   /** Hides lines behind a button. The one above it stays, because it has to belong to one. */
-  private hide(first: number, last: number): BlockContent {
+  #hide(first: number, last: number): BlockContent {
     const { view } = this
     const line = Math.max(0, first - 1)
     const hidden = last - line - 1
@@ -243,17 +243,17 @@ export class DiffView {
           const at = view.model.text.lineStart(line + 1)
           found.clear()
           found.push(at, at, 0)
-          this.opened.replace(at, at + 1, found)
-          this.show()
+          this.#opened.replace(at, at + 1, found)
+          this.#show()
         })
         return button
       }
     }
   }
 
-  private openComment(line: number): boolean {
+  #openComment(line: number): boolean {
     const { view } = this
-    this.comment?.remove()
+    this.#comment?.remove()
     const form = document.createElement('div')
     form.className = 'salp-code-comment-form'
     const field = document.createElement('textarea')
@@ -261,8 +261,8 @@ export class DiffView {
     field.placeholder = `Comment on line ${line + 1} · Enter adds it to the thread`
     field.setAttribute('aria-label', `Comment on line ${line + 1}`)
     const close = () => {
-      this.comment?.remove()
-      this.comment = undefined
+      this.#comment?.remove()
+      this.#comment = undefined
       view.focus()
     }
     field.addEventListener('keydown', event => {
@@ -274,12 +274,12 @@ export class DiffView {
       } else if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
         const text = field.value.trim()
-        if (text) this.options.onComment?.(this.comment!.line + 1, text)
+        if (text) this.options.onComment?.(this.#comment!.line + 1, text)
         close()
       }
     })
     form.append(field)
-    this.comment = view.addBlock(line, false, form)
+    this.#comment = view.addBlock(line, false, form)
     view.flush()
     field.focus({ preventScroll: true })
     return true
