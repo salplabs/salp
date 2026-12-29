@@ -52,9 +52,19 @@ export function mapPosition(
   changes: readonly ChangeRange[],
   side: -1 | 1
 ): number {
-  let shift = 0
+  return mapPositionFrom(position, changes, side, 0, 0)
+}
+
+/** Map from the first change still in range, with earlier changes already counted. */
+export function mapPositionFrom(
+  position: number,
+  changes: readonly ChangeRange[],
+  side: -1 | 1,
+  index: number,
+  shift: number
+): number {
   // Runs for every mark near an edit, too rarely for an iterator to be optimized away.
-  for (let index = 0; index < changes.length; index++) {
+  for (; index < changes.length; index++) {
     const { from, to, insert } = changes[index]!
     if (from > position || (from === position && to > from)) break
     if (to > position || (to === position && side < 0))
