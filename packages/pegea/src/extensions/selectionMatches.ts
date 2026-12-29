@@ -47,10 +47,10 @@ export class SelectionMatches {
     if (!wanted) return
     const { text, selection } = this.view.model
     const selected = rangeFrom(mainRange(selection))
-    let at = findText(text, wanted, from, to)
-    for (; at >= 0; at = findText(text, wanted, at + wanted.length, to))
-      if (at !== selected && at + wanted.length <= text.length)
-        found.push(at, at + wanted.length, SAME)
+    findText(text, wanted, from, to, (anchor, head) => {
+      if (anchor !== selected) found.push(anchor, head, SAME)
+      return false
+    })
   }
 }
 
