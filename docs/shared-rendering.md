@@ -59,7 +59,7 @@ Timing varied widely with machine state. The interleaved CPU p95 ranged from 1.1
 
 The two specialized cases use properties of the fixture. The four tints follow identical trajectories, so the layered case draws the same 12,500 sorted positions four times. The control texture is uniformly white, so the flat case draws four independent populations using their tint alone. Neither shortcut applies to arbitrary textured effects with independent motion.
 
-All analytic runs met the 2 ms CPU and 100 KB upload targets. **The 4 ms GPU and 4 KB allocation goals remain open.** The first case in each process pays larger JIT costs. Four successive 240-frame flat traces in one process sampled 11,621, 4,205, 4,956 and 5,642 bytes per frame. The trace still includes number boxing during bone animation, camera and geometry math, the benchmark driver and GPU API instrumentation. Browser heap counters exclude GPU allocations. The three-editor test observed zero submissions on an idle frame. This 60 Hz setup cannot establish 120 Hz presentation.
+All analytic runs met the 2 ms CPU and 100 KB upload targets. The second pass still exceeded the 4 ms GPU and 4 KB allocation targets. The first case in each process pays larger JIT costs. Four successive 240-frame flat traces in one process sampled 11,621, 4,205, 4,956 and 5,642 bytes per frame. The trace still includes number boxing during bone animation, camera and geometry math, the benchmark driver and GPU API instrumentation. Browser heap counters exclude GPU allocations. The three-editor test observed zero submissions on an idle frame. This 60 Hz setup cannot establish 120 Hz presentation.
 
 Pyrosome and scene together measured 44,044 bytes gzip, up 38 bytes from the first resident pass. All existing distribution budgets passed. The optional gallery module is 1.02 kB gzip in the web build. The separate analytic particle entry measured 4,058 bytes gzip with the shared GPU package external. It stays out of the default IDE build.
 
@@ -75,6 +75,31 @@ For textured effects the compute pass evaluates positions, conservatively clips 
 
 The diagnostic reads back exact sort order and indirect counts for ties, partial visibility, an empty effect and a sparse edit after the original camera closes. The animated comparison tests all RGBA channels against the compact CPU path. Across 120 consecutive frames per variant, at most 112 of 921,600 pixels changed for sorted and layered draws (0.0122%) and 82 for flat draws (0.0089%). The largest frame mean absolute difference was 0.00239 on the 0–255 channel scale, rounded up. Single-precision motion and ordering can differ from CPU arithmetic. The diagnostic rejects more than 0.1% changed pixels or a frame mean above 0.05. It does not measure perceived flicker.
 
+### Third pass on terrain, sorting and live edits
+
+WebGPU now uses the same strip checks as WebGL. Each group of 16 adjacent opaque faces must have the same section, dimensions, material and constant corner lighting. A sparse edit invalidates the affected prefix. The draw uses the original records there and only the four outer vertices of each verified group after it. This keeps both pieces in one draw. Irregular terrain, crossed faces, cutouts and translucent draws keep their original geometry. A released single-row page can supply one 32 KiB buffer and binding to its replacement if the upload overwrites it completely.
+
+A workgroup uses 128 threads for 256 particle keys and increments the indirect count once per nonempty block. Each merge thread locates the start of eight successive outputs by binary search and merges those eight locally. Tests read back the ordered slots and indirect counts across different effect sizes including 0, 128, 129, 256, 257 and 4,097, a fully clipped population, ties and a sparse edit.
+
+A single-box edit skips duplicate tracking. A batch uses one bit per element and clears only touched words. For a 50,000-element model the tracking array shrank from 200,000 bytes to 6,252 bytes for batches, and zero for single edits. The live bounds vectors update in place. Hinge rotations write their quaternion directly into the joint columns.
+
+Six fresh Chromium processes repeated the two orders from the second pass. The scene, 4× MSAA, 12 warm-up frames, 60 measured frames, 135 draws and single submission stayed fixed. These numbers include the new terrain path in **every** column.
+
+| Measurement                        | CPU interleaved | CPU compact | GPU sorted | GPU layered | GPU flat |
+| ---------------------------------- | --------------: | ----------: | ---------: | ----------: | -------: |
+| CPU p95                            |        1.173 ms |    1.418 ms |   0.335 ms |    0.368 ms | 0.308 ms |
+| GPU pass p95                       |        3.408 ms |    3.441 ms |   3.539 ms |    3.539 ms | 3.277 ms |
+| Uploaded bytes per frame           |         682,900 |     682,900 |     82,500 |      82,500 |   82,500 |
+| Sampled allocation bytes per frame |          16,876 |      12,300 |     10,524 |      11,751 |   15,098 |
+
+Terrain took 1.05–1.11 ms p95 in this fixture. Independent sorting and shared layers each cost a median 0.131 ms more GPU time than the interleaved control in paired comparisons. Flat sprites saved 0.131 ms. All six pairs agreed on the direction for each path. The default still uses CPU ordering. Use the independent GPU path only when CPU or upload time is the constraint. Less regular worlds may have very few mergeable strips.
+
+The short traces still exceed 4 KB per frame. A separate allocation check runs 480 frames in a fresh browser without wrapping GPU APIs. The camera moves through the same terrain and stays inside its bounds. A heap profile checkpoint near frame 120 separates initial work from the remaining 360 frames. Sampling includes the workload driver and browser allocations. The checkpoint is asynchronous and the split is approximate. This check uses a 4,096-byte sampling interval. The short trace uses 8,192 bytes and intercepts GPU calls, so the two tests cannot isolate the cost of startup.
+
+Across three fresh runs per path, the first 120 frames averaged 13,388 bytes per frame for independent sorting and 13,175 for flat sprites. The remaining 360 averaged 3,371 and 3,461 respectively. The full 480 frames averaged 5,787 and 5,739. Each figure is the median of the three run averages for that segment. Sustained playback met the 4 KB target in these traces. Startup and the full runs still exceeded it.
+
+Pyrosome and scene together measured 43,908 bytes gzip across separate chunks. The standalone build leaves backend preload policy to the host. The optional analytic particle entry rose from 4,058 to 4,333 bytes gzip with the shared GPU package external. No size limits changed.
+
 ## Reproduce
 
 From `packages/pyrosome`, with Chromium and hardware WebGPU available, run the following commands.
@@ -86,8 +111,9 @@ BACKENDS=gpu CASES='combinedFlat:50000 combinedLayers:50000 combinedGpu:50000 co
 BACKENDS=gpu CASES='combinedFlat:50000 combinedGpu:50000 combinedLayers:50000' FRAMES=8 node bench/browser.mjs --stress --aa --shared --loss
 CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa
 CASES=combined:50000 FRAMES=40 node bench/browser.mjs --stress --aa --shared
+node bench/allocations.mjs
 ```
 
-The first command checks all three engines, forces WebGL context and WebGPU device loss in the hosted combined fixture, and verifies recovery, draw counts, submissions, full initial and final hashes and sampled pixel fingerprints from both outputs every frame. The next three commands compare particle paths and force resident particle recovery. For the original host timings, alternate the last two commands. Add `--readback` to both for the separate blocking diagnostic.
+The first command checks all three engines, forces WebGL context and WebGPU device loss in the hosted combined fixture, and verifies recovery, draw counts, submissions, full initial and final hashes and sampled pixel fingerprints from both outputs every frame. The next three commands compare particle paths and force resident particle recovery. For the original host timings, alternate the two 40-frame commands. Add `--readback` to both for the separate blocking diagnostic. Run the final command three times for the continuous allocation measurements.
 
 Before enabling pooled terrain by default, measure presentation on high-refresh displays and WebKit, especially with differing canvas sizes, scrolling text and active model manipulation. Keep the isolated switch available while checking whether a slow view delays input feedback in another.
