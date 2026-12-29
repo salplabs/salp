@@ -408,6 +408,28 @@ impl MolangDocument {
         Path { ast: self, range }
     }
 
+    /// Temporary names belonging to this expression, excluding quoted text.
+    /// A redirect can change the subject. Reject the entire expression in
+    /// that case so linked editing never silently edits a subset.
+    pub fn temporary_names(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        let nodes = self.nodes.as_slice();
+        let safe = !self.has_errors()
+            && !nodes
+                .iter()
+                .any(|n| matches!(n.kind, Kind::Redirect { .. }));
+        nodes.iter().filter_map(move |node| {
+            let Kind::Path(range) = node.kind else {
+                return None;
+            };
+            let path = self.path_view(range);
+            if !safe || path.len() != 2 || !matches!(path.first(), Some("temp" | "t")) {
+                return None;
+            }
+            let end = node.span.end as usize;
+            Some(end.checked_sub(path.get(1)?.len())?..end)
+        })
+    }
+
     /// Every `variable.<name>` (or `v.<name>`) of the expression's own
     /// subject it reads or writes, in source order. An assignment, `for_each`
     /// binding or postfix update writes its target. Names are lowercase, as

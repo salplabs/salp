@@ -832,6 +832,15 @@ impl Dispatcher {
             "textDocument/definition" => {
                 reply(id, params, encoding, |p| self.analysis.definition(p))
             }
+            "textDocument/selectionRange" => {
+                reply(id, params, encoding, |p| self.analysis.selection_ranges(p))
+            }
+            "textDocument/documentHighlight" => reply(id, params, encoding, |p| {
+                self.analysis.document_highlights(p)
+            }),
+            "textDocument/linkedEditingRange" => {
+                reply(id, params, encoding, |p| self.analysis.linked_ranges(p))
+            }
             "textDocument/references" => {
                 reply(id, params, encoding, |p| self.analysis.references(p))
             }

@@ -2,6 +2,7 @@
 mod completion;
 mod decorations;
 mod editor;
+mod local;
 mod file_renames;
 mod hover;
 pub(crate) mod navigation;
