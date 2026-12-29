@@ -128,9 +128,14 @@ export async function createBillboardSurface(
     const transform = writable(device, 64)
     const bindings = bind(device, layout, { buffer: transform }, texture.createView(), sampler)
     return {
-      draw(matrix: Float32Array<ArrayBuffer>, stream: Float32Array<ArrayBuffer>, count: number) {
+      draw(
+        matrix: Float32Array<ArrayBuffer>,
+        stream: Float32Array<ArrayBuffer>,
+        count: number,
+        centersOnly = false
+      ) {
         if (!count) return
-        const compact = packed.pack(stream, count)
+        const compact = packed.pack(stream, count, centersOnly)
         const stride = spriteLayouts[packed.layout]![0],
           prefix = 17 - stride
         const length = count * stride + prefix
@@ -144,7 +149,7 @@ export async function createBillboardSurface(
         pass.setPipeline(pipelines[mode]![packed.layout]!)
         pass.setBindGroup(0, bindings)
         pass.setVertexBuffer(0, vertices, prefix * 4)
-        if (compact) pass.setVertexBuffer(1, vertices, 0, prefix * 4)
+        if (prefix) pass.setVertexBuffer(1, vertices, 0, prefix * 4)
         pass.draw(4, count)
       },
       dispose() {

@@ -4293,6 +4293,44 @@ describe('ParticleRuntime', () => {
     runtime.dispose()
   })
 
+  it('streams uniform bursts directly until an inspector takes the interleaved array', async () => {
+    const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const runtime = new ParticleRuntime({
+      assets: { resolveTexture: () => texture },
+      maxParticles: 100,
+      maxSubSteps: 60
+    })
+    const instance = await runtime.loadEffect({
+      path: 'pooled-visibility.json',
+      source: {
+        particle_effect: {
+          description: { basic_render_parameters: { texture: 'textures/particle/atlas' } },
+          components: {
+            'minecraft:emitter_rate_manual': { max_particles: 100 },
+            'minecraft:particle_lifetime': { max_lifetime: 0.1 }
+          }
+        }
+      }
+    })
+    const batch = instance.billboardBatch!
+
+    instance.emit(50)
+    expect(batch.count).toBe(50)
+    expect(batch.centersOnly).toBe(true)
+    const src = batch.stream
+    expect(src.length).toBe(14 + 3 * batch.capacity)
+    const data = batch.data
+    for (let i = 0; i < 50; i++) {
+      expect(data.slice(i * 17, i * 17 + 3)).toEqual(src.slice(14 + 3 * i, 17 + 3 * i))
+      expect(data.slice(i * 17 + 3, i * 17 + 17)).toEqual(src.slice(0, 14))
+    }
+    data[3] = 12345
+    instance.emit(1)
+    expect(batch.stream).toBe(data)
+    expect(data[3]).not.toBe(12345)
+    runtime.dispose()
+  })
+
   it('hides released pooled instances before reusing their arena slot', async () => {
     const texture = textureSource(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const runtime = new ParticleRuntime({

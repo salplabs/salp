@@ -85,12 +85,12 @@ export function createGlSurface(
       const buffer = gl.createBuffer()
       const transparent = mode === 'add' || mode === 'blend' || mode === 'glow'
       return {
-        draw(matrix, stream, count) {
+        draw(matrix, stream, count, centersOnly) {
           if (!count) return
           gl.useProgram(program)
           gl.bindVertexArray(vao)
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-          const data = packed.pack(stream, count) ? packed.data : stream
+          const data = packed.pack(stream, count, centersOnly) ? packed.data : stream
           const offsets = spriteLayouts[packed.layout]!
           const stride = offsets[0]
           if (size < data.byteLength) {
