@@ -63,7 +63,6 @@ ${fragmentEntry}
 }`
 export function glTiles(canvas: HTMLCanvasElement, lost: () => void): TilePass {
   const gl = glSurface(canvas)
-  if (!gl) throw new Error('No WebGL2 tile surface available.')
   const program = linkProgram(gl, vertex, fragment)
   gl.useProgram(program)
   const vb = gl.createBuffer(),

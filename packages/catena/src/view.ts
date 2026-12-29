@@ -1,3 +1,4 @@
+import { clock } from '@salpland/gpu'
 import {
   COLLAPSED,
   FRAME,
@@ -237,7 +238,7 @@ export class GraphView {
 
   /** Draws in the next frame. Has to be called after changes to the graph. */
   readonly invalidate = (): void => {
-    if (!this.frame && !this.isDisposed) this.frame = requestAnimationFrame(this.onFrame)
+    if (!this.frame && !this.isDisposed) this.frame = clock.requestAnimationFrame(this.onFrame)
   }
 
   private readonly onFrame = (): void => {
@@ -895,7 +896,7 @@ export class GraphView {
 
   dispose(): void {
     this.isDisposed = true
-    cancelAnimationFrame(this.frame)
+    clock.cancelAnimationFrame(this.frame)
     clearTimeout(this.restTimer)
     this.resizes?.disconnect()
     this.watchDensity()

@@ -1,3 +1,4 @@
+import { batch } from '@salpland/gpu'
 import {
   varyings,
   fragmentEntry,
@@ -254,8 +255,9 @@ export async function gpuWorld(
   }
   return {
     maxLayers: device.limits.maxTextureArrayLayers,
-    primitive: input => gpuPrimitive(device, format, () => pass, input),
+    primitive: input => gpuPrimitive(canvas, device, format, () => pass, input),
     page(id, rows) {
+      batch?.flush(canvas)
       pages[id]?.buffer.destroy()
       if (!rows) {
         pages[id] = undefined
@@ -265,9 +267,11 @@ export async function gpuWorld(
       pages[id] = { buffer, group: group(buffer) }
     },
     upload(page, start, data) {
+      batch?.flush(canvas)
       queue.writeBuffer(pages[page]!.buffer, start * 16, data as Uint32Array<ArrayBuffer>)
     },
     origins(data, slot) {
+      batch?.flush(canvas)
       if (data.byteLength !== origins.size) {
         origins.destroy()
         origins = allocate(data.byteLength)
@@ -276,6 +280,7 @@ export async function gpuWorld(
       } else queue.writeBuffer(origins, slot * 16, data, slot * 4, 4)
     },
     begin(input, a) {
+      batch?.flush(canvas)
       sync(a)
       queue.writeBuffer(uniform, 0, input.data)
       pass = target.begin()
@@ -293,6 +298,7 @@ export async function gpuWorld(
       let vb: GPUBuffer, ib: GPUBuffer
       return {
         update(vertices, indices) {
+          batch?.flush(canvas)
           vb = writeStream(device, vb, GPUBufferUsage.VERTEX, vertices)
           ib = writeStream(device, ib, GPUBufferUsage.INDEX, indices as Uint32Array<ArrayBuffer>)
         },
@@ -302,6 +308,7 @@ export async function gpuWorld(
           queue.writeBuffer(cells, 0, new Int32Array([x, y, z, 0]))
           return {
             update(data, from, to) {
+              batch?.flush(canvas)
               const start = from & ~1,
                 end = (to + 1) & ~1
               if (end > data.length) {
@@ -319,18 +326,20 @@ export async function gpuWorld(
               pass.drawIndexed(count, n, first)
             },
             dispose() {
+              batch?.flush(canvas)
               cells.destroy()
             }
           }
         },
         dispose() {
+          batch?.flush(canvas)
           vb?.destroy()
           ib?.destroy()
         }
       }
     },
     end() {
-      target.end(pass)
+      target.end(pass, true)
     },
     dispose() {
       target.dispose()

@@ -1,3 +1,5 @@
+import { batch } from '@salpland/gpu'
+import { SharedGlView } from './sharedGl'
 import { reopen } from './reopen'
 import { paintRegion } from './imageCache'
 import {
@@ -175,9 +177,6 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   }
 }
 
-// A fallback canvas per antialias mode keeps many simultaneous editors below
-// the browser context limit. Each viewer owns its buffers and shader state.
-const shared: ({ canvas: HTMLCanvasElement; users: number } | undefined)[] = []
 export class ViewportRenderer {
   private readonly models = new EntityDrawList(true)
   private readonly sprites = new ParticleDrawList()
@@ -196,8 +195,7 @@ export class ViewportRenderer {
   private disposed = false
   private ratio = 1
   private pass?: EntityPass
-  private copy?: CanvasRenderingContext2D
-  private source?: HTMLCanvasElement
+  private shared?: SharedGlView
   readonly ready: Promise<void>
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -210,7 +208,10 @@ export class ViewportRenderer {
       failed?: () => void
     }
   ) {
-    this.ready = this.open()
+    this.ready = this.open().catch(error => {
+      this.dispose()
+      throw error
+    })
   }
   private restoring?: HTMLCanvasElement
   private readonly restore = () => {
@@ -245,7 +246,7 @@ export class ViewportRenderer {
     this.guides.dispose()
     pass.dispose()
     if (event) {
-      this.restoring = this.source ?? this.canvas
+      this.restoring = this.shared?.source ?? this.canvas
       this.restoring.addEventListener('webglcontextrestored', this.restore, { once: true })
     } else this.restore()
   }
@@ -257,17 +258,8 @@ export class ViewportRenderer {
       this.options.antialias,
       true,
       () => {
-        if (this.source) return this.source
         if (this.disposed || !this.options.share) return this.canvas
-        const copy = this.canvas.getContext('2d')
-        if (!copy) return this.canvas
-        this.copy = copy
-        const slot = (shared[+this.options.antialias] ??= {
-          canvas: document.createElement('canvas'),
-          users: 0
-        })
-        slot.users++
-        return (this.source = slot.canvas)
+        return (this.shared ??= new SharedGlView(this.canvas, this.options.antialias)).acquire()
       }
     )
     if (this.disposed) pass.dispose()
@@ -279,6 +271,7 @@ export class ViewportRenderer {
   setSize(width: number, height: number) {
     const w = Math.max(1, Math.floor(width * this.ratio)),
       h = Math.max(1, Math.floor(height * this.ratio))
+    if (this.canvas.width !== w || this.canvas.height !== h) batch?.flush(this.canvas)
     if (this.canvas.width !== w) this.canvas.width = w
     if (this.canvas.height !== h) this.canvas.height = h
     this.canvas.style.width = width + 'px'
@@ -296,10 +289,7 @@ export class ViewportRenderer {
   render(scene: Scene, camera: Camera, first?: ParticleRuntime, second?: ParticleRuntime) {
     const pass = this.pass
     if (!pass || this.disposed) return
-    if (this.source) {
-      if (this.source.width !== this.canvas.width) this.source.width = this.canvas.width
-      if (this.source.height !== this.canvas.height) this.source.height = this.canvas.height
-    }
+    this.shared?.begin()
     this.first = first
     this.second = second === first ? undefined : second
     camera.updateMatrixWorld()
@@ -363,10 +353,7 @@ export class ViewportRenderer {
           if (stream.updateRanges.length) (stream as BufferAttribute).clearUpdateRanges()
         }
     }
-    if (this.source && this.copy) {
-      this.copy.globalCompositeOperation = 'copy'
-      this.copy.drawImage(this.source, 0, 0)
-    }
+    this.shared?.present()
   }
   dispose() {
     if (this.disposed) return
@@ -376,13 +363,7 @@ export class ViewportRenderer {
     this.secondary.dispose()
     this.guides.dispose()
     this.pass?.dispose()
-    if (this.source) {
-      const key = +this.options.antialias
-      if (!--shared[key]!.users) {
-        shared[key] = undefined
-        this.source.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
-      }
-    }
+    this.shared?.dispose()
   }
 }
 let frameId = 0

@@ -1,4 +1,5 @@
 import {
+  batch,
   connected,
   connectGpu,
   returnScreen,
@@ -92,7 +93,8 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
     name: string,
     fragment: string,
     depth: 'write' | 'test' | 'ignore',
-    attribute?: { format: GPUVertexFormat; stride: number }
+    attribute?: GPUVertexFormat,
+    stride = 4
   ) =>
     device.createRenderPipelineAsync({
       layout: name === 'letter' ? letterLayout : layout,
@@ -102,9 +104,9 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
         buffers: attribute
           ? [
               {
-                arrayStride: attribute.stride,
+                arrayStride: stride,
                 stepMode: 'instance',
-                attributes: [{ shaderLocation: 0, offset: 0, format: attribute.format }]
+                attributes: [{ shaderLocation: 0, offset: 0, format: attribute }]
               }
             ]
           : []
@@ -123,11 +125,11 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
     })
   const [grid, cards, pins, wires, loose, letters, marquee] = await Promise.all([
     create('grid', 'grid', 'ignore'),
-    create('card', 'card', 'write', { format: 'uint32', stride: 4 }),
+    create('card', 'card', 'write', 'uint32'),
     create('pin', 'pin', 'test'),
-    create('wire', 'wire', 'ignore', { format: 'sint32x2', stride: 8 }),
+    create('wire', 'wire', 'ignore', 'sint32x2', 8),
     create('loose', 'wire', 'ignore'),
-    create('letter', 'letter', 'test', { format: 'uint32x3', stride: GLYPH * 4 }),
+    create('letter', 'letter', 'test', 'uint32x3', GLYPH * 4),
     create('marquee', 'marquee', 'ignore')
   ])
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
@@ -151,33 +153,32 @@ async function compile({ device, format }: Gpu): Promise<Programs> {
   }
 }
 
+const commands: GPUCommandBuffer[] = []
+
 /** A buffer of the GPU that follows an array of the graph. */
 class Mirror {
   buffer: GPUBuffer
-  private size: number
 
   constructor(
     private readonly device: GPUDevice,
     private readonly usage: number,
     size: number
   ) {
-    this.size = size
-    this.buffer = this.create()
+    this.buffer = this.create(size)
   }
 
-  private create(): GPUBuffer {
+  private create(size: number): GPUBuffer {
     return this.device.createBuffer({
-      size: this.size,
+      size,
       usage: this.usage | GPUBufferUsage.COPY_DST
     })
   }
 
   /** Makes room for an array. Returns whether everything has to be uploaded again. */
   fit(data: Float32Array | Int32Array): boolean {
-    if (data.byteLength <= this.size) return false
-    this.size = data.byteLength
+    if (data.byteLength <= this.buffer.size) return false
     this.buffer.destroy()
-    this.buffer = this.create()
+    this.buffer = this.create(data.byteLength)
     return true
   }
 
@@ -195,8 +196,8 @@ class Mirror {
       let last = first
       for (let at = 1; at < count; at++) {
         const slot = list[at]!
-        if (slot < first) first = slot
-        else if (slot > last) last = slot
+        first = Math.min(first, slot)
+        last = Math.max(last, slot)
       }
       queue.writeBuffer(
         this.buffer,
@@ -223,7 +224,6 @@ export class GpuSurface implements Surface {
   /** Stays below the new one until that has something to show. */
   private lastScreen: Screen | undefined
   private depth: GPUTexture | undefined
-  private depthView: GPUTextureView | undefined
   private width = 0
   private height = 0
   private density = 1
@@ -264,7 +264,6 @@ export class GpuSurface implements Surface {
     colorAttachments: [this.attachment],
     depthStencilAttachment: this.depthAttachment
   }
-  private readonly commands: GPUCommandBuffer[] = []
 
   constructor(
     private readonly gpu: Gpu,
@@ -309,6 +308,7 @@ export class GpuSurface implements Surface {
 
   /** Lays out all texts again, because the font changed. */
   readFont(family = this.glyphs?.family): void {
+    batch?.flush(this)
     if (!family) return
     this.glyphs = new Glyphs(family)
     for (const atlas of this.atlases) atlas.dispose()
@@ -319,6 +319,7 @@ export class GpuSurface implements Surface {
   }
 
   resize(width: number, height: number, density: number): void {
+    batch?.flush(this)
     this.density = density
     this.width = Math.max(1, Math.round(width * density))
     this.height = Math.max(1, Math.round(height * density))
@@ -338,7 +339,7 @@ export class GpuSurface implements Surface {
       format: DEPTH_FORMAT,
       usage: GPUTextureUsage.RENDER_ATTACHMENT
     })
-    this.depthView = this.depth.createView()
+    this.depthAttachment.view = this.depth.createView()
   }
 
   private sizeCanvas(): void {
@@ -348,6 +349,7 @@ export class GpuSurface implements Surface {
   }
 
   draw(scene: Scene): boolean {
+    batch?.flush(this)
     const { screen, glyphs, device, programs, graph } = this
     if (!screen || !glyphs) return false
     const count = this.cull(scene)
@@ -363,7 +365,6 @@ export class GpuSurface implements Surface {
     const encoder = device.createCommandEncoder()
     const texture = screen.nextTexture()
     this.attachment.view = texture.createView()
-    this.depthAttachment.view = this.depthView!
     const pass = encoder.beginRenderPass(this.pass)
     pass.setViewport(0, 0, this.width, this.height, 0, 1)
     pass.setBindGroup(0, this.sceneGroup!)
@@ -397,8 +398,12 @@ export class GpuSurface implements Surface {
       pass.draw(4)
     }
     pass.end()
-    this.commands[0] = encoder.finish()
-    device.queue.submit(this.commands)
+    if (batch) batch.add(device.queue, encoder.finish(), this)
+    else {
+      commands[0] = encoder.finish()
+      device.queue.submit(commands)
+      commands.length = 0
+    }
     this.changes.clear()
     if (screen.isFilled) {
       this.lastScreen?.dispose()
@@ -409,6 +414,7 @@ export class GpuSurface implements Surface {
   }
 
   dispose(): void {
+    batch?.flush(this)
     this.programs.surfaces.delete(this)
     this.graph.unwatch(this.changes)
     if (this.screen) returnScreen(this.gpu, this.screen)

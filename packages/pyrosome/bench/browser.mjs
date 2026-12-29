@@ -74,6 +74,10 @@ async function run() {
                   process.argv.includes('--aa') +
                   ',' +
                   process.argv.includes('--loss') +
+                  ',' +
+                  process.argv.includes('--shared') +
+                  ',' +
+                  process.argv.includes('--readback') +
                   ')'
               )
               const wait = key =>
@@ -112,6 +116,12 @@ async function run() {
                 const values = result.rows.map(row => row[name]).sort((a, b) => a - b)
                 stats[name] = [0.5, 0.95, 1].map(q => +values[Math.ceil(frames * q) - 1].toFixed(3))
               }
+              if (
+                process.argv.includes('--shared') &&
+                backend === 'gpu' &&
+                stats.submissions[2] !== 1
+              )
+                throw Error('Expected one display submission per frame')
               const sites = new Map()
               function visit(node) {
                 const { url, functionName, lineNumber } = node.callFrame
@@ -137,6 +147,7 @@ async function run() {
                 opening: result.opening,
                 before: result.before,
                 after: result.after,
+                fingerprints: result.fingerprints,
                 stats,
                 sampledBytesPerFrame: Math.round(
                   profile.samples.reduce((sum, s) => sum + s.size, 0) / frames

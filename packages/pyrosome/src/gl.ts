@@ -1,7 +1,7 @@
 import { spriteTextures } from './spriteTextures'
 import { glPrimitives } from './primitive'
 import { glGround } from './ground'
-import { watchContext, glSurface, linkProgram, glTexture, paintTexture } from './program'
+import { watchContext, tryGlSurface, linkProgram, glTexture, paintTexture } from './program'
 import {
   BILLBOARD_FIELDS,
   SpriteStream,
@@ -24,7 +24,7 @@ export function createGlSurface(
     canvas.width = width
     canvas.height = height
   }
-  const gl = glSurface(canvas)
+  const gl = tryGlSurface(canvas)
   if (!gl) return null
   const body = spriteShader(false)
   const vertex = `    uniform mat4 transform;

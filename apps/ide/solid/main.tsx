@@ -1,6 +1,7 @@
 // First, so a failing workbench module of a statically linked entry is shown.
 import { entryStarted, showBootFailure } from './bootFailure'
 import { createIconRegistry, type IconRegistry } from '@salpland/ui'
+import { shareFrames } from '@salpland/gpu'
 import { installRuntimeKind } from '@salpland/ide-runtime/browser/hub'
 import { markPageUnloading } from '@salpland/ide-runtime/lifecycle'
 import iconCollections from 'virtual:salp-solid-icons'
@@ -19,6 +20,7 @@ import '../app/assets/css/main.css'
 import './app-shell.tokens.css'
 import './shell.css'
 
+if (new URLSearchParams(location.search).get('renderHost') !== 'isolated') shareFrames()
 installRuntimeKind(kind)
 startHost()
 

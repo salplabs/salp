@@ -140,8 +140,7 @@ export function glWorld(
   uv: string,
   lost?: (event: Event) => void
 ): WorldPass {
-  const gl = glSurface(canvas, true, 'high-performance')!
-  if (!gl) throw Error('WebGL2 unavailable')
+  const gl = glSurface(canvas, true, 'high-performance')
   const multiDraw = gl.getExtension('WEBGL_multi_draw') as {
     multiDrawElementsWEBGL(
       mode: number,
@@ -326,6 +325,9 @@ export function glWorld(
       gl.bufferSubData(gl.UNIFORM_BUFFER, 0, input.data)
       sync(a)
       bind(1, origin)
+      // The previous view may have drawn a mirrored model or additive sprites.
+      gl.frontFace(gl.CCW)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.enable(gl.CULL_FACE)
       gl.depthMask(true)
       gl.viewport(0, 0, canvas.width, canvas.height)

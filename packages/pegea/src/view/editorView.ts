@@ -12,6 +12,7 @@ import { INDENT_SAMPLE, indentOf, indentStep } from '../text/indent'
 import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { isCaret, mainRange, rangeFrom, rangeTo } from '../model/selection'
+import { clock } from '@salpland/gpu'
 import { Blocks, type BlockContent, type BlockHandle } from './blocks'
 import { FOLD_WIDTH, Shapes, type Boxes } from './boxes'
 import { attachInput, type InputHandler } from './input'
@@ -142,14 +143,14 @@ export class EditorView {
   readonly vertical = new ScrollAxis()
   /** @internal */
   readonly horizontal = new ScrollAxis()
-  private readonly resizeObserver = new ResizeObserver(() => {
+  readonly #resizeObserver = new ResizeObserver(() => {
     const { dom } = this
     // It also calls once at the start, when nothing has changed yet.
-    if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.resize()
+    if (dom.clientWidth !== this.width || dom.clientHeight !== this.height) this.#resize()
   })
-  private readonly cleanups = new Set<() => void>()
+  readonly #cleanups = new Set<() => void>()
   /** What ends with the document that is shown. */
-  private readonly documentCleanups = new Set<() => void>()
+  readonly #documentCleanups = new Set<() => void>()
   private readonly scrollListeners = new Set<() => void>()
 
   charWidth = 8
@@ -164,12 +165,12 @@ export class EditorView {
   private digits = this.nativeSelection ? DIGITS_ON_TOUCH : DIGITS
   private scrollDirection: -1 | 1 = 1
   private canvasWidth = 0
-  private canvasHeight = 0
+  #canvasHeight = 0
   private lineCount = 0
   /** Draws the view instead of the DOM. */
   private surface: Surface | undefined
   /** How many colors the surface has. */
-  private knownColors = 0
+  #knownColors = 0
   /** Below the text, above it, and in the gutter. */
   /** @internal */
   under!: Boxes
@@ -188,9 +189,9 @@ export class EditorView {
   private shownModel: EditorModel
   /** Where the next frame starts. Until then, nothing has a place yet. */
   private startsAt: ScrollPlace | undefined
-  private blinkTimer = 0
-  private isCaretShown = true
-  private caretShownAt = 0
+  #blinkTimer = 0
+  #isCaretShown = true
+  #caretShownAt = 0
   /** @internal */
   readonly plan = new RowPlan()
   /** Columns that lines wrap at, or 0. */
@@ -208,7 +209,7 @@ export class EditorView {
   /** The line whose gutter the pointer is in, or -1. */
   private hoveredLine = -1
   private isDepthKnown = false
-  private isDisposed = false
+  #isDisposed = false
 
   constructor(
     parent: HTMLElement,
@@ -246,7 +247,7 @@ export class EditorView {
     })
     parent.append(this.dom)
     this.input = attachInput(this)
-    this.documentCleanups.add(model.subscribe(this.updated))
+    this.#documentCleanups.add(model.subscribe(this.updated))
     this.dom.addEventListener('scroll', this.scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
@@ -255,7 +256,7 @@ export class EditorView {
       this.hoverGutter(this.layout.lineAt(y))
     })
     this.canvas.addEventListener('pointerleave', () => this.hoverGutter(-1))
-    this.resizeObserver.observe(this.dom)
+    this.#resizeObserver.observe(this.dom)
     this.measure()
   }
 
@@ -272,10 +273,10 @@ export class EditorView {
    * anyway.
    */
   open(model: EditorModel, options: EditorViewOptions = this.options, place?: ScrollPlace): void {
-    for (const cleanup of this.documentCleanups) cleanup()
-    this.documentCleanups.clear()
+    for (const cleanup of this.#documentCleanups) cleanup()
+    this.#documentCleanups.clear()
     this.shownModel = model
-    this.documentCleanups.add(model.subscribe(this.updated))
+    this.#documentCleanups.add(model.subscribe(this.updated))
     this.applyOptions(options)
     this.input.open()
     this.layout.open(model.text.lines)
@@ -346,7 +347,7 @@ export class EditorView {
    * Touch devices do not use it, because their selection handles need the text in the DOM.
    */
   setSurface(surface?: Surface): void {
-    if (this.isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
+    if (this.#isDisposed || (surface && this.nativeSelection)) return surface?.dispose()
     if (!surface && !this.surface) return
     this.surface?.dispose()
     this.surface = surface
@@ -356,16 +357,16 @@ export class EditorView {
     const dom = new SpanPainter(!this.nativeSelection)
     this.painter = surface?.createPainter(dom) ?? dom
     this.rows.setPainter(this.painter)
-    clearTimeout(this.blinkTimer)
+    clearTimeout(this.#blinkTimer)
     for (const row of this.rows.all) row.gap = row.left = NaN
-    this.configureSurface()
+    this.#configureSurface()
     // Waiting for the next frame would show an empty one, unless there was none yet.
-    if (this.rows.all.length) this.render()
+    if (this.rows.all.length) this.#render()
     else this.requestRender()
   }
 
-  private configureSurface(): void {
-    this.knownColors = PALETTE.length
+  #configureSurface(): void {
+    this.#knownColors = PALETTE.length
     this.surface?.configure(this.dom, this)
   }
 
@@ -382,19 +383,19 @@ export class EditorView {
 
   /** Calls a listener when the view is disposed of. */
   onDispose(listener: () => void): void {
-    this.cleanups.add(listener)
+    this.#cleanups.add(listener)
   }
 
   dispose(): void {
-    if (this.isDisposed) return
-    this.isDisposed = true
-    cancelAnimationFrame(this.frame)
+    if (this.#isDisposed) return
+    this.#isDisposed = true
+    clock.cancelAnimationFrame(this.frame)
     clearTimeout(this.idle)
-    clearTimeout(this.ahead)
-    clearTimeout(this.blinkTimer)
-    for (const cleanup of this.documentCleanups) cleanup()
-    for (const cleanup of this.cleanups) cleanup()
-    this.resizeObserver.disconnect()
+    clearTimeout(this.#ahead)
+    clearTimeout(this.#blinkTimer)
+    for (const cleanup of this.#documentCleanups) cleanup()
+    for (const cleanup of this.#cleanups) cleanup()
+    this.#resizeObserver.disconnect()
     this.input.dispose()
     this.rows.dispose()
     this.blocks.dispose()
@@ -407,7 +408,7 @@ export class EditorView {
   /** Changes how the editor looks and behaves. The renderer stays. */
   setOptions(options: EditorViewOptions): void {
     this.applyOptions({ ...this.options, ...options })
-    this.gutterWidth = this.columns = this.fittedHeight = 0
+    this.gutterWidth = this.columns = this.#fittedHeight = 0
     this.indentStep = -1
     if (this.options.folding === false) this.layout.unfoldAll()
     this.layout.reset(this.lineHeight)
@@ -460,18 +461,15 @@ export class EditorView {
     marks.listeners.push(this.requestRender)
     this.rows.isOutdated = true
     this.requestRender()
-    let isShown = true
     const hide = () => {
-      if (!isShown) return
-      isShown = false
-      this.documentCleanups.delete(hide)
+      if (!this.#documentCleanups.delete(hide)) return
       untrack()
       list.splice(list.indexOf(marks), 1)
       marks.listeners.splice(marks.listeners.indexOf(this.requestRender), 1)
       this.rows.isOutdated = true
       this.requestRender()
     }
-    this.documentCleanups.add(hide)
+    this.#documentCleanups.add(hide)
     return hide
   }
 
@@ -505,7 +503,7 @@ export class EditorView {
     if (charWidth) this.charWidth = charWidth
     if (lineHeight) this.lineHeight = lineHeight
     // Before the probe goes, because the page would work out its layout once more for the size.
-    this.readSize()
+    this.#readSize()
     probe.remove()
     if (this.lineHeight !== this.layout.lineHeight) {
       const part = this.anchorTop / this.layout.lineHeight
@@ -515,28 +513,28 @@ export class EditorView {
     // The gutter depends on the font as well.
     this.lineCount = 0
     for (const row of this.rows.all) row.gap = row.left = NaN
-    this.configureSurface()
-    this.showSize()
+    this.#configureSurface()
+    this.#showSize()
   }
 
   /** Takes over a new size. The font and its colors stay, so no character has to be drawn again. */
-  private resize(): void {
+  #resize(): void {
     // Hidden from the start, it knows nothing about the font yet.
     if (!this.height) return this.measure()
-    this.readSize()
+    this.#readSize()
     this.surface?.resize()
-    this.showSize()
+    this.#showSize()
   }
 
-  private readSize(): void {
+  #readSize(): void {
     this.width = this.dom.clientWidth
     this.height = this.dom.clientHeight
-    this.fitHeight()
+    this.#fitHeight()
   }
 
-  private showSize(): void {
+  #showSize(): void {
     // Resizing cleared the surface, so waiting for the next frame would flicker.
-    if (this.surface) this.render()
+    if (this.surface) this.#render()
     else this.requestRender()
   }
 
@@ -553,23 +551,23 @@ export class EditorView {
     return this.revealed < 0 ? mainRange(selection).head : Math.min(this.revealed, text.length)
   }
 
-  private fitHeight(): void {
+  #fitHeight(): void {
     const { mostRows } = this.options
     if (!mostRows) return
     const height = Math.min(this.layout.height, mostRows * this.lineHeight)
-    if (height === this.fittedHeight) return
+    if (height === this.#fittedHeight) return
     this.dom.style.height = `${height}px`
-    this.height = this.fittedHeight = height
+    this.height = this.#fittedHeight = height
   }
-  private fittedHeight = 0
+  #fittedHeight = 0
 
   /** Brings the DOM up to date now instead of with the next frame. */
   flush(): void {
-    if (this.frame) this.render()
+    if (this.frame) this.#render()
   }
 
   readonly requestRender = (): void => {
-    this.frame ||= requestAnimationFrame(this.render)
+    if (!this.#isDisposed) this.frame ||= clock.requestAnimationFrame(this.#render)
   }
 
   /** The first visible line, and how many pixels of it are scrolled away. */
@@ -602,7 +600,7 @@ export class EditorView {
         Math.ceil((left + this.width - this.gutterWidth) / this.charWidth) - COLUMN_MARGIN
       )
     this.resizeCanvas()
-    this.updateColumns()
+    this.#updateColumns()
     if (left !== undefined) this.horizontal.scrollTo(left)
     this.anchorAt(Math.min(line, this.layout.lineCount - 1), offset)
     this.restoreScroll()
@@ -625,7 +623,7 @@ export class EditorView {
     this.resizeCanvas()
     this.anchorLine = line
     this.anchorTop = layout.topOf(line)
-    this.scrollVertically(this.anchorTop + offset)
+    this.#scrollVertically(this.anchorTop + offset)
   }
 
   /** The document position closest to a point on the screen. */
@@ -886,7 +884,7 @@ export class EditorView {
     this.caretMoved = true
     // Rewriting a row drops the browser's caret. Without putting it back right away, its change
     // event would move the model's caret too.
-    this.render()
+    this.#render()
   }
 
   /**
@@ -940,15 +938,15 @@ export class EditorView {
     else if (this.horizontal.offset === oldLeft && !this.frame) return
     // Scroll events arrive right before the frame that shows them.
     if (this.frame || this.surface || this.horizontal.offset !== oldLeft || !this.isPrepared)
-      return this.render()
-    this.keepPlace()
+      return this.#render()
+    this.#keepPlace()
     this.scrollListeners.forEach(listener => listener())
   }
 
   /** The part of the document that has rows since the last frame. */
-  private preparedFrom = 0
-  private preparedTo = 0
-  private preparedBase = 0
+  #preparedFrom = 0
+  #preparedTo = 0
+  #preparedBase = 0
 
   /** Whether the DOM has the rows of the current place and enough of those ahead. */
   private get isPrepared(): boolean {
@@ -956,52 +954,52 @@ export class EditorView {
     const ahead = FEWEST_ROWS_AHEAD * this.lineHeight
     const bottom = offset + this.height
     return (
-      base === this.preparedBase &&
+      base === this.#preparedBase &&
       (this.scrollDirection < 0
-        ? bottom <= this.preparedTo && Math.max(0, offset - ahead) >= this.preparedFrom
-        : offset >= this.preparedFrom &&
-          Math.min(this.layout.height, bottom + ahead) <= this.preparedTo)
+        ? bottom <= this.#preparedTo && Math.max(0, offset - ahead) >= this.#preparedFrom
+        : offset >= this.#preparedFrom &&
+          Math.min(this.layout.height, bottom + ahead) <= this.#preparedTo)
     )
   }
 
   /** Remembers which line is at the top, so that it stays there when lines above it change. */
-  private keepPlace(): void {
+  #keepPlace(): void {
     const { offset } = this.vertical
     this.anchorLine = this.layout.lineAt(offset)
     this.anchorTop = this.layout.topOf(this.anchorLine)
     this.shownOffset = offset
   }
 
-  private scrollVertically(offset: number): void {
+  #scrollVertically(offset: number): void {
     const top = this.vertical.scrollTo(offset)
     if (top !== null) this.dom.scrollTop = top
   }
 
-  private scrollHorizontally(offset: number): void {
+  #scrollHorizontally(offset: number): void {
     const left = this.horizontal.scrollTo(offset)
     if (left !== null) this.dom.scrollLeft = left
   }
 
   /** Where the last frame was, and whether the current one is at least a screen away from it. */
   private shownOffset = NaN
-  private isFar = false
-  private ahead = 0
+  #isFar = false
+  #ahead = 0
 
   /** Decides which rows to show. Lines that were not on the screen before are measured. */
-  private planRows(): void {
+  #planRows(): void {
     const { plan, layout, model, lineHeight, scrollDirection } = this
     const { offset } = this.vertical
     // A surface only shows what is drawn for the current position, so rows ahead are no use.
     // After a jump, the rows on the screen are all new and come first. Others follow later.
-    this.isFar = !(Math.abs(offset - this.shownOffset) < this.height)
-    const hasMargins = !this.surface && !this.isFar
+    this.#isFar = !(Math.abs(offset - this.shownOffset) < this.height)
+    const hasMargins = !this.surface && !this.#isFar
     const before = hasMargins ? (scrollDirection < 0 ? ROWS_AHEAD : ROWS_BEHIND) : 0
     const after = hasMargins ? (scrollDirection > 0 ? ROWS_AHEAD : ROWS_BEHIND) : 0
     const from = Math.max(0, offset - before * lineHeight)
     const to = offset + this.height + after * lineHeight
-    this.preparedFrom = from
-    this.preparedTo = to
-    this.preparedBase = this.vertical.base
+    this.#preparedFrom = from
+    this.#preparedTo = to
+    this.#preparedBase = this.vertical.base
     plan.clear()
     plan.firstColumn = Math.max(0, this.horizontal.offset / this.charWidth)
     plan.lastColumn = (this.horizontal.offset + this.width) / this.charWidth
@@ -1121,15 +1119,15 @@ export class EditorView {
       )
   }
 
-  private readonly render = (): void => {
+  readonly #render = (): void => {
     const start = performance.now()
-    if (this.frame) cancelAnimationFrame(this.frame)
+    if (this.frame) clock.cancelAnimationFrame(this.frame)
     this.frame = 0
     if (!this.height) return
     // Features bring their own colors, and may load after the editor.
     if (
       this.surface &&
-      (this.surface.scale !== devicePixelRatio || this.knownColors !== PALETTE.length)
+      (this.surface.scale !== devicePixelRatio || this.#knownColors !== PALETTE.length)
     )
       return this.measure()
     const { text } = this.model
@@ -1143,19 +1141,19 @@ export class EditorView {
       rows.isOutdated = true
     }
     this.resizeCanvas()
-    this.updateColumns()
-    this.fitHeight()
+    this.#updateColumns()
+    this.#fitHeight()
     if (this.revealCaret) this.scrollToCaret()
     this.checkMarks()
     // Measuring lines above the anchor moves it, and the rows that are visible then may be new.
     for (let attempt = 0; attempt < 4; attempt++) {
-      this.planRows()
+      this.#planRows()
       const moved = layout.topOf(this.anchorLine) - this.anchorTop
       const { offset } = this.vertical
       this.resizeCanvas()
       if (moved) {
         this.anchorTop += moved
-        this.scrollVertically(offset + moved)
+        this.#scrollVertically(offset + moved)
       } else if (this.vertical.offset === offset) break
     }
     this.readBrackets()
@@ -1167,23 +1165,23 @@ export class EditorView {
     if (rows.widestColumn !== widestColumn && !this.columns) {
       this.resizeCanvas()
       // The browser only does this after the frame, which would be drawn for the old place.
-      this.scrollHorizontally(this.horizontal.offset)
+      this.#scrollHorizontally(this.horizontal.offset)
     }
-    this.keepPlace()
+    this.#keepPlace()
     if (!this.surface) {
-      clearTimeout(this.ahead)
-      if (this.isFar) this.ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
+      clearTimeout(this.#ahead)
+      if (this.#isFar) this.#ahead = window.setTimeout(() => this.requestRender(), AHEAD_DELAY_MS)
     }
-    this.placeRows()
-    this.renderBoxes()
+    this.#placeRows()
+    this.#renderBoxes()
     this.blocks.place(
-      Math.min(this.preparedFrom, this.vertical.offset - this.height / 2),
-      Math.max(this.preparedTo, this.vertical.offset + this.height * 1.5),
+      Math.min(this.#preparedFrom, this.vertical.offset - this.height / 2),
+      Math.max(this.#preparedTo, this.vertical.offset + this.height * 1.5),
       this.vertical.base,
       this.horizontal.offset - this.horizontal.base,
       this.width - this.gutterWidth
     )
-    if (this.caretMoved || !this.input.focused) this.blink()
+    if (this.caretMoved || !this.input.focused) this.#blink()
     this.drawSurface()
     if (this.caretMoved) this.input.syncSelection()
     this.caretMoved = false
@@ -1214,7 +1212,7 @@ export class EditorView {
     }
     const last = plan.length - 1
     const to = model.text.lineStart(plan.lines[last]!) + plan.starts[last]!
-    const isKnown = model.text.readBrackets(this.isFar ? PIECES_AFTER_JUMP : PIECES_PER_FRAME, to)
+    const isKnown = model.text.readBrackets(this.#isFar ? PIECES_AFTER_JUMP : PIECES_PER_FRAME, to)
     if (isKnown !== this.isDepthKnown) this.rows.isOutdated = true
     this.isDepthKnown = isKnown
     if (isKnown) return
@@ -1238,7 +1236,7 @@ export class EditorView {
     this.rows.isOutdated = true
   }
 
-  private updateColumns(): void {
+  #updateColumns(): void {
     // A hidden view has no width. Its rows stay as they are until it is back.
     if (!this.options.wraps || (!this.width && this.columns)) return
     const space = this.width - this.gutterWidth - this.charWidth
@@ -1281,7 +1279,8 @@ export class EditorView {
     )
     const height = this.vertical.elementSize
     const width = this.horizontal.elementSize
-    if (this.canvasHeight !== height) this.canvas.style.height = `${(this.canvasHeight = height)}px`
+    if (this.#canvasHeight !== height)
+      this.canvas.style.height = `${(this.#canvasHeight = height)}px`
     if (this.canvasWidth !== width) this.canvas.style.width = `${(this.canvasWidth = width)}px`
     if (top !== null) this.dom.scrollTop = top
     if (left !== null) this.dom.scrollLeft = left
@@ -1334,7 +1333,7 @@ export class EditorView {
     let newLeft = leftOffset
     if (x < leftOffset + margin) newLeft = x <= visible - margin ? 0 : x - margin
     else if (x > leftOffset + visible - margin) newLeft = x - visible + margin
-    this.scrollHorizontally(newLeft)
+    this.#scrollHorizontally(newLeft)
   }
 
   /** A place on the canvas. Rows that are far away stay just outside of it. */
@@ -1343,7 +1342,7 @@ export class EditorView {
     return Math.max(-this.lineHeight, Math.min(top - this.vertical.base, this.vertical.elementSize))
   }
 
-  private placeRows(): void {
+  #placeRows(): void {
     const { rows, plan, options } = this
     const { all } = rows
     let bottom = 0
@@ -1372,26 +1371,26 @@ export class EditorView {
   }
 
   /** Everything but the text: selections, marks, guides, icons and carets. */
-  private renderBoxes(): void {
+  #renderBoxes(): void {
     const { under, over, carets, icons } = this
     under.start()
     over.start()
     carets.start()
     icons.start()
     if (this.plan.lastVisible >= this.plan.firstVisible) {
-      this.placeActiveLine()
-      this.placeMarks()
-      if (this.options.indentGuides !== false) this.placeGuides()
-      this.placeSelection()
-      this.placeBracketPair()
-      this.placeUnusual()
-      if (this.options.whitespace) this.placeWhitespace()
-      this.placeFolds()
+      this.#placeActiveLine()
+      this.#placeMarks()
+      if (this.options.indentGuides !== false) this.#placeGuides()
+      this.#placeSelection()
+      this.#placeBracketPair()
+      this.#placeUnusual()
+      if (this.options.whitespace) this.#placeWhitespace()
+      this.#placeFolds()
       const hinted = this.gutterHint && this.rows.get(this.hoveredLine)
-      if (hinted) this.placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
+      if (hinted) this.#placeIcon(this.gutterHint!.paint, this.gutterHint!.icon, hinted)
       const composed = this.input.composed
       if (composed && !this.nativeSelection)
-        this.placeRange(composed.from, composed.to, over, PLAIN, this.lineHeight - 3, 1, false)
+        this.#placeRange(composed.from, composed.to, over, PLAIN, this.lineHeight - 3, 1, false)
     }
     under.finish()
     over.finish()
@@ -1399,19 +1398,19 @@ export class EditorView {
     icons.finish()
   }
 
-  private placeActiveLine(): void {
+  #placeActiveLine(): void {
     const { ranges } = this.model.selection
     if (ranges.length > 1 || !isCaret(ranges[0]!) || this.options.activeLine === false) return
     const row = this.rowOf(ranges[0]!.head)
-    if (row) this.placeLine(this.under, ACTIVE_LINE, row)
+    if (row) this.#placeLine(this.under, ACTIVE_LINE, row)
   }
 
-  private placeLine(boxes: Boxes, paint: number, row: Row): void {
+  #placeLine(boxes: Boxes, paint: number, row: Row): void {
     const width = Math.max(this.canvasWidth, this.width)
     boxes.place(paint, -this.gutterWidth, row.top, width, this.lineHeight)
   }
 
-  private placeMarks(): void {
+  #placeMarks(): void {
     const { marks, rows, plan, lineHeight, under, over, icons } = this
     const { all } = rows
     const visibleFrom = all[plan.firstVisible]!.from
@@ -1425,17 +1424,17 @@ export class EditorView {
         const { place, paint, icon } = markStyle(marks.value[index]!)
         const from = marks.from[index]!
         const to = marks.to[index]!
-        if (place === 'text') this.placeRange(from, to, under, paint, 0, lineHeight, false)
+        if (place === 'text') this.#placeRange(from, to, under, paint, 0, lineHeight, false)
         else if (place === 'under') {
           const height = paint > 255 ? WAVE_HEIGHT : UNDERLINE_HEIGHT
-          this.placeRange(from, to, over, paint, lineHeight - height - 1, height, true)
+          this.#placeRange(from, to, over, paint, lineHeight - height - 1, height, true)
         } else if (place === 'through')
-          this.placeRange(from, to, over, paint, lineHeight / 2, UNDERLINE_HEIGHT, true)
+          this.#placeRange(from, to, over, paint, lineHeight / 2, UNDERLINE_HEIGHT, true)
         else
-          for (let at = this.firstRowFrom(from); at <= plan.lastVisible; at++) {
+          for (let at = this.#firstRowFrom(from); at <= plan.lastVisible; at++) {
             const row = all[at]!
             if (row.from > to) break
-            if (place === 'line') this.placeLine(under, paint, row)
+            if (place === 'line') this.#placeLine(under, paint, row)
             else if (place === 'stripe') icons.place(paint, 0, row.top, STRIPE_WIDTH, lineHeight)
             else if (place === 'seam') {
               const edge = row.from === from ? 0 : lineHeight
@@ -1443,7 +1442,7 @@ export class EditorView {
               icons.place(paint, 0, top, STRIPE_WIDTH * 2, STRIPE_WIDTH)
               break
             } else if (row.from <= from && !row.segment) {
-              this.placeIcon(paint, icon ?? '●', row)
+              this.#placeIcon(paint, icon ?? '●', row)
               break
             }
           }
@@ -1451,12 +1450,12 @@ export class EditorView {
     }
   }
 
-  private placeIcon(paint: number, icon: string, row: Row): void {
+  #placeIcon(paint: number, icon: string, row: Row): void {
     this.icons.place(paint, STRIPE_WIDTH + 1, row.top, ICON_WIDTH, this.lineHeight, icon)
   }
 
   /** The first visible row that shows a position or something behind it. */
-  private firstRowFrom(position: number): number {
+  #firstRowFrom(position: number): number {
     const { all } = this.rows
     let low = this.plan.firstVisible
     let high = this.plan.lastVisible
@@ -1470,7 +1469,7 @@ export class EditorView {
   }
 
   /** Places a box for the part of a range in each row. */
-  private placeRange(
+  #placeRange(
     from: number,
     to: number,
     boxes: Boxes,
@@ -1481,7 +1480,7 @@ export class EditorView {
     showsBreaks = false
   ): void {
     const { all } = this.rows
-    for (let index = this.firstRowFrom(from); index <= this.plan.lastVisible; index++) {
+    for (let index = this.#firstRowFrom(from); index <= this.plan.lastVisible; index++) {
       const row = all[index]!
       if (row.from > to) return
       const rowTo = row.from + row.text.length
@@ -1498,7 +1497,7 @@ export class EditorView {
     }
   }
 
-  private placeSelection(): void {
+  #placeSelection(): void {
     const { rows, plan, carets, lineHeight } = this
     const { ranges } = this.model.selection
     const visibleFrom = rows.all[plan.firstVisible]!.from
@@ -1516,7 +1515,7 @@ export class EditorView {
       const from = rangeFrom(range)
       if (from > visibleTo) break
       if (!isCaret(range))
-        this.placeRange(from, rangeTo(range), this.under, SELECTION, 0, lineHeight, false, true)
+        this.#placeRange(from, rangeTo(range), this.under, SELECTION, 0, lineHeight, false, true)
       const { head } = range
       if (head < visibleFrom || head > visibleTo) continue
       const row = this.rowOf(head)
@@ -1528,7 +1527,7 @@ export class EditorView {
   }
 
   /** Frames the bracket next to the caret and the one that it belongs to. */
-  private placeBracketPair(): void {
+  #placeBracketPair(): void {
     const { text, selection } = this.model
     const range = mainRange(selection)
     if (!this.model.language.findBrackets || !isCaret(range) || !this.input.focused) return
@@ -1542,8 +1541,8 @@ export class EditorView {
       this.pair = bracketPair(text, range.head, this.pairSoughtTo)
     }
     if (!this.pair) return
-    this.placeFrame(this.pair.from)
-    if (this.pair.to >= 0) this.placeFrame(this.pair.to)
+    this.#placeFrame(this.pair.from)
+    if (this.pair.to >= 0) this.#placeFrame(this.pair.to)
   }
 
   /** What is much farther away than this is not looked for, because that could be a lot to read. */
@@ -1557,17 +1556,17 @@ export class EditorView {
   private pairSoughtTo = 0
   private pair: { readonly from: number; readonly to: number } | undefined
 
-  private placeFrame(position: number): void {
+  #placeFrame(position: number): void {
     const { all } = this.rows
     const { firstVisible, lastVisible } = this.plan
     const last = all[lastVisible]!
     if (position < all[firstVisible]!.from || position >= last.from + last.text.length) return
     const paint = paintOf(BRACKET_PAIR, OUTLINE)
-    this.placeRange(position, position + 1, this.under, paint, 1, this.lineHeight - 2, false)
+    this.#placeRange(position, position + 1, this.under, paint, 1, this.lineHeight - 2, false)
   }
 
   /** Points out characters that nobody could see otherwise. */
-  private placeUnusual(): void {
+  #placeUnusual(): void {
     const { plan, over, lineHeight } = this
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = this.rows.all[index]!
@@ -1582,7 +1581,7 @@ export class EditorView {
   }
 
   /** Shows a dot for every space and an arrow for every tab. */
-  private placeWhitespace(): void {
+  #placeWhitespace(): void {
     const { plan, over, lineHeight } = this
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {
       const row = this.rows.all[index]!
@@ -1600,12 +1599,12 @@ export class EditorView {
   }
 
   /** Vertical lines at each level of indentation. Lines next to each other share theirs. */
-  private placeGuides(): void {
+  #placeGuides(): void {
     const { plan, under, lineHeight, charWidth } = this
     const { all } = this.rows
     if (this.indentStep < 0) this.indentStep = indentStep(this.model.text, this.tabSize)
     const step = this.indentStep || this.tabSize
-    const { guideTops } = this
+    const guideTops = this.#guideTops
     let open = 0
     let bottom = 0
     for (let index = plan.firstVisible; index <= plan.lastVisible + 1; index++) {
@@ -1629,14 +1628,14 @@ export class EditorView {
       while (open < depth) guideTops[open++] = top
       bottom = top + lineHeight
     }
-    this.placeActiveGuide(step)
+    this.#placeActiveGuide(step)
   }
-  private readonly guideTops: number[] = []
+  readonly #guideTops: number[] = []
   /** Columns per level in this file, 0 without any, or -1 if that has to be found out. */
   private indentStep = -1
 
   /** Points out the guide of the block that the caret is in. */
-  private placeActiveGuide(step: number): void {
+  #placeActiveGuide(step: number): void {
     const { text, selection } = this.model
     const { head } = mainRange(selection)
     // The end of the block may have come into view.
@@ -1649,8 +1648,8 @@ export class EditorView {
     }
     const { scopedLine: line, scopeEnd, layout } = this
     if (line < 0 || layout.isHidden(line + 1)) return
-    const top = Math.max(this.preparedFrom, layout.topOf(line + 1))
-    const bottom = Math.min(this.preparedTo, layout.topOf(scopeEnd))
+    const top = Math.max(this.#preparedFrom, layout.topOf(line + 1))
+    const bottom = Math.min(this.#preparedTo, layout.topOf(scopeEnd))
     if (bottom <= top) return
     const indent = Math.max(0, columnsOf(text, line, this.tabSize))
     const x = Math.round(Math.ceil(indent / step) * step * this.charWidth) - this.horizontal.base
@@ -1692,7 +1691,7 @@ export class EditorView {
     this.scopeEnd = Math.min(end, text.lines - 1)
   }
 
-  private placeFolds(): void {
+  #placeFolds(): void {
     if (this.options.folding === false) return
     const { layout, plan, icons, lineHeight } = this
     const { all } = this.rows
@@ -1724,34 +1723,34 @@ export class EditorView {
 
   /** @internal */
   get showsCaret(): boolean {
-    return this.isCaretShown
+    return this.#isCaretShown
   }
 
   /** Shows the caret and starts blinking anew, or stops without focus. */
-  private blink(): void {
-    this.showCaret(this.input.focused)
-    this.caretShownAt = performance.now()
-    this.blinkTimer ||= window.setTimeout(this.blinkAgain, CARET_BLINK_MS)
+  #blink(): void {
+    this.#showCaret(this.input.focused)
+    this.#caretShownAt = performance.now()
+    this.#blinkTimer ||= window.setTimeout(this.#blinkAgain, CARET_BLINK_MS)
   }
 
   /** Keys come faster than this, so they do not start a timer each. */
-  private readonly blinkAgain = (): void => {
-    this.blinkTimer = 0
+  readonly #blinkAgain = (): void => {
+    this.#blinkTimer = 0
     if (!this.input.focused) return
-    const rest = this.caretShownAt + CARET_BLINK_MS - performance.now()
+    const rest = this.#caretShownAt + CARET_BLINK_MS - performance.now()
     if (rest <= 1) {
-      this.caretShownAt = performance.now()
-      this.showCaret(!this.isCaretShown)
+      this.#caretShownAt = performance.now()
+      this.#showCaret(!this.#isCaretShown)
       // Nothing else changed, unless a frame is on its way already.
       if (!this.frame) this.drawSurface()
     }
-    this.blinkTimer = window.setTimeout(this.blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
+    this.#blinkTimer = window.setTimeout(this.#blinkAgain, rest > 1 ? rest : CARET_BLINK_MS)
   }
 
   /** An animation in CSS would keep the page busy with every frame. */
-  private showCaret(isShown: boolean): void {
-    if (isShown === this.isCaretShown) return
-    this.isCaretShown = isShown
+  #showCaret(isShown: boolean): void {
+    if (isShown === this.#isCaretShown) return
+    this.#isCaretShown = isShown
     this.caretLayer.style.visibility = isShown ? '' : 'hidden'
   }
 

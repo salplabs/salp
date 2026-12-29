@@ -6,6 +6,7 @@ export function geometryBytes() {
 let device,
   querySet,
   cursor,
+  submissions = 0,
   uploads = 0,
   draws = 0
 function hook(proto, key, count) {
@@ -36,6 +37,7 @@ export function install(backend) {
   }
   if (backend === 'gl') Object.defineProperty(navigator, 'gpu', { value: undefined })
   else if (window.GPUAdapter) {
+    hook(GPUQueue.prototype, 'submit', () => submissions++)
     hook(GPUDevice.prototype, 'createBuffer', ([d]) => {
       if (d.mappedAtCreation) geometry += d.size
     })
@@ -121,7 +123,7 @@ export function meters(frames, canvases, backend) {
     }
   return {
     begin(i) {
-      uploads = draws = 0
+      submissions = uploads = draws = 0
       if (contexts.length) {
         const { gl, ext, queries } = contexts[0]
         gl.beginQuery(ext.TIME_ELAPSED_EXT, queries[i])
@@ -141,6 +143,7 @@ export function meters(frames, canvases, backend) {
         gl.endQuery(ext.TIME_ELAPSED_EXT)
       }
       ends.push(cursor)
+      row.submissions = submissions
       row.bytes = uploads
       row.draws = draws
     },

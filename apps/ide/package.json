@@ -42,6 +42,7 @@
     "@salpland/extension-blockbench": "workspace:*",
     "@salpland/extension-feature-dependencies": "workspace:*",
     "@salpland/extension-salp-vanilla-packs": "workspace:*",
+    "@salpland/gpu": "workspace:*",
     "@salpland/ide-core": "workspace:*",
     "@salpland/ide-extension-api": "workspace:*",
     "@salpland/ide-runtime": "workspace:*",

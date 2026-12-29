@@ -1,3 +1,5 @@
+import { SharedGlView } from '../../../model-viewer/lib/scene/sharedGl'
+import { clock, shareFrames } from '@salpland/gpu'
 import { Model } from '../../../model-viewer/lib/Model'
 import skin from '../../../../apps/site/content/guides/custom-mob/pack/RP/textures/entity/overbite.png'
 import { blocks } from './blocks'
@@ -71,8 +73,8 @@ function particles(count, burst) {
     }
   }
 }
-async function terrain(target, n, withBlocks) {
-  const pass = await openWorld(target),
+async function terrain(target, n, withBlocks, shared, lost) {
+  const pass = await openWorld(target, lost, shared?.acquire),
     f = new WorldFrame(),
     regions = Math.ceil(n / PAGE_WIDTH)
   const models = withBlocks ? blocks(pass) : undefined
@@ -123,10 +125,12 @@ async function terrain(target, n, withBlocks) {
       for (let k = 0; k < 4; k++) edit[k] = page[k]
       edit[3] ^= 0x5500
       pass.upload(r, 0, edit)
+      shared?.begin()
       pass.begin(f, atlas)
       for (let j = 0; j < regions; j++) pass.draw(j, bucket, 0)
       if (drawModels) models?.draw()
       pass.end()
+      shared?.present()
     },
     dispose() {
       models?.dispose()
@@ -149,7 +153,21 @@ function pixels(c) {
   return [hash, visible]
 }
 window.install = install
-window.stress = async function (backend, kind, n, frames, aa = false, recover = false) {
+window.stress = async function (
+  backend,
+  kind,
+  n,
+  frames,
+  aa = false,
+  recover = false,
+  host = false,
+  readback = false
+) {
+  if (host) {
+    if (!kind.startsWith('combined') || (backend === 'gl' && !aa))
+      throw Error('Use combined or combinedBurst and --aa for the shared GL context')
+    shareFrames()
+  }
   const combined = kind === 'combined' || kind === 'combinedBurst',
     terrainOnly = kind === 'world' || kind === 'voxel',
     crowd = kind === 'crowd',
@@ -159,6 +177,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     model = studio || combined || sparse || crowd || worker || kind === 'model'
   const target = canvas(),
     worldCanvas = canvas(),
+    shared = host && backend === 'gl' ? new SharedGlView(worldCanvas, true) : undefined,
     views = [],
     scene = new Scene(),
     camera = new PerspectiveCamera(55, 16 / 9, 0.1, 2000)
@@ -180,12 +199,14 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
   const start = performance.now()
   const renderer = terrainOnly
     ? null
-    : new ViewportRenderer(target, { share: false, antialias: aa, restored: () => restored() })
+    : new ViewportRenderer(target, { share: !!shared, antialias: aa, restored: () => restored() })
   if (renderer) views.push(target)
-  const world =
-    combined || terrainOnly
-      ? await terrain(worldCanvas, combined ? 262144 : n, kind === 'voxel')
-      : null
+  let worldLost = false
+  const openTerrain = () =>
+    terrain(worldCanvas, combined ? 262144 : n, kind === 'voxel', shared, () => {
+      worldLost = true
+    })
+  let world = combined || terrainOnly ? await openTerrain() : null
   if (world) views.push(worldCanvas)
   const sprites =
     combined || kind === 'particles' || kind === 'burst'
@@ -279,7 +300,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     throw Error('Unexpected GL fallback')
   for (const v of views) document.body.append(v)
   const rect = { left: 0, top: 0, right: 1, bottom: 1 }
-  function step(i, row, timer) {
+  function step(i, row, timer, split = false) {
     const t = i * 0.025
     camera.position.set(Math.sin(t) * 20, 0, 125)
     camera.lookAt(0, 0, 0)
@@ -313,7 +334,7 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
     const b = performance.now()
     renderer?.render(scene, camera, sprites)
     timer?.next(i - 12)
-    world?.step(i)
+    if (!split) world?.step(i)
     row.hierarchy = b - a
     row.submit = performance.now() - b
   }
@@ -339,12 +360,13 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       world.step(0, false)
       if (pixels(worldCanvas)[0] === before[0][0]) throw Error('No visible block models')
     }
-    if (recover && renderer && !world) {
+    if (recover && renderer && (!world || shared || backend === 'gpu')) {
       const ready = new Promise(r => (restored = r))
       if (backend === 'gpu') destroyDevice()
       else {
-        const ext = target.getContext('webgl2').getExtension('WEBGL_lose_context')
-        target.addEventListener(
+        const source = shared?.source ?? target
+        const ext = source.getContext('webgl2').getExtension('WEBGL_lose_context')
+        source.addEventListener(
           'webglcontextlost',
           () => setTimeout(() => ext.restoreContext(), 50),
           { once: true }
@@ -352,6 +374,11 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
         ext.loseContext()
       }
       await ready
+      if (world) {
+        if (!worldLost) throw Error('Terrain and model did not share graphics loss')
+        world.dispose()
+        world = await openTerrain()
+      }
       step(0, {})
       if (JSON.stringify(before) !== JSON.stringify(views.map(pixels)))
         throw Error('Loss changed frame')
@@ -361,19 +388,60 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       step(i, {})
     }
     const rows = Array.from({ length: frames }, () => ({})),
-      timer = meters(frames, views, backend)
+      timer = meters(frames, shared ? [shared.source] : views, backend)
     await new Promise(resolve => (window.startTrace = resolve))
+    // A separate blocking diagnostic forces both visible outputs through the
+    // same readback path. It includes the cost of the readback itself.
+    const sink = readback ? canvas().getContext('2d', { willReadFrequently: true }) : null
+    const fingerprints = []
     let prev = await frame()
-    for (let i = 0; i < frames; i++) {
-      const now = await frame(),
-        row = rows[i]
+    let started,
+      now,
+      i = 0
+    function modelFrame(time) {
+      now = time
       timer.begin(i)
-      const a = performance.now()
-      step(i + 12, row, timer)
-      row.cpu = performance.now() - a
+      started = performance.now()
+      step(i + 12, rows[i], timer, true)
+    }
+    function terrainFrame() {
+      const start = performance.now()
+      world.step(i + 12)
+      rows[i].submit += performance.now() - start
+    }
+    for (; i < frames; i++) {
+      if (host) {
+        // Resolve after both clients so timing includes the queue submission
+        // at the end of the scheduler's synchronous callback.
+        await new Promise(resolve => {
+          clock.requestAnimationFrame(modelFrame)
+          clock.requestAnimationFrame(terrainFrame)
+          clock.requestAnimationFrame(resolve)
+        })
+      } else {
+        now = await frame()
+        timer.begin(i)
+        started = performance.now()
+        step(i + 12, rows[i], timer)
+      }
+      const row = rows[i]
+      row.cpu = performance.now() - started
       row.interval = now - prev
       prev = now
       timer.end(row)
+      if (sink) {
+        const outputs = views.map(view => {
+          sink.globalCompositeOperation = 'copy'
+          sink.drawImage(view, 0, 0)
+          return sink.getImageData(0, 0, view.width, view.height).data
+        })
+        row.ready = performance.now() - started
+        for (const data of outputs) {
+          let hash = 0
+          for (let k = 0; k < data.length; k += 97) hash = Math.imul(hash ^ data[k], 16777619)
+          fingerprints.push(hash)
+        }
+      }
     }
     await new Promise(resolve => (window.endTrace = resolve))
     await timer.finish(rows)
@@ -384,12 +452,14 @@ window.stress = async function (backend, kind, n, frames, aa = false, recover = 
       opening: { post, compiled, constructed, initial, transfer },
       before,
       after,
+      fingerprints,
       rows
     }
   } finally {
     for (const v of views) v.remove()
     renderer?.dispose()
     world?.dispose()
+    shared?.dispose()
     for (const rig of rigs) rig.dispose()
     editor?.dispose()
     mobs?.dispose()
@@ -520,3 +590,4 @@ window.checkConsumers = async function (backend, aa) {
     material.dispose()
   }
 }
+window.checkEngines = hosted => import('./engines').then(module => module.engines(hosted))

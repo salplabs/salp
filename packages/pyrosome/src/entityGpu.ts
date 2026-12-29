@@ -1,3 +1,4 @@
+import { batch } from '@salpland/gpu'
 import {
   varyings,
   fragmentEntry,
@@ -219,6 +220,7 @@ export async function gpuEntity(
   let frame = 0
   let grid: ReturnType<typeof gpuGround> | undefined
   const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
+    batch?.flush(canvas)
     for (const [mesh, b] of meshes) {
       if (keep?.includes(mesh)) continue
       for (const v of b.vertex) v.destroy()
@@ -241,6 +243,7 @@ export async function gpuEntity(
   }
   return {
     draw(list, ground, matrix, after) {
+      batch?.flush(canvas)
       frame++
       if (list.length) {
         const data = uniforms.pack(list)
@@ -343,9 +346,10 @@ export async function gpuEntity(
         active = pass
         after(sprites)
       }
-      target.end(pass)
+      target.end(pass, withSprites)
     },
     repaint(img, rect) {
+      batch?.flush(canvas)
       const entry = images.get(img)
       if (entry) {
         entry.solid = (!rect || entry.solid) && covered(img, rect)
@@ -354,9 +358,9 @@ export async function gpuEntity(
     },
     releaseModels,
     dispose() {
+      releaseModels()
       sprites?.dispose()
       grid?.dispose()
-      releaseModels()
       target.dispose()
     }
   }

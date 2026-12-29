@@ -49,14 +49,15 @@ export class WorldFrame {
 }
 export async function openWorld(
   canvas: HTMLCanvasElement,
-  lost?: (event?: Event) => void
+  lost?: (event?: Event) => void,
+  fallback?: () => HTMLCanvasElement
 ): Promise<WorldPass> {
   const pass = await tryGpu(async () =>
     (await import('./worldGpu')).gpuWorld(canvas, glslFaceUv(true), lost)
   )
   if (pass) return pass
   const { glWorld } = await import('./worldGl')
-  return glWorld(canvas, glslFaceUv(false), lost)
+  return glWorld(fallback?.() ?? canvas, glslFaceUv(false), lost)
 }
 
 // Both devices decode the same four words, diagonal, winding and AO.

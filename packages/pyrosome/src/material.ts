@@ -19,7 +19,6 @@ const bytes = 13 * 16
 
 export function glMaterial(canvas: HTMLCanvasElement, lost: () => void): MaterialPass {
   const gl = glSurface(canvas)
-  if (!gl) throw new Error('No WebGL2 material surface available.')
   const program = linkProgram(gl, glMaterialShader(true), glMaterialShader(false))
   gl.useProgram(program)
   const buffer = gl.createBuffer()

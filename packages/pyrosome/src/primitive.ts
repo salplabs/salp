@@ -1,3 +1,4 @@
+import { batch } from '@salpland/gpu'
 import {
   varyings,
   fragmentEntry,
@@ -114,6 +115,7 @@ ${fragmentEntry}
 }`
 const pipelines = new WeakMap<GPUDevice, GPURenderPipeline[]>()
 export function gpuPrimitive(
+  canvas: HTMLCanvasElement,
   device: GPUDevice,
   format: GPUTextureFormat,
   pass: () => GPURenderPassEncoder,
@@ -169,6 +171,7 @@ export function gpuPrimitive(
   const group = bind(device, pipeline.getBindGroupLayout(0), { buffer: transform })
   return {
     update() {
+      batch?.flush(canvas)
       device.queue.writeBuffer(vb, 0, vertices)
     },
     draw(matrix, n = 1, limit = count, dirty = true) {
@@ -184,6 +187,7 @@ export function gpuPrimitive(
       encoder.draw(Math.min(count, limit), n)
     },
     dispose() {
+      batch?.flush(canvas)
       vb.destroy()
       matrices?.destroy()
       transform.destroy()
